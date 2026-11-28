@@ -19,6 +19,7 @@ import io.ktor.utils.io.writeFully
 import io.kuicksilver.annotations.DelicateKuicksilverApi
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.annotations.InternalKuicksilverApi
+import io.kuicksilver.io.keptCancellation
 import io.kuicksilver.native.Ksl
 import io.kuicksilver.native.KslConst
 import io.kuicksilver.native.KslException
@@ -1686,17 +1687,6 @@ internal fun TrustConfig.cacheKey(): String =
 
         is TrustConfig.Custom -> "custom:${verifier.hashCode()}"
     }
-
-/**
- * [e] as a cause a ktor channel keeps on every runtime. ktor re-creates a [kotlinx.coroutines.CopyableThrowable] cause
- * through `createCopy()` wherever it hands the cause on (`closedCause`, a read's failure), and the job's own
- * cancellation, a `JobCancellationException`, answers that with null outside the coroutines debug mode (Android,
- * Kotlin/Native, a JVM without -ea): the input cancelled with it read as ended cleanly, a cancellation as the peer's
- * close_notify. A plain [CancellationException] that carries [e] is wrapped, never dropped.
- */
-@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-private fun keptCancellation(e: CancellationException): CancellationException =
-    if (e is kotlinx.coroutines.CopyableThrowable<*>) CancellationException(e.message, e) else e
 
 /**
  * [TlsConnection.input]: [inner] as the reader pump fills it, failing with a recorded failure only once what [inner]
