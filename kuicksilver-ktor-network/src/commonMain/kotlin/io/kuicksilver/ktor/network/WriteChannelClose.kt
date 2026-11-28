@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.kuicksilver.ktor.network
 
+import io.ktor.network.sockets.Socket
 import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteWriteChannel
 import io.kuicksilver.annotations.InternalKuicksilverApi
@@ -41,11 +42,50 @@ import kotlin.time.Duration
  * engine stops an HTTP/1.1 connection's response writer before its socket's close). An [abort][closeFromSocketAbort]
  * drops what is queued anyway and never moves.
  */
-internal fun ByteChannel.closeFromSocketClose() {
+internal fun ByteChannel.closeFromSocketClose(guard: WriterGuard?) {
     // already ended (closed, or cancelled by a failed writer): nothing to move, and close() would still move
     if (isClosedForWrite) return
-    if (autoFlush) cancel(null) else close()
+    if (autoFlush) {
+        cancel(null)
+        return
+    }
+    // the structural guard: a writer the engine named that has not ended may be inside a write right now, so the close
+    // must not move; the channel is ended without the move instead, with the engine's cause for a cut stream
+    val writer = guard?.writer?.invoke()
+    if (writer != null && !writer.isCompleted) cancel(guard.cut) else close()
 }
+
+/**
+ * The writer of a socket's application write channel, as its owner named it ([guardWriteChannel]): [writer] gives the
+ * coroutine that writes the channel (null while there is none yet: nothing has been written), [cut] the cause the channel
+ * ends with when the socket closes under that writer (null: a clean end).
+ */
+internal class WriterGuard(
+    val writer: () -> Job?,
+    val cut: Throwable?,
+)
+
+/**
+ * Names the coroutine that writes this socket's application write channel (the one opened with `openWriteChannel()`):
+ * the socket's close then ends that channel with ktor-io's close() (which sends what was written and not yet flushed)
+ * only once [writer] has ended, and otherwise without the move, with [cut] as its cause ([closeFromSocketClose]).
+ * ktor-io's close() moves the channel's write buffer unsynchronized against a write running at that moment, so a close
+ * under a live writer could corrupt the buffer, and on the JVM and Android hand a pooled segment to another connection.
+ * The engine's own order (the writer stopped first, [stopWriterBeforeClose]) makes the guard's fallback rare; the guard
+ * makes a close that comes out of order safe all the same. A socket without a named writer keeps close() (an application
+ * that writes and closes its own socket orders the two itself).
+ */
+@InternalKuicksilverApi
+public fun Socket.guardWriteChannel(
+    writer: () -> Job?,
+    cut: Throwable? = null,
+) {
+    val guard = WriterGuard(writer, cut)
+    if (this is TlsSocket) writerGuard = guard else guardTcpWriteChannel(guard)
+}
+
+/** [guardWriteChannel] for a plain TCP socket of the platform. */
+internal expect fun Socket.guardTcpWriteChannel(guard: WriterGuard)
 
 /**
  * Ends the application's write side of a socket from the socket's abort, which drops what is queued: `cancel(null)`, ktor's
@@ -67,7 +107,7 @@ internal fun ByteChannel.closeFromSocketAbort() {
  * ends at its next suspension, and what it ends the channel with (its own close, or a failure) is its own, written from
  * its own coroutine. A writer still running after [bound] (a write that does not return) is cut off: [output] is ended
  * with `cancel(cause)`, which touches neither buffer, so the socket's close then finds it ended and moves nothing.
- * Returns whether the writer ended within the bound.
+ * [stop] is the writer's cancellation cause (null: the default). Returns whether the writer ended within the bound.
  */
 @InternalKuicksilverApi
 public suspend fun stopWriterBeforeClose(
@@ -75,9 +115,10 @@ public suspend fun stopWriterBeforeClose(
     output: ByteWriteChannel,
     bound: Duration,
     cause: Throwable?,
+    stop: kotlinx.coroutines.CancellationException? = null,
 ): Boolean {
     if (writer.isCompleted) return true
-    writer.cancel()
+    writer.cancel(stop)
     withContext(NonCancellable) { withTimeoutOrNull(bound) { writer.join() } }
     // the writer's own state, not the wait's result: one that ended as the bound fired has ended
     val ended = writer.isCompleted

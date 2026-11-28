@@ -11,6 +11,7 @@ import io.kuicksilver.http2.Http2ErrorCode
 import io.kuicksilver.http2.Http2Settings
 import io.kuicksilver.http2.core.Role
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,6 +36,12 @@ public class H2ServerConnection private constructor(
 
     /** Requests as their heads arrive; closed when the connection ends. Every one must be [H2ServerStream.release]d. */
     public val requests: ReceiveChannel<H2ServerStream> get() = requests0
+
+    /**
+     * The coroutine that writes the connection's output (its frame writer), once started: the only writer of the output,
+     * which the engine names to the socket under it, so that the socket's close never ends the output under a write.
+     */
+    public val writer: Job? get() = rt.writer
 
     /** Requests delivered on [requests] and not released yet: 0 means the connection is idle. */
     public val openRequests: StateFlow<Int> get() = open

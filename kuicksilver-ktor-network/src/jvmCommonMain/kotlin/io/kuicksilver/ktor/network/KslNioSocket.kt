@@ -110,6 +110,9 @@ internal class KslNioSocket(
     /** The application's side of [writer], as given to [attachForWriting] (closeFromSocketClose). */
     @Volatile private var writeChannel: ByteChannel? = null
 
+    /** The writer of [writeChannel] its owner named ([guardWriteChannel]). */
+    @Volatile internal var writerGuard: WriterGuard? = null
+
     /**
      * How long [close] lets the writer drain what is queued before it drops the rest and closes the socket; null: as long as
      * the peer takes. Owned by whoever opened the socket ([setCloseTimeout]): a client's connection 3 s (closing after the
@@ -340,7 +343,7 @@ internal class KslNioSocket(
                 try {
                     // stored before [writer] (attachForWriting), so never null here; an abort drops what is queued and
                     // moves nothing under a write that may still run
-                    writeChannel?.let { if (aborted) it.closeFromSocketAbort() else it.closeFromSocketClose() }
+                    writeChannel?.let { if (aborted) it.closeFromSocketAbort() else it.closeFromSocketClose(writerGuard) }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Throwable) {

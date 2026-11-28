@@ -29,6 +29,7 @@ import io.kuicksilver.ktor.network.abort
 import io.kuicksilver.ktor.network.bindTcp
 import io.kuicksilver.ktor.network.bytesSent
 import io.kuicksilver.ktor.network.engineSelector
+import io.kuicksilver.ktor.network.guardWriteChannel
 import io.kuicksilver.ktor.network.openDeliveringReadChannel
 import io.kuicksilver.ktor.network.setCloseTimeout
 import io.kuicksilver.ktor.network.stopAwaitingPeerCloseOn
@@ -527,6 +528,10 @@ internal fun KuicksilverApplicationEngine.startTcp(
                                             sock.remoteAddress.toH1Address(),
                                             sock.localAddress.toH1Address(),
                                         )
+                                    // the socket's close ends the output only once the pipeline's writer has ended (stopH1Writer
+                                    // below), and a close out of that order fails it without the move (a cut response: a reset)
+                                    val h1 = connection
+                                    sock.guardWriteChannel({ h1.writer }, IOException("the connection is closing: the response was cut"))
                                     startH1Pipeline(
                                         connection,
                                         timeout,

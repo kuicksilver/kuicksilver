@@ -17,6 +17,7 @@ import io.kuicksilver.http2.runtime.H2ServerConnection
 import io.kuicksilver.http2.runtime.H2ServerStream
 import io.kuicksilver.ktor.network.abort
 import io.kuicksilver.ktor.network.bytesSent
+import io.kuicksilver.ktor.network.guardWriteChannel
 import io.kuicksilver.ktor.network.openDeliveringReadChannel
 import io.kuicksilver.ktor.server.h1.httpDateNow
 import io.kuicksilver.ktor.server.h2.H2AltSvc
@@ -162,6 +163,9 @@ internal suspend fun KuicksilverApplicationEngine.serveH2(
                     },
                 )
             conn = c
+            // the socket's close ends the output it carries only once the frame writer has ended: the writer closes the
+            // transport itself (H2Runtime), and a close that came out of that order ends the output without the move
+            sock.guardWriteChannel({ c.writer })
             h2Live.add(c)
             events.emit("connectionOpened") { connectionOpened(HttpProtocolVersion.HTTP_2_0, remote) }
 

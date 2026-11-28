@@ -16,6 +16,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.IOException
 import kotlinx.io.readByteArray
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -55,7 +56,7 @@ class CloseWhileWritingTest {
             waitingWrite(channel, ended)
             runCurrent()
             assertTrue(!ended.isCompleted, "the write waits for room")
-            launch { channel.closeFromSocketClose() }
+            launch { channel.closeFromSocketClose(null) }
             runCurrent()
             val failure = ended.await()
             assertTrue(failure is ClosedWriteChannelException, "the waiting write ends as closed, got $failure")
@@ -115,7 +116,7 @@ class CloseWhileWritingTest {
      */
     @Test fun negative_aCloseUnderARunningWriteLeavesTheStreamWhole() =
         kotlinx.coroutines.runBlocking {
-            val odd = closeRace(autoFlush = true) { channel, _ -> channel.closeFromSocketClose() }
+            val odd = closeRace(autoFlush = true) { channel, _ -> channel.closeFromSocketClose(null) }
             assertEquals(emptyList<String>(), odd.take(10), "${odd.size} of $CLOSE_RACE_ROUNDS rounds")
         }
 
@@ -132,9 +133,35 @@ class CloseWhileWritingTest {
             val odd =
                 closeRace(autoFlush = false, writerMayBeCancelled = true) { channel, writer ->
                     stopWriterBeforeClose(writer, channel, 5.seconds, null)
-                    channel.closeFromSocketClose()
+                    channel.closeFromSocketClose(null)
                 }
             assertEquals(emptyList<String>(), odd.take(10), "${odd.size} of $CLOSE_RACE_ROUNDS rounds")
+        }
+
+    /**
+     * The structural guard: a socket whose owner named the writer of its channel ([guardWriteChannel]) closes that channel
+     * with ktor-io's close() only once the writer has ended. Here nobody stops the writer first (a close out of the engine's
+     * order): the guard ends the channel without the move, and the reader gets a prefix in order, then the end. Without the
+     * guard this is the 21-in-20000 race of a close under a running write.
+     */
+    @Test fun negative_aGuardedCloseUnderALiveWriterLeavesTheStreamWhole() =
+        kotlinx.coroutines.runBlocking {
+            val odd =
+                closeRace(autoFlush = false) { channel, writer ->
+                    channel.closeFromSocketClose(WriterGuard({ writer }, null))
+                }
+            assertEquals(emptyList<String>(), odd.take(10), "${odd.size} of $CLOSE_RACE_ROUNDS rounds")
+        }
+
+    /** The guard keeps ktor-io's close() once the writer has ended: what it wrote and did not flush is still delivered. */
+    @Test fun aGuardedCloseAfterItsWriterEndedSendsWhatWasNotFlushed() =
+        runTest {
+            val channel = ByteChannel(autoFlush = false)
+            val writer = launch { channel.writeFully(ByteArray(1000) { it.toByte() }) } // written, never flushed
+            writer.join()
+            channel.closeFromSocketClose(WriterGuard({ writer }, IOException("cut")))
+            assertEquals(null, channel.closedCause, "a clean end")
+            assertEquals(1000, channel.readBuffer().readByteArray().size, "the bytes the writer did not flush")
         }
 
     /**
@@ -233,7 +260,7 @@ class CloseWhileWritingTest {
         runTest {
             val channel = ByteChannel(autoFlush = true)
             channel.writeFully(ByteArray(1000) { it.toByte() })
-            channel.closeFromSocketClose()
+            channel.closeFromSocketClose(null)
             assertTrue(channel.isClosedForWrite, "closed for write")
             assertEquals(null, channel.closedCause, "no cause")
             assertEquals(1000, channel.readBuffer().readByteArray().size, "the flushed bytes")

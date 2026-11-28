@@ -282,7 +282,8 @@ internal class H2Runtime(
      * The frame writer, [output]'s only writer: the transport is closed from it, or once it has ended ([closeTransportHard]).
      * Set before the reader starts, whose loss of the input closes the transport.
      */
-    @Volatile private var writer: Job? = null
+    @Volatile var writer: Job? = null
+        private set
 
     @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class) // ATOMIC: a writer cancelled before it ran still closes the transport
     fun start() {
