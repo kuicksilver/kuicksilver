@@ -338,7 +338,9 @@ internal class KslNioSocket(
             val drain: suspend () -> Unit = {
                 // not a suspending flushAndClose, which would take a waiting application write's slot (closeFromSocketClose)
                 try {
-                    writeChannel?.closeFromSocketClose() ?: w.channel.flushAndClose()
+                    // stored before [writer] (attachForWriting), so never null here; an abort drops what is queued and
+                    // moves nothing under a write that may still run
+                    writeChannel?.let { if (aborted) it.closeFromSocketAbort() else it.closeFromSocketClose() }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Throwable) {
@@ -382,6 +384,8 @@ internal class KslNioSocket(
     internal fun abort() {
         aborted = true
         runCatching { nio.setOption(StandardSocketOptions.SO_LINGER, 0) }
+        // before close(), which may have begun already: its drain then finds the channel ended, and moves nothing
+        writeChannel?.closeFromSocketAbort()
         close()
         writer?.job?.cancel()
     }

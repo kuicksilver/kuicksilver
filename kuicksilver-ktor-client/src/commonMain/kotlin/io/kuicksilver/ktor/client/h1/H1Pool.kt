@@ -103,9 +103,11 @@ internal class H1Connection(
     createdAt: Long = 0,
     /** Ends the TLS session in order (close_notify) and then the socket, bounded; null: as [closeTransport]. */
     private val orderly: (() -> Unit)? = null,
-    /** The socket's own channels under [tls] (the TCP connection's FIN in both directions); null without TLS. */
+    /**
+     * The socket's own input under [tls] (the TCP connection's FIN); null without TLS. Its output is the session's to end
+     * ([TlsConnection.closeTransportOutput]).
+     */
     private val tcpIn: ByteReadChannel? = null,
-    private val tcpOut: ByteWriteChannel? = null,
     /** Whether a proxy carries the connection (for the call diagnostics). */
     val viaProxy: Boolean = false,
 ) : PooledConnection(key, createdAt) {
@@ -429,7 +431,8 @@ internal class H1Connection(
                 }
             }
             // this side's FIN after everything written, then the close
-            withTimeoutOrNull(ORDERLY_CLOSE_TIMEOUT) { (tcpOut ?: output).flushAndClose() }
+            // over TLS under the session's drain lock: its pumps may not have stopped within their bound above
+            withTimeoutOrNull(ORDERLY_CLOSE_TIMEOUT) { if (tls != null) tls.closeTransportOutput() else output.flushAndClose() }
         } finally {
             tls?.close()
             socket.close()
@@ -518,7 +521,9 @@ internal class H1Pool(
                 if (dropInput) tls?.cancelInput(kotlinx.io.IOException("the connection is closing"))
                 withTimeoutOrNull(bound) {
                     tls?.shutdown(drainTimeout = bound)
-                    rawOut.flushAndClose()
+                    // under the session's drain lock: its shutdown does not wait for the drainer pump, which may still be
+                    // writing rawOut (TlsConnection.closeTransportOutput); without TLS the writer of rawOut has ended
+                    if (tls != null) tls.closeTransportOutput() else rawOut.flushAndClose()
                 }
             } finally {
                 tls?.close()
@@ -1464,7 +1469,7 @@ internal class H1Pool(
             // RFC 9846 section 6.1: an exchange that failed after the whole request went out (a malformed response head,
             // a timeout, the call cancelled) leaves our write side whole: the connection ends with close_notify (a TLS 1.3
             // client cannot send an error alert). A request cut off, or a TLS session that failed, is closed at once.
-            fun closeAfterFailure(e: Throwable?) {
+            fun closesInOrder(e: Throwable?): Boolean {
                 val sender = bodyJob
                 val whole =
                     if (between) {
@@ -1476,13 +1481,24 @@ internal class H1Pool(
                         sender.sent.isCompleted && sender.sent.getCompleted()
                     }
                 val tlsFailed = generateSequence(e) { it.cause }.any { it is TlsException }
-                if (whole && !tlsFailed) conn.closeOrderly() else conn.close()
+                return whole && !tlsFailed
             }
 
-            /** A timeout expired: the reader is cut first, so the call's timeout surfaces on time; then the close. */
+            fun closeAfterFailure(e: Throwable?) {
+                if (closesInOrder(e)) conn.closeOrderly() else conn.close()
+            }
+
+            /**
+             * A timeout expired: the reader is cut first, so the call's timeout surfaces on time; then the close. A close in
+             * order is left to the call's own failure (closeAfterFailure in its catch, once the exchange's block has ended):
+             * it ends the TLS session's output (`flushAndClose`), which the block may be writing at this moment (a request
+             * head begun as the timer fired), and ktor-io moves a channel's write buffer unsynchronized against such a write.
+             * A hard close only cancels (the session, the socket's autoFlush channel) and comes now: it also ends a body
+             * sender waiting for room.
+             */
             fun closeAfterExpiry() {
                 conn.cancelInput(kotlinx.io.IOException("the socket timeout expired"))
-                closeAfterFailure(null)
+                if (!closesInOrder(null)) conn.close()
             }
 
             try {
@@ -2148,7 +2164,6 @@ internal class H1Pool(
                         clock(),
                         orderly = { closeOrderly(tls, rawOut, tcp, dropInput = true) },
                         tcpIn = rawIn,
-                        tcpOut = rawOut,
                         viaProxy = viaProxy,
                     )
                 } else if (h2Ok) {

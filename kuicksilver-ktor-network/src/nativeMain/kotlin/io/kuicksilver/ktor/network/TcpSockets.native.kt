@@ -477,6 +477,9 @@ internal class NativeTcpSocket(
     /** [abort]: the connection ends with a reset ([reset]), dropping what is unsent. */
     fun abort() {
         aborted = true
+        // the application's channel ends without the move first: what is queued is dropped anyway, and close()'s move of a
+        // channel without autoFlush would race a write the application may still be running (closeFromSocketAbort)
+        writeChannel.load()?.let { runCatching { it.closeFromSocketAbort() } }
         reset(cancelWriteLoop = true)?.let { resetFailure = it }
     }
 

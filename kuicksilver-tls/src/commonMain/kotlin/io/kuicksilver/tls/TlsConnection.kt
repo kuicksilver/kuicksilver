@@ -1080,6 +1080,22 @@ public class TlsConnection private constructor(
         scope.coroutineContext[Job]!!.join()
     }
 
+    /**
+     * Ends the transport's write side in order: `flushAndClose` of `transportOut` (what this session wrote reaches the
+     * transport's reader, then its end: a socket's FIN), under the drain lock, so that no drain of a pump writes
+     * `transportOut` meanwhile; a drain after it fails as on a closed transport. The owner of the transport calls this
+     * instead of closing `transportOut` itself: [close] and [shutdown] do not wait for the drainer pump, which drains for the
+     * reader pump (a KeyUpdate answered, a ticket's acknowledgement) up to its cancellation, and ktor-io's close of a
+     * channel, or its flush, moves the channel's write buffer unsynchronized against a write running at that moment: the
+     * two change one kotlinx-io Buffer at once, and a segment of kotlinx-io's pool (the process's, on the JVM and Android)
+     * can be recycled while the drain still fills it. A drain waiting for room on the transport holds the lock until it
+     * gets room, is cancelled ([close]) or its transport fails (the owner's abort); the caller bounds the wait.
+     */
+    @InternalKuicksilverApi
+    public suspend fun closeTransportOutput() {
+        drainLock.withLock { transportOut.flushAndClose() }
+    }
+
     /** Cancels the pumps and frees the native session once they have stopped and nobody holds the lock (never while any caller is inside ksl). */
     override fun close() {
         if (!closedFlag.compareAndSet(false, true)) return
