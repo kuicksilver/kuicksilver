@@ -31,7 +31,8 @@ import kotlin.time.Duration.Companion.seconds
  * close and after a failure alert, and none of those waits for the drainer pump, which may still be inside a drain into the
  * transport: ktor-io's flushAndClose moves the channel's write buffer unsynchronized against such a write, the two then
  * change one kotlinx-io Buffer at once, and a pooled segment can be recycled while the drain still fills it (on the JVM and
- * Android the pool is the process's). Before, the owners called `flushAndClose` on the transport directly. The transport
+ * Android the pool is the process's). Before, the owners called `flushAndClose` on the transport directly. Common: it runs
+ * on the JVM and on Native (the pumps run on Dispatchers.Default there too). The transport
  * here holds a drain inside its write (the access to its write buffer, where every ktor write starts) until the test lets it
  * go, so the order is fixed, not raced.
  */
@@ -71,7 +72,9 @@ class TransportCloseUnderDrainTest {
                     val giveUp =
                         kotlin.time.TimeSource.Monotonic
                             .markNow() + 30.seconds
-                    while (!released.load() && giveUp.hasNotPassedNow()) Thread.onSpinWait()
+                    while (!released.load() && giveUp.hasNotPassedNow()) {
+                        // spins on the pump's thread: the drain is held inside its write, without suspending
+                    }
                     inWrite.store(false)
                 }
                 return inner.writeBuffer

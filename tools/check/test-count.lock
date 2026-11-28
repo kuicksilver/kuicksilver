@@ -385,6 +385,9 @@ kuicksilver-http2/src/jvmTest	io.kuicksilver.http2.fuzz.H2SeedCorpusTest.corpusM
 kuicksilver-http2/src/jvmTest	io.kuicksilver.http2.fuzz.HpackDecodeFuzzTest.hpackDecode
 kuicksilver-http2/src/jvmTest	io.kuicksilver.http2.fuzz.HpackRoundTripFuzzTest.hpackRoundTrip
 kuicksilver-http2/src/jvmTest	io.kuicksilver.http2.runtime.H2BodyCancelRaceTest.cancelsRacingAReaderAndArrivingDataNeverThrow
+kuicksilver-http2/src/jvmTest	io.kuicksilver.http2.runtime.H2CloseUnderWriteTest.negative_aLostInputClosesTheTransportOnlyAfterTheWriterStopped
+kuicksilver-http2/src/jvmTest	io.kuicksilver.http2.runtime.H2CloseUnderWriteTest.negative_aWriterThatDoesNotStopIsCutOffWithoutTheMove
+kuicksilver-http2/src/jvmTest	io.kuicksilver.http2.runtime.H2CloseUnderWriteTest.negative_anAbortClosesTheTransportOnlyAfterTheWriterStopped
 kuicksilver-http2/src/jvmTest	io.kuicksilver.http2.runtime.H2HealthDeadlineRaceTest.negative_aPingAnsweredAsTheBoundFiresIsALiveConnection
 kuicksilver-http2/src/jvmTest	io.kuicksilver.http2.runtime.H2SendStallRaceTest.negative_aWindowTakenAsTheStallBoundFiresIsProgress
 kuicksilver-http2/src/jvmTest	io.kuicksilver.http2.runtime.PriorityConcurrencyTest.updatesNeverOverrideTheResponsesChoice
@@ -4022,6 +4025,7 @@ kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.fuzz.H1RequestFuz
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.fuzz.ProxyHeaderFuzzTest.proxyHeader
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.h1.BodyDeadlineRaceTest.negative_anH1BodyByteThatArrivedAsTheDeadlineFiresIsRead
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.h1.BodyDeadlineRaceTest.negative_anH2BodyByteThatArrivedAsTheIdleDeadlineFiresIsRead
+kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.h1.H1CloseUnderWriteTest.negative_theSocketClosesOnlyAfterTheResponseWriterStopped
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.h1.H1PipelineDeadlineRaceTest.negative_aFlushDoneAsTheStallDeadlineFiresIsProgress
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.h1.H1PipelineDeadlineRaceTest.negative_aHeadParsedAsItsDeadlineFiresIsTheRequest
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.h1.H1PipelineDeadlineRaceTest.negative_aResponseTakenAsTheIdleTimeoutFiresIsWritten
@@ -6740,6 +6744,7 @@ kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TofuCommitTest.negative_tcpFir
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TofuCommitTest.negative_tcpStoreThatFailsFailsTheConnection
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TofuCommitTest.quicFirstContactPinsOnceTheHandshakeCompleted
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TofuCommitTest.tcpFirstContactPinsOnceTheHandshakeCompleted
+kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TransportCloseUnderDrainTest.negative_theTransportOutputEndsOnlyBetweenDrains
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TrustConfigTest.anchoredCaNeedsRoots
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TrustConfigTest.expectedNameNeedsName
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TrustConfigTest.expectedNameOverPinnedIsConfigError

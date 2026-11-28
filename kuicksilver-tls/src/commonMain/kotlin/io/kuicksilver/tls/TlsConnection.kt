@@ -1089,7 +1089,9 @@ public class TlsConnection private constructor(
      * channel, or its flush, moves the channel's write buffer unsynchronized against a write running at that moment: the
      * two change one kotlinx-io Buffer at once, and a segment of kotlinx-io's pool (the process's, on the JVM and Android)
      * can be recycled while the drain still fills it. A drain waiting for room on the transport holds the lock until it
-     * gets room, is cancelled ([close]) or its transport fails (the owner's abort); the caller bounds the wait.
+     * gets room, is cancelled ([close]) or its transport fails (the owner's abort). Every caller bounds this call (a
+     * timeout, or an abort of the transport that fails the drain): a peer that stops reading holds it for as long as the
+     * transport has no room.
      */
     @InternalKuicksilverApi
     public suspend fun closeTransportOutput() {
@@ -1295,7 +1297,10 @@ public class TlsConnection private constructor(
             if (failure == null && c.handshakeOver()) return c
             c.close()
             if (failure != null) c.handshakeOver() // the close during the handshake marked it: freed now
-            runCatching { transportOut.flushAndClose() } // clean close: the alert already written stays readable for the peer
+            // clean close: the alert already written stays readable for the peer. Under the drain lock, as every end of the
+            // transport's output (closeTransportOutput); no pump holds it after a failed handshake (they start only after
+            // one that succeeded, and the session is closed), so it waits only for room, within the caller's bound on start
+            runCatching { c.closeTransportOutput() }
             // the connection's job ended under the handshake (the caller's context cancelled, a close): the caller's own
             // cancellation if it is cancelled, else the connection closed, never ksl's "connection closed" state error
             if (failure == null || (failure is IllegalStateException && c.closed)) {
