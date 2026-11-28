@@ -682,6 +682,7 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.qpack.StaticTableTest.entr
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.qpack.StaticTableTest.findExactAndName
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.BodyCancelTest.cancelledRequestBodyStopsTheStreamAtOnce
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.BodyCancelTest.cancelledResponseBodyStopsTheStreamAtOnce
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.BodyCancelTest.negative_aCancelledResponsePumpFailsTheBodyWithAKeptCause
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.BodyGapTest.bodyOfExactlyTheDeclaredLengthIsSent
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.BodyGapTest.interimResponsesExactlyAtTheLimitAreRead
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.BodyGapTest.negative_a304ResponseCarriesNoContent
