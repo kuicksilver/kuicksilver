@@ -22,8 +22,6 @@ import java.net.InetSocketAddress
 import java.net.SocketAddress
 import java.nio.ByteBuffer
 import java.nio.channels.DatagramChannel
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.test.BeforeTest
@@ -35,65 +33,128 @@ import kotlin.test.assertTrue
 
 /**
  * HTTP/3 wins, and only then does the server refuse the handshake: a UDP relay in front of the QUIC server lets the
- * server's datagrams through at once and holds every client datagram that follows the server's first answer for
- * [DELAY_MILLIS] (its Certificate and Finished, then its requests). The client's side of the handshake completes on the
- * server's flight (RFC 9001 section 4.1.1), so with `RaceHeadStart.NoRace` (TCP only after HTTP/3 failed) the HTTP/3
- * setup wins every time; the request goes out in 1-RTT, and the server's certificate_required comes after it. The server
- * processed nothing of it (RFC 9001 section 5.7), so the call goes over TCP, GET and POST alike, and fails there as over
- * TCP: one fallback whose cause is the alert's TransportClosed (CRYPTO_ERROR 0x0100 + 116). Before, a POST failed with that
- * TransportClosed.
+ * server's datagrams through at once and holds every client datagram that follows the server's first answer (its
+ * Certificate and Finished, then its requests) until the race is over: until the event listener's `raceEnded` names
+ * HTTP/3, which the client's side of the handshake completing on the server's flight allows (RFC 9001 section 4.1.1).
+ * With `RaceHeadStart.NoRace` (TCP only after HTTP/3 failed) nothing else can end the race, however loaded the host; the
+ * hold is bounded ([HOLD_BOUND_MILLIS]) only so a broken run fails with a message instead of hanging. The request goes out
+ * in 1-RTT, and the server's certificate_required comes after it. The server processed nothing of it (RFC 9001 section
+ * 5.7), so the call goes over TCP, GET and POST alike, and fails there as over TCP: one fallback whose cause is the
+ * alert's TransportClosed (CRYPTO_ERROR 0x0100 + 116). Before, a POST failed with that TransportClosed.
+ *
+ * The order needs the server's whole first flight to leave before the client says more: before it validated the client's
+ * address the server sends at most three times what it received (RFC 9000 section 8.1), the client's Initial here. The
+ * relay counts both, and the test fails loudly when a larger certificate would make the server wait for the held bytes.
  */
 class ClientRefusedQuicHandshakeTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
-    /** Forwards UDP between one client and [upstream], the client's datagrams after the server's first held back [DELAY_MILLIS]. */
-    private class DelayRelay(
+    /**
+     * Forwards UDP between one client and [upstream]: the client's datagrams after the server's first are held until
+     * [release] (in order), or until [HOLD_BOUND_MILLIS] passed ([timedOut]). Counts the client's bytes before the hold
+     * and the server's while it lasts.
+     */
+    private class HoldRelay(
         upstream: InetSocketAddress,
     ) {
         private val down: DatagramChannel = DatagramChannel.open().bind(InetSocketAddress("127.0.0.1", 0))
         private val up: DatagramChannel = DatagramChannel.open().bind(InetSocketAddress("127.0.0.1", 0))
-        private val later = Executors.newSingleThreadScheduledExecutor()
+        private val target = upstream
+        private val lock = Any()
+        private val held = ArrayList<ByteBuffer>()
 
         @Volatile private var client: SocketAddress? = null
 
-        @Volatile private var serverAnswered = false
+        @Volatile private var holding = false
+
+        @Volatile private var released = false
+
+        /** The hold ended at its bound, not at [release]. */
+        @Volatile var timedOut = false
+
+        /** The client's bytes before the hold (its Initial), and the server's while it lasted. */
+        val clientBytesBefore =
+            java.util.concurrent.atomic
+                .AtomicLong()
+        val serverBytesWhileHeld =
+            java.util.concurrent.atomic
+                .AtomicLong()
 
         val port: Int get() = (down.localAddress as InetSocketAddress).port
 
+        /** Lets the held datagrams go, in order, and every later one at once. */
+        fun release() {
+            synchronized(lock) {
+                if (released) return
+                released = true
+                holding = false
+                releasedLatch.countDown()
+                for (b in held) runCatching { up.send(b, target) }
+                held.clear()
+            }
+        }
+
+        private val holdStarted = java.util.concurrent.CountDownLatch(1)
+        private val releasedLatch = java.util.concurrent.CountDownLatch(1)
+
+        private val bound =
+            thread(isDaemon = true, name = "hold-relay-bound") {
+                try {
+                    holdStarted.await()
+                    if (!releasedLatch.await(HOLD_BOUND_MILLIS, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                        timedOut = true
+                        release()
+                    }
+                } catch (_: InterruptedException) {
+                    // closed
+                }
+            }
+
         private val toServer =
-            thread(isDaemon = true, name = "delay-relay-up") {
+            thread(isDaemon = true, name = "hold-relay-up") {
                 while (true) {
                     val b = ByteBuffer.allocate(2048)
                     client = runCatching { down.receive(b) }.getOrNull() ?: break
                     b.flip()
-                    if (serverAnswered) {
-                        // in order: one executor thread, every datagram the same delay
-                        later.schedule({ runCatching { up.send(b, upstream) } }, DELAY_MILLIS, TimeUnit.MILLISECONDS)
-                    } else if (runCatching { up.send(b, upstream) }.isFailure) {
-                        break
+                    synchronized(lock) {
+                        if (holding) {
+                            held += b
+                            return@synchronized
+                        }
+                        if (!released) clientBytesBefore.addAndGet(b.remaining().toLong())
+                        runCatching { up.send(b, target) }
                     }
                 }
             }
 
         private val toClient =
-            thread(isDaemon = true, name = "delay-relay-down") {
+            thread(isDaemon = true, name = "hold-relay-down") {
                 val b = ByteBuffer.allocate(2048)
                 while (true) {
                     b.clear()
                     runCatching { up.receive(b) }.getOrNull() ?: break
-                    serverAnswered = true
                     b.flip()
+                    synchronized(lock) {
+                        if (!released) {
+                            holding = true
+                            holdStarted.countDown()
+                            serverBytesWhileHeld.addAndGet(b.remaining().toLong())
+                        }
+                    }
                     val to = client ?: continue
                     if (runCatching { down.send(b, to) }.isFailure) break
                 }
             }
 
         fun close() {
-            later.shutdownNow()
+            release()
+            holdStarted.countDown()
+            bound.interrupt()
             down.close()
             up.close()
             toServer.join()
             toClient.join()
+            bound.join()
         }
     }
 
@@ -113,7 +174,7 @@ class ClientRefusedQuicHandshakeTest {
                         post("/") { call.respondText("unreachable") }
                     }
                 }
-            val relay = DelayRelay(InetSocketAddress("127.0.0.1", port))
+            val relay = HoldRelay(InetSocketAddress("127.0.0.1", port))
             try {
                 val origin = "https://127.0.0.1:$port"
                 val store = InMemoryAltSvcStore()
@@ -140,6 +201,8 @@ class ClientRefusedQuicHandshakeTest {
                                                 val l = races.load()
                                                 if (races.compareAndSet(l, l + winner)) break
                                             }
+                                            // the race is over: the client's held Certificate, Finished and request may go
+                                            if (winner == HttpProtocolVersion.HTTP_3_0) relay.release()
                                         }
 
                                         override fun fallback(
@@ -158,6 +221,24 @@ class ClientRefusedQuicHandshakeTest {
                         }
                     }
                 val what = if (post) "POST" else "GET"
+                // the order holds only if the server's whole first flight left before the client said more: before address
+                // validation the server sends at most 3 times what it received (RFC 9000 section 8.1), here the client's
+                // Initial. With the test certificate the flight is about 2.5 KB for an Initial of 2.4 KB; one that fills the
+                // budget (within a datagram of it) is a certificate too large for this test, whose server then waits for the
+                // held bytes: it fails here by name, not by a changed order
+                val initial = relay.clientBytesBefore.get()
+                val flight = relay.serverBytesWhileHeld.get()
+                assertTrue(
+                    flight <= 3 * initial - 1200,
+                    "$what: the server's first flight ($flight bytes) fills its anti-amplification budget, 3 times the " +
+                        "client's Initial ($initial bytes): a larger certificate makes the server wait for the held bytes, and " +
+                        "the race is no longer HTTP/3's",
+                )
+                assertTrue(
+                    !relay.timedOut,
+                    "$what: the race did not end within $HOLD_BOUND_MILLIS ms of the hold (no raceEnded for HTTP/3): " +
+                        "the server's flight was $flight bytes for an Initial of $initial; got ${races.load()}: $e",
+                )
                 assertEquals(listOf(HttpProtocolVersion.HTTP_3_0), races.load(), "$what: HTTP/3 won the race: $e")
                 val fell = fallbacks.load().singleOrNull() ?: kotlin.test.fail("$what: one fallback, got ${fallbacks.load()}: $e")
                 assertTrue(
@@ -177,6 +258,7 @@ class ClientRefusedQuicHandshakeTest {
     @Test fun negative_aGetOnARefusedQuicHandshakeFailsAsOverTcp() = refused(post = false)
 
     private companion object {
-        const val DELAY_MILLIS = 300L
+        /** The hold's bound: a run whose race does not end fails with a message instead of hanging. */
+        const val HOLD_BOUND_MILLIS = 20_000L
     }
 }
