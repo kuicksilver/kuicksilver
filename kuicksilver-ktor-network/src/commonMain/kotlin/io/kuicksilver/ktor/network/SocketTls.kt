@@ -20,6 +20,7 @@ import io.ktor.utils.io.writer
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.io.ConnectionEndedException
+import io.kuicksilver.io.keptCause
 import io.kuicksilver.tls.Certificate
 import io.kuicksilver.tls.SessionCache
 import io.kuicksilver.tls.TlsConfig
@@ -259,7 +260,7 @@ public class TlsSocket private constructor(
         channel: ByteChannel,
         cause: Throwable,
     ): WriterJob {
-        channel.cancel(cause)
+        channel.cancel(keptCause(cause))
         @OptIn(DelicateCoroutinesApi::class)
         return GlobalScope.writer(Dispatchers.Unconfined, channel) {}
     }
@@ -273,7 +274,7 @@ public class TlsSocket private constructor(
         relay: WriterJob,
         cause: Throwable,
     ) {
-        relay.channel.cancel(cause)
+        relay.channel.cancel(keptCause(cause))
         relay.job.cancel()
     }
 
@@ -409,7 +410,7 @@ public class TlsSocket private constructor(
 
                         e is CancellationException -> {
                             // ended for the socket's end: the channel takes that end, not the pump's cancellation
-                            if (closeBegun || localEnd || socketCancelling()) channel.cancel(pumpEndCause())
+                            if (closeBegun || localEnd || socketCancelling()) channel.cancel(keptCause(pumpEndCause()))
                         }
 
                         appFailure -> {
@@ -419,7 +420,7 @@ public class TlsSocket private constructor(
                         // the session's output ended under this side's end (an abort closes it under the pump): no stream
                         // failed, and the application's channel gets that end, not the closed output's "connection closed"
                         closeBegun || localEnd -> {
-                            channel.cancel(pumpEndCause())
+                            channel.cancel(keptCause(pumpEndCause()))
                         }
 
                         // the transport failed under the pump: the peer's end
@@ -451,7 +452,7 @@ public class TlsSocket private constructor(
         channel: ByteChannel,
         cause: Throwable,
     ): ReaderJob {
-        channel.cancel(cause)
+        channel.cancel(keptCause(cause))
         @OptIn(DelicateCoroutinesApi::class)
         return GlobalScope.reader(Dispatchers.Unconfined, channel) {}
     }
@@ -465,7 +466,7 @@ public class TlsSocket private constructor(
         cause: Throwable,
     ) {
         if (pumpEnd == null) pumpEnd = cause
-        pump.channel.cancel(pumpEnd)
+        pump.channel.cancel(keptCause(pumpEnd))
         pump.job.cancel()
     }
 

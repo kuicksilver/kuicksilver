@@ -15,6 +15,7 @@ import io.ktor.utils.io.writeFully
 import io.ktor.websocket.WebSocketExtension
 import io.ktor.websocket.WebSocketExtensionFactory
 import io.kuicksilver.annotations.InternalKuicksilverApi
+import io.kuicksilver.io.keptCause
 import io.kuicksilver.ktor.network.websocket.DeflateDataException
 import io.kuicksilver.ktor.network.websocket.INFLATE_CHUNK
 import io.kuicksilver.ktor.network.websocket.MessageInflater
@@ -257,10 +258,10 @@ public fun guardWebSocketInput(
                 pongs?.inputEnded() // the peer ended its side in order: a held end of ours may go in order
                 out.flushAndClose()
             } else {
-                out.cancel(cause)
+                out.cancel(keptCause(cause))
             }
         } catch (cause: Throwable) {
-            out.cancel(cause)
+            out.cancel(keptCause(cause)) // the guard's own cancellation too: never read as the stream's end
         } finally {
             guard.close()
             pongs?.stop()

@@ -20,6 +20,7 @@ import io.kuicksilver.annotations.DelicateKuicksilverApi
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.io.keptCancellation
+import io.kuicksilver.io.keptCause
 import io.kuicksilver.native.Ksl
 import io.kuicksilver.native.KslConst
 import io.kuicksilver.native.KslException
@@ -885,7 +886,7 @@ public class TlsConnection private constructor(
         cause: Throwable,
         timeout: Duration = SHUTDOWN_TIMEOUT,
     ): Boolean {
-        outputChannel.cancel(cause)
+        outputChannel.cancel(keptCause(cause))
         if (closed || !canSendFailureAlert()) return false
         withTimeoutOrNull(timeout) { writerJob?.join() }
         return failureAlertSent
@@ -1731,7 +1732,7 @@ private class DeliverThenFail(
     }
 
     override fun cancel(cause: Throwable?) {
-        inner.cancel(cause)
+        inner.cancel(keptCause(cause)) // the application's or cancelInput's cause, a job's own cancellation too
     }
 }
 
