@@ -15,6 +15,7 @@ import io.kuicksilver.http3.message.MalformedMessage
 import io.kuicksilver.http3.message.PseudoHeaders
 import io.kuicksilver.http3.qpack.DecodeResult
 import io.kuicksilver.http3.qpack.QpackError
+import io.kuicksilver.io.keptCancellation
 import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.receivedAll
@@ -228,7 +229,9 @@ internal suspend fun H3Session.pumpBody(
             out.cancel(reason)
             trailers.completeExceptionally(reason)
         } else {
-            out.cancel(e)
+            // kept: the pump's own cancellation is a JobCancellationException, which ktor-io drops outside the coroutines
+            // debug mode, and the body read as complete (keptCancellation)
+            out.cancel(keptCancellation(e))
             trailers.cancel(e)
         }
         throw e
