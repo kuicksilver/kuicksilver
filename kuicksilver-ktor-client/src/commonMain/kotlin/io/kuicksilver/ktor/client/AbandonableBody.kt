@@ -1,10 +1,13 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
+@file:OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+
 package io.kuicksilver.ktor.client
 
 import io.ktor.client.request.HttpResponseData
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.InternalAPI
+import io.kuicksilver.io.keptCause
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.io.Source
@@ -36,7 +39,7 @@ internal class AbandonableBody(
     override fun cancel(cause: Throwable?) {
         // a body that failed (a reset, a lost connection) is not at its end either, but nothing is left to abandon
         val abandoned = !inner.isClosedForRead && inner.closedCause == null
-        inner.cancel(cause)
+        inner.cancel(keptCause(cause))
         if (abandoned) call.cancel(CancellationException("response body left unread", cause))
     }
 

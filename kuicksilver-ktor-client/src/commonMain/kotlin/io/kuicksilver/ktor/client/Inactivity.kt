@@ -1,5 +1,7 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
+@file:OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+
 package io.kuicksilver.ktor.client
 
 import io.ktor.client.plugins.SocketTimeoutException
@@ -7,6 +9,7 @@ import io.ktor.client.request.HttpRequestData
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.InternalAPI
+import io.kuicksilver.io.keptCause
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
@@ -163,7 +166,7 @@ internal class ActivityOutput(
     }
 
     override fun cancel(cause: Throwable?) {
-        delegate.cancel(cause)
+        delegate.cancel(keptCause(cause))
     }
 }
 
@@ -183,7 +186,7 @@ internal class ActivityInput(
     override suspend fun awaitContent(min: Int): Boolean = delegate.awaitContent(min).also { activity.tick() }
 
     override fun cancel(cause: Throwable?) {
-        delegate.cancel(cause)
+        delegate.cancel(keptCause(cause))
     }
 }
 
@@ -233,7 +236,7 @@ internal class ConsumedBody(
      */
     override fun cancel(cause: Throwable?) {
         cancelCause.compareAndSet(null, cause ?: kotlinx.io.IOException("the request body was cancelled"))
-        delegate.cancel(cause)
+        delegate.cancel(keptCause(cause))
     }
 
     private companion object {

@@ -1,5 +1,7 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
+@file:OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+
 package io.kuicksilver.ktor.client
 
 import io.ktor.client.plugins.HttpTimeoutCapability
@@ -12,6 +14,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.InternalAPI
 import io.ktor.utils.io.availableForRead
+import io.kuicksilver.io.keptCause
 import io.kuicksilver.tls.TlsConfig
 import io.kuicksilver.tls.TlsRole
 import io.kuicksilver.tls.TrustConfig
@@ -233,7 +236,7 @@ internal class SocketTimeoutChannel(
     }
 
     override fun cancel(cause: Throwable?) {
-        delegate.cancel(cause)
+        delegate.cancel(keptCause(cause))
     }
 }
 

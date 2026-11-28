@@ -40,6 +40,8 @@ import io.kuicksilver.http3.contentHandedToTransport
 import io.kuicksilver.http3.http3Request
 import io.kuicksilver.http3.runtime.cancelAndJoinSender
 import io.kuicksilver.http3.webTransport
+import io.kuicksilver.io.keptCancellation
+import io.kuicksilver.io.keptCause
 import io.kuicksilver.ktor.client.AbandonResponseKey
 import io.kuicksilver.ktor.client.Activity
 import io.kuicksilver.ktor.client.CallHeldBody
@@ -240,7 +242,7 @@ internal class TouchedBody(
     override fun cancel(cause: Throwable?) {
         buffer.clear()
         // a channel kept for a repeat is the repeat's; the repeat, or the call's end, ends it (KeptRequestBody)
-        if (!mark.kept) delegate.cancel(cause)
+        if (!mark.kept) delegate.cancel(keptCause(cause))
     }
 
     private companion object {
@@ -262,7 +264,7 @@ internal class KeptRequestBody(
     fun take(): ByteReadChannel? = if (taken.compareAndSet(false, true)) channel else null
 
     fun release(cause: Throwable?) {
-        if (taken.compareAndSet(false, true)) channel.cancel(cause)
+        if (taken.compareAndSet(false, true)) channel.cancel(keptCause(cause)) // the call's own cancellation too
     }
 }
 
@@ -3124,7 +3126,7 @@ internal class H3Pool(
             // a request refused before anything of it left (RequestNotProcessed.neverSent), or one a stall moved to TCP, keeps
             // its body unread for the retry, so nothing ended this attempt's channel: a writer filling it waited forever in the
             // call's context, and the call's Job, which releases the connection of the attempt that answered, never completed
-            if (body.isReplayable()) channel?.cancel(e)
+            if (body.isReplayable()) channel?.cancel(keptCause(e))
             throw e
         }
     }
@@ -3142,7 +3144,7 @@ internal class H3Pool(
         callContext[Job]?.invokeOnCompletion { cause ->
             // the call is over: an unread rest of the body is abandoned (STOP_SENDING); a reader still waiting sees why
             // (the request timeout, the caller's exception), not the stream's cancellation (found by the vendored contract)
-            if (cause != null) response.body.cancel(cause) // as the HTTP/1.1 body: closed with the call's own cancellation
+            if (cause != null) response.body.cancel(keptCause(cause)) // as the HTTP/1.1 body: closed with the call's own cancellation
             response.cancel()
             // the request no longer keeps this response through the abandon it was given (set below)
             data.attributes.remove(AbandonResponseKey)
@@ -3174,7 +3176,7 @@ internal class H3Pool(
         // the engine may drop this response (an alternative's 421) and send the request again: it is then abandoned at once,
         // whatever a ResponseAdapter made of its body
         data.attributes.put(AbandonResponseKey) { cause ->
-            bodyChannel.cancel(cause)
+            bodyChannel.cancel(keptCause(cause))
             response.cancel()
         }
         val responseBody: Any =
@@ -3183,7 +3185,7 @@ internal class H3Pool(
                     ?: bodyChannel
             } catch (e: Throwable) {
                 // a body handed to no one holds the call no longer
-                bodyChannel.cancel(e)
+                bodyChannel.cancel(keptCause(e))
                 throw e
             }
         return HttpResponseData(status, requestTime, headers, HttpProtocolVersion.HTTP_3_0, responseBody, callContext)
@@ -3486,7 +3488,15 @@ internal class H3Pool(
                 is OutgoingContent.WriteChannelContent -> {
                     CoroutineScope(callContext + CoroutineName("kuicksilver-h3-body"))
                         .writer {
-                            body.writeTo(channel)
+                            try {
+                                body.writeTo(channel)
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                // ktor's writer would end the channel with the job's own cancellation, which ktor-io drops
+                                // outside the coroutines debug mode: the sender read a clean end and sent the FIN, a cut
+                                // upload as complete. Kept, the sender resets the stream (RFC 9114 section 4.1.1)
+                                channel.cancel(keptCancellation(e))
+                                throw e
+                            }
                         }.channel
                 }
 

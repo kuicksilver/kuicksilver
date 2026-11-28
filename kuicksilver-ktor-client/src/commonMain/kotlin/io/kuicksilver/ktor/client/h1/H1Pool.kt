@@ -26,6 +26,7 @@ import io.ktor.utils.io.availableForRead
 import io.ktor.utils.io.discard
 import io.kuicksilver.http2.runtime.H2ClientConnection
 import io.kuicksilver.io.ConnectionEndedException
+import io.kuicksilver.io.keptCause
 import io.kuicksilver.ktor.client.Activity
 import io.kuicksilver.ktor.client.ActivityInput
 import io.kuicksilver.ktor.client.ActivityOutput
@@ -237,7 +238,7 @@ internal class H1Connection(
      * over (the peer's close_notify, or its bound); the output still says goodbye.
      */
     fun cancelInput(cause: Throwable) {
-        input.cancel(cause)
+        input.cancel(keptCause(cause))
     }
 
     /**
