@@ -28,6 +28,7 @@ import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.InternalAPI
+import io.ktor.utils.io.availableForRead
 import io.ktor.utils.io.charsets.TooLongLineException
 import io.ktor.utils.io.close
 import io.ktor.utils.io.copyAndClose
@@ -108,7 +109,14 @@ internal class H1Connection(
      */
     @kotlin.concurrent.Volatile
     var writer: Job? = null
+
+    /** The response whose first byte the writer has sent last: a response it names has started on the wire. */
+    @kotlin.concurrent.Volatile
+    var sending: ByteReadChannel? = null
 }
+
+/** Stops a handler whose request body was malformed: the pipeline, not the handler, then ends its response. */
+internal class MalformedBodyStop : CancellationException("the request body was malformed")
 
 /**
  * One request of an [H1Connection]: its body ([input]), its response ([output]), for an upgrade whether it happened and
@@ -194,6 +202,13 @@ internal var requestStartForTest: (suspend (ByteReadChannel) -> Unit)? = null
  */
 @kotlin.concurrent.Volatile
 internal var bodyReadForTest: (suspend (ByteReadChannel) -> Unit)? = null
+
+/**
+ * Runs as the pipeline starts to read a request body; what it throws is the read's failure (tests: a body read that fails
+ * otherwise than with an IOException, the pipeline's "malformed" path, while the handler runs).
+ */
+@kotlin.concurrent.Volatile
+internal var bodyReadStartForTest: (suspend () -> Unit)? = null
 
 private val PipelineName = CoroutineName("kuicksilver-h1-pipeline")
 private val PipelineWriterName = CoroutineName("kuicksilver-h1-pipeline-writer")
@@ -576,6 +591,9 @@ internal fun CoroutineScope.startH1Pipeline(
                     }
                     running.clear()
                 }
+                // set when the pipeline stopped the handler over a malformed body ([MalformedBodyStop]): the response is then the
+                // pipeline's to end, so the handler leaves it open
+                var responseLeftToPipeline = false
                 val handlerJob =
                     launch(requestContext, start = CoroutineStart.UNDISPATCHED) {
                         val handlerScope =
@@ -597,7 +615,9 @@ internal fun CoroutineScope.startH1Pipeline(
                         try {
                             handler(handlerScope, request)
                         } catch (cause: Throwable) {
-                            if (upgraded?.completeExceptionally(cause) == true) {
+                            if (cause is MalformedBodyStop) {
+                                responseLeftToPipeline = true
+                            } else if (upgraded?.completeExceptionally(cause) == true) {
                                 // the outcome of the upgrade was still open, so no response started (the response
                                 // settles it first): nothing to cut short, the connection then ends with a close, not a
                                 // reset that could destroy the responses before this one
@@ -607,7 +627,7 @@ internal fun CoroutineScope.startH1Pipeline(
                                 response.close(cause)
                             }
                         } finally {
-                            response.close()
+                            if (!responseLeftToPipeline) response.close()
                             upgraded?.complete(false)
                             endsConnection.complete(false)
                         }
@@ -702,12 +722,22 @@ internal fun CoroutineScope.startH1Pipeline(
                             // sees the failure through its read anyway, and two writers (or a close beside a write) on one
                             // ktor channel race on its write buffer (ktor-io's flushWriteBuffer). A handler still running past
                             // the send-stall bound fails the response instead. Then the rest of the body may still be coming
-                            val stopped =
-                                stopWriterBeforeClose(handlerJob, response, sendTimeout, IOException("the request body was malformed"))
+                            val malformed = IOException("the request body was malformed")
+                            val stopped = stopWriterBeforeClose(handlerJob, response, sendTimeout, malformed, MalformedBodyStop())
                             if (stopped && !response.isClosedForWrite) {
                                 runCatching {
-                                    response.writePacket(badRequestPacket(input.headMethod))
-                                    response.close()
+                                    // the pipeline is the response's only writer now: what the handler wrote and did not flush
+                                    // is moved by this coroutine, then counted
+                                    response.flush()
+                                    if (connection.sending !== response && response.availableForRead == 0) {
+                                        // nothing of the handler's response was written: the 400 is the answer
+                                        response.writePacket(badRequestPacket(input.headMethod))
+                                        response.close()
+                                    } else {
+                                        // part of a response is out or queued: a 400 after it would be read as its bytes, so
+                                        // the cut response fails (a reset once its first byte went out, RFC 9112 section 8)
+                                        response.cancel(malformed)
+                                    }
                                 }
                             }
                             linger()
@@ -1198,7 +1228,7 @@ private suspend fun pipelineWriterLoop(
         }
         val child = next.getOrNull() ?: break
         try {
-            child.copyToClient(connection.output, sendTimeout)
+            child.copyToClient(connection.output, sendTimeout) { connection.sending = child }
         } catch (failed: FailedBeforeItsFirstByte) {
             // nothing of this response went out, so the connection can end cleanly: the responses before it are whole on
             // the wire, and none after it is sent in its place (KTOR-10037; upstream Ktor stops its writer the same way)
@@ -1239,11 +1269,15 @@ private class ClientNotReading(
 private suspend fun ByteReadChannel.copyToClient(
     output: ByteWriteChannel,
     stall: Duration,
+    onFirstByte: () -> Unit = {},
 ) {
     var sent = false
     try {
         while (!isClosedForRead) {
-            if (readBuffer.transferTo(output.writeBuffer) > 0) sent = true
+            if (readBuffer.transferTo(output.writeBuffer) > 0 && !sent) {
+                sent = true
+                onFirstByte()
+            }
             // completedWithin: a flush the socket took as the stall deadline fired is progress, not a client that stopped
             completedWithin(stall) {
                 output.flush()
@@ -1355,6 +1389,7 @@ private suspend fun readRequestBody(
     requestBody: ByteChannel,
 ): BodyOutcome =
     try {
+        bodyReadStartForTest?.invoke()
         // complete before the handler can see the end: a chunked decoder closes its output itself
         body.framing.readBody(body.input, requestBody, body.input.allowBareLf) { body.complete = true }
         BodyOutcome.Complete
