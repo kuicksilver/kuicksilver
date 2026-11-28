@@ -36,6 +36,7 @@ import io.ktor.utils.io.discard
 import io.ktor.utils.io.writePacket
 import io.kuicksilver.ktor.network.connectionOptions
 import io.kuicksilver.ktor.network.fieldListElements
+import io.kuicksilver.ktor.network.stopWriterBeforeClose
 import io.kuicksilver.tls.completedWithin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -99,6 +100,14 @@ internal class H1Connection(
      */
     @kotlin.concurrent.Volatile
     var clientStoppedReading: Boolean = false
+
+    /**
+     * The pipeline's response writer, [output]'s only writer, once the pipeline has started: the engine stops it before the
+     * socket's close ends [output] (`stopWriterBeforeClose`), whose ktor-io close moves the channel's write buffer
+     * unsynchronized against a write running at that moment.
+     */
+    @kotlin.concurrent.Volatile
+    var writer: Job? = null
 }
 
 /**
@@ -428,6 +437,7 @@ internal fun CoroutineScope.startH1Pipeline(
             startPipelineWriter(actorChannel, timeout, sendTimeout, connection, unwritten, writerStopped) { why ->
                 pipelineJob.cancel(CancellationException(why))
             }
+        connection.writer = writerJob
         // what ends the wait for the next request head: the server stopping, or the writer having stopped
         val stopReading = Job()
         // the listener's draining job outlives every connection: its handler goes when this pipeline ends (review M1)
@@ -664,7 +674,7 @@ internal fun CoroutineScope.startH1Pipeline(
                     input.startBody(timeout, gate, bodyTimedOut)
                     val reader =
                         async(start = CoroutineStart.UNDISPATCHED) {
-                            readRequestBody(body, requestBody, response).also { bodyReadForTest?.invoke(input.sourceForTest) }
+                            readRequestBody(body, requestBody).also { bodyReadForTest?.invoke(input.sourceForTest) }
                         }
                     val outcome =
                         select {
@@ -688,7 +698,18 @@ internal fun CoroutineScope.startH1Pipeline(
                         }
 
                         BodyOutcome.Malformed -> {
-                            // the 400 for a broken chunked body: the rest of it may still be coming
+                            // the 400 for a broken body goes into the response once the handler, its writer, has stopped: it
+                            // sees the failure through its read anyway, and two writers (or a close beside a write) on one
+                            // ktor channel race on its write buffer (ktor-io's flushWriteBuffer). A handler still running past
+                            // the send-stall bound fails the response instead. Then the rest of the body may still be coming
+                            val stopped =
+                                stopWriterBeforeClose(handlerJob, response, sendTimeout, IOException("the request body was malformed"))
+                            if (stopped && !response.isClosedForWrite) {
+                                runCatching {
+                                    response.writePacket(badRequestPacket(input.headMethod))
+                                    response.close()
+                                }
+                            }
                             linger()
                             break
                         }
@@ -1332,7 +1353,6 @@ internal const val MAX_UNREAD_BODY_BYTES: Long = 256 * 1024
 private suspend fun readRequestBody(
     body: RequestBody,
     requestBody: ByteChannel,
-    response: ByteChannel,
 ): BodyOutcome =
     try {
         // complete before the handler can see the end: a chunked decoder closes its output itself
@@ -1350,9 +1370,8 @@ private suspend fun readRequestBody(
         requestBody.close(ChannelReadException("Failed to read request body", cause))
         throw cause
     } catch (cause: Throwable) {
+        // the 400 is the pipeline's to write, once the handler (the response's writer) has stopped
         requestBody.close(ChannelReadException("Failed to read request body", cause))
-        response.writePacket(badRequestPacket(body.input.headMethod))
-        response.close()
         BodyOutcome.Malformed
     } finally {
         requestBody.close()

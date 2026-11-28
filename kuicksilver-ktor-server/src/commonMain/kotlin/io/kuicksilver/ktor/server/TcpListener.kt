@@ -32,6 +32,7 @@ import io.kuicksilver.ktor.network.engineSelector
 import io.kuicksilver.ktor.network.openDeliveringReadChannel
 import io.kuicksilver.ktor.network.setCloseTimeout
 import io.kuicksilver.ktor.network.stopAwaitingPeerCloseOn
+import io.kuicksilver.ktor.network.stopWriterBeforeClose
 import io.kuicksilver.ktor.network.tlsServer
 import io.kuicksilver.ktor.server.h1.H1Address
 import io.kuicksilver.ktor.server.h1.H1Call
@@ -541,6 +542,7 @@ internal fun KuicksilverApplicationEngine.startTcp(
                                 } finally {
                                     // a client cut for not reading has had the stall deadline already: no second one for the close
                                     val stall = if (connection?.clientStoppedReading == true) Duration.ZERO else sendTimeout
+                                    connection?.let { stopH1Writer(it, sendTimeout) }
                                     closeWithin(sock, { sock.abort() }, stall)
                                     events.emit("connectionClosed") { connectionClosed(HttpProtocolVersion.HTTP_1_1, remote) }
                                 }
@@ -920,6 +922,25 @@ private suspend fun drainedWhileMoving(
             quiet = Duration.ZERO
         }
     }
+}
+
+/**
+ * Stops [connection]'s response writer before its socket closes. The pipeline ends before the writer only when it was
+ * cancelled (the server's hard stop, the engine's own bound): the writer may then still be inside a write of the
+ * response it streams, and the socket's close ends the write channel with ktor-io's close(), which moves the channel's
+ * write buffer to the socket's writer unsynchronized against that write. The two change one kotlinx-io Buffer at once, and
+ * a segment of kotlinx-io's pool (the process's, on the JVM and Android) can be recycled while the write still fills it:
+ * another connection's buffer may then take it. The writer is cancelled and awaited (it ends at its next flush, each
+ * bounded by [bound], the send-stall deadline), and what it ends the output with is its own: a cancelled writer fails the
+ * output, and the cut response ends with a reset, never a FIN that would make a close-delimited body look whole (RFC 9112
+ * sections 6.3 and 8). A writer still running past [bound] is cut off the same way, with a failure and without the move.
+ */
+internal suspend fun stopH1Writer(
+    connection: H1Connection,
+    bound: Duration,
+) {
+    val writer = connection.writer ?: return
+    stopWriterBeforeClose(writer, connection.output, bound, IOException("the connection is closing: the response was cut"))
 }
 
 /** How often [closeWithin] looks at a closing socket's progress. */
