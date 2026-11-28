@@ -153,6 +153,40 @@ class ClientOrderlyCloseTest {
         }
 
     /**
+     * The socket timeout fires while a streamed request body is still being sent (it wrote its first KiB and then waits). The
+     * watchdog must not end the TLS session's output in order beside the body's writer: ktor-io's flushAndClose moves the
+     * channel's write buffer without a lock, against a write that may be running. A request cut mid-body is closed hard: the
+     * call fails with SocketTimeoutException (no NullPointerException from a buffer), no orderly close runs, and the server
+     * sees a truncation, not a close_notify that would end the cut body as if whole.
+     */
+    @Test fun negative_aSocketTimeoutUnderABodyMidSendClosesHard() =
+        clientTest {
+            val clean = CompletableDeferred<Boolean>()
+            tlsH1WithSilentUdp(silentUdp = false, handler = { _, input, _ ->
+                readRequest(input)
+                clean.complete(input.endsCleanly())
+            }) { port ->
+                testClient(block = { install(HttpTimeout) { socketTimeoutMillis = 300 } }).use { c ->
+                    var orderly = 0
+                    engine(c).h1.orderlyCloseTookForTest = { orderly++ }
+                    val body =
+                        object : io.ktor.http.content.OutgoingContent.WriteChannelContent() {
+                            override suspend fun writeTo(channel: ByteWriteChannel) {
+                                channel.writeFully(ByteArray(1024))
+                                channel.flush()
+                                kotlinx.coroutines.awaitCancellation() // mid-body: the rest never comes
+                            }
+                        }
+                    val e = runCatching { c.post("https://127.0.0.1:$port/up") { setBody(body) } }.exceptionOrNull()
+                    assertTrue(e is io.ktor.client.network.sockets.SocketTimeoutException, "failed with $e")
+                    assertFalse(generateSequence<Throwable>(e) { it.cause }.any { it is NullPointerException }, "a buffer failed: $e")
+                    assertFalse(withTimeout(10.seconds) { clean.await() }, "the server saw a close_notify after a cut body")
+                    assertEquals(0, orderly, "the connection was closed in order under the body's writer")
+                }
+            }
+        }
+
+    /**
      * The socket timeout fires on time against a hung server that never answers our close_notify: the orderly close runs
      * behind the call (its reader is cut at once), not in front of its SocketTimeoutException. Counted from the moment the
      * server read the request (the socket timeout's own start, near enough), the timeout of 300 ms surfaces within 10 s;
