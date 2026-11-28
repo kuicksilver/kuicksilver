@@ -134,7 +134,14 @@ public class TlsConnection private constructor(
      */
     public val input: ByteReadChannel get() = inputView
 
-    /** Plaintext to the peer. Closing it sends `close_notify`. */
+    /**
+     * Plaintext to the peer. Closing it sends `close_notify`; cancelling it with a cause fails the connection instead (no
+     * `close_notify`; an alert where OpenSSL can send one). On Android and a JVM without -ea a job's own cancellation (a
+     * `JobCancellationException`, as Ktor's `writer {}` or `use` hand it on under a cancelled job) is not kept as a cause by
+     * this ktor-io channel: cancelled with one, the output ends as if closed, with `close_notify`. Cancel it with a plain
+     * `CancellationException` that carries the job's (`CancellationException(e.message, e)`), or another failure, to cut
+     * the stream.
+     */
     public val output: ByteWriteChannel get() = outputChannel
 
     /**
