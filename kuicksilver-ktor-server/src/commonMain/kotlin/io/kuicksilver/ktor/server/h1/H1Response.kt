@@ -26,6 +26,8 @@ import io.ktor.utils.io.cancel
 import io.ktor.utils.io.close
 import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writePacket
+import io.kuicksilver.http3.runtime.KeptCauseWriteChannel
+import io.kuicksilver.io.keptCause
 import io.kuicksilver.ktor.network.DEFAULT_WEBSOCKET_MAX_MESSAGE_SIZE
 import io.kuicksilver.ktor.network.fieldListElements
 import io.kuicksilver.ktor.network.isWebSocketFrameCut
@@ -422,8 +424,8 @@ internal class H1Response(
      */
     private fun failResponse(cause: Throwable) {
         if (bodyDiscarded || !headWritten) return
-        chunkedChannel?.close(cause)
-        output.close(cause)
+        chunkedChannel?.close(keptCause(cause))
+        output.close(keptCause(cause))
     }
 
     /** Set once the response head is in [output]: from then on a failed response can only be cut short ([failResponse]). */
@@ -450,7 +452,10 @@ internal class H1Response(
         chunkedChannel = chunkedOutput
         chunkedJob = encoderJob.job
 
-        return chunkedOutput
+        // the encoder's channel is ktor-io's own: ended with a job's cancellation (Ktor's `use` under a cancelled call),
+        // which ktor-io drops outside the coroutines debug mode, the encoder took the cut content for whole and wrote the
+        // last chunk (RFC 9112 section 7.1). Kept, the encoder fails the response instead
+        return KeptCauseWriteChannel(chunkedOutput)
     }
 }
 

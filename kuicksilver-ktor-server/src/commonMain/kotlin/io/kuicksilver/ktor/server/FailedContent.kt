@@ -1,5 +1,7 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
+@file:OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+
 package io.kuicksilver.ktor.server
 
 import io.ktor.server.engine.BaseApplicationResponse
@@ -8,6 +10,7 @@ import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.InternalAPI
 import io.ktor.utils.io.copyTo
 import io.ktor.utils.io.discard
+import io.kuicksilver.io.keptCause
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -52,7 +55,7 @@ private class FailureIsNoEnd(
         }
 
     override fun cancel(cause: Throwable?) {
-        inner.cancel(cause)
+        inner.cancel(keptCause(cause))
     }
 
     private fun failure(cause: Throwable): Throwable =

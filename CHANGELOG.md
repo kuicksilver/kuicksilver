@@ -2289,6 +2289,19 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   Found on the API 35 emulator by `SocketTlsTest.negative_aCancelledSocketContextEndsTheRelayAndThePump`; the JVM tests run in debug
   mode, where the copy survives (`TlsConnectionTest.negative_aCancelledJobFailsTheInputWithACauseEveryRuntimeKeeps`
   checks the cause's type).
+- A body cut by a job's own cancellation passed for a complete one on Android (and on a JVM without assertions;
+  Kotlin/Native was not affected, its `JobCancellationException` is not copyable), the same drop as in the TLS entry
+  above, in every layer that hands such a cause to a Ktor channel. A response body read in another coroutine than its cancelled call ended cleanly instead of
+  failing, over HTTP/1.1 and HTTP/3; a streamed upload whose writer was cancelled went out whole: over HTTP/1.1 with the
+  last chunk (RFC 9112 sections 7.1 and 8), over HTTP/3 with the FIN instead of a reset (RFC 9114 section 4.1.1); on the
+  server, content cut by a cancellation (Ktor's `use` of the response channel under a cancelled writer) got the last chunk,
+  a FIN after a close-delimited response, END_STREAM on HTTP/2 (RFC 9113 section 8.1) or a FIN on HTTP/3. Every such
+  cause is now kept (`keptCause`/`keptCancellation` in `io.kuicksilver.io`, internal, shared from `kuicksilver-native`):
+  readers fail with a `CancellationException` that carries the job's, an upload or a response cut this way is reset
+  (the connection, RST_STREAM, RESET_STREAM H3_REQUEST_CANCELLED), and the engines' response channels and the HTTP/3 and
+  WebTransport output channels keep a cancellation the application or Ktor ends them with (`KeptCauseWriteChannel`).
+  A `withTimeout`'s `TimeoutCancellationException` keeps its type. `JobCancellationCauseTest` and the job-cancellation
+  cases of `ServerFailedChannelResponseTest` fail on the previous engine with `-Dkotlinx.coroutines.debug=off`.
 - HTTP/1.1 client, a streamed upload the server stopped taking: the call could fail with
   `ClosedByteChannelException` ("connection closed") instead of its `SocketTimeoutException`. The timeout's expiry
   closes the connection under the stalled body, whose write then fails too, and that failure, preferred as the call's

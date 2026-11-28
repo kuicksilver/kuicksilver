@@ -18,6 +18,7 @@ import io.ktor.server.request.encodeParameters
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.InternalAPI
 import io.kuicksilver.http2.runtime.H2ServerStream
+import io.kuicksilver.io.keptCause
 import io.kuicksilver.ktor.server.h1.RequestBodyTimeout
 import io.kuicksilver.ktor.server.h3.authorityHost
 import io.kuicksilver.ktor.server.h3.authorityPort
@@ -123,6 +124,6 @@ internal class IdleBoundedBody(
     }
 
     override fun cancel(cause: Throwable?) {
-        delegate.cancel(cause)
+        delegate.cancel(keptCause(cause))
     }
 }

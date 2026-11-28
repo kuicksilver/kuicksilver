@@ -5,6 +5,8 @@
 // section is read by the field-line grammar and discarded instead of failing with "Expected CR", a body that ends before its last chunk fails, and
 // the chunk-size line is parsed by the grammar of RFC 9112 section 7.1 (Ktor skipped a bare CR anywhere in it).
 // Kept identical with kuicksilver-ktor-client's h1/ChunkedBody.kt (the two engines share no module above ktor-network).
+@file:OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+
 package io.kuicksilver.ktor.server.h1
 
 import io.ktor.utils.io.ByteReadChannel
@@ -13,6 +15,7 @@ import io.ktor.utils.io.InternalAPI
 import io.ktor.utils.io.close
 import io.ktor.utils.io.copyTo
 import io.ktor.utils.io.readByte
+import io.kuicksilver.io.keptCause
 import kotlinx.io.EOFException
 import kotlinx.io.IOException
 
@@ -58,7 +61,9 @@ internal suspend fun decodeChunkedBody(
             out.flush()
         }
     } catch (t: Throwable) {
-        out.close(readerFailure(t))
+        // kept (keptCause): a reader cancelled with its call or connection would otherwise end [out] with a job's own
+        // cancellation, which ktor-io drops outside the coroutines debug mode, and the finally's close read as the body's end
+        out.close(keptCause(readerFailure(t)))
         throw t
     } finally {
         out.flushAndClose()
