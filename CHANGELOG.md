@@ -1799,14 +1799,6 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
-- Client engine (HTTP/1.1 over TCP or TLS): a connection closed while a writer of its own still wrote to it (a
-  request body sent alongside the response, a WebSocket session's writer) could corrupt kotlinx-io's buffers. The
-  socket's close moved the application channel's write buffer to the socket's writer while that write filled it, so the
-  close failed with a NullPointerException, the stream was cut or left waiting, and a segment sent and recycled under the
-  write could come back from kotlinx-io's pool to another channel of the process (an HTTP/1.1 read loop then failed the
-  same way). A socket's close now ends an auto-flushing application channel (the client engine's) without that move; the
-  bytes written before it are sent, then the FIN. Channels without auto-flush (the server engine's) keep ktor-io's close,
-  which sends bytes written but not yet flushed.
 - QUIC: when a handshake's active address came back to where the client is, the resend of what had gone to the other
   address owed a PTO probe in each space, so its first datagram went out above the congestion window although no
   probe timer had expired (RFC 9002 section 7: only "on a PTO timer expiration ... or when entering recovery"). The
@@ -3381,6 +3373,35 @@ QUIC loss recovery and congestion control (RFC 9002 review):
 
 ### Security
 
+- Client and server engines, TLS sockets: a connection's write channel could be closed, flushed or aborted from one
+  coroutine while another was still writing to it. ktor-io 3.6.1's `close()`, `flushAndClose()` and `flush()` move the
+  channel's write buffer without a lock, and its writer fills that buffer without one, so the two changed one kotlinx-io
+  buffer at once. **Impact: on the JVM and Android, possible cross-connection data exposure.** A pooled buffer segment
+  could be recycled while the stale write still filled it, and kotlinx-io pools segments for the whole process, so
+  another connection's buffer could take it: bytes meant for one peer could be sent to another, or overwrite what another
+  connection was sending or had received. On Kotlin/Native (no process-wide pool) the corruption stays within the
+  connection: a cut, reordered or corrupted stream. A symptom was a NullPointerException in kotlinx-io's `Buffer.write`
+  from the close, with the stream then cut or left waiting. The sites:
+  - Client engine (HTTP/1.1 over TCP or TLS): a socket's close under a writer of the engine's own (a request body sent
+    alongside the response, a WebSocket session's writer). A socket's close now ends an auto-flushing application channel
+    (the client engine's) with `cancel(null)`, ktor-io's clean end without the move; what was written before it is sent,
+    then the FIN.
+  - Server engine, HTTP/2 (and the client's): a transport lost or aborted (a reset read, the engine's send-stall and idle
+    bounds, the in-order close bound passed) was closed at once, under the frame writer. The transport is now closed by the
+    frame writer itself as it ends, once cancelled; a writer still inside a write after 2 s is cut off with `cancel(null)`.
+  - Server engine, HTTP/1.1: a hard stop closed the socket while the pipeline's writer could still stream a response. The
+    writer is now stopped first (bounded by the send-stall deadline), and the cut response ends with a reset, never a FIN.
+    An upgraded session cancelled under its writer, and a malformed request body under a running handler, no longer close
+    or write the channel beside that writer.
+  - TLS sockets (`TlsSocket`) and the client's orderly close: the raw socket's channel was closed after close_notify, after
+    the session's close and after a failure alert while the session's drainer pump could still write it. It is now closed
+    under the session's drain lock (`TlsConnection.closeTransportOutput`). A client's socket timeout no longer ends the TLS
+    session's output from its watchdog while the call may write its request; the call's own failure does.
+  - Sockets (JVM, Android, Native): an abort ended the application's channel like a close, with the move; it now drops
+    what is queued with `cancel(null)`.
+
+  Channels without auto-flush (the server engine's) keep ktor-io's close when their writer has ended, so bytes written
+  but not yet flushed are still sent.
 - TLS, CRLs (`AnchoredCa(roots, crls)`): a peer's certificate can no longer make the CRL check cost CPU in proportion to
   the configured CRLs times its distribution points (CVE-2026-121482). OpenSSL 4.1.0 built the full name of each relative
   CRL distribution point again for every CRL of the certificate's issuer that has an issuingDistributionPoint, before any
