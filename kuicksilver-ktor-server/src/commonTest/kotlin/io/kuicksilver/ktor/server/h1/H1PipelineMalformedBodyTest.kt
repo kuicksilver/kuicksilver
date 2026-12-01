@@ -35,8 +35,9 @@ import kotlin.time.Duration.Companion.seconds
  * [bodyReadStartForTest].
  */
 class H1PipelineMalformedBodyTest {
-    @AfterTest fun resetHook() {
+    @AfterTest fun resetHooks() {
         bodyReadStartForTest = null
+        responseMovedForTest = null
     }
 
     private class Seen(
@@ -47,6 +48,7 @@ class H1PipelineMalformedBodyTest {
     /** Runs [handler] for a POST whose body read fails once [beforeTheFault] (given what the client received) returns. */
     private fun TestScope.malformedUnder(
         beforeTheFault: suspend (received: StringBuilder) -> Unit,
+        afterTheFault: () -> Unit = {},
         handler: suspend H1RequestScope.(Request) -> Unit,
     ): Seen {
         val toServer = ByteChannel()
@@ -78,6 +80,8 @@ class H1PipelineMalformedBodyTest {
             ended = true
         }
         runCurrent()
+        afterTheFault()
+        runCurrent()
         advanceTimeBy(10.seconds) // past the linger after the refusal, well inside the idle and body deadlines
         runCurrent()
         assertTrue(ended, "the connection did not end: '$text'")
@@ -103,6 +107,34 @@ class H1PipelineMalformedBodyTest {
                 }
             assertEquals(partial, seen.text, "the client got something after the handler's partial response")
             assertFalse("400" in seen.text, "a 400 was appended to a started response")
+            assertNotNull(seen.failure, "the cut response ended cleanly, as if whole")
+        }
+
+    /**
+     * The window between the writer's move of a response's first bytes and their flush: the pipeline's decision comes while
+     * the writer holds the handler's bytes. Before, the pipeline looked at the response's reader side (nothing queued: the
+     * writer had moved it) and at the writer's first-byte mark (not set yet), wrote its 400 after the partial 2xx, and the
+     * client read the 400 as the rest of that response. The pipeline now decides from the handler's own count and a claim
+     * the writer makes before its first byte: the response is cut, no 400 follows it.
+     */
+    @Test fun negative_aMalformedBodyInTheWritersFirstByteWindowGetsNo400() =
+        runTest {
+            val partial = "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\npartial"
+            val moved = Job()
+            val release = Job()
+            responseMovedForTest = {
+                moved.complete()
+                release.join() // the writer holds the moved bytes, not flushed yet
+            }
+            val seen =
+                malformedUnder({ moved.join() }, afterTheFault = { release.complete() }) { request ->
+                    request.release()
+                    output.writeStringUtf8(partial)
+                    output.flush()
+                    awaitCancellation()
+                }
+            assertFalse("400" in seen.text, "a 400 followed the partial response: '${seen.text}'")
+            assertTrue(partial.startsWith(seen.text), "the client got something else than a prefix of the response: '${seen.text}'")
             assertNotNull(seen.failure, "the cut response ended cleanly, as if whole")
         }
 
