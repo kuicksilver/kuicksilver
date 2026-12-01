@@ -3255,6 +3255,7 @@ kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TcpSocketsTe
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TcpSocketsTest.negative_ipv6ListenerDoesNotAcceptIpv4
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TlsFailedStreamTest.aCompleteTlsStreamEndsCleanly
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TlsFailedStreamTest.aFailedSessionReachesTheReaderAsItsTlsException
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TlsFailedStreamTest.negative_aCancelledStreamEndsWithInternalError
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TlsFailedStreamTest.negative_aFailedTlsStreamEndsWithInternalError
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TlsFailedStreamTest.negative_aResetBeforeTheReaderOpensIsNotACleanEnd
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TlsFailedStreamTest.negative_aStreamFailingAsTheCloseBeginsEndsWithInternalError

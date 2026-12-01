@@ -10,7 +10,6 @@ import io.ktor.network.sockets.openReadChannel
 import io.ktor.network.sockets.openWriteChannel
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
-import io.ktor.utils.io.close
 import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.writeByte
 import io.ktor.utils.io.writeFully
@@ -67,6 +66,20 @@ class TlsFailedStreamTest {
     @Test fun negative_aStreamFailingAsTheCloseBeginsEndsWithInternalError() {
         val seen = exchange(fail = true, failAsThePumpTakes = true)
         assertNull(seen, "the client of a failed TLS stream saw $seen, not an error")
+        var cause = failure
+        while (cause != null && cause !is TlsException.AlertReceived) cause = cause.cause
+        assertEquals(80, cause?.code, "the client failed with $failure, not internal_error")
+    }
+
+    /**
+     * The same for an application's stream cut by a CancellationException (a handler cancelled, or a cause the engines
+     * keep as a cancellation, keptCause): the write pump took the cancellation for its own and ended without failing the
+     * stream, so the close sent close_notify after the cut stream (a clean end after 0 bytes). RFC 9846 section 6.1: a
+     * failed stream gets an alert.
+     */
+    @Test fun negative_aCancelledStreamEndsWithInternalError() {
+        val seen = exchange(fail = true, cutWith = CancellationException("the handler was cancelled"))
+        assertNull(seen, "the client of a cancelled TLS stream saw $seen, not an error")
         var cause = failure
         while (cause != null && cause !is TlsException.AlertReceived) cause = cause.cause
         assertEquals(80, cause?.code, "the client failed with $failure, not internal_error")
@@ -143,6 +156,7 @@ class TlsFailedStreamTest {
     private fun exchange(
         fail: Boolean,
         failAsThePumpTakes: Boolean = false,
+        cutWith: Throwable = IOException("the handler failed"),
     ): String? =
         runBlocking {
             val selector = SelectorManager(Dispatchers.IO)
@@ -194,7 +208,7 @@ class TlsFailedStreamTest {
                         out.writeFully(ByteArray(64 shl 10))
                         out.flush()
                     }.onFailure { if (!failAsThePumpTakes) throw it }
-                    if (fail) out.close(IOException("the handler failed")) else out.flushAndClose()
+                    if (fail) out.cancel(cutWith) else out.flushAndClose()
                     sock.close()
                     val seen = client.await()
                     server.close()
