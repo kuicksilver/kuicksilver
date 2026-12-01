@@ -160,6 +160,9 @@ public class TlsSocket private constructor(
     /** The application's side of [attachedWriter], as given to [attachForWriting] (closeFromSocketClose). */
     @Volatile private var attachedChannel: ByteChannel? = null
 
+    /** The writer of [attachedChannel] its owner named ([guardWriteChannel]). */
+    @Volatile internal var writerGuard: WriterGuard? = null
+
     @Volatile private var closing = false
 
     /** Set once [close] began (not by an abort): [attachForReading], on any thread, then starts no relay. */
@@ -565,7 +568,8 @@ public class TlsSocket private constructor(
                 }
                 tls.cancelInput(CancellationException("the TLS socket is closed: nothing more is read"))
                 attachedWriter?.let { rj ->
-                    runCatching { attachedChannel?.closeFromSocketClose() ?: rj.channel.flushAndClose() }
+                    // attachedChannel is stored before attachedWriter (attachForWriting), so it is there whenever the writer is
+                    runCatching { attachedChannel?.closeFromSocketClose(writerGuard) }
                     rj.job.join()
                 }
                 // a server's FIN follows its close_notify at once, and the client's close_notify (or its FIN) is awaited
@@ -574,14 +578,17 @@ public class TlsSocket private constructor(
                 // for the server's close_notify, as before
                 val finAtOnce: (suspend () -> Unit)? =
                     if (server) {
-                        { runCatching { rawOut.flushAndClose() } }
+                        // under the session's drain lock: the drainer pump may still write rawOut (closeTransportOutput)
+                        { runCatching { tls.closeTransportOutput() } }
                     } else {
                         null
                     }
                 tls.shutdown(drainTimeout = bound, stopAwaitingPeer = stopAwaitingPeer, afterSent = finAtOnce)
             } finally {
                 tls.close()
-                runCatching { rawOut.flushAndClose() } // everything handed to the socket's write channel reaches the wire before FIN
+                // everything handed to the socket's write channel reaches the wire before FIN; under the session's drain lock,
+                // since close() does not wait for the pumps, which may still be inside a drain into rawOut
+                runCatching { tls.closeTransportOutput() }
                 raw.close()
             }
         }
@@ -650,7 +657,8 @@ public class TlsSocket private constructor(
             // sends is read and dropped until it closes (lingerAfterAlert, once the session's pumps no longer read), bounded
             val closed =
                 withTimeoutOrNull(ALERT_CLOSE_TIMEOUT) {
-                    runCatching { rawOut.flushAndClose() }
+                    // under the drain lock: the session's close above does not wait for the drainer pump (closeTransportOutput)
+                    runCatching { tls.closeTransportOutput() }
                     tls.closeAndAwaitPumps()
                     rawIn.lingerAfterAlert(ALERT_LINGER)
                     raw.close()
@@ -729,6 +737,9 @@ public class TlsSocket private constructor(
                     }
                 } catch (t: Throwable) {
                     try {
+                        // no session came out of the handshake, so no pump of one writes rawOut: a session that was built has
+                        // ended it already under its drain lock (TlsConnection.closeTransportOutput), and this ends it for a
+                        // handshake that failed before one was (a context that could not be made, a ClientHello not in time)
                         runCatching { rawOut.flushAndClose() }
                         // not after the handshake's own deadline (a silent peer has nothing in flight to protect the alert
                         // from) nor when the caller was cancelled (a stop, its own deadline)

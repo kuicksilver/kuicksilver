@@ -22,6 +22,13 @@ import kotlin.time.Duration
  * issue KTOR-10017, security, under coordinated disclosure). An IPv4-mapped IPv6 address
  * (`::ffff:a.b.c.d`) is connected over IPv4, as the JVM does. A positive [receiveBufferSize] sets `SO_RCVBUF` before the
  * connect (tests of slow readers bound what the kernel takes for them); 0 keeps the system's default.
+ *
+ * Closing: the socket's [Socket.close] ends the write channel opened with `openWriteChannel()`. A channel without autoFlush
+ * is ended with ktor-io's close(), which sends what was written and not yet flushed but moves the channel's write buffer
+ * without a lock: close the socket only after the coroutine that writes that channel has ended (joined, or it is the one
+ * closing), or name that coroutine with [guardWriteChannel], which then ends the channel without the move while it runs (a
+ * close beside a running write is unsafe; see the Security entry of the changelog). An auto-flushing channel and [abort]
+ * never move.
  */
 @InternalKuicksilverApi
 public expect suspend fun connectTcp(
@@ -36,6 +43,13 @@ public expect suspend fun connectTcp(
  * writing through Kuicksilver's own writer as [connectTcp]'s do; on Kotlin/Native a
  * socket of this module that binds the exact address (a connector on `::1` listens on `::1` only), instead of ktor-network's
  * native bind (Ktor issue KTOR-10017, security, under coordinated disclosure).
+ *
+ * Closing: the socket's [Socket.close] ends the write channel opened with `openWriteChannel()`. A channel without autoFlush
+ * is ended with ktor-io's close(), which sends what was written and not yet flushed but moves the channel's write buffer
+ * without a lock: close the socket only after the coroutine that writes that channel has ended (joined, or it is the one
+ * closing), or name that coroutine with [guardWriteChannel], which then ends the channel without the move while it runs (a
+ * close beside a running write is unsafe; see the Security entry of the changelog). An auto-flushing channel and [abort]
+ * never move.
  */
 @InternalKuicksilverApi
 public expect suspend fun bindTcp(

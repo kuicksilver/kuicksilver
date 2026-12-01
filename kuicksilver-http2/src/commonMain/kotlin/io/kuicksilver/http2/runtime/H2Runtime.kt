@@ -31,6 +31,8 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
@@ -286,9 +288,17 @@ internal class H2Runtime(
     @Volatile var idleSince: Long = clock()
         private set
 
+    /**
+     * The frame writer, [output]'s only writer: the transport is closed from it, or once it has ended ([closeTransportHard]).
+     * Set before the reader starts, whose loss of the input closes the transport.
+     */
+    @Volatile var writer: Job? = null
+        private set
+
+    @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class) // ATOMIC: a writer cancelled before it ran still closes the transport
     fun start() {
+        writer = scope.launch(CoroutineName("kuicksilver-h2-writer"), start = CoroutineStart.ATOMIC) { writeLoop() }
         scope.launch(CoroutineName("kuicksilver-h2-reader")) { readLoop() }
-        scope.launch(CoroutineName("kuicksilver-h2-writer")) { writeLoop() }
         scope.launch(CoroutineName("kuicksilver-h2-timer")) { timerLoop() }
     }
 
@@ -804,6 +814,9 @@ internal class H2Runtime(
         var drained = false
         try {
             while (true) {
+                // a hard close cancelled the writer ([closeTransportHard]): writes into an output with room never suspend, so
+                // the cancellation is looked at here, not only at the next wait
+                currentCoroutineContext().ensureActive()
                 writerPassForTest?.invoke()
                 val n = withCore { poll(buf, 0, clock()) }
                 if (n > 0) {
@@ -893,7 +906,7 @@ internal class H2Runtime(
         try {
             if (first) withCore { goAway(Http2ErrorCode.INTERNAL_ERROR, ByteArray(0), graceful = false, now = clock()) }
         } finally {
-            if (inOrder) closeWithinBound() else closeTransportOnce(graceful = false)
+            if (inOrder) closeWithinBound() else closeTransportHard()
         }
     }
 
@@ -911,10 +924,46 @@ internal class H2Runtime(
             try {
                 drained = withTimeoutOrNull(IN_ORDER_CLOSE_BOUND) { closed.await() } != null
             } finally {
-                if (!drained) closeTransportOnce(graceful = false)
+                if (!drained) closeTransportHard()
             }
         }
     }
+
+    /**
+     * Closes the transport at once, from outside the writer (a loss the reader found, the engine's abort, the in-order bound
+     * passed): the writer is cancelled and closes the transport itself as it ends ([writeLoop]'s finally), with nothing
+     * written after the close. The transport's close ends [output], and ktor-io's close of a channel without autoFlush (a
+     * server engine's `openWriteChannel()`) first moves the channel's write buffer to the socket's writer: unsynchronized
+     * against a write running at that moment, the two change one kotlinx-io Buffer at once, a segment can go back to
+     * kotlinx-io's pool (the process's, on the JVM and Android) while the write still fills it, and another connection's
+     * buffer takes it. A writer that has not ended after [WRITER_STOP_BOUND] (a write that does not return) is cut off:
+     * [output] is ended with `cancel(null)`, which touches neither buffer (what the writer had not flushed is dropped, as by
+     * any hard close), and the transport is closed; the transport's own close then finds [output] ended and moves nothing.
+     */
+    @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class) // CoroutineStart.ATOMIC: the wait's finally runs even if never started
+    private fun closeTransportHard() {
+        val w = writer
+        if (w == null || w.isCompleted) {
+            closeTransportOnce(graceful = false)
+            return
+        }
+        w.cancel()
+        if (!writerStopBoundStarted.compareAndSet(false, true)) return
+        scope.launch(CoroutineName("kuicksilver-h2-writer-stop"), start = CoroutineStart.ATOMIC) {
+            try {
+                withTimeoutOrNull(WRITER_STOP_BOUND) { w.join() }
+            } finally {
+                // the writer's own end closed the transport (closeTransportOnce in its finally), or it is still inside a write
+                if (!transportClosed.load()) {
+                    runCatching { output.cancel(null) }
+                    closeTransportOnce(graceful = false)
+                }
+            }
+        }
+    }
+
+    /** The bounded wait of [closeTransportHard] has started (once per connection). */
+    private val writerStopBoundStarted = AtomicBoolean(false)
 
     /** [lost] was told the transport is sound: the writer closes it in order. */
     @Volatile private var lostInOrder = false
@@ -1577,6 +1626,12 @@ internal class H2Runtime(
     private companion object {
         /** How long a connection [lost] in order waits for its writer before the transport is closed hard. */
         val IN_ORDER_CLOSE_BOUND = 2.seconds
+
+        /**
+         * How long a hard close waits for the cancelled writer to end before [output] is ended under it without the move
+         * ([closeTransportHard]); a cancelled writer ends at its next write or wait, at once.
+         */
+        val WRITER_STOP_BOUND = 2.seconds
         const val READ_BUFFER = 16_384
         const val WRITE_BUFFER = 65_536
     }

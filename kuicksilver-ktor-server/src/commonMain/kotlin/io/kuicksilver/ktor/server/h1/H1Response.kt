@@ -41,6 +41,8 @@ import io.kuicksilver.ktor.server.webSocketHandshakeRefusal
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.io.discardingSink
 import kotlin.coroutines.CoroutineContext
@@ -145,6 +147,12 @@ internal class H1Response(
                 // frame, which would end a truncated stream as if whole (RFC 6455 section 7.1.1); a failed response resets
                 // the connection
                 output.cancel(kotlinx.io.IOException("the WebSocket session ended inside a frame"))
+            } else if (!currentCoroutineContext().isActive) {
+                // cancelled while the session ran: its writer (a child of the upgrade's job, which the join above did not
+                // wait for) may still be inside a write of [output], and flushAndClose moves the channel's write buffer
+                // unsynchronized against it (ktor-io's flushWriteBuffer). A cancel touches neither buffer, and a session
+                // cut by a cancellation is not a stream that ended whole
+                output.cancel(kotlinx.io.IOException("the call was cancelled while its upgraded session ran"))
             } else {
                 output.flushAndClose()
             }

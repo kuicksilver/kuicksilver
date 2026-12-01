@@ -430,6 +430,9 @@ internal class NativeTcpSocket(
 
     /** The application's side of [readerJob], as given to [attachForWriting] (closeFromSocketClose). */
     private val writeChannel = AtomicReference<ByteChannel?>(null)
+
+    /** The writer of [writeChannel] its owner named ([guardWriteChannel]). */
+    @Volatile internal var writerGuard: WriterGuard? = null
     private val writerJob = AtomicReference<WriterJob?>(null)
 
     /** The read loop ([writerJob]) has ended (tests: the close order). */
@@ -479,7 +482,7 @@ internal class NativeTcpSocket(
                 // what was written is still sent: the write loop drains the closed channel, then ends; only then is the read
                 // loop cancelled (its end shuts the read side down): cancelled earlier, a close with unread received data can
                 // make the kernel drop the response's tail (Linux answers it with a reset)
-                writeChannel.load()?.let { runCatching { it.closeFromSocketClose() } }
+                writeChannel.load()?.let { runCatching { it.closeFromSocketClose(writerGuard) } }
                 readerJob.load()?.job?.join()
             } finally {
                 // cancelled: nothing is drained any more, both loops end, and the descriptor closes once they have
@@ -493,6 +496,9 @@ internal class NativeTcpSocket(
     /** [abort]: the connection ends with a reset ([reset]), dropping what is unsent. */
     fun abort() {
         aborted = true
+        // the application's channel ends without the move first: what is queued is dropped anyway, and close()'s move of a
+        // channel without autoFlush would race a write the application may still be running (closeFromSocketAbort)
+        writeChannel.load()?.let { runCatching { it.closeFromSocketAbort() } }
         reset(cancelWriteLoop = true)?.let { resetFailure = it }
     }
 
@@ -825,6 +831,10 @@ internal actual fun Socket.abortTcp() {
         close()
         socketContext.cancel()
     }
+}
+
+internal actual fun Socket.guardTcpWriteChannel(guard: WriterGuard) {
+    if (this is NativeTcpSocket) writerGuard = guard
 }
 
 internal actual fun Socket.holdReadEndForTest(hook: (suspend () -> Unit)?) {

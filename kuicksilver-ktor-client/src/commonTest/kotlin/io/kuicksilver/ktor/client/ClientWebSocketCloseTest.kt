@@ -35,6 +35,7 @@ import kotlinx.io.EOFException
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -96,23 +97,97 @@ class ClientWebSocketCloseTest {
      * end, instead of closing the connection under it. Before, the cleanup ran as soon as the call ended and the
      * handed-over socket stayed open past it, unaccounted.
      */
-    @Test fun clientCloseWaitsForTheSessionsClose() = clientCloseWithAHeldWriter(serverReads = true)
+    @Test fun clientCloseWaitsForTheSessionsClose() = clientCloseWithAHeldWriter()
 
     /**
      * The same against a server that takes nothing (its receive window full, the client's send buffer full): the session
      * has not written its Close, so the engine's close does not cut it short; it keeps its close wait (T1, 1 s here), and
      * only then is it cut and the connection reset. The cleanup waits for that, not longer. Its Close never left: the
-     * server took none of the stream.
+     * server took none of the stream. That the Close cannot be written needs more data ahead of it than the buffers
+     * take, which the system sizes: [unwrittenCloseAttempts] sends more frames until it is ([zeroReaderAttempt]).
      */
     @Test fun negative_clientCloseLeavesAWriterTheServerTakesNothingFromItsCloseWait() =
-        clientCloseWithAHeldWriter(serverReads = false, closeWait = 1_000)
+        clientTest(UNWRITTEN_CLOSE_TEST_TIMEOUT) {
+            unwrittenCloseAttempts { data, frames -> zeroReaderAttempt(data, frames, closeWait = 1_000) }
+        }
 
     /**
      * The same with `client.close()` late in T1 (1.5 s into a 2 s close wait): the session still ends at its T1, counted
      * from its own Close, and the connection reset; the engine's close starts no close wait of its own.
      */
     @Test fun negative_aLateClientCloseEndsAWriterTheServerTakesNothingFromAtItsT1() =
-        clientCloseWithAHeldWriter(serverReads = false, closeWait = 2_000, closeAt = 1_500.milliseconds)
+        clientTest(UNWRITTEN_CLOSE_TEST_TIMEOUT) {
+            unwrittenCloseAttempts { data, frames ->
+                zeroReaderAttempt(data, frames, closeWait = 2_000, closeAt = 1_500.milliseconds)
+            }
+        }
+
+    /**
+     * The session's Close waits in the socket's channel, in front of a kernel that takes nothing more (the server reads
+     * nothing), when the engine is closed: it has not been written, so the session keeps its close wait (T1, 3 s here),
+     * is cut at its end and the connection reset. Before, the channel's flush returned with the Close in it (the channel
+     * held less than its capacity), the session counted it as written and ended at the engine's close with the server's
+     * grace (1 s); the Close never left, and the connection's close, cut short by the engine's cleanup, ended the stream
+     * inside a frame with a FIN (the server read `cut`). The connection is filled 64 KiB frame by frame until a frame
+     * stays queued once the server's channel is full ([fillUntilAFrameStaysQueued], [readLoopHeld]); the Close then fits
+     * behind it.
+     */
+    @Test fun negative_aCloseQueuedInFrontOfAFullKernelIsNotWritten() =
+        clientTest {
+            val selector = SelectorManager(Dispatchers.IO)
+            val listener = bindTcp(selector, "127.0.0.1", 0)
+            val released = CompletableDeferred<Unit>()
+            val handed = CompletableDeferred<io.kuicksilver.ktor.client.h1.H1Connection>()
+            val serverInput = CompletableDeferred<ByteReadChannel>()
+            val closeWait = 3_000L
+            try {
+                coroutineScope {
+                    val served =
+                        async {
+                            listener.accept().use { s ->
+                                val input = s.openReadChannel()
+                                val output = s.openWriteChannel(autoFlush = true)
+                                output.writeStringUtf8(switchingProtocols(input.readWebSocketKey()))
+                                serverInput.complete(input)
+                                released.await() // reads nothing before the engine's cleanup is over
+                                probing(output) { readClientFrames(input, it) }
+                            }
+                        }
+                    val c = testClient(block = { install(WebSockets) })
+                    val e = c.engine as KuicksilverEngine
+                    e.h1.webSocketCloseWaitMillis = closeWait
+                    e.h1.webSocketConnectionForTest = { handed.complete(it) }
+                    val port = (listener.localAddress as InetSocketAddress).port
+                    val session = c.webSocketSession("ws://127.0.0.1:$port/ws")
+                    val lifetime = session.call.attributes[WebSocketLifetimeKey]
+                    val conn = withTimeout(10.seconds) { handed.await() }
+                    val frame = ByteArray(64 * 1024)
+                    val input = withTimeout(10.seconds) { serverInput.await() }
+                    val frames = fillUntilAFrameStaysQueued(session, conn, frame) { readLoopHeld(input) }
+                    val started =
+                        kotlin.time.TimeSource.Monotonic
+                            .markNow()
+                    launch { session.close(CloseReason(4002, "client bye")) }
+                    session.call.coroutineContext[Job]!!.join()
+                    c.close()
+                    val endedEarly =
+                        kotlinx.coroutines.withTimeoutOrNull((closeWait / 2).milliseconds) { e.cleanup.join() } != null
+                    withTimeout((closeWait + 10_000).milliseconds) { e.cleanup.join() }
+                    val took = started.elapsedNow()
+                    released.complete(Unit)
+                    val read = withTimeout(20.seconds) { served.await() }
+                    assertTrue(read.none { it.startsWith("close") }, "a Close queued in front of a full kernel left: $read")
+                    assertTrue(lifetime.cutByCloseWait, "a Close queued in front of the kernel counted as written ($took): $read")
+                    assertEquals(false, endedEarly, "the engine's close cut short a writer that had not written its Close: $read")
+                    assertTrue(read.dropLast(1).all { it == "binary ${frame.size}" }, "only whole frames before the end: $read")
+                    assertTrue(read.size - 1 <= frames, "no more frames than were sent: $read")
+                    assertEquals("reset", read.last(), "the connection was reset, not ended with a FIN: $read")
+                }
+            } finally {
+                listener.close()
+                selector.close()
+            }
+        }
 
     /**
      * A server that reads slowly but steadily (256 KiB every 10 ms, then every 30 ms) as the client is closed: the writer
@@ -120,51 +195,46 @@ class ClientWebSocketCloseTest {
      * 16 MiB frame arrives whole and the Close after it, with no reset.
      */
     @Test fun clientCloseLetsAServerReading256KiBPer10msTakeTheFrameAndTheClose() =
-        clientCloseWithAHeldWriter(serverReads = true, throttle = 256 * 1024 to 10.milliseconds)
+        clientCloseWithAHeldWriter(throttle = 256 * 1024 to 10.milliseconds)
 
     @Test fun clientCloseLetsAServerReading256KiBPer30msTakeTheFrameAndTheClose() =
-        clientCloseWithAHeldWriter(serverReads = true, throttle = 256 * 1024 to 30.milliseconds)
+        clientCloseWithAHeldWriter(throttle = 256 * 1024 to 30.milliseconds)
 
-    private fun clientCloseWithAHeldWriter(
-        serverReads: Boolean,
-        throttle: Pair<Int, kotlin.time.Duration>? = null,
-        closeWait: Long = 60_000,
-        closeAt: kotlin.time.Duration? = null,
-    ) = clientTest {
-        val selector = SelectorManager(Dispatchers.IO)
-        val listener = bindTcp(selector, "127.0.0.1", 0)
-        val reading = CompletableDeferred<Unit>()
-        val engine = CompletableDeferred<KuicksilverEngine>()
-        var cleanedBeforeTheClose: Boolean? = null
-        try {
-            coroutineScope {
-                val served =
-                    async {
-                        listener.accept().use { s ->
-                            val input = s.openReadChannel()
-                            val output = s.openWriteChannel(autoFlush = true)
-                            output.writeStringUtf8(switchingProtocols(input.readWebSocketKey()))
-                            reading.await()
-                            val frames = readClientFrames(throttle?.let { (n, p) -> throttled(input, n, p) } ?: input)
-                            cleanedBeforeTheClose = engine.await().cleanup.isCompleted
-                            frames
+    /**
+     * One session that sends a frame of [BIG] and then its Close, and `client.close()` right after, to a server that starts
+     * reading once the client was closed ([throttle]: that slowly); the server must read the frame and then the Close.
+     */
+    private fun clientCloseWithAHeldWriter(throttle: Pair<Int, kotlin.time.Duration>? = null) =
+        clientTest {
+            val selector = SelectorManager(Dispatchers.IO)
+            val listener = bindTcp(selector, "127.0.0.1", 0)
+            val reading = CompletableDeferred<Unit>()
+            val engine = CompletableDeferred<KuicksilverEngine>()
+            var cleanedBeforeTheClose: Boolean? = null
+            try {
+                coroutineScope {
+                    val served =
+                        async {
+                            listener.accept().use { s ->
+                                val input = s.openReadChannel()
+                                val output = s.openWriteChannel(autoFlush = true)
+                                output.writeStringUtf8(switchingProtocols(input.readWebSocketKey()))
+                                reading.await()
+                                val frames = readClientFrames(throttle?.let { (n, p) -> throttled(input, n, p) } ?: input)
+                                cleanedBeforeTheClose = engine.await().cleanup.isCompleted
+                                frames
+                            }
                         }
-                    }
-                val c = testClient(block = { install(WebSockets) })
-                val e = c.engine as KuicksilverEngine
-                engine.complete(e)
-                e.h1.webSocketCloseWaitMillis = closeWait
-                val port = (listener.localAddress as InetSocketAddress).port
-                val session = c.webSocketSession("ws://127.0.0.1:$port/ws")
-                session.outgoing.send(Frame.Binary(true, ByteArray(BIG)))
-                val started =
-                    kotlin.time.TimeSource.Monotonic
-                        .markNow()
-                launch { session.close(CloseReason(4002, "client bye")) }
-                session.call.coroutineContext[Job]!!.join()
-                closeAt?.let { kotlinx.coroutines.delay(it) } // a close late in T1
-                c.close()
-                if (serverReads) {
+                    val c = testClient(block = { install(WebSockets) })
+                    val e = c.engine as KuicksilverEngine
+                    engine.complete(e)
+                    e.h1.webSocketCloseWaitMillis = 60_000
+                    val port = (listener.localAddress as InetSocketAddress).port
+                    val session = c.webSocketSession("ws://127.0.0.1:$port/ws")
+                    session.outgoing.send(Frame.Binary(true, ByteArray(BIG)))
+                    launch { session.close(CloseReason(4002, "client bye")) }
+                    session.call.coroutineContext[Job]!!.join()
+                    c.close()
                     reading.complete(Unit)
                     assertEquals(listOf("binary $BIG", "close 4002 client bye"), withTimeout(20.seconds) { served.await() })
                     // a throttled server reads the Close from its buffers after the client's socket took it: only an
@@ -173,34 +243,84 @@ class ClientWebSocketCloseTest {
                         assertEquals(false, cleanedBeforeTheClose, "the cleanup ran before the session wrote its Close")
                     }
                     withTimeout(20.seconds) { e.cleanup.join() }
+                }
+            } finally {
+                listener.close()
+                selector.close()
+            }
+        }
+
+    /**
+     * One attempt of the zero-reader tests for [unwrittenCloseAttempts]: a session sends [frames] frames of [data] and
+     * then its Close to a server that reads nothing, its close wait [closeWait] ms; `client.close()` follows the end of the
+     * call ([closeAt] later: a close late in T1). Returns what the server read once the engine's cleanup was over.
+     *
+     * Only an attempt whose Close never left is the case under test, and only there do its bounds hold: the session was
+     * cut by its close wait, the engine's close did not cut it short (its cleanup still waits after half the close wait),
+     * and a late close ended it at T1, counted from the session's own Close. When the buffers took the frames and the
+     * Close within the close wait (the Android emulator's took a frame of 16 MiB and the Close: a sending buffer of up to
+     * 8 MiB, a receiving one of up to 16 MiB), the session ended as one whose Close was written, not cut (a Close that
+     * left from a cut writer fails), and [unwrittenCloseAttempts] checks the order of what arrived and repeats the
+     * attempt with more frames.
+     */
+    private suspend fun zeroReaderAttempt(
+        data: ByteArray,
+        frames: Int,
+        closeWait: Long,
+        closeAt: kotlin.time.Duration? = null,
+    ): List<String> {
+        val selector = SelectorManager(Dispatchers.IO)
+        val listener = bindTcp(selector, "127.0.0.1", 0)
+        val reading = CompletableDeferred<Unit>()
+        try {
+            return coroutineScope {
+                val served =
+                    async {
+                        listener.accept().use { s ->
+                            val input = s.openReadChannel()
+                            val output = s.openWriteChannel(autoFlush = true)
+                            output.writeStringUtf8(switchingProtocols(input.readWebSocketKey()))
+                            reading.await() // nothing is read before the engine's cleanup is over
+                            readClientFrames(input)
+                        }
+                    }
+                val c = testClient(block = { install(WebSockets) })
+                val e = c.engine as KuicksilverEngine
+                e.h1.webSocketCloseWaitMillis = closeWait
+                val port = (listener.localAddress as InetSocketAddress).port
+                val session = c.webSocketSession("ws://127.0.0.1:$port/ws")
+                val lifetime = session.call.attributes[WebSocketLifetimeKey]
+                repeat(frames) { session.outgoing.send(Frame.Binary(true, data)) }
+                val started =
+                    kotlin.time.TimeSource.Monotonic
+                        .markNow()
+                launch { session.close(CloseReason(4002, "client bye")) }
+                session.call.coroutineContext[Job]!!.join()
+                closeAt?.let { kotlinx.coroutines.delay(it) } // a close late in T1
+                c.close()
+                // not cut short by the engine's close: the session keeps its close wait
+                val endedEarly =
+                    closeAt == null &&
+                        kotlinx.coroutines.withTimeoutOrNull((closeWait / 2).milliseconds) { e.cleanup.join() } != null
+                withTimeout((closeWait + 10_000).milliseconds) { e.cleanup.join() }
+                val took = started.elapsedNow()
+                reading.complete(Unit)
+                val read = withTimeout(20.seconds) { served.await() }
+                if (read.any { it.startsWith("close") }) {
+                    // the case not under test, but a Close that left must not be one of a writer the close wait cut
+                    assertFalse(lifetime.cutByCloseWait, "the Close of a cut writer left after all: $read")
                 } else {
-                    // not cut short by the engine's close: the session keeps its close wait
-                    kotlin.test.assertNull(
-                        kotlinx.coroutines.withTimeoutOrNull(
-                            (
-                                if (closeAt ==
-                                    null
-                                ) {
-                                    closeWait / 2
-                                } else {
-                                    0L
-                                }
-                            ).milliseconds,
-                        ) { e.cleanup.join() },
-                    )
-                    withTimeout((closeWait + 10_000).milliseconds) { e.cleanup.join() }
+                    assertTrue(lifetime.cutByCloseWait, "a writer whose Close never left was not cut at its T1: $read")
+                    assertEquals(false, endedEarly, "the engine's close cut short a writer that had not written its Close: $read")
                     // a close late in T1 ends the session at its T1 all the same, not a close wait after the engine's close
                     if (closeAt != null) {
-                        val took = started.elapsedNow()
                         assertTrue(
                             took < (closeWait + 1_000).milliseconds,
                             "the cleanup ended $took after the own Close; T1 is $closeWait ms",
                         )
                     }
-                    reading.complete(Unit)
-                    val frames = withTimeout(20.seconds) { served.await() }
-                    assertTrue(frames.none { it.startsWith("close") }, "the Close of a cut writer left after all: $frames")
                 }
+                read
             }
         } finally {
             listener.close()
@@ -252,16 +372,35 @@ class ClientWebSocketCloseTest {
                                 }
                             }
                         }
+                    // what each session's end did, for the message of one that did not end as it should
+                    val seen = ArrayList<String>()
+                    val ends = ArrayList<String>()
                     testClient(block = { install(WebSockets) }).use { c ->
-                        (c.engine as KuicksilverEngine).h1.webSocketClosingForTest = { hooks.trySend(it) }
+                        (c.engine as KuicksilverEngine).h1.webSocketClosingForTest = {
+                            seen += it
+                            hooks.trySend(it)
+                        }
+                        (c.engine as KuicksilverEngine).h1.webSocketEndForTest = { end, why -> ends += "$end ($why)" }
+                        var conn: io.kuicksilver.ktor.client.h1.H1Connection? = null
+                        (c.engine as KuicksilverEngine).h1.webSocketConnectionForTest = { conn = it }
                         val port = (listener.localAddress as InetSocketAddress).port
                         repeat(sessions) { i ->
+                            seen.clear()
+                            ends.clear()
                             val sizes = List(random.nextInt(0, 4)) { random.nextInt(0, 200_000) }
                             val session = c.webSocketSession("ws://127.0.0.1:$port/ws")
+                            val lifetime = session.call.attributes[WebSocketLifetimeKey]
                             for (size in sizes) session.outgoing.send(Frame.Binary(true, ByteArray(size)))
                             session.close(CloseReason((4000 + i).toShort(), "bye $i"))
                             val expected = sizes.map { "binary $it" } + "close ${4000 + i} bye $i" + "waiting" + "server closed"
-                            assertEquals(expected, withTimeout(20.seconds) { results.receive() }, "session $i")
+                            val got =
+                                kotlinx.coroutines.withTimeoutOrNull(20.seconds) { results.receive() }
+                                    ?: kotlin.test.fail(
+                                        "session $i ($sizes) did not end in order within 20 s: ${lifetime.stateForTest()}, " +
+                                            "its end ${ends.toList()}, the hooks ${seen.toList()}, " +
+                                            "not in the kernel yet ${conn?.let { k -> k.handedForTest?.let { k.pendingForTest(it()) } }}",
+                                    )
+                            assertEquals(expected, got, "session $i")
                         }
                     }
                     served.join()
@@ -281,7 +420,7 @@ class ClientWebSocketCloseTest {
      * data while the buffers take the Close.
      */
     @Test fun negative_anUnwrittenCloseIsBoundedByTheCloseWait() =
-        clientTest {
+        clientTest(UNWRITTEN_CLOSE_TEST_TIMEOUT) {
             val read = unwrittenCloseAttempts { data, frames -> unwrittenCloseAttempt(data, frames) }
             assertEquals("reset", read.last(), "the connection was reset, not ended with a FIN: $read")
         }
@@ -337,7 +476,11 @@ class ClientWebSocketCloseTest {
     }
 
     private companion object {
-        /** Far more than the loopback socket and the channels in between take before the writer waits. */
+        /**
+         * More than the loopback socket and the channels in between take before the writer waits on most systems, not on
+         * all (the Android emulator's buffers take it and a Close behind it): a test that needs the writer held there
+         * sends more until it is ([unwrittenCloseAttempts]).
+         */
         const val BIG = 16 shl 20
     }
 }
@@ -377,6 +520,90 @@ internal suspend fun unwrittenCloseAttempts(attempt: suspend (data: ByteArray, f
         check(frames <= MAX_UNWRITTEN_FRAMES) { "$read: ${frames / 2} frames of $size bytes and the Close fit into the buffers" }
     }
 }
+
+/** The most frames [fillUntilAFrameStaysQueued] sends: 64 MiB of frames of 64 KiB. */
+internal const val MAX_FILL_FRAMES: Int = 1024
+
+/**
+ * Sends [frame] on [session] (an HTTP/1.1 session on [conn]) one at a time until one stays queued in front of the kernel
+ * of a peer that reads nothing: the kernels' socket buffers (and the peer's channel) are full. Returns the frames sent.
+ * Stays queued means: bytes handed to the connection have not reached the kernel
+ * ([io.kuicksilver.ktor.client.h1.H1Connection.pendingForTest], from the counts: the channels are not looked at from
+ * outside their readers), and none of them did for 1 s (polled every 10 ms) once [peerFull] said the peer's own read
+ * loop is held; a frame the kernel took all of is followed by the next. After each frame a pause of 20 ms lets Ktor's
+ * writer hand it on.
+ *
+ * A pause of the kernel alone is no full connection while the peer's read loop still takes bytes from its kernel into
+ * its channel: the room that makes reaches the sender only with a window update, which TCP holds back while the room is
+ * small (silly window avoidance), and the sender then finds it with its zero-window probe, whose interval backs off. On
+ * Windows (GitHub's runner, run 46118932855) the kernel took nothing for over 1 s after 18 frames, then took the rest
+ * and the Close behind it. So a stall counts only once [peerFull] (it stays so: nothing reads the peer's channel), its
+ * 1 s counted from then, and only with at least a whole [frame] queued: room the window had but had not advertised when
+ * the peer became full is less than a segment. Otherwise one more frame follows.
+ *
+ * Fails after [MAX_FILL_FRAMES] frames: buffers that take more than that are not what this models. Fails as well when
+ * more than 256 KiB wait at the end, so that a Close still fits into the channel behind them: with a full channel the
+ * writer is held in its flush and has not written its Close either way, which the other tests cover. Fails when bytes
+ * stay queued for 30 s with the peer's channel not full.
+ */
+internal suspend fun fillUntilAFrameStaysQueued(
+    session: io.ktor.websocket.WebSocketSession,
+    conn: io.kuicksilver.ktor.client.h1.H1Connection,
+    frame: ByteArray,
+    peerFull: () -> Boolean,
+): Int {
+    var frames = 0
+    while (true) {
+        check(frames < MAX_FILL_FRAMES) {
+            "$frames frames of ${frame.size} bytes went into the kernels' socket buffers and the server's channel"
+        }
+        session.outgoing.send(Frame.Binary(true, frame))
+        frames++
+        kotlinx.coroutines.delay(20) // Ktor's writer hands the frame on
+        var seen = -1L
+        var full = false
+        var since =
+            kotlin.time.TimeSource.Monotonic
+                .markNow()
+        while (true) {
+            val now = conn.pendingForTest(conn.handedForTest!!.invoke())!!
+            if (now <= 0L) break
+            // the peer's read loop held: from now on its kernel's buffer only fills, the stall is counted from here
+            val fullNow = full || peerFull()
+            if (now != seen || fullNow != full) {
+                seen = now
+                full = fullNow
+                since =
+                    kotlin.time.TimeSource.Monotonic
+                        .markNow()
+            } else if (full && since.elapsedNow() >= 1.seconds) {
+                if (now < frame.size) break // less than a frame queued: one more
+                assertTrue(now <= 256L * 1024, "$now bytes queued in front of the kernel after $frames frames")
+                return frames
+            } else if (!full && since.elapsedNow() >= 30.seconds) {
+                kotlin.test.fail("$now bytes queued for 30 s after $frames frames, the peer's channel not full")
+            }
+            kotlinx.coroutines.delay(10)
+        }
+    }
+}
+
+/**
+ * Whether the read loop of the socket behind [input] (a server's `openReadChannel()`, a ktor-io `ByteChannel` no one
+ * reads) is held in its flush for good: the channel holds Ktor's `CHANNEL_MAX_SIZE` (1 MiB) flushed and not taken, and
+ * only its reader would release it. A volatile count, read from any thread; the channel's buffers are not looked at.
+ */
+@OptIn(io.ktor.utils.io.InternalAPI::class)
+internal fun readLoopHeld(input: ByteReadChannel): Boolean = !(input as io.ktor.utils.io.ByteChannel).hasFreeSpace
+
+/**
+ * The bound of a test that runs [unwrittenCloseAttempts]: its worst case is four attempts (1, 2, 4 and 8 frames of
+ * 16 MiB), each bounded by a close wait of up to 2 s, the cleanup's 10 s beyond it and the server's 20 s to read up to
+ * 128 MiB, about 130 s in all where a normal run takes a few seconds; [clientTest]'s 60 s would cut such a worst case
+ * short with a timeout that hides which attempt it was in. The attempts start at one frame: no probe tells the buffers'
+ * size beforehand without the same cost as an attempt.
+ */
+internal val UNWRITTEN_CLOSE_TEST_TIMEOUT: kotlin.time.Duration = 150.seconds
 
 /** The most frames of 16 MiB an attempt of [unwrittenCloseAttempts] sends. */
 internal const val MAX_UNWRITTEN_FRAMES: Int = 8

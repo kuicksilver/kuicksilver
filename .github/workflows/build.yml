@@ -116,6 +116,7 @@ jobs:
           python3 -I tools/check/reproducers.py || rc=1   # every fuzz reproducer recorded in tools/fuzz/reproducers.txt
           python3 -I tools/check/fuzz-formats.py || rc=1  # tools/fuzz/formats/, the reason rule against KSL_FUZZ_FORMATS_BASE
           python3 -I tools/check/deadline-sites.py || rc=1 # every deadline judged in tools/check/deadline-sites.allow
+          python3 -I tools/check/transport-closes.py || rc=1 # every close of a transport's write channel judged in tools/check/transport-closes.allow
           python3 -I tools/check/test-hooks.py || rc=1    # global *ForTest hooks a test sets are reset
           python3 -I tools/check/select-races.py || rc=1  # selects racing started work judged in tools/check/select-races.allow
           python3 -I tools/check/race-tests.py || rc=1    # race tests force their order, or tools/check/race-tests.allow says why not
@@ -128,7 +129,7 @@ jobs:
       - name: 'lint: doc-refs and test-check negative controls, migration fixtures'
         run: |
           rc=0
-          for t in ar-diff llvm-tool android-keep-rules doc-refs code-refs test-discovery test-bytecode test-count test-sleeps env-apis rfc-tests reproducers fuzz-formats commit-msg deadline-sites test-hooks select-races race-tests wall-bounds tracked-hashes wildcard-binds sentinel kdoc-links art7-loops; do
+          for t in ar-diff llvm-tool android-keep-rules doc-refs code-refs test-discovery test-bytecode test-count test-sleeps env-apis rfc-tests reproducers fuzz-formats commit-msg deadline-sites transport-closes test-hooks select-races race-tests wall-bounds tracked-hashes wildcard-binds sentinel kdoc-links art7-loops; do
             bash "tools/check/$t-test.sh" || rc=1
           done
           bash tools/migrate/config-0.3-test.sh || rc=1   # the 0.2.x -> 0.3.0 configuration migration on its fixtures

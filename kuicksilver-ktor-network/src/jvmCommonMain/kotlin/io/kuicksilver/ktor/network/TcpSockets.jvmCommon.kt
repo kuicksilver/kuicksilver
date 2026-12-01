@@ -139,6 +139,10 @@ internal actual fun Socket.abortTcp() {
     }
 }
 
+internal actual fun Socket.guardTcpWriteChannel(guard: WriterGuard) {
+    if (this is KslNioSocket) writerGuard = guard
+}
+
 internal actual fun Socket.holdReadEndForTest(hook: (suspend () -> Unit)?) {
     if (this is KslNioSocket) atReadEndForTest = hook
 }

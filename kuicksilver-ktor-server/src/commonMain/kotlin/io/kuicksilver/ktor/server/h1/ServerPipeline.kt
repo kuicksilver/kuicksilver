@@ -33,11 +33,12 @@ import io.ktor.utils.io.close
 import io.ktor.utils.io.copyAndClose
 import io.ktor.utils.io.copyTo
 import io.ktor.utils.io.discard
+import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writePacket
-import io.kuicksilver.http3.runtime.KeptCauseWriteChannel
 import io.kuicksilver.io.keptCause
 import io.kuicksilver.ktor.network.connectionOptions
 import io.kuicksilver.ktor.network.fieldListElements
+import io.kuicksilver.ktor.network.stopWriterBeforeClose
 import io.kuicksilver.tls.completedWithin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -101,7 +102,139 @@ internal class H1Connection(
      */
     @kotlin.concurrent.Volatile
     var clientStoppedReading: Boolean = false
+
+    /**
+     * The pipeline's response writer, [output]'s only writer, once the pipeline has started: the engine stops it before the
+     * socket's close ends [output] (`stopWriterBeforeClose`), whose ktor-io close moves the channel's write buffer
+     * unsynchronized against a write running at that moment.
+     */
+    @kotlin.concurrent.Volatile
+    var writer: Job? = null
 }
+
+/**
+ * The handler's side of a response channel: every write reaches [inner]'s write buffer through [writeBuffer] and leaves it
+ * with a [flush] of this channel (ktor-io's writes flush through their receiver), counted in [handed] there; interim (1xx)
+ * responses the engine writes with [writeInterim] are not counted. The pipeline decides from the count alone, once it has
+ * stopped the handler, whether a 400 may take the place of the handler's response ([MalformedBodyStop]): a final response
+ * may still follow an interim one (RFC 9110 section 15.2), never part of another final one. The count is the writer's side
+ * of the channel (the handler's flushes, and the write buffer the pipeline owns once the handler stopped), never a look
+ * at its reader's side, which the connection's writer changes on its own thread.
+ */
+@OptIn(InternalAPI::class)
+internal class CountedOutput(
+    private val inner: ByteChannel,
+) : ByteWriteChannel {
+    /** The bytes the handler handed to [inner] with its flushes. */
+    @kotlin.concurrent.Volatile var handed: Long = 0
+        private set
+
+    /** What the handler wrote and did not flush; read only by [inner]'s writer (the handler, or the pipeline once it stopped). */
+    val unflushed: Long get() = runCatching { (inner.writeBuffer as? kotlinx.io.Buffer)?.size }.getOrNull() ?: 0
+
+    override val isClosedForWrite: Boolean get() = inner.isClosedForWrite
+
+    override val closedCause: Throwable? get() = inner.closedCause
+
+    override val writeBuffer: kotlinx.io.Sink
+        get() =
+            if (detached) {
+                dropped.also { it.clear() }
+            } else {
+                inner.writeBuffer
+            }
+
+    override suspend fun flush() {
+        if (detached) return detachedFlush()
+        handed += unflushed
+        inner.flush()
+    }
+
+    override suspend fun flushAndClose() {
+        // as ktor-io's own: an end does not throw (a close in a cleanup stays quiet); it moves nothing once detached
+        if (detached) return
+        handed += unflushed
+        inner.flushAndClose()
+    }
+
+    /**
+     * A flush after [detach] moves nothing and fails with the stop's cause, whichever coroutine calls it: a loop of writes
+     * and flushes ends there. Meeting only the caller's own cancellation was not enough: a chunked response's encoder
+     * (ktor-http-cio's encodeChunked, a reader in GlobalScope on Dispatchers.Unconfined) flushes into this output from a
+     * coroutine the pipeline never cancels, inline with the handler's own flush of the encoder's channel, which checks
+     * for a cancellation only when it suspends; the handler then wrote into nothing at full speed until the send-stall
+     * bound. Failing the encoder's flush fails its channel, and the handler's next write with it.
+     */
+    private fun detachedFlush(): Nothing = throw stopCause ?: IllegalStateException("the response output was detached")
+
+    /**
+     * Writes and flushes an interim response ([head], a 1xx, the engine's `100 Continue`), not counted in [handed]. Also
+     * after [detach]: the engine's `100 Continue` may still go out while the pipeline stops the handler, and then precedes
+     * the pipeline's 400 or the cut (a final response after an interim one, RFC 9110 section 15.2; a client that gets the
+     * 400 alone does not send the content, section 10.1.1). It is written in the handler's coroutine, which the pipeline
+     * joins before it writes into the response.
+     */
+    suspend fun writeInterim(head: ByteArray) {
+        handed += unflushed // what was written before it is the handler's
+        inner.writeFully(head)
+        inner.flush()
+    }
+
+    override fun cancel(cause: Throwable?) {
+        if (detached) return
+        // a cancellation's cause kept on every runtime (keptCause, as KeptCauseWriteChannel): a response cancelled with a
+        // job's own cancellation is cut, never read as ended cleanly
+        inner.cancel(keptCause(cause))
+    }
+
+    /**
+     * Set by the pipeline before it stops the handler over a malformed body ([MalformedBodyStop]): from then on what the
+     * handler's call machinery writes, flushes, ends or cancels goes nowhere (Ktor's application engine answers a cancelled
+     * call with a fallback response of its own, and fails its output), and the response is the pipeline's to end. A write
+     * the handler began before is in [inner]'s write buffer, which the pipeline counts once the handler has stopped.
+     */
+    @kotlin.concurrent.Volatile private var detached = false
+
+    /** Why the output was detached ([detach]): what a flush after it throws. */
+    @kotlin.concurrent.Volatile private var stopCause: Throwable? = null
+
+    private val dropped = kotlinx.io.Buffer()
+
+    fun detach(cause: Throwable) {
+        stopCause = cause
+        detached = true
+    }
+
+    /**
+     * Whether [cause] is this response's own stop ([detach]) or was caused by it: the stop itself, by identity, anywhere in
+     * the first [MAX_CAUSE_DEPTH] links of the chain (a stack-trace recovery copy keeps the original as its cause; a cycle
+     * of causes ends the walk). Another request's stop, or a failure merely of the same type, is not.
+     */
+    fun isStop(cause: Throwable?): Boolean {
+        val stop = stopCause ?: return false
+        var c = cause
+        var depth = 0
+        while (c != null && depth < MAX_CAUSE_DEPTH) {
+            if (c === stop) return true
+            c = c.cause
+            depth++
+        }
+        return false
+    }
+
+    private companion object {
+        /** How far [isStop] follows a chain of causes. */
+        const val MAX_CAUSE_DEPTH = 16
+    }
+}
+
+/**
+ * Stops a handler whose request body was malformed: the pipeline, not the handler, then ends its response. One instance per
+ * stop, thrown from several coroutines (the handler's cancellation, and every flush of the detached output, the chunked
+ * encoder's included, [CountedOutput]), so its stack trace is the pipeline's, where it was made; the pipeline recognizes it
+ * by identity ([CountedOutput.isStop]).
+ */
+internal class MalformedBodyStop : CancellationException("the request body was malformed")
 
 /**
  * One request of an [H1Connection]: its body ([input]), its response ([output]), for an upgrade whether it happened and
@@ -163,6 +296,13 @@ private val LINGER = 2.seconds
 @kotlin.concurrent.Volatile
 internal var headParsedForTest: (suspend (ByteReadChannel) -> Unit)? = null
 
+/**
+ * Test hook: runs once the writer moved a response's first bytes towards the connection's output, before it flushes them
+ * (tests: the pipeline's decision about that response comes in this window).
+ */
+@kotlin.concurrent.Volatile
+internal var responseMovedForTest: (suspend () -> Unit)? = null
+
 /** Test hook: runs once a flush of a response returned, still inside the send-stall deadline; it gets the output. */
 @kotlin.concurrent.Volatile
 internal var responseFlushedForTest: (suspend (ByteWriteChannel) -> Unit)? = null
@@ -187,6 +327,20 @@ internal var requestStartForTest: (suspend (ByteReadChannel) -> Unit)? = null
  */
 @kotlin.concurrent.Volatile
 internal var bodyReadForTest: (suspend (ByteReadChannel) -> Unit)? = null
+
+/**
+ * Runs as the pipeline starts to read a request body; what it throws is the read's failure (tests: a body read that fails
+ * otherwise than with an IOException, the pipeline's "malformed" path, while the handler runs).
+ */
+@kotlin.concurrent.Volatile
+internal var bodyReadStartForTest: (suspend () -> Unit)? = null
+
+/**
+ * Runs in a request's handler right before the engine writes its `100 Continue` (tests: a pipeline that stops the handler
+ * over a malformed body before the 100 went out).
+ */
+@kotlin.concurrent.Volatile
+internal var continueInterimForTest: (suspend () -> Unit)? = null
 
 private val PipelineName = CoroutineName("kuicksilver-h1-pipeline")
 private val PipelineWriterName = CoroutineName("kuicksilver-h1-pipeline-writer")
@@ -430,6 +584,7 @@ internal fun CoroutineScope.startH1Pipeline(
             startPipelineWriter(actorChannel, timeout, sendTimeout, connection, unwritten, writerStopped) { why ->
                 pipelineJob.cancel(CancellationException(why))
             }
+        connection.writer = writerJob
         // what ends the wait for the next request head: the server stopping, or the writer having stopped
         val stopReading = Job()
         // the listener's draining job outlives every connection: its handler goes when this pipeline ends (review M1)
@@ -523,6 +678,7 @@ internal fun CoroutineScope.startH1Pipeline(
                 }
 
                 val response = ByteChannel()
+                val responseOutput = CountedOutput(response)
                 val version = HttpProtocolVersion.parse(request.version)
                 // read before the handler runs: it may release the request's fields
                 val connectionOptions = connectionOptions(fields.getAll("Connection").orEmpty())
@@ -568,16 +724,21 @@ internal fun CoroutineScope.startH1Pipeline(
                     }
                     running.clear()
                 }
+                // set when the pipeline stopped the handler over a malformed body ([MalformedBodyStop]): the response is then the
+                // pipeline's to end, so the handler leaves it open
+                var responseLeftToPipeline = false
                 val handlerJob =
                     launch(requestContext, start = CoroutineStart.UNDISPATCHED) {
                         val handlerScope =
                             H1RequestScope(
                                 coroutineContext,
                                 requestBody,
-                                // ended by the application or Ktor with a cancellation (a call cancelled under its content),
-                                // the response is cut, never taken for whole: ktor-io drops a job's own cancellation outside
-                                // the coroutines debug mode, and the copy read a clean end (KeptCauseWriteChannel)
-                                KeptCauseWriteChannel(response),
+                                // the counted output keeps a cancellation's cause as KeptCauseWriteChannel does: ended by the
+                                // application or Ktor with a cancellation (a call cancelled under its content), the response is
+                                // cut, never taken for whole (ktor-io drops a job's own cancellation outside the coroutines debug
+                                // mode, and the copy read a clean end). Not wrapped: the engine's 100 Continue goes through the
+                                // CountedOutput itself (writeInterim)
+                                responseOutput,
                                 connection.remoteAddress,
                                 connection.localAddress,
                                 upgraded,
@@ -592,7 +753,11 @@ internal fun CoroutineScope.startH1Pipeline(
                         try {
                             handler(handlerScope, request)
                         } catch (cause: Throwable) {
-                            if (upgraded?.completeExceptionally(cause) == true) {
+                            // this request's own stop, or a failure caused by it (a detached flush throws it, [CountedOutput]; a
+                            // blocking stream adapter wraps it in an IOException)
+                            if (responseOutput.isStop(cause)) {
+                                responseLeftToPipeline = true
+                            } else if (upgraded?.completeExceptionally(cause) == true) {
                                 // the outcome of the upgrade was still open, so no response started (the response
                                 // settles it first): nothing to cut short, the connection then ends with a close, not a
                                 // reset that could destroy the responses before this one
@@ -602,7 +767,7 @@ internal fun CoroutineScope.startH1Pipeline(
                                 response.close(keptCause(cause))
                             }
                         } finally {
-                            response.close()
+                            if (!responseLeftToPipeline) response.close()
                             upgraded?.complete(false)
                             endsConnection.complete(false)
                         }
@@ -669,7 +834,7 @@ internal fun CoroutineScope.startH1Pipeline(
                     input.startBody(timeout, gate, bodyTimedOut)
                     val reader =
                         async(start = CoroutineStart.UNDISPATCHED) {
-                            readRequestBody(body, requestBody, response).also { bodyReadForTest?.invoke(input.sourceForTest) }
+                            readRequestBody(body, requestBody).also { bodyReadForTest?.invoke(input.sourceForTest) }
                         }
                     val outcome =
                         select {
@@ -693,7 +858,32 @@ internal fun CoroutineScope.startH1Pipeline(
                         }
 
                         BodyOutcome.Malformed -> {
-                            // the 400 for a broken chunked body: the rest of it may still be coming
+                            // the 400 for a broken body goes into the response once the handler, its writer, has stopped: it
+                            // sees the failure through its read anyway, and two writers (or a close beside a write) on one
+                            // ktor channel race on its write buffer (ktor-io's flushWriteBuffer). A handler still running past
+                            // the send-stall bound fails the response instead. Then the rest of the body may still be coming
+                            val malformed = IOException("the request body was malformed")
+                            val stop = MalformedBodyStop()
+                            responseOutput.detach(stop) // the handler's machinery writes nothing more into the response
+                            val stopped = stopWriterBeforeClose(handlerJob, response, sendTimeout, malformed, stop)
+                            if (stopped && !response.isClosedForWrite) {
+                                runCatching {
+                                    // the pipeline is the response's only writer now: whether the handler wrote anything is
+                                    // its count of what it handed plus what it left unflushed in the write buffer this
+                                    // coroutine owns now, never a look at the reader's side (CountedOutput). Whatever the
+                                    // connection's writer has reached, the channel then holds the handler's bytes or none
+                                    if (responseOutput.handed == 0L && responseOutput.unflushed == 0L) {
+                                        // nothing of a final response was written (an interim 100 may have been): the 400
+                                        // is the answer, which a final response may be after an interim one
+                                        response.writePacket(badRequestPacket(input.headMethod))
+                                        response.close()
+                                    } else {
+                                        // part of a response is out or queued: a 400 after it would be read as its bytes, so
+                                        // the cut response fails (a reset once its first byte went out, RFC 9112 section 8)
+                                        response.cancel(malformed)
+                                    }
+                                }
+                            }
                             linger()
                             break
                         }
@@ -1227,7 +1417,10 @@ private suspend fun ByteReadChannel.copyToClient(
     var sent = false
     try {
         while (!isClosedForRead) {
-            if (readBuffer.transferTo(output.writeBuffer) > 0) sent = true
+            if (readBuffer.transferTo(output.writeBuffer) > 0 && !sent) {
+                sent = true
+                responseMovedForTest?.invoke()
+            }
             // completedWithin: a flush the socket took as the stall deadline fired is progress, not a client that stopped
             completedWithin(stall) {
                 output.flush()
@@ -1337,9 +1530,9 @@ internal const val MAX_UNREAD_BODY_BYTES: Long = 256 * 1024
 private suspend fun readRequestBody(
     body: RequestBody,
     requestBody: ByteChannel,
-    response: ByteChannel,
 ): BodyOutcome =
     try {
+        bodyReadStartForTest?.invoke()
         // complete before the handler can see the end: a chunked decoder closes its output itself
         body.framing.readBody(body.input, requestBody, body.input.allowBareLf) { body.complete = true }
         BodyOutcome.Complete
@@ -1355,9 +1548,8 @@ private suspend fun readRequestBody(
         requestBody.close(ChannelReadException("Failed to read request body", cause))
         throw cause
     } catch (cause: Throwable) {
+        // the 400 is the pipeline's to write, once the handler (the response's writer) has stopped
         requestBody.close(ChannelReadException("Failed to read request body", cause))
-        response.writePacket(badRequestPacket(body.input.headMethod))
-        response.close()
         BodyOutcome.Malformed
     } finally {
         requestBody.close()

@@ -114,6 +114,9 @@ internal class KslNioSocket(
     /** The application's side of [writer], as given to [attachForWriting] (closeFromSocketClose). */
     @Volatile private var writeChannel: ByteChannel? = null
 
+    /** The writer of [writeChannel] its owner named ([guardWriteChannel]). */
+    @Volatile internal var writerGuard: WriterGuard? = null
+
     /**
      * How long [close] lets the writer drain what is queued before it drops the rest and closes the socket; null: as long as
      * the peer takes. Owned by whoever opened the socket ([setCloseTimeout]): a client's connection 3 s (closing after the
@@ -348,7 +351,9 @@ internal class KslNioSocket(
             val drain: suspend () -> Unit = {
                 // not a suspending flushAndClose, which would take a waiting application write's slot (closeFromSocketClose)
                 try {
-                    writeChannel?.closeFromSocketClose() ?: w.channel.flushAndClose()
+                    // stored before [writer] (attachForWriting), so never null here; an abort drops what is queued and
+                    // moves nothing under a write that may still run
+                    writeChannel?.let { if (aborted) it.closeFromSocketAbort() else it.closeFromSocketClose(writerGuard) }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Throwable) {
@@ -392,6 +397,8 @@ internal class KslNioSocket(
     internal fun abort() {
         aborted = true
         runCatching { nio.setOption(StandardSocketOptions.SO_LINGER, 0) }
+        // before close(), which may have begun already: its drain then finds the channel ended, and moves nothing
+        writeChannel?.closeFromSocketAbort()
         close()
         writer?.job?.cancel()
     }

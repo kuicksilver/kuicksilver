@@ -325,6 +325,14 @@ internal class WebSocketLifetime(
         writerEnd.complete()
     }
 
+    /** Whether the session's writer ended its channel in order ([writerEnded]; tests, in a failure's message). */
+    val writerEndedForTest: Boolean get() = writerEnd.isCompleted
+
+    /** The state a test reports when a session did not end as it should: what the lifetime knows of its end. */
+    fun stateForTest(): String =
+        "cut=$cutByCloseWait hurried=$isHurried writerEnded=${writerEnd.isCompleted} ownCloseQueued=$ownCloseQueued " +
+            "ended=${ended.load()} endCause=$endCause"
+
     /**
      * [block]'s result within [deadline] (as [io.kuicksilver.tls.completedWithin]: a result that came is never dropped),
      * or null when the deadline passed first. For the waits for the server's end of the transport: before this side's own
@@ -648,6 +656,14 @@ internal class WebSocketLifetime(
         runCatching {
             val ev = events
             if (ev != null && ev.logger.isEnabled(LogLevel.Warn)) ev.logger.log(LogLevel.Warn, "a WebSocket session's end failed", e)
+            // the whole stack at Debug only: an end handler that failed left its transport's end undone, and the stack says
+            // where. It is not built at Warn: the end handlers' bound (two close waits) ends a handler with a cancellation
+            // that lands here too, and on Kotlin/Native formatting a stack symbolizes it, which under load took long
+            // enough to delay the engine's cleanup past the leak sentinel's 1.5 s (ClientH2WebSocketTest)
+            if (ev != null && ev.logger.isEnabled(LogLevel.Debug)) {
+                // the stack is in the message: no cause, which a logger that prints stacks would print a second time
+                ev.logger.log(LogLevel.Debug, "a WebSocket session's end failed: ${e.stackTraceToString()}", null)
+            }
         }
     }
 }
@@ -706,11 +722,15 @@ internal class HeldTransportEnd(
     /** Told when the writer ended this channel in order ([WebSocketLifetime.writerEnded]). */
     private val lifetime: WebSocketLifetime? = null,
     /**
-     * Waits, at the writer's end, until [out] handed everything on to the transport: [out]'s flush may return with bytes
-     * still queued in front of the stream (HTTP/2's lead after the session's own Close), and the writer has not written
-     * its Close until they went. Null where a flush already waits for that (HTTP/1.1, HTTP/3).
+     * Waits, at the writer's end, until what was handed to [out] ([handed] bytes) is out of reach of the end that follows
+     * the session: [out]'s flush may return with bytes still queued in front of the transport, and the writer has not
+     * written its Close until they went. Over HTTP/2 that is the stream's lead after the session's own Close (the stream
+     * took them). Over HTTP/1.1 it is the socket's channel, whose flush returns once it holds less than its capacity (the
+     * kernel took them). Over HTTP/3 it is the stream's channel and QUIC's send buffer, which takes data beyond the
+     * server's credit and which the connection's close discards (the server acknowledged them). Null: [out]'s flush says
+     * it (tests).
      */
-    private val delivered: (suspend () -> Unit)? = null,
+    private val delivered: (suspend (handed: Long) -> Unit)? = null,
 ) : io.ktor.utils.io.ByteWriteChannel,
     io.kuicksilver.ktor.network.WebSocketHeldOutput {
     @kotlin.concurrent.Volatile var endRequested: Boolean = false
@@ -741,7 +761,7 @@ internal class HeldTransportEnd(
         out.flush()
         // once: after a held end the writer's delivery was waited for at its end already ([writerDoneHeld]); the Pongs
         // written since go with the flush above
-        if (!deliveredOnce) delivered?.invoke()
+        if (!deliveredOnce) delivered?.invoke(handed)
         endRequested = true
         // in order only: a transport that failed under the writer did not take its Close
         if (out.closedCause == null) lifetime?.writerEnded()
@@ -756,7 +776,7 @@ internal class HeldTransportEnd(
         count()
         out.flush()
         deliveredOnce = true
-        delivered?.invoke()
+        delivered?.invoke(handed)
         if (out.closedCause == null) lifetime?.writerEnded()
     }
 

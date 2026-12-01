@@ -2338,10 +2338,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   side the Close may be unread there, so the server still gets 1 s to do so. Over HTTP/2 and HTTP/3, where the stream's
   reset or the connection's close would discard it, a Close the server never answered keeps the rest of its close wait
   instead, at least the grace (over HTTP/2 the Close counts as written only once the stream took it, not once it is
-  queued behind the window). The end held for Pongs after the client's Close (see the entry above) is one of these
-  waits: the session goes on answering the server's Pings while it is held, and it shares one bound with the wait for
-  the server's end after it, so a silent server costs one grace, not two; an in-order end that the transport holds
-  past that bound (a server that opens no window) is given up and the stream reset. Over HTTP/1.1 the connection closes after the grace: bytes the server still sends then get
+  queued behind the window; over HTTP/1.1 only once the kernel took it, its TLS records included, not once it waits
+  in the socket's channel; over HTTP/3 only once the server acknowledged it, not once QUIC's send buffer took it beyond
+  the server's credit). The end held for Pongs after the client's Close (see the entry above) is one of these waits:
+  the session goes on answering the server's Pings while it is held, and it shares one bound with the wait for the
+  server's end after it, so a silent server costs one grace, not two; an in-order end that the transport holds past that
+  bound (a server that opens no window) is given up and the stream reset. Over HTTP/1.1 the connection closes after the
+  grace: bytes the server still sends then get
   a reset from the closed socket, which RFC 6455 sections 5.5.1 and 7.1.1 allow. A session ended before the server's
   Close is not a clean close (section 7.1.5: 1006), though Ktor's `closeReason` reports the client's own code. A session
   whose Close cannot be written (a server that reads slowly or not at all) keeps its close wait, as before. Before, the
@@ -3892,6 +3895,25 @@ QUIC loss recovery and congestion control (RFC 9002 review):
 
 ### Security
 
+- Client and server engines, TLS sockets: a connection's write channel could be ended from one coroutine while another
+  was still writing to it ([[GHSA-…]]). **Impact: on the JVM and Android, possible cross-connection data exposure:**
+  bytes meant for one connection could be sent on another, or overwrite what another connection was sending or had
+  received. On Kotlin/Native the corruption stays within the connection: a cut, reordered or corrupted stream.
+  Affected: 0.2.0–0.2.1 (and earlier development builds); fixed in 0.3.0. A symptom was a NullPointerException from
+  kotlinx-io's `Buffer.write` as a connection closed, the stream then cut or left waiting. The affected paths:
+  - Client engine, HTTP/1.1 over TCP or TLS: closing a connection while a request body or a WebSocket session was still
+    being written, and a socket timeout that expired while a request was being sent.
+  - Server engine, HTTP/2: a connection closed because its transport was lost or aborted (including the engine's
+    send-stall and idle bounds).
+  - Server engine, HTTP/1.1: a hard stop while a response was being streamed; an upgraded (WebSocket) session cancelled
+    while it wrote; a malformed request body while the handler responded.
+  - TLS sockets (`TlsSocket`) and the client's orderly TLS close: the end of the underlying socket's output after
+    close_notify, after a failure alert and after a failed handshake.
+  - Sockets on the JVM, Android and Native: an abort.
+
+  A connection's write channel is now ended only by the coroutine that writes it, or once that coroutine has stopped;
+  otherwise it is cancelled without touching its buffers. A response cut by a server's hard stop ends with a reset, never
+  with a clean end.
 - TLS, CRLs (`AnchoredCa(roots, crls)`): a peer's certificate can no longer make the CRL check cost CPU in proportion to
   the configured CRLs times its distribution points (CVE-2026-121482). OpenSSL 4.1.0 built the full name of each relative
   CRL distribution point again for every CRL of the certificate's issuer that has an issuingDistributionPoint, before any

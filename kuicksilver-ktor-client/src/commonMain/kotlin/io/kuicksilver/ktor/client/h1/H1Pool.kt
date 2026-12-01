@@ -22,7 +22,6 @@ import io.ktor.util.date.GMTDate
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.ClosedReadChannelException
-import io.ktor.utils.io.availableForRead
 import io.ktor.utils.io.discard
 import io.kuicksilver.http2.runtime.H2ClientConnection
 import io.kuicksilver.io.ConnectionEndedException
@@ -69,6 +68,7 @@ import io.kuicksilver.ktor.client.withEchRetry
 import io.kuicksilver.ktor.client.withSocketInactivityTimeout
 import io.kuicksilver.ktor.network.TcpAddress
 import io.kuicksilver.ktor.network.abort
+import io.kuicksilver.ktor.network.bytesSent
 import io.kuicksilver.ktor.network.isAtWebSocketFrameBoundary
 import io.kuicksilver.ktor.network.openDeliveringReadChannel
 import io.kuicksilver.ktor.network.tls
@@ -90,6 +90,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
@@ -113,9 +114,11 @@ internal class H1Connection(
     createdAt: Long = 0,
     /** Ends the TLS session in order (close_notify) and then the socket, bounded; null: as [closeTransport]. */
     private val orderly: (() -> Unit)? = null,
-    /** The socket's own channels under [tls] (the TCP connection's FIN in both directions); null without TLS. */
+    /**
+     * The socket's own input under [tls] (the TCP connection's FIN); null without TLS. Its output is the session's to end
+     * ([TlsConnection.closeTransportOutput]).
+     */
     private val tcpIn: ByteReadChannel? = null,
-    private val tcpOut: ByteWriteChannel? = null,
     /** Whether a proxy carries the connection (for the call diagnostics). */
     val viaProxy: Boolean = false,
 ) : PooledConnection(key, createdAt) {
@@ -155,11 +158,37 @@ internal class H1Connection(
      * connection that doesn't have outstanding requests, the client MUST NOT consider that data to be a valid response;
      * the client SHOULD close the connection".
      */
-    override val isOpen: Boolean get() = !closed && !input.isClosedForRead && !input.hasUnread
+    override val isOpen: Boolean
+        get() =
+            when {
+                closed -> false
+
+                // the watch reads the input while the connection is idle: what it saw answers, the input is not looked
+                // into from here (the pool's thread)
+                watched -> !watchSignalled
+
+                else -> !input.isClosedForRead && !input.hasUnread
+            }
 
     /** The watch of the idle connection ([startIdleWatch]); guarded by [watchLock]. */
     private var idleWatch: Job? = null
     private val watchLock = SpinLock()
+
+    /**
+     * A watch ([startIdleWatch]) is the input's reader now, from its start until [stopIdleWatch] joined it: [isOpen] then
+     * answers from what the watch saw ([watchSignalled]), never by looking into the input. `HeadLimitedInput.hasUnread`
+     * looks into the socket's channel through its `readBuffer`, whose getter moves the channel's flushed bytes into the
+     * buffer its reader takes from. From the pool's thread (a release, a take, an eviction, all under the pool's lock),
+     * while the watch waited in `awaitContent` on that same channel, that was two threads moving one channel's buffers: the
+     * race that lost a WebSocket's Close (`H1Connection.outputTaken`), here on the first bytes of a pooled connection's
+     * next response.
+     */
+    @kotlin.concurrent.Volatile private var watched = false
+
+    /** The watch saw the server's close or bytes no request asked for: the connection is not reused. */
+    @kotlin.concurrent.Volatile private var watchSignalled = false
+
+    override val signalledWhileIdle: Boolean get() = watchSignalled
 
     /**
      * Watches the input of the connection while it is idle, as Go's net/http (its persistConn's read loop peeks while
@@ -184,7 +213,10 @@ internal class H1Connection(
                 } catch (_: Throwable) {
                     // a failed or cancelled input is a closure signal too; this watch's own end is not (below)
                 }
-                if (isActive) onSignal()
+                if (isActive) {
+                    watchSignalled = true
+                    onSignal()
+                }
             }
         val recorded =
             watchLock.withLock {
@@ -192,6 +224,8 @@ internal class H1Connection(
                     false
                 } else {
                     idleWatch = watch
+                    // before the watch starts: from now on it is the input's reader ([isOpen])
+                    watched = true
                     true
                 }
             }
@@ -200,6 +234,8 @@ internal class H1Connection(
 
     override suspend fun stopIdleWatch() {
         takeIdleWatch()?.cancelAndJoin()
+        // the watch is over (joined): the taker is the input's only reader, and [isOpen] may look into it again
+        watched = false
     }
 
     private fun takeIdleWatch(): Job? = watchLock.withLock { idleWatch.also { idleWatch = null } }
@@ -216,14 +252,80 @@ internal class H1Connection(
         orderly?.invoke() ?: closeTransport()
     }
 
-    /**
-     * Everything handed to the connection's output has been taken by the socket's writer (and, over TLS, by the TLS
-     * session, then the socket's writer): nothing waits in the channels in front of the kernel. A TLS record the session
-     * is encrypting at that moment is not seen.
-     */
-    fun outputDrained(): Boolean = output.queuedNothing() && (tcpOut?.queuedNothing() ?: true)
+    /** The counts at a WebSocket's hand-over ([outputTakenFromNow]), from which [outputTaken] measures. */
+    private class SentAtHandOver(
+        /** The socket's kernel count ([bytesSent]); null for a socket that does not count. */
+        val raw: Long?,
+        /** Over TLS, the session's [TlsConnection.plaintextSent] and [TlsConnection.ciphertextSent]. */
+        val plain: Long,
+        val cipher: Long,
+    )
 
-    private fun ByteWriteChannel.queuedNothing(): Boolean = (this as? ByteReadChannel)?.availableForRead == 0
+    @kotlin.concurrent.Volatile private var sentAtHandOver: SentAtHandOver? = null
+
+    /**
+     * From now on (a WebSocket's hand-over): a wait until what was handed to [output] since, its first `handed` bytes
+     * (`HeldTransportEnd.handed`), has reached the kernel ([outputTaken]). A flush of [output] does not say so: it returns
+     * once the socket's channel holds less than its capacity, with the rest still queued in front of the kernel. Polled
+     * from 1 ms up to every [OUTPUT_TAKEN_POLL], as the counts do not say when they move. The caller bounds the wait (a
+     * WebSocket's close wait). A socket that does not count ([bytesSent] null: one not opened by `connectTcp` or
+     * `bindTcp`) does not wait: its flush is all there is to go by, so a Close still queued in front of its kernel counts as
+     * written. The engine does not reach that case: every socket it opens is a KslNioSocket (JVM, Android) or a
+     * NativeTcpSocket (Kotlin/Native), and both count.
+     */
+    fun outputTakenFromNow(): suspend (handed: Long) -> Unit {
+        val at = SentAtHandOver(socket.bytesSent, tls?.plaintextSent ?: 0, tls?.ciphertextSent ?: 0)
+        sentAtHandOver = at
+        return { handed ->
+            // the socket's writer usually takes the last bytes within a millisecond: short steps first
+            var step = 1.milliseconds
+            while (outputTaken(at, handed) == false) {
+                delay(step)
+                step = minOf(step * 2, OUTPUT_TAKEN_POLL)
+            }
+        }
+    }
+
+    /**
+     * Whether the first [handed] bytes written to [output] since the hand-over ([outputTakenFromNow]) have reached the
+     * kernel: null when that cannot be told (no hand-over, or a socket that does not count). The counts decide, never the
+     * channels. A look at a channel's content from outside its reader (`availableForRead`) moves the channel's flushed
+     * bytes into the buffer its reader is reading, from another thread than that reader's: with the wait polling it, a
+     * session of `everyClosedSessionDeliversItsClose` now and then never got its Close to the server on Kotlin/Native under
+     * load. Such a look also throws once the channel failed (ClosedReadChannelException). Empty channels
+     * would not say it either: the socket's writer may hold a chunk the kernel has not taken (Kotlin/Native's write
+     * buffer), and over TLS the session's writer pump a piece it has not written as records yet. Without TLS, the
+     * socket's kernel count since the hand-over covers [handed]. Over TLS, the session wrote the records of [handed]
+     * plaintext bytes ([TlsConnection.plaintextSent] since then), and the kernel's count covers all the ciphertext it has
+     * written since ([TlsConnection.ciphertextSent], which grows before the plaintext count does).
+     */
+    fun outputTaken(handed: Long): Boolean? = sentAtHandOver?.let { outputTaken(it, handed) }
+
+    private fun outputTaken(
+        at: SentAtHandOver,
+        handed: Long,
+    ): Boolean? {
+        val raw0 = at.raw ?: return null
+        val session = tls
+        if (session != null && session.plaintextSent - at.plain < handed) return false
+        val records = if (session == null) handed else session.ciphertextSent - at.cipher
+        val raw = socket.bytesSent ?: return null
+        return raw - raw0 >= records
+    }
+
+    /**
+     * The bytes handed to [output] since the hand-over that have not reached the kernel yet, given that [handed] were
+     * (tests: from the counts, as [outputTaken]; over TLS plaintext not yet sealed plus ciphertext not yet taken).
+     */
+    internal fun pendingForTest(handed: Long): Long? {
+        val at = sentAtHandOver ?: return null
+        val raw = (socket.bytesSent ?: return null) - (at.raw ?: return null)
+        val session = tls ?: return handed - raw
+        return (handed - (session.plaintextSent - at.plain)) + (session.ciphertextSent - at.cipher - raw)
+    }
+
+    /** The bytes the session's channel handed to [output] so far (tests; set at the hand-over). */
+    @kotlin.concurrent.Volatile internal var handedForTest: (() -> Long)? = null
 
     // the raw socket first, with a reset: the TLS session's close ends its output, and a raw writer still draining would
     // send a FIN (and the rest it holds) ahead of the reset
@@ -341,7 +443,8 @@ internal class H1Connection(
                 }
             }
             // this side's FIN after everything written, then the close
-            withTimeoutOrNull(ORDERLY_CLOSE_TIMEOUT) { (tcpOut ?: output).flushAndClose() }
+            // over TLS under the session's drain lock: its pumps may not have stopped within their bound above
+            withTimeoutOrNull(ORDERLY_CLOSE_TIMEOUT) { if (tls != null) tls.closeTransportOutput() else output.flushAndClose() }
         } finally {
             tls?.close()
             socket.close()
@@ -410,6 +513,15 @@ internal class H1Pool(
     /** Test hook: the cause a connection's input is cut with, by an orderly close or an expired timeout, as it is cut. */
     internal var inputCutForTest: ((Throwable) -> Unit)? = null
 
+    /** Test hook: runs as [closeOrderly] begins, on the thread that called it (tests: who closes in order, and when). */
+    internal var orderlyCloseStartedForTest: (() -> Unit)? = null
+
+    /**
+     * Test hook: runs in an HTTP/1.1 exchange right before it writes its request head, while nothing of the request is on
+     * the connection yet (tests: a socket timeout that expires there).
+     */
+    internal var requestHeadForTest: (suspend () -> Unit)? = null
+
     /**
      * Ends [tls] (none for h2c) in order and then the socket under it: what the application wrote, then close_notify (RFC 9846 section 6.1:
      * "Each party MUST send a 'close_notify' alert before closing its write side of the connection, unless it has already
@@ -428,6 +540,7 @@ internal class H1Pool(
         tcp: Socket,
         dropInput: Boolean = false,
     ) {
+        orderlyCloseStartedForTest?.invoke()
         // ATOMIC: an engine closed meanwhile still runs the finally block, which closes the connection hard
         @OptIn(DelicateCoroutinesApi::class)
         closers.launch(start = CoroutineStart.ATOMIC) {
@@ -443,7 +556,9 @@ internal class H1Pool(
                 }
                 withTimeoutOrNull(bound) {
                     tls?.shutdown(drainTimeout = bound)
-                    rawOut.flushAndClose()
+                    // under the session's drain lock: its shutdown does not wait for the drainer pump, which may still be
+                    // writing rawOut (TlsConnection.closeTransportOutput); without TLS the writer of rawOut has ended
+                    if (tls != null) tls.closeTransportOutput() else rawOut.flushAndClose()
                 }
             } finally {
                 tls?.close()
@@ -500,6 +615,13 @@ internal class H1Pool(
 
     /** Test hook: an exchange failed, before its request body's failure is looked at (with the body's sender, if any). */
     internal var exchangeFailedForTest: (suspend (BodySender?) -> Unit)? = null
+
+    /**
+     * Tests: how a WebSocket session's connection ends ([webSocketTransportEnd]) and from what: the session's end cause,
+     * whether the writer failed or ended its channel, the frame guard's place, whether the channels were drained, and
+     * whether the close wait cut the session. A failure's message names it.
+     */
+    internal var webSocketEndForTest: ((WebSocketTransportEnd, String) -> Unit)? = null
 
     /** Runs after a request got a pool permit and before it may become its route's dialer (tests: widens that gap). */
     internal var beforeDialForTest: (suspend () -> Unit)? = null
@@ -1588,7 +1710,7 @@ internal class H1Pool(
             // RFC 9846 section 6.1: an exchange that failed after the whole request went out (a malformed response head,
             // a timeout, the call cancelled) leaves our write side whole: the connection ends with close_notify (a TLS 1.3
             // client cannot send an error alert). A request cut off, or a TLS session that failed, is closed at once.
-            fun closeAfterFailure(e: Throwable?) {
+            fun closesInOrder(e: Throwable?): Boolean {
                 val sender = bodyJob
                 val whole =
                     if (between) {
@@ -1600,7 +1722,11 @@ internal class H1Pool(
                         sender.sent.isCompleted && sender.sent.getCompleted()
                     }
                 val tlsFailed = generateSequence(e) { it.cause }.any { it is TlsException }
-                if (whole && !tlsFailed) conn.closeOrderly() else conn.close()
+                return whole && !tlsFailed
+            }
+
+            fun closeAfterFailure(e: Throwable?) {
+                if (closesInOrder(e)) conn.closeOrderly() else conn.close()
             }
 
             /**
@@ -1608,7 +1734,12 @@ internal class H1Pool(
              * call's timeout surfaces on time; then the close. The cut is the peer's silence
              * ([ConnectionEndedException.PeerUnresponsive]) only when the whole request was out and only the peer's answer was
              * awaited; while our own request was still going out (a request body the application produces slowly, or one
-             * the peer stopped taking) it is a plain IOException: nothing says whose side stalled.
+             * the peer stopped taking) it is a plain IOException: nothing says whose side stalled. A close in order is left
+             * to the call's own failure (closeAfterFailure in its catch, once the exchange's block has ended): it ends the TLS
+             * session's output (`flushAndClose`), which the block may be writing at this moment (a request head begun as the
+             * timer fired), and ktor-io moves a channel's write buffer unsynchronized against such a write. A hard close
+             * only cancels (the session, the socket's autoFlush channel) and comes now: it also ends a body sender waiting
+             * for room.
              */
             fun closeAfterExpiry(what: String = "the socket timeout expired") {
                 val sender = bodyJob
@@ -1623,7 +1754,7 @@ internal class H1Pool(
                 val cut = if (awaitingThePeer) ConnectionEndedException.PeerUnresponsive(what) else kotlinx.io.IOException(what)
                 inputCutForTest?.invoke(cut)
                 conn.cancelInput(cut)
-                closeAfterFailure(null)
+                if (!closesInOrder(null)) conn.close()
             }
 
             try {
@@ -1655,6 +1786,7 @@ internal class H1Pool(
                             val connect = data.connectTimeoutMillis(config)
                             prepareFirstContact(data, data.requestTimeoutMillis()?.let { minOf(it, connect) } ?: connect)
                         }
+                        requestHeadForTest?.invoke()
                         between = false
                         writeHeaders(
                             data,
@@ -1693,6 +1825,7 @@ internal class H1Pool(
                             webSocketKey = webSocketKey,
                             webSocketMaxMessageSize = config.webSockets.maxMessageSize,
                             webSocketCloseWaitMillis = webSocketCloseWaitMillis,
+                            webSocketOutputTaken = conn::outputTakenFromNow,
                             onHandOver = { webSocket = it },
                             bodySocketTimeoutMillis = { data.bodySocketTimeoutMillis(config, it) },
                         ) { after ->
@@ -1751,6 +1884,7 @@ internal class H1Pool(
                                     AfterResponse.HandOver -> {
                                         val ws = webSocket
                                         if (ws != null) {
+                                            conn.handedForTest = { ws.output.handed }
                                             webSocketConnectionForTest?.invoke(conn)
                                             ws.lifetime.invokeOnEnd { cause ->
                                                 try {
@@ -1765,9 +1899,17 @@ internal class H1Pool(
                                                             failed = failed,
                                                             writerDone = writerDone,
                                                             atFrameBoundary = ws.guard?.isAtWebSocketFrameBoundary() == true,
-                                                            drained = conn.outputDrained(),
+                                                            // from the counts: a channel's content is not looked at
+                                                            // from outside its reader (H1Connection.outputTaken); one
+                                                            // that cannot be told counts as not drained
+                                                            drained = conn.outputTaken(ws.output.handed) == true,
                                                             cutByCloseWait = ws.lifetime.cutByCloseWait,
                                                         )
+                                                    webSocketEndForTest?.invoke(
+                                                        end,
+                                                        "cause=$cause failed=$failed writerDone=$writerDone " +
+                                                            "endRequested=${ws.output.endRequested} cut=${ws.lifetime.cutByCloseWait}",
+                                                    )
                                                     when (end) {
                                                         WebSocketTransportEnd.AfterServer -> {
                                                             conn.closeAfterWebSocket(
@@ -2333,7 +2475,6 @@ internal class H1Pool(
                         clock(),
                         orderly = { closeOrderly(tls, rawOut, tcp, dropInput = true) },
                         tcpIn = rawIn,
-                        tcpOut = rawOut,
                         viaProxy = viaProxy,
                     )
                 } else if (h2Ok) {
@@ -2547,6 +2688,9 @@ private val MIN_PING_INTERVAL = 100.milliseconds
 
 /** The bound of an orderly close: the last bytes and close_notify out, and the peer's close_notify awaited, in all. */
 internal val ORDERLY_CLOSE_TIMEOUT = 1.seconds
+
+/** How often [H1Connection.outputTakenFromNow] looks whether what was handed to the connection has left the engine. */
+internal val OUTPUT_TAKEN_POLL = 10.milliseconds
 
 /** [H1Pool]'s answers from the pool: a permit to open a connection, or a change of the route's HTTP/2 connections. */
 private val PERMIT = Any()

@@ -561,10 +561,32 @@ public class TlsConnection private constructor(
                 sent += n
             }
             transportOut.flush()
+            cipherSent += sent // under drainLock: one drain at a time
         }
         drained.trySend(Unit)
         return sent
     }
+
+    @Volatile private var cipherSent = 0L
+
+    @Volatile private var plainSent = 0L
+
+    /**
+     * The ciphertext bytes this session has written to `transportOut` and flushed so far: records of [output], alerts,
+     * handshake and post-handshake messages. With [plaintextSent], it tells an engine what must still reach the kernel
+     * before the plaintext written up to some point has left it: the transport's own count against this one.
+     */
+    @InternalKuicksilverApi
+    public val ciphertextSent: Long get() = cipherSent
+
+    /**
+     * The bytes of [output] whose records this session has written to `transportOut` so far. A flush of [output] does not
+     * say so: it returns once the channel holds less than its capacity, and the writer pump may still hold a piece it has
+     * read but not yet encrypted, or encrypted but not yet written. It only grows; [ciphertextSent] has grown by those
+     * records first.
+     */
+    @InternalKuicksilverApi
+    public val plaintextSent: Long get() = plainSent
 
     private val drainLock = Mutex()
     private val drainBuffer = ByteArray(16 * 1024)
@@ -823,6 +845,8 @@ public class TlsConnection private constructor(
                         off += w
                     }
                     drainToTransport()
+                    // the records of these bytes are in the transport now (the drain above wrote and flushed them)
+                    if (w > 0) plainSent += w
                 }
             }
         } catch (
@@ -1077,6 +1101,24 @@ public class TlsConnection private constructor(
         scope.coroutineContext[Job]!!.join()
     }
 
+    /**
+     * Ends the transport's write side in order: `flushAndClose` of `transportOut` (what this session wrote reaches the
+     * transport's reader, then its end: a socket's FIN), under the drain lock, so that no drain of a pump writes
+     * `transportOut` meanwhile; a drain after it fails as on a closed transport. The owner of the transport calls this
+     * instead of closing `transportOut` itself: [close] and [shutdown] do not wait for the drainer pump, which drains for the
+     * reader pump (a KeyUpdate answered, a ticket's acknowledgement) up to its cancellation, and ktor-io's close of a
+     * channel, or its flush, moves the channel's write buffer unsynchronized against a write running at that moment: the
+     * two change one kotlinx-io Buffer at once, and a segment of kotlinx-io's pool (the process's, on the JVM and Android)
+     * can be recycled while the drain still fills it. A drain waiting for room on the transport holds the lock until it
+     * gets room, is cancelled ([close]) or its transport fails (the owner's abort). Every caller bounds this call (a
+     * timeout, or an abort of the transport that fails the drain): a peer that stops reading holds it for as long as the
+     * transport has no room.
+     */
+    @InternalKuicksilverApi
+    public suspend fun closeTransportOutput() {
+        drainLock.withLock { transportOut.flushAndClose() }
+    }
+
     /** Cancels the pumps and frees the native session once they have stopped and nobody holds the lock (never while any caller is inside ksl). */
     override fun close() {
         if (!closedFlag.compareAndSet(false, true)) return
@@ -1276,7 +1318,10 @@ public class TlsConnection private constructor(
             if (failure == null && c.handshakeOver()) return c
             c.close()
             if (failure != null) c.handshakeOver() // the close during the handshake marked it: freed now
-            runCatching { transportOut.flushAndClose() } // clean close: the alert already written stays readable for the peer
+            // clean close: the alert already written stays readable for the peer. Under the drain lock, as every end of the
+            // transport's output (closeTransportOutput); no pump holds it after a failed handshake (they start only after
+            // one that succeeded, and the session is closed), so it waits only for room, within the caller's bound on start
+            runCatching { c.closeTransportOutput() }
             // the connection's job ended under the handshake (the caller's context cancelled, a close): the caller's own
             // cancellation if it is cancelled, else the connection closed, never ksl's "connection closed" state error
             if (failure == null || (failure is IllegalStateException && c.closed)) {

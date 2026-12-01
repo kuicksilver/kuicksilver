@@ -23,15 +23,18 @@ import io.ktor.util.pipeline.execute
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.InternalAPI
+import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writeStringUtf8
 import io.kuicksilver.http3.Http3Endpoint
 import io.kuicksilver.ktor.network.abort
 import io.kuicksilver.ktor.network.bindTcp
 import io.kuicksilver.ktor.network.bytesSent
 import io.kuicksilver.ktor.network.engineSelector
+import io.kuicksilver.ktor.network.guardWriteChannel
 import io.kuicksilver.ktor.network.openDeliveringReadChannel
 import io.kuicksilver.ktor.network.setCloseTimeout
 import io.kuicksilver.ktor.network.stopAwaitingPeerCloseOn
+import io.kuicksilver.ktor.network.stopWriterBeforeClose
 import io.kuicksilver.ktor.network.tlsServer
 import io.kuicksilver.ktor.server.h1.H1Address
 import io.kuicksilver.ktor.server.h1.H1Call
@@ -524,6 +527,10 @@ internal fun KuicksilverApplicationEngine.startTcp(
                                             sock.remoteAddress.toH1Address(),
                                             sock.localAddress.toH1Address(),
                                         )
+                                    // the socket's close ends the output only once the pipeline's writer has ended (stopH1Writer
+                                    // below), and a close out of that order fails it without the move (a cut response: a reset)
+                                    val h1 = connection
+                                    sock.guardWriteChannel({ h1.writer }, IOException("the connection is closing: the response was cut"))
                                     startH1Pipeline(
                                         connection,
                                         timeout,
@@ -539,6 +546,7 @@ internal fun KuicksilverApplicationEngine.startTcp(
                                 } finally {
                                     // a client cut for not reading has had the stall deadline already: no second one for the close
                                     val stall = if (connection?.clientStoppedReading == true) Duration.ZERO else sendTimeout
+                                    connection?.let { stopH1Writer(it, sendTimeout) }
                                     closeWithin(sock, { sock.abort() }, stall)
                                     events.emit("connectionClosed") { connectionClosed(HttpProtocolVersion.HTTP_1_1, remote) }
                                 }
@@ -690,8 +698,15 @@ private suspend fun KuicksilverApplicationEngine.handleRequest(
                     // application was asked: 400, 413, 431, 421, 425 above). Before, it went out only when the application first
                     // read the content, so a handler that waited before it decided held the client's content back
                     if (continueSent != null) {
-                        output.writeStringUtf8("HTTP/1.1 100 Continue\r\n\r\n")
-                        output.flush()
+                        // an interim response: not counted as the handler's (CountedOutput), so a final 400 may still
+                        // follow it should the content prove malformed (RFC 9110 section 15.2)
+                        val interim = "HTTP/1.1 100 Continue\r\n\r\n".encodeToByteArray()
+                        io.kuicksilver.ktor.server.h1.continueInterimForTest
+                            ?.invoke()
+                        (output as? io.kuicksilver.ktor.server.h1.CountedOutput)?.writeInterim(interim) ?: run {
+                            output.writeFully(interim)
+                            output.flush()
+                        }
                         continueSent.complete() // the body deadline starts now: the client sends the content after this
                     }
                     pipeline.execute(call)
@@ -919,6 +934,25 @@ private suspend fun drainedWhileMoving(
             quiet = Duration.ZERO
         }
     }
+}
+
+/**
+ * Stops [connection]'s response writer before its socket closes. The pipeline ends before the writer only when it was
+ * cancelled (the server's hard stop, the engine's own bound): the writer may then still be inside a write of the
+ * response it streams, and the socket's close ends the write channel with ktor-io's close(), which moves the channel's
+ * write buffer to the socket's writer unsynchronized against that write. The two change one kotlinx-io Buffer at once, and
+ * a segment of kotlinx-io's pool (the process's, on the JVM and Android) can be recycled while the write still fills it:
+ * another connection's buffer may then take it. The writer is cancelled and awaited (it ends at its next flush, each
+ * bounded by [bound], the send-stall deadline), and what it ends the output with is its own: a cancelled writer fails the
+ * output, and the cut response ends with a reset, never a FIN that would make a close-delimited body look whole (RFC 9112
+ * sections 6.3 and 8). A writer still running past [bound] is cut off the same way, with a failure and without the move.
+ */
+internal suspend fun stopH1Writer(
+    connection: H1Connection,
+    bound: Duration,
+) {
+    val writer = connection.writer ?: return
+    stopWriterBeforeClose(writer, connection.output, bound, IOException("the connection is closing: the response was cut"))
 }
 
 /** How often [closeWithin] looks at a closing socket's progress. */
