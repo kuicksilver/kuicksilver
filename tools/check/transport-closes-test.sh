@@ -5,7 +5,8 @@
 # (a comment, a string, another channel's close, a cancel of a transport channel, the designated helpers, test sources, a
 # module outside the checked ones); a judged site. Fail, each named with its call and function: an unjudged flushAndClose
 # of rawOut, a safe-call close of writeChannel, `writeChannel.load()?.let { it.close() }`, connection.output.close(cause),
-# a flush of transportOut across lines, `output.flush()` in the HTTP/2 runtime; a second site in a judged function; a site
+# a flush of transportOut across lines, a flushAndClose of outputChannel, `output.flush()` in the HTTP/2 runtime and
+# `response.close()` in the server's HTTP/1.1 pipeline (not in another file); a second site in a judged function; a site
 # moved to another function (and the old entry is stale); an entry without a reason, with an unknown call or verdict, a
 # count of 0, or twice for one function and call. A JVM main set counts.
 # Usage: transport-closes-test.sh
@@ -69,6 +70,20 @@ case_ 1 "a flush of transportOut across lines" "$A:2 | flush in f |" "$A" \
 'suspend fun f(transportOut: io.ktor.utils.io.ByteWriteChannel) {
     transportOut
         .flush()
+}'
+case_ 1 "a flushAndClose of outputChannel" "$A:2 | flushAndClose in f |" "$A" \
+'suspend fun f(outputChannel: io.ktor.utils.io.ByteChannel) {
+    outputChannel.flushAndClose()
+}'
+P="kuicksilver-ktor-server/src/commonMain/kotlin/io/kuicksilver/ktor/server/h1"
+mkdir -p "$r/$P"
+case_ 1 "response.close() in the server's HTTP/1.1 pipeline" "$P/ServerPipeline.kt:2 | close in startH1Pipeline |" "$P/ServerPipeline.kt" \
+'fun startH1Pipeline(response: io.ktor.utils.io.ByteChannel) {
+    response.close()
+}'
+case_ 0 "response.close() elsewhere is another channel" "0 site(s), 0 judged, 0 finding(s)" "$P/Other.kt" \
+'fun other(response: io.ktor.utils.io.ByteChannel) {
+    response.close()
 }'
 case_ 1 "output.flush() in the HTTP/2 runtime" "$h/H2Runtime.kt:2 | flush in writeLoop |" "$h/H2Runtime.kt" \
 'suspend fun writeLoop(output: io.ktor.utils.io.ByteWriteChannel) {

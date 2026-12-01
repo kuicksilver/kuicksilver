@@ -14,8 +14,10 @@ path and function: the file and the innermost named function around the site (`<
 initializer, `<top>` for a top-level one; a lambda counts as the function that holds it); call: close, flushAndClose or
 flush; count: the sites of that call in that function (one more fails until it is judged and the count raised); reason:
 at least three words. A transport's write channel is a receiver named rawOut, transportOut, tcpOut, writeChannel,
-attachedChannel or connection.output in the modules below, and `output` in the HTTP/2 runtime (H2Runtime.kt) and the
-client's HTTP/1.1 pool (H1Pool.kt), where `output` is the transport. `close(cause)` counts too: ktor's extension flushes and closes for a null cause.
+attachedChannel, outputChannel (TlsConnection's plaintext output, which its writer pump reads) or connection.output in the
+modules below; `output` in the HTTP/2 runtime (H2Runtime.kt) and the client's HTTP/1.1 pool (H1Pool.kt), where it is the
+transport; and `response` in the server's HTTP/1.1 pipeline (ServerPipeline.kt), the handler's response channel that the
+pipeline's writer reads. By name only: a channel under another name is not seen. `close(cause)` counts too: ktor's extension flushes and closes for a null cause.
 Verdicts:
   writer-owned   the call runs in the channel's writer coroutine itself (sequential with its writes)
   after-writer   the channel's writer has ended (joined, completed, or never started) when the call runs
@@ -42,12 +44,17 @@ VERDICTS = ("writer-owned", "after-writer", "drain-lock", "cancel-cause")
 MODULES = ("kuicksilver-ktor-network", "kuicksilver-ktor-server", "kuicksilver-ktor-client", "kuicksilver-tls",
            "kuicksilver-http2")
 MAIN_KT = re.compile(r"^(?:.+/)?src/(?:[A-Za-z0-9]*Main|main)/.*\.kt$")
-NAMES = r"rawOut|transportOut|tcpOut|writeChannel|attachedChannel|connection\s*\.\s*output"
+NAMES = r"rawOut|transportOut|tcpOut|writeChannel|attachedChannel|outputChannel|connection\s*\.\s*output"
 # a receiver, optionally `.load()` (an AtomicReference) and a safe call, then the call
 SITE = re.compile(r"(?<![\w$.])(?:" + NAMES + r")(?:\s*\.\s*load\s*\(\s*\))?\s*(?:\?|!!)?\s*\.\s*(close|flushAndClose|flush)\s*\(")
-OUTPUT_FILES = ("kuicksilver-http2/src/commonMain/kotlin/io/kuicksilver/http2/runtime/H2Runtime.kt",
-                "kuicksilver-ktor-client/src/commonMain/kotlin/io/kuicksilver/ktor/client/h1/H1Pool.kt")
-OUTPUT = re.compile(r"(?<![\w$.])output\s*(?:\?|!!)?\s*\.\s*(close|flushAndClose|flush)\s*\(")
+# per file: a name that is a transport's write channel (or a channel a pipeline's writer reads beside its writer) there
+LOCAL_NAMES = {"kuicksilver-http2/src/commonMain/kotlin/io/kuicksilver/http2/runtime/H2Runtime.kt": "output",
+               "kuicksilver-ktor-client/src/commonMain/kotlin/io/kuicksilver/ktor/client/h1/H1Pool.kt": "output",
+               "kuicksilver-ktor-server/src/commonMain/kotlin/io/kuicksilver/ktor/server/h1/ServerPipeline.kt": "response"}
+
+
+def local_site(name):
+    return re.compile(r"(?<![\w$.])" + name + r"\s*(?:\?|!!)?\s*\.\s*(close|flushAndClose|flush)\s*\(")
 # `x?.let { it.close() }` and the like: the receiver is named just before the lambda, which may nest others
 LET = re.compile(r"(?<![\w$.])(?:" + NAMES + r")(?:\s*\.\s*load\s*\(\s*\))?\s*\??\s*\.\s*(?:let|also)\s*\{")
 IT_CALL = re.compile(r"(?<![\w$.])it\s*(?:\?|!!)?\s*\.\s*(close|flushAndClose|flush)\s*\(")
@@ -71,8 +78,8 @@ def sites_of(path, text):
     for m in LET.finditer(code):
         body = code[m.end():ks._skip_group(code, m.end() - 1) - 1]
         found += [(m.start(), c.group(1)) for c in IT_CALL.finditer(body)]
-    if path in OUTPUT_FILES:
-        found += [(m.start(), m.group(1)) for m in OUTPUT.finditer(code)]
+    if path in LOCAL_NAMES:
+        found += [(m.start(), m.group(1)) for m in local_site(LOCAL_NAMES[path]).finditer(code)]
     if not found:
         return []
     bodies = ks.function_bodies(code)
