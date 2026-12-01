@@ -89,8 +89,17 @@ class ClientRefusedQuicHandshakeTest {
         /** The hold started: the server sent a Handshake packet before the release. */
         @Volatile var holdBegan = false
 
-        /** With [slowClientHello]: client datagrams that waited for the server's first one. */
+        /** With [slowClientHello]: client datagrams the relay kept back until the server's first one. */
         @Volatile var slowedCount = 0
+
+        /** Client datagrams forwarded to the server so far (before the release). */
+        @Volatile var forwardedCount = 0
+
+        /** How many client datagrams the server had when its first datagram came: -1 before it came. */
+        @Volatile var answeredAfter = -1
+
+        /** How many client datagrams the server had when the hold started: -1 before it started. */
+        @Volatile var forwardedBeforeHold = -1
 
         /** The client's bytes before the hold (its Initial), and the server's before the release. */
         val clientBytesBefore =
@@ -134,7 +143,10 @@ class ClientRefusedQuicHandshakeTest {
 
         /** Under [lock]: a client datagram that is not held. */
         private fun forward(b: ByteBuffer) {
-            if (!released) clientBytesBefore.addAndGet(b.remaining().toLong())
+            if (!released) {
+                clientBytesBefore.addAndGet(b.remaining().toLong())
+                forwardedCount++
+            }
             runCatching { up.send(b, target) }
         }
 
@@ -172,11 +184,13 @@ class ClientRefusedQuicHandshakeTest {
                             if (!holding && carriesHandshake(b)) {
                                 holding = true
                                 holdBegan = true
+                                forwardedBeforeHold = forwardedCount
                                 holdStarted.countDown()
                             }
                             // the client's slowed datagrams arrive now, after this one: the hold applies to them
                             if (!serverAnswered) {
                                 serverAnswered = true
+                                answeredAfter = forwardedCount
                                 for (s in slowed) if (holding) held += s else forward(s)
                                 slowed.clear()
                             }
@@ -286,11 +300,21 @@ class ClientRefusedQuicHandshakeTest {
                 assertEquals(
                     listOf(HttpProtocolVersion.HTTP_3_0),
                     races.load(),
-                    "$what: HTTP/3 won the race (hold started: ${relay.holdBegan}, client datagrams that waited for the " +
-                        "server's first: ${relay.slowedCount}): $e",
+                    "$what: HTTP/3 won the race (hold started: ${relay.holdBegan}, after ${relay.forwardedBeforeHold} client " +
+                        "datagrams; the server's first came after ${relay.answeredAfter}, ${relay.slowedCount} kept back): $e",
                 )
                 assertTrue(relay.holdBegan, "$what: the hold started at the server's Handshake packet")
-                if (slowClientHello) assertTrue(relay.slowedCount > 0, "$what: the ClientHello's later datagrams waited")
+                // the ClientHello takes more than one datagram (its key shares), else the order under test cannot happen
+                assertTrue(
+                    relay.forwardedBeforeHold >= 2,
+                    "$what: ${relay.forwardedBeforeHold} client datagram(s) before the hold: a ClientHello in one datagram " +
+                        "cannot meet the server's acknowledgment between its datagrams",
+                )
+                // the order, however it came about (a client slow by itself, or the relay keeping its datagrams back): the
+                // server answered when it had the ClientHello's first datagram alone
+                if (slowClientHello) {
+                    assertEquals(1, relay.answeredAfter, "$what: the server's first datagram came after the client's first alone")
+                }
                 val fell = fallbacks.load().singleOrNull() ?: kotlin.test.fail("$what: one fallback, got ${fallbacks.load()}: $e")
                 assertTrue(
                     fell is QuicException.ConnectionLost.TransportClosed && fell.code == 0x0174L,
@@ -356,9 +380,11 @@ class ClientRefusedQuicHandshakeTest {
                     q += 1 + (d.get(q).toInt() and 0xff) // Source Connection ID
                     if (type == (if (v2) 1 else 0)) { // Initial: its Token
                         val (token, n) = varint(q)
+                        if (token > end - q - n) return false
                         q += n + token.toInt()
                     }
                     val (length, n) = varint(q)
+                    if (length > end - q - n) return false
                     p = q + n + length.toInt()
                 }
                 false
