@@ -322,16 +322,58 @@ class ClientCoalescingTest {
             }
         }
 
-    /** A streamed body the 421'd attempt consumed cannot go again: the call fails with H3BodyConsumed, as after other 421s. */
+    /**
+     * A streamed body the 421'd attempt consumed cannot go again: the call fails with H3BodyConsumed, as after other 421s.
+     * The 421 comes after the server read the body, so the body has started whatever the timing: the engine's own 421 for
+     * the SNI's other name answers the request's head at once, and a client slower than the server there (an Android 7
+     * emulator) sees it before its body starts, which leaves the body whole for the repeat (the next test).
+     */
     @Test fun negative_h2MisdirectedStreamedBodyIsNotReplayed() =
         clientTest {
-            val (server, port) = h2Server(sni = true)
+            val received = AtomicInt(0)
+            val (server, port) =
+                h2Server(extra = {
+                    post("/consumed") {
+                        assertEquals("streamed", call.receiveText())
+                        received.addAndFetch(1)
+                        call.respondText("no", status = HttpStatusCode(421, "Misdirected Request"))
+                    }
+                })
             try {
                 client().use { c ->
                     c.text("https://a.wild.test:$port/")
                     assertFailsWith<H3BodyConsumed> {
-                        c.post("https://b.wild.test:$port/") { setBody(ByteReadChannel("streamed".encodeToByteArray())) }
+                        c.post("https://b.wild.test:$port/consumed") { setBody(ByteReadChannel("streamed".encodeToByteArray())) }
                     }
+                    assertEquals(1, received.load(), "the body went once, on the coalesced connection, and not again")
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /**
+     * The 421 came before the streamed body started (the engine's own 421 for the SNI's other name, which `Expect:
+     * 100-continue` waits for): no byte of it was taken, so the repeat on b's own connection sends all of it (RFC 9110
+     * section 15.5.20), and the call does not fail with H3BodyConsumed.
+     */
+    @Test fun h2MisdirectedBeforeTheStreamedBodyStartedSendsItInFull() =
+        clientTest {
+            val (server, port) = h2Server(sni = true)
+            try {
+                client().use { c ->
+                    val a = c.text("https://a.wild.test:$port/")
+                    val r =
+                        c.post("https://b.wild.test:$port/") {
+                            header("Expect", "100-continue")
+                            setBody(ByteReadChannel("streamed".encodeToByteArray()))
+                        }
+                    assertEquals(HttpStatusCode.OK, r.status)
+                    assertEquals(2, r.kuicksilverDiagnostics!!.attempts, "the 421 and the repeat")
+                    val (host, b, body) = r.bodyAsText().split('|')
+                    assertEquals("b.wild.test", host)
+                    assertNotEquals(a.second, b, "the repeat went on b's own connection")
+                    assertEquals("streamed", body)
                 }
             } finally {
                 server.stop(100, 500)
