@@ -666,8 +666,9 @@ internal fun watchKernelTake(
  * The end of a full-kernel test ([KernelTake]'s precondition), once the engine's cleanup is over and the server read
  * [read]. With the kernel full through T1 ([closeWait]): the Close never left ([fullKernel] asserts the rest). Without
  * it, the kernel took the Close: before T1 ended, the session counts it as written (not cut, the Close at the server),
- * and the test says on its output that the negative path was not reached; after T1, the Close left a session already cut,
- * which fails.
+ * and the test says on its output that the negative path was not reached ([written] asserts the rest); after T1, the Close
+ * left a session already cut, which fails. In every case, the ±250 ms around T1's end included, a session the engine did
+ * not cut counted its Close as written and ended in order: its Close reached the server.
  */
 internal fun assertCloseOutcome(
     test: String,
@@ -675,9 +676,17 @@ internal fun assertCloseOutcome(
     closeWait: Long,
     read: List<String>,
     cut: Boolean,
+    written: () -> Unit = {},
     fullKernel: () -> Unit,
 ) {
     val drained = take.drainedAt
+    assertTrue(
+        cut ||
+            read.any {
+                it.startsWith("close")
+            },
+        "a session not cut ended without its Close at the server: $read; kernel: ${take.trace}",
+    )
     when {
         drained == null -> {
             assertTrue(read.none { it.startsWith("close") }, "a Close queued in front of a full kernel left: $read; kernel: ${take.trace}")
@@ -692,6 +701,7 @@ internal fun assertCloseOutcome(
             )
             assertTrue(read.any { it.startsWith("close") }, "the kernel took the Close but the server did not read it: $read")
             assertTrue(!cut, "a Close the kernel took within T1 ($drained) did not count as written; kernel: ${take.trace}")
+            written()
         }
 
         drained > (closeWait + 250).milliseconds -> {

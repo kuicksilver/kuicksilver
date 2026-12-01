@@ -506,8 +506,13 @@ class ClientWebSocketCloseOrderTest {
                 served.complete(conn)
                 released.await() // reads nothing before the engine's cleanup is over
                 val read = probing(conn.output) { readClientFrames(conn.input, it) }
-                conn.stopFeeding()
+                // the Close read (the written path): the TLS stream is read to its end, so its close_notify is seen;
+                // otherwise the TLS session reads nothing more
+                val closed = read.lastOrNull()?.startsWith("close") == true
+                if (closed) conn.watchEnd() else conn.stopFeeding()
                 withTimeout(20.seconds) { conn.events.all.first { "client FIN" in it || "client RST" in it } }
+                // the TLS session takes the close_notify from the copy after the socket's reader saw the FIN, or not at all
+                if (closed) kotlinx.coroutines.withTimeoutOrNull(5.seconds) { conn.events.await("client close_notify") }
                 ends = conn.events.all.value
                 result.complete(read)
             }) { port ->
@@ -537,6 +542,14 @@ class ClientWebSocketCloseOrderTest {
                         closeWait,
                         read,
                         lifetime.cutByCloseWait,
+                        written = {
+                            // the written path's transport ends in order: close_notify, then the FIN (the order of the
+                            // stream itself: the events are seen by two readers), no reset
+                            assertTrue(
+                                "client close_notify" in ends && "client FIN" in ends && "client RST" !in ends,
+                                "the written path ends in order (close_notify, then FIN, no RST): $ends",
+                            )
+                        },
                     ) {
                         assertTrue(lifetime.cutByCloseWait, "a Close queued in front of the kernel counted as written: $read")
                         assertEquals(false, endedEarly, "the engine's close cut short a writer that had not written its Close: $read")
