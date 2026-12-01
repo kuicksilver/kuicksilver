@@ -492,6 +492,15 @@ internal class H1Pool(
     /** Test hook: gets how long each [closeOrderly] took, once the connection is closed (in order or past its bound). */
     internal var orderlyCloseTookForTest: ((Duration) -> Unit)? = null
 
+    /** Test hook: runs as [closeOrderly] begins, on the thread that called it (tests: who closes in order, and when). */
+    internal var orderlyCloseStartedForTest: (() -> Unit)? = null
+
+    /**
+     * Test hook: runs in an HTTP/1.1 exchange right before it writes its request head, while nothing of the request is on
+     * the connection yet (tests: a socket timeout that expires there).
+     */
+    internal var requestHeadForTest: (suspend () -> Unit)? = null
+
     /**
      * Ends [tls] (none for h2c) in order and then the socket under it: what the application wrote, then close_notify (RFC 9846 section 6.1:
      * "Each party MUST send a 'close_notify' alert before closing its write side of the connection, unless it has already
@@ -510,6 +519,7 @@ internal class H1Pool(
         tcp: Socket,
         dropInput: Boolean = false,
     ) {
+        orderlyCloseStartedForTest?.invoke()
         // ATOMIC: an engine closed meanwhile still runs the finally block, which closes the connection hard
         @OptIn(DelicateCoroutinesApi::class)
         closers.launch(start = CoroutineStart.ATOMIC) {
@@ -1529,6 +1539,7 @@ internal class H1Pool(
                             val connect = data.connectTimeoutMillis(config)
                             prepareFirstContact(data, data.requestTimeoutMillis()?.let { minOf(it, connect) } ?: connect)
                         }
+                        requestHeadForTest?.invoke()
                         between = false
                         writeHeaders(
                             data,

@@ -153,35 +153,40 @@ class ClientOrderlyCloseTest {
         }
 
     /**
-     * The socket timeout fires while a streamed request body is still being sent (it wrote its first KiB and then waits). The
-     * watchdog must not end the TLS session's output in order beside the body's writer: ktor-io's flushAndClose moves the
-     * channel's write buffer without a lock, against a write that may be running. A request cut mid-body is closed hard: the
-     * call fails with SocketTimeoutException (no NullPointerException from a buffer), no orderly close runs, and the server
-     * sees a truncation, not a close_notify that would end the cut body as if whole.
+     * The socket timeout expires while the exchange is about to write its request head (held there by a hook, nothing of
+     * the request on the connection yet). Its watchdog ended the connection in order at once, from its own coroutine:
+     * TlsConnection.shutdown's flushAndClose of the session's output, while the exchange, not yet cancelled, could go on to
+     * write its head into that output (ktor-io moves a channel's write buffer in flushAndClose without a lock). The orderly
+     * close now comes from the call's own failure, once the exchange has ended: never while it runs.
      */
-    @Test fun negative_aSocketTimeoutUnderABodyMidSendClosesHard() =
+    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+    @Test
+    fun negative_aSocketTimeoutNeverClosesInOrderBesideTheRunningExchange() =
         clientTest {
-            val clean = CompletableDeferred<Boolean>()
             tlsH1WithSilentUdp(silentUdp = false, handler = { _, input, _ ->
-                readRequest(input)
-                clean.complete(input.endsCleanly())
+                runCatching { input.endsCleanly() }
             }) { port ->
                 testClient(block = { install(HttpTimeout) { socketTimeoutMillis = 300 } }).use { c ->
-                    var orderly = 0
-                    engine(c).h1.orderlyCloseTookForTest = { orderly++ }
-                    val body =
-                        object : io.ktor.http.content.OutgoingContent.WriteChannelContent() {
-                            override suspend fun writeTo(channel: ByteWriteChannel) {
-                                channel.writeFully(ByteArray(1024))
-                                channel.flush()
-                                kotlinx.coroutines.awaitCancellation() // mid-body: the rest never comes
-                            }
+                    val h1 = engine(c).h1
+                    val exchangeRunning = kotlin.concurrent.atomics.AtomicBoolean(false)
+                    val closedBesideIt = kotlin.concurrent.atomics.AtomicBoolean(false)
+                    val closed = CompletableDeferred<Unit>()
+                    h1.requestHeadForTest = {
+                        exchangeRunning.store(true)
+                        try {
+                            kotlinx.coroutines.awaitCancellation() // the timer runs out here, before the head
+                        } finally {
+                            exchangeRunning.store(false)
                         }
-                    val e = runCatching { c.post("https://127.0.0.1:$port/up") { setBody(body) } }.exceptionOrNull()
+                    }
+                    h1.orderlyCloseStartedForTest = {
+                        if (exchangeRunning.load()) closedBesideIt.store(true)
+                        closed.complete(Unit)
+                    }
+                    val e = runCatching { c.get("https://127.0.0.1:$port/") }.exceptionOrNull()
                     assertTrue(e is io.ktor.client.network.sockets.SocketTimeoutException, "failed with $e")
-                    assertFalse(generateSequence<Throwable>(e) { it.cause }.any { it is NullPointerException }, "a buffer failed: $e")
-                    assertFalse(withTimeout(10.seconds) { clean.await() }, "the server saw a close_notify after a cut body")
-                    assertEquals(0, orderly, "the connection was closed in order under the body's writer")
+                    assertTrue(withTimeoutOrNull(10.seconds) { closed.await() } != null, "the connection was not closed in order")
+                    assertFalse(closedBesideIt.load(), "the orderly close began while the exchange still ran")
                 }
             }
         }
