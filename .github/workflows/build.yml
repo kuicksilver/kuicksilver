@@ -497,9 +497,21 @@ jobs:
       - name: 'docker: test.kexe linux-x64 (all modules)'
         # a hosted runner leaves a connect to TEST-NET-1 undecided: TcpSocketsNativeTest's test of that path may not skip
         # itself here (docs/process.md, "Hosted CI"); the owner's Docker sits behind a TUN that answers it, so not there
-        env: { KSL_DOCKER_OPTS: '-e KSL_REQUIRE_UNDECIDED_CONNECT=1', KSL_KEXE_LOG_DIR: '${{ runner.temp }}/verify-logs/linuxX64' }
+        # Each container is capped (no swap beyond it, 3 of the runner's 4 CPUs): a test executable that runs away is
+        # OOM-killed with 137 and reported as its module's failure, instead of starving the runner until GitHub loses it
+        # (int39 runs 46621432166, 46702261561 and run 7: "The hosted runner lost communication with the server" in the
+        # ktor-server executable). The link steps' Gradle daemon (-Xmx2g, the Kotlin/Native compiler in it) is stopped
+        # first, so its memory is the tests'; the later steps' $G start a new one. Every 15 s the host's memory and its
+        # four largest processes go to the log, so a run that still loses the runner shows what grew.
+        env:
+          KSL_DOCKER_OPTS: '-e KSL_REQUIRE_UNDECIDED_CONNECT=1 --memory=6g --memory-swap=6g --cpus=3'
+          KSL_KEXE_LOG_DIR: '${{ runner.temp }}/verify-logs/linuxX64'
         run: |
           . tools/ci/matrix.sh
+          ./gradlew --stop
+          (while :; do echo "== host $(date -u +%T): $(free -m | sed -n 2p) | $(ps -eo rss=,comm= --sort=-rss | head -4 | tr -s ' \n' ' ')"; sleep 15; done) &
+          sampler=$!
+          trap 'kill "$sampler" 2>/dev/null || true' EXIT
           # shellcheck disable=SC2086   # the module list splits into arguments on purpose
           bash tools/ci/run-kexe.sh linux/amd64 kuicksilver-openssl-linux-x64 linuxX64 $KSL_LINK_MODULES
       - name: 'docker: deployment guide commands (linux-x64)'
