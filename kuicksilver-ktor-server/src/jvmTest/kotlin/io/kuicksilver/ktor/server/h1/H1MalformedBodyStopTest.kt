@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.job
@@ -84,6 +85,10 @@ class H1MalformedBodyStopTest {
             val toServer = ByteChannel()
             val fromServer = ByteChannel()
             val looping = CompletableDeferred<Unit>()
+            val spinExecutor =
+                java.util.concurrent.Executors
+                    .newSingleThreadExecutor()
+            val spinThread = spinExecutor.asCoroutineDispatcher()
             bodyReadStartForTest = {
                 looping.await()
                 throw IllegalStateException("the body read failed")
@@ -91,10 +96,12 @@ class H1MalformedBodyStopTest {
             try {
                 scope.startH1Pipeline(H1Connection(toServer, fromServer, null, null), 45.seconds, 30.seconds) { request ->
                     request.release()
-                    // on a thread of Dispatchers.Default from here (the handler's dispatcher is Unconfined), and in the
-                    // handler's own coroutine: its failure reaches the pipeline as thrown, not as the cancellation a
-                    // withContext would report instead
-                    kotlinx.coroutines.withContext(Dispatchers.Default) { }
+                    // on a thread of its own from here (the handler's dispatcher is Unconfined), and in the handler's own
+                    // coroutine: its failure reaches the pipeline as thrown, not as the cancellation a withContext would
+                    // report instead. Not a thread of Dispatchers.Default: the loop spins until the stop, and on a host
+                    // with two of them (a CI runner) it took the one the pipeline needed while other work held the other,
+                    // so the stop never came within the test's bound
+                    kotlinx.coroutines.withContext(spinThread) { }
                     while (true) {
                         try {
                             output.flush() // nothing written: an adapter waiting for its stream's first bytes
@@ -123,6 +130,7 @@ class H1MalformedBodyStopTest {
                 assertTrue(got.startsWith("HTTP/1.1 400 "), "no 400 for a handler that failed on the stop: '$got'")
             } finally {
                 scope.cancel()
+                spinExecutor.shutdownNow()
             }
         }
 }
