@@ -24,7 +24,13 @@ import kotlin.coroutines.cancellation.CancellationException
 @InternalKuicksilverApi
 @OptIn(ExperimentalCoroutinesApi::class)
 public fun keptCancellation(e: CancellationException): CancellationException =
-    if (e is CopyableThrowable<*> && e !is TimeoutCancellationException) CancellationException(e.message, e) else e
+    // checked on Any: the common metadata types TimeoutCancellationException and CopyableThrowable differently from
+    // the JVM (where the timeout's exception is copyable), and would flag either check as constant
+    when (e as Any) {
+        is TimeoutCancellationException -> e
+        is CopyableThrowable<*> -> CancellationException(e.message, e)
+        else -> e
+    }
 
 /**
  * [cause] as a cause a ktor channel keeps on every runtime: a copyable cancellation (a job's own) as [keptCancellation],
