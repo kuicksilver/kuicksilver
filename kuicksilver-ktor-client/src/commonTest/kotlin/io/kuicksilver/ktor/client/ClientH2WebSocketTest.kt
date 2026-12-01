@@ -806,8 +806,14 @@ class ClientH2WebSocketTest {
      * `close(reason)` and then `client.close()` at once, the writer held at the server's window, which the server opens
      * right after: the engine's cleanup (the HTTP/2 connections, the selector) waits for the session to write its Close
      * and end. Before, the cleanup closed the connection under it and the server never saw the Close.
+     *
+     * The close wait is 10 s here: the engine's close comes before the server's Close, so over HTTP/2 the session may wait
+     * the rest of T1 for the server's end (WebSocketLifetime.ownEndBoundMillis), and with the default 60 s that bound hid
+     * a hang (windows-jvm, run 46621432166: no end 20 s after the server saw the Close). This server's writer ends its
+     * output right after its Close, so the session ends within the grace of it; a cleanup past T1, the grace and a margin
+     * is a hang.
      */
-    @Test fun clientCloseWaitsForTheSessionsClose() = clientCloseWithAHeldWriter(serverReads = true)
+    @Test fun clientCloseWaitsForTheSessionsClose() = clientCloseWithAHeldWriter(serverReads = true, closeWait = 10_000)
 
     /**
      * The same against a server that takes nothing (it never opens its window): the session
@@ -908,11 +914,21 @@ class ClientH2WebSocketTest {
                         reading.complete(Unit)
                         assertEquals(CloseReason(4002, "client bye"), withTimeout(30.seconds) { serverSawClose.await() })
                         assertEquals(listOf("binary $size"), received)
+                        // T1 (the bound at most, counted from the own Close), the grace after it, and a margin: past that,
+                        // the session did not see the server's end at all
+                        val hang = (closeWait + WEBSOCKET_HURRY_GRACE_MILLIS + 5_000).milliseconds
+                        val sawClose =
+                            kotlin.time.TimeSource.Monotonic
+                                .markNow()
                         kotlin.test.assertNotNull(
-                            kotlinx.coroutines.withTimeoutOrNull(20.seconds) { engine(c).cleanup.join() },
-                            "the engine's cleanup did not end within 20 s of the server's Close; the session's end steps: " +
-                                "${steps.load()}; sessions left: ${engine(c).webSockets.size}",
+                            kotlinx.coroutines.withTimeoutOrNull(hang) { engine(c).cleanup.join() },
+                            "the engine's cleanup did not end within $hang of the server's Close (T1 $closeWait ms): a hang; " +
+                                "the session's end steps: ${steps.load()}; sessions left: ${engine(c).webSockets.size}",
                         )
+                        // the server ends its side right after its Close: an end that took seconds is the one windows-jvm met,
+                        // within its bound; its steps go to the test's output for the next run that meets it
+                        val took = sawClose.elapsedNow()
+                        if (took > 3.seconds) println("held-writer close: cleanup $took after the server's Close; ${steps.load()}")
                     } else {
                         // not cut short by the engine's close: the session keeps its close wait
                         kotlin.test.assertNull(
