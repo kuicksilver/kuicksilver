@@ -213,9 +213,17 @@ fuzzing_client() { # <dir> <spec> <out>
 
 # The server mode's cases in chunks, each a fuzzing client of its own: wstest keeps every case's result in memory until it
 # writes its reports, and the whole run (517 cases, the large permessage-deflate ones of sections 12 and 13 last) ended
-# without a report on a CI runner, while 12.3, 12.4 and 13.1 alone passed. Sections 1 to 10 (301 cases), 12 (90) and 13
-# (126); sections 8 and 11 do not exist. The reports join in the mode's directory, where the verdict counts them.
-server_chunks=('"1.*", "2.*", "3.*", "4.*", "5.*", "6.*", "7.*", "9.*", "10.*"' '"12.*"' '"13.*"')
+# without a report on a CI runner, while 12.3, 12.4 and 13.1 alone passed. Its memory also grows with the cases of a run
+# before the first one starts: it makes the payloads of every case of its spec first. Section 12 alone (90 cases) took
+# 1.35 GiB before its first case and 2.03 GiB at its peak (Docker Desktop, linux/amd64, 2026-12-01; the server about
+# 430 MB), and on the CI runner, beside Gradle and the server, the chunks of sections 12 and 13 ended with ExitCode=137
+# OOMKilled=true (run 46702261561) while sections 1 to 10 passed. So sections 12 and 13 run one subsection at a time:
+# 1 to 10 in one chunk (301 cases), 12.1 to 12.5 (18 each) and 13.1 to 13.7 (18 each) in chunks of their own; sections 8
+# and 11 do not exist. The reports join in the mode's directory, where the verdict counts them.
+server_chunks=('"1.*", "2.*", "3.*", "4.*", "5.*", "6.*", "7.*", "9.*", "10.*"')
+for sub in 1 2 3 4 5; do server_chunks+=("\"12.$sub.*\""); done
+for sub in 1 2 3 4 5 6 7; do server_chunks+=("\"13.$sub.*\""); done
+unset sub
 
 # The cases <dir>'s index.json reports (0 without one).
 reported() { # <dir>

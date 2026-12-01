@@ -408,7 +408,12 @@ jobs:
           image=$(sed -n 's/^image="\(crossbario\/autobahn-testsuite:[^"]*@sha256:[0-9a-f]\{64\}\)"$/\1/p' tools/interop/autobahn.sh)
           [ -n "$image" ] || { echo "::error::no digest-pinned image= line in tools/interop/autobahn.sh"; exit 1; }
           docker pull --platform linux/amd64 "$image"
-          KSL_GRADLE="$G -x :kuicksilver-native:buildJniHost" bash tools/interop/autobahn.sh jvm
+          # built first, then the Gradle daemon stopped: the runs need its memory, not it (run 46702261561: wstest's
+          # containers for sections 12 and 13 were OOM-killed beside Gradle and the server), and no later step of this job
+          # runs Gradle
+          $G -x :kuicksilver-native:buildJniHost :kuicksilver-soak:installConformance
+          ./gradlew --stop
+          bash tools/interop/autobahn.sh --no-build jvm
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         # the run's reports and logs, so a failed run can be read: each mode's summary, index.json and per-case JSON, the
         # fuzzing suite's and the engine's output, the server's state when the suite ended (tools/interop/autobahn.sh); not
