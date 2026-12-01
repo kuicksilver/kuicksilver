@@ -878,6 +878,20 @@ class ClientH2WebSocketTest {
         ) { port, _ ->
             client().let { c ->
                 engine(c).h1.webSocketCloseWaitMillis = closeWait
+                // the session's end steps, for a cleanup that does not end (windows-jvm, run 46621432166: 20 s after the
+                // server saw the Close, not reproduced on macOS under load): which wait it was in
+                val steps =
+                    kotlin.concurrent.atomics
+                        .AtomicReference(emptyList<String>())
+                val started0 =
+                    kotlin.time.TimeSource.Monotonic
+                        .markNow()
+                engine(c).h1.h2WebSocketClosingForTest = { step ->
+                    while (true) {
+                        val l = steps.load()
+                        if (steps.compareAndSet(l, l + "$step at ${started0.elapsedNow().inWholeMilliseconds} ms")) break
+                    }
+                }
                 c.get("https://127.0.0.1:$port/")
                 val session = c.webSocketSession("wss://127.0.0.1:$port/ws")
                 assertEquals(HttpProtocolVersion.HTTP_2_0, session.call.response.version)
@@ -894,7 +908,11 @@ class ClientH2WebSocketTest {
                         reading.complete(Unit)
                         assertEquals(CloseReason(4002, "client bye"), withTimeout(30.seconds) { serverSawClose.await() })
                         assertEquals(listOf("binary $size"), received)
-                        withTimeout(20.seconds) { engine(c).cleanup.join() }
+                        kotlin.test.assertNotNull(
+                            kotlinx.coroutines.withTimeoutOrNull(20.seconds) { engine(c).cleanup.join() },
+                            "the engine's cleanup did not end within 20 s of the server's Close; the session's end steps: " +
+                                "${steps.load()}; sessions left: ${engine(c).webSockets.size}",
+                        )
                     } else {
                         // not cut short by the engine's close: the session keeps its close wait
                         kotlin.test.assertNull(
