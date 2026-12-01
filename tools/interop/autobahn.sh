@@ -170,16 +170,18 @@ server_state() { # <kind> <pid> <port> <dir>
 # the server logged no connection for that case (one "autobahn-server: opened" line per case the report has), the cases
 # not reported yet run again, in a fuzzing client of their own, and their reports join the first ones; at most 3 times. A
 # connection the server did see is never retried, nor is a server that is no longer running: that failure is the server's,
-# and the verdict reports it. Only the last fuzzing client's output (after the last "== retry" line) counts.
+# and the verdict reports it. Only the last fuzzing client's output (after the last "== retry" line) counts. <dir> is one
+# chunk's (host_server); <before> and <reported> are the server's connections and the chunk's reported cases before the
+# fuzzing client that ended last ran, so the cases it reported are compared with the connections the server saw for it.
 # Prints the cases still to run, or nothing (no retry: every case reported, or the failure is not that one).
-dropped_by_docker_desktop() { # <dir> <server pid>
-  local dir=$1 pid=$2
+dropped_by_docker_desktop() { # <dir> <server pid> <server log> <before> <reported>
+  local dir=$1 pid=$2 log=$3 before=$4 reported=$5
   kill -0 "$pid" 2>/dev/null || return 0
   awk '/^== retry [0-9]+:/ { last = "" } { last = last $0 "\n" } END { printf "%s", last }' "$dir/wstest.log" 2>/dev/null |
     grep -q 'User timeout caused connection failure' || return 0
-  python3 -I - "$dir" "$agent" << 'PYEOF'
+  python3 -I - "$dir" "$agent" "$log" "$before" "$reported" << 'PYEOF'
 import ast, json, os, re, sys
-d, agent = sys.argv[1], sys.argv[2]
+d, agent, server_log, before, reported = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5])
 log = open(os.path.join(d, "wstest.log"), encoding="utf-8", errors="replace").read()
 m = re.search(r"^Cases = (\[.*\])$", log, re.M)
 if not m:
@@ -188,12 +190,36 @@ cases = ast.literal_eval(m.group(1))
 done = set()
 if os.path.exists(os.path.join(d, "index.json")):
     done = set(json.load(open(os.path.join(d, "index.json"))).get(agent, {}))
-opened = len(re.findall(r"^autobahn-server: opened ", open(os.path.join(d, "server.log"), errors="replace").read(), re.M))
+opened = len(re.findall(r"^autobahn-server: opened ", open(server_log, errors="replace").read(), re.M)) - before
 left = [c for c in cases if c not in done]
 # a connection the server saw for the case that failed is no drop of the path
-if left and opened <= len(done):
+if left and opened <= len(done) - reported:
     print(" ".join(left))
 PYEOF
+}
+
+# One fuzzing client run (wstest -m fuzzingclient) with the spec file <spec> as the container sees it, its output appended
+# to <out>; then its exit state: the container is kept until `docker inspect` has read its ExitCode and OOMKilled (a
+# wstest that ran out of memory or was killed wrote no report and printed nothing: int39's CI run stopped at 12.3.4 with
+# neither), and removed after. The network options are the caller's ${net[@]}.
+fuzzing_client() { # <dir> <spec> <out>
+  local dir=$1 spec=$2 out=$3 name
+  name="kuicksilver-autobahn-$$-$RANDOM"
+  docker run --name "$name" --platform linux/amd64 ${net[@]+"${net[@]}"} -v "$root/$dir:/out" "$image" \
+    wstest -m fuzzingclient -s "$spec" >> "$out" 2>&1 || true
+  echo "== the fuzzing client ended: $(docker inspect -f 'ExitCode={{.State.ExitCode}} OOMKilled={{.State.OOMKilled}} Error={{.State.Error}}' "$name" 2>&1)" >> "$out"
+  docker rm -f "$name" > /dev/null 2>&1 || true
+}
+
+# The server mode's cases in chunks, each a fuzzing client of its own: wstest keeps every case's result in memory until it
+# writes its reports, and the whole run (517 cases, the large permessage-deflate ones of sections 12 and 13 last) ended
+# without a report on a CI runner, while 12.3, 12.4 and 13.1 alone passed. Sections 1 to 10 (301 cases), 12 (90) and 13
+# (126); sections 8 and 11 do not exist. The reports join in the mode's directory, where the verdict counts them.
+server_chunks=('"1.*", "2.*", "3.*", "4.*", "5.*", "6.*", "7.*", "9.*", "10.*"' '"12.*"' '"13.*"')
+
+# The cases <dir>'s index.json reports (0 without one).
+reported() { # <dir>
+  python3 -I -c 'import json, os, sys; p = os.path.join(sys.argv[1], "index.json"); print(len(json.load(open(p)).get(sys.argv[2], {})) if os.path.exists(p) else 0)' "$1" "$agent"
 }
 
 # Joins the reports of a rerun (<dir>/<sub>) to those of <dir>: the per-case files and index.json's entries.
@@ -223,6 +249,43 @@ run_host() { # <kind> <program> <argument>...
   esac
 }
 
+# The fuzzing client against the server in its chunks ([server_chunks]), their reports joined in <dir>, with the Mac's
+# reruns per chunk. What an earlier run left in <dir> goes first, so the reports are this run's alone.
+run_server_chunks() { # <kind> <dir> <server pid> <port> <target host>
+  local kind=$1 dir=$2 pid=$3 port=$4 target=$5
+  find "$dir" -mindepth 1 -maxdepth 1 \( -name 'chunk-*' -o -name index.json -o -name "${agent}_case_*" \) -exec rm -rf {} +
+  : > "$dir/wstest.log"
+  local chunk n=0 sub before done_before retry left list
+  for chunk in "${server_chunks[@]}"; do
+    n=$((n + 1))
+    sub="chunk-$n"
+    mkdir -p "$dir/$sub"
+    : > "$dir/$sub/wstest.log"
+    before=$(grep -c '^autobahn-server: opened ' "$dir/server.log" || true)
+    done_before=0
+    echo "{\"outdir\": \"/out/$sub\", \"servers\": [{\"agent\": \"$agent\", \"url\": \"ws://$target:$port\"}], \"cases\": [$chunk], \"exclude-cases\": [], \"exclude-agent-cases\": {}}" > "$dir/$sub/spec.json"
+    fuzzing_client "$dir" "/out/$sub/spec.json" "$dir/$sub/wstest.log"
+    if [ "$(uname -s)" = Darwin ]; then
+      for retry in 1 2 3; do
+        left=$(dropped_by_docker_desktop "$dir/$sub" "$pid" "$dir/server.log" "$before" "$done_before")
+        [ -n "$left" ] || break
+        echo "autobahn ($kind server): Docker Desktop's host networking dropped the connection of case ${left%% *} before it reached the server (it logged no connection for it): the $(wc -w <<< "$left" | tr -d ' ') cases of chunk $n not reported run again (retry $retry of 3)" >&2
+        list=$(sed 's/[^ ][^ ]*/"&"/g; s/ /, /g' <<< "$left")
+        mkdir -p "$dir/$sub/retry-$retry"
+        echo "{\"outdir\": \"/out/$sub/retry-$retry\", \"servers\": [{\"agent\": \"$agent\", \"url\": \"ws://$target:$port\"}], \"cases\": [$list], \"exclude-cases\": [], \"exclude-agent-cases\": {}}" > "$dir/$sub/retry-$retry/spec.json"
+        echo "== retry $retry: the cases from ${left%% *} on" >> "$dir/$sub/wstest.log"
+        before=$(grep -c '^autobahn-server: opened ' "$dir/server.log" || true)
+        done_before=$(reported "$dir/$sub")
+        fuzzing_client "$dir" "/out/$sub/retry-$retry/spec.json" "$dir/$sub/wstest.log"
+        join_reports "$dir/$sub" "retry-$retry"
+      done
+      [ -z "$(dropped_by_docker_desktop "$dir/$sub" "$pid" "$dir/server.log" "$before" "$done_before")" ] || echo "autobahn ($kind server): Docker Desktop's host networking kept dropping connections after 3 reruns; the cases of chunk $n not reported fail the run" >&2
+    fi
+    { echo "== chunk $n: cases $chunk"; cat "$dir/$sub/wstest.log"; } >> "$dir/wstest.log"
+    join_reports "$dir" "$sub"
+  done
+}
+
 host_server() { # <kind>: the server on this host, the fuzzing client in its container
   local kind=$1 dir="build/autobahn/$1-server" pid port target=127.0.0.1 net=(--network host)
   mkdir -p "$dir"
@@ -237,26 +300,7 @@ host_server() { # <kind>: the server on this host, the fuzzing client in its con
   done
   [ -n "$port" ] || { stop_server "$pid"; echo "autobahn ($kind server): the server did not start within 120 s" >&2; return 1; }
   if [ "$(uname -s)" = Darwin ]; then target=host.docker.internal; net=(); fi
-  echo "{\"outdir\": \"/out\", \"servers\": [{\"agent\": \"$agent\", \"url\": \"ws://$target:$port\"}], $spec_cases}" > "$dir/spec.json"
-  docker run --rm --platform linux/amd64 ${net[@]+"${net[@]}"} -v "$root/$dir:/out" "$image" \
-    wstest -m fuzzingclient -s /out/spec.json > "$dir/wstest.log" 2>&1 || true
-  if [ "$(uname -s)" = Darwin ]; then
-    local retry left list
-    for retry in 1 2 3; do
-      left=$(dropped_by_docker_desktop "$dir" "$pid")
-      [ -n "$left" ] || break
-      echo "autobahn ($kind server): Docker Desktop's host networking dropped the connection of case ${left%% *} before it reached the server (it logged no connection for it): the $(wc -w <<< "$left" | tr -d ' ') cases not reported run again (retry $retry of 3)" >&2
-      list=$(sed 's/[^ ][^ ]*/"&"/g; s/ /, /g' <<< "$left")
-      mkdir -p "$dir/retry-$retry"
-      echo "{\"outdir\": \"/out/retry-$retry\", \"servers\": [{\"agent\": \"$agent\", \"url\": \"ws://$target:$port\"}], \"cases\": [$list], \"exclude-cases\": [], \"exclude-agent-cases\": {}}" > "$dir/retry-$retry/spec.json"
-      { echo "== retry $retry: the cases from ${left%% *} on"
-        docker run --rm --platform linux/amd64 ${net[@]+"${net[@]}"} -v "$root/$dir:/out" "$image" \
-          wstest -m fuzzingclient -s "/out/retry-$retry/spec.json" 2>&1 || true
-      } >> "$dir/wstest.log"
-      join_reports "$dir" "retry-$retry"
-    done
-    [ -z "$(dropped_by_docker_desktop "$dir" "$pid")" ] || echo "autobahn ($kind server): Docker Desktop's host networking kept dropping connections after 3 reruns; the cases not reported fail the run" >&2
-  fi
+  run_server_chunks "$kind" "$dir" "$pid" "$port" "$target"
   server_state "$kind" "$pid" "$port" "$dir"
   stop_server "$pid"
   verdict "$kind" server "$dir"
