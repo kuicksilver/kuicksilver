@@ -2295,6 +2295,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   Found on the API 35 emulator by `SocketTlsTest.negative_aCancelledSocketContextEndsTheRelayAndThePump`; the JVM tests run in debug
   mode, where the copy survives (`TlsConnectionTest.negative_aCancelledJobFailsTheInputWithACauseEveryRuntimeKeeps`
   checks the cause's type).
+- HTTP/3 client, connection coalescing: a request with a streamed body that got 421 Misdirected Request on another
+  origin's connection could fail with the server's STOP_SENDING (`QuicException.StreamError.Stopped`, H3_NO_ERROR) instead
+  of being sent again on a connection of its own origin. When the stop came before the request took a byte of the body
+  (it ended the flush of the request's head; seen on Windows), it cancelled the application's channel that the repeat was
+  to send. Such a cancel now waits for the call's end and is dropped when the channel was kept for the repeat (RFC 9114
+  section 4.1, RFC 9110 section 15.5.20).
 - HTTP/1.1 client, a streamed upload the server stopped taking: the call could fail with
   `ClosedByteChannelException` ("connection closed") instead of its `SocketTimeoutException`. The timeout's expiry
   closes the connection under the stalled body, whose write then fails too, and that failure, preferred as the call's

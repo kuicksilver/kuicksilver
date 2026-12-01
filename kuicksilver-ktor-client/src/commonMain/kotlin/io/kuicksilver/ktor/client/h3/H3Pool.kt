@@ -198,6 +198,16 @@ internal class TouchedBody(
 
         val kept: Boolean get() = state.load() == KEPT
 
+        /** A cancel of the untouched channel put off until the call's end ([TouchedBody.settle]). */
+        private val deferred = kotlin.concurrent.atomics.AtomicReference<Throwable?>(null)
+
+        fun deferCancel(cause: Throwable?) {
+            deferred.compareAndSet(null, cause ?: CancellationException("the request stream was stopped"))
+        }
+
+        /** The cancel put off, once, unless the channel was kept for a repeat (the repeat then owns it). */
+        fun takeDeferredCancel(): Throwable? = if (kept) null else deferred.exchange(null)
+
         /** Readers inside [awaitContent] now (tests: none is left once the sender was stopped and waited for). */
         internal val readersForTest = kotlin.concurrent.atomics.AtomicInt(0)
 
@@ -242,8 +252,26 @@ internal class TouchedBody(
     override fun cancel(cause: Throwable?) {
         buffer.clear()
         // a channel kept for a repeat is the repeat's; the repeat, or the call's end, ends it (KeptRequestBody)
-        if (!mark.kept) delegate.cancel(cause)
+        if (mark.kept) return
+        // the server stopped the stream (STOP_SENDING) before a byte was taken: it may still answer, and a 421 keeps the
+        // untouched channel for the repeat (RFC 9114 section 4.1: a complete response counts even when the request was
+        // stopped; RFC 9110 section 15.5.20). Its cancel waits for the call's end ([settle]), unless the channel is kept
+        // by then: cancelled now, the repeat would find the application's channel cancelled with the stop (seen on
+        // Windows, where the 421's STOP_SENDING ended the request's head flush)
+        if (!mark.touched && stoppedByPeer(cause)) {
+            mark.deferCancel(cause)
+            return
+        }
+        delegate.cancel(cause)
     }
+
+    /** The call ended: a cancel [cancel] put off ends the application's channel now, unless it was kept for a repeat. */
+    fun settle() {
+        mark.takeDeferredCancel()?.let { delegate.cancel(it) }
+    }
+
+    private fun stoppedByPeer(cause: Throwable?): Boolean =
+        generateSequence(cause) { it.cause }.any { it is QuicException.StreamError.Stopped && it.initiator == Initiator.Peer }
 
     private companion object {
         const val STEP = 16L * 1024
@@ -3146,7 +3174,11 @@ internal class H3Pool(
                         }
                     this.body =
                         channel?.let { b ->
-                            (touch?.let { TouchedBody(b, it) } ?: b).let { t -> activity?.let { ConsumedBody(t, it) } ?: t }
+                            (
+                                touch?.let {
+                                    TouchedBody(b, it).also { t -> callContext[Job]?.invokeOnCompletion { t.settle() } }
+                                } ?: b
+                            ).let { t -> activity?.let { ConsumedBody(t, it) } ?: t }
                         }
                     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
                     allowEarlyData = config.http3.earlyData.enabled
