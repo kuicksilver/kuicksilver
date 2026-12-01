@@ -13,9 +13,10 @@ import io.ktor.util.AttributeKey
 import io.ktor.util.cio.ChannelIOException
 import io.ktor.util.pipeline.PipelinePhase
 import io.ktor.util.pipeline.execute
-import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 
 /** The phase of [installH1CallHandling], just before Ktor's own `EnginePipeline.Call`. */
 private val H1CallPhase = PipelinePhase("KuicksilverH1Call")
@@ -34,7 +35,11 @@ private val H1CallPhase = PipelinePhase("KuicksilverH1Call")
  *
  * As in Ktor's phase, a failure that is the connection's own (a `ChannelIOException`: the client went away) is only
  * logged (`logError`), and every other one goes to `handleFailure` with the routing call when there is one (logging, then
- * a status from `defaultExceptionStatusCode`). The phase ends with `finish()`, so interceptors that someone else added to
+ * a status from `defaultExceptionStatusCode`). Whatever the application throws once the call's own coroutine was cancelled
+ * (the client reset the stream or went away, the engine is stopping) is only logged too (a cancellation at debug) and ends
+ * the phase without throwing: past this phase Ktor's last-resort handler would log it as an unhandled server error at
+ * ERROR (with its stack trace, per cancelled request) and try a 500 on the dead stream. The engine's call sites go on with
+ * the cancellation after the pipeline. The phase ends with `finish()`, so interceptors that someone else added to
  * `EnginePipeline.Call` do not run for HTTP/1.1 calls.
  */
 internal fun EnginePipeline.installH1CallHandling() {
@@ -44,7 +49,19 @@ internal fun EnginePipeline.installH1CallHandling() {
         try {
             call.application.execute(call)
         } catch (error: Throwable) {
-            if (error is CancellationException) currentCoroutineContext().ensureActive()
+            if (!currentCoroutineContext().isActive) {
+                // the call's own coroutine was cancelled under it (the client's RST_STREAM, its connection gone, the
+                // engine stopping): nobody is left to answer, and a cancellation is not a failure of the application.
+                // Thrown on from here it would reach Ktor's last-resort handler (setupFallbackResponse,
+                // EnginePipeline.Before), which logs whatever leaves an unanswered call as "Unhandled server error" at
+                // ERROR, with its stack, and tries a 500 on the dead stream. Logged as Ktor's own phase logs it
+                // (logError: a cancellation or an I/O failure at debug, the application's own exception at ERROR); the
+                // engine's call site goes on with the cancellation (ensureActive after the pipeline), so the call still
+                // ends with it as its failure
+                withContext(NonCancellable) { logError(call, error) }
+                finish()
+                return@intercept
+            }
             when {
                 generateSequence(error) { it.cause }.any { it is RequestBodyTimeout } && !call.response.isCommitted -> {
                     // RFC 9110 section 15.5.9; the pipeline has marked the connection to close after this response

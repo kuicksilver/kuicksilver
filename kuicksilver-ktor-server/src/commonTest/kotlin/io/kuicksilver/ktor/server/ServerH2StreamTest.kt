@@ -12,6 +12,8 @@ import io.ktor.server.routing.routing
 import io.kuicksilver.native.KslLoader
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withTimeout
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -183,6 +185,85 @@ class ServerH2StreamTest {
                     withTimeout(10.seconds) { started.await() }
                     raw.rstStream(1, 0x0) // NO_ERROR
                     withTimeout(10.seconds) { cancelled.await() }
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /**
+     * A client's RST_STREAM CANCEL (RFC 9113 section 8.7: a browser leaving a page) ends the call as a cancellation, never
+     * as an "Unhandled server error": the application log gets no warning or error for it, and the call still ends with
+     * the cancellation as its cause. Ktor's last-resort handler (`setupFallbackResponse`, `EnginePipeline.Before`) logs
+     * every Throwable that leaves an unanswered call at ERROR with its stack trace, a cancellation too; on Kotlin/Native
+     * that printed a full native stack per cancelled stream, thousands in a flood test.
+     */
+    @Test fun negative_clientCancelIsNotAnUnhandledServerError() = heldCallsEndQuietly(HeldEnd.CANCEL)
+
+    /** As above, for every request of a connection the client drops (its streams fail with the connection). */
+    @Test fun negative_droppedConnectionIsNotAnUnhandledServerError() = heldCallsEndQuietly(HeldEnd.DROP)
+
+    /** As above, for the calls a stopping server cancels once its grace period is over. */
+    @Test fun negative_stopCancellingHeldCallsIsNotAnUnhandledServerError() = heldCallsEndQuietly(HeldEnd.STOP)
+
+    private enum class HeldEnd { CANCEL, DROP, STOP }
+
+    private fun heldCallsEndQuietly(how: HeldEnd) =
+        serverTest {
+            val log = CapturedLog()
+            val started = kotlinx.coroutines.flow.MutableStateFlow(0)
+            val ended = kotlinx.coroutines.flow.MutableStateFlow(emptyList<Throwable?>())
+            val events =
+                object : KuicksilverServerEventListener() {
+                    override fun requestEnded(
+                        protocol: io.ktor.http.HttpProtocolVersion,
+                        call: io.ktor.server.application.ApplicationCall,
+                        cause: Throwable?,
+                    ) {
+                        ended.update { it + cause }
+                    }
+                }
+            val (server, port) =
+                h2TlsServer(configure = { observability { eventListener = events } }, log = log) {
+                    routing {
+                        get("/hold") {
+                            started.update { it + 1 }
+                            awaitCancellation()
+                        }
+                        get("/") { call.respondText("ok") }
+                    }
+                }
+            try {
+                val streams = listOf(1, 3, 5, 7, 9)
+                RawH2Client.connect(port).use { raw ->
+                    raw.preface()
+                    for (id in streams) raw.headers(id, RawH2Client.get("/hold"))
+                    withTimeout(10.seconds) { started.first { it == streams.size } }
+                    if (how == HeldEnd.STOP) server.stop(100, 500)
+                    if (how == HeldEnd.CANCEL) {
+                        for (id in streams) raw.rstStream(id, 0x8) // CANCEL
+                        withTimeout(10.seconds) { ended.first { it.size == streams.size } }
+                        // the connection goes on: the cancellations were the streams' alone
+                        raw.headers(11, RawH2Client.get())
+                        val f =
+                            assertNotNull(
+                                raw.await(within = 10.seconds) {
+                                    (it.stream == 11 && it.endStream) ||
+                                        it.type == RawFrame.GOAWAY
+                                },
+                            )
+                        assertEquals(11, f.stream, "$f")
+                    }
+                }
+                withTimeout(10.seconds) { ended.first { it.size >= streams.size } }
+                assertEquals(emptyList(), log.lines, "a cancelled call is not a server error")
+                val causes = ended.value.take(streams.size)
+                assertTrue(causes.all { it != null }, "each held call still ends with its cancellation as the cause: $causes")
+                if (how != HeldEnd.STOP) {
+                    assertTrue(
+                        causes.all { generateSequence(it) { c -> c.cause }.any { c -> c is io.kuicksilver.http2.runtime.Http2Exception } },
+                        "the cause names the client's end of the stream: $causes",
+                    )
                 }
             } finally {
                 server.stop(100, 500)

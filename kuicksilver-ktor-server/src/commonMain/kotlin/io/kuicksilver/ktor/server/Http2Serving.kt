@@ -33,6 +33,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
@@ -417,6 +418,8 @@ private suspend fun KuicksilverApplicationEngine.handleH2(
             var failure: Throwable? = null
             try {
                 pipeline.execute(call)
+                // a cancellation the call phase ended quietly (installH1CallHandling) is still the call's failure
+                currentCoroutineContext().ensureActive()
             } catch (error: Throwable) {
                 failure = error
                 // a stream that failed (reset by the client, the connection gone) takes no answer: Ktor's error response
