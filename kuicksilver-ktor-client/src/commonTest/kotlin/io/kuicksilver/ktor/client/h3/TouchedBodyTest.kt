@@ -47,6 +47,19 @@ class TouchedBodyTest {
         body.settle() // once
     }
 
+    /**
+     * A stop that comes after the body settled (the response's final head came, or the call ended, and the watch of the
+     * call's end was disposed) is not put off: nothing would apply it later, and the application's writer would wait.
+     */
+    @Test fun negative_aStopAfterTheSettleCancelsAtOnce() {
+        val app = ByteChannel()
+        val body = TouchedBody(app, TouchedBody.Mark())
+        body.settle()
+        assertNull(app.closedCause, "nothing was put off")
+        body.cancel(stop)
+        assertIs<QuicException.StreamError.Stopped>(app.closedCause, "${app.closedCause}")
+    }
+
     @Test fun negative_anotherCancelOrATakenByteCancelsAtOnce() {
         val app = ByteChannel()
         TouchedBody(app, TouchedBody.Mark()).cancel(IllegalStateException("the call failed"))

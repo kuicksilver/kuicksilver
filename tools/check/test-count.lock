@@ -3002,6 +3002,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.ResumptionB
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.ResumptionBackoffTest.theBackoffDoublesUpToTwoDaysAndEnds
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.ResumptionBackoffTest.theForgettingCallsNameTheHostsThatHadAMark
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.TouchedBodyTest.aStopBeforeAByteIsTakenLeavesTheChannelForTheRepeat
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.TouchedBodyTest.negative_aStopAfterTheSettleCancelsAtOnce
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.TouchedBodyTest.negative_aStopWithoutARepeatCancelsTheChannelAtTheCallsEnd
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.TouchedBodyTest.negative_anotherCancelOrATakenByteCancelsAtOnce
 kuicksilver-ktor-client/src/iosTest	io.kuicksilver.ktor.client.HostInteropTest.hostJvmClientToAServerOnIos

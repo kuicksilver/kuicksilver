@@ -262,12 +262,18 @@ internal class TouchedBody(
         // abruptly"; RFC 9110 section 15.5.20). Its cancel waits for the response's final head or the call's end
         // ([settle]), unless the channel is kept by then: cancelled now, the repeat would find the application's channel
         // cancelled with the stop (seen on Windows, where the 421's STOP_SENDING ended the request's head flush)
-        if (!mark.touched && stoppedByPeer(cause)) {
+        // once settled nothing applies a put-off cancel any more (the watch of the call's end is gone): it goes now
+        if (!settled && !mark.touched && stoppedByPeer(cause)) {
             mark.deferCancel(cause)
+            // a settle that ran between the check and the deferral took nothing: what it missed goes now
+            if (settled) mark.takeDeferredCancel()?.let { delegate.cancel(keptCause(it)) }
             return
         }
         delegate.cancel(keptCause(cause))
     }
+
+    /** [settle] ran: a later cancel is never put off ([cancel]). */
+    @kotlin.concurrent.Volatile private var settled = false
 
     /** The call's end, for [settle] when nothing came before it ([watch]). */
     @kotlin.concurrent.Volatile private var callEnd: kotlinx.coroutines.DisposableHandle? = null
@@ -283,6 +289,7 @@ internal class TouchedBody(
      * end is dropped.
      */
     fun settle() {
+        settled = true
         mark.takeDeferredCancel()?.let { delegate.cancel(keptCause(it)) }
         callEnd?.dispose()
         callEnd = null
