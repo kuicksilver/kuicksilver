@@ -1607,6 +1607,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalesci
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.aResumedConnectionKeepsItsWholeChain
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.h2CoalescesAnIpLiteralTheCertificateNames
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.h2CoalescesAnOriginTheCertificateCovers
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.h2MisdirectedBeforeTheStreamedBodyStartedSendsItInFull
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.h2MisdirectedIsSentOnceMoreOnAConnectionOfItsOwn
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.h3CoalescesAnOriginTheCertificateCovers
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.h3MisdirectedIsSentOnceMoreOnAConnectionOfItsOwn
@@ -3013,6 +3014,7 @@ kuicksilver-ktor-client/src/iosTest	io.kuicksilver.ktor.client.HostInteropTest.k
 kuicksilver-ktor-client/src/iosTest	io.kuicksilver.ktor.client.HostInteropTest.rawQuicEchoToTheHost
 kuicksilver-ktor-client/src/jvmCommonTest	io.kuicksilver.ktor.client.ClientRefusedQuicHandshakeTest.negative_aGetOnARefusedQuicHandshakeFailsAsOverTcp
 kuicksilver-ktor-client/src/jvmCommonTest	io.kuicksilver.ktor.client.ClientRefusedQuicHandshakeTest.negative_aPostOnARefusedQuicHandshakeFailsAsOverTcp
+kuicksilver-ktor-client/src/jvmCommonTest	io.kuicksilver.ktor.client.ClientRefusedQuicHandshakeTest.negative_aSlowClientHelloIsNotHeld
 kuicksilver-ktor-client/src/jvmCommonTest	io.kuicksilver.ktor.client.DnsJvmTest.aBlockingDnsRunsOnItsDispatcher
 kuicksilver-ktor-client/src/jvmCommonTest	io.kuicksilver.ktor.client.DnsJvmTest.inetAddressesConvert
 kuicksilver-ktor-client/src/jvmCommonTest	io.kuicksilver.ktor.client.H3OrderlyCloseTest.aResetLostWithTheCloseStillReachesTheServerBeforeTheEngineCloses
