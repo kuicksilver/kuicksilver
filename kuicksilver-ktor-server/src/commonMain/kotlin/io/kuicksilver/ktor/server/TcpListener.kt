@@ -702,6 +702,8 @@ private suspend fun KuicksilverApplicationEngine.handleRequest(
                         // an interim response: not counted as the handler's (CountedOutput), so a final 400 may still
                         // follow it should the content prove malformed (RFC 9110 section 15.2)
                         val interim = "HTTP/1.1 100 Continue\r\n\r\n".encodeToByteArray()
+                        io.kuicksilver.ktor.server.h1.continueInterimForTest
+                            ?.invoke()
                         (output as? io.kuicksilver.ktor.server.h1.CountedOutput)?.writeInterim(interim) ?: run {
                             output.writeFully(interim)
                             output.flush()

@@ -3323,6 +3323,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1BodyTe
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1BodyTest.statusPagesAnswerToABodyTimeoutStays
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1BodyTest.unreadBodyOfExactlyTheCapKeepsTheConnection
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1ContinueMalformedBodyTest.negative_aMalformedBodyAfterTheEnginesContinueGets400RightAfterIt
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1ContinueMalformedBodyTest.negative_aMalformedBodyDecidedBeforeTheEnginesContinueGets400RightAfterIt
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1FramingTest.absoluteFormIsRoutedByItsPathAndAuthority
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1FramingTest.bareLfEndsTheLinesOfTheHeadWithH1AllowBareLf
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1FramingTest.chunkedRequestWithTrailersIsAccepted
@@ -3352,6 +3353,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Framin
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1FramingTest.postWithoutFramingHasAnEmptyBody
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1FramingTest.validHostsAreServed
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1HeadLimitTest.negative_headerSectionSizeIsBounded
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1MalformedBodyChunkedStopTest.negative_aChunkedWriterLoopEndsWhenTheMalformedBodyStopsItsHandler
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1ResponseFramingTest.negative_2xxToConnectIsAnswered501
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1ResponseFramingTest.negative_2xxToConnectReports501
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1ResponseFramingTest.negative_closeIsAddedToTheApplicationsConnectionOptions

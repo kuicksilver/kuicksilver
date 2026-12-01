@@ -150,20 +150,21 @@ internal class CountedOutput(
     }
 
     override suspend fun flushAndClose() {
-        if (detached) return detachedFlush()
+        // as ktor-io's own: an end does not throw (a close in a cleanup stays quiet); it moves nothing once detached
+        if (detached) return
         handed += unflushed
         inner.flushAndClose()
     }
 
     /**
-     * A flush after [detach] moves nothing, but it is still where a writing handler meets its cancellation (the pipeline
-     * cancels the handler right after the detach): a loop of writes and flushes, whose only suspension point is the flush,
-     * would otherwise spin and never end. A failed [inner] fails it as it would have failed the flush.
+     * A flush after [detach] moves nothing and fails with the stop's cause, whichever coroutine calls it: a loop of writes
+     * and flushes ends there. Meeting only the caller's own cancellation was not enough: a chunked response's encoder
+     * (ktor-http-cio's encodeChunked, a reader in GlobalScope on Dispatchers.Unconfined) flushes into this output from a
+     * coroutine the pipeline never cancels, inline with the handler's own flush of the encoder's channel, which checks
+     * for a cancellation only when it suspends; the handler then wrote into nothing at full speed until the send-stall
+     * bound. Failing the encoder's flush fails its channel, and the handler's next write with it.
      */
-    private suspend fun detachedFlush() {
-        currentCoroutineContext().ensureActive()
-        inner.closedCause?.let { throw it }
-    }
+    private fun detachedFlush(): Nothing = throw stopCause ?: IllegalStateException("the response output was detached")
 
     /**
      * Writes and flushes an interim response ([head], a 1xx, the engine's `100 Continue`), not counted in [handed]. Also
@@ -191,9 +192,13 @@ internal class CountedOutput(
      */
     @kotlin.concurrent.Volatile private var detached = false
 
+    /** Why the output was detached ([detach]): what a flush after it throws. */
+    @kotlin.concurrent.Volatile private var stopCause: Throwable? = null
+
     private val dropped = kotlinx.io.Buffer()
 
-    fun detach() {
+    fun detach(cause: Throwable) {
+        stopCause = cause
         detached = true
     }
 }
@@ -299,6 +304,13 @@ internal var bodyReadForTest: (suspend (ByteReadChannel) -> Unit)? = null
  */
 @kotlin.concurrent.Volatile
 internal var bodyReadStartForTest: (suspend () -> Unit)? = null
+
+/**
+ * Runs in a request's handler right before the engine writes its `100 Continue` (tests: a pipeline that stops the handler
+ * over a malformed body before the 100 went out).
+ */
+@kotlin.concurrent.Volatile
+internal var continueInterimForTest: (suspend () -> Unit)? = null
 
 private val PipelineName = CoroutineName("kuicksilver-h1-pipeline")
 private val PipelineWriterName = CoroutineName("kuicksilver-h1-pipeline-writer")
@@ -706,7 +718,8 @@ internal fun CoroutineScope.startH1Pipeline(
                         try {
                             handler(handlerScope, request)
                         } catch (cause: Throwable) {
-                            if (cause is MalformedBodyStop) {
+                            // the stop itself, or a write that failed on it (a detached flush throws it, [CountedOutput])
+                            if (generateSequence(cause) { it.cause }.any { it is MalformedBodyStop }) {
                                 responseLeftToPipeline = true
                             } else if (upgraded?.completeExceptionally(cause) == true) {
                                 // the outcome of the upgrade was still open, so no response started (the response
@@ -814,8 +827,9 @@ internal fun CoroutineScope.startH1Pipeline(
                             // ktor channel race on its write buffer (ktor-io's flushWriteBuffer). A handler still running past
                             // the send-stall bound fails the response instead. Then the rest of the body may still be coming
                             val malformed = IOException("the request body was malformed")
-                            responseOutput.detach() // the handler's machinery writes nothing more into the response
-                            val stopped = stopWriterBeforeClose(handlerJob, response, sendTimeout, malformed, MalformedBodyStop())
+                            val stop = MalformedBodyStop()
+                            responseOutput.detach(stop) // the handler's machinery writes nothing more into the response
+                            val stopped = stopWriterBeforeClose(handlerJob, response, sendTimeout, malformed, stop)
                             if (stopped && !response.isClosedForWrite) {
                                 runCatching {
                                     // the pipeline is the response's only writer now: whether the handler wrote anything is

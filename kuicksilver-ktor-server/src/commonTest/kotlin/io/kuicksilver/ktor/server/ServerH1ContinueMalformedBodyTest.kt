@@ -12,12 +12,20 @@ import io.ktor.server.engine.embeddedServer
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.utils.io.writeStringUtf8
+import io.kuicksilver.ktor.network.connectTcp
 import io.kuicksilver.ktor.server.h1.bodyReadStartForTest
+import io.kuicksilver.ktor.server.h1.continueInterimForTest
 import io.kuicksilver.native.KslLoader
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -28,16 +36,20 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * Through the real server: a request with `Expect: 100-continue` gets the engine's `100 Continue` (TcpListener writes it
  * through the handler's counted output as an interim response), the client then sends a chunked body whose read fails as
- * malformed once the client had the 100 and sent its chunk (the pipeline's malformed outcome, forced with
- * [bodyReadStartForTest]: a broken chunk alone is a client error that ends the connection), and the handler wrote nothing. The 400 must follow the 100 directly (RFC 9110 section
- * 15.2: a final response after an interim one), and the connection must close after it. Were the 100 counted as the
- * handler's (its output not the counted one, or the interim counted), the response would be cut with a reset instead.
+ * malformed (the pipeline's malformed outcome, forced with [bodyReadStartForTest]: a broken chunk alone is a client error
+ * that ends the connection), and the handler wrote nothing. The 400 must follow the 100 directly (RFC 9110 section 15.2:
+ * a final response after an interim one), and the connection must close after it. Were the 100 counted as the handler's
+ * (its output not the counted one, or the interim counted), the response would be cut with a reset instead. Two orders:
+ * the read fails once the client had the 100 and sent its chunk (the pipeline decides after the 100), or while the
+ * handler is about to write the 100 ([continueInterimForTest] holds it there until the pipeline has stopped it): the 100
+ * then goes out after the pipeline detached the handler's output, and the 400 follows it.
  */
 class ServerH1ContinueMalformedBodyTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
-    @AfterTest fun resetHook() {
+    @AfterTest fun resetHooks() {
         bodyReadStartForTest = null
+        continueInterimForTest = null
     }
 
     private val routes: Application.() -> Unit = {
@@ -46,13 +58,24 @@ class ServerH1ContinueMalformedBodyTest {
         }
     }
 
-    @Test fun negative_aMalformedBodyAfterTheEnginesContinueGets400RightAfterIt() =
+    @Test fun negative_aMalformedBodyAfterTheEnginesContinueGets400RightAfterIt() = continueThenMalformed(failAfterTheChunk = true)
+
+    @Test fun negative_aMalformedBodyDecidedBeforeTheEnginesContinueGets400RightAfterIt() = continueThenMalformed(failAfterTheChunk = false)
+
+    private fun continueThenMalformed(failAfterTheChunk: Boolean) =
         serverTest {
-            // the read fails only once the client has the 100 and has sent its broken chunk: the pipeline's decision comes after
-            // the engine's 100 went out, as in a real exchange
-            val chunkSent = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val chunkSent = CompletableDeferred<Unit>()
+            val atTheContinue = CompletableDeferred<Unit>()
+            if (!failAfterTheChunk) {
+                continueInterimForTest = {
+                    atTheContinue.complete(Unit)
+                    // held, whatever cancels it, until the pipeline has stopped the handler: the 100 comes after the detach
+                    val handler = currentCoroutineContext().job
+                    withContext(NonCancellable) { while (!handler.isCancelled) yield() }
+                }
+            }
             bodyReadStartForTest = {
-                chunkSent.await()
+                if (failAfterTheChunk) chunkSent.await() else atTheContinue.await()
                 throw IllegalStateException("the chunked body is malformed")
             }
             val server =
@@ -70,9 +93,7 @@ class ServerH1ContinueMalformedBodyTest {
                         .resolvedConnectors()
                         .first()
                         .port
-                val socket =
-                    io.kuicksilver.ktor.network
-                        .connectTcp(selector, InetSocketAddress("127.0.0.1", port))
+                val socket = connectTcp(selector, InetSocketAddress("127.0.0.1", port))
                 try {
                     val w = socket.openWriteChannel(autoFlush = true)
                     val r = socket.openReadChannel()
@@ -88,9 +109,11 @@ class ServerH1ContinueMalformedBodyTest {
                             got.append(b.decodeToString(0, n))
                         }
                     }
-                    assertEquals(interim, got.toString(), "something else than the 100 came first")
-                    w.writeStringUtf8("5\r\nhelloXX") // the chunk does not end with CRLF
-                    w.flush()
+                    assertTrue(got.startsWith(interim), "something else than the 100 came first: '$got'")
+                    runCatching {
+                        w.writeStringUtf8("5\r\nhelloXX") // the chunk does not end with CRLF
+                        w.flush()
+                    }
                     chunkSent.complete(Unit)
                     val end =
                         runCatching {
