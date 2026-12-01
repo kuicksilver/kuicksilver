@@ -3405,6 +3405,8 @@ kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.KtorVersionPoli
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.KtorVersionPolicyJvmTest.otherVersionFailsFastUnlessTurnedOff
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.KtorVersionPolicyJvmTest.propertyTurnsTheCheckOff
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.KtorVersionPolicyJvmTest.readsTheJarManifest
+kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.ReadLoopCancellationTest.negative_aCancelledTcpReadLoopFailsTheReadSide
+kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.ReadLoopCancellationTest.negative_aCancelledTlsRelayFailsTheReadSide
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.ReleaseCoalescingTest.negative_manyClosesRunOneRoundAtATime
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.TcpWriterTest.closeAfterTheWriterFinishedReleasesTheSocket
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.TcpWriterTest.negative_aCancelledReadChannelEndsABackedUpReadLoop

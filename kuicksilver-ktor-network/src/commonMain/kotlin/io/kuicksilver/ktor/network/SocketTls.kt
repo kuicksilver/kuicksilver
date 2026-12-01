@@ -20,6 +20,7 @@ import io.ktor.utils.io.writer
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.io.ConnectionEndedException
+import io.kuicksilver.io.keptCancellation
 import io.kuicksilver.io.keptCause
 import io.kuicksilver.tls.Certificate
 import io.kuicksilver.tls.SessionCache
@@ -305,7 +306,13 @@ public class TlsSocket private constructor(
             // the close cancels the session's input under a relay that came after it (TlsConnection.cancelInput), and the
             // socket's end cancels the relay: the channel takes this side's end, not that cancellation
             // (the session's input pump can be cancelled with the socket, and reach an idle relay before the link above runs)
-            if (localEnd || socketCancelling()) readDelivery.fail(channel, ended() ?: readEnd())
+            if (localEnd || socketCancelling()) {
+                readDelivery.fail(channel, ended() ?: readEnd())
+            } else {
+                // the relay's own job cancelled: Ktor's writer {} would cancel the channel with the JobCancellationException,
+                // which ktor-io drops on Android and a JVM without -ea, and flushAndClose it: the reader saw a clean end
+                readDelivery.fail(channel, keptCancellation(e))
+            }
             throw e
         } catch (e: Throwable) {
             // this side ended the socket ([abortTls] ends the session under the relay, a failed stream of the application's
@@ -325,6 +332,14 @@ public class TlsSocket private constructor(
         endOfRelay()?.let {
             readDelivery.fail(channel, it)
             throw CancellationException("the TLS socket ended")
+        }
+        // the relay's own job cancelled as the session's input ended under it (its pumps go with it): Ktor's writer {}
+        // would hand the channel the JobCancellationException after this block, dropped on Android and a JVM without -ea
+        try {
+            currentCoroutineContext().ensureActive()
+        } catch (e: CancellationException) {
+            readDelivery.fail(channel, keptCancellation(e))
+            throw e
         }
     }
 

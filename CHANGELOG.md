@@ -2300,7 +2300,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   readers fail with a `CancellationException` that carries the job's, an upload or a response cut this way is reset
   (the connection, RST_STREAM, RESET_STREAM H3_REQUEST_CANCELLED), and the engines' response channels and the HTTP/3 and
   WebTransport output channels keep a cancellation the application or Ktor ends them with (`KeptCauseWriteChannel`).
-  A `withTimeout`'s `TimeoutCancellationException` keeps its type. `JobCancellationCauseTest` and the job-cancellation
+  Below the engines, a TCP socket's read loop or a TLS socket's relay cancelled on its own (Ktor's `writer {}` hands its
+  channel the job's cancellation, then closes it) ended the application's read channel as if the peer had closed; it now
+  fails with the kept cancellation. A `withTimeout`'s `TimeoutCancellationException` keeps its type. `JobCancellationCauseTest` and the job-cancellation
   cases of `ServerFailedChannelResponseTest` fail on the previous engine with `-Dkotlinx.coroutines.debug=off`.
 - HTTP/1.1 client, a streamed upload the server stopped taking: the call could fail with
   `ClosedByteChannelException` ("connection closed") instead of its `SocketTimeoutException`. The timeout's expiry
