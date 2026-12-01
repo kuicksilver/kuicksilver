@@ -96,6 +96,13 @@ public fun parseIpv4Literal(name: String): ByteArray? {
  * Opens a TCP connection to exactly [address], as [connectTcp] does for one resolved address (on Kotlin/Native a socket
  * of this module, not ktor-network's native connect: Ktor issue KTOR-10017, security, under coordinated disclosure).
  * Fails with an [IOException] when the connection cannot be made; a cancelled connect closes its socket.
+ *
+ * Closing: the socket's [Socket.close] ends the write channel opened with `openWriteChannel()`. A channel without autoFlush
+ * is ended with ktor-io's close(), which sends what was written and not yet flushed but moves the channel's write buffer
+ * without a lock: close the socket only after the coroutine that writes that channel has ended (joined, or it is the one
+ * closing), or name that coroutine with [guardWriteChannel], which then ends the channel without the move while it runs (a
+ * close beside a running write is unsafe; see the Security entry of the changelog). An auto-flushing channel and [abort]
+ * never move.
  */
 @InternalKuicksilverApi
 public expect suspend fun connectTcpAddress(
