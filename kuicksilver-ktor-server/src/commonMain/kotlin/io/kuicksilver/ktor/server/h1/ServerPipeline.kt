@@ -201,9 +201,36 @@ internal class CountedOutput(
         stopCause = cause
         detached = true
     }
+
+    /**
+     * Whether [cause] is this response's own stop ([detach]) or was caused by it: the stop itself, by identity, anywhere in
+     * the first [MAX_CAUSE_DEPTH] links of the chain (a stack-trace recovery copy keeps the original as its cause; a cycle
+     * of causes ends the walk). Another request's stop, or a failure merely of the same type, is not.
+     */
+    fun isStop(cause: Throwable?): Boolean {
+        val stop = stopCause ?: return false
+        var c = cause
+        var depth = 0
+        while (c != null && depth < MAX_CAUSE_DEPTH) {
+            if (c === stop) return true
+            c = c.cause
+            depth++
+        }
+        return false
+    }
+
+    private companion object {
+        /** How far [isStop] follows a chain of causes. */
+        const val MAX_CAUSE_DEPTH = 16
+    }
 }
 
-/** Stops a handler whose request body was malformed: the pipeline, not the handler, then ends its response. */
+/**
+ * Stops a handler whose request body was malformed: the pipeline, not the handler, then ends its response. One instance per
+ * stop, thrown from several coroutines (the handler's cancellation, and every flush of the detached output, the chunked
+ * encoder's included, [CountedOutput]), so its stack trace is the pipeline's, where it was made; the pipeline recognizes it
+ * by identity ([CountedOutput.isStop]).
+ */
 internal class MalformedBodyStop : CancellationException("the request body was malformed")
 
 /**
@@ -718,8 +745,9 @@ internal fun CoroutineScope.startH1Pipeline(
                         try {
                             handler(handlerScope, request)
                         } catch (cause: Throwable) {
-                            // the stop itself, or a write that failed on it (a detached flush throws it, [CountedOutput])
-                            if (generateSequence(cause) { it.cause }.any { it is MalformedBodyStop }) {
+                            // this request's own stop, or a failure caused by it (a detached flush throws it, [CountedOutput]; a
+                            // blocking stream adapter wraps it in an IOException)
+                            if (responseOutput.isStop(cause)) {
                                 responseLeftToPipeline = true
                             } else if (upgraded?.completeExceptionally(cause) == true) {
                                 // the outcome of the upgrade was still open, so no response started (the response
