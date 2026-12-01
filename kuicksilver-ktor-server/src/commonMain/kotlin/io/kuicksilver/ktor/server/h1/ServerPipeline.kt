@@ -144,18 +144,34 @@ internal class CountedOutput(
             }
 
     override suspend fun flush() {
-        if (detached) return
+        if (detached) return detachedFlush()
         handed += unflushed
         inner.flush()
     }
 
     override suspend fun flushAndClose() {
-        if (detached) return
+        if (detached) return detachedFlush()
         handed += unflushed
         inner.flushAndClose()
     }
 
-    /** Writes and flushes an interim response ([head], a 1xx, the engine's `100 Continue`), not counted in [handed]. */
+    /**
+     * A flush after [detach] moves nothing, but it is still where a writing handler meets its cancellation (the pipeline
+     * cancels the handler right after the detach): a loop of writes and flushes, whose only suspension point is the flush,
+     * would otherwise spin and never end. A failed [inner] fails it as it would have failed the flush.
+     */
+    private suspend fun detachedFlush() {
+        currentCoroutineContext().ensureActive()
+        inner.closedCause?.let { throw it }
+    }
+
+    /**
+     * Writes and flushes an interim response ([head], a 1xx, the engine's `100 Continue`), not counted in [handed]. Also
+     * after [detach]: the engine's `100 Continue` may still go out while the pipeline stops the handler, and then precedes
+     * the pipeline's 400 or the cut (a final response after an interim one, RFC 9110 section 15.2; a client that gets the
+     * 400 alone does not send the content, section 10.1.1). It is written in the handler's coroutine, which the pipeline
+     * joins before it writes into the response.
+     */
     suspend fun writeInterim(head: ByteArray) {
         handed += unflushed // what was written before it is the handler's
         inner.writeFully(head)

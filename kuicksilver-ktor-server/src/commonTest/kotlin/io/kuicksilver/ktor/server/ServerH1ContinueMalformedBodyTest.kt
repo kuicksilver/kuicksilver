@@ -28,8 +28,8 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * Through the real server: a request with `Expect: 100-continue` gets the engine's `100 Continue` (TcpListener writes it
  * through the handler's counted output as an interim response), the client then sends a chunked body whose read fails as
- * malformed (the pipeline's malformed outcome, forced with [bodyReadStartForTest]: a broken chunk alone is a client error
- * that ends the connection), and the handler wrote nothing. The 400 must follow the 100 directly (RFC 9110 section
+ * malformed once the client had the 100 and sent its chunk (the pipeline's malformed outcome, forced with
+ * [bodyReadStartForTest]: a broken chunk alone is a client error that ends the connection), and the handler wrote nothing. The 400 must follow the 100 directly (RFC 9110 section
  * 15.2: a final response after an interim one), and the connection must close after it. Were the 100 counted as the
  * handler's (its output not the counted one, or the interim counted), the response would be cut with a reset instead.
  */
@@ -48,7 +48,13 @@ class ServerH1ContinueMalformedBodyTest {
 
     @Test fun negative_aMalformedBodyAfterTheEnginesContinueGets400RightAfterIt() =
         serverTest {
-            bodyReadStartForTest = { throw IllegalStateException("the chunked body is malformed") }
+            // the read fails only once the client has the 100 and has sent its broken chunk: the pipeline's decision comes after
+            // the engine's 100 went out, as in a real exchange
+            val chunkSent = kotlinx.coroutines.CompletableDeferred<Unit>()
+            bodyReadStartForTest = {
+                chunkSent.await()
+                throw IllegalStateException("the chunked body is malformed")
+            }
             val server =
                 embeddedServer(Kuicksilver, configure = {
                     connector {
@@ -85,6 +91,7 @@ class ServerH1ContinueMalformedBodyTest {
                     assertEquals(interim, got.toString(), "something else than the 100 came first")
                     w.writeStringUtf8("5\r\nhelloXX") // the chunk does not end with CRLF
                     w.flush()
+                    chunkSent.complete(Unit)
                     val end =
                         runCatching {
                             withTimeout(10.seconds) {
