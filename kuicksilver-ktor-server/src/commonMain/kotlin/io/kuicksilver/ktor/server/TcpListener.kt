@@ -23,6 +23,7 @@ import io.ktor.util.pipeline.execute
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.InternalAPI
+import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writeStringUtf8
 import io.kuicksilver.http3.Http3Endpoint
 import io.kuicksilver.ktor.network.abort
@@ -698,8 +699,13 @@ private suspend fun KuicksilverApplicationEngine.handleRequest(
                     // application was asked: 400, 413, 431, 421, 425 above). Before, it went out only when the application first
                     // read the content, so a handler that waited before it decided held the client's content back
                     if (continueSent != null) {
-                        output.writeStringUtf8("HTTP/1.1 100 Continue\r\n\r\n")
-                        output.flush()
+                        // an interim response: not counted as the handler's (CountedOutput), so a final 400 may still
+                        // follow it should the content prove malformed (RFC 9110 section 15.2)
+                        val interim = "HTTP/1.1 100 Continue\r\n\r\n".encodeToByteArray()
+                        (output as? io.kuicksilver.ktor.server.h1.CountedOutput)?.writeInterim(interim) ?: run {
+                            output.writeFully(interim)
+                            output.flush()
+                        }
                         continueSent.complete() // the body deadline starts now: the client sends the content after this
                     }
                     pipeline.execute(call)

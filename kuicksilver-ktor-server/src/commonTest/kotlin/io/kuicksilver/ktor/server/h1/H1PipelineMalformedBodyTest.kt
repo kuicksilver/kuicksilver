@@ -49,6 +49,7 @@ class H1PipelineMalformedBodyTest {
     private fun TestScope.malformedUnder(
         beforeTheFault: suspend (received: StringBuilder) -> Unit,
         afterTheFault: () -> Unit = {},
+        request: String = "POST /up HTTP/1.1\r\nHost: s\r\nContent-Length: 5\r\n\r\nhello",
         handler: suspend H1RequestScope.(Request) -> Unit,
     ): Seen {
         val toServer = ByteChannel()
@@ -62,7 +63,7 @@ class H1PipelineMalformedBodyTest {
         }
         backgroundScope.startH1Pipeline(H1Connection(toServer, fromServer, null, null), 45.seconds, 30.seconds, handler = handler)
         backgroundScope.launch {
-            toServer.writeStringUtf8("POST /up HTTP/1.1\r\nHost: s\r\nContent-Length: 5\r\n\r\nhello")
+            toServer.writeStringUtf8(request)
             toServer.flush()
             toServer.close() // the client's FIN ends the linger after the refusal
         }
@@ -136,6 +137,97 @@ class H1PipelineMalformedBodyTest {
             assertFalse("400" in seen.text, "a 400 followed the partial response: '${seen.text}'")
             assertTrue(partial.startsWith(seen.text), "the client got something else than a prefix of the response: '${seen.text}'")
             assertNotNull(seen.failure, "the cut response ended cleanly, as if whole")
+        }
+
+    /**
+     * The handler wrote and flushed its head while its response still waits behind an earlier pipelined one (the writer is
+     * held on that one), and then its body fails: nothing of its response is on the wire yet, but its bytes are in the
+     * response channel, so a 400 put after them would follow them out as the rest of that response. Only the count of what
+     * the handler handed sees them; the response fails instead, before its first byte, and the connection ends after the
+     * earlier response, whole.
+     */
+    @Test fun negative_aMalformedBodyUnderAQueuedResponseGetsNo400AfterItsBytes() =
+        runTest {
+            val first = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+            val wrote = Job()
+            val release = Job()
+            var held = false
+            responseMovedForTest = {
+                if (!held) {
+                    held = true
+                    release.join() // the writer stays on the first response
+                }
+            }
+            bodyReadStartForTest = {
+                wrote.join()
+                throw IllegalStateException("the body read failed")
+            }
+            val toServer = ByteChannel()
+            val fromServer = ByteChannel()
+            val text = StringBuilder()
+            var ended = false
+            backgroundScope.startH1Pipeline(H1Connection(toServer, fromServer, null, null), 45.seconds, 30.seconds) { request ->
+                val path = request.uri.toString()
+                request.release()
+                if (path == "/first") {
+                    output.writeStringUtf8(first)
+                    output.flush()
+                } else {
+                    output.writeStringUtf8("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nhead")
+                    output.flush()
+                    wrote.complete()
+                    awaitCancellation()
+                }
+            }
+            backgroundScope.launch {
+                toServer.writeStringUtf8(
+                    "GET /first HTTP/1.1\r\nHost: s\r\n\r\nPOST /up HTTP/1.1\r\nHost: s\r\nContent-Length: 5\r\n\r\nhello",
+                )
+                toServer.flush()
+                toServer.close()
+            }
+            backgroundScope.launch {
+                val buf = ByteArray(4096)
+                runCatching {
+                    while (true) {
+                        val n = fromServer.readAvailable(buf, 0, buf.size)
+                        if (n < 0) break
+                        text.append(buf.decodeToString(0, n))
+                    }
+                }
+                ended = true
+            }
+            runCurrent()
+            assertTrue(wrote.isCompleted, "the second handler did not write its head")
+            release.complete()
+            runCurrent()
+            advanceTimeBy(10.seconds)
+            runCurrent()
+            assertTrue(ended, "the connection did not end: '$text'")
+            assertFalse("400" in text, "a 400 followed the handler's bytes: '$text'")
+            assertEquals(first, text.toString(), "the earlier response, whole, and nothing of the cut one")
+        }
+
+    /**
+     * With `Expect: 100-continue` the engine sends `100 Continue` through the handler's output before the content comes
+     * (RFC 9110 section 10.1.1). An interim response is not the handler's final one: when the content then proves malformed
+     * and the handler wrote nothing else, the 400 still follows the 100 (RFC 9110 section 15.2), instead of a reset.
+     */
+    @Test fun negative_aMalformedBodyAfterA100ContinueStillGets400() =
+        runTest {
+            val seen =
+                malformedUnder(
+                    { },
+                    request = "POST /up HTTP/1.1\r\nHost: s\r\nExpect: 100-continue\r\nContent-Length: 5\r\n\r\nhello",
+                ) { request ->
+                    request.release()
+                    // as TcpListener does for the engine's handler
+                    (output as CountedOutput).writeInterim("HTTP/1.1 100 Continue\r\n\r\n".encodeToByteArray())
+                    continueSent?.complete()
+                    awaitCancellation()
+                }
+            assertTrue(seen.text.startsWith("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 400 "), "no 400 after the 100: '${seen.text}'")
+            assertNull(seen.failure, "the 400 did not end cleanly")
         }
 
     /** The handler wrote nothing yet (it neither read the body nor answered): the 400 is the answer, then a clean end. */

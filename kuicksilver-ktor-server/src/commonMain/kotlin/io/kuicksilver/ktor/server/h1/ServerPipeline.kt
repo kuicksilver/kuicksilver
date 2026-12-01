@@ -28,12 +28,12 @@ import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.InternalAPI
-import io.ktor.utils.io.availableForRead
 import io.ktor.utils.io.charsets.TooLongLineException
 import io.ktor.utils.io.close
 import io.ktor.utils.io.copyAndClose
 import io.ktor.utils.io.copyTo
 import io.ktor.utils.io.discard
+import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writePacket
 import io.kuicksilver.ktor.network.connectionOptions
 import io.kuicksilver.ktor.network.fieldListElements
@@ -112,41 +112,13 @@ internal class H1Connection(
 }
 
 /**
- * A handler's response as the pipeline queues it for its writer: [channel], the handler's side of it ([output], which counts
- * what the handler handed to the channel), and whose it is to end. A response is NOT_STARTED until the writer claims it
- * STARTED (before it moves the first of its bytes) or the pipeline claims it REPLACED (before it writes a 400 in place of a
- * handler it stopped, [MalformedBodyStop]); one claim wins. Neither side looks into the other's half of the channel: the
- * pipeline knows whether the handler wrote anything from [output]'s count and from the write buffer it owns once the handler
- * has stopped, never from the reader's side, whose state the writer changes on its own thread.
- */
-@OptIn(InternalAPI::class)
-internal class H1PendingResponse(
-    val channel: ByteChannel,
-) : ByteReadChannel by channel {
-    /** The handler's side of [channel]: what it flushes is counted in [handed]. */
-    val output: CountedOutput = CountedOutput(channel)
-
-    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
-    private val state = kotlin.concurrent.atomics.AtomicInt(NOT_STARTED)
-
-    /** The writer's claim before it moves the first byte; false when the pipeline replaced the response (its 400 follows). */
-    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
-    fun start(): Boolean = state.compareAndSet(NOT_STARTED, STARTED) || state.load() == STARTED
-
-    /** The pipeline's claim before it writes a 400 instead; false once the writer has started on the response. */
-    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
-    fun replace(): Boolean = state.compareAndSet(NOT_STARTED, REPLACED)
-
-    private companion object {
-        const val NOT_STARTED = 0
-        const val STARTED = 1
-        const val REPLACED = 2
-    }
-}
-
-/**
  * The handler's side of a response channel: every write reaches [inner]'s write buffer through [writeBuffer] and leaves it
- * with a [flush] of this channel (ktor-io's writes flush through their receiver), counted in [handed] there.
+ * with a [flush] of this channel (ktor-io's writes flush through their receiver), counted in [handed] there; interim (1xx)
+ * responses the engine writes with [writeInterim] are not counted. The pipeline decides from the count alone, once it has
+ * stopped the handler, whether a 400 may take the place of the handler's response ([MalformedBodyStop]): a final response
+ * may still follow an interim one (RFC 9110 section 15.2), never part of another final one. The count is the writer's side
+ * of the channel (the handler's flushes, and the write buffer the pipeline owns once the handler stopped), never a look
+ * at its reader's side, which the connection's writer changes on its own thread.
  */
 @OptIn(InternalAPI::class)
 internal class CountedOutput(
@@ -173,6 +145,13 @@ internal class CountedOutput(
     override suspend fun flushAndClose() {
         handed += unflushed
         inner.flushAndClose()
+    }
+
+    /** Writes and flushes an interim response ([head], a 1xx, the engine's `100 Continue`), not counted in [handed]. */
+    suspend fun writeInterim(head: ByteArray) {
+        handed += unflushed // what was written before it is the handler's
+        inner.writeFully(head)
+        inner.flush()
     }
 
     override fun cancel(cause: Throwable?) = inner.cancel(cause)
@@ -615,8 +594,8 @@ internal fun CoroutineScope.startH1Pipeline(
                     break
                 }
 
-                val pending = H1PendingResponse(ByteChannel())
-                val response = pending.channel
+                val response = ByteChannel()
+                val responseOutput = CountedOutput(response)
                 val version = HttpProtocolVersion.parse(request.version)
                 // read before the handler runs: it may release the request's fields
                 val connectionOptions = connectionOptions(fields.getAll("Connection").orEmpty())
@@ -626,7 +605,7 @@ internal fun CoroutineScope.startH1Pipeline(
 
                 unwritten.update { it + 1 }
                 try {
-                    actorChannel.send(pending)
+                    actorChannel.send(response)
                 } catch (cause: Throwable) {
                     request.release()
                     response.cancel(cause)
@@ -671,7 +650,7 @@ internal fun CoroutineScope.startH1Pipeline(
                             H1RequestScope(
                                 coroutineContext,
                                 requestBody,
-                                pending.output,
+                                responseOutput,
                                 connection.remoteAddress,
                                 connection.localAddress,
                                 upgraded,
@@ -799,10 +778,11 @@ internal fun CoroutineScope.startH1Pipeline(
                                 runCatching {
                                     // the pipeline is the response's only writer now: whether the handler wrote anything is
                                     // its count of what it handed plus what it left unflushed in the write buffer this
-                                    // coroutine owns now, never a look at the reader's side; and the 400 goes in only with
-                                    // the pipeline's claim, which the writer's claim before its first byte excludes
-                                    if (pending.output.handed == 0L && pending.output.unflushed == 0L && pending.replace()) {
-                                        // nothing of the handler's response was written: the 400 is the answer
+                                    // coroutine owns now, never a look at the reader's side (CountedOutput). Whatever the
+                                    // connection's writer has reached, the channel then holds the handler's bytes or none
+                                    if (responseOutput.handed == 0L && responseOutput.unflushed == 0L) {
+                                        // nothing of a final response was written (an interim 100 may have been): the 400
+                                        // is the answer, which a final response may be after an interim one
                                         response.writePacket(badRequestPacket(input.headMethod))
                                         response.close()
                                     } else {
@@ -1300,14 +1280,14 @@ private suspend fun pipelineWriterLoop(
         }
         val child = next.getOrNull() ?: break
         try {
-            child.copyToClient(connection.output, sendTimeout, child as? H1PendingResponse)
+            child.copyToClient(connection.output, sendTimeout)
         } catch (failed: FailedBeforeItsFirstByte) {
             // nothing of this response went out, so the connection can end cleanly: the responses before it are whole on
             // the wire, and none after it is sent in its place (KTOR-10037; upstream Ktor stops its writer the same way)
             stopped.complete()
             break
         } catch (cause: Throwable) {
-            ((child as? H1PendingResponse)?.channel ?: child as? ByteWriteChannel)?.close(cause)
+            if (child is ByteWriteChannel) child.close(cause)
             if (cause is ClientNotReading) {
                 // the socket has taken nothing for [sendTimeout]: end the connection, its handler (blocked on this response) too
                 connection.clientStoppedReading = true
@@ -1341,18 +1321,10 @@ private class ClientNotReading(
 private suspend fun ByteReadChannel.copyToClient(
     output: ByteWriteChannel,
     stall: Duration,
-    claim: H1PendingResponse? = null,
 ) {
     var sent = false
-    var claimed = claim == null
     try {
         while (!isClosedForRead) {
-            // the response is the writer's from its first byte on: claimed before that byte moves, so a pipeline that would
-            // put a 400 in place of a handler it stopped finds it started (a false claim: the pipeline's 400 is what follows)
-            if (!claimed && !readBuffer.exhausted()) {
-                claim?.start()
-                claimed = true
-            }
             if (readBuffer.transferTo(output.writeBuffer) > 0 && !sent) {
                 sent = true
                 responseMovedForTest?.invoke()
