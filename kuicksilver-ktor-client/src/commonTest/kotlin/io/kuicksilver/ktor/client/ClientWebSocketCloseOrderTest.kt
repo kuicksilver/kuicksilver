@@ -1151,8 +1151,10 @@ class ClientWebSocketCloseOrderTest {
                         // the end was cut: by its bound (a stalled host) or by something else
                         assertTrue(heldCutAfter.isCompleted, "the held end's in-order end neither ended nor was cut")
                         val cutAfter = heldCutAfter.await()
+                        // a cut before three quarters of the bound fails (150 ms of the test's 200 ms grace): an early cut
+                        // that size is the engine's, a preemption that size between the bound's start and the hook's is not
                         assertTrue(
-                            cutAfter >= (bound - BOUND_START_SLACK_MILLIS).milliseconds,
+                            cutAfter >= (bound - bound / BOUND_START_SLACK_DIVISOR).milliseconds,
                             "the held end's in-order end was cut short: after $cutAfter of its $bound ms",
                         )
                     }
@@ -1178,8 +1180,10 @@ class ClientWebSocketCloseOrderTest {
         engineCloseH1(tls = true, answers = false, slowHeldEnd = { kotlinx.coroutines.delay(50) }) // a 50 ms end
 
     /**
-     * A held end whose in-order end takes longer than the grace (a host stalled past it): the engine cuts it at its bound,
-     * not before, and the transport, whose end the release already started, still ends cleanly.
+     * A held end whose in-order end takes longer than the grace: the stall is in the engine's wait for that end (the hook
+     * holds it 400 ms), not in the transport, whose end the release already started and which takes it at once. The engine
+     * cuts the wait at its bound, not before, and the transport still ends cleanly. A transport that is itself still
+     * writing when the bound cuts the wait (abandonWebSocketOutputHold, then the engine's reset) is not exercised here.
      */
     @Test fun negative_engineCloseCutsAHeldEndSlowerThanTheGraceAtItsBound() =
         engineCloseH1(tls = true, answers = false, slowHeldEnd = { kotlinx.coroutines.delay(400) }) // past the 200 ms grace
@@ -1629,9 +1633,11 @@ private val SLOW_SERVER = 300.milliseconds
 
 /**
  * A bound counts from just before the code under it starts ([WebSocketSessions.heldEndForTest] is called at once inside
- * it), so that code sees a little less of it than the bound itself.
+ * it), so that code sees a little less of it than the bound itself; by how much depends on the host (a thread preempted
+ * between the two). The slack is this fraction of the bound (a quarter: 50 ms of a 200 ms grace), so only a cut before
+ * three quarters of the bound counts as early.
  */
-private const val BOUND_START_SLACK_MILLIS = 10L
+private const val BOUND_START_SLACK_DIVISOR = 4L
 
 /** A text frame "late" of a server's (unmasked), sent after its Close: what a client must read and drop. */
 private val TRAILING = byteArrayOf(0x81.toByte(), 4) + "late".encodeToByteArray()

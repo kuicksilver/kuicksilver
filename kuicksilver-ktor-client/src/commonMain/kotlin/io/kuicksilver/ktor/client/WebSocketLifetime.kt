@@ -125,7 +125,8 @@ internal class WebSocketSessions {
 
     /**
      * Test hook: runs as a session's held end for Pongs goes on to its in-order end ([WebSocketLifetime.awaitHeldOutputEnd]),
-     * inside that end's bound, which it is given (milliseconds).
+     * inside that end's bound, which it is given (milliseconds). It is invoked at once at the start of the bound, with no
+     * suspension in between, so that the time it measures until a cut is the bound's, less a preemption at most.
      */
     @kotlin.concurrent.Volatile var heldEndForTest: (suspend (boundMillis: Long) -> Unit)? = null
 
