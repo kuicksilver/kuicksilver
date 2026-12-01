@@ -3747,6 +3747,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.h
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.identityTurnsPortConnectorIntoTls
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.keepAliveTwoRequests
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.negative_aThrowingLoggerDoesNotStopTheListener
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.negative_clientDroppingTheConnectionMidCallIsNotAServerError
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.negative_gracefulStopWaitsForALargeResponseInFlight
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.negative_ipv6ConnectorListensOnItsAddressOnly
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.negative_perIpLimitRefusesAtAcceptBeforeTls
@@ -3805,6 +3806,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2Stream
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2StreamTest.negative_handlerAnsweringAResetStreamLeavesTheOthers
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2StreamTest.negative_handlerThrowingAfterItsStreamWasResetLeavesTheOthers
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2StreamTest.negative_malformedBodyUnderARunningHandlerLeavesTheConnection
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2StreamTest.negative_resetAfterACompleteAnswerDoesNotFailTheCall
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2StreamTest.negative_stopCancellingHeldCallsIsNotAnUnhandledServerError
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2Test.disabledOffersOnlyHttp11
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2Test.expectContinueGets100BeforeTheHandlerReads

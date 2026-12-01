@@ -393,11 +393,17 @@ class ClientH1Test {
     @Test fun socketTimeoutMapsToKtor() =
         clientTest {
             val log = CapturedLog()
+            val cancelled = CompletableDeferred<Throwable>()
             val (server, port) =
                 testServer(log = log) {
                     routing {
                         get("/") {
-                            delay(3_000)
+                            try {
+                                delay(3_000)
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                cancelled.complete(e)
+                                throw e
+                            }
                             call.respondText("late")
                         }
                     }
@@ -411,6 +417,7 @@ class ClientH1Test {
             }
             // the abandoned handler is cancelled by the stop: a cancellation, never an unhandled server error (it was one,
             // with its stack trace, until the engine's call phase ended a cancelled call quietly)
+            withTimeout(10.seconds) { cancelled.await() }
             assertEquals(emptyList(), log.lines, "the server logs no warning or error for the cancelled handler")
         }
 

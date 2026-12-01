@@ -2151,7 +2151,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   stream: on Kotlin/Native a full native stack per cancelled request (97 % of the server test executable's output on
   Linux, thousands of lines a second under the rapid-reset tests), on the JVM through SLF4J. The call phase now logs it
   as Ktor's own phase does (`logError`: a cancellation at debug, an exception of the application's own at ERROR) and
-  the call still ends with the cancellation as its failure (`requestEnded`'s cause). The flood defences are unchanged.
+  the call still ends with what the application threw as its failure (`requestEnded`'s cause); a call answered
+  completely before the client's reset is not failed by it. The flood defences are unchanged.
 
 - Android 7.0/7.1 (API 24/25): fewer loops that ART 7's JIT can deoptimize into a GC abort ("Tried to mark
   0xebadde09", the crash class of the ALTSVC frame learner). The engine's event listener and logger, which differ from

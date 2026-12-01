@@ -39,7 +39,7 @@ private val H1CallPhase = PipelinePhase("KuicksilverH1Call")
  * (the client reset the stream or went away, the engine is stopping) is only logged too (a cancellation at debug) and ends
  * the phase without throwing: past this phase Ktor's last-resort handler would log it as an unhandled server error at
  * ERROR (with its stack trace, per cancelled request) and try a 500 on the dead stream. The engine's call sites go on with
- * the cancellation after the pipeline. The phase ends with `finish()`, so interceptors that someone else added to
+ * that failure after the pipeline ([cancelledCallFailure]). The phase ends with `finish()`, so interceptors that someone else added to
  * `EnginePipeline.Call` do not run for HTTP/1.1 calls.
  */
 internal fun EnginePipeline.installH1CallHandling() {
@@ -56,9 +56,10 @@ internal fun EnginePipeline.installH1CallHandling() {
                 // EnginePipeline.Before), which logs whatever leaves an unanswered call as "Unhandled server error" at
                 // ERROR, with its stack, and tries a 500 on the dead stream. Logged as Ktor's own phase logs it
                 // (logError: a cancellation or an I/O failure at debug, the application's own exception at ERROR); the
-                // engine's call site goes on with the cancellation (ensureActive after the pipeline), so the call still
-                // ends with it as its failure
-                withContext(NonCancellable) { logError(call, error) }
+                // engine's call site throws it again after the pipeline (cancelledCallFailure), so the call still ends
+                // with it as its failure, and only then: a call answered before its cancellation is not failed by it
+                call.attributes.put(CancelledCallFailureKey, error)
+                withContext(NonCancellable) { runCatching { logError(call, error) } }
                 finish()
                 return@intercept
             }
@@ -90,6 +91,18 @@ private fun routingCallOf(call: ApplicationCall): ApplicationCall? {
     @Suppress("UNCHECKED_CAST")
     return call.attributes.getOrNull(key as AttributeKey<Any>) as? ApplicationCall
 }
+
+/** What the application threw once its call's coroutine was cancelled, which [installH1CallHandling] logged and kept. */
+private val CancelledCallFailureKey = AttributeKey<Throwable>("KuicksilverCancelledCallFailure")
+
+/**
+ * What the application threw once [this] call's coroutine was cancelled (the client's reset, its connection gone, the
+ * engine stopping): [installH1CallHandling] logged it and ended the pipeline without throwing it, so that Ktor's
+ * last-resort handler would not log it again as an unhandled server error. The engine's call site throws it after the
+ * pipeline, as the call's failure; it is already logged, so the call site does not hand it to `handleFailure`. Null when
+ * the call ended any other way, a call answered before its cancellation among them.
+ */
+internal fun ApplicationCall.cancelledCallFailure(): Throwable? = attributes.getOrNull(CancelledCallFailureKey)
 
 /** The fixed body of the 408 for a request body that stopped arriving: no exception message reaches the client. */
 private const val REQUEST_TIMEOUT_BODY = "Request Timeout"

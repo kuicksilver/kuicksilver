@@ -19,6 +19,7 @@ import io.kuicksilver.ktor.network.abort
 import io.kuicksilver.ktor.network.bytesSent
 import io.kuicksilver.ktor.network.guardWriteChannel
 import io.kuicksilver.ktor.network.openDeliveringReadChannel
+import io.kuicksilver.ktor.server.h1.cancelledCallFailure
 import io.kuicksilver.ktor.server.h1.httpDateNow
 import io.kuicksilver.ktor.server.h2.H2AltSvc
 import io.kuicksilver.ktor.server.h2.H2Call
@@ -33,7 +34,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
@@ -418,13 +418,13 @@ private suspend fun KuicksilverApplicationEngine.handleH2(
             var failure: Throwable? = null
             try {
                 pipeline.execute(call)
-                // a cancellation the call phase ended quietly (installH1CallHandling) is still the call's failure
-                currentCoroutineContext().ensureActive()
+                // what the call phase ended quietly under the call's cancellation is still the call's failure
+                call.cancelledCallFailure()?.let { throw it }
             } catch (error: Throwable) {
                 failure = error
                 // a stream that failed (reset by the client, the connection gone) takes no answer: Ktor's error response
-                // would only fail in turn
-                if (!r.failed) {
+                // would only fail in turn; nor does a call cancelled under its handler (the call phase logged it)
+                if (!r.failed && error !== call.cancelledCallFailure()) {
                     try {
                         handleFailure(call, error)
                     } catch (e: CancellationException) {

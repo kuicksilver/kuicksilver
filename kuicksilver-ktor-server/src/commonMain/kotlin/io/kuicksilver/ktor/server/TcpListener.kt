@@ -41,6 +41,7 @@ import io.kuicksilver.ktor.server.h1.H1Call
 import io.kuicksilver.ktor.server.h1.H1Connection
 import io.kuicksilver.ktor.server.h1.H1RequestScope
 import io.kuicksilver.ktor.server.h1.NEW_CONNECTION_FIRST_BYTE
+import io.kuicksilver.ktor.server.h1.cancelledCallFailure
 import io.kuicksilver.ktor.server.h1.httpDateNow
 import io.kuicksilver.ktor.server.h1.requestEndsConnection
 import io.kuicksilver.ktor.server.h1.sendStallTimeout
@@ -62,9 +63,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -712,12 +711,13 @@ private suspend fun KuicksilverApplicationEngine.handleRequest(
                         continueSent.complete() // the body deadline starts now: the client sends the content after this
                     }
                     pipeline.execute(call)
-                    // a cancellation the call phase ended quietly (installH1CallHandling) is still the call's failure
-                    currentCoroutineContext().ensureActive()
+                    // what the call phase ended quietly under the call's cancellation is still the call's failure
+                    call.cancelledCallFailure()?.let { throw it }
                 }
             } catch (error: Throwable) {
                 failure = error
-                handleFailure(call, error)
+                // a call cancelled under its handler takes no answer (the call phase logged its failure)
+                if (error !== call.cancelledCallFailure()) handleFailure(call, error)
             } finally {
                 events.emit("requestEnded") { requestEnded(HttpProtocolVersion.HTTP_1_1, call, failure) }
                 call.release()
