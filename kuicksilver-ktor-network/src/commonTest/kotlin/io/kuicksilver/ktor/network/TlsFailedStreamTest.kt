@@ -57,6 +57,21 @@ class TlsFailedStreamTest {
         assertEquals(80, cause?.code, "the client failed with $failure, not internal_error")
     }
 
+    /**
+     * The same when the application's channel fails while the write pump holds its content, and the socket's close
+     * begins at that moment (a handler that threw, and the engine's close of its connection right after): the pump met
+     * the failure taking the content, not waiting for it, took it for a failure of the session's output under the close,
+     * and ended as the close's own end, so the close sent close_notify after the cut stream (a clean end after 0 bytes,
+     * about one run in eight on macOS). The hook puts the failure and the close there every time.
+     */
+    @Test fun negative_aStreamFailingAsTheCloseBeginsEndsWithInternalError() {
+        val seen = exchange(fail = true, failAsThePumpTakes = true)
+        assertNull(seen, "the client of a failed TLS stream saw $seen, not an error")
+        var cause = failure
+        while (cause != null && cause !is TlsException.AlertReceived) cause = cause.cause
+        assertEquals(80, cause?.code, "the client failed with $failure, not internal_error")
+    }
+
     /** The client's failure in the last [exchange] that failed. */
     private var failure: Throwable? = null
 
@@ -125,7 +140,10 @@ class TlsFailedStreamTest {
         }
 
     /** What the client saw reading to the end: "a clean end after N bytes", or null when the read failed. */
-    private fun exchange(fail: Boolean): String? =
+    private fun exchange(
+        fail: Boolean,
+        failAsThePumpTakes: Boolean = false,
+    ): String? =
         runBlocking {
             val selector = SelectorManager(Dispatchers.IO)
             try {
@@ -164,8 +182,18 @@ class TlsFailedStreamTest {
                         }
                     val sock = server.accept().tlsServer(serverConfig())
                     val out = sock.openWriteChannel()
-                    out.writeFully(ByteArray(64 shl 10))
-                    out.flush()
+                    if (failAsThePumpTakes) {
+                        sock.beforePumpTakesForTest = {
+                            sock.beforePumpTakesForTest = null
+                            out.cancel(IOException("the handler failed"))
+                            sock.close()
+                        }
+                    }
+                    // with the hook the channel fails under the writes (the handler's own failure): theirs is not the test's
+                    runCatching {
+                        out.writeFully(ByteArray(64 shl 10))
+                        out.flush()
+                    }.onFailure { if (!failAsThePumpTakes) throw it }
                     if (fail) out.close(IOException("the handler failed")) else out.flushAndClose()
                     sock.close()
                     val seen = client.await()

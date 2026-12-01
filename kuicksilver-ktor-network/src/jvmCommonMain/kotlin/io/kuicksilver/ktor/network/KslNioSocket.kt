@@ -229,8 +229,10 @@ internal class KslNioSocket(
                 }
             // the read loop's own job cancelled (no close, abort or failed send): Ktor's writer {} would cancel the channel
             // with the JobCancellationException, which ktor-io drops on Android and a JVM without -ea, and flushAndClose
-            // it: the reader took this side's cancellation for the peer's FIN. A cancellation after the loop returned (the
-            // writer's own check after its block) comes after the peer's end was read: that clean end is the true one
+            // it: the reader took this side's cancellation for the peer's FIN. A cancellation that lands while the loop
+            // returns, even right after the peer's end (rc < 0), still comes here: withContext throws it on its return. Only
+            // one after withContext returned reaches the writer's own check after its block, and that clean end is the
+            // peer's, read in full
             readDelivery.fail(channel, cause ?: keptCancellation(e))
             throw e
         } catch (e: Throwable) {

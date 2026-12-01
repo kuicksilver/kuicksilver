@@ -184,6 +184,12 @@ public class TlsSocket private constructor(
     @Volatile internal var beforeWriteAttachForTest: (() -> Unit)? = null
 
     /**
+     * Runs in the write pump once the application's channel has content, before the pump takes it (tests: the channel
+     * failed and the socket closed there).
+     */
+    @Volatile internal var beforePumpTakesForTest: (() -> Unit)? = null
+
+    /**
      * The bound of [close] in all; null: the close waits for the peer to take what is queued (then 3 s at most for its
      * close_notify). 3 s on a client ([Socket.tls]), none on a server ([Socket.tlsServer]): a server's fixed bound cut a slow
      * reader's last response short; whoever accepted the socket bounds it ([setCloseTimeout]).
@@ -338,7 +344,8 @@ public class TlsSocket private constructor(
         try {
             currentCoroutineContext().ensureActive()
         } catch (e: CancellationException) {
-            readDelivery.fail(channel, keptCancellation(e))
+            // this side's end, when one raced the cancellation, is named as itself (its LocalClose)
+            readDelivery.fail(channel, endOfRelay() ?: keptCancellation(e))
             throw e
         }
     }
@@ -411,7 +418,21 @@ public class TlsSocket private constructor(
                                 throw e
                             }
                         if (!more) break
-                        channel.readBuffer.transferTo(tls.output.writeBuffer)
+                        beforePumpTakesForTest?.invoke()
+                        // the application's channel may fail between the wait above and this take (its handler threw):
+                        // that failure is the application's too. Taken for a failure of the session's output, it ended the
+                        // pump as the close's own end when a close had begun, and the close sent close_notify after the
+                        // cut stream (RFC 9846 section 6.1: a failed stream gets an alert)
+                        val taken =
+                            try {
+                                channel.readBuffer
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Throwable) {
+                                appFailure = true
+                                throw e
+                            }
+                        taken.transferTo(tls.output.writeBuffer)
                         tls.output.flush()
                     }
                     channel.closedCause?.let {
