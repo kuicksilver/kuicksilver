@@ -521,21 +521,30 @@ class ClientWebSocketCloseOrderTest {
                     val frame = ByteArray(64 * 1024)
                     val raw = withTimeout(10.seconds) { served.await() }
                     val frames = fillUntilAFrameStaysQueued(session, conn, frame, raw.readLoopHeld)
+                    val take = watchKernelTake(this, conn)
                     launch { session.close(CloseReason(4002, "client bye")) }
                     session.call.coroutineContext[kotlinx.coroutines.Job]!!.join()
                     c.close()
                     val endedEarly =
                         kotlinx.coroutines.withTimeoutOrNull((closeWait / 2).milliseconds) { engine(c).cleanup.join() } != null
                     withTimeout((closeWait + 10_000).milliseconds) { engine(c).cleanup.join() }
+                    take.stop()
                     released.complete(Unit)
                     val read = withTimeout(30.seconds) { result.await() }
-                    assertTrue(read.none { it.startsWith("close") }, "a Close queued in front of a full kernel left: $read")
-                    assertTrue(lifetime.cutByCloseWait, "a Close queued in front of the kernel counted as written: $read")
-                    assertEquals(false, endedEarly, "the engine's close cut short a writer that had not written its Close: $read")
-                    assertTrue(read.dropLast(1).all { it == "binary ${frame.size}" }, "only whole frames before the end: $read")
-                    assertTrue(read.size - 1 <= frames, "no more frames than were sent: $read")
-                    assertEquals("reset", read.last(), "the TLS stream failed, it did not end: $read")
-                    assertTrue("client RST" in ends && "client FIN" !in ends && "client close_notify" !in ends, "a reset only: $ends")
+                    assertCloseOutcome(
+                        "negative_aCloseQueuedInFrontOfAFullKernelOverTlsIsNotWritten",
+                        take,
+                        closeWait,
+                        read,
+                        lifetime.cutByCloseWait,
+                    ) {
+                        assertTrue(lifetime.cutByCloseWait, "a Close queued in front of the kernel counted as written: $read")
+                        assertEquals(false, endedEarly, "the engine's close cut short a writer that had not written its Close: $read")
+                        assertTrue(read.dropLast(1).all { it == "binary ${frame.size}" }, "only whole frames before the end: $read")
+                        assertTrue(read.size - 1 <= frames, "no more frames than were sent: $read")
+                        assertEquals("reset", read.last(), "the TLS stream failed, it did not end: $read")
+                        assertTrue("client RST" in ends && "client FIN" !in ends && "client close_notify" !in ends, "a reset only: $ends")
+                    }
                 }
             }
         }

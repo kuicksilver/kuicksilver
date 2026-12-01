@@ -167,6 +167,7 @@ class ClientWebSocketCloseTest {
                     val started =
                         kotlin.time.TimeSource.Monotonic
                             .markNow()
+                    val take = watchKernelTake(this, conn)
                     launch { session.close(CloseReason(4002, "client bye")) }
                     session.call.coroutineContext[Job]!!.join()
                     c.close()
@@ -174,14 +175,22 @@ class ClientWebSocketCloseTest {
                         kotlinx.coroutines.withTimeoutOrNull((closeWait / 2).milliseconds) { e.cleanup.join() } != null
                     withTimeout((closeWait + 10_000).milliseconds) { e.cleanup.join() }
                     val took = started.elapsedNow()
+                    take.stop()
                     released.complete(Unit)
                     val read = withTimeout(20.seconds) { served.await() }
-                    assertTrue(read.none { it.startsWith("close") }, "a Close queued in front of a full kernel left: $read")
-                    assertTrue(lifetime.cutByCloseWait, "a Close queued in front of the kernel counted as written ($took): $read")
-                    assertEquals(false, endedEarly, "the engine's close cut short a writer that had not written its Close: $read")
-                    assertTrue(read.dropLast(1).all { it == "binary ${frame.size}" }, "only whole frames before the end: $read")
-                    assertTrue(read.size - 1 <= frames, "no more frames than were sent: $read")
-                    assertEquals("reset", read.last(), "the connection was reset, not ended with a FIN: $read")
+                    assertCloseOutcome(
+                        "negative_aCloseQueuedInFrontOfAFullKernelIsNotWritten",
+                        take,
+                        closeWait,
+                        read,
+                        lifetime.cutByCloseWait,
+                    ) {
+                        assertTrue(lifetime.cutByCloseWait, "a Close queued in front of the kernel counted as written ($took): $read")
+                        assertEquals(false, endedEarly, "the engine's close cut short a writer that had not written its Close: $read")
+                        assertTrue(read.dropLast(1).all { it == "binary ${frame.size}" }, "only whole frames before the end: $read")
+                        assertTrue(read.size - 1 <= frames, "no more frames than were sent: $read")
+                        assertEquals("reset", read.last(), "the connection was reset, not ended with a FIN: $read")
+                    }
                 }
             } finally {
                 listener.close()
@@ -595,6 +604,111 @@ internal suspend fun fillUntilAFrameStaysQueued(
  */
 @OptIn(io.ktor.utils.io.InternalAPI::class)
 internal fun readLoopHeld(input: ByteReadChannel): Boolean = !(input as io.ktor.utils.io.ByteChannel).hasFreeSpace
+
+/**
+ * What the kernel of [conn] took after the fill, watched from [watchKernelTake] until [stop]: whether, and when (counted
+ * from the watch's start, right before the session's Close is queued), everything handed to the connection reached the
+ * kernel with the Close among it (more handed than at the start, nothing pending), from the counts
+ * ([io.kuicksilver.ktor.client.h1.H1Connection.pendingForTest]). A kernel full through T1 never does: that is the
+ * precondition of the full-kernel tests. Windows does not keep it on every run (windows-jvm, run 46702261561: after the
+ * fill had seen no byte taken for 1 s with the server's channel full, the kernel took the rest and the Close behind it;
+ * its socket buffers are sized dynamically, ideal send backlog and receive window auto-tuning, which the engine leaves
+ * to the system), and then the Close was written: the engine must count it so.
+ */
+internal class KernelTake(
+    private val job: Job,
+    private val samples: kotlinx.coroutines.flow.MutableStateFlow<List<String>>,
+    private val drained: kotlinx.coroutines.flow.MutableStateFlow<kotlin.time.Duration?>,
+) {
+    /** When everything handed, the Close among it, had reached the kernel; null when it never did while watched. */
+    val drainedAt: kotlin.time.Duration? get() = drained.value
+
+    /** The counts as they moved (elapsed, handed, pending), for a failure's message. */
+    val trace: String get() = samples.value.joinToString()
+
+    suspend fun stop() {
+        job.cancel()
+        job.join()
+    }
+}
+
+/** Starts watching what the kernel of [conn] takes ([KernelTake]); every 5 ms, in [scope]. */
+internal fun watchKernelTake(
+    scope: CoroutineScope,
+    conn: io.kuicksilver.ktor.client.h1.H1Connection,
+): KernelTake {
+    val samples = kotlinx.coroutines.flow.MutableStateFlow(emptyList<String>())
+    val drained = kotlinx.coroutines.flow.MutableStateFlow<kotlin.time.Duration?>(null)
+    val handedAt = conn.handedForTest!!.invoke()
+    val started =
+        kotlin.time.TimeSource.Monotonic
+            .markNow()
+    val job =
+        scope.launch {
+            var last = ""
+            while (true) {
+                val handed = conn.handedForTest!!.invoke()
+                val pending = conn.pendingForTest(handed)
+                val sample = "${handed - handedAt}/${pending ?: "-"}"
+                if (sample != last) {
+                    last = sample
+                    val at = started.elapsedNow()
+                    samples.value = (samples.value + "${at.inWholeMilliseconds} ms +$sample").takeLast(40)
+                    if (drained.value == null && handed > handedAt && pending != null && pending <= 0L) drained.value = at
+                }
+                kotlinx.coroutines.delay(5)
+            }
+        }
+    return KernelTake(job, samples, drained)
+}
+
+/**
+ * The end of a full-kernel test ([KernelTake]'s precondition), once the engine's cleanup is over and the server read
+ * [read]. With the kernel full through T1 ([closeWait]): the Close never left ([fullKernel] asserts the rest). Without
+ * it, the kernel took the Close: before T1 ended, the session counts it as written (not cut, the Close at the server),
+ * and the test says on its output that the negative path was not reached; after T1, the Close left a session already cut,
+ * which fails.
+ */
+internal fun assertCloseOutcome(
+    test: String,
+    take: KernelTake,
+    closeWait: Long,
+    read: List<String>,
+    cut: Boolean,
+    fullKernel: () -> Unit,
+) {
+    val drained = take.drainedAt
+    when {
+        drained == null -> {
+            assertTrue(read.none { it.startsWith("close") }, "a Close queued in front of a full kernel left: $read; kernel: ${take.trace}")
+            fullKernel()
+        }
+
+        drained < (closeWait - 250).milliseconds -> {
+            // within T1, with a margin for the engine's poll (10 ms at most) and the watch's own: written, so counted
+            println(
+                "$test: precondition not met, the kernel took the Close $drained after it was queued (T1 $closeWait ms); " +
+                    "the written path was checked instead; kernel: ${take.trace}",
+            )
+            assertTrue(read.any { it.startsWith("close") }, "the kernel took the Close but the server did not read it: $read")
+            assertTrue(!cut, "a Close the kernel took within T1 ($drained) did not count as written; kernel: ${take.trace}")
+        }
+
+        drained > (closeWait + 250).milliseconds -> {
+            kotlin.test.fail(
+                "the kernel took the Close $drained after it was queued, past T1 ($closeWait ms): it left a cut session: " +
+                    "$read; kernel: ${take.trace}",
+            )
+        }
+
+        else -> {
+            println(
+                "$test: precondition not met, the kernel took the Close at T1's end ($drained, T1 $closeWait ms); " +
+                    "neither path is asserted; kernel: ${take.trace}",
+            )
+        }
+    }
+}
 
 /**
  * The bound of a test that runs [unwrittenCloseAttempts]: its worst case is four attempts (1, 2, 4 and 8 frames of
