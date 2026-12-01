@@ -255,11 +255,12 @@ internal class TouchedBody(
         buffer.clear()
         // a channel kept for a repeat is the repeat's; the repeat, or the call's end, ends it (KeptRequestBody)
         if (mark.kept) return
-        // the server stopped the stream (STOP_SENDING) before a byte was taken: it may still answer, and a 421 keeps the
-        // untouched channel for the repeat (RFC 9114 section 4.1: a complete response counts even when the request was
-        // stopped; RFC 9110 section 15.5.20). Its cancel waits for the call's end ([settle]), unless the channel is kept
-        // by then: cancelled now, the repeat would find the application's channel cancelled with the stop (seen on
-        // Windows, where the 421's STOP_SENDING ended the request's head flush)
+        // the server stopped the stream (STOP_SENDING, whatever its code: H3_NO_ERROR after a complete response, or another)
+        // before a byte was taken: it may still answer, and a 421 keeps the untouched channel for the repeat (RFC 9114
+        // section 4.1: clients "MUST NOT discard complete responses as a result of having their request terminated
+        // abruptly"; RFC 9110 section 15.5.20). Its cancel waits for the response's final head or the call's end
+        // ([settle]), unless the channel is kept by then: cancelled now, the repeat would find the application's channel
+        // cancelled with the stop (seen on Windows, where the 421's STOP_SENDING ended the request's head flush)
         if (!mark.touched && stoppedByPeer(cause)) {
             mark.deferCancel(cause)
             return
@@ -267,9 +268,23 @@ internal class TouchedBody(
         delegate.cancel(keptCause(cause))
     }
 
-    /** The call ended: a cancel [cancel] put off ends the application's channel now, unless it was kept for a repeat. */
+    /** The call's end, for [settle] when nothing came before it ([watch]). */
+    @kotlin.concurrent.Volatile private var callEnd: kotlinx.coroutines.DisposableHandle? = null
+
+    /** Settles at [call]'s end at the latest. */
+    fun watch(call: Job?) {
+        callEnd = call?.invokeOnCompletion { settle() }
+    }
+
+    /**
+     * The response's final head came (other than a 421, which keeps the channel or finds it consumed), or the call ended: a
+     * cancel [cancel] put off ends the application's channel now, unless it was kept for a repeat; the watch of the call's
+     * end is dropped.
+     */
     fun settle() {
         mark.takeDeferredCancel()?.let { delegate.cancel(keptCause(it)) }
+        callEnd?.dispose()
+        callEnd = null
     }
 
     private fun stoppedByPeer(cause: Throwable?): Boolean =
@@ -3093,6 +3108,7 @@ internal class H3Pool(
             // sender takes nothing more (it stops at its next read); then it is stopped and waited for, so it reads nothing
             // while the repeat does
             val kept = touch?.keep() == true
+            sent?.touched?.settle() // kept: the repeat owns the channel; touched: nothing was put off. The call's watch goes
             response.body.cancel(H3Misdirected(false))
             // bounded: a sender that does not end (a trailers callback that ignores its cancellation) leaves the body for lost
             val settled =
@@ -3116,6 +3132,9 @@ internal class H3Pool(
             }
             throw H3Misdirected(touch != null && !kept)
         }
+        // a final head other than the 421's: a cancel the server's stop put off ends the application's writer now, not only
+        // at the call's end, so a long response does not hold it
+        sent?.touched?.settle()
         data.attributes.put(PriorityUpdaterKey, response.priorityUpdater()) // for HttpResponse.updatePriority
         // a stall abandoned while the body is read fails the read with QuicStalledException, before the connection's close does;
         // once the whole response arrived the exchange needs the network no more, and a stall must not touch it
@@ -3131,6 +3150,8 @@ internal class H3Pool(
     /** The channel one attempt sends a request body from. */
     private class SentBody(
         val channel: ByteReadChannel,
+        /** The channel as the stream reads it when a 421 may keep it ([TouchedBody]), else null. */
+        val touched: TouchedBody? = null,
     )
 
     /**
@@ -3164,7 +3185,8 @@ internal class H3Pool(
         // untouched, else what the content gives (a content may open a new channel per readFrom; the kept one is then not
         // asked for again)
         val channel = bodyChannel(body, callContext, data.attributes.getOrNull(KeptRequestBodyKey))
-        channel?.let { onChannel(SentBody(it)) }
+        val touched = channel?.let { b -> touch?.let { TouchedBody(b, it).also { t -> t.watch(callContext[Job]) } } }
+        channel?.let { onChannel(SentBody(it, touched)) }
         return try {
             conn.request(
                 http3Request(data.method.value, data.url.authority(), data.url.h3Path()) {
@@ -3174,14 +3196,7 @@ internal class H3Pool(
                             @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
                             if (marked.isEmpty()) h else h.withNeverIndexed(*marked.toTypedArray())
                         }
-                    this.body =
-                        channel?.let { b ->
-                            (
-                                touch?.let {
-                                    TouchedBody(b, it).also { t -> callContext[Job]?.invokeOnCompletion { t.settle() } }
-                                } ?: b
-                            ).let { t -> activity?.let { ConsumedBody(t, it) } ?: t }
-                        }
+                    this.body = channel?.let { b -> (touched ?: b).let { t -> activity?.let { ConsumedBody(t, it) } ?: t } }
                     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
                     allowEarlyData = config.http3.earlyData.enabled
                     priority = data.priority
