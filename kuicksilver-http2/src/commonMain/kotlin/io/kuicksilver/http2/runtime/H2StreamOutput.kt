@@ -11,6 +11,7 @@ import io.ktor.utils.io.ClosedWriteChannelException
 import io.ktor.utils.io.InternalAPI
 import io.ktor.utils.io.readAvailable
 import io.kuicksilver.annotations.InternalKuicksilverApi
+import io.kuicksilver.io.keptCause
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -88,7 +89,7 @@ public class H2StreamOutput(
             } catch (e: Throwable) {
                 // kept here, never thrown into [scope] (a call's): the writer's next call and [closedCause] report it
                 if (failure == null && cause == null) failure = e
-                channel.cancel(e)
+                channel.cancel(keptCause(e))
             } finally {
                 handed.value = Long.MAX_VALUE
             }
@@ -192,7 +193,7 @@ public class H2StreamOutput(
         this.cause = cause ?: kotlinx.io.IOException("the channel was cancelled")
         closed = true
         // the writer's [buffer] is the writer's: it is dropped with the channel, never cleared from here (another thread)
-        channel.cancel(this.cause)
+        channel.cancel(keptCause(this.cause))
         handed.value = Long.MAX_VALUE // a writer waiting in flush wakes and throws
     }
 

@@ -27,6 +27,7 @@ import io.kuicksilver.http3.message.PseudoHeaders
 import io.kuicksilver.http3.message.priorityFieldValue
 import io.kuicksilver.http3.qpack.QpackError
 import io.kuicksilver.http3.qpack.entrySize
+import io.kuicksilver.io.keptCause
 import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicStream
@@ -391,7 +392,7 @@ private suspend fun H3Session.exchange(
                 sender =
                     scope.launch { sendBody(st, r, callbacks, sendFailure) }.also { j ->
                         // the application writing the request body is released, whether the sender started or not
-                        onCancelled(j) { e -> r.body?.cancel(e) }
+                        onCancelled(j) { e -> r.body?.cancel(keptCause(e)) }
                     }
             }
         } catch (e: Throwable) {
@@ -700,7 +701,7 @@ internal class ResponseImpl(
         }
         // a pump cancelled before it ran (launched after the connection ended) still ends the body: its reader never hangs
         session.onCancelled(pump) { e ->
-            bodyChannel.cancel(e)
+            bodyChannel.cancel(keptCause(e))
             trailersDeferred.completeExceptionally(e)
         }
         // the request was abandoned after the response began: the body and trailers end with the sender's failure
@@ -708,7 +709,7 @@ internal class ResponseImpl(
             if (cause != null) {
                 pump.cancel()
                 cancelSectionsAfterPump()
-                bodyChannel.cancel(cause)
+                bodyChannel.cancel(keptCause(cause))
                 trailersDeferred.completeExceptionally(cause)
             }
         }

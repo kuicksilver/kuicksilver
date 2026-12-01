@@ -2290,8 +2290,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   cancellation reached it (the channel closed without a cause instead of failing with
   `ConnectionEndedException.LocalClose`). The reader pump failed the input with the job's own cancellation, a
   `JobCancellationException`, which Ktor's channels re-create through `createCopy()` wherever they hand the cause on, and
-  outside the coroutines debug mode (Android, Kotlin/Native, a JVM without -ea) that copy is null: the cause was
-  dropped. The input now fails with a plain `CancellationException` that carries the job's, which every runtime keeps.
+  outside the coroutines debug mode (Android and a JVM without -ea; Kotlin/Native is not affected) that copy is null:
+  the cause was dropped. The input now fails with a plain `CancellationException` that carries the job's, which every runtime keeps.
   Found on the API 35 emulator by `SocketTlsTest.negative_aCancelledSocketContextEndsTheRelayAndThePump`; the JVM tests run in debug
   mode, where the copy survives (`TlsConnectionTest.negative_aCancelledJobFailsTheInputWithACauseEveryRuntimeKeeps`
   checks the cause's type).
@@ -2301,6 +2301,21 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   (it ended the flush of the request's head; seen on Windows), it cancelled the application's channel that the repeat was
   to send. Such a cancel now waits for the call's end and is dropped when the channel was kept for the repeat (RFC 9114
   section 4.1, RFC 9110 section 15.5.20).
+- A body cut by a job's own cancellation passed for a complete one on Android (and on a JVM without assertions;
+  Kotlin/Native was not affected, its `JobCancellationException` is not copyable), the same drop as in the TLS entry
+  above, in every layer that hands such a cause to a Ktor channel. A response body read in another coroutine than its cancelled call ended cleanly instead of
+  failing, over HTTP/1.1 and HTTP/3; a streamed upload whose writer was cancelled went out whole: over HTTP/1.1 with the
+  last chunk (RFC 9112 sections 7.1 and 8), over HTTP/3 with the FIN instead of a reset (RFC 9114 section 4.1.1); on the
+  server, content cut by a cancellation (Ktor's `use` of the response channel under a cancelled writer) got the last chunk,
+  a FIN after a close-delimited response, END_STREAM on HTTP/2 (RFC 9113 section 8.1) or a FIN on HTTP/3. Every such
+  cause is now kept (`keptCause`/`keptCancellation` in `io.kuicksilver.io`, internal, shared from `kuicksilver-native`):
+  readers fail with a `CancellationException` that carries the job's, an upload or a response cut this way is reset
+  (the connection, RST_STREAM, RESET_STREAM H3_REQUEST_CANCELLED), and the engines' response channels and the HTTP/3 and
+  WebTransport output channels keep a cancellation the application or Ktor ends them with (`KeptCauseWriteChannel`).
+  Below the engines, a TCP socket's read loop or a TLS socket's relay cancelled on its own (Ktor's `writer {}` hands its
+  channel the job's cancellation, then closes it) ended the application's read channel as if the peer had closed; it now
+  fails with the kept cancellation. A `withTimeout`'s `TimeoutCancellationException` keeps its type. `JobCancellationCauseTest` and the job-cancellation
+  cases of `ServerFailedChannelResponseTest` fail on the previous engine with `-Dkotlinx.coroutines.debug=off`.
 - HTTP/1.1 client, a streamed upload the server stopped taking: the call could fail with
   `ClosedByteChannelException` ("connection closed") instead of its `SocketTimeoutException`. The timeout's expiry
   closes the connection under the stalled body, whose write then fails too, and that failure, preferred as the call's

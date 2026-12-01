@@ -9,6 +9,7 @@ import io.ktor.utils.io.InternalAPI
 import io.ktor.utils.io.writeFully
 import io.ktor.websocket.ProtocolViolationException
 import io.kuicksilver.annotations.InternalKuicksilverApi
+import io.kuicksilver.io.keptCause
 import io.kuicksilver.ktor.network.websocket.DeflateDataException
 import io.kuicksilver.ktor.network.websocket.INFLATE_CHUNK
 import io.kuicksilver.ktor.network.websocket.MessageInflater
@@ -428,7 +429,7 @@ private class OutputGuard(
 
     override fun cancel(cause: Throwable?) {
         holdDecided.complete(false)
-        output.cancel(cause)
+        output.cancel(keptCause(cause))
     }
 
     /** Completed once the writer ended its channel: true when the end is then held for Pongs, false otherwise. */

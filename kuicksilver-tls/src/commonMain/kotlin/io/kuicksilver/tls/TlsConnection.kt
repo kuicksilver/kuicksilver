@@ -19,6 +19,8 @@ import io.ktor.utils.io.writeFully
 import io.kuicksilver.annotations.DelicateKuicksilverApi
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.annotations.InternalKuicksilverApi
+import io.kuicksilver.io.keptCancellation
+import io.kuicksilver.io.keptCause
 import io.kuicksilver.native.Ksl
 import io.kuicksilver.native.KslConst
 import io.kuicksilver.native.KslException
@@ -132,7 +134,14 @@ public class TlsConnection private constructor(
      */
     public val input: ByteReadChannel get() = inputView
 
-    /** Plaintext to the peer. Closing it sends `close_notify`. */
+    /**
+     * Plaintext to the peer. Closing it sends `close_notify`; cancelling it with a cause fails the connection instead (no
+     * `close_notify`; an alert where OpenSSL can send one). On Android and a JVM without -ea a job's own cancellation (a
+     * `JobCancellationException`, as Ktor's `writer {}` or `use` hand it on under a cancelled job) is not kept as a cause by
+     * this ktor-io channel: cancelled with one, the output ends as if closed, with `close_notify`. Cancel it with a plain
+     * `CancellationException` that carries the job's (`CancellationException(e.message, e)`), or another failure, to cut
+     * the stream.
+     */
     public val output: ByteWriteChannel get() = outputChannel
 
     /**
@@ -884,7 +893,7 @@ public class TlsConnection private constructor(
         cause: Throwable,
         timeout: Duration = SHUTDOWN_TIMEOUT,
     ): Boolean {
-        outputChannel.cancel(cause)
+        outputChannel.cancel(keptCause(cause))
         if (closed || !canSendFailureAlert()) return false
         withTimeoutOrNull(timeout) { writerJob?.join() }
         return failureAlertSent
@@ -1688,17 +1697,6 @@ internal fun TrustConfig.cacheKey(): String =
     }
 
 /**
- * [e] as a cause a ktor channel keeps on every runtime. ktor re-creates a [kotlinx.coroutines.CopyableThrowable] cause
- * through `createCopy()` wherever it hands the cause on (`closedCause`, a read's failure), and the job's own
- * cancellation, a `JobCancellationException`, answers that with null outside the coroutines debug mode (Android,
- * Kotlin/Native, a JVM without -ea): the input cancelled with it read as ended cleanly, a cancellation as the peer's
- * close_notify. A plain [CancellationException] that carries [e] is wrapped, never dropped.
- */
-@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-private fun keptCancellation(e: CancellationException): CancellationException =
-    if (e is kotlinx.coroutines.CopyableThrowable<*>) CancellationException(e.message, e) else e
-
-/**
  * [TlsConnection.input]: [inner] as the reader pump fills it, failing with a recorded failure only once what [inner]
  * already holds was read. ktor-io's own channel drops its buffered bytes when it is cancelled (`readBuffer` throws as soon
  * as a cause is set), so bytes the peer sent right before an abortive close were lost. A failure is never a clean end:
@@ -1741,7 +1739,7 @@ private class DeliverThenFail(
     }
 
     override fun cancel(cause: Throwable?) {
-        inner.cancel(cause)
+        inner.cancel(keptCause(cause)) // the application's or cancelInput's cause, a job's own cancellation too
     }
 }
 

@@ -34,6 +34,8 @@ import io.ktor.utils.io.copyAndClose
 import io.ktor.utils.io.copyTo
 import io.ktor.utils.io.discard
 import io.ktor.utils.io.writePacket
+import io.kuicksilver.http3.runtime.KeptCauseWriteChannel
+import io.kuicksilver.io.keptCause
 import io.kuicksilver.ktor.network.connectionOptions
 import io.kuicksilver.ktor.network.fieldListElements
 import io.kuicksilver.tls.completedWithin
@@ -533,7 +535,7 @@ internal fun CoroutineScope.startH1Pipeline(
                     actorChannel.send(response)
                 } catch (cause: Throwable) {
                     request.release()
-                    response.cancel(cause)
+                    response.cancel(keptCause(cause))
                     break
                 }
 
@@ -572,7 +574,10 @@ internal fun CoroutineScope.startH1Pipeline(
                             H1RequestScope(
                                 coroutineContext,
                                 requestBody,
-                                response,
+                                // ended by the application or Ktor with a cancellation (a call cancelled under its content),
+                                // the response is cut, never taken for whole: ktor-io drops a job's own cancellation outside
+                                // the coroutines debug mode, and the copy read a clean end (KeptCauseWriteChannel)
+                                KeptCauseWriteChannel(response),
                                 connection.remoteAddress,
                                 connection.localAddress,
                                 upgraded,
@@ -594,7 +599,7 @@ internal fun CoroutineScope.startH1Pipeline(
                                 response.close()
                             } else {
                                 responseFailed.complete()
-                                response.close(cause)
+                                response.close(keptCause(cause))
                             }
                         } finally {
                             response.close()
@@ -822,7 +827,7 @@ private fun CoroutineScope.startPipelineWriter(
             failure = cause
         } finally {
             actorChannel.close(failure)
-            connection.output.close(failure)
+            connection.output.close(keptCause(failure)) // the writer's own cancellation too: never the connection's clean end
             actorChannel.cancelPendingResponses(failure)
             // nothing more is written: the deadline of a request head the reader may still be reading starts now
             if (stopped.isCompleted) unwritten.value = 0
@@ -834,7 +839,7 @@ private fun Channel<ByteReadChannel>.cancelPendingResponses(cause: Throwable?) {
     while (true) {
         val response = tryReceive().getOrNull() ?: break
         cancellationCause = cancellationCause ?: IOException("Response writer has stopped")
-        response.cancel(cancellationCause)
+        response.cancel(keptCause(cancellationCause))
     }
 }
 
@@ -1184,7 +1189,7 @@ private suspend fun pipelineWriterLoop(
             stopped.complete()
             break
         } catch (cause: Throwable) {
-            if (child is ByteWriteChannel) child.close(cause)
+            if (child is ByteWriteChannel) child.close(keptCause(cause))
             if (cause is ClientNotReading) {
                 // the socket has taken nothing for [sendTimeout]: end the connection, its handler (blocked on this response) too
                 connection.clientStoppedReading = true
@@ -1244,11 +1249,11 @@ private suspend fun ByteReadChannel.copyToClient(
             } else {
                 thrown
             }
-        cancel(cause)
+        cancel(keptCause(cause))
         // none of it went out: the caller ends the connection cleanly. Part of it went out: only a failure (a reset) keeps
         // the client from taking that part for the whole response (one delimited by the close, or chunked)
         if (!sent && cause !is ClientNotReading && cause !is CancellationException) throw FailedBeforeItsFirstByte(cause)
-        output.close(cause)
+        output.close(keptCause(cause))
         throw cause
     }
 }

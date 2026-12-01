@@ -35,6 +35,7 @@ import io.kuicksilver.http3.webtransport.WtSessionImpl
 import io.kuicksilver.http3.webtransport.WtTokens
 import io.kuicksilver.http3.webtransport.WtVersion
 import io.kuicksilver.http3.webtransport.wtServerVersion
+import io.kuicksilver.io.keptCause
 import io.kuicksilver.native.LeakRegistry
 import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicException
@@ -1053,7 +1054,11 @@ internal class ResponseWriterImpl(
     private val tunnel: Boolean = false,
 ) : Http3ResponseWriter {
     private val channel = ByteChannel()
-    override val output: ByteWriteChannel get() = channel
+
+    // ended by the application with a cancellation (ktor's `use` under a cancelled call), the response is reset, never
+    // finished with a FIN (KeptCauseWriteChannel)
+    private val keptOutput = KeptCauseWriteChannel(channel)
+    override val output: ByteWriteChannel get() = keptOutput
     private var finishing = false
 
     /**
@@ -1121,7 +1126,7 @@ internal class ResponseWriterImpl(
                     runCatching { st.reset(Http3ErrorCode.REQUEST_CANCELLED) }
                 }
                 abandoned = session.map(e)
-                channel.cancel(abandoned)
+                channel.cancel(keptCause(abandoned))
                 request?.done()
                 request?.applicationDone()
             }
@@ -1129,7 +1134,7 @@ internal class ResponseWriterImpl(
 
     init {
         // cancelled with the connection, before it ran or while it waited: the application's writes fail, never hang
-        session.onCancelled(pump) { e -> channel.cancel(e) }
+        session.onCancelled(pump) { e -> channel.cancel(keptCause(e)) }
         // and the request ends with it: a handler whose write then failed may never call finish, and nothing else would
         // take it out of the session's maps. done() runs on the session's dispatcher; its scope is gone, afterEnd is not
         if (request != null) {
@@ -1176,7 +1181,7 @@ internal class ResponseWriterImpl(
      */
     private suspend fun abandonCancelledFinish(e: CancellationException) {
         withContext(NonCancellable + session.dispatcher) {
-            channel.cancel(e) // a pump still waiting for content ends too
+            channel.cancel(keptCause(e)) // a pump still waiting for content ends too
             runCatching { st.reset(Http3ErrorCode.REQUEST_CANCELLED) }
             if (request != null) runCatching { st.stopSending(Http3ErrorCode.REQUEST_CANCELLED) } // as abortInternal
             request?.done()

@@ -1,9 +1,12 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
+@file:OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+
 package io.kuicksilver.http3.runtime
 
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.InternalAPI
+import io.kuicksilver.io.keptCause
 import kotlinx.io.Source
 
 /**
@@ -47,7 +50,7 @@ internal class BodyReadChannel(
         }
 
     override fun cancel(cause: Throwable?) {
-        inner.cancel(cause)
+        inner.cancel(keptCause(cause)) // a call's or a job's own cancellation too (keptCause)
         onCancel()
     }
 }

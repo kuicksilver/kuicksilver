@@ -45,6 +45,8 @@ import io.ktor.utils.io.writePacket
 import io.ktor.utils.io.writer
 import io.ktor.websocket.RawWebSocket
 import io.kuicksilver.http3.message.PriorityField
+import io.kuicksilver.io.keptCancellation
+import io.kuicksilver.io.keptCause
 import io.kuicksilver.ktor.client.HeldTransportEnd
 import io.kuicksilver.ktor.client.WEBSOCKET_CLOSE_WAIT_MILLIS
 import io.kuicksilver.ktor.client.WebSocketLifetime
@@ -195,8 +197,10 @@ internal suspend fun writeBody(
         processOutgoingContent(body, encoder.channel, kept = request.attributes.getOrNull(KeptRequestBodyKey))
     } catch (e: Throwable) {
         // a body that failed is not complete: closing the encoder's channel would send the last chunk, and the server
-        // would take the cut body for the whole; failed, the encoder ends the connection's output with the failure instead
-        encoder.channel.cancel(e)
+        // would take the cut body for the whole; failed, the encoder ends the connection's output with the failure instead.
+        // Kept (keptCause): the call's own cancellation, a JobCancellationException, is dropped by ktor-io outside the
+        // coroutines debug mode, and the encoder then took the cancelled body for a complete one and sent the last chunk
+        encoder.channel.cancel(keptCause(e))
         throw e
     }
     encoder.channel.flushAndClose()
@@ -411,7 +415,9 @@ private suspend fun processOutgoingContent(
                     try {
                         body.writeTo(own)
                     } catch (e: Throwable) {
-                        own.cancel(e)
+                        // kept (keptCause): a writer cancelled with the call ends [own] failed, not cleanly, so the cut
+                        // body fails here and is never sent as complete (RFC 9112 section 8)
+                        own.cancel(keptCause(e))
                         throw e
                     } finally {
                         own.flushAndClose()
@@ -706,10 +712,18 @@ internal suspend fun readResponse(
                         var settled = false
                         val parser =
                             scope.writer(autoFlush = true) {
-                                framing.readBody(
-                                    input.withSocketTimeout(request, bodySocketTimeoutMillis(headers[HttpHeaders.ContentType])),
-                                    channel,
-                                )
+                                try {
+                                    framing.readBody(
+                                        input.withSocketTimeout(request, bodySocketTimeoutMillis(headers[HttpHeaders.ContentType])),
+                                        channel,
+                                    )
+                                } catch (e: kotlinx.coroutines.CancellationException) {
+                                    // the call was cancelled while its body was read: ktor's writer would end the body with
+                                    // the job's own cancellation, which ktor-io drops outside the coroutines debug mode, and a
+                                    // reader in another coroutine took the cut body for a complete one (keptCancellation)
+                                    channel.cancel(keptCancellation(e))
+                                    throw e
+                                }
                                 onBodyDone(afterResponse(keepAlive && framing.delimited, requestBodySent()))
                                 settled = true
                             }

@@ -1,5 +1,7 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
+@file:OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+
 package io.kuicksilver.ktor.network
 
 import io.ktor.network.sockets.Socket
@@ -10,6 +12,7 @@ import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.ClosedByteChannelException
 import io.ktor.utils.io.InternalAPI
 import io.kuicksilver.annotations.InternalKuicksilverApi
+import io.kuicksilver.io.keptCause
 import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -75,7 +78,7 @@ internal class ReadDelivery {
         cause: Throwable,
     ) {
         val v = view
-        if (v != null && v.inner === channel) v.failAfterBuffered(cause) else channel.cancel(cause)
+        if (v != null && v.inner === channel) v.failAfterBuffered(cause) else channel.cancel(keptCause(cause))
     }
 }
 
@@ -120,6 +123,6 @@ internal class DeliveringReadChannel(
     }
 
     override fun cancel(cause: Throwable?) {
-        inner.cancel(cause)
+        inner.cancel(keptCause(cause))
     }
 }

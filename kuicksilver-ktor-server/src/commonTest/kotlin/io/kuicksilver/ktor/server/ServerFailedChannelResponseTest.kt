@@ -12,6 +12,7 @@ import io.ktor.server.application.call
 import io.ktor.server.engine.ConnectorType
 import io.ktor.server.engine.connector
 import io.ktor.server.response.respond
+import io.ktor.server.response.respondBytesWriter
 import io.ktor.server.routing.get
 import io.ktor.server.routing.head
 import io.ktor.server.routing.routing
@@ -106,6 +107,23 @@ class ServerFailedChannelResponseTest {
         override fun cancel(cause: Throwable?) {}
     }
 
+    /**
+     * "hello", then, once [gate] is open, the writer fails with a job's own cancellation (a JobCancellationException, as
+     * a writer whose job was cancelled throws it): Ktor's response pipeline ends the engine's response channel with it
+     * (`ByteWriteChannel.use`), and ktor-io drops that cause outside the coroutines debug mode, so the engine read the cut
+     * content as ended cleanly.
+     */
+    @OptIn(kotlinx.coroutines.InternalCoroutinesApi::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private suspend fun io.ktor.server.routing.RoutingContext.respondThenJobCancelled() {
+        call.respondBytesWriter {
+            writeStringUtf8("hello")
+            flush()
+            gate.await()
+            val e = Job().apply { cancel() }.getCancellationException()
+            throw e
+        }
+    }
+
     /** Some content, then a failure recorded before anything reads it. */
     private suspend fun failedChannel(): ByteReadChannel {
         val ch = ByteChannel()
@@ -142,6 +160,7 @@ class ServerFailedChannelResponseTest {
                     get("/io") { call.respond(HelloThenFails(IOException("the upstream body was cut"), gate)) }
                     get("/cancelled") { call.respond(HelloThenFails(CancellationException("the upstream call was cancelled"), gate)) }
                     get("/length") { call.respond(lengthThenFails()) }
+                    get("/job-cancelled") { respondThenJobCancelled() }
                     get("/read-from-throws") {
                         call.respond(
                             object : OutgoingContent.ReadChannelContent() {
@@ -446,6 +465,66 @@ class ServerFailedChannelResponseTest {
                         assertEquals("", body, "$method $path")
                     }
                 }
+            }
+        }
+
+    /**
+     * RFC 9112 section 7.1: content cut by a job's own cancellation gets no last chunk; the connection is reset. Outside
+     * the coroutines debug mode (Android, `-Dkotlinx.coroutines.debug=off`) the cancellation was dropped and
+     * the response ended with `0\r\n\r\n`.
+     */
+    @Test fun negative_contentCutByAJobCancellationGetsNoLastChunkOverHttp11() =
+        serverTest {
+            withServer { plain, _ ->
+                val (resp, failed) = h1(plain, "GET /job-cancelled HTTP/1.1\r\nHost: s\r\nConnection: close\r\n\r\n")
+                assertCutChunked(resp, failed)
+            }
+        }
+
+    /** RFC 9112 section 8: a close-delimited response cut by a job's cancellation is reset, never ended with a FIN. */
+    @Test fun negative_contentCutByAJobCancellationResetsACloseDelimitedResponse() =
+        serverTest {
+            withServer { plain, _ ->
+                val (resp, failed) = h1(plain, "GET /job-cancelled HTTP/1.0\r\nHost: s\r\n\r\n")
+                assertTrue(resp.endsWith("hello"), resp)
+                assertTrue(failed, "a close-delimited body cut by a job's cancellation ended with a FIN: $resp")
+            }
+        }
+
+    /** RFC 9114 section 4.1.1: over HTTP/3 the stream is reset with H3_REQUEST_CANCELLED, never ended with a FIN. */
+    @Test fun negative_contentCutByAJobCancellationResetsTheStreamOverHttp3() =
+        h3ServerTest {
+            withServer { _, tls ->
+                h3(tls) { c ->
+                    val (body, failure) = h3Get(c, "/job-cancelled")
+                    assertEquals("hello", body)
+                    assertEquals(Http3ErrorCode.REQUEST_CANCELLED, resetCode(failure), "a cut body ended with a FIN: $failure")
+                }
+            }
+        }
+
+    /** RFC 9113 section 8.1: over HTTP/2 the stream is reset, never ended with END_STREAM. */
+    @Test fun negative_contentCutByAJobCancellationResetsTheStreamOverHttp2() =
+        serverTest {
+            val (server, port) = h2TlsServer { routing { get("/job-cancelled") { respondThenJobCancelled() } } }
+            try {
+                RawH2Client.connect(port).use { raw ->
+                    raw.preface()
+                    raw.headers(1, RawH2Client.get("/job-cancelled"))
+                    val frames = ArrayList<RawFrame>()
+                    withTimeout(10.seconds) {
+                        while (true) {
+                            val f = raw.readFrame() ?: break
+                            frames += f
+                            if (f.stream == 1 && f.type == RawFrame.DATA) gate.complete(Unit)
+                            if (f.stream == 1 && (f.type == RawFrame.RST_STREAM || f.endStream)) break
+                        }
+                    }
+                    val end = frames.last { it.stream == 1 }
+                    assertEquals(RawFrame.RST_STREAM, end.type, "a cut body ended with END_STREAM: $frames")
+                }
+            } finally {
+                server.stop(100, 500)
             }
         }
 }

@@ -22,6 +22,7 @@ import io.ktor.utils.io.reader
 import io.ktor.utils.io.write
 import io.ktor.utils.io.writer
 import io.kuicksilver.io.ConnectionEndedException
+import io.kuicksilver.io.keptCancellation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.Dispatchers
@@ -226,7 +227,13 @@ internal class KslNioSocket(
                     closing.get() -> ConnectionEndedException.LocalClose("Socket closed")
                     else -> null
                 }
-            if (cause != null) readDelivery.fail(channel, cause)
+            // the read loop's own job cancelled (no close, abort or failed send): Ktor's writer {} would cancel the channel
+            // with the JobCancellationException, which ktor-io drops on Android and a JVM without -ea, and flushAndClose
+            // it: the reader took this side's cancellation for the peer's FIN. A cancellation that lands while the loop
+            // returns, even right after the peer's end (rc < 0), still comes here: withContext throws it on its return. Only
+            // one after withContext returned reaches the writer's own check after its block, and that clean end is the
+            // peer's, read in full
+            readDelivery.fail(channel, cause ?: keptCancellation(e))
             throw e
         } catch (e: Throwable) {
             // a reset, a closed descriptor (the writer failed): the send's failure when one came first, it is the cause

@@ -20,6 +20,8 @@ import io.ktor.utils.io.writer
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.io.ConnectionEndedException
+import io.kuicksilver.io.keptCancellation
+import io.kuicksilver.io.keptCause
 import io.kuicksilver.tls.Certificate
 import io.kuicksilver.tls.SessionCache
 import io.kuicksilver.tls.TlsConfig
@@ -37,6 +39,7 @@ import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.Volatile
@@ -182,6 +185,12 @@ public class TlsSocket private constructor(
     @Volatile internal var beforeWriteAttachForTest: (() -> Unit)? = null
 
     /**
+     * Runs in the write pump once the application's channel has content, before the pump takes it (tests: the channel
+     * failed and the socket closed there).
+     */
+    @Volatile internal var beforePumpTakesForTest: (() -> Unit)? = null
+
+    /**
      * The bound of [close] in all; null: the close waits for the peer to take what is queued (then 3 s at most for its
      * close_notify). 3 s on a client ([Socket.tls]), none on a server ([Socket.tlsServer]): a server's fixed bound cut a slow
      * reader's last response short; whoever accepted the socket bounds it ([setCloseTimeout]).
@@ -259,7 +268,7 @@ public class TlsSocket private constructor(
         channel: ByteChannel,
         cause: Throwable,
     ): WriterJob {
-        channel.cancel(cause)
+        channel.cancel(keptCause(cause))
         @OptIn(DelicateCoroutinesApi::class)
         return GlobalScope.writer(Dispatchers.Unconfined, channel) {}
     }
@@ -273,7 +282,7 @@ public class TlsSocket private constructor(
         relay: WriterJob,
         cause: Throwable,
     ) {
-        relay.channel.cancel(cause)
+        relay.channel.cancel(keptCause(cause))
         relay.job.cancel()
     }
 
@@ -304,7 +313,13 @@ public class TlsSocket private constructor(
             // the close cancels the session's input under a relay that came after it (TlsConnection.cancelInput), and the
             // socket's end cancels the relay: the channel takes this side's end, not that cancellation
             // (the session's input pump can be cancelled with the socket, and reach an idle relay before the link above runs)
-            if (localEnd || socketCancelling()) readDelivery.fail(channel, ended() ?: readEnd())
+            if (localEnd || socketCancelling()) {
+                readDelivery.fail(channel, ended() ?: readEnd())
+            } else {
+                // the relay's own job cancelled: Ktor's writer {} would cancel the channel with the JobCancellationException,
+                // which ktor-io drops on Android and a JVM without -ea, and flushAndClose it: the reader saw a clean end
+                readDelivery.fail(channel, keptCancellation(e))
+            }
             throw e
         } catch (e: Throwable) {
             // this side ended the socket ([abortTls] ends the session under the relay, a failed stream of the application's
@@ -324,6 +339,15 @@ public class TlsSocket private constructor(
         endOfRelay()?.let {
             readDelivery.fail(channel, it)
             throw CancellationException("the TLS socket ended")
+        }
+        // the relay's own job cancelled as the session's input ended under it (its pumps go with it): Ktor's writer {}
+        // would hand the channel the JobCancellationException after this block, dropped on Android and a JVM without -ea
+        try {
+            currentCoroutineContext().ensureActive()
+        } catch (e: CancellationException) {
+            // this side's end, when one raced the cancellation, is named as itself (its LocalClose)
+            readDelivery.fail(channel, endOfRelay() ?: keptCancellation(e))
+            throw e
         }
     }
 
@@ -381,6 +405,14 @@ public class TlsSocket private constructor(
         val pump =
             reader(coroutineContext + pumpParent, channel) {
                 var appFailure = false
+
+                // a cancellation the application's channel failed with (a handler cancelled, a cause kept as a cancellation,
+                // keptCause) is the application's failure too, as any other: not the pump's own (its job cancelled, this
+                // side's end, pumpEnd). Taken for the pump's own, the stream ended with close_notify (RFC 9846 section 6.1)
+                suspend fun fromChannel(e: CancellationException): Boolean =
+                    channel.closedCause != null &&
+                        currentCoroutineContext().isActive &&
+                        pumpEnd.let { end -> end == null || generateSequence<Throwable>(e) { it.cause }.none { it === end } }
                 try {
                     // ktor's copyTo, without its close of the destination with the failure: closing the TLS output sends
                     // close_notify, which would race the abort
@@ -389,17 +421,33 @@ public class TlsSocket private constructor(
                             try {
                                 !channel.readBuffer.exhausted() || channel.awaitContent()
                             } catch (e: CancellationException) {
+                                if (fromChannel(e)) appFailure = true
                                 throw e
                             } catch (e: Throwable) {
                                 appFailure = true
                                 throw e
                             }
                         if (!more) break
-                        channel.readBuffer.transferTo(tls.output.writeBuffer)
+                        beforePumpTakesForTest?.invoke()
+                        // the application's channel may fail between the wait above and this take (its handler threw):
+                        // that failure is the application's too. Taken for a failure of the session's output, it ended the
+                        // pump as the close's own end when a close had begun, and the close sent close_notify after the
+                        // cut stream (RFC 9846 section 6.1: a failed stream gets an alert)
+                        val taken =
+                            try {
+                                channel.readBuffer
+                            } catch (e: CancellationException) {
+                                if (fromChannel(e)) appFailure = true
+                                throw e
+                            } catch (e: Throwable) {
+                                appFailure = true
+                                throw e
+                            }
+                        taken.transferTo(tls.output.writeBuffer)
                         tls.output.flush()
                     }
                     channel.closedCause?.let {
-                        appFailure = true
+                        appFailure = it !is CancellationException || fromChannel(it)
                         throw it
                     }
                 } catch (e: Throwable) {
@@ -407,19 +455,21 @@ public class TlsSocket private constructor(
                     when {
                         ours -> {}
 
-                        e is CancellationException -> {
-                            // ended for the socket's end: the channel takes that end, not the pump's cancellation
-                            if (closeBegun || localEnd || socketCancelling()) channel.cancel(pumpEndCause())
-                        }
-
+                        // before the cancellation below: an application's channel cancelled with a CancellationException
+                        // failed its stream as any other failure does
                         appFailure -> {
                             failTls(e, applicationFailure = true)
+                        }
+
+                        e is CancellationException -> {
+                            // ended for the socket's end: the channel takes that end, not the pump's cancellation
+                            if (closeBegun || localEnd || socketCancelling()) channel.cancel(keptCause(pumpEndCause()))
                         }
 
                         // the session's output ended under this side's end (an abort closes it under the pump): no stream
                         // failed, and the application's channel gets that end, not the closed output's "connection closed"
                         closeBegun || localEnd -> {
-                            channel.cancel(pumpEndCause())
+                            channel.cancel(keptCause(pumpEndCause()))
                         }
 
                         // the transport failed under the pump: the peer's end
@@ -451,7 +501,7 @@ public class TlsSocket private constructor(
         channel: ByteChannel,
         cause: Throwable,
     ): ReaderJob {
-        channel.cancel(cause)
+        channel.cancel(keptCause(cause))
         @OptIn(DelicateCoroutinesApi::class)
         return GlobalScope.reader(Dispatchers.Unconfined, channel) {}
     }
@@ -465,7 +515,7 @@ public class TlsSocket private constructor(
         cause: Throwable,
     ) {
         if (pumpEnd == null) pumpEnd = cause
-        pump.channel.cancel(pumpEnd)
+        pump.channel.cancel(keptCause(pumpEnd))
         pump.job.cancel()
     }
 

@@ -18,6 +18,7 @@ import io.kuicksilver.http3.Http3ErrorCode
 import io.kuicksilver.http3.WebTransportBidiStream
 import io.kuicksilver.http3.WebTransportException
 import io.kuicksilver.http3.runtime.H3Session
+import io.kuicksilver.http3.runtime.KeptCauseWriteChannel
 import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicStream
@@ -80,7 +81,10 @@ internal class WtStreamImpl(
             },
         )
     override val input: ByteReadChannel get() = inCh
-    override val output: ByteWriteChannel get() = outCh
+
+    // a writer's cancellation (ktor's `writer {}` under a cancelled job) resets the stream, never ends it with a FIN
+    private val keptOutput = KeptCauseWriteChannel(outCh)
+    override val output: ByteWriteChannel get() = keptOutput
     private val inPump: Job?
     private val outPump: Job?
 

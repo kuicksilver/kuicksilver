@@ -27,7 +27,12 @@ kotlin {
     }
     sourceSets {
         // ConnectionEndedException (io.kuicksilver.io), shared by the HTTP/2, TLS socket and engine layers, is a kotlinx.io.IOException
-        commonMain.dependencies { api(libs.kotlinx.io.core) }
+        // keptCancellation (io.kuicksilver.io), the cause every layer hands a ktor channel, tells a job's own cancellation by
+        // kotlinx.coroutines.CopyableThrowable
+        commonMain.dependencies {
+            api(libs.kotlinx.io.core)
+            implementation(libs.kotlinx.coroutines.core)
+        }
         jvmMain { resources.srcDir(layout.buildDirectory.dir("jni/resources")) }
     }
     // JNI_OnLoad finds KslNative's natives and PacketBuffer.buffer by name: an app shrinking with R8 must keep them (proguard.txt in the AAR)

@@ -20,6 +20,8 @@ import io.ktor.utils.io.readAvailable
 import io.kuicksilver.http2.Http2ErrorCode
 import io.kuicksilver.http2.runtime.H2ServerStream
 import io.kuicksilver.http3.message.PriorityField
+import io.kuicksilver.http3.runtime.KeptCauseWriteChannel
+import io.kuicksilver.io.keptCause
 import io.kuicksilver.ktor.server.NeverIndexKey
 import io.kuicksilver.ktor.server.h1.httpDateNow
 import io.kuicksilver.quic.StreamPriority
@@ -263,10 +265,12 @@ internal open class H2Response(
                     send(channel)
                 } catch (e: Throwable) {
                     // the stream failed (a reset, the stall deadline, the connection): the application's writes fail with it
-                    channel.cancel(e)
+                    channel.cancel(keptCause(e))
                 }
             }
-        return channel
+        // ended with a cancellation (Ktor's `use` under a cancelled call), the stream is reset, never ended with END_STREAM:
+        // ktor-io drops a job's own cancellation outside the coroutines debug mode (KeptCauseWriteChannel)
+        return KeptCauseWriteChannel(channel)
     }
 
     /** Waits for the content handed to [responseChannel] to go out (or fail). */

@@ -1,10 +1,13 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
+@file:OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+
 package io.kuicksilver.ktor.client
 
 import io.ktor.util.AttributeKey
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.InternalAPI
+import io.kuicksilver.io.keptCause
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.Job
 import kotlinx.io.Source
@@ -44,7 +47,7 @@ internal class CallHeldBody private constructor(
 
     override fun cancel(cause: Throwable?) {
         try {
-            inner.cancel(cause)
+            inner.cancel(keptCause(cause))
         } finally {
             hold.complete()
         }
