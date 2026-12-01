@@ -1109,10 +1109,21 @@ class ClientWebSocketCloseOrderTest {
                 e.h1.webSocketCloseWaitMillis = 60_000
                 e.webSockets.hurryGraceMillis = 200 // a silent server: the grace is waited out, shortened here
                 val slowEnded = CompletableDeferred<Unit>()
+                // the bound the in-order end was given, and how long the slow end ran before that bound cut it, if it did
+                val heldBound = CompletableDeferred<Long>()
+                val heldCutAfter = CompletableDeferred<kotlin.time.Duration>()
                 if (slowHeldEnd != null) {
-                    e.webSockets.heldEndForTest = {
-                        slowHeldEnd()
-                        slowEnded.complete(Unit)
+                    e.webSockets.heldEndForTest = { bound ->
+                        heldBound.complete(bound)
+                        val started = kotlin.time.TimeSource.Monotonic
+                            .markNow()
+                        try {
+                            slowHeldEnd()
+                            slowEnded.complete(Unit)
+                        } catch (c: kotlinx.coroutines.CancellationException) {
+                            heldCutAfter.complete(started.elapsedNow())
+                            throw c
+                        }
                     }
                 }
                 c.webSocketSession("${scheme(tls)}://127.0.0.1:$port/ws").close(CloseReason(4000, "client bye"))
@@ -1129,8 +1140,23 @@ class ClientWebSocketCloseOrderTest {
                 hook.await("engine closed")
                 assertFalse(hook.has("T2"), "${hook.timed.value}")
                 assertFalse(conn.events.has("client RST"), "a clean close, not a reset: ${conn.events.timed.value}")
-                // the held end's in-order end had its time (at least the grace), not what was left of a used-up bound
-                if (slowHeldEnd != null) assertTrue(slowEnded.isCompleted, "the held end's in-order end was cut short")
+                // the held end's in-order end had its time (at least the grace), not what was left of a used-up bound.
+                // Asserted on the bound itself and on when it cut the end, not on the wall clock: a host that stalls the
+                // 50 ms end past the grace (a loaded CI runner) cuts it at its bound, which is the engine's right
+                if (slowHeldEnd != null) {
+                    assertTrue(heldBound.isCompleted, "the held end's in-order end never ran (no bound left, or the held end was over before)")
+                    val bound = heldBound.await()
+                    assertTrue(bound >= e.webSockets.hurryGraceMillis, "the held end's in-order end got $bound ms, less than the grace")
+                    if (!slowEnded.isCompleted) {
+                        // the end was cut: by its bound (a stalled host) or by something else
+                        assertTrue(heldCutAfter.isCompleted, "the held end's in-order end neither ended nor was cut")
+                        val cutAfter = heldCutAfter.await()
+                        assertTrue(
+                            cutAfter >= (bound - BOUND_START_SLACK_MILLIS).milliseconds,
+                            "the held end's in-order end was cut short: after $cutAfter of its $bound ms",
+                        )
+                    }
+                }
                 assertEquals(0, e.webSockets.size)
             } finally {
                 c.close()
@@ -1150,6 +1176,13 @@ class ClientWebSocketCloseOrderTest {
      */
     @Test fun negative_engineCloseEndsT1CleanlyWhenTheHeldEndIsSlow() =
         engineCloseH1(tls = true, answers = false, slowHeldEnd = { kotlinx.coroutines.delay(50) }) // a 50 ms end
+
+    /**
+     * A held end whose in-order end takes longer than the grace (a host stalled past it): the engine cuts it at its bound,
+     * not before, and the transport, whose end the release already started, still ends cleanly.
+     */
+    @Test fun negative_engineCloseCutsAHeldEndSlowerThanTheGraceAtItsBound() =
+        engineCloseH1(tls = true, answers = false, slowHeldEnd = { kotlinx.coroutines.delay(400) }) // past the 200 ms grace
 
     @Test fun negative_engineCloseEndsT2AgainstAPlainServerThatKeepsTheConnection() = engineCloseH1(tls = false, answers = true)
 
@@ -1593,6 +1626,12 @@ private val holdTheWriter: suspend () -> Unit = { kotlinx.coroutines.delay(WRITE
 
 /** How long the slow servers above hold their close once the client waits for it: a behaviour under test, not a wait. */
 private val SLOW_SERVER = 300.milliseconds
+
+/**
+ * A bound counts from just before the code under it starts ([WebSocketSessions.heldEndForTest] is called at once inside
+ * it), so that code sees a little less of it than the bound itself.
+ */
+private const val BOUND_START_SLACK_MILLIS = 10L
 
 /** A text frame "late" of a server's (unmasked), sent after its Close: what a client must read and drop. */
 private val TRAILING = byteArrayOf(0x81.toByte(), 4) + "late".encodeToByteArray()

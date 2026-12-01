@@ -123,8 +123,11 @@ internal class WebSocketSessions {
     /** The grace each session gives the server after its own end once the engine was closed (tests shorten it). */
     @kotlin.concurrent.Volatile var hurryGraceMillis: Long = WEBSOCKET_HURRY_GRACE_MILLIS
 
-    /** Test hook: runs as a session's held end for Pongs goes on to its in-order end ([WebSocketLifetime.awaitHeldOutputEnd]). */
-    @kotlin.concurrent.Volatile var heldEndForTest: (suspend () -> Unit)? = null
+    /**
+     * Test hook: runs as a session's held end for Pongs goes on to its in-order end ([WebSocketLifetime.awaitHeldOutputEnd]),
+     * inside that end's bound, which it is given (milliseconds).
+     */
+    @kotlin.concurrent.Volatile var heldEndForTest: (suspend (boundMillis: Long) -> Unit)? = null
 
     /** The sessions not ended yet (tests). */
     val size: Int get() = lock.withLock { live.size }
@@ -414,7 +417,7 @@ internal class WebSocketLifetime(
             // engine resets the transport
             val left = if (hurried.isCompleted) maxOf(leftOf(ownEndDeadline(discardsUnread)), hurryGraceMillis) else closeWaitMillis
             withTimeoutOrNull(left) {
-                track?.sessions?.heldEndForTest?.invoke()
+                track?.sessions?.heldEndForTest?.invoke(left)
                 guard.awaitWebSocketOutputEnd()
             }
             if (guard.holdsWebSocketOutputEnd) guard.abandonWebSocketOutputHold()
