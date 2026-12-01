@@ -26,6 +26,7 @@ These rules apply to any AI agent working in this repository. Human contributors
 ./gradlew --max-workers=2 :<module>:jvmTest                  # e.g. :kuicksilver-quic:jvmTest
 ./gradlew --max-workers=2 :<module>:jvmTest --tests '<pattern>'
 ./gradlew --max-workers=2 :<module>:macosArm64Test           # Kotlin/Native, macOS host
+./gradlew --max-workers=2 compileCommonMainKotlinMetadata       # the common metadata of every module: jvmTest and the native tests never compile it (the CI build does)
 bash tools/c-test.sh                                         # ksl C tests (ASan/UBSan)
 KSL_TSAN=1 bash tools/c-test.sh                              # the same under ThreadSanitizer
 ./gradlew checkSpdxHeaders checkLayerDependencies :kuicksilver-quic:checkQuicArchitecture :kuicksilver-http3:checkHttp3Architecture :kuicksilver-http2:checkHttp2Architecture

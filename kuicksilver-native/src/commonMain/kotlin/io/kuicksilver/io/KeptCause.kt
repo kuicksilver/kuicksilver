@@ -3,10 +3,10 @@
 package io.kuicksilver.io
 
 import io.kuicksilver.annotations.InternalKuicksilverApi
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CopyableThrowable
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.TimeoutCancellationException
-import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * [e] as a cause a ktor channel keeps on every runtime: what every layer hands a ktor `ByteChannel`'s `cancel` or
@@ -21,6 +21,8 @@ import kotlin.coroutines.cancellation.CancellationException
  * whose copy is never null, so a reader still tells a timeout by its type. On Kotlin/Native a JobCancellationException is
  * not copyable (ktor already wraps it there): it is returned as it is.
  */
+// kotlinx.coroutines' CancellationException, as the callers catch it: the common metadata takes it and
+// kotlin.coroutines.cancellation.CancellationException for two types (TlsConnection's call failed to compile there)
 @InternalKuicksilverApi
 @OptIn(ExperimentalCoroutinesApi::class)
 public fun keptCancellation(e: CancellationException): CancellationException =
