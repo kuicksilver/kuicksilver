@@ -241,10 +241,12 @@ internal suspend fun h2WebSocket(
                         // ends at once (the bound used up) got RST_STREAM CANCEL alone, the session's end cut
                         stream.awaitQueuedWritten()
                         if (serverEnded == null) {
-                            lifetime.serverWithin(kotlin.time.Duration.INFINITE, afterOwnEnd = true, discardsUnread = true) {
-                                discardToEnd(stream.body)
-                                stream.awaitServerEnd()
-                            }
+                            val after =
+                                lifetime.serverWithin(kotlin.time.Duration.INFINITE, afterOwnEnd = true, discardsUnread = true) {
+                                    discardToEnd(stream.body)
+                                    stream.awaitServerEnd()
+                                }
+                            webSocketClosingForTest("after own end: server ended=${after != null}")
                         }
                     }
                 }

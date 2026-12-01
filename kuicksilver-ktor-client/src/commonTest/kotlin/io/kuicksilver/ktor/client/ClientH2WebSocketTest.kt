@@ -810,8 +810,8 @@ class ClientH2WebSocketTest {
      * The close wait is 10 s here: the engine's close comes before the server's Close, so over HTTP/2 the session may wait
      * the rest of T1 for the server's end (WebSocketLifetime.ownEndBoundMillis), and with the default 60 s that bound hid
      * a hang (windows-jvm, run 46621432166: no end 20 s after the server saw the Close). This server's writer ends its
-     * output right after its Close, so the session ends within the grace of it; a cleanup past T1, the grace and a margin
-     * is a hang.
+     * output right after its Close, so the session sees that end (its end steps say where) within milliseconds; a cleanup
+     * past T1, the grace and a margin is a hang, and one that did not see the server's end fails whatever it took.
      */
     @Test fun clientCloseWaitsForTheSessionsClose() = clientCloseWithAHeldWriter(serverReads = true, closeWait = 10_000)
 
@@ -925,10 +925,18 @@ class ClientH2WebSocketTest {
                             "the engine's cleanup did not end within $hang of the server's Close (T1 $closeWait ms): a hang; " +
                                 "the session's end steps: ${steps.load()}; sessions left: ${engine(c).webSockets.size}",
                         )
-                        // the server ends its side right after its Close: an end that took seconds is the one windows-jvm met,
-                        // within its bound; its steps go to the test's output for the next run that meets it
+                        // the path, not only the time (T1 counts from the own Close, and a slow host may use most of it up
+                        // before the server read the Close): the session saw the server's end, in T2 ("server ended") or
+                        // after its own end ("after own end: server ended=true"). "T2", "server ended=false" or neither is
+                        // a missed end, whatever the time
+                        val seen = steps.load()
+                        assertTrue(
+                            seen.any { it.startsWith("server ended at ") || it.startsWith("after own end: server ended=true at ") },
+                            "the session did not see the server's end; its end steps: $seen",
+                        )
+                        // and soon: this server ends its side right after its Close (9 to 17 ms under load)
                         val took = sawClose.elapsedNow()
-                        if (took > 3.seconds) println("held-writer close: cleanup $took after the server's Close; ${steps.load()}")
+                        assertTrue(took < 3.seconds, "the cleanup ended $took after the server's Close; its end steps: $seen")
                     } else {
                         // not cut short by the engine's close: the session keeps its close wait
                         kotlin.test.assertNull(
