@@ -127,6 +127,52 @@ class JobCancellationCauseTest {
         }
 
     /**
+     * The same cut, many times, on Dispatchers.Default: the chunked encoder, a child of the call's job, races the body's
+     * kept failure (which it hands on to the connection's output) against the call's own end, which cancels it. When the
+     * cancellation reached it first it ended the connection's output with the job's own JobCancellationException, which
+     * ktor-io drops outside the coroutines debug mode: the output ended with no cause (seen on ART, API 24).
+     */
+    @Test fun negative_aChunkedUploadCutByAJobCancellationKeepsItsCauseAgainstTheEncodersCancellation() =
+        kotlinx.coroutines.runBlocking {
+            val odd = ArrayList<String>()
+            repeat(CUT_ROUNDS) { round ->
+                val content =
+                    object : OutgoingContent.WriteChannelContent() {
+                        override val headers = io.ktor.http.headersOf(HttpHeaders.TransferEncoding, "chunked")
+
+                        override suspend fun writeTo(channel: ByteWriteChannel) {
+                            channel.writeStringUtf8("hello")
+                            channel.flush()
+                            throw jobCancellation()
+                        }
+                    }
+                val request =
+                    io.ktor.client.request
+                        .HttpRequestBuilder()
+                        .apply {
+                            url("https://127.0.0.1:8443/")
+                            method = HttpMethod.Post
+                            setBody(content)
+                        }.build()
+                val wire = ByteChannel()
+                writeHeaders(request, wire, overProxy = false)
+                val call = Job()
+                runCatching { CoroutineScope(call + Dispatchers.Default).async { writeBody(request, wire, coroutineContext) }.await() }
+                val b = ByteArray(8192)
+                runCatching { withTimeout(10.seconds) { while (wire.readAvailable(b, 0, b.size) >= 0) continue } }
+                val cause = wire.closedCause
+                if (cause !is CancellationException || cause is CopyableThrowable<*>) odd += "round $round: the output's cause $cause"
+                call.cancel()
+            }
+            assertEquals(emptyList<String>(), odd.take(5), "${odd.size} of $CUT_ROUNDS rounds")
+        }
+
+    private companion object {
+        /** Rounds of the encoder race: the call's cancellation against the body's failure. */
+        const val CUT_ROUNDS = 2000
+    }
+
+    /**
      * A streamed request body whose writer is cancelled midway is not sent as complete: over HTTP/1.1 the connection is
      * cut before a last chunk, over HTTP/3 the stream is reset (RFC 9114 section 4.1.1), so the server's handler never
      * reads it as whole. Before, ktor's `writer {}` ended the body's channel with the JobCancellationException and the

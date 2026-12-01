@@ -201,6 +201,11 @@ internal suspend fun writeBody(
         // Kept (keptCause): the call's own cancellation, a JobCancellationException, is dropped by ktor-io outside the
         // coroutines debug mode, and the encoder then took the cancelled body for a complete one and sent the last chunk
         encoder.channel.cancel(keptCause(e))
+        // and the connection's output itself, now: the encoder is a child of the call's job, which ends with this failure
+        // right after, and an encoder cancelled before it read the failure ended the output with the job's own
+        // JobCancellationException, which ktor-io drops outside the debug mode (a clean end). A cancel moves no buffer of
+        // the encoder's writes; its later end of the output is then a no-op
+        output.cancel(keptCause(e))
         throw e
     }
     encoder.channel.flushAndClose()
