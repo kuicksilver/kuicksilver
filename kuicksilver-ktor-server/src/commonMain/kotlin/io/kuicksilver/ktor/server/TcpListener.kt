@@ -41,6 +41,8 @@ import io.kuicksilver.ktor.server.h1.H1Call
 import io.kuicksilver.ktor.server.h1.H1Connection
 import io.kuicksilver.ktor.server.h1.H1RequestScope
 import io.kuicksilver.ktor.server.h1.NEW_CONNECTION_FIRST_BYTE
+import io.kuicksilver.ktor.server.h1.cancelledCallFailure
+import io.kuicksilver.ktor.server.h1.failureAfterPipeline
 import io.kuicksilver.ktor.server.h1.httpDateNow
 import io.kuicksilver.ktor.server.h1.requestEndsConnection
 import io.kuicksilver.ktor.server.h1.sendStallTimeout
@@ -710,10 +712,14 @@ private suspend fun KuicksilverApplicationEngine.handleRequest(
                         continueSent.complete() // the body deadline starts now: the client sends the content after this
                     }
                     pipeline.execute(call)
+                    // what the call phase ended quietly under the call's cancellation is still the call's failure, and so is the
+                    // cancellation of a call its handler left unanswered
+                    call.failureAfterPipeline()?.let { throw it }
                 }
             } catch (error: Throwable) {
                 failure = error
-                handleFailure(call, error)
+                // a call cancelled under its handler takes no answer (the call phase logged its failure)
+                if (error !== call.cancelledCallFailure()) handleFailure(call, error)
             } finally {
                 events.emit("requestEnded") { requestEnded(HttpProtocolVersion.HTTP_1_1, call, failure) }
                 call.release()

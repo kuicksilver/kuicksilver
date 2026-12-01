@@ -637,4 +637,53 @@ class ServerH1Test {
                 }
             }
         }
+
+    /**
+     * A call whose client dropped the connection under it ends quietly: no warning or error in the application log (never
+     * Ktor's "Unhandled server error"), and the call still ends with a cause. HTTP/1.1 tells a handler that neither reads
+     * nor writes nothing of the drop, so it runs on until the server's stop cancels it: the cancelled call takes the
+     * engine's quiet path (the call phase keeps the failure, the HTTP/1.1 call site throws it after the pipeline).
+     */
+    @Test fun negative_stopCancellingAHeldH1CallIsNotAServerError() =
+        serverTest {
+            val log = CapturedLog()
+            val ended = CompletableDeferred<Throwable?>()
+            val started = CompletableDeferred<Unit>()
+            val events =
+                object : KuicksilverServerEventListener() {
+                    override fun requestEnded(
+                        protocol: HttpProtocolVersion,
+                        call: io.ktor.server.application.ApplicationCall,
+                        cause: Throwable?,
+                    ) {
+                        ended.complete(cause)
+                    }
+                }
+            val (server, port) =
+                tlsServer(configure = { observability { eventListener = events } }, log = log) {
+                    routing {
+                        get("/") {
+                            started.complete(Unit)
+                            kotlinx.coroutines.awaitCancellation()
+                        }
+                    }
+                }
+            val selector = SelectorManager(Dispatchers.IO)
+            try {
+                val socket = connectTcp(selector, InetSocketAddress("127.0.0.1", port)).tls(ServerFixtures.clientTls())
+                val w = socket.openWriteChannel(autoFlush = true)
+                val r = socket.openReadChannel()
+                w.writeStringUtf8("GET / HTTP/1.1\r\nHost: server.test\r\n\r\n")
+                withTimeout(10.seconds) { started.await() }
+                socket.close() // mid-call
+                r.cancel(null)
+                withTimeout(10.seconds) { server.stopSuspend(100, 500) }
+                val cause = withTimeout(10.seconds) { ended.await() }
+                assertNotNull(cause, "the dropped call ends with a cause")
+                assertEquals(emptyList(), log.lines, "a dropped client is not a server error")
+            } finally {
+                selector.close()
+                server.stop(100, 500)
+            }
+        }
 }
