@@ -1608,6 +1608,8 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalesci
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.h3CoalescesAnOriginTheCertificateCovers
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.h3MisdirectedIsSentOnceMoreOnAConnectionOfItsOwn
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.h3MisdirectedStreamedBodyNotYetSentIsSentAgain
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.h3StopBeforeThe421LeavesTheStreamedBodyForTheRepeat
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.h3StopThenAFinalHeadEndsTheStreamedBodyAtTheHead
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.h3TheRepeatTakesTheKeptChannel
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.negative_aKeptChannelIsCancelledWhenTheCallEndsBeforeTheRepeat
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.negative_aRefusalIsNeverUndone

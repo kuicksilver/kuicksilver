@@ -12,6 +12,7 @@ import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
+import io.ktor.client.request.preparePost
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpProtocolVersion
@@ -25,7 +26,9 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readBuffer
+import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writeStringUtf8
+import io.kuicksilver.http3.afterRequestHeadersForTest
 import io.kuicksilver.ktor.client.h3.Destination
 import io.kuicksilver.ktor.server.webTransport
 import io.kuicksilver.native.KslLoader
@@ -914,6 +917,176 @@ class ClientCoalescingTest {
                 server.stop(100, 500)
             }
         }
+
+    /**
+     * The order windows-jvm met (run 46621432166): on another origin's connection the server stops b's request
+     * (STOP_SENDING, H3_NO_ERROR) before its 421, and the stop reaches the client while it flushes the request's head
+     * ([io.kuicksilver.http3.afterRequestHeadersForTest] holds the client between writing the head and flushing it until
+     * the stop closed the stream's output; the 421 comes after). Not a byte of the streamed body was taken, so the 421's
+     * repeat sends it whole on b's own connection and gets its echo (RFC 9114 section 4.1, RFC 9110 section 15.5.20).
+     * Before, the stop cancelled the application's channel the repeat was to send, and the call failed with "stream 4
+     * stopped by Peer with code 256".
+     */
+    @Test fun h3StopBeforeThe421LeavesTheStreamedBodyForTheRepeat() =
+        h3StopOnAnotherOriginsConnection(
+            answer = { r -> r.respond(421).apply { finish() } },
+        ) { c, port, repeatArrived ->
+            val body =
+                io.ktor.utils.io
+                    .ByteChannel()
+            kotlinx.coroutines.coroutineScope {
+                val writer =
+                    launch {
+                        repeatArrived.await()
+                        body.writeStringUtf8("streamed")
+                        body.flushAndClose()
+                    }
+                val r = kotlinx.coroutines.withTimeout(20.seconds) { c.post("https://b.wild.test:$port/echo") { setBody(body) } }
+                assertEquals(HttpStatusCode.OK, r.status)
+                assertEquals("streamed", r.bodyAsText())
+                assertEquals(2, r.kuicksilverDiagnostics!!.attempts, "the 421 and the repeat")
+                writer.join()
+            }
+        }
+
+    /**
+     * The same stop answered with a final head other than a 421 (here a 200 whose body is still coming): the response
+     * counts (RFC 9114 section 4.1), and the cancel the stop put off ends the application's channel as the head arrives,
+     * while the response is still read, not only at the call's end: its writer is not held by a long response.
+     */
+    @Test fun h3StopThenAFinalHeadEndsTheStreamedBodyAtTheHead() {
+        val rest = kotlinx.coroutines.CompletableDeferred<Unit>()
+        h3StopOnAnotherOriginsConnection(
+            answer = { r ->
+                r.respond(200).apply {
+                    output.writeFully("early".encodeToByteArray())
+                    output.flush()
+                    rest.await()
+                    finish()
+                }
+            },
+        ) { c, port, _ ->
+            val body =
+                io.ktor.utils.io
+                    .ByteChannel()
+            val writing = kotlinx.coroutines.CompletableDeferred<Throwable?>()
+            kotlinx.coroutines.coroutineScope {
+                val writer =
+                    launch {
+                        // the application's writer, waiting for room nobody makes: ended by the stop's cancel alone here
+                        val failed =
+                            runCatching {
+                                body.writeFully(ByteArray(1 shl 20))
+                                body.flush()
+                            }.exceptionOrNull()
+                        writing.complete(failed ?: body.closedCause)
+                    }
+                val r = c.preparePost("https://b.wild.test:$port/echo") { setBody(body) }
+                r.execute { resp ->
+                    assertEquals(HttpStatusCode.OK, resp.status)
+                    // the response's body is still coming (the server waits for `rest`): the call is not over
+                    val cause = kotlinx.coroutines.withTimeout(10.seconds) { writing.await() }
+                    assertTrue(
+                        generateSequence(cause) { it.cause }.any { it is io.kuicksilver.quic.QuicException.StreamError.Stopped },
+                        "the channel ended with the stop: $cause",
+                    )
+                    rest.complete(Unit)
+                    assertEquals("early", resp.bodyAsText())
+                    assertEquals(1, resp.kuicksilverDiagnostics!!.attempts)
+                }
+                writer.join()
+            }
+        }
+    }
+
+    /**
+     * A raw HTTP/3 server for a and b: on a's connection (the first) b's request is stopped (STOP_SENDING, H3_NO_ERROR)
+     * before [answer] answers it; [answer] runs once the client met the stop. The hook
+     * ([io.kuicksilver.http3.afterRequestHeadersForTest]) holds the client between writing b's head and flushing it until
+     * the stop closed the stream's output, so the flush meets it: the order windows-jvm met. Any other POST (the repeat on
+     * b's own connection) is echoed; [test] gets the client (a's connection up), the port and the repeat's arrival.
+     */
+    private fun h3StopOnAnotherOriginsConnection(
+        answer: suspend (io.kuicksilver.http3.Http3ServerRequest) -> Unit,
+        test: suspend (io.ktor.client.HttpClient, Int, kotlinx.coroutines.CompletableDeferred<Unit>) -> Unit,
+    ) = h3Test {
+        val tls =
+            io.kuicksilver.tls.tlsConfig(io.kuicksilver.tls.TlsRole.Server) {
+                alpn = listOf("h3")
+                identity = ClientFixtures.identity()
+            }
+        val ep =
+            io.kuicksilver.http3.Http3Endpoint.bind(
+                io.ktor.network.sockets
+                    .InetSocketAddress("127.0.0.1", 0),
+                io.kuicksilver.quic.QuicEndpointConfig
+                    .Builder()
+                    .apply {
+                        server =
+                            io.kuicksilver.quic.QuicServerConfig
+                                .Builder(tls)
+                                .build()
+                    }.build(),
+            )
+        val repeatArrived = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val stopArrived = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val connections = AtomicInt(0)
+        kotlinx.coroutines.coroutineScope {
+            val serving =
+                launch {
+                    while (true) {
+                        val conn = ep.accept()
+                        val first = connections.fetchAndAdd(1) == 0
+                        launch {
+                            while (true) {
+                                val r = runCatching { conn.acceptRequest() }.getOrNull() ?: break
+                                launch {
+                                    if (first && r.authority.orEmpty().startsWith("b.")) {
+                                        r.body.cancel(kotlinx.io.IOException("stop")) // STOP_SENDING, H3_NO_ERROR
+                                        stopArrived.await()
+                                        answer(r)
+                                    } else if (r.method == "POST") {
+                                        repeatArrived.complete(Unit)
+                                        val text = r.body.readBuffer().readString()
+                                        r.respond(200).apply {
+                                            output.writeFully(text.encodeToByteArray())
+                                            finish()
+                                        }
+                                    } else {
+                                        r.respond(200).apply {
+                                            output.writeFully("ok".encodeToByteArray())
+                                            finish()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            try {
+                client(discovery = Http3Discovery.H3Only).use { c ->
+                    val port = ep.localAddress.port
+                    assertEquals("ok", c.get("https://a.wild.test:$port/").bodyAsText())
+                    val once =
+                        kotlin.concurrent.atomics
+                            .AtomicBoolean(true)
+                    engine(c).h3.connectionsForTest().single().afterRequestHeadersForTest { stream ->
+                        if (once.compareAndSet(true, false)) {
+                            // until the STOP_SENDING closed the stream's output (no event marks that): the flush meets it
+                            kotlinx.coroutines.withTimeout(10.seconds) {
+                                while (stream.output.closedCause == null) kotlinx.coroutines.yield()
+                            }
+                            stopArrived.complete(Unit)
+                        }
+                    }
+                    test(c, port, repeatArrived)
+                }
+            } finally {
+                serving.cancel()
+                ep.close()
+            }
+        }
+    }
 
     /**
      * Another origin's connection filed under b by a concurrent request between b's own check and its look for candidates is

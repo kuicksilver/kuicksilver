@@ -343,6 +343,16 @@ public interface Http3ResponseWriter {
 }
 
 /**
+ * Test hook: [hook] runs in each request this connection sends, with the request's stream, between writing the request's
+ * head (its HEADERS frame) and flushing it (see `H3Session.afterRequestHeadersForTest`); null removes it. A test holds that
+ * moment, for instance until the server's STOP_SENDING closed the stream's output, so the flush meets the stop.
+ */
+@InternalKuicksilverApi
+public fun Http3Connection.afterRequestHeadersForTest(hook: (suspend (io.kuicksilver.quic.QuicStream) -> Unit)?) {
+    session.afterRequestHeadersForTest = hook
+}
+
+/**
  * Test hook: runs once this connection's QUIC transport ended, before its HTTP/3 session takes note and completes
  * [Http3Connection.closed]; a test holds that moment with it (see `H3Session.beforeTransportClosedForTest`).
  */
