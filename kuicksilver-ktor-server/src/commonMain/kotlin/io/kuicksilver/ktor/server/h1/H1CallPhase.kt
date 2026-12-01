@@ -15,6 +15,7 @@ import io.ktor.util.pipeline.PipelinePhase
 import io.ktor.util.pipeline.execute
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
@@ -39,7 +40,7 @@ private val H1CallPhase = PipelinePhase("KuicksilverH1Call")
  * (the client reset the stream or went away, the engine is stopping) is only logged too (a cancellation at debug) and ends
  * the phase without throwing: past this phase Ktor's last-resort handler would log it as an unhandled server error at
  * ERROR (with its stack trace, per cancelled request) and try a 500 on the dead stream. The engine's call sites go on with
- * that failure after the pipeline ([cancelledCallFailure]). The phase ends with `finish()`, so interceptors that someone else added to
+ * that failure after the pipeline ([failureAfterPipeline]). The phase ends with `finish()`, so interceptors that someone else added to
  * `EnginePipeline.Call` do not run for HTTP/1.1 calls.
  */
 internal fun EnginePipeline.installH1CallHandling() {
@@ -56,7 +57,7 @@ internal fun EnginePipeline.installH1CallHandling() {
                 // EnginePipeline.Before), which logs whatever leaves an unanswered call as "Unhandled server error" at
                 // ERROR, with its stack, and tries a 500 on the dead stream. Logged as Ktor's own phase logs it
                 // (logError: a cancellation or an I/O failure at debug, the application's own exception at ERROR); the
-                // engine's call site throws it again after the pipeline (cancelledCallFailure), so the call still ends
+                // engine's call site throws it again after the pipeline (failureAfterPipeline), so the call still ends
                 // with it as its failure, and only then: a call answered before its cancellation is not failed by it
                 call.attributes.put(CancelledCallFailureKey, error)
                 withContext(NonCancellable) { runCatching { logError(call, error) } }
@@ -103,6 +104,21 @@ private val CancelledCallFailureKey = AttributeKey<Throwable>("KuicksilverCancel
  * the call ended any other way, a call answered before its cancellation among them.
  */
 internal fun ApplicationCall.cancelledCallFailure(): Throwable? = attributes.getOrNull(CancelledCallFailureKey)
+
+/**
+ * The failure the engine's call site throws after the pipeline: what the call phase kept ([cancelledCallFailure]), or,
+ * for a handler that took its call's cancellation and returned without answering, the cancellation itself (kept as the
+ * [cancelledCallFailure] from then on, so the call site does not answer it either). Null for a call that was not
+ * cancelled, or that was answered before its cancellation: that one is not failed by it.
+ */
+internal suspend fun ApplicationCall.failureAfterPipeline(): Throwable? {
+    cancelledCallFailure()?.let { return it }
+    val context = currentCoroutineContext()
+    if (context.isActive || response.isCommitted) return null
+    val cancellation = runCatching { context.ensureActive() }.exceptionOrNull() ?: return null
+    attributes.put(CancelledCallFailureKey, cancellation)
+    return cancellation
+}
 
 /** The fixed body of the 408 for a request body that stopped arriving: no exception message reaches the client. */
 private const val REQUEST_TIMEOUT_BODY = "Request Timeout"

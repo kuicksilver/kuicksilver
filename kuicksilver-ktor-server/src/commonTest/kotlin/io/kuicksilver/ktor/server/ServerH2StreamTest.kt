@@ -336,4 +336,42 @@ class ServerH2StreamTest {
                 server.stop(100, 500)
             }
         }
+
+    /**
+     * A handler that takes its call's cancellation (the client's RST_STREAM CANCEL) and returns without answering leaves
+     * the call failed by that cancellation: `requestEnded` has a cause, and nothing is logged (no "Unhandled server
+     * error", no 500 attempted on the reset stream).
+     */
+    @Test fun negative_cancelledHandlerReturningWithoutAnAnswerEndsWithTheCancellation() =
+        serverTest {
+            val log = CapturedLog()
+            val ended = endedCauses()
+            val started = CompletableDeferred<Unit>()
+            val (server, port) =
+                h2TlsServer(configure = { observability { eventListener = ended.listener } }, log = log) {
+                    routing {
+                        get("/") {
+                            started.complete(Unit)
+                            try {
+                                awaitCancellation()
+                            } catch (_: kotlinx.coroutines.CancellationException) {
+                                // taken, and the handler returns without answering
+                            }
+                        }
+                    }
+                }
+            try {
+                RawH2Client.connect(port).use { raw ->
+                    raw.preface()
+                    raw.headers(1, RawH2Client.get())
+                    withTimeout(10.seconds) { started.await() }
+                    raw.rstStream(1, 0x8) // CANCEL
+                    withTimeout(10.seconds) { ended.causes.first { it.size == 1 } }
+                }
+                assertNotNull(ended.causes.value.single(), "the unanswered call ends with its cancellation")
+                assertEquals(emptyList(), log.lines)
+            } finally {
+                server.stop(100, 500)
+            }
+        }
 }

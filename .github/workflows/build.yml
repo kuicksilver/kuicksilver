@@ -511,7 +511,8 @@ jobs:
           ./gradlew --stop
           (while :; do echo "== host $(date -u +%T): $(free -m | sed -n 2p) | $(ps -eo rss=,comm= --sort=-rss | head -4 | tr -s ' \n' ' ')"; sleep 15; done) &
           sampler=$!
-          trap 'kill "$sampler" 2>/dev/null || true' EXIT
+          # the loop held (it forks no new sleep), its sleep ended by parent PID, then the loop: no orphan holds the step's output
+          trap 'kill -STOP "$sampler" 2>/dev/null; pkill -P "$sampler" 2>/dev/null; kill "$sampler" 2>/dev/null; kill -CONT "$sampler" 2>/dev/null || true' EXIT
           # shellcheck disable=SC2086   # the module list splits into arguments on purpose
           bash tools/ci/run-kexe.sh linux/amd64 kuicksilver-openssl-linux-x64 linuxX64 $KSL_LINK_MODULES
       - name: 'docker: deployment guide commands (linux-x64)'

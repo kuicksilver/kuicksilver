@@ -3747,10 +3747,10 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.h
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.identityTurnsPortConnectorIntoTls
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.keepAliveTwoRequests
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.negative_aThrowingLoggerDoesNotStopTheListener
-kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.negative_clientDroppingTheConnectionMidCallIsNotAServerError
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.negative_gracefulStopWaitsForALargeResponseInFlight
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.negative_ipv6ConnectorListensOnItsAddressOnly
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.negative_perIpLimitRefusesAtAcceptBeforeTls
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.negative_stopCancellingAHeldH1CallIsNotAServerError
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.peerCertificatesOptionalClientAuth
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.plainHttpConnector
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.responseDuringGracefulStopSaysConnectionClose
@@ -3799,6 +3799,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2Respon
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2ResponseTest.negative_finalInterimStatusIs500
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2ResponseTest.negative_streamAboveTheConcurrencyLimitIsRefused
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2ResponseTest.originFieldsAndFraming
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2StreamTest.negative_cancelledHandlerReturningWithoutAnAnswerEndsWithTheCancellation
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2StreamTest.negative_clientCancelIsNotAnUnhandledServerError
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2StreamTest.negative_clientResetOfOneStreamLeavesTheOthers
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2StreamTest.negative_clientResetWithNoErrorCancelsTheHandler

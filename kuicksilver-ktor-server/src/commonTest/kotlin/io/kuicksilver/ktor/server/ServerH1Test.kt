@@ -644,7 +644,7 @@ class ServerH1Test {
      * nor writes nothing of the drop, so it runs on until the server's stop cancels it: the cancelled call takes the
      * engine's quiet path (the call phase keeps the failure, the HTTP/1.1 call site throws it after the pipeline).
      */
-    @Test fun negative_clientDroppingTheConnectionMidCallIsNotAServerError() =
+    @Test fun negative_stopCancellingAHeldH1CallIsNotAServerError() =
         serverTest {
             val log = CapturedLog()
             val ended = CompletableDeferred<Throwable?>()
