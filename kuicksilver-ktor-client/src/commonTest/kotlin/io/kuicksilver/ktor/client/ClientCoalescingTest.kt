@@ -354,7 +354,8 @@ class ClientCoalescingTest {
 
     /**
      * The 421 came before the streamed body started (the engine's own 421 for the SNI's other name, which `Expect:
-     * 100-continue` waits for): no byte of it was taken, so the repeat on b's own connection sends all of it (RFC 9110
+     * 100-continue` waits for, at most CONTINUE_TIMEOUT: the engine has no other wait before the body, and no test hook
+     * there): no byte of it was taken, so the repeat on b's own connection sends all of it (RFC 9110
      * section 15.5.20), and the call does not fail with H3BodyConsumed.
      */
     @Test fun h2MisdirectedBeforeTheStreamedBodyStartedSendsItInFull() =
@@ -363,10 +364,19 @@ class ClientCoalescingTest {
             try {
                 client().use { c ->
                     val a = c.text("https://a.wild.test:$port/")
+                    // the one wait that keeps the body back without a hook: Expect's, at most CONTINUE_TIMEOUT
                     val r =
-                        c.post("https://b.wild.test:$port/") {
-                            header("Expect", "100-continue")
-                            setBody(ByteReadChannel("streamed".encodeToByteArray()))
+                        try {
+                            c.post("https://b.wild.test:$port/") {
+                                header("Expect", "100-continue")
+                                setBody(ByteReadChannel("streamed".encodeToByteArray()))
+                            }
+                        } catch (e: H3BodyConsumed) {
+                            kotlin.test.fail(
+                                "the engine's 421 did not come within CONTINUE_TIMEOUT " +
+                                    "(${io.kuicksilver.ktor.client.h1.CONTINUE_TIMEOUT}), so the body started before it: $e",
+                                e,
+                            )
                         }
                     assertEquals(HttpStatusCode.OK, r.status)
                     assertEquals(2, r.kuicksilverDiagnostics!!.attempts, "the 421 and the repeat")
