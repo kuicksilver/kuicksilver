@@ -645,7 +645,6 @@ io.kuicksilver.ktor.server.h1.ServerPipelineKt.copyToClient-exY8QGI | kotlinx.io
 io.kuicksilver.ktor.server.h1.ServerPipelineKt.copyToClient-exY8QGI | kotlinx.io.Source.transferTo | 1
 io.kuicksilver.ktor.server.h1.ServerPipelineKt.pipelineWriterLoop-QkTvx9o | io.ktor.utils.io.ByteWriteChannel.cancel | 1
 io.kuicksilver.ktor.server.h1.ServerPipelineKt.pipelineWriterLoop-QkTvx9o | java.lang.Number.intValue | 4
-io.kuicksilver.ktor.server.h1.ServerPipelineKt.pipelineWriterLoop-QkTvx9o | java.util.concurrent.CancellationException.getMessage | 1
 io.kuicksilver.ktor.server.h1.ServerPipelineKt.pipelineWriterLoop-QkTvx9o | java.util.concurrent.atomic.AtomicReferenceFieldUpdater.get | 4
 io.kuicksilver.ktor.server.h1.ServerPipelineKt.pipelineWriterLoop-QkTvx9o | kotlinx.coroutines.flow.MutableStateFlow.compareAndSet | 2
 io.kuicksilver.ktor.server.h1.ServerPipelineKt.pipelineWriterLoop-QkTvx9o | kotlinx.coroutines.flow.MutableStateFlow.getValue | 4
