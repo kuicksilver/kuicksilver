@@ -3322,6 +3322,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1BodyTe
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1BodyTest.smallUnreadBodyKeepsTheConnection
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1BodyTest.statusPagesAnswerToABodyTimeoutStays
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1BodyTest.unreadBodyOfExactlyTheCapKeepsTheConnection
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1ContinueMalformedBodyTest.negative_aMalformedBodyAfterTheEnginesContinueGets400RightAfterIt
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1FramingTest.absoluteFormIsRoutedByItsPathAndAuthority
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1FramingTest.bareLfEndsTheLinesOfTheHeadWithH1AllowBareLf
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1FramingTest.chunkedRequestWithTrailersIsAccepted

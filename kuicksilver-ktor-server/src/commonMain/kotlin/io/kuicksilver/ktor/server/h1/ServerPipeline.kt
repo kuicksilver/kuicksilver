@@ -135,14 +135,22 @@ internal class CountedOutput(
 
     override val closedCause: Throwable? get() = inner.closedCause
 
-    override val writeBuffer: kotlinx.io.Sink get() = inner.writeBuffer
+    override val writeBuffer: kotlinx.io.Sink
+        get() =
+            if (detached) {
+                dropped.also { it.clear() }
+            } else {
+                inner.writeBuffer
+            }
 
     override suspend fun flush() {
+        if (detached) return
         handed += unflushed
         inner.flush()
     }
 
     override suspend fun flushAndClose() {
+        if (detached) return
         handed += unflushed
         inner.flushAndClose()
     }
@@ -154,7 +162,24 @@ internal class CountedOutput(
         inner.flush()
     }
 
-    override fun cancel(cause: Throwable?) = inner.cancel(cause)
+    override fun cancel(cause: Throwable?) {
+        if (detached) return
+        inner.cancel(cause)
+    }
+
+    /**
+     * Set by the pipeline before it stops the handler over a malformed body ([MalformedBodyStop]): from then on what the
+     * handler's call machinery writes, flushes, ends or cancels goes nowhere (Ktor's application engine answers a cancelled
+     * call with a fallback response of its own, and fails its output), and the response is the pipeline's to end. A write
+     * the handler began before is in [inner]'s write buffer, which the pipeline counts once the handler has stopped.
+     */
+    @kotlin.concurrent.Volatile private var detached = false
+
+    private val dropped = kotlinx.io.Buffer()
+
+    fun detach() {
+        detached = true
+    }
 }
 
 /** Stops a handler whose request body was malformed: the pipeline, not the handler, then ends its response. */
@@ -773,6 +798,7 @@ internal fun CoroutineScope.startH1Pipeline(
                             // ktor channel race on its write buffer (ktor-io's flushWriteBuffer). A handler still running past
                             // the send-stall bound fails the response instead. Then the rest of the body may still be coming
                             val malformed = IOException("the request body was malformed")
+                            responseOutput.detach() // the handler's machinery writes nothing more into the response
                             val stopped = stopWriterBeforeClose(handlerJob, response, sendTimeout, malformed, MalformedBodyStop())
                             if (stopped && !response.isClosedForWrite) {
                                 runCatching {
