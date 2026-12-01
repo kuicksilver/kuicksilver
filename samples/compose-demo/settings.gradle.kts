@@ -23,7 +23,7 @@ pluginManagement {
                     excludeGroupByRegex("org\\.gradle\\.kotlin(\\..*)?")
                     excludeGroupByRegex("androidx\\..*")
                     excludeGroupByRegex("com\\.android(\\..*)?")
-                    excludeGroupByRegex("com\\.google\\.android(\\..*)?")
+                    excludeGroupByRegex("com\\.google\\.android\\..*") // its subgroups (gms, material, ...); com.google.android itself (annotations) is Central's
                     excludeGroupByRegex("com\\.google\\.testing\\.platform(\\..*)?")
                 }
             }
@@ -51,7 +51,7 @@ dependencyResolutionManagement {
                     excludeGroupByRegex("org\\.gradle\\.kotlin(\\..*)?")
                     excludeGroupByRegex("androidx\\..*")
                     excludeGroupByRegex("com\\.android(\\..*)?")
-                    excludeGroupByRegex("com\\.google\\.android(\\..*)?")
+                    excludeGroupByRegex("com\\.google\\.android\\..*") // its subgroups (gms, material, ...); com.google.android itself (annotations) is Central's
                     excludeGroupByRegex("com\\.google\\.testing\\.platform(\\..*)?")
                 }
             }
