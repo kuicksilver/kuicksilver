@@ -37,6 +37,14 @@ internal class ResumptionBackoff(
 
     private val marks = AtomicReference<Map<String, Mark>>(emptyMap())
 
+    /**
+     * Tests: the wall clock in place of [wallClock]. A test that asserts what happens during a backoff pins it, so that a
+     * jump of the device's wall clock (an emulator's time set from its host) cannot end the backoff under the test.
+     */
+    @kotlin.concurrent.Volatile internal var wallClockForTest: (() -> Long)? = null
+
+    private fun wall(): Long = (wallClockForTest ?: wallClock)()
+
     private fun update(change: (Map<String, Mark>) -> Map<String, Mark>) {
         while (true) {
             val now = marks.load()
@@ -51,7 +59,7 @@ internal class ResumptionBackoff(
      */
     fun mark(host: String) {
         val now = clock()
-        val wall = wallClock()
+        val wall = wall()
         update { m ->
             if (m[host]?.let(::live) == true) return@update m
             val level = m[host]?.let { it.level + 1 } ?: 0
@@ -67,7 +75,7 @@ internal class ResumptionBackoff(
     /** Whether connections to [host] must not resume now. */
     fun avoids(host: String): Boolean = marks.load()[host]?.let(::live) ?: false
 
-    private fun live(m: Mark): Boolean = m.until > clock() && m.untilWall > wallClock()
+    private fun live(m: Mark): Boolean = m.until > clock() && m.untilWall > wall()
 
     /** Whether [host] has a backoff that ended and is not settled yet ([settleExpired]); read without a lock. */
     fun needsSettle(host: String): Boolean = marks.load()[host]?.let { !it.settled && !live(it) } ?: false

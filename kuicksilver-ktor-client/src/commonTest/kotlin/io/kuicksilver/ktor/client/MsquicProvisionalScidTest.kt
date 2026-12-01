@@ -299,6 +299,10 @@ class MsquicProvisionalScidTest {
                     }
                 }).use { c ->
                     val engine = c.engine as KuicksilverEngine
+                    // the backoff ends by the monotonic clock only here: a jump of the device's wall clock (an emulator's
+                    // time set from its host) can end it under the test, and the next connection, resumable again, then
+                    // stores the ticket of its full handshake
+                    engine.h3.noResumption.wallClockForTest = { 0L }
                     val url = "https://127.0.0.1:$port/"
                     assertEquals(HttpProtocolVersion.HTTP_3_0, c.get(url).version)
                     assertEquals(HttpProtocolVersion.HTTP_3_0, c.get(url).version) // the ticket arrived meanwhile
@@ -328,7 +332,12 @@ class MsquicProvisionalScidTest {
                         // response) has been taken; a plain connect stores none
                         assertEquals("h3", c.get(url).bodyAsText())
                         assertEquals(1, relay.provisionalInitialsSent, "a full handshake")
-                        assertEquals(0, engine.h3.ticketsForTest(), "the next connection stored no ticket")
+                        assertEquals(
+                            0,
+                            engine.h3.ticketsForTest(),
+                            "the next connection stored no ticket (backoff live: ${engine.h3.noResumption.avoids("127.0.0.1")}, " +
+                                "level ${engine.h3.noResumption.levelForTest("127.0.0.1")}): ${next.kuicksilverDiagnostics}",
+                        )
                     } finally {
                         gate.complete(Unit)
                         handedOut.complete(Unit)
