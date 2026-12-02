@@ -10,7 +10,12 @@
 # whose hook assignment was there before (another line of it changed), a file deleted on the branch, a file that only
 # compares a hook (`== null`), a test named trace or grace; with a passed gate stamp of an ancestor, what came before it.
 # The stub is called with the runs, the target and one -T pattern per test; its failure fails the script; a bad base and
-# -n 0 are refused with exit 2; nothing changed is a pass.
+# -n 0 are refused with exit 2; nothing changed is a pass. --quiet reaches the stub, with 3 runs unless -n says otherwise
+# and no burners. The real flake-hunt.sh --quiet, with a fake Gradle that records its arguments, priority and nice
+# value: --max-workers=1 (the caller's own value dropped), --no-daemon, one fork, 3 runs, no burners, one
+# -Pkuicksilver.test.jvmArgs holding the caller's flags and -XX:ActiveProcessorCount=1 (FLAKE_HUNT_QUIET_JVM_ARGS
+# replaces it), the build niced, and on macOS the build and a process it starts in the background band (taskpolicy -b);
+# without --quiet none of that.
 # Usage: race-repeat-test.sh
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -148,6 +153,53 @@ git -C "$r" add -A; git -C "$r" commit -qm after-gate
 run --list; out=$?
 check $out 0 "with a passed gate of an ancestor, what came after it is picked" "*.LateRaceTest.late"
 check $out 0 "negative: and what the gate already passed is not" "since $(cut -c1-7 "$tmp/gated")" "StopTest"
+rm -f "$r/calls.txt"
+run --quiet --base main; out=$?
+calls=$(cat "$r/calls.txt" 2>/dev/null)
+if [ "$out" = 0 ] && grep -qF -- "flake-hunt --quiet -n 3 -t jvm" <<< "$calls" && ! grep -qF -- " -b " <<< "$calls"; then
+  echo "ok: --quiet reaches flake-hunt.sh, with 3 runs and no burners"
+else echo "FAIL: --quiet: exit $out, calls: $calls"; sed 's/^/  | /' "$tmp/out.txt"; rc=1; fi
+rm -f "$r/calls.txt"
+run --quiet -n 5 --base main; grep -qF -- "flake-hunt --quiet -n 5 -t jvm" "$r/calls.txt" && echo "ok: --quiet keeps a given -n" \
+  || { echo "FAIL: --quiet -n 5: $(cat "$r/calls.txt")"; rc=1; }
+run --list --quiet --base main; check $? 0 "--quiet --list names the quiet runs" "3 runs under quiet load"
+# the real flake-hunt.sh, with a fake Gradle
+cp "$here/flake-hunt.sh" "$r/tools/ci/fh.sh"
+cat > "$tmp/gradle" <<'GRADLE'
+#!/usr/bin/env bash
+out=$FAKE_GRADLE_OUT
+printf '%s\n' "$@" > "$out.args"
+ps -o pri=,nice= -p $$ | awk '{ print "self pri=" $1 " nice=" $2 }' > "$out.prio"
+bash -c 'ps -o pri= -p $$' | awk '{ print "child pri=" $1 }' >> "$out.prio"
+GRADLE
+chmod +x "$tmp/gradle"
+fh() { (cd "$r" && FAKE_GRADLE_OUT="$tmp/$1" FLAKE_HUNT_GRADLE_ARGS="${FHA:-}" bash tools/ci/fh.sh -g "$tmp/gradle" -o "$tmp/fh-$1" "${@:2}" kuicksilver-x) > "$tmp/out.txt" 2>&1; }
+FHA="--max-workers=4 -Pkuicksilver.test.jvmArgs=-Dmine=1 -Pfoo=bar" fh quiet --quiet -T '*.ATest'; out=$?
+a=$(cat "$tmp/quiet.args" 2>/dev/null); p=$(cat "$tmp/quiet.prio" 2>/dev/null)
+want=(--max-workers=1 --no-daemon -Pkuicksilver.test.repeat=3 -Pkuicksilver.test.forks=1 -Pfoo=bar
+  "-Pkuicksilver.test.jvmArgs=-Dmine=1 -XX:ActiveProcessorCount=1" -Pkotlin.compiler.execution.strategy=in-process)
+miss=""; for w in "${want[@]}"; do grep -qxF -- "$w" <<< "$a" || miss="$miss [$w]"; done
+[ "$(grep -c -- '^-Pkuicksilver.test.jvmArgs=' <<< "$a")" = 1 ] || miss="$miss [one jvmArgs]"
+! grep -qxF -- --max-workers=4 <<< "$a" || miss="$miss [the caller's --max-workers dropped]"
+grep -qF "0 CPU burners" "$tmp/out.txt" || miss="$miss [0 CPU burners]"
+if [ "$out" = 0 ] && [ -z "$miss" ]; then echo "ok: flake-hunt.sh --quiet: one worker, one fork, 3 runs, no burners, jvmArgs merged"
+else echo "FAIL: flake-hunt.sh --quiet (exit $out), missing:$miss"; sed 's/^/  | /' "$tmp/out.txt"; printf '  arg: %s\n' "$a"; rc=1; fi
+FLAKE_HUNT_QUIET_JVM_ARGS="-XX:ActiveProcessorCount=1 -XX:+UseSerialGC" fh variant --quiet
+grep -qxF -- "-Pkuicksilver.test.jvmArgs=-XX:ActiveProcessorCount=1 -XX:+UseSerialGC" "$tmp/variant.args" \
+  && echo "ok: FLAKE_HUNT_QUIET_JVM_ARGS replaces the quiet JVM flags" || { echo "FAIL: FLAKE_HUNT_QUIET_JVM_ARGS: $(cat "$tmp/variant.args")"; rc=1; }
+FHA="" fh plain -n 1 -b 0; out=$?
+pa=$(cat "$tmp/plain.args" 2>/dev/null); pp=$(cat "$tmp/plain.prio" 2>/dev/null)
+if [ "$out" = 0 ] && [ -n "$pa" ] && ! grep -qE -- '^(--max-workers|--no-daemon|-Pkuicksilver.test.jvmArgs)' <<< "$pa"; then
+  echo "ok: negative: without --quiet no worker limit, daemon or JVM flag is added"
+else echo "FAIL: flake-hunt.sh without --quiet (exit $out) added: $pa"; rc=1; fi
+qn=$(sed -n 's/^self pri=[0-9]* nice=//p' <<< "$p"); pn=$(sed -n 's/^self pri=[0-9]* nice=//p' <<< "$pp")
+if [ -n "$qn" ] && [ -n "$pn" ] && { [ "$qn" -gt "$pn" ] || [ "$qn" = 20 ]; }; then echo "ok: --quiet nices the build ($pn -> $qn)"
+else echo "FAIL: --quiet nice: '$qn', without: '$pn'"; rc=1; fi
+if [ "$(uname -s)" = Darwin ]; then
+  if grep -q "^self pri=4 " <<< "$p" && grep -qx "child pri=4" <<< "$p" && ! grep -q "^self pri=4 " <<< "$pp"; then
+    echo "ok: --quiet runs the build and what it starts in the background band (taskpolicy -b)"
+  else echo "FAIL: background band: quiet '$p', plain '$pp'"; rc=1; fi
+fi
 STUB_FAIL=1 run -n 2 --base main; check $? 1 "negative: a failed repeat fails the script" "race-repeat: tools/ci/flake-hunt.sh"
 run --base nosuchcommit; check $? 2 "negative: a base that is not a commit" "'nosuchcommit' is not a commit"
 run -n 0; check $? 2 "negative: -n 0" "-n needs a positive number"

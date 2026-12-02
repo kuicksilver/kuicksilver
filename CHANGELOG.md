@@ -1189,6 +1189,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   the documentation references and the repository checks in about half a minute; without options it runs every group.
   It prints one line per check and the failed ones at the end (docs/process.md, "Repository checks"); its negative
   controls (`tools/ci/lint-gates-test.sh`) also check that the lint job calls every group and no check of it directly.
+- Build: `tools/ci/race-repeat.sh --quiet` and `tools/ci/flake-hunt.sh --quiet` repeat tests on a slow runner instead
+  of a loaded one, without heating the machine: no burners, one test JVM seeing one CPU (`-XX:ActiveProcessorCount=1`,
+  added to the caller's `-Pkuicksilver.test.jvmArgs`), one Gradle worker and no daemon, `nice -n 15`, and on macOS
+  `taskpolicy -b` (the efficiency cores), 3 runs by default; the build's processes and their priority are sampled into
+  `quiet-ps.txt` (docs/process.md, "Repository checks").
 
 ### Changed
 

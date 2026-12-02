@@ -384,6 +384,17 @@ to start when a run failed (`build/ci/race-repeat.log`); its dry run lists what 
 runs its negative controls (`tools/ci/race-repeat-test.sh`, on stubs) and lists the selection against its base commit,
 without running it. `--list` prints the selection, `-n` sets the runs.
 
+`--quiet` (`tools/ci/race-repeat.sh --quiet`, also `tools/ci/flake-hunt.sh --quiet`) slows the machine down instead of
+loading it, so the runs keep a laptop cool: no busy-loop burners, one test JVM, 3 runs unless `-n` says otherwise, the
+build under `nice -n 15` with `--max-workers=1`, `--no-daemon` (a daemon already running would escape the policy below)
+and the Kotlin compiler inside it, the test JVMs with `-XX:ActiveProcessorCount=1` (added to a
+`-Pkuicksilver.test.jvmArgs` given in `FLAKE_HUNT_GRADLE_ARGS`; `FLAKE_HUNT_QUIET_JVM_ARGS` replaces the flag), and on
+macOS the whole build under `taskpolicy -b`, the background band that runs on the efficiency cores and that every process
+the build starts inherits. Every 5 s the build's process tree is written with each process's priority to
+`quiet-ps.txt`, and the summary counts the samples of test processes outside the background band (priority 4), so a
+test JVM that escaped the policy shows. On Linux it is `nice` and the JVM flag only. It models a slow, single-CPU runner, not a loaded
+one: a race that only a busy machine's preemption opens may need the default mode.
+
 `deadline-sites.py` resolves the kotlinx functions exactly from each file's imports, but its timer and select forms are
 syntactic: a deadline through another library (Ktor's `HttpTimeout`), through a project helper (only the helper's own
 definition is a site), a timer that neither begins with `delay` nor cancels after it, or one started otherwise than by
