@@ -63,7 +63,6 @@ class WebSocketLifetimeTest {
         /** The call's job; a test may put a completion handler on it ahead of the lifetime's. */
         val call: CompletableJob = Job(),
     ) {
-
         /** The engine's in-flight job of the call: it waits for the session's end. */
         val inFlight = Job()
         val data =
