@@ -505,6 +505,12 @@ internal class NativeTcpSocket(
     /** Set by [abort]: the read side then fails with "The connection was aborted". */
     @Volatile private var aborted = false
 
+    /** The close's progress, for a test that timed out waiting for the connection's end. */
+    internal fun stateForTest(): String =
+        "close=${closeFlag.load()} reset=${resetFlag.load()} aborted=$aborted actualClose=${actualCloseFlag.load()} " +
+            "readLoopEnded=$readLoopEnded writeLoopEnded=$writeLoopEnded bytesWritten=${bytesWritten.load()} " +
+            "resetFailure=$resetFailure job=$socketContext"
+
     /** Why the last [abort] could not set `SO_LINGER` 0 (the close then sends a FIN); null when it could (tests). */
     @Volatile internal var resetFailure: Throwable? = null
 

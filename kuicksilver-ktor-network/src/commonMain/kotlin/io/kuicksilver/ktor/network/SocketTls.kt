@@ -583,12 +583,24 @@ public class TlsSocket private constructor(
                 teardownStarted = true
                 gracefulClose(bound)
             }
+        teardownForTest = teardown
         // cancelled between the check above and its start, the close never ran: the connection is reset as above
         teardown.invokeOnCompletion { if (!teardownStarted) runCatching { abortTls() } }
     }
 
     /** Set once [close]'s teardown runs in the socket's scope (a cancellation before that never runs it). */
     @Volatile private var teardownStarted = false
+
+    /** [close]'s teardown, once launched (tests: [closeStateForTest]). */
+    @Volatile private var teardownForTest: Job? = null
+
+    /** The close's progress, for a test that timed out waiting for the connection's end; the raw socket's is the caller's. */
+    internal fun closeStateForTest(): String =
+        "closing=$closing closeBegun=$closeBegun localEnd=$localEnd teardownStarted=$teardownStarted " +
+            "teardown=$teardownForTest alertEndTaken=$alertEndTaken pumpEnd=$pumpEnd writer=${attachedWriter?.job} " +
+            "reader=${attachedReader?.job} job=${coroutineContext[Job]} closeNotifySent=${tls.closeNotifySent} " +
+            "alertSent=${tls.alertSent} peerAlerted=${tls.peerAlerted} pumpsEnded=${tls.pumpsEnded} " +
+            "transportOutputClosed=${tls.transportOutputClosed}"
 
     /** [close]'s teardown, in the socket's scope: close_notify, then the raw socket closes (within [bound], when set). */
     private suspend fun gracefulClose(bound: Duration?) {

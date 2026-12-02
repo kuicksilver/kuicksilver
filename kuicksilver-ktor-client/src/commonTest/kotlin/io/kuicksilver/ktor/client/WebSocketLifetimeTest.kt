@@ -7,6 +7,7 @@ import io.ktor.websocket.WebSocketSession
 import io.ktor.websocket.readReason
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
@@ -59,8 +60,9 @@ class WebSocketLifetimeTest {
         val listener: Failures = Failures(),
         /** Whether the session was made ([WebSocketLifetime.watch]): false for a handshake still under way. */
         watched: Boolean = true,
+        /** The call's job; a test may put a completion handler on it ahead of the lifetime's. */
+        val call: CompletableJob = Job(),
     ) {
-        val call = Job()
 
         /** The engine's in-flight job of the call: it waits for the session's end. */
         val inFlight = Job()
@@ -116,14 +118,52 @@ class WebSocketLifetimeTest {
                 val s = Setup()
                 s.call.cancel(CancellationException("the application gave up"))
                 s.call.join()
-                assertTrue(s.lifetime.ownCloseQueued, "the session's Close")
-                assertEquals(listOf<Short?>(1001), s.closesSent(), "one Close, Going Away")
+                assertGoingAwayOnce(s)
                 assertTrue(s.writer.isActive, "the writer goes on to write it")
                 s.release.complete(Unit)
                 s.writer.join()
                 assertNull(s.ended.await(), "the session ended in order")
             }
         }
+
+    /**
+     * The call's job is completed before its completion handlers run: kotlinx.coroutines stores the final state, then runs
+     * the handlers on the thread that completed the job, and a `join()` that finds the final state returns at once. The
+     * lifetime's Close for the ended call comes from such a handler, so it may follow the end of `join()`: here the thread
+     * that completes the call is held in a handler ahead of the lifetime's. The Close comes once it runs, and only one.
+     * Before, the test above read [WebSocketLifetime.ownCloseQueued] right after `join()` and failed when the handler had
+     * not run yet (Android 35, CI run 10).
+     */
+    @Test fun negative_theCloseForACancelledCallMayFollowTheCallsJoin(): Unit =
+        runBlocking {
+            withTimeout(10.seconds) {
+                val call = Job()
+                val held = CompletableDeferred<Unit>()
+                // ahead of the lifetime's handler (registered by Setup), on the thread that completes the call (the lifetime's
+                // child of the call ends on Dispatchers.Default); bounded, so a call completed on this thread fails, not hangs
+                call.invokeOnCompletion { runBlocking { kotlinx.coroutines.withTimeoutOrNull(5.seconds) { held.await() } } }
+                val s = Setup(call = call)
+                s.call.cancel(CancellationException("the application gave up"))
+                while (!s.call.isCompleted) kotlinx.coroutines.yield()
+                assertFalse(s.lifetime.ownCloseQueued, "the call is completed, its handlers have not run yet")
+                held.complete(Unit)
+                assertGoingAwayOnce(s)
+                s.release.complete(Unit)
+                s.writer.join()
+                assertNull(s.ended.await(), "the session ended in order")
+            }
+        }
+
+    /**
+     * The session's one Close for its ended call, 1001 Going Away, awaited in its outgoing channel: it is queued by the
+     * call's completion handler, which may run after the call's `join()` returned.
+     */
+    private suspend fun assertGoingAwayOnce(s: Setup) {
+        val first = s.raw.outgoing.receive()
+        assertTrue(s.lifetime.ownCloseQueued, "the session's Close")
+        val codes = listOf(assertIs<Frame.Close>(first).readReason()?.code) + s.closesSent()
+        assertEquals(listOf<Short?>(1001), codes, "one Close, Going Away")
+    }
 
     /** A handshake still under way ([WebSocketLifetime.watch] not called): there is no session to close, it is cancelled. */
     @Test fun aCallCancelledBeforeTheSessionWasMadeCancelsItAtOnce(): Unit =
