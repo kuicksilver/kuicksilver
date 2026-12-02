@@ -60,7 +60,16 @@ class TlsCloseNotifyRuleTest {
      * after the alert, as no close_notify is owed after an error alert (section 6.1). A reset there could erase the alert
      * before the server read it; the rule that a close without close_notify resets took it for a stream cut short.
      */
-    @Test fun negative_aRecordTheClientCannotDecryptEndsWithItsAlertAndAFin(): Unit =
+    @Test fun negative_aRecordTheClientCannotDecryptEndsWithItsAlertAndAFin(): Unit = corruptedRecord(lateRead = false)
+
+    /**
+     * The same, with the client's read coming only once the failure reached its channel (the relay ended): ktor's
+     * `readAvailable` answers -1 on a channel cancelled with a cause when no read waits there, and only `closedCause`
+     * tells that failure from a clean end. A slow reader saw "no failure" there (CI 12, jdk-compat 25).
+     */
+    @Test fun negative_aReadAfterTheCorruptedRecordFailedTheChannelStillFails(): Unit = corruptedRecord(lateRead = true)
+
+    private fun corruptedRecord(lateRead: Boolean): Unit =
         runBlocking {
             val selector = SelectorManager(Dispatchers.IO)
             try {
@@ -69,19 +78,38 @@ class TlsCloseNotifyRuleTest {
                 val ready = CompletableDeferred<CorruptingServer>()
                 // the server's coroutines live outside this test's scope, which would wait for them; close() ends them
                 val serverScope = kotlinx.coroutines.CoroutineScope(Dispatchers.IO + Job())
-                serverScope.launch { ready.complete(CorruptingServer(listener.accept(), serverScope)) }
+                serverScope.launch {
+                    val accepted = CorruptingServer(listener.accept(), serverScope)
+                    // accepted after the test gave up on it: nobody else closes it
+                    if (!ready.complete(accepted)) accepted.closeSocket()
+                }
                 val c = withTimeout(20.seconds) { connectTcp(selector, InetSocketAddress("127.0.0.1", port)).tls(clientConfig()) }
                 var serverTls: TlsConnection? = null
                 try {
                     val s = withTimeout(20.seconds) { ready.await() }
                     val tls = withTimeout(20.seconds) { s.tls.await() }
                     serverTls = tls
+                    val relay = CompletableDeferred<Job>()
+                    c.afterReadRelayStartForTest = { relay.complete(it.job) }
                     val r = c.openReadChannel()
                     s.armed = true
                     tls.output.writeFully(ByteArray(100), 0, 100)
                     tls.output.flush()
-                    val failure = runCatching { withTimeout(10.seconds) { r.readAvailable(ByteArray(1), 0, 1) } }.exceptionOrNull()
+                    // the relay ends only once the session's input failed, after failing the application's channel
+                    if (lateRead) withTimeout(10.seconds) { relay.await().join() }
+                    val failure =
+                        runCatching {
+                            withTimeout(10.seconds) {
+                                // -1 on a channel that failed before the read began: its cause is the failure
+                                val n = r.readAvailable(ByteArray(1), 0, 1)
+                                if (n < 0) r.closedCause?.let { throw it }
+                            }
+                        }.exceptionOrNull()
                     assertTrue(failure != null && failure !is CancellationException, "the corrupted record failed the read: $failure")
+                    assertTrue(
+                        generateSequence(failure) { it.cause }.any { it is TlsException },
+                        "the read failed with the session's TLS failure: $failure",
+                    )
                     c.close()
                     val alert = runCatching { withTimeout(10.seconds) { tls.input.readAvailable(ByteArray(1), 0, 1) } }.exceptionOrNull()
                     val received = generateSequence(alert) { it.cause }.filterIsInstance<TlsException.AlertReceived>().firstOrNull()
@@ -91,6 +119,9 @@ class TlsCloseNotifyRuleTest {
                     c.abort()
                     serverTls?.close()
                     serverScope.cancel()
+                    // the accepted socket: transportEnd closes it, but not when the test failed before it; a ready that
+                    // cannot be failed is complete, so its await returns at once
+                    if (!ready.completeExceptionally(CancellationException("the test ended"))) ready.await().closeSocket()
                     listener.close()
                 }
             } finally {
@@ -204,6 +235,8 @@ class TlsCloseNotifyRuleTest {
             socket.close()
             return end
         }
+
+        fun closeSocket() = socket.close()
     }
 
     /**
