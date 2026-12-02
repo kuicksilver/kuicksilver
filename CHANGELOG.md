@@ -1184,6 +1184,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   directories (`/tmp/`, `/var/folders/`, ...), home-relative paths, and the user, host and configured names, looked up
   at scan time. 0.3.0-rc1 goes to Maven Central with `--central-prerelease` instead (docs/release.md,
   "Prereleases on Maven Central").
+- Build: `tools/ci/lint-gates.sh` holds the cheap checks of the CI `lint` job (no Gradle, no network) in one list, by
+  group: every step of the job and steps 3 and 4 of the local gate call it, so the two cannot drift apart. `--fast` runs
+  the documentation references and the repository checks in about half a minute; without options it runs every group.
+  It prints one line per check and the failed ones at the end (docs/process.md, "Repository checks"); its negative
+  controls (`tools/ci/lint-gates-test.sh`) also check that the lint job calls every group and no check of it directly.
 
 ### Changed
 

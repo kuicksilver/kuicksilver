@@ -121,6 +121,7 @@ bash tools/check/clang-format.sh                                 # C formatting 
 ./gradlew :kuicksilver-quic:checkQuicArchitecture :kuicksilver-http3:checkHttp3Architecture :kuicksilver-http2:checkHttp2Architecture   # sans-IO and import rules
 ./gradlew checkKotlinAbi                                         # public ABI against the dumps in <module>/api/
 ./gradlew updateKotlinAbi                                        # regenerate the dumps after an intended API change
+bash tools/ci/lint-gates.sh --fast                              # the documentation references and repository checks CI's lint job runs (no Gradle); without --fast all its cheap checks
 bash tools/check/links.sh                                        # relative links in the Markdown files
 bash tools/check/doc-refs.sh                                     # docs: paths, anchors, symbols; docs and comments: private markers
 python3 tools/check/code-refs.py                                 # the File.kt:N lines docs/spec cites (--fix re-points moved ones, --write records new ones)
