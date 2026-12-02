@@ -112,7 +112,7 @@ internal class MemoryNet {
         if (d == Duration.ZERO && lineStarted.load() == 0) {
             sockets.load()[to]?.inbox?.trySend(bytes to from)
         } else {
-            line.trySend(Delayed(TimeSource.Monotonic.markNow() + d, from, to, bytes))
+            // marked before the send: a zero-delay datagram from another thread after this point queues behind it
             if (lineStarted.compareAndSet(0, 1)) {
                 scope.launch {
                     for (x in line) {
@@ -122,6 +122,7 @@ internal class MemoryNet {
                     }
                 }
             }
+            line.trySend(Delayed(TimeSource.Monotonic.markNow() + d, from, to, bytes))
         }
     }
 }

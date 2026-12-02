@@ -1448,7 +1448,7 @@ class EarlyDataTest {
                     // server and sends copies from its own address, so the replay register sees the ticket for the first time
                     // and admits it; the server's answers go to the attacker, who cannot complete the handshake.
                     f.warmUp() // a fresh ticket for the victim
-                    f.net.delay = kotlin.time.Duration.ZERO // delivered at once, in order
+                    f.net.delay = kotlin.time.Duration.ZERO // no delay, in order (through the net's line: it was delayed before)
                     val attacker = InetSocketAddress("10.0.0.9", 9999)
                     val fromClient = { from: InetSocketAddress, to: InetSocketAddress -> to.port == 443 && from.port == 1111 }
                     // the victim's packets are all long-header (its handshake never completes): told apart by their DCID
