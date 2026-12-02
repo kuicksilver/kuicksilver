@@ -1212,9 +1212,9 @@ public class TlsConnection private constructor(
     }
 
     /**
-     * [closeTransportOutput] completed: everything written reached the transport's reader, then its end (a socket's FIN).
-     * Set as the close returns, so an owner that bounded the call reads what happened, also when its bound fired just
-     * after the close was done.
+     * [closeTransportOutput] completed: the transport's output is ended (by this close, after what was written, or by an
+     * earlier abort that cancelled it). Set as the close returns, so an owner that bounded the call reads what happened,
+     * also when its bound fired just after the close was done.
      */
     @InternalKuicksilverApi
     @Volatile
