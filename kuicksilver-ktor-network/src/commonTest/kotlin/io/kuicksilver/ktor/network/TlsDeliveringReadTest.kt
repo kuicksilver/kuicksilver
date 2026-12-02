@@ -39,8 +39,11 @@ import kotlinx.coroutines.withTimeout
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlin.time.Duration.Companion.seconds
@@ -161,6 +164,87 @@ class TlsDeliveringReadTest {
                 generateSequence(thrown) { it.cause }.any { it is ConnectionEndedException.LocalClose },
                 "the read past them failed with the abort's LocalClose: $thrown",
             )
+        }
+
+    /**
+     * RFC 9846 section 6.1: a stream the peer ended with close_notify is complete. This side's close after it must not turn
+     * that clean end into a failure, whether the bytes before it were read already ([readFirst]) or are still unread.
+     */
+    @Test fun aCloseAfterTheClosingNotifyKeepsTheCleanEnd(): Unit = cleanEndThenLocalEnd(End.Close, readFirst = false)
+
+    @Test fun aCloseAfterTheClosingNotifyKeepsTheCleanEndOfAReadStream(): Unit = cleanEndThenLocalEnd(End.Close, readFirst = true)
+
+    /** The same for an abort. */
+    @Test fun anAbortAfterTheClosingNotifyKeepsTheCleanEnd(): Unit = cleanEndThenLocalEnd(End.Abort, readFirst = false)
+
+    @Test fun anAbortAfterTheClosingNotifyKeepsTheCleanEndOfAReadStream(): Unit = cleanEndThenLocalEnd(End.Abort, readFirst = true)
+
+    /** The same for a reset the write pump meets after the peer's close_notify (the peer reset the connection after it). */
+    @Test fun aResetTheWritePumpMeetsAfterTheClosingNotifyKeepsTheCleanEnd(): Unit =
+        cleanEndThenLocalEnd(End.ResetUnderTheWritePump, readFirst = false)
+
+    @Test fun aResetTheWritePumpMeetsAfterTheClosingNotifyKeepsTheCleanEndOfAReadStream(): Unit =
+        cleanEndThenLocalEnd(End.ResetUnderTheWritePump, readFirst = true)
+
+    /**
+     * ktor's own `openReadChannel` and `connection()` (a reference typed `Socket`) are refused: ktor's channel lets a failed
+     * session pass for a clean end. The refusal names the way, and does not use up the socket's one read channel.
+     */
+    @Test fun negative_ktorsOpenReadChannelOnATlsSocketIsRefused(): Unit =
+        session { c, _ ->
+            val refused = assertFailsWith<IllegalStateException> { (c as Socket).openReadChannel() }
+            assertTrue("TlsSocket.openReadChannel()" in refused.message.orEmpty(), "the refusal names the way: ${refused.message}")
+            assertFailsWith<IllegalStateException> { (c as Socket).connection() }
+            assertIs<DeliveringReadChannel>(c.openReadChannel(), "the socket's read channel is still there")
+        }
+
+    /** One read channel per socket: a second reader would split the plaintext between the two. */
+    @Test fun negative_aSecondReadChannelIsRefused(): Unit =
+        session { c, _ ->
+            c.openReadChannel()
+            assertFailsWith<IllegalStateException> { c.openReadChannel() }
+            assertFailsWith<IllegalStateException> { (c as Socket).openReadChannel() }
+            assertFailsWith<IllegalStateException> { c.connection() }
+        }
+
+    private enum class End { Close, Abort, ResetUnderTheWritePump }
+
+    private fun cleanEndThenLocalEnd(
+        end: End,
+        readFirst: Boolean,
+    ): Unit =
+        session { c, s ->
+            val relay = CompletableDeferred<Job>()
+            c.afterReadRelayStartForTest = { relay.complete(it.job) }
+            val r = c.openReadChannel()
+            s.send(A)
+            if (readFirst) assertContentEquals(A, withTimeout(10.seconds) { ByteArray(A.size).also { r.readFully(it) } })
+            s.closeNotify()
+            withTimeout(10.seconds) { relay.await().join() }
+            when (end) {
+                End.Close -> {
+                    c.close()
+                    withTimeout(20.seconds) { c.socketContext.join() }
+                }
+
+                End.Abort -> {
+                    c.abort()
+                    withTimeout(20.seconds) { c.socketContext.join() }
+                }
+
+                End.ResetUnderTheWritePump -> {
+                    s.resetTransport()
+                    val w = c.openWriteChannel(autoFlush = true)
+                    val chunk = ByteArray(64 shl 10)
+                    val wrote = runCatching { withTimeout(20.seconds) { while (true) w.writeFully(chunk, 0, chunk.size) } }
+                    assertTrue(wrote.exceptionOrNull() !is kotlinx.coroutines.TimeoutCancellationException, "the write met the reset")
+                }
+            }
+            if (!readFirst) assertContentEquals(A, withTimeout(10.seconds) { ByteArray(A.size).also { r.readFully(it) } })
+            val n = runCatching { withTimeout(10.seconds) { r.readAvailable(ByteArray(8), 0, 8) } }
+            assertEquals(-1, n.getOrElse { fail("a read after the peer's close_notify and a $end threw $it") }, "the clean end")
+            assertTrue(r.isClosedForRead, "closed for read after close_notify")
+            assertNull(r.closedCause, "no failure after close_notify")
         }
 
     private enum class Helper { ReadAvailable, ReadBlock, Peek, Discard, CopyTo, CopyToLimit, ReadRemaining, ReadLine, ReadBuffer }
@@ -342,6 +426,14 @@ class TlsDeliveringReadTest {
             t.output.writeFully(bytes)
             t.output.flush()
         }
+
+        /** Ends the session's output with close_notify. */
+        suspend fun closeNotify() {
+            tls.await().output.flushAndClose()
+        }
+
+        /** Resets the transport (after [closeNotify]: the client's next writes meet the reset). */
+        fun resetTransport() = socket.abort()
 
         /** Sends [bytes] without waiting for the peer to take them (the test's end fails the write). */
         fun sendInBackground(bytes: ByteArray) {

@@ -2163,11 +2163,17 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   - **Now:** `TlsSocket.openReadChannel()` and `TlsSocket.connection()` are members of `TlsSocket`. They hide ktor's
     extensions of the same name whenever the receiver's static type is `TlsSocket`. Their channel keeps the plaintext
     received before a failure readable, and every read after it throws the failure: a `ClosedByteChannelException`
-    whose cause is the `TlsException`. `isClosedForRead` stays false and `closedCause` holds the failure.
-  - **Also covered:** this side's `close()` or `abort()`, and a reset that the write pump hits first. Reads past the
-    delivered bytes throw the `ConnectionEndedException` (or the transport's failure) instead of returning -1.
-  - **Still affected:** a read channel opened through a reference typed `Socket` gets ktor's own channel, which still
-    has the old behaviour. Keep the `TlsSocket` type to read.
+    whose cause is the `TlsException`. `isClosedForRead` stays false and `closedCause` holds the failure. Once a read
+    has thrown it, every later read throws it too.
+  - **Also covered:** this side's `close()` or `abort()`, and a reset that the write pump hits first, when they come
+    before the peer's `close_notify`. Reads past the delivered bytes throw the `ConnectionEndedException` (or the
+    transport's failure) instead of returning -1. After the peer's `close_notify` the stream is complete, and stays a
+    clean end (-1) whatever this side does to the socket afterwards.
+  - **Breaking:** ktor's own `openReadChannel()` and `connection()` extensions are refused on a `TlsSocket` with an
+    `IllegalStateException` that names `TlsSocket.openReadChannel()`. They create a plain ktor channel that lets a
+    failed session pass for a clean end. This covers a reference typed `Socket`, Java callers of
+    `SocketsKt.openReadChannel` and code compiled against an earlier release. A `TlsSocket` also accepts one read
+    channel only: a second one would split the plaintext.
 
 - Ktor client: a request that picked an HTTP/3 connection just before it stalled now goes over TCP even when it is
   only counted after the stalled connection has closed. Closing the connection ended its stall monitor, and that

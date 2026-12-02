@@ -330,7 +330,7 @@ class TcpWriterTest {
                 }
                 val raw = connectTcp(selector, InetSocketAddress("127.0.0.1", (server.localAddress as InetSocketAddress).port))
                 val c: Socket = if (tls) withTimeout(20.seconds) { raw.tls(clientConfig()) } else raw
-                val input = c.openReadChannel()
+                val input = (c as? TlsSocket)?.openReadChannel() ?: c.openReadChannel()
                 val buf = ByteArray(64 shl 10)
                 var got = 0L
                 var paced = 0L

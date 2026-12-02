@@ -130,7 +130,7 @@ internal suspend fun rawHttp(
         val socket: Socket = if (tls != null) tcp.tls(tls) else tcp
         try {
             val w = socket.openWriteChannel(autoFlush = true)
-            val r = socket.openReadChannel()
+            val r = (socket as? io.kuicksilver.ktor.network.TlsSocket)?.openReadChannel() ?: socket.openReadChannel()
             w.writeStringUtf8(request)
             w.flush()
             val out = StringBuilder()
@@ -185,7 +185,7 @@ internal suspend fun slowHttp(
         val socket: Socket = if (tls != null) tcp.tls(tls) else tcp
         try {
             val w = socket.openWriteChannel(autoFlush = true)
-            val r = socket.openReadChannel()
+            val r = (socket as? io.kuicksilver.ktor.network.TlsSocket)?.openReadChannel() ?: socket.openReadChannel()
             w.writeStringUtf8(request)
             w.flush()
             val out = StringBuilder()

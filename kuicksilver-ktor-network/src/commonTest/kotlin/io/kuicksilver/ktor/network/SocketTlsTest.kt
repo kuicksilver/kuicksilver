@@ -266,7 +266,7 @@ class SocketTlsTest {
      * channel is opened while the close is still under way here; [negative_aReadAfterTheCloseEndedIsALocalClose] opens it
      * once the socket's job has completed.
      */
-    @Test fun negative_aReadAfterTheCloseIsALocalClose(): Unit = afterLocalEnd(delivering = false, end = { it.close() })
+    @Test fun negative_aReadAfterTheCloseIsALocalClose(): Unit = afterLocalEnd(refuseKtors = true, end = { it.close() })
 
     /**
      * The same once the close has ended: the socket's job is complete, and a relay launched under it never ran (the channel
@@ -274,25 +274,25 @@ class SocketTlsTest {
      */
     @Test fun negative_aReadAfterTheCloseEndedIsALocalClose(): Unit =
         afterLocalEnd(
-            delivering = false,
+            refuseKtors = true,
             end = { it.close() },
             awaitEnd = true,
         )
 
     /** The same for the engines' read channel ([openDeliveringReadChannel]). */
     @Test fun negative_aDeliveringReadAfterTheCloseEndedIsALocalClose(): Unit =
-        afterLocalEnd(delivering = true, end = { it.close() }, awaitEnd = true)
+        afterLocalEnd(refuseKtors = false, end = { it.close() }, awaitEnd = true)
 
     /** An abort is this side's end too: a read channel opened after it fails with a LocalClose, not a cancellation. */
     @Test fun negative_aReadAfterTheAbortIsALocalClose(): Unit =
-        afterLocalEnd(delivering = false, end = {
+        afterLocalEnd(refuseKtors = true, end = {
             it.abort()
         }, awaitEnd = true, aborted = true)
 
     /** The same for the engines' read channel. */
     @Test fun negative_aDeliveringReadAfterTheAbortIsALocalClose(): Unit =
         afterLocalEnd(
-            delivering = true,
+            refuseKtors = false,
             end = { it.abort() },
             awaitEnd = true,
             aborted = true,
@@ -303,13 +303,13 @@ class SocketTlsTest {
      * fed is failed with this side's end, not with the relay's cancellation (a CancellationException reaching a reader
      * that was not cancelled reads as its own cancellation).
      */
-    @Test fun negative_aReadPendingAtTheCloseIsALocalClose(): Unit = pendingAtLocalEnd(delivering = false) { it.close() }
+    @Test fun negative_aReadPendingAtTheCloseIsALocalClose(): Unit = pendingAtLocalEnd(refuseKtors = true) { it.close() }
 
     /** The same for the engines' read channel. */
-    @Test fun negative_aDeliveringReadPendingAtTheCloseIsALocalClose(): Unit = pendingAtLocalEnd(delivering = true) { it.close() }
+    @Test fun negative_aDeliveringReadPendingAtTheCloseIsALocalClose(): Unit = pendingAtLocalEnd(refuseKtors = false) { it.close() }
 
     /** And at an abort. */
-    @Test fun negative_aReadPendingAtTheAbortIsALocalClose(): Unit = pendingAtLocalEnd(delivering = false, aborted = true) { it.abort() }
+    @Test fun negative_aReadPendingAtTheAbortIsALocalClose(): Unit = pendingAtLocalEnd(refuseKtors = true, aborted = true) { it.abort() }
 
     /**
      * A write channel opened after this side's end fails with a LocalClose too: no pump starts under the socket's job, which
@@ -517,8 +517,11 @@ class SocketTlsTest {
             try {
                 val c = withTimeout(20.seconds) { srv.client(context = scope) }
                 try {
-                    val inbound = ByteChannel()
-                    val relay = c.attachForReading(inbound)
+                    // the socket's own read channel (attachForReading takes no other); the relay comes from the hook
+                    var started: WriterJob? = null
+                    c.afterReadRelayStartForTest = { started = it }
+                    val inbound = c.openReadChannel()
+                    val relay = checkNotNull(started) { "the relay started" }
                     val outbound = ByteChannel()
                     val pump = c.attachForWriting(outbound)
                     // unread inbound data: the relay has filled the application's channel and waits for room
@@ -703,7 +706,7 @@ class SocketTlsTest {
 
     /** [end]s the client's socket, then opens its read channel (after the socket's job completed with [awaitEnd]). */
     private fun afterLocalEnd(
-        delivering: Boolean,
+        refuseKtors: Boolean,
         end: (TlsSocket) -> Unit,
         awaitEnd: Boolean = false,
         aborted: Boolean = false,
@@ -714,7 +717,9 @@ class SocketTlsTest {
                 val c = withTimeout(20.seconds) { srv.client() }
                 end(c)
                 if (awaitEnd) withTimeout(20.seconds) { c.socketContext.join() }
-                val r = if (delivering) c.openReadChannel() else (c as Socket).openReadChannel()
+                // ktor's own extension (a reference typed Socket) is refused, without using up the socket's read channel
+                if (refuseKtors) assertRefusesKtorsChannel(c)
+                val r = c.openReadChannel()
                 assertLocalClose(r)
                 srv.awaitHandler(aborted)
             } finally {
@@ -724,7 +729,7 @@ class SocketTlsTest {
 
     /** Opens the client's read channel, waits in a read on it, and [end]s the socket meanwhile. */
     private fun pendingAtLocalEnd(
-        delivering: Boolean,
+        refuseKtors: Boolean,
         aborted: Boolean = false,
         end: (TlsSocket) -> Unit,
     ): Unit =
@@ -732,7 +737,9 @@ class SocketTlsTest {
             val srv = LoopbackServer.start { s -> runCatching { s.openReadChannel().readAvailable(ByteArray(1), 0, 1) } }
             try {
                 val c = withTimeout(20.seconds) { srv.client() }
-                val r = if (delivering) c.openReadChannel() else (c as Socket).openReadChannel()
+                // ktor's own extension (a reference typed Socket) is refused, without using up the socket's read channel
+                if (refuseKtors) assertRefusesKtorsChannel(c)
+                val r = c.openReadChannel()
                 val started = CompletableDeferred<Unit>()
                 // undispatched: the read runs here until it suspends, so it waits in awaitContent when [end] comes
                 val read =
@@ -758,6 +765,12 @@ class SocketTlsTest {
      */
     private suspend fun LoopbackServer.awaitHandler(aborted: Boolean) {
         withTimeout(10.seconds) { if (aborted) runCatching { job.await() } else job.await() }
+    }
+
+    /** ktor's `openReadChannel` extension on [c], through a reference typed `Socket`, is refused and names the way to read. */
+    private fun assertRefusesKtorsChannel(c: TlsSocket) {
+        val refused = assertFailsWith<IllegalStateException> { (c as Socket).openReadChannel() }
+        assertTrue("TlsSocket.openReadChannel()" in refused.message.orEmpty(), "the refusal names the way: ${refused.message}")
     }
 
     /**

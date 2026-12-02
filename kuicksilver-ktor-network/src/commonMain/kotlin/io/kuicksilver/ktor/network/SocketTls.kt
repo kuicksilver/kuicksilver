@@ -158,17 +158,21 @@ public class TlsSocket private constructor(
     public val negotiatedAlpn: String? get() = tls.negotiatedAlpn
 
     /**
-     * Opens the channel of the peer's plaintext. It ends cleanly only at the peer's `close_notify`. When the session fails
-     * instead (a record that does not authenticate, a fatal alert, a reset, the socket closed or aborted by this side), the
-     * plaintext received before the failure stays readable, and every read past it throws the failure: a
-     * [ClosedByteChannelException] whose cause is the session's [TlsException] (a [ConnectionEndedException] once this side
-     * ended the socket). `isClosedForRead` stays false then, and `closedCause` holds the failure. So none of ktor's read
-     * helpers (`readAvailable`, `read {}`, `peek`, `discard`, `copyTo`, `readRemaining`, `readLine`, `readBuffer`) can take a
-     * failed session for a clean end (RFC 9846 section 6: only `close_notify` ends the data).
+     * Opens the channel of the peer's plaintext, once per socket. It ends cleanly at the peer's `close_notify`: then
+     * `isClosedForRead` becomes true once its bytes are read, and reads return -1, whatever this side does to the socket
+     * afterwards (a `close`, an `abort`, a reset the write pump meets). When the session ends otherwise before
+     * `close_notify` (a record that does not authenticate, a fatal alert, a reset, the socket closed or aborted by this
+     * side), the plaintext received before the failure stays readable, and every read past it throws the failure: a
+     * [ClosedByteChannelException] whose cause is the session's [TlsException] (a [ConnectionEndedException] when this side
+     * ended the socket first). `isClosedForRead` stays false then, and `closedCause` holds the failure. So none of ktor's
+     * read helpers (`readAvailable`, `read {}`, `peek`, `discard`, `copyTo`, `readRemaining`, `readLine`, `readBuffer`) can
+     * take a failed session for a clean end (RFC 9846 section 6: only `close_notify` ends the data). Once a read threw the
+     * failure, every later read throws it too, also when the relay flushed a last chunk as the socket ended under it.
      *
-     * This member hides ktor's `openReadChannel` extension wherever the receiver's static type is [TlsSocket]. Through a
-     * reference typed `Socket`, ktor's extension runs instead and its channel lets a failure pass for a clean end
-     * ([attachForReading]): keep the [TlsSocket] type, or cast back to it, to read.
+     * This member hides ktor's `openReadChannel` extension wherever the receiver's static type is [TlsSocket]. ktor's
+     * extension itself (through a reference typed `Socket`, ktor's `Socket.connection()`, a Java caller of
+     * `SocketsKt.openReadChannel`, code compiled against an earlier Kuicksilver) is refused: [attachForReading] throws an
+     * [IllegalStateException] that names this method, since ktor's own channel lets a failed session pass for a clean end.
      *
      * @throws IllegalStateException when the read channel was opened already
      */
@@ -176,9 +180,25 @@ public class TlsSocket private constructor(
 
     /**
      * This socket's [Connection] with [openReadChannel]'s channel as its input, so a failed session is never a clean end
-     * there either; hides ktor's `Socket.connection()` as [openReadChannel] hides ktor's `openReadChannel`.
+     * there either; hides ktor's `Socket.connection()` (refused on a [TlsSocket], as ktor's `openReadChannel` is). When
+     * the write channel cannot be opened, the read channel just opened is cancelled with that failure (the socket's one
+     * read channel is used up then, as with ktor's `connection()`).
      */
-    public fun connection(): Connection = Connection(this, openReadChannel(), openWriteChannel())
+    public fun connection(): Connection {
+        val input = openReadChannel()
+        val output =
+            try {
+                openWriteChannel()
+            } catch (e: Throwable) {
+                input.cancel(e)
+                throw e
+            }
+        return Connection(this, input, output)
+    }
+
+    /** Set by the one [attachForReading] this socket allows. */
+    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+    private val readAttached = kotlin.concurrent.atomics.AtomicBoolean(false)
 
     // written by attachForWriting, read by close(), which may run on another thread
     @Volatile private var attachedWriter: ReaderJob? = null
@@ -244,12 +264,12 @@ public class TlsSocket private constructor(
      * `ClosedByteChannelException` where they hand it on, and a second wrapping (ktor's `copyTo` closed the channel with
      * the wrapped failure it caught) hid the [TlsException] two causes deep.
      *
-     * Read through [openReadChannel] (or [connection]) on this socket: its channel keeps the plaintext relayed before the
-     * failure readable and fails every read past it (`ReadDelivery`). A channel attached here by anything else (ktor's
-     * `openReadChannel` extension called through a reference typed `Socket`, ktor's `Socket.connection()`) is a plain
-     * ktor-io `ByteChannel`, which this socket can only cancel: the failure drops what it held unread, and only a read
-     * waiting at that moment gets it. ktor's `readAvailable`, `read {}`, `peek`, `discard`, `copyTo` and `readLine` called
-     * after it return -1, null or normally, as at a clean end, and only `closedCause` tells the two apart.
+     * Only the channel of [openReadChannel] (or [connection]) is accepted: it keeps the plaintext relayed before the
+     * failure readable and fails every read past it (`ReadDelivery`). Any other channel (ktor's `openReadChannel` extension
+     * through a reference typed `Socket`, ktor's `Socket.connection()`, a Java caller) is refused with an
+     * [IllegalStateException], and so is a second channel: ktor's own `ByteChannel` can only be cancelled, which drops what
+     * it held unread and makes ktor's `readAvailable`, `read {}`, `peek`, `discard`, `copyTo` and `readLine` return -1, null
+     * or normally after the failure, as at a clean end; a second reader would split the plaintext.
      *
      * A channel opened once this side ended the socket ([close], [abort], a failed stream) gets nothing: it fails at
      * once with a [ConnectionEndedException.LocalClose], and no relay reads the session's input, which the close reads and
@@ -259,6 +279,12 @@ public class TlsSocket private constructor(
      */
     @OptIn(InternalAPI::class)
     override fun attachForReading(channel: ByteChannel): WriterJob {
+        check(readDelivery.delivers(channel)) {
+            "a TlsSocket is read through TlsSocket.openReadChannel() (or TlsSocket.connection()); ktor's openReadChannel " +
+                "extension, on a reference typed Socket, would let a failed TLS session pass for a clean end"
+        }
+        @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+        check(readAttached.compareAndSet(expectedValue = false, newValue = true)) { "reading channel has already been set" }
         ended()?.let { return closedForReading(channel, it) }
         // the relay runs under a job of its own, not under the socket's: a coroutine launched under a job that has ended, or
         // that an abort cancels before the coroutine ran, never runs, and ktor fails its channel with that cancellation
@@ -320,7 +346,8 @@ public class TlsSocket private constructor(
      * channel would otherwise take as its cause, finds it closed (ktor's channels keep their first cause). It may be called
      * before the relay ran at all, and more than once. A channel of [openReadChannel] keeps what the relay delivered
      * before readable, and fails the reads past it with [cause] (`ReadDelivery.failFromOutside`): cancelled, a read that
-     * came after the end saw a clean one (-1), also for a transport failure the write pump met first ([abortTls]).
+     * came after the end saw a clean one (-1), also for a transport failure the write pump met first ([abortTls]). A
+     * relay that already ended at the peer's close_notify keeps that clean end: [cause] is not recorded then.
      */
     private fun endRelay(
         relay: WriterJob,
@@ -395,6 +422,9 @@ public class TlsSocket private constructor(
             readDelivery.fail(channel, endOfRelay() ?: keptCancellation(e))
             throw e
         }
+        // the peer's close_notify: a complete stream, which no later end of the socket (a close, an abort, a reset the
+        // write pump meets) turns into a failure (RFC 9846 section 6.1). Recorded before Ktor's writer {} closes the channel
+        readDelivery.endCleanly(channel)
     }
 
     /** What the relay reports once the socket ended under it: this side's end, else the transport's failure; null else. */
