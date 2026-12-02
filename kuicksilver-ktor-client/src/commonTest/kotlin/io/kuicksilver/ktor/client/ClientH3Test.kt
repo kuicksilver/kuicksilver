@@ -599,6 +599,50 @@ class ClientH3Test {
             }
         }
 
+    /**
+     * A body that takes over the connection (OutgoingContent.ProtocolUpgrade, also wrapped) is never sent over HTTP/3,
+     * which has no Upgrade (RFC 9114 section 4.5; RFC 9110 section 7.8): the call fails with
+     * UnsupportedContentTypeException and no request stream is opened. It went out as a POST without a body (HEADERS with
+     * END_STREAM, Upgrade and Connection stripped as hop-by-hop) and the call succeeded; H3Only and Preferred alike.
+     */
+    @Test fun negative_aProtocolUpgradeBodyOpensNoRequestStream() =
+        h3Test {
+            val seen = Channel<String>(Channel.UNLIMITED)
+            val (server, port) =
+                testServer {
+                    routing {
+                        get("/{n}") {
+                            seen.send("GET ${call.request.uri}")
+                            call.respondText("ok")
+                        }
+                        post("/upgrade") {
+                            seen.send("POST ${call.request.uri}")
+                            call.respondText("upgraded?")
+                        }
+                    }
+                }
+            try {
+                for (mode in listOf(Http3Discovery.H3Only, Http3Discovery.Preferred)) {
+                    testClient(mode).use { c ->
+                        // a connection first, so the request would go over HTTP/3 at once
+                        val first = c.get("https://127.0.0.1:$port/1")
+                        if (mode == Http3Discovery.H3Only) assertEquals(HttpProtocolVersion.HTTP_3_0, first.version)
+                        first.bodyAsText()
+                        for (body in listOf(protocolUpgradeBody(), wrappedBody(protocolUpgradeBody()))) {
+                            assertFailsWith<io.ktor.client.call.UnsupportedContentTypeException>("$mode") {
+                                withTimeout(10.seconds) { c.post("https://127.0.0.1:$port/upgrade") { setBody(body) } }
+                            }
+                        }
+                        c.get("https://127.0.0.1:$port/2").bodyAsText()
+                    }
+                    val got = generateSequence { seen.tryReceive().getOrNull() }.toList()
+                    assertEquals(listOf("GET /1", "GET /2"), got, "$mode")
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
     /** Found by the vendored server suite (testAccessingQueryParameterWithoutValue): `?auto` reaches the server as sent. */
     @Test fun queryParameterWithoutValue() =
         h3Test {

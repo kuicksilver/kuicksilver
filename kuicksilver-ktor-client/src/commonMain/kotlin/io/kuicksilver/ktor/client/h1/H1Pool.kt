@@ -4,7 +4,6 @@
 
 package io.kuicksilver.ktor.client.h1
 
-import io.ktor.client.call.UnsupportedContentTypeException
 import io.ktor.client.network.sockets.SocketTimeoutException
 import io.ktor.client.plugins.ConnectTimeoutException
 import io.ktor.client.request.HttpRequestData
@@ -1827,12 +1826,6 @@ internal class H1Pool(
 
                 suspend fun exchangeOnce(): HttpResponseData =
                     withSocketInactivityTimeout(data, socketMillis, activity, onExpiry = { closeAfterExpiry() }) {
-                        // a body that takes over the connection is never sent: the call fails before any
-                        // byte of its request goes out, so the connection ends in order. Failing in writeBody, after the
-                        // head, left a request cut off, so a reset: the server had a whole POST without a body as far as it
-                        // could tell (RFC 9112 section 6.3), and the reset could drop our TLS Finished still queued in front
-                        // of the socket, failing the server's handshake (CI 14, Android 7.0)
-                        if (upgrades(data.body)) throw UnsupportedContentTypeException(data.body)
                         // a new key for every connection a WebSocket handshake is sent on (RFC 6455 section 4.1)
                         val webSocketKey = if (webSocketKeys != null) newWebSocketKey() else null
                         var webSocket: H1WebSocketHandOver? = null

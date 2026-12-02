@@ -4,6 +4,7 @@
 
 package io.kuicksilver.ktor.client
 
+import io.ktor.client.call.UnsupportedContentTypeException
 import io.ktor.client.engine.ClientEngineClosedException
 import io.ktor.client.engine.HttpClientEngineBase
 import io.ktor.client.engine.HttpClientEngineCapability
@@ -18,6 +19,7 @@ import io.ktor.client.request.HttpResponseData
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpProtocolVersion
+import io.ktor.http.content.OutgoingContent
 import io.ktor.http.isSecure
 import io.ktor.util.date.getTimeMillis
 import io.ktor.utils.io.InternalAPI
@@ -654,12 +656,25 @@ internal class KuicksilverEngine(
         if (d.connectionTransport == Transport.Tcp) d.connection = null
     }
 
+    private fun takesOverTheConnection(body: OutgoingContent): Boolean =
+        when (body) {
+            is OutgoingContent.ProtocolUpgrade -> true
+            is OutgoingContent.ContentWrapper -> takesOverTheConnection(body.delegate())
+            else -> false
+        }
+
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
     private suspend fun route(
         data: HttpRequestData,
         callContext: CoroutineContext,
         d: ProtocolDiagnostics,
     ): HttpResponseData {
+        // a body that takes over the connection (OutgoingContent.ProtocolUpgrade) is never sent, over any protocol: HTTP/3
+        // and HTTP/2 have no Upgrade (RFC 9114 section 4.5, RFC 9113 section 8.6; RFC 9110 section 7.8), and over HTTP/1.1
+        // the engine hands no connection to the content. The call fails here, before name resolution, a connection or a
+        // byte of the request: HTTP/3 sent it as a POST without a body and succeeded, HTTP/1.1 sent the head and reset the
+        // connection (which could drop our TLS Finished still queued in front of the socket)
+        if (takesOverTheConnection(data.body)) throw UnsupportedContentTypeException(data.body)
         val url = data.url
         // RFC 9460 section 9.5: an http request first asks for the HTTPS records of its https URL (not through a proxy:
         // section 3.2, the engine does no SVCB resolution there)

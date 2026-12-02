@@ -811,3 +811,21 @@ internal suspend fun rawH2Server(
     }
     coroutineContext[kotlinx.coroutines.Job]?.children?.forEach { it.cancel() }
 }
+
+/** A body that takes over the connection, which the engine never sends (it completes at once if it ever ran). */
+internal fun protocolUpgradeBody(): io.ktor.http.content.OutgoingContent =
+    object : io.ktor.http.content.OutgoingContent.ProtocolUpgrade() {
+        override suspend fun upgrade(
+            input: ByteReadChannel,
+            output: ByteWriteChannel,
+            engineContext: kotlin.coroutines.CoroutineContext,
+            userContext: kotlin.coroutines.CoroutineContext,
+        ): kotlinx.coroutines.Job = kotlinx.coroutines.Job().also { it.complete() }
+    }
+
+/** [body] inside a ContentWrapper, as a plugin wraps one. */
+internal fun wrappedBody(body: io.ktor.http.content.OutgoingContent): io.ktor.http.content.OutgoingContent =
+    object : io.ktor.http.content.OutgoingContent.ContentWrapper(body) {
+        override fun copy(delegate: io.ktor.http.content.OutgoingContent): io.ktor.http.content.OutgoingContent.ContentWrapper =
+            wrappedBody(delegate) as io.ktor.http.content.OutgoingContent.ContentWrapper
+    }
