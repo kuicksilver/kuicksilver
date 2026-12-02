@@ -78,13 +78,15 @@ class TlsCloseNotifyRuleTest {
                 val ready = CompletableDeferred<CorruptingServer>()
                 // the server's coroutines live outside this test's scope, which would wait for them; close() ends them
                 val serverScope = kotlinx.coroutines.CoroutineScope(Dispatchers.IO + Job())
-                serverScope.launch { ready.complete(CorruptingServer(listener.accept(), serverScope)) }
+                serverScope.launch {
+                    val accepted = CorruptingServer(listener.accept(), serverScope)
+                    // accepted after the test gave up on it: nobody else closes it
+                    if (!ready.complete(accepted)) accepted.closeSocket()
+                }
                 val c = withTimeout(20.seconds) { connectTcp(selector, InetSocketAddress("127.0.0.1", port)).tls(clientConfig()) }
                 var serverTls: TlsConnection? = null
-                var server: CorruptingServer? = null
                 try {
                     val s = withTimeout(20.seconds) { ready.await() }
-                    server = s
                     val tls = withTimeout(20.seconds) { s.tls.await() }
                     serverTls = tls
                     val relay = CompletableDeferred<Job>()
@@ -117,8 +119,9 @@ class TlsCloseNotifyRuleTest {
                     c.abort()
                     serverTls?.close()
                     serverScope.cancel()
-                    // the accepted socket: transportEnd closes it, but not when the test failed before it
-                    server?.closeSocket()
+                    // the accepted socket: transportEnd closes it, but not when the test failed before it; a ready that
+                    // cannot be failed is complete, so its await returns at once
+                    if (!ready.completeExceptionally(CancellationException("the test ended"))) ready.await().closeSocket()
                     listener.close()
                 }
             } finally {
