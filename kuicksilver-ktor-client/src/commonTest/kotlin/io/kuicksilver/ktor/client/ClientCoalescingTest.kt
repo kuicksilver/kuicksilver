@@ -977,10 +977,12 @@ class ClientCoalescingTest {
      * Before, the stop cancelled the application's channel the repeat was to send, and the call failed with "stream 4
      * stopped by Peer with code 256".
      */
-    @Test fun h3StopBeforeThe421LeavesTheStreamedBodyForTheRepeat() =
+    @Test fun h3StopBeforeThe421LeavesTheStreamedBodyForTheRepeat() {
+        val dropped = kotlinx.coroutines.CompletableDeferred<Unit>()
         h3StopOnAnotherOriginsConnection(
-            answer = { r -> r.respond(421).apply { finish() } },
+            answer = { r -> answer421AfterTheClientDroppedIt(r, dropped) },
         ) { c, port, repeatArrived ->
+            engine(c).h3.misdirectedSettledForTest = { dropped.complete(Unit) }
             val body =
                 io.ktor.utils.io
                     .ByteChannel()
@@ -998,6 +1000,24 @@ class ClientCoalescingTest {
                 writer.join()
             }
         }
+    }
+
+    /**
+     * The raw server's 421 in the order CI run 10 met (JDK 25 and API 24): the client takes the 421's head, drops the answer
+     * and stops the stream (STOP_SENDING and RESET_STREAM with H3_REQUEST_CANCELLED, RFC 9114 section 4.1.1) before the
+     * server's FIN went out, so the server's finish() fails with that code. Forced here: the server finishes only once the
+     * client dropped the 421 ([dropped], completed by the client's hook after it stopped the stream), and that finish may
+     * fail. Before, finish() ran at once and its failure, when the client won the race, failed the whole test.
+     */
+    private suspend fun answer421AfterTheClientDroppedIt(
+        r: io.kuicksilver.http3.Http3ServerRequest,
+        dropped: kotlinx.coroutines.CompletableDeferred<Unit>,
+    ) {
+        val w = r.respond(421)
+        w.output.flush()
+        withTimeout(20.seconds) { dropped.await() }
+        runCatching { w.finish() }
+    }
 
     /**
      * The same stop answered with a final head other than a 421 (here a 200 whose body is still coming): the response
@@ -1345,9 +1365,10 @@ class ClientCoalescingTest {
      * sender took one, before or after the decision), so the repeat on b's own connection sends all of it (RFC 9110 section
      * 15.5.20) and the call does not fail with H3BodyConsumed.
      */
-    @Test fun h3AStopThatMetTheHeadsFlushLeavesABodyWrittenAtThe421Whole() =
+    @Test fun h3AStopThatMetTheHeadsFlushLeavesABodyWrittenAtThe421Whole() {
+        val dropped = kotlinx.coroutines.CompletableDeferred<Unit>()
         h3StopOnAnotherOriginsConnection(
-            answer = { r -> r.respond(421).apply { finish() } },
+            answer = { r -> answer421AfterTheClientDroppedIt(r, dropped) },
         ) { c, port, _ ->
             val payload = (0 until 48 * 1024).map { 'a' + it % 26 }.joinToString("")
             val body =
@@ -1363,7 +1384,10 @@ class ClientCoalescingTest {
                 body.flushAndClose()
             }
             val left = AtomicInt(-1)
-            pool.misdirectedSettledForTest = { left.store(it) }
+            pool.misdirectedSettledForTest = {
+                left.store(it)
+                dropped.complete(Unit)
+            }
             val r = withTimeout(20.seconds) { c.post("https://b.wild.test:$port/echo") { setBody(body) } }
             assertEquals(HttpStatusCode.OK, r.status)
             assertEquals(payload, r.bodyAsText(), "the repeat sent the whole body")
@@ -1372,6 +1396,7 @@ class ClientCoalescingTest {
             val mark = assertNotNull(marks.load(), "a streamed body has a mark")
             assertFalse(assertNotNull(mark.touchedForTest).isCompleted, "no sender took a byte of the first attempt's body")
         }
+    }
 
     /**
      * A raw HTTP/3 server for the 421 body race. On a connection whose first request was for a, a request for b gets a 421
