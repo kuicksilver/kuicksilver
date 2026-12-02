@@ -2158,6 +2158,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   sends for a while first), not with a reset that could erase the alert before the peer read it (RFC 9846 section
   6.2). The Ktor client's HTTP/2 setup that fails after the TLS handshake resets the connection instead of a FIN.
 
+- `Socket.tls`/`Socket.tlsServer`: after this side's fatal alert, a close reads and drops what the peer still sends only once
+  the TLS session's pumps have stopped, and only once per socket. The close's own linger could start while the session's
+  reader pump still read the transport, or beside the one of the failed stream's own end (`internal_error`), two readers of
+  one ktor channel moving its buffer under each other; pumps that do not stop within the bound now leave a reset.
+
 - `Socket.tls`/`Socket.tlsServer`: `close()` after the socket's coroutine context was cancelled releases the raw socket.
   The graceful close ran in that cancelled scope and never started (nor its cleanup), so without a close bound (a
   server's default) the descriptor stayed open until `abort`. The TLS session has ended with the context and no

@@ -622,26 +622,71 @@ public class TlsSocket private constructor(
                 }
             tls.shutdown(drainTimeout = bound, stopAwaitingPeer = stopAwaitingPeer, afterSent = finAtOnce)
         } finally {
-            // an alert ksl raised reading the peer's records (bad_record_mac) goes out before the transport ends, whether or
-            // not the drainer pump ran since (bounded; also when this close was cancelled)
-            if (tls.alertUnsent) withContext(NonCancellable) { tls.sendPendingAlert(ALERT_CLOSE_TIMEOUT) }
-            if (tls.mayEndTransport) {
+            if (alertEndTaken) {
+                // the application's stream failed and failTls sent its alert: that end owns the transport (its FIN, its
+                // linger, its close), and this close leaves it alone
                 tls.close()
-                // everything handed to the socket's write channel reaches the wire before FIN; under the session's drain
-                // lock, since close() does not wait for the pumps, which may still be inside a drain into rawOut
-                runCatching { tls.closeTransportOutput() }
-                // after this side's fatal alert, what the peer still sends is read and dropped for a while before the
-                // close: a close over unread input resets, and the reset can erase the alert before the peer read it
-                if (tls.alertSent && !tls.closeNotifySent) runCatching { rawIn.lingerAfterAlert(ALERT_LINGER) }
-                raw.close()
             } else {
-                // no close_notify left (the socket's scope cancelled under the close's waits, the bound passed first, the
-                // session failed): a FIN would end the stream for the peer as if complete, against RFC 9846 section 6.1
-                // ("Each party MUST send a "close_notify" alert before closing its write side of the connection, unless
-                // it has already sent some error alert"). The connection is reset instead, as by abort
-                abortTls()
+                endGracefulClose()
             }
         }
+    }
+
+    /** [gracefulClose]'s end of the transport, once its waits are over or cut. */
+    private suspend fun endGracefulClose() {
+        // an alert ksl raised reading the peer's records (bad_record_mac) goes out before the transport ends, whether or
+        // not the drainer pump ran since (bounded; also when this close was cancelled)
+        if (tls.alertUnsent) withContext(NonCancellable) { tls.sendPendingAlert(ALERT_CLOSE_TIMEOUT) }
+        if (tls.mayEndTransport) {
+            tls.close()
+            // everything handed to the socket's write channel reaches the wire before FIN; under the session's drain
+            // lock, since close() does not wait for the pumps, which may still be inside a drain into rawOut
+            runCatching { tls.closeTransportOutput() }
+            // after this side's fatal alert, what the peer still sends is read and dropped for a while before the
+            // close: a close over unread input resets, and the reset can erase the alert before the peer read it. The
+            // linger reads rawIn, so only once the session's reader pump no longer does (two readers of one ktor channel
+            // move its buffer under each other); pumps that do not stop within the bound leave a reset instead
+            val afterAlert = tls.alertSent && !tls.closeNotifySent
+            val stopped =
+                !afterAlert ||
+                    withContext(NonCancellable) { withTimeoutOrNull(ALERT_CLOSE_TIMEOUT) { tls.closeAndAwaitPumps() } } != null
+            if (stopped) {
+                if (afterAlert) runCatching { lingerOnce() }
+                raw.close()
+            } else {
+                abortTls()
+            }
+        } else {
+            // no close_notify left (the socket's scope cancelled under the close's waits, the bound passed first, the
+            // session failed): a FIN would end the stream for the peer as if complete, against RFC 9846 section 6.1
+            // ("Each party MUST send a "close_notify" alert before closing its write side of the connection, unless
+            // it has already sent some error alert"). The connection is reset instead, as by abort
+            abortTls()
+        }
+    }
+
+    /** Set by [failTls] once its alert left: it ends the transport, not [close]. */
+    @Volatile private var alertEndTaken = false
+
+    /** Claimed by the one linger after an alert ([lingerOnce]). */
+    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+    private val lingerClaimed = kotlin.concurrent.atomics.AtomicBoolean(false)
+
+    /**
+     * Tests: runs as a linger after an alert starts, with whether the session's pumps had all ended then (the linger reads
+     * the transport's input, which the reader pump must no longer read).
+     */
+    @Volatile internal var lingerStartForTest: ((pumpsEnded: Boolean) -> Unit)? = null
+
+    /**
+     * Reads and drops what the peer still sends after this side's alert ([lingerAfterAlert]), at most once per socket: a
+     * second linger would read the transport's input beside the first. The caller has stopped the session's pumps.
+     */
+    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+    private suspend fun lingerOnce() {
+        if (!lingerClaimed.compareAndSet(expectedValue = false, newValue = true)) return
+        lingerStartForTest?.invoke(tls.pumpsEnded)
+        rawIn.lingerAfterAlert(ALERT_LINGER)
     }
 
     /** Closes the socket, like [close]. */
@@ -699,6 +744,8 @@ public class TlsSocket private constructor(
             abortTls(local = applicationFailure)
             return
         }
+        // this end owns the transport from here (the FIN, the linger, the close): a close under way leaves it alone
+        alertEndTaken = true
         closing = true
         tls.close()
         @OptIn(DelicateCoroutinesApi::class)
@@ -710,7 +757,7 @@ public class TlsSocket private constructor(
                     // under the drain lock: the session's close above does not wait for the drainer pump (closeTransportOutput)
                     runCatching { tls.closeTransportOutput() }
                     tls.closeAndAwaitPumps()
-                    rawIn.lingerAfterAlert(ALERT_LINGER)
+                    lingerOnce()
                     raw.close()
                     raw.socketContext.join()
                 }

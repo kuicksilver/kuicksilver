@@ -97,6 +97,73 @@ class TlsCloseNotifyRuleTest {
         }
 
     /**
+     * The application's stream fails as the close begins (the hook in the write pump: the handler's channel fails, then the
+     * socket closes): the write pump fails the stream with internal_error (failTls), while the close is under way. Only one
+     * end of the transport reads and drops the peer's input after the alert, and only once the session's pumps ended: two
+     * readers of the raw input (failTls's linger beside the close's own, or a linger beside the reader pump) move one ktor
+     * channel's buffer under each other. The client reads internal_error, then the end.
+     */
+    @Test fun negative_aStreamFailingAsTheCloseBeginsLingersOnceAfterThePumps(): Unit =
+        runBlocking {
+            val selector = SelectorManager(Dispatchers.IO)
+            try {
+                val listener = bindTcp(selector, "127.0.0.1", 0)
+                try {
+                    lingerOnceAfterThePumps(selector, listener)
+                } finally {
+                    listener.close()
+                }
+            } finally {
+                selector.close()
+            }
+        }
+
+    private suspend fun lingerOnceAfterThePumps(
+        selector: SelectorManager,
+        listener: io.ktor.network.sockets.ServerSocket,
+    ): Unit =
+        kotlinx.coroutines.coroutineScope {
+            val port = (listener.localAddress as InetSocketAddress).port
+            val seen =
+                async {
+                    val sock = connectTcp(selector, InetSocketAddress("127.0.0.1", port)).tls(clientConfig())
+                    try {
+                        val input = sock.openReadChannel()
+                        val buf = ByteArray(64 shl 10)
+                        runCatching {
+                            withTimeout(20.seconds) {
+                                while (input.readAvailable(buf, 0, buf.size) >= 0) continue
+                                input.closedCause?.let { throw it }
+                            }
+                        }.exceptionOrNull()
+                    } finally {
+                        sock.close()
+                    }
+                }
+            val sock = withTimeout(20.seconds) { listener.accept().tlsServer(serverConfig()) }
+            val lingers = kotlinx.coroutines.channels.Channel<Boolean>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+            sock.lingerStartForTest = { pumpsEnded -> lingers.trySend(pumpsEnded) }
+            val out = sock.openWriteChannel()
+            sock.beforePumpTakesForTest = {
+                sock.beforePumpTakesForTest = null
+                out.cancel(kotlinx.io.IOException("the handler failed"))
+                sock.close()
+            }
+            runCatching {
+                out.writeFully(ByteArray(64 shl 10))
+                out.flush()
+            }
+            val failure = withTimeout(30.seconds) { seen.await() }
+            val alert = generateSequence(failure) { it.cause }.filterIsInstance<TlsException.AlertReceived>().firstOrNull()
+            assertEquals(80, alert?.code, "the client read internal_error, not $failure")
+            withTimeout(20.seconds) { sock.socketContext.join() }
+            lingers.close()
+            val started = mutableListOf<Boolean>()
+            for (l in lingers) started += l
+            assertEquals(listOf(true), started, "one linger, after the session's pumps ended")
+        }
+
+    /**
      * A TLS server over an accepted socket whose output flips the last byte of the next chunk once [armed]: inside the
      * last record's authentication tag, so the client fails it with bad_record_mac.
      */
