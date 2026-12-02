@@ -325,7 +325,6 @@ io.kuicksilver.ktor.client.h1.ChunkedBodyKt.parseChunkSize | io.ktor.utils.io.By
 io.kuicksilver.ktor.client.h1.ChunkedBodyKt.parseChunkSize | kotlinx.io.Source.exhausted | 1
 io.kuicksilver.ktor.client.h1.ChunkedBodyKt.parseChunkSize | kotlinx.io.Source.readByte | 1
 io.kuicksilver.ktor.client.h1.ChunkedBodyKt.skipTrailerSection | java.lang.Number.byteValue | 1
-io.kuicksilver.ktor.client.h1.ConnectionPool.acquire | io.ktor.network.sockets.Socket.close | 1
 io.kuicksilver.ktor.client.h1.ConnectionPool.acquire | io.kuicksilver.ktor.client.h1.PooledConnection.abortClaimedClose | 1
 io.kuicksilver.ktor.client.h1.ConnectionPool.acquire | io.kuicksilver.ktor.client.h1.PooledConnection.closeTransport | 1
 io.kuicksilver.ktor.client.h1.ConnectionPool.acquire | io.kuicksilver.ktor.client.h1.PooledConnection.getSignalledWhileIdle$io_kuicksilver_kuicksilver_ktor_client | 1
@@ -355,7 +354,6 @@ io.kuicksilver.ktor.client.h1.H1Pool.connectOnce | io.ktor.network.sockets.Socke
 io.kuicksilver.ktor.client.h1.H1Pool.connectOnce | java.util.Iterator.hasNext | 1
 io.kuicksilver.ktor.client.h1.H1Pool.connectOnce | java.util.Iterator.next | 1
 io.kuicksilver.ktor.client.h1.H1Pool.connectOnce | kotlin.jvm.functions.Function0.invoke | 1
-io.kuicksilver.ktor.client.h1.H1Pool.exchange | io.ktor.network.sockets.Socket.close | 2
 io.kuicksilver.ktor.client.h1.H1Pool.exchange | io.ktor.network.sockets.Socket.getRemoteAddress | 3
 io.kuicksilver.ktor.client.h1.H1Pool.exchange | io.ktor.util.Attributes.getOrNull | 2
 io.kuicksilver.ktor.client.h1.H1Pool.exchange | io.ktor.util.Attributes.put | 2
