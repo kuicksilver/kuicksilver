@@ -31,7 +31,6 @@ Experimental and delicate API needs `@file:OptIn(...)` or the module-wide opt-in
 // guide:tls:imports
 import io.ktor.network.selector.SelectorManager
 import io.ktor.network.sockets.aSocket
-import io.ktor.network.sockets.openReadChannel
 import io.ktor.network.sockets.openWriteChannel
 import io.ktor.utils.io.LineEnding
 import io.ktor.utils.io.readLine
@@ -458,6 +457,17 @@ write.writeStringUtf8("GET / HTTP/1.1\r\nHost: server.test\r\n\r\n")
 val status = withTimeout(10.seconds) { read.readLine(LineEnding.Lenient) }   // the status line
 socket.close()   // sends close_notify, then closes the TCP socket
 ```
+
+`openReadChannel()` here is `TlsSocket.openReadChannel()`, a member of the socket that hides ktor's extension of the
+same name (no `io.ktor.network.sockets.openReadChannel` import is needed). It ends cleanly only at the peer's
+`close_notify`. A session that fails instead (a record that does not authenticate, a fatal alert, a reset, or this
+side's `close()` or `abort()`) is never a clean end. The plaintext received before the failure stays readable, and
+every read after it throws the failure, whichever ktor helper reads: `readAvailable`, `read {}`, `peek`, `discard`,
+`copyTo`, `readRemaining`, `readLine` or `readBuffer`. The failure is a `ClosedByteChannelException` whose cause is
+the `TlsException`. `TlsSocket.connection()` hands out the same channel as its `input`. Keep the socket typed as
+`TlsSocket` to read: through a reference typed `Socket`, ktor's own `openReadChannel` runs, and its channel drops the
+unread plaintext on a failure and returns -1 to a read that comes after it (RFC 9846 section 6: only `close_notify`
+ends the data).
 
 `close()` returns at once and finishes in the background: it sends what is queued and `close_notify`, then closes the
 TCP socket. On a client (`Socket.tls`) it drops what is left after 3 s in all (a peer that stopped reading) and closes the

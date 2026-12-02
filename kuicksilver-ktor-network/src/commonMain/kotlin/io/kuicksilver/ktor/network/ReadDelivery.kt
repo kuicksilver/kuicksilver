@@ -13,7 +13,6 @@ import io.ktor.utils.io.ClosedByteChannelException
 import io.ktor.utils.io.InternalAPI
 import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.io.keptCause
-import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
@@ -25,7 +24,8 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  * ktor's `openReadChannel` hands out such a channel: a response the peer sent completely before resetting the connection
  * (a 413 or 401 to an upload the server stopped reading, which its close over unread data answers with a reset, RFC 9112
  * section 9.6) was lost when the reader had not taken it yet. The engines read through this. On sockets of this module
- * (TCP on every platform, [TlsSocket]); on any other socket it is `openReadChannel`.
+ * (TCP on every platform, [TlsSocket]); on any other socket it is `openReadChannel`. Applications read a [TlsSocket]
+ * through its public [TlsSocket.openReadChannel], which is this.
  */
 @InternalKuicksilverApi
 public fun Socket.openDeliveringReadChannel(): ByteReadChannel {
@@ -80,6 +80,19 @@ internal class ReadDelivery {
         val v = view
         if (v != null && v.inner === channel) v.failAfterBuffered(cause) else channel.cancel(keptCause(cause))
     }
+
+    /**
+     * [fail] from outside the loop that writes into [channel] (the socket's end stops that loop from another thread): what
+     * the channel holds already stays readable when it [delivers], and the reads past it fail with [cause], as after [fail].
+     * Any other channel is cancelled, as ktor's sockets do. Never suspends.
+     */
+    fun failFromOutside(
+        channel: ByteReadChannel,
+        cause: Throwable,
+    ) {
+        val v = view
+        if (v != null && v.inner === channel) v.failFromOutside(cause) else channel.cancel(keptCause(cause))
+    }
 }
 
 /**
@@ -88,11 +101,19 @@ internal class ReadDelivery {
  * past the delivered bytes throws it, as a cancelled channel's reads do (ClosedByteChannelException with the failure as
  * its cause).
  */
-@OptIn(InternalAPI::class)
+@OptIn(InternalAPI::class, ExperimentalAtomicApi::class)
 internal class DeliveringReadChannel(
     internal val inner: ByteChannel,
 ) : ByteReadChannel {
-    @Volatile private var failure: Throwable? = null
+    // the first failure recorded stays the one reported: the socket's end (failFromOutside) and the writer's own failure
+    // that follows it (the writer then finds its channel closed) may come from two threads
+    private val recorded = AtomicReference<Throwable?>(null)
+
+    private val failure: Throwable? get() = recorded.load()
+
+    private fun record(cause: Throwable) {
+        recorded.compareAndSet(null, cause as? ClosedByteChannelException ?: ClosedByteChannelException(cause))
+    }
 
     /**
      * Records [cause] and closes [inner] cleanly without waiting (its writer's own coroutine calls this): its bytes stay
@@ -100,8 +121,21 @@ internal class DeliveringReadChannel(
      */
     fun failAfterBuffered(cause: Throwable) {
         if (inner.closedCause != null) return // cancelled by the reader: its cause stays the one reported
-        if (failure == null) failure = cause as? ClosedByteChannelException ?: ClosedByteChannelException(cause)
+        record(cause)
         inner.close()
+    }
+
+    /**
+     * [failAfterBuffered] from another thread than [inner]'s writer: `close` would flush the writer's buffer under it, so
+     * [inner] ends with a `cancel` without a cause instead, which ktor-io's `ByteChannel` takes as a clean close that leaves
+     * what was flushed readable (`CloseToken(null)`: no cause, `isClosedForRead` once drained) and touches nothing of the
+     * writer's. What the writer flushes after it is still delivered; its next write fails, and its own failure finds this
+     * one recorded.
+     */
+    fun failFromOutside(cause: Throwable) {
+        if (inner.closedCause != null) return // cancelled by the reader: its cause stays the one reported
+        record(cause)
+        inner.cancel(null)
     }
 
     // an inner the reader cancelled keeps the reader's own cause, whatever failure came after

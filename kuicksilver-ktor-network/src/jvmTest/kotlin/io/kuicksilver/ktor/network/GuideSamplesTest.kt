@@ -6,7 +6,6 @@ package io.kuicksilver.ktor.network
 
 import io.ktor.network.selector.SelectorManager
 import io.ktor.network.sockets.aSocket
-import io.ktor.network.sockets.openReadChannel
 import io.ktor.network.sockets.openWriteChannel
 import io.ktor.utils.io.LineEnding
 import io.ktor.utils.io.readLine

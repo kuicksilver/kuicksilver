@@ -9,6 +9,7 @@ public final class io/kuicksilver/ktor/network/TlsSocket : io/ktor/network/socke
 	public fun attachForReading (Lio/ktor/utils/io/ByteChannel;)Lio/ktor/utils/io/WriterJob;
 	public fun attachForWriting (Lio/ktor/utils/io/ByteChannel;)Lio/ktor/utils/io/ReaderJob;
 	public fun close ()V
+	public final fun connection ()Lio/ktor/network/sockets/Connection;
 	public fun dispose ()V
 	public fun getCoroutineContext ()Lkotlin/coroutines/CoroutineContext;
 	public fun getLocalAddress ()Lio/ktor/network/sockets/SocketAddress;
@@ -18,6 +19,7 @@ public final class io/kuicksilver/ktor/network/TlsSocket : io/ktor/network/socke
 	public fun getRemoteAddress ()Lio/ktor/network/sockets/SocketAddress;
 	public fun getSocketContext ()Lkotlinx/coroutines/Job;
 	public final fun getTls ()Lio/kuicksilver/tls/TlsConnection;
+	public final fun openReadChannel ()Lio/ktor/utils/io/ByteReadChannel;
 }
 
 public final class io/kuicksilver/ktor/network/websocket/PerMessageDeflate : io/ktor/websocket/WebSocketExtension {

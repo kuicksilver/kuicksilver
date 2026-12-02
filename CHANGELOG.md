@@ -2154,6 +2154,21 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- `kuicksilver-ktor-network`: a failed TLS session no longer reads as a clean end on a `TlsSocket`.
+  - **Before:** when a record failed to authenticate, a fatal alert arrived or the connection was reset, the socket
+    cancelled the channel that ktor's `openReadChannel()` had returned. That dropped the plaintext still in the
+    channel. A read started after the failure saw a clean end of stream: `readAvailable` and `read {}` returned -1,
+    `peek` and `readLine` returned null, and `discard` and `copyTo` returned normally. So a truncated stream could pass
+    for a complete one, against RFC 9846 section 6.
+  - **Now:** `TlsSocket.openReadChannel()` and `TlsSocket.connection()` are members of `TlsSocket`. They hide ktor's
+    extensions of the same name whenever the receiver's static type is `TlsSocket`. Their channel keeps the plaintext
+    received before a failure readable, and every read after it throws the failure: a `ClosedByteChannelException`
+    whose cause is the `TlsException`. `isClosedForRead` stays false and `closedCause` holds the failure.
+  - **Also covered:** this side's `close()` or `abort()`, and a reset that the write pump hits first. Reads past the
+    delivered bytes throw the `ConnectionEndedException` (or the transport's failure) instead of returning -1.
+  - **Still affected:** a read channel opened through a reference typed `Socket` gets ktor's own channel, which still
+    has the old behaviour. Keep the `TlsSocket` type to read.
+
 - Ktor client: a request that picked an HTTP/3 connection just before it stalled now goes over TCP even when it is
   only counted after the stalled connection has closed. Closing the connection ended its stall monitor, and that
   removed the pool's record of the stall. The request then found no stall, looked up a connection again, and set up a

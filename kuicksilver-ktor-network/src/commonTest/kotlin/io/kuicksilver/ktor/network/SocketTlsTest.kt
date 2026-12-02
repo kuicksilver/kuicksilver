@@ -480,7 +480,7 @@ class SocketTlsTest {
                     "the write failed with this side's end: $wrote",
                 )
                 runCatching { withTimeout(10.seconds) { r.readAvailable(ByteArray(1), 0, 1) } }
-                withTimeout(10.seconds) { while (!r.isClosedForRead) runCatching { r.awaitContent() } }
+                withTimeout(10.seconds) { while (!r.isClosedForRead && r.closedCause == null) runCatching { r.awaitContent() } }
                 assertTrue(r.closedCause != null, "a reset is not a clean end")
                 assertTrue(
                     generateSequence(r.closedCause) { it.cause }.none { it is ConnectionEndedException.LocalClose },
@@ -714,7 +714,7 @@ class SocketTlsTest {
                 val c = withTimeout(20.seconds) { srv.client() }
                 end(c)
                 if (awaitEnd) withTimeout(20.seconds) { c.socketContext.join() }
-                val r = if (delivering) c.openDeliveringReadChannel() else c.openReadChannel()
+                val r = if (delivering) c.openReadChannel() else (c as Socket).openReadChannel()
                 assertLocalClose(r)
                 srv.awaitHandler(aborted)
             } finally {
@@ -732,7 +732,7 @@ class SocketTlsTest {
             val srv = LoopbackServer.start { s -> runCatching { s.openReadChannel().readAvailable(ByteArray(1), 0, 1) } }
             try {
                 val c = withTimeout(20.seconds) { srv.client() }
-                val r = if (delivering) c.openDeliveringReadChannel() else c.openReadChannel()
+                val r = if (delivering) c.openReadChannel() else (c as Socket).openReadChannel()
                 val started = CompletableDeferred<Unit>()
                 // undispatched: the read runs here until it suspends, so it waits in awaitContent when [end] comes
                 val read =
@@ -763,6 +763,8 @@ class SocketTlsTest {
     /**
      * [r] failed with this side's end: its cause is a LocalClose, and so is the failure of a read that waited on it
      * ([failure]). A read of a channel that is closed already returns -1 (ktor's channels), so the cause is what tells.
+     * A failure of a delivering channel ([TlsSocket.openReadChannel]) is never a clean end: it is not closed for read, only
+     * failed, so the wait below ends on its `closedCause` as well; ktor's own channel (a `Socket`-typed reference) closes.
      */
     private suspend fun assertLocalClose(
         r: ByteReadChannel,
@@ -775,7 +777,7 @@ class SocketTlsTest {
             val thrown = runCatching { withTimeout(10.seconds) { r.readAvailable(ByteArray(1), 0, 1) } }.exceptionOrNull()
             assertTrue(thrown !is CancellationException, "the read after the local end failed with $thrown")
         }
-        withTimeout(10.seconds) { while (!r.isClosedForRead) runCatching { r.awaitContent() } }
+        withTimeout(10.seconds) { while (!r.isClosedForRead && r.closedCause == null) runCatching { r.awaitContent() } }
         val end = generateSequence(r.closedCause) { it.cause }.filterIsInstance<ConnectionEndedException>().firstOrNull()
         assertIs<ConnectionEndedException.LocalClose>(end, "the channel's cause ${r.closedCause}")
         assertEquals("the TLS socket is closed: nothing more is read", end.message)
