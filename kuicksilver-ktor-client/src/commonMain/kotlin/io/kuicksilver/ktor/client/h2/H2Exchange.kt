@@ -191,6 +191,9 @@ internal suspend fun h2Exchange(
     config: KuicksilverEngineConfig,
     // the stream is on another origin's connection (coalescing): a 421 is not the call's answer but [H2Misdirected]
     misdirectedFails: Boolean = false,
+    // test hook (H2Pool.continueWaitForTest): the wait of an `Expect: 100-continue` body for the answer, in place of
+    // CONTINUE_TIMEOUT's
+    continueWaitForTest: (suspend (H2ClientStream) -> Unit)? = null,
     onReleased: (kept: Boolean) -> Unit,
 ): HttpResponseData {
     val requestTime = GMTDate()
@@ -274,7 +277,9 @@ internal suspend fun h2Exchange(
             withSocketInactivityTimeout(data, socketMillis, activity, onExpiry = { stream.cancel() }) {
                 if (hasBody) {
                     // RFC 9110 section 10.1.1: with `Expect: 100-continue` the body waits for an answer, at most CONTINUE_TIMEOUT
-                    if (expectsContinue(data)) stream.awaitAnswer(CONTINUE_TIMEOUT.inWholeMilliseconds)
+                    if (expectsContinue(data)) {
+                        continueWaitForTest?.invoke(stream) ?: stream.awaitAnswer(CONTINUE_TIMEOUT.inWholeMilliseconds)
+                    }
                     // a final response that came first does not want the body: the stream is reset when the call ends
                     if (!stream.hasResponse) {
                         bodyStarted = true

@@ -517,8 +517,10 @@ internal class H2Runtime(
                 s.contentLength = if (tunnel) -1 else r.contentLength
                 s.noContent = !tunnel && s.responseHasNoContent(r.status)
             }
-            s.answered.complete(Unit)
+            // the head first: a body waiting for an answer (`Expect: 100-continue`) that wakes on this one finds the final
+            // response there (H2ClientStream.hasResponse) and is not sent, never woken between the two
             s.head.complete(H2ResponseHead(r.status, r.fields, e.neverIndexed.regularOnly()))
+            s.answered.complete(Unit)
             if (e.endStream) endOfMessage(s)
         } else {
             // trailers (RFC 9113 section 8.1): the core made sure they carry END_STREAM

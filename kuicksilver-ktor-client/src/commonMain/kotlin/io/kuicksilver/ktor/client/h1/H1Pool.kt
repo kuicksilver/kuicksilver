@@ -1649,7 +1649,9 @@ internal class H1Pool(
                     val released = { kept: Boolean ->
                         events.emit("connectionReleased") { connectionReleased(data, HttpProtocolVersion.HTTP_2_0, kept) }
                     }
-                    if (webSocketKeys == null) return h2Exchange(h2c, data, callContext, events, config, obtained.coalesced, released)
+                    if (webSocketKeys == null) {
+                        return h2Exchange(h2c, data, callContext, events, config, obtained.coalesced, h2.continueWaitForTest, released)
+                    }
                     // RFC 8441: the WebSocket's Extended CONNECT; it holds its keys (RFC 6455 section 4.1) until the server
                     // answered, and that answer comes within the connect timeout, as over HTTP/1.1
                     try {
