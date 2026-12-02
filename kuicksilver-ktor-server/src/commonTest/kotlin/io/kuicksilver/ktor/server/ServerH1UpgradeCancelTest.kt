@@ -43,8 +43,8 @@ import kotlin.time.Duration.Companion.seconds
  * Which of the two ends the client sees depends on whether the connection's writer had moved any of the response before the
  * cancel: a response that failed before its first byte went out ends the connection cleanly (the pipeline's
  * FailedBeforeItsFirstByte, KTOR-10037), and the client then reads nothing at all, not even the 101, which no client can take
- * for a whole session. Both orders are forced here with the pipeline's test hooks (CI run 9, Android 15: the unforced test
- * met the second order on a slow emulator and read the empty clean end as a whole session).
+ * for a whole session. Both orders are forced here with the pipeline's test hooks: unforced, a slow emulator met the second
+ * order, and the test read its empty clean end as a whole session.
  */
 class ServerH1UpgradeCancelTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
@@ -144,7 +144,8 @@ class ServerH1UpgradeCancelTest {
         }
 
     @Test fun negative_anUpgradeCancelledUnderItsWritingSessionEndsWithAReset() {
-        // the order where part of the response is out: the cancel comes once the connection's writer flushed some of it
+        // the order where part of the response is out: the cancel comes after the writer's first flush to the connection,
+        // which may carry only the 101 head (the session's bytes may follow it or not): any part out must end with a reset
         val onTheWire = Job()
         responseFlushedForTest = { onTheWire.complete() }
         beforeTheCancel = { onTheWire.join() }
@@ -154,8 +155,10 @@ class ServerH1UpgradeCancelTest {
     }
 
     @Test fun negative_anUpgradeCancelledBeforeItsFirstByteWentOutSendsNothing() {
-        // the losing order of CI run 9: the connection's writer takes the response only after the cancel, so none of it
-        // (the 101 head, the session's first bytes) ever goes out, and the connection ends cleanly with nothing sent
+        // the losing order (an empty read with a clean end on a slow emulator): the connection's writer takes the response
+        // only after the cancel, so none of it (the 101 head, the session's first bytes) ever goes out, and the connection
+        // ends cleanly with nothing sent. The hook runs inside the writer's idle-timeout completedWithin, which it cannot
+        // trip: the handler cancels as soon as the session has written, with no wait of its own
         pipelineResponseTakenForTest = { cancelDone.join() }
         upgradeAndCancel { read ->
             assertTrue(read.isSuccess, "a response none of which went out reset the connection: ${read.exceptionOrNull()}")
