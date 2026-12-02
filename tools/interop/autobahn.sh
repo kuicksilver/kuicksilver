@@ -219,7 +219,9 @@ fuzzing_client() { # <dir> <spec> <out>
 # 430 MB), and on the CI runner, beside Gradle and the server, the chunks of sections 12 and 13 ended with ExitCode=137
 # OOMKilled=true (run 46702261561) while sections 1 to 10 passed. So sections 12 and 13 run one subsection at a time:
 # 1 to 10 in one chunk (301 cases), 12.1 to 12.5 (18 each) and 13.1 to 13.7 (18 each) in chunks of their own; sections 8
-# and 11 do not exist. The reports join in the mode's directory, where the verdict counts them.
+# and 11 do not exist. The reports join in the mode's directory, where the verdict counts them. The linux-x64 server runs
+# the same chunks, one wstest after the other in its container (linux_run): run 46766748139 ran it with the whole spec in
+# one wstest, which the kernel killed in 12.3 ("Killed", no report).
 server_chunks=('"1.*", "2.*", "3.*", "4.*", "5.*", "6.*", "7.*", "9.*", "10.*"')
 for sub in 1 2 3 4 5; do server_chunks+=("\"12.$sub.*\""); done
 for sub in 1 2 3 4 5 6 7; do server_chunks+=("\"13.$sub.*\""); done
@@ -342,13 +344,33 @@ linux_run() { # <mode>: the linuxX64 executable and the suite in one container o
   # on a Linux host the container runs as the invoking user, so what it writes into the checkout stays the host's
   [ "$(uname -s)" = Linux ] && user=(--user "$(id -u):$(id -g)" -e HOME=/tmp)
   if [ "$mode" = server ]; then
+    # the chunks of [server_chunks], each a wstest of its own (its spec written here with the port to fill in, its exit
+    # status at the end of its wstest.log), one after the other beside the one server; their reports join in <dir> after
+    local chunk n=0
+    find "$dir" -mindepth 1 -maxdepth 1 \( -name 'chunk-*' -o -name index.json -o -name "${agent}_case_*" \) -exec rm -rf {} +
+    for chunk in "${server_chunks[@]}"; do
+      n=$((n + 1))
+      mkdir -p "$dir/chunk-$n"
+      echo "{\"outdir\": \"$dir/chunk-$n\", \"servers\": [{\"agent\": \"$agent\", \"url\": \"ws://127.0.0.1:@PORT@\"}], \"cases\": [$chunk], \"exclude-cases\": [], \"exclude-agent-cases\": {}}" > "$dir/chunk-$n/spec.in"
+    done
     docker run --rm ${user[@]+"${user[@]}"} --platform linux/amd64 -v "$root:/w" -w /w --entrypoint bash "$image" -c "
       $exe_path autobahn-server 127.0.0.1 0 --log-connections > $dir/server.log 2>&1 &
       for i in \$(seq 1 120); do port=\$(sed -n 's/^autobahn-server listening on \\([0-9]*\\)\$/\\1/p' $dir/server.log); [ -n \"\$port\" ] && break; sleep 1; done
       [ -n \"\$port\" ] || { echo 'the server did not start within 120 s'; cat $dir/server.log; exit 1; }
-      echo '{\"outdir\": \"$dir\", \"servers\": [{\"agent\": \"$agent\", \"url\": \"ws://127.0.0.1:'\$port'\"}], $spec_cases}' > $dir/spec.json
-      wstest -m fuzzingclient -s $dir/spec.json > $dir/wstest.log 2>&1 || true
+      for n in \$(seq 1 $n); do
+        c=$dir/chunk-\$n
+        sed \"s/@PORT@/\$port/\" \$c/spec.in > \$c/spec.json
+        wstest -m fuzzingclient -s \$c/spec.json > \$c/wstest.log 2>&1
+        echo \"== the fuzzing client ended: exit status \$?\" >> \$c/wstest.log
+      done
     " || { echo "autobahn (linux-x64 server): the container run failed" >&2; return 1; }
+    n=0
+    : > "$dir/wstest.log"
+    for chunk in "${server_chunks[@]}"; do
+      n=$((n + 1))
+      { echo "== chunk $n: cases $chunk"; cat "$dir/chunk-$n/wstest.log" 2>/dev/null; } >> "$dir/wstest.log"
+      join_reports "$dir" "chunk-$n"
+    done
   else
     docker run --rm ${user[@]+"${user[@]}"} --platform linux/amd64 -v "$root:/w" -w /w --entrypoint bash "$image" -c "
       echo '{\"url\": \"ws://127.0.0.1:9001\", \"outdir\": \"$dir\", \"webport\": 0, $spec_cases}' > $dir/spec.json
