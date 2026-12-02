@@ -354,9 +354,10 @@ class ClientCoalescingTest {
 
     /**
      * The 421 came before the streamed body started (the engine's own 421 for the SNI's other name, which `Expect:
-     * 100-continue` waits for, at most CONTINUE_TIMEOUT: the engine has no other wait before the body, and no test hook
-     * there): no byte of it was taken, so the repeat on b's own connection sends all of it (RFC 9110
-     * section 15.5.20), and the call does not fail with H3BodyConsumed.
+     * 100-continue` waits for): no byte of it was taken, so the repeat on b's own connection sends all of it (RFC 9110
+     * section 15.5.20), and the call does not fail with H3BodyConsumed. The coalesced attempt's wait is the answer itself
+     * ([io.kuicksilver.ktor.client.h2.H2Pool.continueWaitForTest]), not CONTINUE_TIMEOUT's 1 s, which a loaded runner's
+     * 421 missed (CI run 9, JDK 25): the body then started first and the call rightly failed with H3BodyConsumed.
      */
     @Test fun h2MisdirectedBeforeTheStreamedBodyStartedSendsItInFull() =
         clientTest {
@@ -364,19 +365,15 @@ class ClientCoalescingTest {
             try {
                 client().use { c ->
                     val a = c.text("https://a.wild.test:$port/")
-                    // the one wait that keeps the body back without a hook: Expect's, at most CONTINUE_TIMEOUT
+                    val first = kotlin.concurrent.atomics.AtomicBoolean(true)
+                    // the coalesced attempt waits for the 421 however late it comes; the repeat keeps the engine's bound
+                    engine(c).h1.h2.continueWaitForTest = { s ->
+                        s.awaitAnswer(if (first.compareAndSet(true, false)) Long.MAX_VALUE else 1000L)
+                    }
                     val r =
-                        try {
-                            c.post("https://b.wild.test:$port/") {
-                                header("Expect", "100-continue")
-                                setBody(ByteReadChannel("streamed".encodeToByteArray()))
-                            }
-                        } catch (e: H3BodyConsumed) {
-                            kotlin.test.fail(
-                                "the engine's 421 did not come within CONTINUE_TIMEOUT " +
-                                    "(${io.kuicksilver.ktor.client.h1.CONTINUE_TIMEOUT}), so the body started before it: $e",
-                                e,
-                            )
+                        c.post("https://b.wild.test:$port/") {
+                            header("Expect", "100-continue")
+                            setBody(ByteReadChannel("streamed".encodeToByteArray()))
                         }
                     assertEquals(HttpStatusCode.OK, r.status)
                     assertEquals(2, r.kuicksilverDiagnostics!!.attempts, "the 421 and the repeat")
@@ -1296,46 +1293,159 @@ class ClientCoalescingTest {
      * five rounds each, instead of hoping that free-running rounds reach both (under load the sender always won the race:
      * the write resumes it, and it ran during the hook's yield before the decision): the sender's side by waiting, in the
      * hook, until it took a byte; the decision's side by holding the sender at its gate before it takes one.
+     *
+     * The server ([h3MisdirectingServer]) answers 421 without stopping the request: the engine's own 421 comes with a
+     * STOP_SENDING (H3_NO_ERROR, RFC 9114 section 4.1), and when that stop met the client's flush of the request's head
+     * no sender was ever started (CI run 9, JDK 25: the sender's side waited 10 s for a byte nobody would take). That
+     * third order, where the body is repeated whole, is [h3AStopThatMetTheHeadsFlushLeavesABodyWrittenAtThe421Whole].
      */
     @Test fun negative_h3ABodyWrittenAsThe421IsHandledIsRepeatedWholeOrNotAtAll() =
-        h3Test {
-            val (server, port) = h3EchoServer()
+        h3MisdirectingServer { port ->
             val payload = (0 until 48 * 1024).map { 'a' + it % 26 }.joinToString("")
-            try {
-                for (senderFirst in listOf(true, false)) {
-                    repeat(5) { round ->
-                        client(discovery = Http3Discovery.H3Only).use { c ->
-                            c.h3("https://a.wild.test:$port/")
-                            val body =
-                                io.ktor.utils.io
-                                    .ByteChannel()
-                            val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
-                            val pool = engine(c).h3
-                            // the decision first: the sender waits at its gate, which never opens before the decision
-                            if (!senderFirst) pool.beforeTakeForTest = { gate.await() }
-                            pool.misdirectedForTest = { mark ->
-                                // the repeat's attempt is not held
-                                pool.beforeTakeForTest = null
-                                body.writeStringUtf8(payload)
-                                body.flushAndClose()
-                                // the sender first: the decision waits until it took a byte
-                                if (senderFirst) withTimeout(10.seconds) { assertNotNull(assertNotNull(mark).touchedForTest).await() }
-                            }
-                            try {
-                                val r = c.post("https://b.wild.test:$port/echo") { setBody(body) }
-                                assertFalse(senderFirst, "round $round: a body the sender took from was repeated")
-                                assertEquals(HttpStatusCode.OK, r.status)
-                                assertEquals("b.wild.test|$payload", r.bodyAsText(), "the repeat sent the whole body")
-                            } catch (e: H3BodyConsumed) {
-                                assertTrue(senderFirst, "round $round: a body kept before the sender took a byte failed: $e")
-                            } finally {
-                                gate.complete(Unit)
-                            }
+            for (senderFirst in listOf(true, false)) {
+                repeat(5) { round ->
+                    client(discovery = Http3Discovery.H3Only).use { c ->
+                        c.h3("https://a.wild.test:$port/")
+                        val body =
+                            io.ktor.utils.io
+                                .ByteChannel()
+                        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+                        val pool = engine(c).h3
+                        // the decision first: the sender waits at its gate, which never opens before the decision
+                        if (!senderFirst) pool.beforeTakeForTest = { gate.await() }
+                        pool.misdirectedForTest = { mark ->
+                            // the repeat's attempt is not held
+                            pool.beforeTakeForTest = null
+                            body.writeStringUtf8(payload)
+                            body.flushAndClose()
+                            // the sender first: the decision waits until it took a byte
+                            if (senderFirst) withTimeout(10.seconds) { assertNotNull(assertNotNull(mark).touchedForTest).await() }
+                        }
+                        try {
+                            val r = c.post("https://b.wild.test:$port/echo") { setBody(body) }
+                            assertFalse(senderFirst, "round $round: a body the sender took from was repeated")
+                            assertEquals(HttpStatusCode.OK, r.status)
+                            assertEquals("b.wild.test|$payload", r.bodyAsText(), "the repeat sent the whole body")
+                            assertEquals(2, r.kuicksilverDiagnostics!!.attempts, "the 421 and the repeat")
+                        } catch (e: H3BodyConsumed) {
+                            assertTrue(senderFirst, "round $round: a body kept before the sender took a byte failed: $e")
+                        } finally {
+                            gate.complete(Unit)
                         }
                     }
                 }
-            } finally {
-                server.stop(100, 500)
+            }
+        }
+
+    /**
+     * The order CI run 9 met: the engine's 421 and its STOP_SENDING (H3_NO_ERROR) come while the client flushes b's head on
+     * a's connection ([h3StopOnAnotherOriginsConnection] holds the flush until the stop closed the stream's output), so no
+     * sender is started; the application then writes its whole body while the 421 is handled. Not a byte was taken (no
+     * sender took one, before or after the decision), so the repeat on b's own connection sends all of it (RFC 9110 section
+     * 15.5.20) and the call does not fail with H3BodyConsumed.
+     */
+    @Test fun h3AStopThatMetTheHeadsFlushLeavesABodyWrittenAtThe421Whole() =
+        h3StopOnAnotherOriginsConnection(
+            answer = { r -> r.respond(421).apply { finish() } },
+        ) { c, port, _ ->
+            val payload = (0 until 48 * 1024).map { 'a' + it % 26 }.joinToString("")
+            val body =
+                io.ktor.utils.io
+                    .ByteChannel()
+            val pool = engine(c).h3
+            val marks =
+                kotlin.concurrent.atomics
+                    .AtomicReference<io.kuicksilver.ktor.client.h3.TouchedBody.Mark?>(null)
+            pool.misdirectedForTest = { mark ->
+                marks.store(mark)
+                body.writeStringUtf8(payload)
+                body.flushAndClose()
+            }
+            val left = AtomicInt(-1)
+            pool.misdirectedSettledForTest = { left.store(it) }
+            val r = withTimeout(20.seconds) { c.post("https://b.wild.test:$port/echo") { setBody(body) } }
+            assertEquals(HttpStatusCode.OK, r.status)
+            assertEquals(payload, r.bodyAsText(), "the repeat sent the whole body")
+            assertEquals(2, r.kuicksilverDiagnostics!!.attempts, "the 421 and the repeat")
+            assertEquals(0, left.load(), "no reader of the first attempt was left")
+            val mark = assertNotNull(marks.load(), "a streamed body has a mark")
+            assertFalse(assertNotNull(mark.touchedForTest).isCompleted, "no sender took a byte of the first attempt's body")
+        }
+
+    /**
+     * A raw HTTP/3 server for the 421 body race. On a connection whose first request was for a, a request for b gets a 421
+     * head at once, and the server then reads b's body to its end or the client's reset before it ends the response: no
+     * STOP_SENDING comes before the client drops the 421, so the request's head never meets one and its sender always
+     * starts. Any other POST (the repeat on b's own connection) is echoed as "host|body", any GET answered "ok". Runs
+     * [test] with the server's port.
+     */
+    private fun h3MisdirectingServer(test: suspend (Int) -> Unit) =
+        h3Test {
+            val tls =
+                io.kuicksilver.tls.tlsConfig(io.kuicksilver.tls.TlsRole.Server) {
+                    alpn = listOf("h3")
+                    identity = ClientFixtures.identity()
+                }
+            val ep =
+                io.kuicksilver.http3.Http3Endpoint.bind(
+                    io.ktor.network.sockets
+                        .InetSocketAddress("127.0.0.1", 0),
+                    io.kuicksilver.quic.QuicEndpointConfig
+                        .Builder()
+                        .apply {
+                            server =
+                                io.kuicksilver.quic.QuicServerConfig
+                                    .Builder(tls)
+                                    .build()
+                        }.build(),
+                )
+            kotlinx.coroutines.coroutineScope {
+                val serving =
+                    launch {
+                        while (true) {
+                            val conn = ep.accept()
+                            launch {
+                                var firstHost: String? = null
+                                while (true) {
+                                    val r = runCatching { conn.acceptRequest() }.getOrNull() ?: break
+                                    val host = r.authority.orEmpty().substringBefore(':')
+                                    if (firstHost == null) firstHost = host
+                                    val misdirected = firstHost == "a.wild.test" && host == "b.wild.test"
+                                    launch {
+                                        when {
+                                            misdirected -> {
+                                                val w = r.respond(421)
+                                                w.output.flush()
+                                                runCatching { r.body.readBuffer() }
+                                                runCatching { w.finish() }
+                                            }
+
+                                            r.method == "POST" -> {
+                                                val text = r.body.readBuffer().readString()
+                                                r.respond(200).apply {
+                                                    output.writeFully("$host|$text".encodeToByteArray())
+                                                    finish()
+                                                }
+                                            }
+
+                                            else -> {
+                                                r.respond(200).apply {
+                                                    output.writeFully("ok".encodeToByteArray())
+                                                    finish()
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                try {
+                    test(ep.localAddress.port)
+                } finally {
+                    serving.cancel()
+                    ep.close()
+                }
             }
         }
 

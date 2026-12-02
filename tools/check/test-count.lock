@@ -1609,6 +1609,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalesci
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.h2CoalescesAnOriginTheCertificateCovers
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.h2MisdirectedBeforeTheStreamedBodyStartedSendsItInFull
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.h2MisdirectedIsSentOnceMoreOnAConnectionOfItsOwn
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.h3AStopThatMetTheHeadsFlushLeavesABodyWrittenAtThe421Whole
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.h3CoalescesAnOriginTheCertificateCovers
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.h3MisdirectedIsSentOnceMoreOnAConnectionOfItsOwn
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.h3MisdirectedStreamedBodyNotYetSentIsSentAgain
