@@ -2144,6 +2144,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client: closing the engine no longer waits for a 0-RTT HTTP/3 connection whose handshake has not completed. Such
+  a connection is in the pool as soon as its setup returns, and the orderly close waited up to 1 s for acknowledgments,
+  plus up to 250 ms for its repeated CONNECTION_CLOSE. On a network that drops UDP (a QUIC setup that lost the race to
+  TCP) none could come, so every engine close there took about 1.25 s. Like any connection still being set up, it now
+  closes at once.
 - TLS over TCP never ends with a FIN before its `close_notify` (RFC 9846 section 6.1: "Each party MUST send a
   "close_notify" alert before closing its write side of the connection, unless it has already sent some error alert"). A
   `TlsSocket` close whose scope was cancelled while it waited behind a peer that does not read, or whose bound passed

@@ -1369,7 +1369,11 @@ internal class H3Pool(
      * server read what came before, so the close then finds room; the close's one repeat covers a close lost on its own
      * (quic-go and picoquic answer packets in their closing state; a peer that lost the close may send none). The
      * client's WebTransport sessions on a connection are closed first (WT_CLOSE_SESSION, section 6 of
-     * draft-ietf-webtrans-http3), within the same bound. Connections still being set up are not waited for.
+     * draft-ietf-webtrans-http3), within the same bound. Connections still being set up are not waited for, a 0-RTT
+     * connection whose handshake has not completed among them (its setup returns before the handshake does): only a
+     * safe method without a body goes on it before then (`goesEarly`; an upload waits for the handshake), and on a path
+     * that answers nothing (a QUIC setup that lost the race to TCP on a network that drops UDP) its wait took the whole
+     * bound and the close's repeat, about 1.25 s of every engine close there, for acknowledgments that could not come.
      */
     suspend fun closeOrderly() {
         val open =
@@ -1394,6 +1398,9 @@ internal class H3Pool(
         bound: kotlin.time.Duration,
     ) {
         val q = c.quic
+        // a 0-RTT connection still in its handshake is still being set up: not waited for (checked here, not in the loop
+        // of closeOrderly() over the connections, which keeps its ART 7 sites)
+        if (!q.isHandshakeComplete) return
         val started =
             kotlin.time.TimeSource.Monotonic
                 .markNow()
