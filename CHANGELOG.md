@@ -2154,6 +2154,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- HTTP/2 and Ktor client: a WebSocket over HTTP/2 whose END_STREAM was still in the connection's queue when the server
+  reset the stream after its complete response (`RST_STREAM` `NO_ERROR`, RFC 9113 section 8.1) or when the connection was
+  lost no longer holds its end, and `client.close()`, for the whole close wait (5 s by default). The runtime dropped the
+  queued frame without waking the wait for it to be written; that wait now ends whenever the connection drops queued
+  frames or its writer stops.
 - Ktor client: a request that picked an HTTP/3 connection just before it stalled now goes over TCP even when it is
   only counted after the stalled connection has closed. Closing the connection ended its stall monitor, and that
   removed the pool's record of the stall. The request then found no stall, looked up a connection again, and set up a

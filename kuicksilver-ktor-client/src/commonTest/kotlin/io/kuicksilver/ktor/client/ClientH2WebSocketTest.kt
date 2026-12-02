@@ -395,6 +395,77 @@ class ClientH2WebSocketTest {
         }
 
     /**
+     * The END_STREAM of a session that ended in order (both Closes, the server's END_STREAM read) is dropped from the
+     * connection's queue before it was written: by the server's RST_STREAM NO_ERROR after its complete response ([lose]
+     * false: RFC 9113 section 8.1, what the test server sends once its handler returns), or with the connection, lost
+     * ([lose] true: the test server's teardown after `client.close()`). The session's end does not wait for a write that
+     * will never come, and `client.close()` is over at once. Before, the wait for that END_STREAM to be written
+     * (H2Runtime.awaitQueuedWritten) was not woken by either drop and held the session's end, and the engine's cleanup,
+     * for the whole close wait: refusedStreamWebSocketGoesAgain took 5 s to close on Windows. Here the connection's writer
+     * is held before it takes that END_STREAM, and the close wait is 60 s.
+     */
+    private fun droppedQueuedEnd(lose: Boolean) =
+        clientTest {
+            val serverDone = CompletableDeferred<Unit>()
+            tlsH2WithSilentUdp(enableConnectProtocol = true, onRequest = { _, r ->
+                if (r.method != "CONNECT") return@tlsH2WithSilentUdp ok(r)
+                echo(r)
+                serverDone.await() // its release (RST_STREAM NO_ERROR after the complete response) waits
+            }) { port, _ ->
+                // the session's stream was given back: its end is over (H2WebSocket releases it last)
+                val sessionReleased = CompletableDeferred<Unit>()
+                val listener =
+                    object : KuicksilverEventListener() {
+                        override fun connectionReleased(
+                            request: io.ktor.client.request.HttpRequestData,
+                            protocol: HttpProtocolVersion,
+                            kept: Boolean,
+                        ) {
+                            if (request.url.encodedPath == "/ws") sessionReleased.complete(Unit)
+                        }
+                    }
+                val c = testClient(engine = { observability { eventListener = listener } }, block = { install(WebSockets) })
+                val writerGo = CompletableDeferred<Unit>()
+                try {
+                    val e = engine(c)
+                    e.h1.webSocketCloseWaitMillis = 60_000
+                    val socket = CompletableDeferred<io.ktor.network.sockets.Socket>()
+                    val output = CompletableDeferred<io.kuicksilver.http2.runtime.H2StreamOutput>()
+                    val hold = kotlin.concurrent.atomics.AtomicBoolean(false)
+                    e.h1.afterH2StartForTest = { client, tcp ->
+                        socket.complete(tcp)
+                        client.writerPassForTest = { if (hold.load()) writerGo.await() }
+                    }
+                    e.h1.h2WebSocketOutputForTest = { output.complete(it) }
+                    // the server's END_STREAM was read: ours is queued next, behind a writer held from now on
+                    e.h1.h2WebSocketClosingForTest = { if (it == "server ended") hold.store(true) }
+                    c.get("https://127.0.0.1:$port/")
+                    assertEquals(HttpProtocolVersion.HTTP_2_0 to "echo:x", c.echoOnce(port))
+                    // the session's sender handed its END_STREAM to the connection, which has not written it
+                    withTimeout(10.seconds) { output.await().done.join() }
+                    assertTrue(output.await().endedInOrder, "the session's END_STREAM is queued")
+                    assertEquals(1, e.webSockets.size, "the session's end waits for its END_STREAM to be written")
+                    assertFalse(sessionReleased.isCompleted, "the session's end waits for its END_STREAM to be written")
+                    if (lose) socket.await().close() else serverDone.complete(Unit)
+                    // the writer is still held: only the drop itself can end the wait (the close wait is 60 s)
+                    withTimeoutOrNull(5.seconds) { sessionReleased.await() }
+                        ?: fail("the session's end waited for an END_STREAM that is never written")
+                    writerGo.complete(Unit)
+                    c.close()
+                    withTimeoutOrNull(2.seconds) { e.cleanup.join() } ?: fail("the engine's close took longer than 2 s")
+                } finally {
+                    writerGo.complete(Unit)
+                    serverDone.complete(Unit)
+                    c.close()
+                }
+            }
+        }
+
+    @Test fun negative_aServerResetDroppingTheSessionsQueuedEndStreamEndsTheSession() = droppedQueuedEnd(lose = false)
+
+    @Test fun negative_aConnectionLostUnderTheSessionsQueuedEndStreamEndsTheSession() = droppedQueuedEnd(lose = true)
+
+    /**
      * A CONNECT above the server's GOAWAY was not processed (RFC 9113 section 8.7) and goes again; the connection takes no
      * new streams any more, and a WebSocket never opens an HTTP/2 connection, so the repeat goes over HTTP/1.1.
      */

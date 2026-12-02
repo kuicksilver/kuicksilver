@@ -148,6 +148,7 @@ internal fun H2ConnectionCore.connectionError(
             emit(H2Event.StreamReset(s.id, code, byPeer = false, notProcessed = s.local && !s.headersSent))
         }
     }
+    if (streams.values.any { it.out.isNotEmpty() }) queuedDropped++ // never written now: only the GOAWAY goes out
     streams.clear()
     report(code, byPeer = false, message)
 }

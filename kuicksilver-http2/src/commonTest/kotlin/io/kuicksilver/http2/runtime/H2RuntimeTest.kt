@@ -1374,6 +1374,78 @@ class H2RuntimeTest {
             a.release()
         }
 
+    /** How the END_STREAM a stream queued last is dropped before the writer wrote it ([queuedEndWaitEnds]). */
+    private enum class QueuedEndDrop {
+        /** The transport fails under a writer that has not taken it yet (held). */
+        LossUnderTheWriter,
+
+        /** The writer takes it and its write fails: the transport under it is gone. */
+        FailedWrite,
+
+        /** The server's RST_STREAM NO_ERROR after its complete response (RFC 9113 section 8.1) drops it from the queue. */
+        PeerReset,
+    }
+
+    /**
+     * A stream that ended both ways (the server's END_STREAM read, ours queued) whose END_STREAM is dropped before the
+     * writer wrote it ([drop]): [H2ClientStream.awaitQueuedWritten] returns then, as for a stream that failed. Before, the
+     * drop took the stream's queue without waking the wait (a stream complete both ways is not failed, so nothing counted),
+     * and the wait ran out its caller's bound instead: a WebSocket over HTTP/2 held the engine's close for its 5 s close
+     * wait (ClientH2WebSocketTest.refusedStreamWebSocketGoesAgain, CI on Windows). Virtual time: the wait itself has no
+     * bound, so a wait that is not woken never ends.
+     */
+    private fun queuedEndWaitEnds(drop: QueuedEndDrop) =
+        runTest {
+            val (client, server, w) = pair()
+            val serverRelease = CompletableDeferred<Unit>()
+            backgroundScope.serve(server) { r ->
+                r.respond(200)
+                r.sendBody(ByteReadChannel.Empty) // the server's END_STREAM
+                // held open (a WebSocket server reading to the client's end): its release after a complete response stops
+                // the client's side with RST_STREAM NO_ERROR (RFC 9113 section 8.1)
+                serverRelease.await()
+            }
+            assertTrue(client.tryReserve())
+            val s = client.open("POST", "https", "example.com", "/", get, endStream = false)
+            assertEquals(200, s.response().status)
+            assertTrue(s.awaitServerEnd(), "the server's END_STREAM")
+            val held = CompletableDeferred<Unit>()
+            if (drop == QueuedEndDrop.FailedWrite) {
+                w.toServer.cancel(IOException("the transport is gone")) // the next write fails
+            } else {
+                client.writerPassForTest = { held.await() } // the writer stops before it takes the next frame
+            }
+            s.sendBody(ByteReadChannel.Empty, stallMillis = null) { error("no stall") } // our END_STREAM, queued
+            val waiting = async(start = CoroutineStart.UNDISPATCHED) { s.awaitQueuedWritten() }
+            assertFalse(waiting.isCompleted, "our END_STREAM is still queued")
+            when (drop) {
+                QueuedEndDrop.LossUnderTheWriter -> {
+                    w.toClient.cancel(IOException("the transport is gone")) // the input fails
+                }
+
+                QueuedEndDrop.PeerReset -> {
+                    serverRelease.complete(Unit)
+                }
+
+                QueuedEndDrop.FailedWrite -> {}
+            }
+            runCurrent()
+            assertEquals(drop == QueuedEndDrop.PeerReset, client.isUsable, "lost unless only the stream was reset")
+            advanceTimeBy(10.seconds)
+            runCurrent()
+            assertTrue(waiting.isCompleted, "the wait ended with the drop")
+            waiting.await()
+            s.release()
+            held.complete(Unit)
+            serverRelease.complete(Unit)
+        }
+
+    @Test fun negative_aQueuedEndWaitEndsWhenTheTransportFailsUnderTheWriter() = queuedEndWaitEnds(QueuedEndDrop.LossUnderTheWriter)
+
+    @Test fun negative_aQueuedEndWaitEndsWhenTheWriteOfTheEndFails() = queuedEndWaitEnds(QueuedEndDrop.FailedWrite)
+
+    @Test fun negative_aQueuedEndWaitEndsWhenThePeerResetsTheStream() = queuedEndWaitEnds(QueuedEndDrop.PeerReset)
+
     @Test fun healthCheckIsAnsweredOrTimesOut() =
         runTest {
             val (client, _, _) = pair()
