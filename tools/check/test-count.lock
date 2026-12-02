@@ -1609,6 +1609,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalesci
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.h2CoalescesAnOriginTheCertificateCovers
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.h2MisdirectedBeforeTheStreamedBodyStartedSendsItInFull
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.h2MisdirectedIsSentOnceMoreOnAConnectionOfItsOwn
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.h3AStopThatMetTheHeadsFlushLeavesABodyWrittenAtThe421Whole
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.h3CoalescesAnOriginTheCertificateCovers
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.h3MisdirectedIsSentOnceMoreOnAConnectionOfItsOwn
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.h3MisdirectedStreamedBodyNotYetSentIsSentAgain
@@ -3047,6 +3048,7 @@ kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.ClientEarlyDataTe
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.ClientEarlyDataTest.aSlowHandshakeOnA0RttConnectionIsNoStall
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.ClientEarlyDataTest.closeCancelsAQuicSetupThatLostTheRace
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.ClientEarlyDataTest.earlyConnectionDoesNotWinTheRaceOnAnUnconfirmedNetwork
+kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.ClientEarlyDataTest.negative_aCloseDoesNotWaitForA0RttConnectionStillInItsHandshake
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.ClientEarlyDataTest.postWaitingForAFailedHandshakeFallsBack
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.ClientEarlyDataTest.postWaitingForAStalledHandshakeFallsBackInSeconds
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.ClientEarlyDataTest.reconnectResumesWith0Rtt

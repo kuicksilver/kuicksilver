@@ -15,6 +15,7 @@ import io.ktor.utils.io.writeStringUtf8
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.ktor.server.receivedEarly
 import io.kuicksilver.native.KslLoader
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -178,6 +179,72 @@ class ClientEarlyDataTest {
                     val r = c.get(url)
                     assertEquals(HttpProtocolVersion.HTTP_3_0, r.version, "${r.kuicksilverDiagnostics}")
                     assertEquals("ok", r.bodyAsText())
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /**
+     * On a loaded macOS runner [earlyConnectionDoesNotWinTheRaceOnAnUnconfirmedNetwork] took 1531 ms to close. A 0-RTT
+     * connection is in the pool before its handshake completes (its setup returns at once), and on a path that answers
+     * nothing the engine's orderly close waited the whole ORDERLY_CLOSE_TIMEOUT (1 s) for acknowledgments that could not
+     * come, then up to a probe timeout (at most 250 ms) for the close's repeat. Such a connection is still being set up,
+     * and the close does not wait for it. Forced without timing: the early GET holds the connection (so it is filed in
+     * the pool), every datagram is dropped (so its handshake cannot complete), and the close's settle hook would see it.
+     */
+    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+    @Test
+    fun negative_aCloseDoesNotWaitForA0RttConnectionStillInItsHandshake() =
+        h3Test {
+            val (server, port) =
+                testServer(configure = { http3 { earlyData { enabled = true } } }) {
+                    routing { get("/") { call.respondText("ok") } }
+                }
+            val ios = FaultyIos()
+            try {
+                val c =
+                    testClient(Http3Discovery.H3Only, engine = {
+                        http3 {
+                            earlyData { enabled = true }
+                            endpointIoForTest = { local -> ios.open(local) }
+                        }
+                    })
+                val engine = c.engine as KuicksilverEngine
+                val pool = engine.h3
+                try {
+                    val url = "https://127.0.0.1:$port/"
+                    assertEquals(HttpProtocolVersion.HTTP_3_0, c.get(url).version)
+                    assertEquals(HttpProtocolVersion.HTTP_3_0, c.get(url).version) // the ticket arrived meanwhile
+                    pool.dropConnectionsForTest().forEach { it.close() }
+                    ios.cut()
+                    val held = kotlinx.coroutines.CompletableDeferred<Unit>()
+                    pool.afterAcquireForTest = { held.complete(Unit) }
+                    val waitedFor =
+                        kotlin.concurrent.atomics
+                            .AtomicReference(emptyList<Boolean>())
+                    pool.settleStartedForTest = { conn ->
+                        val complete = conn.quic.isHandshakeComplete
+                        while (true) {
+                            val l = waitedFor.load()
+                            if (waitedFor.compareAndSet(l, l + complete)) break
+                        }
+                    }
+                    kotlinx.coroutines.coroutineScope {
+                        val call = launch { runCatching { c.get(url) } }
+                        held.await()
+                        pool.afterAcquireForTest = null
+                        val early = pool.connectionsForTest().single()
+                        assertFalse(early.quic.isHandshakeComplete, "the 0-RTT connection is still in its handshake")
+                        call.cancel()
+                        call.join()
+                        assertFalse(early.quic.closed.isCompleted, "the connection is still open when the client closes")
+                    }
+                    c.close()
+                    assertNotNull(withTimeoutOrNull(10.seconds) { engine.cleanup.join() }, "the engine's cleanup ended")
+                    assertEquals(emptyList(), waitedFor.load(), "the close waited for a connection still in its handshake")
+                } finally {
+                    c.close()
                 }
             } finally {
                 server.stop(100, 500)

@@ -361,6 +361,14 @@ internal class H2Pool(
         for (c in all) c.close()
     }
 
+    /**
+     * Test hook: replaces the wait of an `Expect: 100-continue` request's body for the server's answer (at most
+     * CONTINUE_TIMEOUT, RFC 9110 section 10.1.1), so a test holds the body back until an event (the answer itself)
+     * instead of racing a wall-clock bound.
+     */
+    @kotlin.concurrent.Volatile
+    internal var continueWaitForTest: (suspend (io.kuicksilver.http2.runtime.H2ClientStream) -> Unit)? = null
+
     /** Tests: the open connections. */
     internal fun connectionsForTest(): List<H2Conn> = lock.withLock { routes.values.flatMap { it.conns } }
 
