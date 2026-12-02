@@ -2466,7 +2466,10 @@ internal class H1Pool(
                                         },
                                 )
                             } catch (e: Throwable) {
-                                tls.close()
+                                // no close_notify went out: the connection is reset, never ended with a FIN (RFC 9846
+                                // section 6.1), and the setup's own close below leaves the socket to this end
+                                endTransport(tls, tcp)
+                                h2Owned = true
                                 throw e
                             }
                         h2Owned = true
