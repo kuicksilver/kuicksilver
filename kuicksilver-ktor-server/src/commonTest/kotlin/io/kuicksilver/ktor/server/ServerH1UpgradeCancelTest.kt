@@ -16,6 +16,8 @@ import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writeStringUtf8
+import io.kuicksilver.ktor.server.h1.pipelineResponseTakenForTest
+import io.kuicksilver.ktor.server.h1.responseFlushedForTest
 import io.kuicksilver.native.KslLoader
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -23,8 +25,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlin.coroutines.CoroutineContext
+import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
@@ -35,12 +39,29 @@ import kotlin.time.Duration.Companion.seconds
  * cancelled call no longer waited for) could be inside a write of it: ktor-io moves a channel's write buffer in that call
  * without a lock. The output is now cancelled instead, which touches neither buffer, and a session cut by a cancellation
  * ends with a reset, not with the FIN of a stream that ended whole.
+ *
+ * Which of the two ends the client sees depends on whether the connection's writer had moved any of the response before the
+ * cancel: a response that failed before its first byte went out ends the connection cleanly (the pipeline's
+ * FailedBeforeItsFirstByte, KTOR-10037), and the client then reads nothing at all, not even the 101, which no client can take
+ * for a whole session. Both orders are forced here with the pipeline's test hooks: unforced, a slow emulator met the second
+ * order, and the test read its empty clean end as a whole session.
  */
 class ServerH1UpgradeCancelTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
+    @AfterTest fun resetHooks() {
+        responseFlushedForTest = null
+        pipelineResponseTakenForTest = null
+    }
+
     /** How the session's last write ended. */
     private val sessionEnd = CompletableDeferred<Throwable>()
+
+    /** Awaited by the handler once the session has written, before it cancels the call's response. */
+    private var beforeTheCancel: suspend () -> Unit = {}
+
+    /** Completed once the handler's cancel of the response has returned (the response's output is cancelled by then). */
+    private val cancelDone = Job()
 
     private val routes: Application.() -> Unit = {
         routing {
@@ -77,13 +98,16 @@ class ServerH1UpgradeCancelTest {
                         )
                     }
                 writing.await()
+                beforeTheCancel()
                 responding.cancel() // the call's response is cancelled while the session writes
                 responding.join()
+                cancelDone.complete()
             }
         }
     }
 
-    @Test fun negative_anUpgradeCancelledUnderItsWritingSessionEndsWithAReset() =
+    /** Runs the upgrade against a server and hands [check] how the client's raw read of the connection ended. */
+    private fun upgradeAndCancel(check: suspend (read: Result<String>) -> Unit) =
         serverTest {
             val server =
                 embeddedServer(Kuicksilver, configure = {
@@ -105,7 +129,7 @@ class ServerH1UpgradeCancelTest {
                             rawHttp(port, "GET /up HTTP/1.1\r\nHost: s\r\nConnection: Upgrade\r\nUpgrade: foo\r\n\r\n", tls = null)
                         }
                     }
-                assertTrue(read.isFailure, "the cut session ended cleanly, as if whole: ${read.getOrNull()?.take(80)}")
+                check(read)
                 val end = withTimeout(10.seconds) { sessionEnd.await() }
                 val cancelled =
                     generateSequence(end) { it.cause }.any {
@@ -118,4 +142,27 @@ class ServerH1UpgradeCancelTest {
                 server.stop(100, 500)
             }
         }
+
+    @Test fun negative_anUpgradeCancelledUnderItsWritingSessionEndsWithAReset() {
+        // the order where part of the response is out: the cancel comes after the writer's first flush to the connection,
+        // which may carry only the 101 head (the session's bytes may follow it or not): any part out must end with a reset
+        val onTheWire = Job()
+        responseFlushedForTest = { onTheWire.complete() }
+        beforeTheCancel = { onTheWire.join() }
+        upgradeAndCancel { read ->
+            assertTrue(read.isFailure, "the cut session ended cleanly, as if whole: ${read.getOrNull()?.take(80)}")
+        }
+    }
+
+    @Test fun negative_anUpgradeCancelledBeforeItsFirstByteWentOutSendsNothing() {
+        // the losing order (an empty read with a clean end on a slow emulator): the connection's writer takes the response
+        // only after the cancel, so none of it (the 101 head, the session's first bytes) ever goes out, and the connection
+        // ends cleanly with nothing sent. The hook runs inside the writer's idle-timeout completedWithin, which it cannot
+        // trip: the handler cancels as soon as the session has written, with no wait of its own
+        pipelineResponseTakenForTest = { cancelDone.join() }
+        upgradeAndCancel { read ->
+            assertTrue(read.isSuccess, "a response none of which went out reset the connection: ${read.exceptionOrNull()}")
+            assertEquals("", read.getOrThrow(), "part of a cut upgrade went out and then ended cleanly, as if whole")
+        }
+    }
 }
