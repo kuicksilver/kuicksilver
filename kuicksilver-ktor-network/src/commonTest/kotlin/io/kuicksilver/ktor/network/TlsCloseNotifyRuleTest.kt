@@ -24,10 +24,12 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.test.fail
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -239,7 +241,10 @@ class TlsCloseNotifyRuleTest {
                     // would still get its close_notify out in time
                     if (bound != null) withTimeout(bound + 20.seconds) { c.socketContext.join() }
                     readOn.complete(Unit)
-                    assertEquals("reset", withTimeout(30.seconds) { seen.await() }, "how the client's stream ended")
+                    val end =
+                        withTimeoutOrNull(30.seconds) { seen.await() }
+                            ?: fail("no end of the client's stream: client ${rawStateForTest(c)}; server ${rawStateForTest(s)}")
+                    assertEquals("reset", end, "how the client's stream ended")
                 } finally {
                     c.abort()
                 }
