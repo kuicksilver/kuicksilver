@@ -8,12 +8,18 @@ import io.ktor.websocket.readReason
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CompletableJob
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlin.concurrent.atomics.AtomicInt
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -26,7 +32,58 @@ import kotlin.time.Duration.Companion.seconds
  * [WebSocketLifetime]: the session's coroutines outlive a call cancelled after the session's own Close was queued (within
  * the close wait), and only then; a call that ends in order waits for them as before.
  */
+@OptIn(ExperimentalAtomicApi::class)
 class WebSocketLifetimeTest {
+    /**
+     * Dispatchers.Default, with the test choosing when a coroutine dispatched meanwhile runs: at once on the dispatching
+     * thread ([inline]), or only once [release]d ([hold]).
+     */
+    private class SteeredDispatcher : CoroutineDispatcher() {
+        private val mode = AtomicInt(DEFAULT)
+        private val held = Channel<Runnable>(Channel.UNLIMITED)
+
+        override fun dispatch(
+            context: CoroutineContext,
+            block: Runnable,
+        ) {
+            when (mode.load()) {
+                INLINE -> {
+                    block.run()
+                }
+
+                HELD -> {
+                    held.trySend(block).getOrThrow()
+                    // a release() between the mode read and the send drained before this block was queued
+                    if (mode.load() != HELD) drain()
+                }
+
+                else -> {
+                    Dispatchers.Default.dispatch(context, block)
+                }
+            }
+        }
+
+        fun inline() = mode.store(INLINE)
+
+        fun hold() = mode.store(HELD)
+
+        /** Back to Dispatchers.Default; what was held goes there now. */
+        fun release() {
+            mode.store(DEFAULT)
+            drain()
+        }
+
+        private fun drain() {
+            while (true) Dispatchers.Default.dispatch(EmptyCoroutineContext, held.tryReceive().getOrNull() ?: break)
+        }
+
+        private companion object {
+            const val DEFAULT = 0
+            const val INLINE = 1
+            const val HELD = 2
+        }
+    }
+
     /** A session whose outgoing frames go nowhere: only what passes through [WebSocketLifetime.watch] matters here. */
     private class NullSession(
         override val coroutineContext: CoroutineContext,
@@ -62,6 +119,8 @@ class WebSocketLifetimeTest {
         watched: Boolean = true,
         /** The call's job; a test may put a completion handler on it ahead of the lifetime's. */
         val call: CompletableJob = Job(),
+        /** The call's dispatcher, when the test steers it ([SteeredDispatcher]); else none (Dispatchers.Default). */
+        dispatcher: CoroutineDispatcher? = null,
     ) {
         /** The engine's in-flight job of the call: it waits for the session's end. */
         val inFlight = Job()
@@ -72,7 +131,7 @@ class WebSocketLifetimeTest {
                     WebSocketCallTrack(inFlight, EngineEvents(listener, io.kuicksilver.quic.KuicksilverLogger.None)),
                 )
             }
-        val lifetime = WebSocketLifetime(data, call, closeWait)
+        val lifetime = WebSocketLifetime(data, if (dispatcher == null) call else call + dispatcher, closeWait)
         val ended = CompletableDeferred<Throwable?>()
 
         // the session's writer: runs until released (or cancelled)
@@ -130,23 +189,65 @@ class WebSocketLifetimeTest {
      * the handlers on the thread that completed the job, and a `join()` that finds the final state returns at once. The
      * lifetime's Close for the ended call comes from such a handler, so it may follow the end of `join()`: here the thread
      * that completes the call is held in a handler ahead of the lifetime's. The Close comes once it runs, and only one.
-     * Before, the test above read [WebSocketLifetime.ownCloseQueued] right after `join()` and failed when the handler had
-     * not run yet (Android 35, CI run 10).
+     *
+     * The call completes on the thread that ends its last child (the lifetime's, under the call's dispatcher). That child
+     * resumes from its cancellation on that dispatcher, so it may end before the cancelling `cancel()` waits for it, and
+     * the call then completes inside `cancel()`, on the test's thread (CI run 11, linux arm64: the held handler blocked the
+     * test there, the lifetime's ran before the check). The child's run is held here until `cancel()` returned.
      */
     @Test fun negative_theCloseForACancelledCallMayFollowTheCallsJoin(): Unit =
         runBlocking {
             withTimeout(10.seconds) {
                 val call = Job()
+                val entered = CompletableDeferred<Unit>()
                 val held = CompletableDeferred<Unit>()
-                // ahead of the lifetime's handler (registered by Setup), on the thread that completes the call (the lifetime's
-                // child of the call ends on Dispatchers.Default); bounded, so a call completed on this thread fails, not hangs
-                call.invokeOnCompletion { runBlocking { kotlinx.coroutines.withTimeoutOrNull(5.seconds) { held.await() } } }
-                val s = Setup(call = call)
-                s.call.cancel(CancellationException("the application gave up"))
-                while (!s.call.isCompleted) kotlinx.coroutines.yield()
-                assertFalse(s.lifetime.ownCloseQueued, "the call is completed, its handlers have not run yet")
-                held.complete(Unit)
+                // ahead of the lifetime's handler (registered by Setup), on the thread that completes the call; bounded, and
+                // released in the finally below, so a failing test does not keep a Dispatchers.Default thread
+                call.invokeOnCompletion {
+                    entered.complete(Unit)
+                    runBlocking { kotlinx.coroutines.withTimeoutOrNull(30.seconds) { held.await() } }
+                }
+                val steer = SteeredDispatcher()
+                val s = Setup(call = call, dispatcher = steer)
+                try {
+                    steer.hold()
+                    s.call.cancel(CancellationException("the application gave up"))
+                    assertFalse(s.call.isCompleted, "the call waits for the lifetime's child, which has not run yet")
+                    steer.release() // the child ends on Dispatchers.Default and completes the call there
+                    entered.await()
+                    assertTrue(s.call.isCompleted)
+                    s.call.join() // returns at once
+                    assertFalse(s.lifetime.ownCloseQueued, "the call is completed, the lifetime's handler has not run yet")
+                } finally {
+                    steer.release() // a no-op once released above; on a failure it does not leave the child suspended
+                    held.complete(Unit)
+                }
                 assertGoingAwayOnce(s)
+                s.release.complete(Unit)
+                s.writer.join()
+                assertNull(s.ended.await(), "the session ended in order")
+            }
+        }
+
+    /**
+     * The lifetime's child of the call ends before the call waits for it (forced here: its cancellation runs at once on
+     * the cancelling thread), so the call completes inside `cancel()` and its handlers run there: the session still gets
+     * its Close, 1001 Going Away (RFC 6455 sections 7.1.7 and 7.4.1), queued before `cancel()` returned. That a second
+     * Close is never queued is the claim's compare-and-set, which [negative_anApplicationsCloseFromAFinallyKeepsItsCode]
+     * exercises.
+     */
+    @Test fun negative_aCallCompletedOnTheCancellingThreadStillClosesTheSession(): Unit =
+        runBlocking {
+            withTimeout(10.seconds) {
+                val steer = SteeredDispatcher()
+                val s = Setup(dispatcher = steer)
+                steer.inline()
+                s.call.cancel(CancellationException("the application gave up"))
+                steer.release()
+                assertTrue(s.call.isCompleted, "completed inside cancel(): its child had ended")
+                assertTrue(s.lifetime.ownCloseQueued, "its handlers ran on this thread, before cancel() returned")
+                assertGoingAwayOnce(s)
+                assertTrue(s.writer.isActive, "the writer goes on to write it")
                 s.release.complete(Unit)
                 s.writer.join()
                 assertNull(s.ended.await(), "the session ended in order")
