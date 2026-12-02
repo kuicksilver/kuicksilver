@@ -335,9 +335,8 @@ public class TlsSocket private constructor(
             // this side ended the socket ([abortTls] ends the session under the relay, a failed stream of the application's
             // as well): the channel fails with that end, not with what the ended session reports ("connection closed").
             // A failure of the transport is reported as the session saw it. The socket's cancellation is this side's end as
-            // well: it ends the session, whose input then fails with "connection closed" when its reader pump was cancelled
-            // before it ran (TlsConnection.ended()), and a relay that met that before the link to the cancellation reported
-            // it as the session's failure
+            // well: it ends the session, whose input may fail with "connection closed" (the session closed as well), and a
+            // relay that met that before the link to the cancellation reported it as the session's failure
             if (localEnd || socketCancelling()) {
                 readDelivery.fail(channel, ended() ?: readEnd())
                 throw CancellationException("the TLS socket is closed", e)

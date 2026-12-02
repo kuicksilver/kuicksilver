@@ -2154,7 +2154,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   session before the cancellation reached them. The read channel failed with the session's `connection closed` (a
   `TlsException`, which reads as the peer's or the transport's failure), and the write pump took the closed output for a
   transport failure: it ended the connection as a failed one, and every later channel of the socket reported that
-  failure instead of this side's end. Seen on a slow Android 7.0 emulator, where the session's reader pump was cancelled before it first ran.
+  failure instead of this side's end. The write side's race was on every platform (the session's end always failed its
+  output with that failure); the read side's was seen on a slow Android 7.0 emulator, where the session's reader pump
+  was cancelled before it first ran.
 
 - Ktor server: a call cancelled under its handler over HTTP/1.1 or HTTP/2 (the client's RST_STREAM, such as a browser's
   CANCEL as it leaves a page, RFC 9113 section 8.7; the client's connection gone; the server's stop) is no longer logged
