@@ -789,7 +789,7 @@ internal class H3Pool(
     /** Liveness PINGs the stall monitors sent (tests). */
     internal val stallPingsForTest = kotlin.concurrent.atomics.AtomicLong(0)
 
-    /** A stall monitor ended with its connection, with whether that lowered a stall's backoff (tests). */
+    /** A stall monitor ended with its connection and its stall mark is gone, with whether that lowered a stall's backoff (tests). */
     internal var stallMonitorEndedForTest: ((Boolean) -> Unit)? = null
 
     /** Wake-ups of the stall monitors' loops (tests). */
@@ -843,9 +843,9 @@ internal class H3Pool(
                 monitors[conn] = m
                 stallMonitorsForTest.update { it + 1 }
                 H3StallMonitor.launch(monitorScope, m) { lowered ->
-                    stallMonitorEndedForTest?.invoke(lowered)
                     stallMonitorsForTest.update { it - 1 }
                     stalledConnections.update { it - conn }
+                    stallMonitorEndedForTest?.invoke(lowered)
                     monitorScope.launch { monitorsLock.withLock { monitors.remove(conn) } }
                 }
             }
