@@ -7254,6 +7254,7 @@ kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TicketKeysTest.negative_otherE
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.Tls12ResumptionWindowTest.negative_tls12SessionNotResumedPastTheFirstTicketsLifetime
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TlsCancelInputTest.aServerDropsUntilTheClientsCloseNotify
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TlsCancelInputTest.aTicketReadBeforeTheCutIsStored
+kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TlsCancelInputTest.negative_aCancelWithoutACauseIsNoCleanEnd
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TlsCancelInputTest.negative_aClientStopsDroppingPastTheBound
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TlsConfigTest.ccm8RejectedInQuic
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TlsConfigTest.clientServerNameIsValidated

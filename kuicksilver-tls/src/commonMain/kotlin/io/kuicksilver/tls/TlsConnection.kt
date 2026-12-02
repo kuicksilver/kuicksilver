@@ -1897,7 +1897,9 @@ private class DeliverThenFail(
     }
 
     override fun cancel(cause: Throwable?) {
-        inner.cancel(keptCause(cause)) // the application's or cancelInput's cause, a job's own cancellation too
+        // the application's or cancelInput's cause, a job's own cancellation too. Never none: ktor-io takes a cancel without
+        // a cause for a clean close, and a clean end of this input is the peer's close_notify alone (RFC 9846 section 6.1)
+        inner.cancel(keptCause(cause) ?: kotlinx.io.IOException("the session's input was cancelled"))
     }
 }
 

@@ -160,7 +160,8 @@ public class TlsSocket private constructor(
     /**
      * Opens the channel of the peer's plaintext, once per socket. It ends cleanly at the peer's `close_notify`: then
      * `isClosedForRead` becomes true once its bytes are read, and reads return -1, whatever this side does to the socket
-     * afterwards (a `close`, an `abort`, a reset the write pump meets). When the session ends otherwise before
+     * afterwards (a `close`, an `abort`, a reset the write pump meets; one that races the arrival of `close_notify` may
+     * report the end as a failure, never the reverse). When the session ends otherwise before
      * `close_notify` (a record that does not authenticate, a fatal alert, a reset, the socket closed or aborted by this
      * side), the plaintext received before the failure stays readable, and every read past it throws the failure: a
      * [ClosedByteChannelException] whose cause is the session's [TlsException] (a [ConnectionEndedException] when this side
@@ -292,8 +293,16 @@ public class TlsSocket private constructor(
         // end reaches the relay through [endRelay] (close, abort) or the end of the session's input instead
         if (coroutineContext[Job]?.isActive == false) return closedForReading(channel, ended() ?: readEnd())
         val relayParent = Job()
-        beforeReadAttachForTest?.invoke()
-        val job = relayTo(channel, relayParent)
+        val job =
+            try {
+                beforeReadAttachForTest?.invoke()
+                relayTo(channel, relayParent)
+            } catch (e: Throwable) {
+                // no relay reads for the channel: the socket's one read channel is not used up
+                @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+                readAttached.store(false)
+                throw e
+            }
         afterReadRelayStartForTest?.invoke(job)
         attachedReader = job
         // an end that came meanwhile (a close, an abort, a failed transport) may have looked for the relay before it was
@@ -345,9 +354,10 @@ public class TlsSocket private constructor(
      * Stops [relay] for the socket's end: its channel fails with [cause] first, so that the relay's cancellation, which the
      * channel would otherwise take as its cause, finds it closed (ktor's channels keep their first cause). It may be called
      * before the relay ran at all, and more than once. A channel of [openReadChannel] keeps what the relay delivered
-     * before readable, and fails the reads past it with [cause] (`ReadDelivery.failFromOutside`): cancelled, a read that
-     * came after the end saw a clean one (-1), also for a transport failure the write pump met first ([abortTls]). A
-     * relay that already ended at the peer's close_notify keeps that clean end: [cause] is not recorded then.
+     * before readable, and fails the reads past it with [cause] (`ReadDelivery.failFromOutside`), also for a transport
+     * failure the write pump met first ([abortTls]); a cancel would have dropped those bytes and let a later read see a
+     * clean end (-1). A relay that already ended at the peer's close_notify keeps that clean end: [cause] is not recorded
+     * then.
      */
     private fun endRelay(
         relay: WriterJob,

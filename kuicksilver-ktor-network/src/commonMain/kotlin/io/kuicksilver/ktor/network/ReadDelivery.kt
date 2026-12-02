@@ -85,7 +85,8 @@ internal class ReadDelivery {
     /**
      * [fail] from outside the loop that writes into [channel] (the socket's end stops that loop from another thread): what
      * the channel holds already stays readable when it [delivers], and the reads past it fail with [cause], as after [fail].
-     * Any other channel is cancelled, as ktor's sockets do. Never suspends.
+     * Any other channel is cancelled, as ktor's sockets do (a TlsSocket attaches no other: it refuses ktor's). Never
+     * suspends.
      */
     fun failFromOutside(
         channel: ByteReadChannel,

@@ -9226,7 +9226,8 @@ socket.close()   // sends close_notify, then closes the TCP socket
 
 `openReadChannel()` here is `TlsSocket.openReadChannel()`, a member of the socket that hides ktor's extension of the
 same name (no `io.ktor.network.sockets.openReadChannel` import is needed). It ends cleanly only at the peer's
-`close_notify`, and that clean end stays, whatever the socket does afterwards. A session that ends otherwise before
+`close_notify`, and that clean end stays, whatever the socket does afterwards (a `close()` or `abort()` that races the
+arrival of `close_notify` may report the end as a failure, never the reverse). A session that ends otherwise before
 `close_notify` (a record that does not authenticate, a fatal alert, a reset, or this side's `close()` or `abort()`) is
 never a clean end. The plaintext received before the failure stays readable, and every read after it throws the
 failure, whichever ktor helper reads: `readAvailable`, `read {}`, `peek`, `discard`, `copyTo`, `readRemaining`,
