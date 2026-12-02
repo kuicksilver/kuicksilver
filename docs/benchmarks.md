@@ -723,6 +723,13 @@ with the peer's (`transport:parameters_set`) were kept in a field of the core fo
 traced or not, and the core held 33 928 B (on the macOS CI runner too), over the 33 900 B ceiling. They wait in the
 trace now (`QlogWriter.pendingLocalTp`) until it logs them, so an untraced core holds none of it.
 
+The core holds 33 864 B since 2026-12-02 (every run): +120 B of fields from three fixes, a write taking no byte past
+the peer's credit (each stream's scheduling group, turn and refusal marks, on the four crypto streams too; the stream
+manager's unsent count), the draining period freeing the keys at once (the TLS facts kept past the release) and the
+closing period's PTO. Before that it held 34 072 B (on the macOS CI runner too), over the ceiling: the two sets of
+writers refused for credit or buffer room and the WebTransport scheduling-group map were made up front; they are made
+by their first entry now and let go once empty. The HTTP/3 connection measured 79 096 B in that run (79 280 B with them).
+
 The HTTP/3 connection measured 78 000-78 560 B in 15 runs the same day (78 720 B on the macOS CI runner while the
 core still held the parameters, 78 536 B without them). The floor is the table's; the 560 B spread is timing: a stream
 ticker's second channel segment (312 B), the packet builder's writer still pointing at the endpoint's last batch slot
