@@ -187,6 +187,12 @@ public class TlsSocket private constructor(
     /** Runs in [attachForWriting] between its checks and the pump's publication (tests: a close or an abort there). */
     @Volatile internal var beforeWriteAttachForTest: (() -> Unit)? = null
 
+    /** Runs in [attachForReading] once the relay started, before its publication and the link to the socket's cancellation. */
+    @Volatile internal var afterReadRelayStartForTest: ((WriterJob) -> Unit)? = null
+
+    /** Runs in [attachForWriting] once the pump started, before its publication and the link to the socket's cancellation. */
+    @Volatile internal var afterWritePumpStartForTest: ((ReaderJob) -> Unit)? = null
+
     /**
      * Runs in the write pump once the application's channel has content, before the pump takes it (tests: the channel
      * failed and the socket closed there).
@@ -230,6 +236,7 @@ public class TlsSocket private constructor(
         val relayParent = Job()
         beforeReadAttachForTest?.invoke()
         val job = relayTo(channel, relayParent)
+        afterReadRelayStartForTest?.invoke(job)
         attachedReader = job
         // an end that came meanwhile (a close, an abort, a failed transport) may have looked for the relay before it was
         // set: it ends here then (both sides set their own flag before they read the other's, so one of them sees the
@@ -327,9 +334,12 @@ public class TlsSocket private constructor(
         } catch (e: Throwable) {
             // this side ended the socket ([abortTls] ends the session under the relay, a failed stream of the application's
             // as well): the channel fails with that end, not with what the ended session reports ("connection closed").
-            // A failure of the transport is reported as the session saw it
-            if (localEnd) {
-                readDelivery.fail(channel, readEnd())
+            // A failure of the transport is reported as the session saw it. The socket's cancellation is this side's end as
+            // well: it ends the session, whose input then fails with "connection closed" when its reader pump was cancelled
+            // before it ran (TlsConnection.ended()), and a relay that met that before the link to the cancellation reported
+            // it as the session's failure
+            if (localEnd || socketCancelling()) {
+                readDelivery.fail(channel, ended() ?: readEnd())
                 throw CancellationException("the TLS socket is closed", e)
             }
             val failure = if (e is ClosedByteChannelException) e.sessionFailure() else e
@@ -469,9 +479,10 @@ public class TlsSocket private constructor(
                             if (closeBegun || localEnd || socketCancelling()) channel.cancel(keptCause(pumpEndCause()))
                         }
 
-                        // the session's output ended under this side's end (an abort closes it under the pump): no stream
-                        // failed, and the application's channel gets that end, not the closed output's "connection closed"
-                        closeBegun || localEnd -> {
+                        // the session's output ended under this side's end (an abort closes it under the pump, the socket's
+                        // cancellation ends the session before the link to it ran): no stream failed, and the application's
+                        // channel gets that end, not the closed output's "connection closed"
+                        closeBegun || localEnd || socketCancelling() -> {
                             channel.cancel(keptCause(pumpEndCause()))
                         }
 
@@ -485,6 +496,7 @@ public class TlsSocket private constructor(
                 tls.output.flushAndClose()
             }
         pump.job.invokeOnCompletion { pumpParent.complete() }
+        afterWritePumpStartForTest?.invoke(pump)
         attachedChannel = channel
         attachedWriter = pump
         // an end that came meanwhile may have looked for the pump before it was set: it ends here then, without a failed

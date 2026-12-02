@@ -65,6 +65,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 internal val testCa = Certificate(TestCerts.testCa)
 
@@ -572,6 +573,70 @@ class SocketTlsTest {
                 }
             }
         }
+
+    /**
+     * The socket's context cancelled before an attach, and the relay or the write pump that starts then meets the session
+     * the cancellation ended ("connection closed", a failure, not a cancellation) before the link to the socket's
+     * cancellation ends it: forced here, the order a slow device (an API 24 emulator) took. The channel still fails with
+     * the LocalClose, not with the ended session's failure, and the write side fails no stream (the transport's failure,
+     * which would name the peer's end).
+     */
+    @Test fun negative_aContextCancelledBeforeTheLinkIsALocalClose(): Unit =
+        runBlocking {
+            for (write in listOf(false, true)) {
+                val srv = LoopbackServer.start { s -> runCatching { s.openReadChannel().readAvailable(ByteArray(1), 0, 1) } }
+                val scope = Job()
+                try {
+                    val c = withTimeout(20.seconds) { srv.client(context = scope) }
+                    try {
+                        if (write) {
+                            val ch = ByteChannel()
+                            ch.writeFully(ByteArray(10), 0, 10)
+                            ch.flush()
+                            c.beforeWriteAttachForTest = {
+                                scope.cancel()
+                                spinUntil("the session's output ended") { c.tls.output.isClosedForWrite }
+                            }
+                            c.afterWritePumpStartForTest = { pump -> spinUntil("the pump ended") { pump.job.isCompleted } }
+                            val pump = c.attachForWriting(ch)
+                            withTimeout(10.seconds) { pump.job.join() }
+                            val end =
+                                generateSequence(ch.closedCause) { it.cause }.filterIsInstance<ConnectionEndedException>().firstOrNull()
+                            assertIs<ConnectionEndedException.LocalClose>(end, "the write channel's cause ${ch.closedCause}")
+                            assertEquals("the TLS socket is closed: nothing more is written", end.message)
+                            // no stream failed: a failTls would have taken the closed output for the transport's failure,
+                            // and a read channel opened now would get that instead of this side's end
+                            assertLocalClose(c.openReadChannel())
+                        } else {
+                            c.beforeReadAttachForTest = {
+                                // the session's reader pump cancelled before it first ran (the pumps start as the handshake
+                                // returns): its own catch never ran, and the session's end failed the input with "connection
+                                // closed" (TlsConnection.ended(), as its close() here does), not with a cancellation
+                                c.tls.close()
+                                scope.cancel()
+                                spinUntil("the session's input ended") { c.tls.input.isClosedForRead }
+                            }
+                            c.afterReadRelayStartForTest = { relay -> spinUntil("the relay ended") { relay.job.isCompleted } }
+                            assertLocalClose(c.openReadChannel())
+                        }
+                    } finally {
+                        c.abort()
+                    }
+                    srv.awaitHandler(true)
+                } finally {
+                    srv.close()
+                }
+            }
+        }
+
+    /** Waits on this thread (a test hook, outside any coroutine) for [done], 10 s at most. */
+    private fun spinUntil(
+        what: String,
+        done: () -> Boolean,
+    ) {
+        val deadline = TimeSource.Monotonic.markNow() + 10.seconds
+        while (!done()) check(deadline.hasNotPassedNow()) { "timed out waiting: $what" }
+    }
 
     /** A write on [w] fails with the write side's LocalClose, never a cancellation. */
     private suspend fun assertWriteLocalClose(w: ByteWriteChannel) {
