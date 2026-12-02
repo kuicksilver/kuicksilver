@@ -357,7 +357,7 @@ class ClientCoalescingTest {
      * 100-continue` waits for): no byte of it was taken, so the repeat on b's own connection sends all of it (RFC 9110
      * section 15.5.20), and the call does not fail with H3BodyConsumed. The coalesced attempt's wait is the answer itself
      * ([io.kuicksilver.ktor.client.h2.H2Pool.continueWaitForTest]), not CONTINUE_TIMEOUT's 1 s, which a loaded runner's
-     * 421 missed (CI run 9, JDK 25): the body then started first and the call rightly failed with H3BodyConsumed.
+     * 421 missed (on a loaded runner): the body then started first and the call rightly failed with H3BodyConsumed.
      */
     @Test fun h2MisdirectedBeforeTheStreamedBodyStartedSendsItInFull() =
         clientTest {
@@ -368,7 +368,8 @@ class ClientCoalescingTest {
                     val first = kotlin.concurrent.atomics.AtomicBoolean(true)
                     // the coalesced attempt waits for the 421 however late it comes; the repeat keeps the engine's bound
                     engine(c).h1.h2.continueWaitForTest = { s ->
-                        s.awaitAnswer(if (first.compareAndSet(true, false)) Long.MAX_VALUE else 1000L)
+                        val coalesced = first.compareAndSet(true, false)
+                        if (coalesced) withTimeout(10.seconds) { s.awaitAnswer(Long.MAX_VALUE) } else s.awaitAnswer(1000L)
                     }
                     val r =
                         c.post("https://b.wild.test:$port/") {
@@ -1296,7 +1297,7 @@ class ClientCoalescingTest {
      *
      * The server ([h3MisdirectingServer]) answers 421 without stopping the request: the engine's own 421 comes with a
      * STOP_SENDING (H3_NO_ERROR, RFC 9114 section 4.1), and when that stop met the client's flush of the request's head
-     * no sender was ever started (CI run 9, JDK 25: the sender's side waited 10 s for a byte nobody would take). That
+     * no sender was ever started (on a loaded runner the sender's side waited 10 s for a byte nobody would take). That
      * third order, where the body is repeated whole, is [h3AStopThatMetTheHeadsFlushLeavesABodyWrittenAtThe421Whole].
      */
     @Test fun negative_h3ABodyWrittenAsThe421IsHandledIsRepeatedWholeOrNotAtAll() =
@@ -1338,7 +1339,7 @@ class ClientCoalescingTest {
         }
 
     /**
-     * The order CI run 9 met: the engine's 421 and its STOP_SENDING (H3_NO_ERROR) come while the client flushes b's head on
+     * The order a loaded runner met: the engine's 421 and its STOP_SENDING (H3_NO_ERROR) come while the client flushes b's head on
      * a's connection ([h3StopOnAnotherOriginsConnection] holds the flush until the stop closed the stream's output), so no
      * sender is started; the application then writes its whole body while the 421 is handled. Not a byte was taken (no
      * sender took one, before or after the decision), so the repeat on b's own connection sends all of it (RFC 9110 section

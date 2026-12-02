@@ -186,7 +186,7 @@ class ClientEarlyDataTest {
         }
 
     /**
-     * CI run 9 (apple, JVM): [earlyConnectionDoesNotWinTheRaceOnAnUnconfirmedNetwork] took 1531 ms to close. A 0-RTT
+     * On a loaded macOS runner [earlyConnectionDoesNotWinTheRaceOnAnUnconfirmedNetwork] took 1531 ms to close. A 0-RTT
      * connection is in the pool before its handshake completes (its setup returns at once), and on a path that answers
      * nothing the engine's orderly close waited the whole ORDERLY_CLOSE_TIMEOUT (1 s) for acknowledgments that could not
      * come, then up to a probe timeout (at most 250 ms) for the close's repeat. Such a connection is still being set up,
@@ -194,7 +194,8 @@ class ClientEarlyDataTest {
      * the pool), every datagram is dropped (so its handshake cannot complete), and the close's settle hook would see it.
      */
     @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
-    @Test fun negative_aCloseDoesNotWaitForA0RttConnectionStillInItsHandshake() =
+    @Test
+    fun negative_aCloseDoesNotWaitForA0RttConnectionStillInItsHandshake() =
         h3Test {
             val (server, port) =
                 testServer(configure = { http3 { earlyData { enabled = true } } }) {
