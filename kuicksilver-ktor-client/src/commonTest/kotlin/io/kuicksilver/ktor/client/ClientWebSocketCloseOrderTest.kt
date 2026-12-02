@@ -1115,8 +1115,9 @@ class ClientWebSocketCloseOrderTest {
                 if (slowHeldEnd != null) {
                     e.webSockets.heldEndForTest = { bound ->
                         heldBound.complete(bound)
-                        val started = kotlin.time.TimeSource.Monotonic
-                            .markNow()
+                        val started =
+                            kotlin.time.TimeSource.Monotonic
+                                .markNow()
                         try {
                             slowHeldEnd()
                             slowEnded.complete(Unit)
@@ -1144,7 +1145,10 @@ class ClientWebSocketCloseOrderTest {
                 // Asserted on the bound itself and on when it cut the end, not on the wall clock: a host that stalls the
                 // 50 ms end past the grace (a loaded CI runner) cuts it at its bound, which is the engine's right
                 if (slowHeldEnd != null) {
-                    assertTrue(heldBound.isCompleted, "the held end's in-order end never ran (no bound left, or the held end was over before)")
+                    assertTrue(
+                        heldBound.isCompleted,
+                        "the held end's in-order end never ran (no bound left, or the held end was over before)",
+                    )
                     val bound = heldBound.await()
                     assertTrue(bound >= e.webSockets.hurryGraceMillis, "the held end's in-order end got $bound ms, less than the grace")
                     if (!slowEnded.isCompleted) {
