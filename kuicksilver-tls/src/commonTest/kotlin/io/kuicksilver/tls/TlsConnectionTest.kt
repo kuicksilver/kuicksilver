@@ -730,6 +730,55 @@ class TlsConnectionTest {
         }
 
     /**
+     * A connection whose job is cancelled before its reader pump first ran (the pumps start as the handshake returns; a slow
+     * device schedules them late): the pump never reaches its own catch, and the end of the connection's job fails the
+     * channels. They fail with the cancellation, as [TlsConnection.input] promises, kept on every runtime, never with a
+     * TlsException ("connection closed"), which reads as the peer's or the transport's end.
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun negative_aJobCancelledBeforeTheReaderPumpRanFailsTheChannelsWithTheCancellation(): Unit =
+        runBlocking {
+            val pair = ChannelPair()
+            val clientJob = kotlinx.coroutines.Job()
+            val held = CompletableDeferred<Unit>()
+            TlsConnection.readerPumpStartForTest = { c ->
+                if (c.contextForTest.config.role == TlsRole.Client) {
+                    held.complete(Unit)
+                    kotlinx.coroutines.awaitCancellation()
+                }
+            }
+            try {
+                val (c, s) =
+                    withTimeout(20.seconds) {
+                        val c =
+                            async(
+                                Dispatchers.Default,
+                            ) { TlsConnection.client(pair.clientIn, pair.clientOut, TcpFixtures.client(), clientJob) }
+                        val s = async(Dispatchers.Default) { TlsConnection.server(pair.serverIn, pair.serverOut, TcpFixtures.server()) }
+                        c.await() to s.await()
+                    }
+                try {
+                    withTimeout(10.seconds) { held.await() }
+                    clientJob.cancel()
+                    withTimeout(10.seconds) { while (!c.input.isClosedForRead) runCatching { c.input.awaitContent() } }
+                    for ((name, cause) in listOf("input" to c.input.closedCause, "output" to c.output.closedCause)) {
+                        assertIs<kotlinx.coroutines.CancellationException>(cause, "the cancelled $name's cause")
+                        assertTrue(
+                            cause !is kotlinx.coroutines.CopyableThrowable<*>,
+                            "the $name's cause is re-created through createCopy(), null outside the debug mode: $cause",
+                        )
+                    }
+                } finally {
+                    c.close()
+                    s.close()
+                }
+            } finally {
+                TlsConnection.readerPumpStartForTest = null
+            }
+        }
+
+    /**
      * The handshake reads the peer's chain and the negotiated parameters from ksl outside the session lock: a job cancelled
      * as the handshake completes (an HTTP client call cancelled, a hard stop) must not free the native session under it.
      * Freed at once from the job's end, it was gone while the handshake still used it (a use after free, and a cached

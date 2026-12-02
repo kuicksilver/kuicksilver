@@ -130,7 +130,7 @@ public class TlsConnection private constructor(
 
     /**
      * Plaintext from the peer. Closed cleanly after `close_notify`; closed with a [TlsException] on any other end, with a
-     * [CancellationException] when the connection's job was cancelled under its reader pump.
+     * [CancellationException] when the connection's job was cancelled (also before its reader pump first ran).
      */
     public val input: ByteReadChannel get() = inputView
 
@@ -263,7 +263,7 @@ public class TlsConnection private constructor(
         }
         // the native state goes when the pumps' job ends, however it ends: close(), or the caller's job cancelled (the
         // documented "cancelling it ends the connection"), also when the owner never calls close()
-        scope.coroutineContext[Job]!!.invokeOnCompletion { ended() }
+        scope.coroutineContext[Job]!!.invokeOnCompletion { cause -> ended(cause) }
     }
 
     private fun setUpClient() {
@@ -336,7 +336,11 @@ public class TlsConnection private constructor(
         afterHandshake()
         verification.commitTrust() // a Tofu first contact is remembered only now: CertificateVerify, Finished and the checks above passed
         pumpsStarted = true
-        readerJob = scope.launch { readerPump() }
+        readerJob =
+            scope.launch {
+                readerPumpStartForTest?.invoke(this@TlsConnection)
+                readerPump()
+            }
         writerJob = scope.launch { writerPump() }
         scope.launch { drainerPump() }
     }
@@ -1130,11 +1134,16 @@ public class TlsConnection private constructor(
     /**
      * The pumps' job ended: through [close], or because the caller's job was cancelled, which ends the connection as a close
      * does: the channels fail (after [close] they have already). The native session is freed once nobody holds the lock.
+     * Here first, the job was cancelled ([cause]): the channels fail with that cancellation, as [input] promises, kept as a
+     * cause ktor keeps on every runtime. A pump cancelled before it first ran never reaches its own catch, which fails the
+     * channels with the cancellation otherwise: a TlsException here read as the peer's or the transport's end, depending on
+     * how the pumps happened to be scheduled (a slow Android 7 emulator).
      */
-    private fun ended() {
+    private fun ended(cause: Throwable?) {
         if (closedFlag.compareAndSet(false, true)) {
-            inputChannel.cancel(TlsException.Protocol(null, "connection closed", null))
-            outputChannel.cancel(TlsException.Protocol(null, "connection closed", null))
+            val end = keptCancellation(CancellationException("the TLS connection's job was cancelled", cause))
+            inputChannel.cancel(end)
+            outputChannel.cancel(end)
         }
         if (phase.compareAndSet(HANDSHAKING, ENDED_IN_HANDSHAKE)) return // [handshakeOver] frees it
         launchFree()
@@ -1203,6 +1212,9 @@ public class TlsConnection private constructor(
 
         /** Tests: runs on the handshake's coroutine once its loop ended, still inside the handshake deadline. */
         @Volatile internal var handshakeLoopEndedForTest: (suspend (TlsConnection) -> Unit)? = null
+
+        /** Tests: runs first in the reader pump's coroutine, before the pump (and its handling of a cancellation) runs. */
+        @Volatile internal var readerPumpStartForTest: (suspend (TlsConnection) -> Unit)? = null
 
         /**
          * The most plaintext a client's reader pump drops after [cancelInput] before it stops reading: 256 KiB, as much as a

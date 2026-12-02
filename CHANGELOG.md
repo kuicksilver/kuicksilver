@@ -2144,6 +2144,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- TLS: a `TlsConnection` whose job is cancelled fails `input` and `output` with a `CancellationException` (kept as a
+  cause on every runtime), as `input` promises, also when the job was cancelled before the reader pump first ran (the
+  pumps start as the handshake returns; a slow device runs them late). The end of the job then failed them with a
+  `TlsException` ("connection closed"), which reads as the peer's or the transport's end.
+
 - `Socket.tls`: a socket whose coroutine context is cancelled as its read or write channel is opened fails that channel
   with `ConnectionEndedException.LocalClose`, as documented, also when the relay or the write pump met the ended TLS
   session before the cancellation reached them. The read channel failed with the session's `connection closed` (a
