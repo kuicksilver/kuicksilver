@@ -52,18 +52,50 @@ internal class MemoryNetwork {
         cut -= addr
     }
 
-    // copied on write: the loops read it while the test thread changes it
-    @kotlin.concurrent.Volatile
-    private var held: Map<InetSocketAddress, Channel<Pair<InetSocketAddress, ByteArray>>> = emptyMap()
+    /**
+     * One address's way in once [hold] was called for it: a FIFO that keeps what comes while held and, once released, hands
+     * everything on in the order it came, so no later datagram overtakes a kept one (the loops send while the test thread
+     * releases). One drainer at a time ([draining]); a sender that finds it taken leaves its datagram to that drainer, which
+     * looks again after it lets go.
+     */
+    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+    private class Hold {
+        val queue = Channel<Pair<InetSocketAddress, ByteArray>>(Channel.UNLIMITED)
 
-    /** Datagrams [hold] kept per address since its hold began (none lost). */
+        /** Released: what comes is handed on at once, behind what is still queued. */
+        @kotlin.concurrent.Volatile
+        var open = false
+
+        /** Datagrams kept since the hold began (none lost). */
+        val kept = MutableStateFlow(0)
+        val draining =
+            kotlin.concurrent.atomics
+                .AtomicInt(0)
+    }
+
+    // copied on write: the loops read it while the test thread changes it; an address stays once held, so its order stays
     @kotlin.concurrent.Volatile
-    private var heldCounts: Map<InetSocketAddress, MutableStateFlow<Int>> = emptyMap()
+    private var holds: Map<InetSocketAddress, Hold> = emptyMap()
+
+    /**
+     * Runs in [release] once the hold of its address is lifted and before what it kept is handed on: a send of a loop that
+     * comes then goes behind them. Before, the hold was lifted first: in sendDatagramUnderRejectSuspendsUntilSpace (CI run
+     * 46945160767) a test thread descheduled there until a PTO fired let the client's probe, and all the packets the
+     * server's answers to it clocked out, overtake the kept packets; the server then took those as duplicates below its
+     * floor (RFC 9000 section 12.3) or could not decode their truncated packet numbers (section 17.1), and their DATAGRAMs
+     * were lost for good (RFC 9221 section 5.2).
+     */
+    internal var releaseHookForTest: ((InetSocketAddress) -> Unit)? = null
 
     /** From now on datagrams to [addr] wait (none lost) until [release]: a stalled return path that orders a test's steps. */
     fun hold(addr: InetSocketAddress) {
-        heldCounts = heldCounts + (addr to MutableStateFlow(0))
-        held = held + (addr to Channel(Channel.UNLIMITED))
+        val h = holds[addr]
+        if (h == null) {
+            holds = holds + (addr to Hold())
+        } else {
+            h.kept.value = 0
+            h.open = false // what is still queued from before stays behind the new hold, in order
+        }
     }
 
     /** Returns once the hold of [addr] keeps [n] datagrams: what was sent to it while it was held. */
@@ -71,22 +103,41 @@ internal class MemoryNetwork {
         addr: InetSocketAddress,
         n: Int,
     ) {
-        checkNotNull(heldCounts[addr]) { "$addr is not held" }.first { it >= n }
+        checkNotNull(holds[addr]?.takeIf { !it.open }) { "$addr is not held" }.kept.first { it >= n }
     }
 
-    /** Delivers what [hold] kept for [addr], in order, and lets later datagrams through again; returns how many it kept. */
+    /**
+     * Hands on what [hold] kept for [addr], in order, and lets later datagrams through again, never ahead of a kept one;
+     * returns how many it kept. A sender already draining that address may deliver them instead, so the kept datagrams
+     * can still be on their way to the inbox when this returns.
+     */
     fun release(addr: InetSocketAddress): Int {
-        val q = held[addr] ?: return 0
-        held = held - addr
-        heldCounts = heldCounts - addr
-        q.close()
-        var n = 0
-        while (true) {
-            val (from, bytes) = q.tryReceive().getOrNull() ?: break
-            deliver(from, addr, bytes)
-            n++
-        }
+        val h = holds[addr]?.takeIf { !it.open } ?: return 0
+        h.open = true
+        val n = h.kept.value
+        releaseHookForTest?.invoke(addr)
+        drain(addr, h)
         return n
+    }
+
+    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+    private fun drain(
+        to: InetSocketAddress,
+        h: Hold,
+    ) {
+        while (h.open) {
+            if (!h.draining.compareAndSet(0, 1)) return // the drainer looks again after it lets go
+            try {
+                while (h.open) {
+                    val (from, bytes) = h.queue.tryReceive().getOrNull() ?: break
+                    receive(from, to, bytes)
+                }
+            } finally {
+                h.draining.store(0)
+            }
+            @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+            if (h.queue.isEmpty) return // a sender that came after this looks for itself
+        }
     }
 
     internal fun deliver(
@@ -98,12 +149,21 @@ internal class MemoryNetwork {
             dropped++
             return
         }
-        held[to]?.let {
-            if (it.trySend(from to bytes).isSuccess) {
-                heldCounts[to]?.update { n -> n + 1 }
-                return
-            }
-        } // closed by release: delivered directly
+        val h = holds[to]
+        if (h == null) {
+            receive(from, to, bytes)
+            return
+        }
+        if (!h.open) h.kept.update { n -> n + 1 }
+        h.queue.trySend(from to bytes) // unlimited: never refused
+        drain(to, h) // held: nothing goes; released: in order, behind what was kept
+    }
+
+    private fun receive(
+        from: InetSocketAddress,
+        to: InetSocketAddress,
+        bytes: ByteArray,
+    ) {
         val target = sockets[to]
         if (target == null || target.closed || target.deaf) {
             dropped++
