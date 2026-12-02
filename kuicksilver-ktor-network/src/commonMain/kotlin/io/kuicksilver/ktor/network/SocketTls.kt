@@ -646,10 +646,11 @@ public class TlsSocket private constructor(
             // close: a close over unread input resets, and the reset can erase the alert before the peer read it. The
             // linger reads rawIn, so only once the session's reader pump no longer does (two readers of one ktor channel
             // move its buffer under each other); pumps that do not stop within the bound leave a reset instead
+            // whether the pumps stopped is read from the session, not from the bounded wait's result: a bound that fires just
+            // as they stopped must not reset a connection whose alert went out
             val afterAlert = tls.alertSent && !tls.closeNotifySent
-            val stopped =
-                !afterAlert ||
-                    withContext(NonCancellable) { withTimeoutOrNull(ALERT_CLOSE_TIMEOUT) { tls.closeAndAwaitPumps() } } != null
+            if (afterAlert) withContext(NonCancellable) { withTimeoutOrNull(ALERT_CLOSE_TIMEOUT) { tls.closeAndAwaitPumps() } }
+            val stopped = !afterAlert || tls.pumpsEnded
             if (stopped) {
                 if (afterAlert) runCatching { lingerOnce() }
                 raw.close()

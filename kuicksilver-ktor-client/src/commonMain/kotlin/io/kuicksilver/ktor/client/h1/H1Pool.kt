@@ -477,10 +477,10 @@ private fun endTransport(
         @OptIn(DelicateCoroutinesApi::class)
         GlobalScope.launch(Dispatchers.Default) {
             tls.sendPendingAlert(PENDING_ALERT_TIMEOUT)
-            val ended =
-                tls.mayEndTransport &&
-                    runCatching { withTimeoutOrNull(PENDING_ALERT_TIMEOUT) { tls.closeTransportOutput() } }.getOrNull() != null
-            if (ended) {
+            // decided on what the close did, not on the bounded call's result: a bound that fires just as the close returned
+            // must not reset a connection whose alert and FIN were handed on already
+            if (tls.mayEndTransport) runCatching { withTimeoutOrNull(PENDING_ALERT_TIMEOUT) { tls.closeTransportOutput() } }
+            if (tls.mayEndTransport && tls.transportOutputClosed) {
                 tls.close()
                 socket.close()
             } else {
