@@ -303,6 +303,12 @@ int ksl_tcp_shutdown(ksl_ssl *s) {
         return KSL_OK; /* both close_notify alerts exchanged */
     if (r == 0)
         return KSL_WANT_READ; /* ours sent, waiting for the peer's */
+    /* close_notify found no room in the pair: not sent yet, unlike the two answers above (map_error would call it KSL_WANT_READ).
+       OpenSSL keeps it pending, and the next call writes it once the pair was drained, without reading */
+    if (SSL_get_error(s->ssl, r) == SSL_ERROR_WANT_WRITE) {
+        ERR_clear_error();
+        return KSL_WANT_WRITE;
+    }
     return map_error(s, r);
 }
 

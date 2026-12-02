@@ -2163,6 +2163,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   reader pump still read the transport, or beside the one of the failed stream's own end (`internal_error`), two readers of
   one ktor channel moving its buffer under each other; pumps that do not stop within the bound now leave a reset.
 
+- TLS: a close whose `close_notify` found no room in ksl's buffer pair counted it as sent. `ksl_tcp_shutdown` answered
+  `KSL_WANT_READ` for it as for a queued one; it now answers `KSL_WANT_WRITE` (new code 5, ABI 7, additive), and the
+  session drains and asks again (bounded) before `closeNotifySent` holds and the transport may end with a FIN (RFC 9846
+  section 6.1).
+
 - `Socket.tls`/`Socket.tlsServer`: `close()` after the socket's coroutine context was cancelled releases the raw socket.
   The graceful close ran in that cancelled scope and never started (nor its cleanup), so without a close bound (a
   server's default) the descriptor stayed open until `abort`. The TLS session has ended with the context and no

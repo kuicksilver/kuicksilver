@@ -1051,12 +1051,16 @@ public class TlsConnection private constructor(
     }
 
     private suspend fun shutdownSend() {
-        // OK: both close_notify alerts exchanged; WANT_READ: ours queued, the peer's still to come. Any other answer (a
-        // session that failed, a fatal one) queued none
-        val queued =
-            lock.withLock {
-                runCatching { Ksl.tcpShutdown(s()) }.getOrNull().let { it == KslConst.OK || it == KslConst.WANT_READ }
-            }
+        // OK: both close_notify alerts exchanged; WANT_READ: ours queued, the peer's still to come; WANT_WRITE: ksl's pair had
+        // no room for it, so the pair is drained and the call made again (bounded). Any other answer (a session that failed, a
+        // fatal one) queued none
+        var answer = lock.withLock { runCatching { Ksl.tcpShutdown(s()) }.getOrNull() }
+        var retries = 0
+        while (answer == KslConst.WANT_WRITE && retries++ < SHUTDOWN_WANT_WRITE_RETRIES) {
+            drainToTransport()
+            answer = lock.withLock { runCatching { Ksl.tcpShutdown(s()) }.getOrNull() }
+        }
+        val queued = answer == KslConst.OK || answer == KslConst.WANT_READ
         drainToTransport()
         if (queued) closeNotifySent = true
     }
@@ -1176,6 +1180,7 @@ public class TlsConnection private constructor(
      * and its owner may read and drop what the peer still sends before it closes the transport (after a fatal alert, so
      * that a reset does not erase the alert before the peer read it). The caller bounds the wait.
      */
+
     /** The session's pumps have all ended: none reads the transport's input or writes its output any more. */
     @InternalKuicksilverApi
     public val pumpsEnded: Boolean get() = scope.coroutineContext[Job]!!.isCompleted
@@ -1287,6 +1292,9 @@ public class TlsConnection private constructor(
         private const val HANDSHAKING = 0
         private const val ESTABLISHED = 1
         private const val ENDED_IN_HANDSHAKE = 2
+
+        /** How often [shutdownSend] drains and asks again when close_notify found no room (KslConst.WANT_WRITE). */
+        private const val SHUTDOWN_WANT_WRITE_RETRIES = 4
 
         /** Tests: runs on the handshake's coroutine after the last flight, before the negotiated parameters are read. */
         @Volatile internal var handshakeCompletedForTest: (suspend (TlsConnection) -> Unit)? = null

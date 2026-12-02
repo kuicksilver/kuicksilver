@@ -2676,6 +2676,43 @@ static void test_read_waiting_for_room_says_so(void) {
     END();
 }
 
+static void test_shutdown_without_room_says_so(void) {
+    SECTION("tcp_shutdown_without_room_says_so");
+    /* RFC 9846 section 6.1: the owner may end the transport's write side only after close_notify left. A shutdown whose
+       close_notify finds no room in the pair has not sent it: KSL_WANT_WRITE, not the KSL_WANT_READ of a queued close_notify
+       (map_error answered that for both). After a drain the next call writes it, and the peer reads its end. */
+    ksl_ctx *cc = client_ctx("test-ca", KSL_VERIFY_OPENSSL), *sc = server_ctx("server");
+    ksl_ssl *c = tcp_client(cc, "server.test"), *s = ksl_ssl_new(sc, KSL_MODE_TCP);
+    CHECK(tcp_pump(c, s, NULL, NULL) == KSL_OK, "TLS 1.3 handshake");
+    uint8_t big[16384] = {0}, r[16384];
+    size_t n;
+    (void)ksl_tcp_read(c, r, sizeof r, &n); /* the tickets */
+    size_t room0 = BIO_ctrl_get_write_guarantee(SSL_get_wbio(c->ssl));
+    CHECK(ksl_tcp_write(c, big, sizeof big, &n) == KSL_OK, "a full record into the client's pair");
+    size_t room = BIO_ctrl_get_write_guarantee(SSL_get_wbio(c->ssl)), overhead = room0 - room - sizeof big;
+    CHECK(room > overhead + 5 && ksl_tcp_write(c, big, room - overhead - 5, &n) == KSL_OK,
+          "setup: a record that leaves 5 bytes, less than a close_notify record takes");
+    CHECK(ksl_tcp_shutdown(c) == KSL_WANT_WRITE, "negative: close_notify without room is not sent, and says so");
+    /* the server's pair takes about one record at a time: it reads as the client's pair drains into it */
+    int rc = KSL_WANT_READ;
+    size_t got = 0;
+    for (int i = 0; i < 16; i++) {
+        shuttle(c, s);
+        while ((rc = ksl_tcp_read(s, r, sizeof r, &n)) == KSL_OK && n)
+            got += n;
+    }
+    CHECK(got == sizeof big + room - overhead - 5 && rc == KSL_WANT_READ, "the server reads every byte, and no end yet");
+    CHECK(ksl_tcp_shutdown(c) == KSL_WANT_READ, "after a drain the next call sends it");
+    shuttle(c, s);
+    rc = ksl_tcp_read(s, r, sizeof r, &n);
+    CHECK(rc == KSL_EOF, "then the close_notify");
+    ksl_ssl_free(c);
+    ksl_ssl_free(s);
+    ksl_ctx_free(cc);
+    ksl_ctx_free(sc);
+    END();
+}
+
 static void test_client_keeps_every_ticket(void) {
     SECTION("tcp_client_keeps_every_ticket");
     /* RFC 9846 appendix C.4: "Servers that issue tickets SHOULD offer at least as many tickets as the number of connections that a
@@ -3331,6 +3368,7 @@ void run_tcp(void) {
     test_key_update_request_waits_for_the_peer();
     test_key_update_epoch_is_bounded();
     test_read_waiting_for_room_says_so();
+    test_shutdown_without_room_says_so();
     test_client_keeps_every_ticket();
     test_default_versions_and_tls12_profile();
     test_tls12_server_suite_choice();
