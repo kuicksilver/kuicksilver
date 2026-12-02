@@ -107,8 +107,9 @@ internal class MemoryNetwork {
     }
 
     /**
-     * Delivers what [hold] kept for [addr], in order, and lets later datagrams through again, never ahead of a kept one;
-     * returns how many it kept.
+     * Hands on what [hold] kept for [addr], in order, and lets later datagrams through again, never ahead of a kept one;
+     * returns how many it kept. A sender already draining that address may deliver them instead, so the kept datagrams
+     * can still be on their way to the inbox when this returns.
      */
     fun release(addr: InetSocketAddress): Int {
         val h = holds[addr]?.takeIf { !it.open } ?: return 0
