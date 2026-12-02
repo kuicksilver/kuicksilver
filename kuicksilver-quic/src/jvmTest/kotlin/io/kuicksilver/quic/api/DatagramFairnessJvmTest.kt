@@ -129,22 +129,27 @@ class DatagramFairnessJvmTest {
                     c.trySendDatagram(runB, DatagramPolicy.DropOldest, StreamPriority.Default, 2L)
                     delay(20) // a paced sender against a flood: the real loop and the real clock are what is tested
                 }
-                withTimeout(WITHIN) {
-                    if (relightAfterAProbe) {
-                        val next = CompletableDeferred<Unit>()
-                        probe.set(next)
-                        next.await()
+                // the flood never suspends: a timeout must stop it too, or runBlocking waits for it past the guard
+                try {
+                    withTimeout(WITHIN) {
+                        if (relightAfterAProbe) {
+                            val next = CompletableDeferred<Unit>()
+                            probe.set(next)
+                            next.await()
+                        }
+                        after.set(true)
+                        dark.set(false)
+                        if (floodJob != null) floodCarried.await()
+                        stop.set(true)
+                        floodJob?.join()
+                        draining.set(true)
+                        if (rt.datagramsQueuedForTest == 0) drained.complete(Unit) // the last packet left before draining was set
+                        drained.await()
+                        // the loop finished the flush that built the last packet, so its send passed the hook
+                        withContext(rt.loopDispatcherForTest) { }
                     }
-                    after.set(true)
-                    dark.set(false)
-                    if (floodJob != null) floodCarried.await()
+                } finally {
                     stop.set(true)
-                    floodJob?.join()
-                    draining.set(true)
-                    if (rt.datagramsQueuedForTest == 0) drained.complete(Unit) // the last packet left before draining was set
-                    drained.await()
-                    // the loop finished the flush that built the last packet, so its send passed the hook
-                    withContext(rt.loopDispatcherForTest) { }
                 }
                 c.close()
                 s.close()
