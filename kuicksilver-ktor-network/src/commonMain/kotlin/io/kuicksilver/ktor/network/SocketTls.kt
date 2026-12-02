@@ -612,18 +612,27 @@ public class TlsSocket private constructor(
             // for the server's close_notify, as before
             val finAtOnce: (suspend () -> Unit)? =
                 if (server) {
-                    // under the session's drain lock: the drainer pump may still write rawOut (closeTransportOutput)
-                    { runCatching { tls.closeTransportOutput() } }
+                    // under the session's drain lock: the drainer pump may still write rawOut (closeTransportOutput). Only
+                    // after close_notify left: afterSent runs once the writer pump ended, also when it failed without it
+                    { if (tls.closeNotifySent) runCatching { tls.closeTransportOutput() } }
                 } else {
                     null
                 }
             tls.shutdown(drainTimeout = bound, stopAwaitingPeer = stopAwaitingPeer, afterSent = finAtOnce)
         } finally {
-            tls.close()
-            // everything handed to the socket's write channel reaches the wire before FIN; under the session's drain lock,
-            // since close() does not wait for the pumps, which may still be inside a drain into rawOut
-            runCatching { tls.closeTransportOutput() }
-            raw.close()
+            if (tls.closeNotifySent || tls.failureAlertSent) {
+                tls.close()
+                // everything handed to the socket's write channel reaches the wire before FIN; under the session's drain
+                // lock, since close() does not wait for the pumps, which may still be inside a drain into rawOut
+                runCatching { tls.closeTransportOutput() }
+                raw.close()
+            } else {
+                // no close_notify left (the socket's scope cancelled under the close's waits, the bound passed first, the
+                // session failed): a FIN would end the stream for the peer as if complete, against RFC 9846 section 6.1
+                // ("Each party MUST send a "close_notify" alert before closing its write side of the connection, unless
+                // it has already sent some error alert"). The connection is reset instead, as by abort
+                abortTls()
+            }
         }
     }
 

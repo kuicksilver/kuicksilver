@@ -456,8 +456,12 @@ class TlsConnectionTest {
     /**
      * The peer stops reading: once its transport and its plaintext buffer are full the writer pump waits on the transport for
      * good, and shutdown() must still return at its bound (the KDoc says bounded) instead of waiting for the writer forever.
+     * Its close_notify never left: [TlsConnection.closeNotifySent] stays false, so the owner resets the transport instead
+     * of a FIN (RFC 9846 section 6.1).
      */
-    @Test fun negative_shutdownIsBoundedWhenThePeerStopsReading() {
+    @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+    @Test
+    fun negative_shutdownIsBoundedWhenThePeerStopsReading() {
         val (c, s) = both(pair = BoundedChannelPair())
         try {
             runTest(timeout = 30.seconds) {
@@ -472,6 +476,7 @@ class TlsConnectionTest {
                     testScheduler.currentTime,
                     "shutdown waits its bound, then closes",
                 )
+                assertEquals(false, c.closeNotifySent, "the bound passed before close_notify left")
             }
         } finally {
             c.close()
@@ -507,6 +512,7 @@ class TlsConnectionTest {
                     testScheduler.currentTime,
                     "after the drain, the wait for the peer's close_notify is bounded",
                 )
+                assertEquals(true, c.closeNotifySent, "close_notify left after the drain")
             }
         } finally {
             c.close()

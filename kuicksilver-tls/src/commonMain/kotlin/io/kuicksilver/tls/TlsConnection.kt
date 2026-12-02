@@ -888,7 +888,28 @@ public class TlsConnection private constructor(
      */
     private fun canSendFailureAlert(): Boolean = (protocolVersion == TlsVersion.Tls13) == (config.role == TlsRole.Server)
 
-    @Volatile private var failureAlertSent = false
+    /**
+     * The fatal alert that failed the application's stream (internal_error, or one ksl raised at a refused write) was
+     * written and flushed to the transport: its owner may end the transport with a FIN, the peer fails on the alert (RFC
+     * 9846 section 6.1: no close_notify is owed after an error alert).
+     */
+    @InternalKuicksilverApi
+    @Volatile
+    public var failureAlertSent: Boolean = false
+        private set
+
+    /**
+     * This side's `close_notify` was queued by ksl and written and flushed to the transport (the writer pump's end of a
+     * closed [output]). Only then may the owner end the transport's write side with a FIN (RFC 9846 section 6.1: "Each
+     * party MUST send a "close_notify" alert before closing its write side of the connection, unless it has already sent
+     * some error alert"): with neither this nor [failureAlertSent], a FIN reads as a complete stream to the peer, so the
+     * owner resets the transport instead. Not set by [shutdown]'s `afterSent`, which runs after the writer pump ended
+     * however it ended.
+     */
+    @InternalKuicksilverApi
+    @Volatile
+    public var closeNotifySent: Boolean = false
+        private set
 
     /**
      * A write ksl refused may have ended the session with a fatal alert it queued: at the sending keys' record limit (RFC 9846
@@ -980,8 +1001,14 @@ public class TlsConnection private constructor(
     }
 
     private suspend fun shutdownSend() {
-        lock.withLock { runCatching { Ksl.tcpShutdown(s()) } }
+        // OK: both close_notify alerts exchanged; WANT_READ: ours queued, the peer's still to come. Any other answer (a
+        // session that failed, a fatal one) queued none
+        val queued =
+            lock.withLock {
+                runCatching { Ksl.tcpShutdown(s()) }.getOrNull().let { it == KslConst.OK || it == KslConst.WANT_READ }
+            }
         drainToTransport()
+        if (queued) closeNotifySent = true
     }
 
     // ---- public operations ----

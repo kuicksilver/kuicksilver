@@ -2144,6 +2144,15 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- TLS over TCP never ends with a FIN before its `close_notify` (RFC 9846 section 6.1: "Each party MUST send a
+  "close_notify" alert before closing its write side of the connection, unless it has already sent some error alert"). A
+  `TlsSocket` close whose scope was cancelled while it waited behind a peer that does not read, or whose bound passed
+  first, closed the raw socket gracefully all the same: once the peer read on it got everything queued and a FIN, a cut
+  stream that a lenient peer takes for whole. The Ktor client's HTTP/1.1 and HTTP/2 connections over TLS (their orderly
+  close past its bound, a WebSocket's close, a lost HTTP/2 transport) did the same. Such a close now resets the
+  connection; a FIN goes only after `close_notify` (or a fatal alert) left (`TlsConnection.closeNotifySent`,
+  `failureAlertSent`). A server's FIN right after its `close_notify` waits for it to have left as well.
+
 - `Socket.tls`/`Socket.tlsServer`: `close()` after the socket's coroutine context was cancelled releases the raw socket.
   The graceful close ran in that cancelled scope and never started (nor its cleanup), so without a close bound (a
   server's default) the descriptor stayed open until `abort`. The TLS session has ended with the context and no
