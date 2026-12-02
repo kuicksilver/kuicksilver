@@ -37,8 +37,13 @@ import kotlinx.coroutines.launch
 import kotlinx.io.readByteArray
 import kotlin.concurrent.Volatile
 import kotlin.time.Duration
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
-/** In-memory UDP for tests on every platform; [delayFrom] holds datagrams from one address back (reordering between streams). */
+/**
+ * In-memory UDP for tests on every platform; [delay] holds every datagram back on one first-in, first-out link, as a path
+ * with a fixed delay does: it never reorders them.
+ */
 @OptIn(ExperimentalKuicksilverApi::class, kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
 internal class MemoryNet {
     /**
@@ -47,7 +52,31 @@ internal class MemoryNet {
      */
     private val sockets = kotlin.concurrent.atomics.AtomicReference<Map<InetSocketAddress, MemoryIo>>(emptyMap())
 
+    /**
+     * How long a datagram takes from its sender to its receiver. They arrive in the order they were sent, a later one never
+     * before an earlier one even when the delay shrinks meanwhile ([line]); [Duration.ZERO] hands them over at once while no
+     * datagram was ever delayed.
+     */
     @Volatile var delay: Duration = Duration.ZERO
+
+    /** A datagram on the [line], due at [due]. */
+    private class Delayed(
+        val due: TimeMark,
+        val from: InetSocketAddress,
+        val to: InetSocketAddress,
+        val bytes: ByteArray,
+    )
+
+    /**
+     * The datagrams [delay] holds back, in the order they were sent, taken by one coroutine that hands each over when it is
+     * due. A coroutine per datagram reordered them: woken on several threads at once, about two in five of a burst arrived
+     * out of order, QUIC took the reordering for loss (RFC 9002 section 6.1), and the congestion window stayed at a few
+     * packets (WebTransportServerSessionsTest, CI run 12 of integration-39).
+     */
+    private val line = Channel<Delayed>(Channel.UNLIMITED)
+
+    /** The [line]'s coroutine runs (started with the first delayed datagram). */
+    private val lineStarted = kotlin.concurrent.atomics.AtomicInt(0)
 
     /** Sees every datagram (from, to, bytes) before delivery: the 0-RTT tests capture a client's flight to replay it. */
     @Volatile var tap: ((InetSocketAddress, InetSocketAddress, ByteArray) -> Unit)? = null
@@ -79,14 +108,19 @@ internal class MemoryNet {
         tap?.invoke(from, to, bytes)
         if (drop?.invoke(from, to, bytes) == true) return
         val d = delay
-        if (d ==
-            Duration.ZERO
-        ) {
+        // once a datagram was delayed, the line takes every later one, so none overtakes it when the delay drops to zero
+        if (d == Duration.ZERO && lineStarted.load() == 0) {
             sockets.load()[to]?.inbox?.trySend(bytes to from)
         } else {
-            scope.launch {
-                delay(d)
-                sockets.load()[to]?.inbox?.trySend(bytes to from)
+            line.trySend(Delayed(TimeSource.Monotonic.markNow() + d, from, to, bytes))
+            if (lineStarted.compareAndSet(0, 1)) {
+                scope.launch {
+                    for (x in line) {
+                        val left = -x.due.elapsedNow()
+                        if (left.isPositive()) delay(left)
+                        sockets.load()[x.to]?.inbox?.trySend(x.bytes to x.from)
+                    }
+                }
             }
         }
     }
