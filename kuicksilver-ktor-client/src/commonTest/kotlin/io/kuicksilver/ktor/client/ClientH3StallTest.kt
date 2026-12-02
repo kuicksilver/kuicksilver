@@ -792,6 +792,50 @@ class ClientH3StallTest {
         }
 
     /**
+     * The order the API 24 emulator met in CI run 10 (the POST took 10.6 s): the POST that looked the connection up before
+     * it stalled resumes only after the stalled connection closed (the GET, its last request, went over TCP) and its stall
+     * monitor ended, which drops the pool's mark of the stall. The POST must still be refused for the stall and go over TCP
+     * at once. Before, it found no mark, looked again and set up a new HTTP/3 connection on the cut path, which waited out
+     * the connect timeout. Forced with hooks: the POST is held until the monitor ended, and no new setup may start.
+     */
+    @Test fun negative_aRequestHandedTheConnectionGoesOverTcpAfterTheStallMonitorEnded() =
+        h3Test {
+            val s = server()
+            val ios = FaultyIos()
+            val heard = Heard()
+            try {
+                client(ios, heard).use { c ->
+                    val url = "https://127.0.0.1:${s.port}/"
+                    warm(c, url)
+                    val engine = engineOf(c)
+                    val ended = CompletableDeferred<Unit>()
+                    val held = CompletableDeferred<Unit>()
+                    val setups = AtomicInt(0)
+                    engine.h3.stallMonitorEndedForTest = { ended.complete(Unit) }
+                    engine.h3.beforeSetupForTest = { setups.addAndFetch(1) }
+                    engine.h3.beforeCountForTest = {
+                        // the first caller (the POST) waits until the stalled connection's monitor ended
+                        if (held.complete(Unit)) withTimeout(20.seconds) { ended.await() }
+                    }
+                    ios.cut()
+                    coroutineScope {
+                        val post = async { c.post(url) { setBody("x") } }
+                        withTimeout(10.seconds) { held.await() }
+                        val get = async { c.get(url) } // runs into the dead path and stalls the connection
+                        assertNotEquals(HttpProtocolVersion.HTTP_3_0, get.await().version)
+                        val r = post.await()
+                        assertNotEquals(HttpProtocolVersion.HTTP_3_0, r.version)
+                        assertEquals("posted", r.bodyAsText())
+                    }
+                    assertEquals(0, setups.load(), "no HTTP/3 connection was set up on the stalled path")
+                    assertEquals(1, s.posts.load())
+                }
+            } finally {
+                s.stop()
+            }
+        }
+
+    /**
      * Review finding 1 (second round): on a network that lets each new connection carry one exchange and then cuts its
      * flow, the backoff must rise at every stall. A connection that stalls never lets it walk down, however many exchanges
      * it carried first; only one that ends without a stall does.

@@ -2001,6 +2001,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3StallT
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3StallTest.concurrentRequestsMarkBrokenOnce
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3StallTest.idleLongLivedResponseIsNoStall
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3StallTest.negative_aConnectionThatDiedByIdleTimeoutDoesNotLowerTheBackoff
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3StallTest.negative_aRequestHandedTheConnectionGoesOverTcpAfterTheStallMonitorEnded
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3StallTest.negative_aStallThatLastsFailsAtAbandonAfterNotAtTheSocketTimeout
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3StallTest.negative_offWaitsForTheIdleTimeout
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3StallTest.negative_stallThresholdsOutOfRangeAreRefused

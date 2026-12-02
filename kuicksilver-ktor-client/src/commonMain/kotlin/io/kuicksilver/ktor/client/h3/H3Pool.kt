@@ -555,6 +555,14 @@ internal class H3Entry(
         if (active.load() == 0) closeConnection()
     }
 
+    /**
+     * The stall that drained this entry's connection, set with the drain under the pool's lock and kept after the stall
+     * monitor ended (its entry in the pool's stalled connections goes then): a request that looked the connection up
+     * before the stall is refused for it in `acquire` and goes over TCP, never into a new setup on the stalled path.
+     */
+    @kotlin.concurrent.Volatile
+    var stall: Stall? = null
+
     private val drainedFlag = kotlin.concurrent.atomics.AtomicInt(0)
 
     /** Drained by `closeHttp3Connections()`: no request is handed this connection any more, not even one that found it retired. */
@@ -813,10 +821,14 @@ internal class H3Pool(
                     // and WebTransport sessions alike), so a path that comes back lets what runs on it finish
                     lock.withLock {
                         connections.values.filter { it.deferred.getCompletedOrNull() === conn }.forEach {
+                            it.stall = stall
                             retireUnderEveryKey(it)
                             it.drain()
                         }
-                        retired.filter { it.deferred.getCompletedOrNull() === conn }.forEach { it.drain() }
+                        retired.filter { it.deferred.getCompletedOrNull() === conn }.forEach {
+                            it.stall = stall
+                            it.drain()
+                        }
                     }
                     stallMarker?.let { mark -> monitorScope.launch { mark(stall, keys) } }
                     warn(stall.exception(null).message ?: "HTTP/3 connection stalled", null)
@@ -2698,11 +2710,15 @@ internal class H3Pool(
         while (true) {
             val (e, c) = connectionEntry(t, data, dns, wt)
             beforeCountForTest?.invoke(c)
+            var stalledBy: Stall? = null
             val counted =
                 lock.withLock {
                     when {
-                        // stalled since it was looked up: dropped from the pool, and no request goes on it any more
-                        stalledConnections.load()[c] != null -> {
+                        // stalled since it was looked up: dropped from the pool, and no request goes on it any more. The
+                        // entry keeps its stall after the monitor ended, which drops the pool's mark (CI run 10, API 24:
+                        // the stalled connection closed and its monitor ended before the request was counted, and the
+                        // request looked again and set up a new connection on the cut path, for the 10 s connect timeout)
+                        (stalledConnections.load()[c] ?: e.stall)?.also { stalledBy = it } != null -> {
                             null
                         }
 
@@ -2717,7 +2733,7 @@ internal class H3Pool(
                     }
                 }
             // the alternative just stalled: this request was not sent, so it goes over TCP whatever its method
-            if (counted == null) throw stalledConnections.load().getValue(c).exception(null)
+            if (counted == null) throw checkNotNull(stalledBy).exception(null)
             if (counted) return e to c
         }
     }
