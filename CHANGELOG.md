@@ -2144,6 +2144,50 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- TLS over TCP never ends with a FIN before its `close_notify` (RFC 9846 section 6.1: "Each party MUST send a
+  "close_notify" alert before closing its write side of the connection, unless it has already sent some error alert"). A
+  `TlsSocket` close whose scope was cancelled while it waited behind a peer that does not read, or whose bound passed
+  first, closed the raw socket gracefully all the same: once the peer read on it got everything queued and a FIN, a cut
+  stream that a lenient peer takes for whole. The Ktor client's HTTP/1.1 and HTTP/2 connections over TLS (their orderly
+  close past its bound, a WebSocket's close, a lost HTTP/2 transport) did the same. Such a close now resets the
+  connection; a FIN goes only after `close_notify` or a fatal alert of either side ended the session
+  (`TlsConnection.mayEndTransport`: `closeNotifySent`, `alertSent`, `peerAlerted`). A server's FIN right after its
+  `close_notify` waits for it to have left as well. An alert ksl raises reading the peer's records (bad_record_mac,
+  decode_error, unexpected_message) counts as sent once a drain took it to the transport, and a close sends one still
+  queued first: the connection then ends with the alert and a FIN (a `TlsSocket` reads and drops what the peer still
+  sends for a while first), not with a reset that could erase the alert before the peer read it (RFC 9846 section
+  6.2). The Ktor client's HTTP/2 setup that fails after the TLS handshake resets the connection instead of a FIN.
+
+- `Socket.tls`/`Socket.tlsServer`: after this side's fatal alert, a close reads and drops what the peer still sends only once
+  the TLS session's pumps have stopped, and only once per socket. The close's own linger could start while the session's
+  reader pump still read the transport, or beside the one of the failed stream's own end (`internal_error`), two readers of
+  one ktor channel moving its buffer under each other; pumps that do not stop within the bound now leave a reset.
+
+- TLS: a close whose `close_notify` found no room in ksl's buffer pair counted it as sent. `ksl_tcp_shutdown` answered
+  `KSL_WANT_READ` for it as for a queued one; it now answers `KSL_WANT_WRITE` (new code 5, ABI 7, additive), and the
+  session drains and asks again (bounded) before `closeNotifySent` holds and the transport may end with a FIN (RFC 9846
+  section 6.1).
+
+- `Socket.tls`/`Socket.tlsServer`: `close()` after the socket's coroutine context was cancelled releases the raw socket.
+  The graceful close ran in that cancelled scope and never started (nor its cleanup), so without a close bound (a
+  server's default) the descriptor stayed open until `abort`. The TLS session has ended with the context and no
+  `close_notify` can be sent, so the close now resets the connection at once, as `abort` does, instead of a FIN a peer
+  could take for a complete stream (RFC 9846 section 6.1).
+
+- TLS: a `TlsConnection` whose job is cancelled fails `input` and `output` with a `CancellationException` (kept as a
+  cause on every runtime), as `input` promises, also when the job was cancelled before the reader pump first ran (the
+  pumps start as the handshake returns; a slow device runs them late). The end of the job then failed them with a
+  `TlsException` ("connection closed"), which reads as the peer's or the transport's end.
+
+- `Socket.tls`: a socket whose coroutine context is cancelled as its read or write channel is opened fails that channel
+  with `ConnectionEndedException.LocalClose`, as documented, also when the relay or the write pump met the ended TLS
+  session before the cancellation reached them. The read channel failed with the session's `connection closed` (a
+  `TlsException`, which reads as the peer's or the transport's failure), and the write pump took the closed output for a
+  transport failure: it ended the connection as a failed one, and every later channel of the socket reported that
+  failure instead of this side's end. The write side's race was on every platform (the session's end always failed its
+  output with that failure); the read side's was seen on a slow Android 7.0 emulator, where the session's reader pump
+  was cancelled before it first ran.
+
 - Ktor server: a call cancelled under its handler over HTTP/1.1 or HTTP/2 (the client's RST_STREAM, such as a browser's
   CANCEL as it leaves a page, RFC 9113 section 8.7; the client's connection gone; the server's stop) is no longer logged
   as `Unhandled server error` at ERROR. The cancellation left the engine's call phase and reached Ktor's last-resort

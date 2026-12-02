@@ -573,6 +573,89 @@ class SocketTlsTest {
             }
         }
 
+    /**
+     * The socket's context cancelled before an attach while its session ended with a failure ("connection closed": the
+     * session closed, as a session whose reader pump never ran reported its end on a slow API 24 emulator), and the relay
+     * or the write pump that starts then meets that end before the link to the socket's cancellation ends it (forced: the
+     * hooks hold the attach until the relay or the pump has ended). The channel still fails with the LocalClose, not with
+     * the ended session's failure, and the write side fails no stream (the transport's failure, which would name the peer's
+     * end). The cancellation's own order (the session's channels failed with the cancellation) is
+     * negative_aContextCancelledDuringTheAttachIsALocalClose's.
+     */
+    @Test fun negative_aContextCancelledBeforeTheLinkIsALocalClose(): Unit =
+        runBlocking {
+            for (write in listOf(false, true)) {
+                val srv = LoopbackServer.start { s -> runCatching { s.openReadChannel().readAvailable(ByteArray(1), 0, 1) } }
+                val scope = Job()
+                try {
+                    val c = withTimeout(20.seconds) { srv.client(context = scope) }
+                    try {
+                        // the session's close fails its input and output at once, before the socket's cancellation
+                        val endSession = {
+                            c.tls.close()
+                            scope.cancel()
+                        }
+                        if (write) {
+                            val ch = ByteChannel()
+                            ch.writeFully(ByteArray(10), 0, 10)
+                            ch.flush()
+                            c.beforeWriteAttachForTest = endSession
+                            c.afterWritePumpStartForTest = { pump -> awaitOnHook { pump.job.join() } }
+                            val pump = c.attachForWriting(ch)
+                            withTimeout(10.seconds) { pump.job.join() }
+                            val end =
+                                generateSequence(ch.closedCause) { it.cause }.filterIsInstance<ConnectionEndedException>().firstOrNull()
+                            assertIs<ConnectionEndedException.LocalClose>(end, "the write channel's cause ${ch.closedCause}")
+                            assertEquals("the TLS socket is closed: nothing more is written", end.message)
+                            // no stream failed: a failTls would have taken the closed output for the transport's failure,
+                            // and a read channel opened now would get that instead of this side's end
+                            assertLocalClose(c.openReadChannel())
+                        } else {
+                            c.beforeReadAttachForTest = endSession
+                            c.afterReadRelayStartForTest = { relay -> awaitOnHook { relay.job.join() } }
+                            assertLocalClose(c.openReadChannel())
+                        }
+                    } finally {
+                        c.abort()
+                    }
+                    srv.awaitHandler(true)
+                } finally {
+                    srv.close()
+                }
+            }
+        }
+
+    /** Runs [event] (a wait for an event) on this thread from a test hook, outside any coroutine, 10 s at most. */
+    private fun awaitOnHook(event: suspend () -> Unit): Unit = runBlocking { withTimeout(10.seconds) { event() } }
+
+    /**
+     * close() after the socket's context was cancelled: the graceful close, launched in that scope, never ran (nor its
+     * finally), and with no bound on the close (a server's default) the raw socket stayed open until an abort. It is released
+     * at once now (reset: the session ended with the context, no close_notify can be sent), with a bound and without.
+     */
+    @Test fun negative_aCloseAfterTheContextWasCancelledReleasesTheSocket(): Unit =
+        runBlocking {
+            for (bound in listOf(null, 60.seconds)) {
+                val srv = LoopbackServer.start { s -> runCatching { s.openReadChannel().readAvailable(ByteArray(1), 0, 1) } }
+                val scope = Job()
+                try {
+                    val c = withTimeout(20.seconds) { srv.client(context = scope) }
+                    try {
+                        c.closeTimeout = bound
+                        scope.cancel()
+                        c.close()
+                        val released = withTimeoutOrNull(5.seconds) { c.socketContext.join() }
+                        assertTrue(released != null, "the raw socket is still open 5 s after the close (bound $bound)")
+                    } finally {
+                        c.abort()
+                    }
+                    srv.awaitHandler(true)
+                } finally {
+                    srv.close()
+                }
+            }
+        }
+
     /** A write on [w] fails with the write side's LocalClose, never a cancellation. */
     private suspend fun assertWriteLocalClose(w: ByteWriteChannel) {
         val e =

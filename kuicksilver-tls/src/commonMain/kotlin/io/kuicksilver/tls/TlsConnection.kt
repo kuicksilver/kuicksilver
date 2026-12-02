@@ -130,7 +130,7 @@ public class TlsConnection private constructor(
 
     /**
      * Plaintext from the peer. Closed cleanly after `close_notify`; closed with a [TlsException] on any other end, with a
-     * [CancellationException] when the connection's job was cancelled under its reader pump.
+     * [CancellationException] when the connection's job was cancelled (also before its reader pump first ran).
      */
     public val input: ByteReadChannel get() = inputView
 
@@ -263,7 +263,7 @@ public class TlsConnection private constructor(
         }
         // the native state goes when the pumps' job ends, however it ends: close(), or the caller's job cancelled (the
         // documented "cancelling it ends the connection"), also when the owner never calls close()
-        scope.coroutineContext[Job]!!.invokeOnCompletion { ended() }
+        scope.coroutineContext[Job]!!.invokeOnCompletion { cause -> ended(cause) }
     }
 
     private fun setUpClient() {
@@ -336,7 +336,11 @@ public class TlsConnection private constructor(
         afterHandshake()
         verification.commitTrust() // a Tofu first contact is remembered only now: CertificateVerify, Finished and the checks above passed
         pumpsStarted = true
-        readerJob = scope.launch { readerPump() }
+        readerJob =
+            scope.launch {
+                readerPumpStartForTest?.invoke(this@TlsConnection)
+                readerPump()
+            }
         writerJob = scope.launch { writerPump() }
         scope.launch { drainerPump() }
     }
@@ -554,6 +558,8 @@ public class TlsConnection private constructor(
     private suspend fun drainToTransport(): Int {
         var sent = 0
         drainLock.withLock {
+            // set after ksl queued the alert (noteReadAlert): this drain takes it out
+            val alertQueued = alertPending
             while (true) {
                 val n = lock.withLock { if (ssl == 0L) 0 else Ksl.tcpDrain(ssl, drainBuffer, 0, drainBuffer.size) }
                 if (n <= 0) break
@@ -561,6 +567,7 @@ public class TlsConnection private constructor(
                 sent += n
             }
             transportOut.flush()
+            if (alertQueued) alertSent = true
             cipherSent += sent // under drainLock: one drain at a time
         }
         drained.trySend(Unit)
@@ -677,6 +684,7 @@ public class TlsConnection private constructor(
                                 b
                             }
                         if (refusedPostHandshakeMessage(protocolVersion, e)) refusedAfterHandshake = true
+                        noteReadAlert(e)
                         throw e.toTlsFailure(presented).first.also { f -> pastBound?.let { f.addSuppressed(it) } }
                     }
                 when {
@@ -873,7 +881,7 @@ public class TlsConnection private constructor(
         val sent = lock.withLock { ssl != 0L && !closed && canSendFailureAlert() && Ksl.tcpAbort(ssl) }
         if (sent) {
             drainToTransport()
-            failureAlertSent = true
+            alertSent = true
         }
     }
 
@@ -884,7 +892,74 @@ public class TlsConnection private constructor(
      */
     private fun canSendFailureAlert(): Boolean = (protocolVersion == TlsVersion.Tls13) == (config.role == TlsRole.Server)
 
-    @Volatile private var failureAlertSent = false
+    /**
+     * A fatal alert of this side was written and flushed to the transport: the one that failed the application's stream
+     * (internal_error), one ksl raised at a refused write, or one it raised reading the peer's records (bad_record_mac,
+     * decode_error, unexpected_message). Its owner may end the transport with a FIN, the peer fails on the alert (RFC 9846
+     * section 6.1: no close_notify is owed after an error alert); a reset could erase the alert before the peer read it.
+     */
+    @InternalKuicksilverApi
+    @Volatile
+    public var alertSent: Boolean = false
+        private set
+
+    /** ksl raised a fatal alert reading the peer's records and queued it: the next drain sends it ([alertSent]). */
+    @Volatile private var alertPending = false
+
+    /** ksl raised a fatal alert reading the peer's records that has not left yet: [sendPendingAlert] sends it. */
+    @InternalKuicksilverApi
+    public val alertUnsent: Boolean get() = alertPending && !alertSent
+
+    /**
+     * The peer ended the connection with a fatal alert (RFC 9846 section 6.2): the connection is over, no close_notify is
+     * owed to it, and its owner may end the transport with a FIN.
+     */
+    @InternalKuicksilverApi
+    @Volatile
+    public var peerAlerted: Boolean = false
+        private set
+
+    /**
+     * Whether the owner may end the transport's write side with a FIN: this side's close_notify ([closeNotifySent]) or a
+     * fatal alert of either side ([alertSent], [peerAlerted]) ended the session. Otherwise a FIN would end the stream for
+     * the peer as if complete (RFC 9846 section 6.1), and the owner resets the transport instead.
+     */
+    @InternalKuicksilverApi
+    public val mayEndTransport: Boolean get() = closeNotifySent || alertSent || peerAlerted
+
+    /**
+     * Sends an alert ksl raised reading the peer's records and has not sent yet ([alertPending]), within [timeout]: true once
+     * [alertSent]. For an owner about to end the transport while the drainer pump may not have run yet.
+     */
+    @InternalKuicksilverApi
+    public suspend fun sendPendingAlert(timeout: Duration): Boolean {
+        if (alertPending && !alertSent) runCatching { withTimeoutOrNull(timeout) { drainToTransport() } }
+        return alertSent
+    }
+
+    /** A read failed with [e]: a fatal alert ksl raised goes out with the next drain, one the peer sent is noted. */
+    private fun noteReadAlert(e: KslException.Internal) {
+        if (e.alert and 0xff == 0) return
+        if (e.alert and 0x100 != 0) {
+            peerAlerted = true
+        } else {
+            alertPending = true
+            drainRequests.trySend(Unit)
+        }
+    }
+
+    /**
+     * This side's `close_notify` was queued by ksl and written and flushed to the transport (the writer pump's end of a
+     * closed [output]). Only then may the owner end the transport's write side with a FIN (RFC 9846 section 6.1: "Each
+     * party MUST send a "close_notify" alert before closing its write side of the connection, unless it has already sent
+     * some error alert"): with neither this nor [alertSent], a FIN reads as a complete stream to the peer, so the
+     * owner resets the transport instead. Not set by [shutdown]'s `afterSent`, which runs after the writer pump ended
+     * however it ended.
+     */
+    @InternalKuicksilverApi
+    @Volatile
+    public var closeNotifySent: Boolean = false
+        private set
 
     /**
      * A write ksl refused may have ended the session with a fatal alert it queued: at the sending keys' record limit (RFC 9846
@@ -897,7 +972,7 @@ public class TlsConnection private constructor(
         if (!sent) return
         try {
             drainToTransport()
-            failureAlertSent = true
+            alertSent = true
         } catch (c: CancellationException) {
             throw c // the writer's cancellation stays its cause
         } catch (_: Throwable) {
@@ -920,7 +995,7 @@ public class TlsConnection private constructor(
         outputChannel.cancel(keptCause(cause))
         if (closed || !canSendFailureAlert()) return false
         withTimeoutOrNull(timeout) { writerJob?.join() }
-        return failureAlertSent
+        return alertSent
     }
 
     /**
@@ -976,8 +1051,18 @@ public class TlsConnection private constructor(
     }
 
     private suspend fun shutdownSend() {
-        lock.withLock { runCatching { Ksl.tcpShutdown(s()) } }
+        // OK: both close_notify alerts exchanged; WANT_READ: ours queued, the peer's still to come; WANT_WRITE: ksl's pair had
+        // no room for it, so the pair is drained and the call made again (bounded). Any other answer (a session that failed, a
+        // fatal one) queued none
+        var answer = lock.withLock { runCatching { Ksl.tcpShutdown(s()) }.getOrNull() }
+        var retries = 0
+        while (answer == KslConst.WANT_WRITE && retries++ < SHUTDOWN_WANT_WRITE_RETRIES) {
+            drainToTransport()
+            answer = lock.withLock { runCatching { Ksl.tcpShutdown(s()) }.getOrNull() }
+        }
+        val queued = answer == KslConst.OK || answer == KslConst.WANT_READ
         drainToTransport()
+        if (queued) closeNotifySent = true
     }
 
     // ---- public operations ----
@@ -1090,6 +1175,10 @@ public class TlsConnection private constructor(
         inputView.cancel(cause)
     }
 
+    /** The session's pumps have all ended: none reads the transport's input or writes its output any more. */
+    @InternalKuicksilverApi
+    public val pumpsEnded: Boolean get() = scope.coroutineContext[Job]!!.isCompleted
+
     /**
      * [close], then waits until the pumps have stopped: from then on nothing of this session reads the transport's input,
      * and its owner may read and drop what the peer still sends before it closes the transport (after a fatal alert, so
@@ -1130,11 +1219,16 @@ public class TlsConnection private constructor(
     /**
      * The pumps' job ended: through [close], or because the caller's job was cancelled, which ends the connection as a close
      * does: the channels fail (after [close] they have already). The native session is freed once nobody holds the lock.
+     * Here first, the job was cancelled ([cause]): the channels fail with that cancellation, as [input] promises, kept as a
+     * cause ktor keeps on every runtime. A pump cancelled before it first ran never reaches its own catch, which fails the
+     * channels with the cancellation otherwise: a TlsException here read as the peer's or the transport's end, depending on
+     * how the pumps happened to be scheduled (a slow Android 7 emulator).
      */
-    private fun ended() {
+    private fun ended(cause: Throwable?) {
         if (closedFlag.compareAndSet(false, true)) {
-            inputChannel.cancel(TlsException.Protocol(null, "connection closed", null))
-            outputChannel.cancel(TlsException.Protocol(null, "connection closed", null))
+            val end = keptCancellation(CancellationException("the TLS connection's job was cancelled", cause))
+            inputChannel.cancel(end)
+            outputChannel.cancel(end)
         }
         if (phase.compareAndSet(HANDSHAKING, ENDED_IN_HANDSHAKE)) return // [handshakeOver] frees it
         launchFree()
@@ -1198,11 +1292,17 @@ public class TlsConnection private constructor(
         private const val ESTABLISHED = 1
         private const val ENDED_IN_HANDSHAKE = 2
 
+        /** How often [shutdownSend] drains and asks again when close_notify found no room (KslConst.WANT_WRITE). */
+        private const val SHUTDOWN_WANT_WRITE_RETRIES = 4
+
         /** Tests: runs on the handshake's coroutine after the last flight, before the negotiated parameters are read. */
         @Volatile internal var handshakeCompletedForTest: (suspend (TlsConnection) -> Unit)? = null
 
         /** Tests: runs on the handshake's coroutine once its loop ended, still inside the handshake deadline. */
         @Volatile internal var handshakeLoopEndedForTest: (suspend (TlsConnection) -> Unit)? = null
+
+        /** Tests: runs first in the reader pump's coroutine, before the pump (and its handling of a cancellation) runs. */
+        @Volatile internal var readerPumpStartForTest: (suspend (TlsConnection) -> Unit)? = null
 
         /**
          * The most plaintext a client's reader pump drops after [cancelInput] before it stops reading: 256 KiB, as much as a

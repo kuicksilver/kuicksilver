@@ -456,8 +456,12 @@ class TlsConnectionTest {
     /**
      * The peer stops reading: once its transport and its plaintext buffer are full the writer pump waits on the transport for
      * good, and shutdown() must still return at its bound (the KDoc says bounded) instead of waiting for the writer forever.
+     * Its close_notify never left: [TlsConnection.closeNotifySent] stays false, so the owner resets the transport instead
+     * of a FIN (RFC 9846 section 6.1).
      */
-    @Test fun negative_shutdownIsBoundedWhenThePeerStopsReading() {
+    @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+    @Test
+    fun negative_shutdownIsBoundedWhenThePeerStopsReading() {
         val (c, s) = both(pair = BoundedChannelPair())
         try {
             runTest(timeout = 30.seconds) {
@@ -472,6 +476,7 @@ class TlsConnectionTest {
                     testScheduler.currentTime,
                     "shutdown waits its bound, then closes",
                 )
+                assertEquals(false, c.closeNotifySent, "the bound passed before close_notify left")
             }
         } finally {
             c.close()
@@ -507,6 +512,7 @@ class TlsConnectionTest {
                     testScheduler.currentTime,
                     "after the drain, the wait for the peer's close_notify is bounded",
                 )
+                assertEquals(true, c.closeNotifySent, "close_notify left after the drain")
             }
         } finally {
             c.close()
@@ -726,6 +732,55 @@ class TlsConnectionTest {
             } finally {
                 c.close()
                 s.close()
+            }
+        }
+
+    /**
+     * A connection whose job is cancelled before its reader pump first ran (the pumps start as the handshake returns; a slow
+     * device schedules them late): the pump never reaches its own catch, and the end of the connection's job fails the
+     * channels. They fail with the cancellation, as [TlsConnection.input] promises, kept on every runtime, never with a
+     * TlsException ("connection closed"), which reads as the peer's or the transport's end.
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun negative_aJobCancelledBeforeTheReaderPumpRanFailsTheChannelsWithTheCancellation(): Unit =
+        runBlocking {
+            val pair = ChannelPair()
+            val clientJob = kotlinx.coroutines.Job()
+            val held = CompletableDeferred<Unit>()
+            TlsConnection.readerPumpStartForTest = { c ->
+                if (c.contextForTest.config.role == TlsRole.Client) {
+                    held.complete(Unit)
+                    kotlinx.coroutines.awaitCancellation()
+                }
+            }
+            try {
+                val (c, s) =
+                    withTimeout(20.seconds) {
+                        val c =
+                            async(
+                                Dispatchers.Default,
+                            ) { TlsConnection.client(pair.clientIn, pair.clientOut, TcpFixtures.client(), clientJob) }
+                        val s = async(Dispatchers.Default) { TlsConnection.server(pair.serverIn, pair.serverOut, TcpFixtures.server()) }
+                        c.await() to s.await()
+                    }
+                try {
+                    withTimeout(10.seconds) { held.await() }
+                    clientJob.cancel()
+                    withTimeout(10.seconds) { while (!c.input.isClosedForRead) runCatching { c.input.awaitContent() } }
+                    for ((name, cause) in listOf("input" to c.input.closedCause, "output" to c.output.closedCause)) {
+                        assertIs<kotlinx.coroutines.CancellationException>(cause, "the cancelled $name's cause")
+                        assertTrue(
+                            cause !is kotlinx.coroutines.CopyableThrowable<*>,
+                            "the $name's cause is re-created through createCopy(), null outside the debug mode: $cause",
+                        )
+                    }
+                } finally {
+                    c.close()
+                    s.close()
+                }
+            } finally {
+                TlsConnection.readerPumpStartForTest = null
             }
         }
 
