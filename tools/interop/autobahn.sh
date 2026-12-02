@@ -219,7 +219,9 @@ fuzzing_client() { # <dir> <spec> <out>
 # 430 MB), and on the CI runner, beside Gradle and the server, the chunks of sections 12 and 13 ended with ExitCode=137
 # OOMKilled=true (run 46702261561) while sections 1 to 10 passed. So sections 12 and 13 run one subsection at a time:
 # 1 to 10 in one chunk (301 cases), 12.1 to 12.5 (18 each) and 13.1 to 13.7 (18 each) in chunks of their own; sections 8
-# and 11 do not exist. The reports join in the mode's directory, where the verdict counts them.
+# and 11 do not exist. The reports join in the mode's directory, where the verdict counts them. The linux-x64 server runs
+# the same chunks, one wstest after the other in its container (linux_run): run 46766748139 ran it with the whole spec in
+# one wstest, which the kernel killed in 12.3 ("Killed", no report).
 server_chunks=('"1.*", "2.*", "3.*", "4.*", "5.*", "6.*", "7.*", "9.*", "10.*"')
 for sub in 1 2 3 4 5; do server_chunks+=("\"12.$sub.*\""); done
 for sub in 1 2 3 4 5 6 7; do server_chunks+=("\"13.$sub.*\""); done
@@ -258,12 +260,13 @@ run_host() { # <kind> <program> <argument>...
 }
 
 # The fuzzing client against the server in its chunks ([server_chunks]), their reports joined in <dir>, with the Mac's
-# reruns per chunk. What an earlier run left in <dir> goes first, so the reports are this run's alone.
+# reruns per chunk. What an earlier run left in <dir> goes first, so the reports are this run's alone. A chunk whose last
+# fuzzing client did not end with ExitCode=0 OOMKilled=false, or that left no report, is named on stderr and fails the run.
 run_server_chunks() { # <kind> <dir> <server pid> <port> <target host>
   local kind=$1 dir=$2 pid=$3 port=$4 target=$5
   find "$dir" -mindepth 1 -maxdepth 1 \( -name 'chunk-*' -o -name index.json -o -name "${agent}_case_*" \) -exec rm -rf {} +
   : > "$dir/wstest.log"
-  local chunk n=0 sub before done_before retry left list
+  local chunk n=0 sub before done_before retry left list ended why rc=0
   for chunk in "${server_chunks[@]}"; do
     n=$((n + 1))
     sub="chunk-$n"
@@ -290,12 +293,21 @@ run_server_chunks() { # <kind> <dir> <server pid> <port> <target host>
       [ -z "$(dropped_by_docker_desktop "$dir/$sub" "$pid" "$dir/server.log" "$before" "$done_before")" ] || echo "autobahn ($kind server): Docker Desktop's host networking kept dropping connections after 3 reruns; the cases of chunk $n not reported fail the run" >&2
     fi
     { echo "== chunk $n: cases $chunk"; cat "$dir/$sub/wstest.log"; } >> "$dir/wstest.log"
+    ended=$(grep '^== the fuzzing client ended: ' "$dir/$sub/wstest.log" | tail -n 1 || true)
+    if [[ "$ended" != *" ExitCode=0 OOMKilled=false "* ]] || [ ! -f "$dir/$sub/index.json" ]; then
+      why="the fuzzing client ended with ${ended#== the fuzzing client ended: }"
+      [ -n "$ended" ] || why="no exit state of the fuzzing client"
+      [ -f "$dir/$sub/index.json" ] || why="$why, no report"
+      echo "autobahn ($kind server): chunk $n (cases $chunk): $why; see $dir/$sub/wstest.log" >&2
+      rc=1
+    fi
     join_reports "$dir" "$sub"
   done
+  return $rc
 }
 
 host_server() { # <kind>: the server on this host, the fuzzing client in its container
-  local kind=$1 dir="build/autobahn/$1-server" pid port target=127.0.0.1 net=(--network host)
+  local kind=$1 dir="build/autobahn/$1-server" pid port target=127.0.0.1 net=(--network host) rc=0
   mkdir -p "$dir"
   run_host "$kind" autobahn-server 127.0.0.1 0 --log-connections > "$dir/server.log" 2>&1 &
   pid=$!
@@ -308,10 +320,11 @@ host_server() { # <kind>: the server on this host, the fuzzing client in its con
   done
   [ -n "$port" ] || { stop_server "$pid"; echo "autobahn ($kind server): the server did not start within 120 s" >&2; return 1; }
   if [ "$(uname -s)" = Darwin ]; then target=host.docker.internal; net=(); fi
-  run_server_chunks "$kind" "$dir" "$pid" "$port" "$target"
+  run_server_chunks "$kind" "$dir" "$pid" "$port" "$target" || rc=1
   server_state "$kind" "$pid" "$port" "$dir"
   stop_server "$pid"
-  verdict "$kind" server "$dir"
+  verdict "$kind" server "$dir" || rc=1
+  return $rc
 }
 
 host_client() { # <kind>: the fuzzing server in its container (a port of this host's loopback), the client on this host
@@ -342,13 +355,49 @@ linux_run() { # <mode>: the linuxX64 executable and the suite in one container o
   # on a Linux host the container runs as the invoking user, so what it writes into the checkout stays the host's
   [ "$(uname -s)" = Linux ] && user=(--user "$(id -u):$(id -g)" -e HOME=/tmp)
   if [ "$mode" = server ]; then
+    # the chunks of [server_chunks], each a wstest of its own (its spec written here with the port to fill in, its exit
+    # status at the end of its wstest.log; 124 for one that ran past 30 minutes), one after the other beside the one
+    # server, while it still runs; their reports join in <dir> after, and a chunk that failed or did not run is named
+    local chunk n=0 status why rc=0
+    find "$dir" -mindepth 1 -maxdepth 1 \( -name 'chunk-*' -o -name index.json -o -name "${agent}_case_*" \) -exec rm -rf {} +
+    for chunk in "${server_chunks[@]}"; do
+      n=$((n + 1))
+      mkdir -p "$dir/chunk-$n"
+      echo "{\"outdir\": \"$dir/chunk-$n\", \"servers\": [{\"agent\": \"$agent\", \"url\": \"ws://127.0.0.1:@PORT@\"}], \"cases\": [$chunk], \"exclude-cases\": [], \"exclude-agent-cases\": {}}" > "$dir/chunk-$n/spec.in"
+    done
     docker run --rm ${user[@]+"${user[@]}"} --platform linux/amd64 -v "$root:/w" -w /w --entrypoint bash "$image" -c "
       $exe_path autobahn-server 127.0.0.1 0 --log-connections > $dir/server.log 2>&1 &
+      spid=\$!
       for i in \$(seq 1 120); do port=\$(sed -n 's/^autobahn-server listening on \\([0-9]*\\)\$/\\1/p' $dir/server.log); [ -n \"\$port\" ] && break; sleep 1; done
       [ -n \"\$port\" ] || { echo 'the server did not start within 120 s'; cat $dir/server.log; exit 1; }
-      echo '{\"outdir\": \"$dir\", \"servers\": [{\"agent\": \"$agent\", \"url\": \"ws://127.0.0.1:'\$port'\"}], $spec_cases}' > $dir/spec.json
-      wstest -m fuzzingclient -s $dir/spec.json > $dir/wstest.log 2>&1 || true
+      for n in \$(seq 1 $n); do
+        c=$dir/chunk-\$n
+        echo \"== chunk \$n\"
+        kill -0 \$spid 2> /dev/null || { echo \"server gone before chunk \$n; the last lines of $dir/server.log:\"; tail -n 20 $dir/server.log; break; }
+        sed \"s/@PORT@/\$port/\" \$c/spec.in > \$c/spec.json
+        timeout 1800 wstest -m fuzzingclient -s \$c/spec.json > \$c/wstest.log 2>&1
+        echo \"== the fuzzing client ended: exit status \$?\" >> \$c/wstest.log
+      done
     " || { echo "autobahn (linux-x64 server): the container run failed" >&2; return 1; }
+    n=0
+    : > "$dir/wstest.log"
+    for chunk in "${server_chunks[@]}"; do
+      n=$((n + 1))
+      { echo "== chunk $n: cases $chunk"; cat "$dir/chunk-$n/wstest.log" 2> /dev/null || true; } >> "$dir/wstest.log"
+      status=$(sed -n 's/^== the fuzzing client ended: exit status \([0-9]*\)$/\1/p' "$dir/chunk-$n/wstest.log" 2> /dev/null | tail -n 1 || true)
+      if [ -z "$status" ]; then
+        echo "autobahn (linux-x64 server): chunk $n (cases $chunk): not run, the server was gone; see $dir/server.log" >&2
+        rc=1
+      elif [ "$status" != 0 ] || [ ! -f "$dir/chunk-$n/index.json" ]; then
+        why="the fuzzing client ended with exit status $status"
+        [ -f "$dir/chunk-$n/index.json" ] || why="$why, no report"
+        echo "autobahn (linux-x64 server): chunk $n (cases $chunk): $why; see $dir/chunk-$n/wstest.log" >&2
+        rc=1
+      fi
+      join_reports "$dir" "chunk-$n"
+    done
+    verdict linux-x64 server "$dir" || rc=1
+    return $rc
   else
     docker run --rm ${user[@]+"${user[@]}"} --platform linux/amd64 -v "$root:/w" -w /w --entrypoint bash "$image" -c "
       echo '{\"url\": \"ws://127.0.0.1:9001\", \"outdir\": \"$dir\", \"webport\": 0, $spec_cases}' > $dir/spec.json

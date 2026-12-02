@@ -417,7 +417,8 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         # the run's reports and logs, so a failed run can be read: each mode's summary, index.json and per-case JSON, the
         # fuzzing suite's and the engine's output, the server's state when the suite ended (tools/interop/autobahn.sh); not
-        # the per-case HTML, which repeats the JSON
+        # the per-case HTML, which repeats the JSON, nor the server chunks' copies of the per-case JSON (joined in the mode's
+        # directory)
         if: "!cancelled() && matrix.arch == 'x64'"
         with:
           name: 'autobahn-jvm-linux-x64-a${{ github.run_attempt }}'
@@ -425,6 +426,7 @@ jobs:
             build/autobahn/**/*.json
             build/autobahn/**/*.log
             build/autobahn/**/*.txt
+            !build/autobahn/*/chunk-*/**/*_case_*.json
           if-no-files-found: warn
           retention-days: 7
       - name: 'verify: results for the documentation site (tools/docs/verify.py)'
@@ -542,7 +544,11 @@ jobs:
           image=$(sed -n 's/^image="\(crossbario\/autobahn-testsuite:[^"]*@sha256:[0-9a-f]\{64\}\)"$/\1/p' tools/interop/autobahn.sh)
           [ -n "$image" ] || { echo "::error::no digest-pinned image= line in tools/interop/autobahn.sh"; exit 1; }
           docker pull --platform linux/amd64 "$image"
-          KSL_GRADLE="$G" bash tools/interop/autobahn.sh linux-x64
+          # as in the JVM run: built first, then the Gradle daemon stopped, so the fuzzing clients get its memory (run
+          # 46766748139: one wstest with every case was killed in section 12); no later step of this job runs Gradle
+          $G :kuicksilver-soak:linkConformanceDebugExecutableLinuxX64
+          ./gradlew --stop
+          bash tools/interop/autobahn.sh --no-build linux-x64
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         # as after the JVM run: the reports and logs, not the per-case HTML
         if: '!cancelled()'
@@ -552,6 +558,7 @@ jobs:
             build/autobahn/**/*.json
             build/autobahn/**/*.log
             build/autobahn/**/*.txt
+            !build/autobahn/*/chunk-*/**/*_case_*.json
           if-no-files-found: warn
           retention-days: 7
       - name: 'verify: results for the documentation site (tools/docs/verify.py)'
