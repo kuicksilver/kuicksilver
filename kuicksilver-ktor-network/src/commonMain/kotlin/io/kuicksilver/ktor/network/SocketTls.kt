@@ -551,13 +551,23 @@ public class TlsSocket private constructor(
      * nobody reads is cut, not downloaded until the bound. On a server it goes on until the client's `close_notify`, its FIN
      * or the close's end, which whoever accepted the socket bounds: a reset could erase the last response. To
      * keep reading after the request, close only the write channel ([openWriteChannel]'s `flushAndClose`): `close_notify`
-     * is sent and the read channel delivers the rest until the peer's.
+     * is sent and the read channel delivers the rest until the peer's. Once the socket's coroutine context was cancelled,
+     * the TLS session has ended with it and no `close_notify` can be sent: the close then resets the connection at once,
+     * as `abort` does, and releases the raw socket.
      */
     override fun close() {
         closeBegun = true
         localEnd = true
         if (closing) return
         closing = true
+        // the socket's context cancelled (its scope, its job failed): a coroutine launched in it never runs, nor its finally,
+        // and the raw socket stayed open until an abort. The session ended with that job (its pumps, its native state), so
+        // no close_notify can be sent any more: the connection is reset as by [abort], not ended with a FIN a peer could take
+        // for a complete stream (RFC 9846 section 6.1: close_notify before the write side closes, unless an error alert was)
+        if (coroutineContext[Job]?.isActive == false) {
+            abortTls()
+            return
+        }
         val bound = closeTimeout
         if (bound != null) {
             @OptIn(DelicateCoroutinesApi::class)
@@ -566,42 +576,54 @@ public class TlsSocket private constructor(
                 if (withTimeoutOrNull(bound) { raw.socketContext.join() } == null) abortTls()
             }
         }
-        launch {
-            try {
-                // the application reads no more: its relay ends, and the session's input is cancelled, so that what is still
-                // coming is read and dropped (TlsConnection.cancelInput) and the peer's close_notify is not held behind it
-                // (and the peer's writes behind that) until the bound (a client's session stops reading past 256 KiB
-                // dropped, and the close comes under the rest); a relay attached as the close began fails on the cancelled
-                // input, so nothing reads it alongside the drop
-                attachedReader?.let {
-                    endRelay(it, readEnd())
-                    it.job.join()
-                }
-                tls.cancelInput(CancellationException("the TLS socket is closed: nothing more is read"))
-                attachedWriter?.let { rj ->
-                    // attachedChannel is stored before attachedWriter (attachForWriting), so it is there whenever the writer is
-                    runCatching { attachedChannel?.closeFromSocketClose(writerGuard) }
-                    rj.job.join()
-                }
-                // a server's FIN follows its close_notify at once, and the client's close_notify (or its FIN) is awaited
-                // after it (RFC 6455 section 5.5.1: "The server MUST close the underlying TCP connection immediately"; RFC
-                // 9112 section 9.6: the write side first, then reading until the client closes); a client's FIN waits
-                // for the server's close_notify, as before
-                val finAtOnce: (suspend () -> Unit)? =
-                    if (server) {
-                        // under the session's drain lock: the drainer pump may still write rawOut (closeTransportOutput)
-                        { runCatching { tls.closeTransportOutput() } }
-                    } else {
-                        null
-                    }
-                tls.shutdown(drainTimeout = bound, stopAwaitingPeer = stopAwaitingPeer, afterSent = finAtOnce)
-            } finally {
-                tls.close()
-                // everything handed to the socket's write channel reaches the wire before FIN; under the session's drain lock,
-                // since close() does not wait for the pumps, which may still be inside a drain into rawOut
-                runCatching { tls.closeTransportOutput() }
-                raw.close()
+        val teardown =
+            launch {
+                teardownStarted = true
+                gracefulClose(bound)
             }
+        // cancelled between the check above and its start, the close never ran: the connection is reset as above
+        teardown.invokeOnCompletion { if (!teardownStarted) runCatching { abortTls() } }
+    }
+
+    /** Set once [close]'s teardown runs in the socket's scope (a cancellation before that never runs it). */
+    @Volatile private var teardownStarted = false
+
+    /** [close]'s teardown, in the socket's scope: close_notify, then the raw socket closes (within [bound], when set). */
+    private suspend fun gracefulClose(bound: Duration?) {
+        try {
+            // the application reads no more: its relay ends, and the session's input is cancelled, so that what is still
+            // coming is read and dropped (TlsConnection.cancelInput) and the peer's close_notify is not held behind it
+            // (and the peer's writes behind that) until the bound (a client's session stops reading past 256 KiB
+            // dropped, and the close comes under the rest); a relay attached as the close began fails on the cancelled
+            // input, so nothing reads it alongside the drop
+            attachedReader?.let {
+                endRelay(it, readEnd())
+                it.job.join()
+            }
+            tls.cancelInput(CancellationException("the TLS socket is closed: nothing more is read"))
+            attachedWriter?.let { rj ->
+                // attachedChannel is stored before attachedWriter (attachForWriting), so it is there whenever the writer is
+                runCatching { attachedChannel?.closeFromSocketClose(writerGuard) }
+                rj.job.join()
+            }
+            // a server's FIN follows its close_notify at once, and the client's close_notify (or its FIN) is awaited
+            // after it (RFC 6455 section 5.5.1: "The server MUST close the underlying TCP connection immediately"; RFC
+            // 9112 section 9.6: the write side first, then reading until the client closes); a client's FIN waits
+            // for the server's close_notify, as before
+            val finAtOnce: (suspend () -> Unit)? =
+                if (server) {
+                    // under the session's drain lock: the drainer pump may still write rawOut (closeTransportOutput)
+                    { runCatching { tls.closeTransportOutput() } }
+                } else {
+                    null
+                }
+            tls.shutdown(drainTimeout = bound, stopAwaitingPeer = stopAwaitingPeer, afterSent = finAtOnce)
+        } finally {
+            tls.close()
+            // everything handed to the socket's write channel reaches the wire before FIN; under the session's drain lock,
+            // since close() does not wait for the pumps, which may still be inside a drain into rawOut
+            runCatching { tls.closeTransportOutput() }
+            raw.close()
         }
     }
 

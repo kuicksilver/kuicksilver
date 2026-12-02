@@ -3253,6 +3253,7 @@ kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.SocketAddres
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.SocketTlsTest.clientServerEchoOverRealSockets
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.SocketTlsTest.closePropagatesShutdown
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.SocketTlsTest.negative_aCancelledSocketContextEndsTheRelayAndThePump
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.SocketTlsTest.negative_aCloseAfterTheContextWasCancelledReleasesTheSocket
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.SocketTlsTest.negative_aCloseDuringTheReadAttachIsALocalClose
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.SocketTlsTest.negative_aCloseDuringTheWriteAttachStaysGraceful
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.SocketTlsTest.negative_aContextCancelledBeforeTheLinkIsALocalClose

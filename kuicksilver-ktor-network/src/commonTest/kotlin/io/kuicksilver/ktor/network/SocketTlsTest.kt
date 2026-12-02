@@ -628,6 +628,34 @@ class SocketTlsTest {
     /** Runs [event] (a wait for an event) on this thread from a test hook, outside any coroutine, 10 s at most. */
     private fun awaitOnHook(event: suspend () -> Unit): Unit = runBlocking { withTimeout(10.seconds) { event() } }
 
+    /**
+     * close() after the socket's context was cancelled: the graceful close, launched in that scope, never ran (nor its
+     * finally), and with no bound on the close (a server's default) the raw socket stayed open until an abort. It is released
+     * at once now (reset: the session ended with the context, no close_notify can be sent), with a bound and without.
+     */
+    @Test fun negative_aCloseAfterTheContextWasCancelledReleasesTheSocket(): Unit =
+        runBlocking {
+            for (bound in listOf(null, 60.seconds)) {
+                val srv = LoopbackServer.start { s -> runCatching { s.openReadChannel().readAvailable(ByteArray(1), 0, 1) } }
+                val scope = Job()
+                try {
+                    val c = withTimeout(20.seconds) { srv.client(context = scope) }
+                    try {
+                        c.closeTimeout = bound
+                        scope.cancel()
+                        c.close()
+                        val released = withTimeoutOrNull(5.seconds) { c.socketContext.join() }
+                        assertTrue(released != null, "the raw socket is still open 5 s after the close (bound $bound)")
+                    } finally {
+                        c.abort()
+                    }
+                    srv.awaitHandler(true)
+                } finally {
+                    srv.close()
+                }
+            }
+        }
+
     /** A write on [w] fails with the write side's LocalClose, never a cancellation. */
     private suspend fun assertWriteLocalClose(w: ByteWriteChannel) {
         val e =

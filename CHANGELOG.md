@@ -2144,6 +2144,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- `Socket.tls`/`Socket.tlsServer`: `close()` after the socket's coroutine context was cancelled releases the raw socket.
+  The graceful close ran in that cancelled scope and never started (nor its cleanup), so without a close bound (a
+  server's default) the descriptor stayed open until `abort`. The TLS session has ended with the context and no
+  `close_notify` can be sent, so the close now resets the connection at once, as `abort` does, instead of a FIN a peer
+  could take for a complete stream (RFC 9846 section 6.1).
+
 - TLS: a `TlsConnection` whose job is cancelled fails `input` and `output` with a `CancellationException` (kept as a
   cause on every runtime), as `input` promises, also when the job was cancelled before the reader pump first ran (the
   pumps start as the handshake returns; a slow device runs them late). The end of the job then failed them with a
