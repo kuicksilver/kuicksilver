@@ -22,6 +22,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertNotNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
@@ -89,7 +90,15 @@ class H1MalformedBodyStopTest {
                 java.util.concurrent.Executors
                     .newSingleThreadExecutor()
             val spinThread = spinExecutor.asCoroutineDispatcher()
+            val spinThreadOf = CompletableDeferred<Thread>()
+            spinExecutor.execute { spinThreadOf.complete(Thread.currentThread()) }
+            // the pipeline went past the handler's launch, which returns only once the handler suspended
+            val pipelinePastHandler = CompletableDeferred<Unit>()
+            val loopThread =
+                java.util.concurrent.atomic
+                    .AtomicReference<Thread?>(null)
             bodyReadStartForTest = {
+                pipelinePastHandler.complete(Unit)
                 looping.await()
                 throw IllegalStateException("the body read failed")
             }
@@ -100,8 +109,12 @@ class H1MalformedBodyStopTest {
                     // coroutine: its failure reaches the pipeline as thrown, not as the cancellation a withContext would
                     // report instead. Not a thread of Dispatchers.Default: the loop spins until the stop, and on a host
                     // with two of them (a CI runner) it took the one the pipeline needed while other work held the other,
-                    // so the stop never came within the test's bound
-                    kotlinx.coroutines.withContext(spinThread) { }
+                    // so the stop never came within the test's bound. The switch waits on the spin thread until the
+                    // pipeline is past the handler's launch: an empty block could end there before the handler suspended,
+                    // and withContext then returned at once, on the pipeline's thread, which the loop then held inside the
+                    // (undispatched) launch: the pipeline never read the body, and the connection never ended
+                    kotlinx.coroutines.withContext(spinThread) { pipelinePastHandler.await() }
+                    loopThread.set(Thread.currentThread())
                     while (true) {
                         try {
                             output.flush() // nothing written: an adapter waiting for its stream's first bytes
@@ -126,7 +139,8 @@ class H1MalformedBodyStopTest {
                             }
                         }
                     } != null
-                assertTrue(ended, "the connection did not end: '$got'")
+                assertTrue(ended, "the connection did not end: '$got' (the handler looped on ${loopThread.get()?.name})")
+                assertSame(spinThreadOf.await(), loopThread.get(), "the handler did not loop on its own thread")
                 assertTrue(got.startsWith("HTTP/1.1 400 "), "no 400 for a handler that failed on the stop: '$got'")
             } finally {
                 scope.cancel()
