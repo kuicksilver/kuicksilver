@@ -56,7 +56,8 @@ extern "C" {
 #define KSL_WANT_VERIFY 2
 #define KSL_WANT_SNI 3
 #define KSL_EOF 4
-#define KSL_WANT_WRITE 5 /* ksl_tcp_shutdown only: close_notify found no room in the pair; drain it, then call again (ABI 7, additive) */
+/* ksl_tcp_shutdown only: close_notify found no room in the pair; drain it, then call again (ABI 7, additive) */
+#define KSL_WANT_WRITE 5
 #define KSL_ERROR (-1)
 
 /* roles, modes, options */

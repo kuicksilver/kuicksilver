@@ -2701,7 +2701,8 @@ static void test_shutdown_without_room_says_so(void) {
         while ((rc = ksl_tcp_read(s, r, sizeof r, &n)) == KSL_OK && n)
             got += n;
     }
-    CHECK(got == sizeof big + room - overhead - 5 && rc == KSL_WANT_READ, "the server reads every byte, and no end yet");
+    CHECK(got == sizeof big + room - overhead - 5 && rc == KSL_WANT_READ,
+          "the server reads every byte, and no end yet");
     CHECK(ksl_tcp_shutdown(c) == KSL_WANT_READ, "after a drain the next call sends it");
     shuttle(c, s);
     rc = ksl_tcp_read(s, r, sizeof r, &n);
