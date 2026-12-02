@@ -2144,6 +2144,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client: a request that picked an HTTP/3 connection just before it stalled now goes over TCP even when it is
+  only counted after the stalled connection has closed. Closing the connection ended its stall monitor, and that
+  removed the pool's record of the stall. The request then found no stall, looked up a connection again, and set up a
+  new HTTP/3 connection on the cut path, which waited for the whole connect timeout (10 s by default) before falling
+  back. The pool entry now keeps its stall.
 - Ktor client: closing the engine no longer waits for a 0-RTT HTTP/3 connection whose handshake has not completed. Such
   a connection is in the pool as soon as its setup returns, and the orderly close waited up to 1 s for acknowledgments,
   plus up to 250 ms for its repeated CONNECTION_CLOSE. On a network that drops UDP (a QUIC setup that lost the race to
