@@ -14,10 +14,15 @@
 # so an integration branch repeats what came since its last gate; else the merge base with main. Cost: about 10 runs of
 # the picked tests' classes' set-up plus the tests, typically a few minutes; --list shows the selection first.
 #
-# Usage: tools/ci/race-repeat.sh [--list] [--base <rev>] [-n runs] [-b burners] [-g gradle] [-o outdir]
+# With --quiet the load is a slow shared runner rather than busy loops, which keeps a laptop cool: 3 runs, no burners, one
+# test JVM, the build under nice with one worker and the test JVMs seeing one CPU, on macOS on the efficiency cores
+# (flake-hunt.sh --quiet says how).
+#
+# Usage: tools/ci/race-repeat.sh [--list] [--quiet] [--base <rev>] [-n runs] [-b burners] [-g gradle] [-o outdir]
 #   --list       print what would run and exit (no Gradle)
+#   --quiet      flake-hunt.sh --quiet: no burners, one CPU per test JVM, background priority; 3 runs unless -n
 #   --base rev   compare with this commit (default: the last passed gate HEAD descends from, else the merge base with main)
-#   -n runs      runs per class (default 10)
+#   -n runs      runs per class (default 10; --quiet: 3)
 #   -b burners   CPU burners for flake-hunt.sh (default: its own, half the CPUs)
 #   -g gradle    the Gradle command for flake-hunt.sh (default ./gradlew; extra arguments in FLAKE_HUNT_GRADLE_ARGS)
 #   -o outdir    where flake-hunt.sh writes (default build/race-repeat/<jvm|macos>)
@@ -26,11 +31,12 @@
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"; cd "$root" || exit 2
-list=0; base=""; runs=10; burners=""; gradle=""; outdir=""
-usage() { sed -n '11,18p' "$0" >&2; exit 2; }
+list=0; quiet=0; base=""; runs=""; burners=""; gradle=""; outdir=""
+usage() { sed -n '21,30p' "$0" >&2; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --list) list=1; shift ;;
+    --quiet) quiet=1; shift ;;
     --base) [ $# -ge 2 ] || usage; base="$2"; shift 2 ;;
     -n) [ $# -ge 2 ] || usage; runs="$2"; shift 2 ;;
     -b) [ $# -ge 2 ] || usage; burners="$2"; shift 2 ;;
@@ -39,6 +45,7 @@ while [ $# -gt 0 ]; do
     *) usage ;;
   esac
 done
+[ -n "$runs" ] || { [ "$quiet" = 1 ] && runs=3 || runs=10; }
 case "$runs" in ''|*[!0-9]*|0) echo "race-repeat: -n needs a positive number" >&2; exit 2 ;; esac
 if [ -z "$base" ]; then
   # the last commit this checkout's gate passed on, if HEAD descends from it: what came since is the branch's own work
@@ -143,7 +150,7 @@ for f in filter(None, (l.strip() for l in sys.stdin)):
             print(target, module, "*." + cls + "." + name, why)
 ' "$root" "$base") || { echo "race-repeat: reading the changed tests failed" >&2; exit 2; }
 if [ -z "$plan" ]; then echo "race-repeat: no race test or test hook changed since $(git rev-parse --short "$base")"; exit 0; fi
-echo "race-repeat: since $(git rev-parse --short "$base"), $runs runs under load of:"
+echo "race-repeat: since $(git rev-parse --short "$base"), $runs runs under $([ "$quiet" = 1 ] && echo "quiet " )load of:"
 printf '%s\n' "$plan" | while read -r target module filter why; do
   case "$target" in none:*) ;; *) printf '  %-6s %s %s (%s)\n' "$target" "$module" "$filter" "$why" ;; esac
 done
@@ -158,6 +165,7 @@ for target in jvm macos; do
     echo "race-repeat: the Native classes need a macOS host; not run here:"; printf '%s\n' "$sel" | sed 's/^/  /'; continue
   fi
   args=(-n "$runs" -t "$target" -o "${outdir:-build/race-repeat}/$target")
+  [ "$quiet" = 0 ] || args=(--quiet "${args[@]}")
   [ -z "$burners" ] || args+=(-b "$burners")
   [ -z "$gradle" ] || args+=(-g "$gradle")
   modules=($(printf '%s\n' "$sel" | awk '{ print $2 }' | sort -u))

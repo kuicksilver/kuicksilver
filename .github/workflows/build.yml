@@ -99,100 +99,55 @@ jobs:
           echo "KSL_FUZZ_FORMATS_BASE=$base" >> "$GITHUB_ENV"
       - name: 'lint: action/image pins'
         run: bash tools/check/pins.sh .
+      # the cheap checks below (no Gradle, no network) are listed once, in tools/ci/lint-gates.sh, which steps 3 and 4 of the
+      # local gate call too; a step runs one group of it (docs/process.md, "Repository checks")
       - name: 'lint: documentation references'
-        run: |
-          bash tools/check/doc-refs.sh
-          python3 -I tools/check/code-refs.py   # the source lines docs/spec cites, against tools/check/code-refs.lock
+        run: bash tools/ci/lint-gates.sh --verbose --group docs   # doc-refs.sh, and code-refs.py: the source lines docs/spec cites, against tools/check/code-refs.lock
       - name: 'lint: tests that can run and fail, sleeps, name-service calls, tests behind RFC rows'
-        # docs/process.md, "Repository checks"; the commit types and cited hashes are checked by local-matrix.sh over
+        # the repository checks of tools/check; the commit types and cited hashes are checked by local-matrix.sh over
         # main..HEAD (commit-msg-test.sh runs below)
-        run: |
-          rc=0
-          python3 -I tools/check/test-discovery.py || rc=1
-          python3 -I tools/check/test-count.py || rc=1    # the floor in tools/check/test-count.lock
-          python3 -I tools/check/test-sleeps.py || rc=1   # the ratchet in tools/check/test-sleeps.lock
-          python3 -I tools/check/env-apis.py || rc=1      # allowlist tools/check/env-apis.allow
-          python3 -I tools/check/rfc-tests.py || rc=1     # the ratchet in tools/check/rfc-tests.lock
-          python3 -I tools/check/reproducers.py || rc=1   # every fuzz reproducer recorded in tools/fuzz/reproducers.txt
-          python3 -I tools/check/fuzz-formats.py || rc=1  # tools/fuzz/formats/, the reason rule against KSL_FUZZ_FORMATS_BASE
-          python3 -I tools/check/deadline-sites.py || rc=1 # every deadline judged in tools/check/deadline-sites.allow
-          python3 -I tools/check/transport-closes.py || rc=1 # every close of a transport's write channel judged in tools/check/transport-closes.allow
-          python3 -I tools/check/test-hooks.py || rc=1    # global *ForTest hooks a test sets are reset
-          python3 -I tools/check/select-races.py || rc=1  # selects racing started work judged in tools/check/select-races.allow
-          python3 -I tools/check/race-tests.py || rc=1    # race tests force their order, or tools/check/race-tests.allow says why not
-          python3 -I tools/check/wall-bounds.py || rc=1   # wall-clock bounds of tests with their numbers in tools/check/wall-bounds.allow
-          python3 -I tools/check/tracked-hashes.py || rc=1  # cited hashes in tracked files
-          python3 -I tools/check/wildcard-binds.py || rc=1  # test sockets reached over loopback bind loopback
-          python3 -I tools/check/sentinel.py || rc=1   # the leak sentinel's allowlist only shrinks (tools/check/sentinel.allow)
-          python3 -I tools/check/kdoc-links.py || rc=1  # KDoc links of the main sources name declarations that exist
-          exit $rc
+        run: bash tools/ci/lint-gates.sh --verbose --group gates
       - name: 'lint: doc-refs and test-check negative controls, migration fixtures'
-        run: |
-          rc=0
-          for t in ar-diff llvm-tool android-keep-rules doc-refs code-refs test-discovery test-bytecode test-count test-sleeps env-apis rfc-tests reproducers fuzz-formats commit-msg deadline-sites transport-closes test-hooks select-races race-tests wall-bounds tracked-hashes wildcard-binds sentinel kdoc-links art7-loops; do
-            bash "tools/check/$t-test.sh" || rc=1
-          done
-          bash tools/migrate/config-0.3-test.sh || rc=1   # the 0.2.x -> 0.3.0 configuration migration on its fixtures
-          exit $rc
+        run: bash tools/ci/lint-gates.sh --verbose --group negatives
       - name: 'lint: the carried OpenSSL patch applies exactly, and only with its pinned hash'
-        run: bash tools/openssl/apply-patch-test.sh   # ADR-0019
+        run: bash tools/ci/lint-gates.sh --verbose --group openssl-patch   # ADR-0019
       - name: 'lint: race tests to repeat under load (list) and its negative controls'
-        # the 10 runs under load are the local gate's, before its step 1 (docs/process.md, "Repository checks"); here the
+        # the runs under load are the local gate's, before its step 1 (docs/process.md, "Repository checks"); here the
         # selection is checked on stubs and listed against the same base as fuzz-formats
-        run: |
-          bash tools/ci/race-repeat-test.sh
-          if [ -n "$KSL_FUZZ_FORMATS_BASE" ]; then bash tools/ci/race-repeat.sh --list --base "$KSL_FUZZ_FORMATS_BASE"
-          else echo "race-repeat: no base commit, nothing listed"; fi
+        run: bash tools/ci/lint-gates.sh --verbose --group race-repeat
       - name: 'lint: fuzz campaign.sh on paths with spaces (stubs)'
-        run: bash tools/fuzz/campaign-test.sh
+        run: bash tools/ci/lint-gates.sh --verbose --group fuzz-campaign
       - name: 'lint: interop peer-image check, environment rules and the tshark install retries (stubs, fixtures)'
-        run: |
-          bash tools/interop/peer-images-test.sh
-          bash tools/interop/environment-test.sh
-          bash tools/ci/interop-host-test.sh
+        run: bash tools/ci/lint-gates.sh --verbose --group interop
       - name: 'lint: reliability report (fixtures)'
-        run: bash tools/report/reliability-test.sh
+        run: bash tools/ci/lint-gates.sh --verbose --group reliability
       - name: 'check: local-matrix step selection'
         # --dry-run only: no Gradle, Docker, OpenSSL or emulator; then the module scope of its old-platform steps and the API 24
         # emulator script's checks against a fake adb
-        run: bash tools/ci/local-matrix-test.sh && bash tools/ci/changed-modules-test.sh && bash tools/ci/avd-api24-test.sh
+        run: bash tools/ci/lint-gates.sh --verbose --group local-matrix
       - name: 'check: android connected-test retry (fake gradlew)'
-        run: bash tools/ci/android-connected-check-test.sh
+        run: bash tools/ci/lint-gates.sh --verbose --group connected-retry
       - name: 'check: Gradle retry after a dependency not found (fake gradlew)'
-        run: bash tools/ci/gradlew-retry-test.sh
+        run: bash tools/ci/lint-gates.sh --verbose --group gradlew-retry
       - name: 'lint: RFC compliance summary table'
-        run: |
-          bash tools/check/rfc-table.sh
-          bash tools/check/rfc-table-test.sh
+        run: bash tools/ci/lint-gates.sh --verbose --group rfc-table
       - name: 'lint: HPACK tables and vectors (http2 and http3 agree)'
-        run: python3 tools/http/gen-tables.py --check
+        run: bash tools/ci/lint-gates.sh --verbose --group hpack
       - name: 'lint: links (Markdown, llms.txt)'
-        run: bash tools/check/links.sh
+        run: bash tools/ci/lint-gates.sh --verbose --group links
       - name: 'lint: the published documentation names no local path (build-paths over the site sources)'
         # pages.yml scans the built pages too, but only after a push to main: a /tmp path in a guide sample failed there
-        run: |
-          bash tools/check/site-paths.sh
-          bash tools/check/site-paths-test.sh
+        run: bash tools/ci/lint-gates.sh --verbose --group site-paths
       - name: 'lint: guide code samples match GuideSamplesTest'
-        run: |
-          bash tools/check/guide-sync.sh
-          bash tools/check/guide-sync-test.sh
+        run: bash tools/ci/lint-gates.sh --verbose --group guide-sync
       - name: 'lint: configuration tables match the configuration classes'
-        run: |
-          bash tools/check/config-table.sh
-          bash tools/check/config-table-test.sh
+        run: bash tools/ci/lint-gates.sh --verbose --group config-table
       - name: 'lint: troubleshooting messages exist in the source'
-        run: |
-          bash tools/check/troubleshooting-msgs.sh
-          bash tools/check/troubleshooting-msgs-test.sh
+        run: bash tools/ci/lint-gates.sh --verbose --group troubleshooting
       - name: 'lint: FuzzCase.kt is the same in every fuzz package'
-        run: |
-          bash tools/check/fuzz-case-sync.sh
-          bash tools/check/fuzz-case-sync-test.sh
+        run: bash tools/ci/lint-gates.sh --verbose --group fuzz-case-sync
       - name: 'lint: llms-full.txt is current'
-        run: |
-          bash tools/check/llms-full.sh --check
-          bash tools/check/llms-full-test.sh
+        run: bash tools/ci/lint-gates.sh --verbose --group llms-full
       - name: 'lint: documentation site tools (guide rendering, versions, link check)'
         # the guide renderer is pinned by hash in tools/docs/requirements.txt, like clang-format below
         run: |
@@ -200,20 +155,17 @@ jobs:
           "$RUNNER_TEMP/docs-venv/bin/pip" install --quiet --require-hashes -r tools/docs/requirements.txt
           DOCS_PYTHON="$RUNNER_TEMP/docs-venv/bin/python" bash tools/docs/site-test.sh
       - name: 'lint: verification pages (tools/docs/verify.py on fixtures, negative controls)'
-        run: bash tools/docs/verify-test.sh
+        run: bash tools/ci/lint-gates.sh --verbose --group verify-pages
       - name: 'lint: SPDX headers'
-        run: bash tools/check/spdx.sh .
+        run: bash tools/ci/lint-gates.sh --verbose --group spdx
       - name: 'lint: C formatting (clang-format, .clang-format)'
         # minor releases change the layout: tools/check/clang-format.sh requires the exact version pinned in tools/check/clang-format-requirements.txt
         run: |
           python3 -m venv "$RUNNER_TEMP/clang-format-venv"
           "$RUNNER_TEMP/clang-format-venv/bin/pip" install --quiet --require-hashes -r tools/check/clang-format-requirements.txt
           CLANG_FORMAT="$RUNNER_TEMP/clang-format-venv/bin/clang-format" bash tools/check/clang-format.sh
-      - name: 'lint: shell syntax'
-        run: |
-          rc=0; while IFS= read -r f; do bash -n "$f" || rc=1; done < <(git ls-files '*.sh'); exit $rc
-      - name: 'lint: shellcheck (errors)'
-        run: git ls-files '*.sh' | xargs shellcheck -S error
+      - name: 'lint: shell syntax, shellcheck (errors)'
+        run: bash tools/ci/lint-gates.sh --verbose --group shell
       - uses: ./.github/actions/setup
       - name: 'lint: ktlint'
         # kotlinter's lintKotlin only parses sources: no Kotlin/Native toolchain, OpenSSL or NDK is needed

@@ -3,10 +3,16 @@
 # SPDX-License-Identifier: Apache-2.0
 # Reruns the tests of the chosen modules N times under CPU load and summarizes the failures by test.
 #
-# Usage: tools/ci/flake-hunt.sh [-n runs] [-b burners] [-f forks] [-t jvm|macos] [-T pattern] [-o outdir] [-g gradle] [module...]
-#   -n runs     how many times each suite runs (default 20)
-#   -b burners  busy-loop processes started for the whole hunt (default: half the CPUs; 0 = no load)
-#   -f forks    test JVMs per module running side by side (JVM only, default 2)
+# Usage: tools/ci/flake-hunt.sh [--quiet] [-n runs] [-b burners] [-f forks] [-t jvm|macos] [-T pattern] [-o outdir] [-g gradle] [module...]
+#   --quiet     a slow shared runner without the heat: no burners, one test JVM, 3 runs, and the build under nice -n 15
+#               with --max-workers=1, no daemon of its own left behind (--no-daemon) and the Kotlin compiler in it, the
+#               test JVMs with -XX:ActiveProcessorCount=1 (added to the -Pkuicksilver.test.jvmArgs of
+#               FLAKE_HUNT_GRADLE_ARGS; FLAKE_HUNT_QUIET_JVM_ARGS replaces the flag), and on macOS under taskpolicy -b
+#               (background QoS: the efficiency cores, inherited by every process of the build); the processes of the
+#               build and their scheduling band are sampled into quiet-ps.txt. The flags below still override.
+#   -n runs     how many times each suite runs (default 20; --quiet: 3)
+#   -b burners  busy-loop processes started for the whole hunt (default: half the CPUs; 0 = no load; --quiet: 0)
+#   -f forks    test JVMs per module running side by side (JVM only, default 2; --quiet: 1)
 #   -t target   jvm (jvmTest, all runs in one build through -Pkuicksilver.test.repeat) or macos (macosArm64Test, one
 #               build per run)
 #   -T pattern  only the tests matching the pattern (Gradle's --tests; repeatable)
@@ -25,12 +31,16 @@ runs=20; target=jvm; forks=2; outdir=""; gradle=""
 filters=()
 cpus=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
 burners=$((cpus / 2))
+quiet=0; rest=()
+for a in "$@"; do if [ "$a" = --quiet ]; then quiet=1; else rest+=("$a"); fi; done
+set -- ${rest[@]+"${rest[@]}"}
+[ "$quiet" = 0 ] || { runs=3; burners=0; forks=1; }
 while getopts "n:b:f:t:T:o:g:h" opt; do
   case $opt in
     n) runs=$OPTARG ;; b) burners=$OPTARG ;; f) forks=$OPTARG ;; t) target=$OPTARG ;; o) outdir=$(absolute "$OPTARG") ;;
     g) case $OPTARG in */*) gradle=$(absolute "$OPTARG") ;; *) gradle=$OPTARG ;; esac ;; # a bare name is looked up in PATH
     T) filters+=(--tests "$OPTARG") ;;
-    *) sed -n '4,17p' "$self"; exit 2 ;;
+    *) sed -n '4,23p' "$self"; exit 2 ;;
   esac
 done
 shift $((OPTIND - 1))
@@ -39,6 +49,24 @@ read -r -a extra <<< "${FLAKE_HUNT_GRADLE_ARGS:-}"
 gradle=${gradle:-./gradlew}
 # one pattern for several modules: a module where it matches nothing must not fail the build
 [ ${#filters[@]} -eq 0 ] || extra+=(-Pkuicksilver.test.allowNoMatch)
+wrap=()
+if [ "$quiet" = 1 ]; then
+  # one -Pkuicksilver.test.jvmArgs (the last one given would win): the caller's flags, then the quiet ones
+  jvm=""; keep=()
+  for a in ${extra[@]+"${extra[@]}"}; do
+    case $a in
+      -Pkuicksilver.test.jvmArgs=*) jvm="$jvm ${a#-Pkuicksilver.test.jvmArgs=}" ;;
+      --max-workers=*) ;;
+      *) keep+=("$a") ;;
+    esac
+  done
+  jvm="${jvm# } ${FLAKE_HUNT_QUIET_JVM_ARGS:--XX:ActiveProcessorCount=1}"
+  extra=(${keep[@]+"${keep[@]}"} --max-workers=1 --no-daemon -Pkotlin.compiler.execution.strategy=in-process
+    "-Pkuicksilver.test.jvmArgs=${jvm# }")
+  # a daemon already running would not be under the policy: --no-daemon starts the build's own JVM under it
+  wrap=(nice -n 15)
+  [ "$(uname -s)" != Darwin ] || wrap+=(taskpolicy -b)
+fi
 modules=("$@")
 [ ${#modules[@]} -gt 0 ] || modules=(kuicksilver-http3 kuicksilver-quic kuicksilver-http2 kuicksilver-ktor-client kuicksilver-ktor-server kuicksilver-ktor-network)
 for i in "${!modules[@]}"; do case ${modules[i]} in kuicksilver-*) ;; *) modules[i]=kuicksilver-${modules[i]} ;; esac; done
@@ -59,6 +87,24 @@ for ((i = 0; i < burners; i++)); do
   pids+=($!)
 done
 echo "flake-hunt: $runs x $task of ${modules[*]}, $burners CPU burners, results in $outdir"
+[ "$quiet" = 0 ] || echo "flake-hunt: quiet: ${wrap[*]} $gradle ${extra[*]}"
+
+# --quiet: every 5 s, the processes under the build with their priority (macOS: 4 is the background band of
+# taskpolicy -b) and nice value, to show the policy reached the test JVMs
+sampler=""
+sample() {   # sample <pid>: the process tree under it, "pid pri nice command"
+  ps -A -o pid=,ppid=,pri=,nice=,command= 2>/dev/null | awk -v top="$1" '
+    { pid[NR] = $1; ppid[NR] = $2; f3[NR] = $3; f4[NR] = $4; line[NR] = $0 }
+    END {
+      want[top] = 1; grown = 1
+      while (grown) { grown = 0; for (i = 1; i <= NR; i++) if (!(pid[i] in want) && (ppid[i] in want)) { want[pid[i]] = 1; grown = 1 } }
+      for (i = 1; i <= NR; i++) if (pid[i] in want) {
+        rest = line[i]; sub(/^ *[0-9]+ +[0-9]+ +[0-9]+ +-?[0-9]+ +/, "", rest)
+        split(rest, t, " "); k = split(t[1], q, "/")
+        printf "%s pri=%s nice=%s %s ...%s\n", pid[i], f3[i], f4[i], q[k], substr(rest, length(rest) > 100 ? length(rest) - 99 : 1)
+      }
+    }'
+}
 
 # Gradle runs in the background so that a signal reaches the trap at once (bash runs a trap only between commands), with
 # job control on for the launch: the job gets its own process group, and SIGINT is not ignored in it as in a plain
@@ -67,12 +113,20 @@ run_gradle() {   # run_gradle <log> <args...>
   local log=$1 rc
   shift
   set -m
-  "$gradle" "$@" < /dev/null > "$log" 2>&1 & # job control keeps the tty as stdin: a background group reading it would stop
+  ${wrap[@]+"${wrap[@]}"} "$gradle" "$@" < /dev/null > "$log" 2>&1 & # job control keeps the tty as stdin: a background group reading it would stop
   gradle_pid=$!
   set +m
+  if [ "$quiet" = 1 ]; then
+    (while kill -0 "$gradle_pid" 2>/dev/null; do
+       { echo "== $(date +%H:%M:%S)"; sample "$gradle_pid"; } >> "$outdir/quiet-ps.txt"
+       /bin/sleep 5
+     done) &
+    sampler=$!
+  fi
   wait "$gradle_pid"
   rc=$?
   gradle_pid=""
+  [ -z "$sampler" ] || { kill "$sampler" 2>/dev/null; wait "$sampler" 2>/dev/null; sampler=""; }
   return $rc
 }
 
@@ -165,6 +219,20 @@ for name, n in failed.most_common():
 for d in died:
     print("test process died: " + d)
 EOF
+if [ "$quiet" = 1 ] && [ -f "$outdir/quiet-ps.txt" ]; then
+  # the test processes (Gradle's test workers, Kotlin/Native test executables) and the build's other JVMs sampled; on macOS
+  # each should be in the background band (priority 4). macOS can lift a background process above it for a moment (a priority
+  # boost), so a rare sample of the build's own JVMs above it is no escape; a test process above it is reported.
+  awk -v mac="$([ "$(uname -s)" = Darwin ] && echo 1)" '
+    /^==/ { n++; next }
+    /GradleWorkerMain|\.kexe/ { t++; if (mac && $2 != "pri=4") { tb++; if (!tf) tf = $0 }; next }
+    $4 == "java" { o++; if (mac && $2 != "pri=4") ob++ }
+    END {
+      printf "quiet: %d samples; test processes sampled %d times", n, t
+      if (mac) printf ", %d outside the background band%s; the build'"'"'s other JVMs %d times, %d above it", tb, (tb ? " (" tf ")" : ""), o, ob
+      printf "\n"
+    }' "$outdir/quiet-ps.txt" >> "$summary"
+fi
 cat "$summary"
 if [ "$build_failures" != 0 ]; then echo "flake-hunt: a Gradle build failed, see $outdir/gradle*.log"; fi
 if [ "$build_failures" != 0 ] || ! grep -q "failures: 0; test processes died: 0$" "$summary"; then exit 1; fi

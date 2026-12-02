@@ -283,6 +283,20 @@ Android host and device tests) and after the sample builds, after the JVM tests 
 CI `apple` job and on the Android host and device tests in the CI `android` job. Each takes a few seconds at most. Where a check keeps a lock file, the lock changes in the same
 commit as the code it records, so the change is in the diff a reviewer reads.
 
+The list of these checks, and of the other cheap checks of the lint job (the negative controls, fixture and stub tests,
+the generated tables and pages, links, SPDX headers, shell syntax and shellcheck), is kept once, in
+[`tools/ci/lint-gates.sh`](../tools/ci/lint-gates.sh): each step of the CI lint job runs one group of it
+(`--group <name>`), and so do steps 3 and 4 of the local gate, so they cannot drift apart. It needs no Gradle and no
+network, runs every check of the chosen groups even after one failed, prints one line per check (the output of a failed
+one too) and ends with the list of the failed ones. `tools/ci/lint-gates.sh --fast` runs the documentation references
+and the checks of the table below (about half a minute), which is worth running before every commit; without options it
+runs every group (a few minutes), which is worth running before a push. `--list` prints the checks without running them;
+when `KSL_FUZZ_FORMATS_BASE` is unset it is set to the merge base with `origin/main`, as the lint job does for a run that
+is not a push; shellcheck is skipped when it is not installed, outside CI. Its negative controls,
+[`tools/ci/lint-gates-test.sh`](../tools/ci/lint-gates-test.sh), check that a failing check fails the run and also that
+the lint job calls every group and no check of the list directly, and that the local gate holds no copy of it. The
+pins, documentation-site, clang-format and ktlint steps download tools or need Gradle and stay outside it.
+
 | Check | Fails on | Lock or allowlist |
 |---|---|---|
 | [`test-discovery.py`](../tools/check/test-discovery.py) | a `@Test` (also imported under another name) that no runner runs: declared inside a function body or lambda, at top level, in an object, companion object, object expression, interface or enum class, in an inner or private class, private, with parameters, returning a value by its source (a declared return type, `= 42`, `= assertFailsWith<E> { }`), in a class whose constructor needs an argument, in an abstract or sealed class nothing extends, in a main source set, or in a source set no build script compiles | none: such a test is fixed |
@@ -369,6 +383,17 @@ new race tests takes longer. The local gate runs it before step 1 of a full run 
 to start when a run failed (`build/ci/race-repeat.log`); its dry run lists what it would repeat. The hosted CI's lint job
 runs its negative controls (`tools/ci/race-repeat-test.sh`, on stubs) and lists the selection against its base commit,
 without running it. `--list` prints the selection, `-n` sets the runs.
+
+`--quiet` (`tools/ci/race-repeat.sh --quiet`, also `tools/ci/flake-hunt.sh --quiet`) slows the machine down instead of
+loading it, so the runs keep a laptop cool: no busy-loop burners, one test JVM, 3 runs unless `-n` says otherwise, the
+build under `nice -n 15` with `--max-workers=1`, `--no-daemon` (a daemon already running would escape the policy below)
+and the Kotlin compiler inside it, the test JVMs with `-XX:ActiveProcessorCount=1` (added to a
+`-Pkuicksilver.test.jvmArgs` given in `FLAKE_HUNT_GRADLE_ARGS`; `FLAKE_HUNT_QUIET_JVM_ARGS` replaces the flag), and on
+macOS the whole build under `taskpolicy -b`, the background band that runs on the efficiency cores and that every process
+the build starts inherits. Every 5 s the build's process tree is written with each process's priority to
+`quiet-ps.txt`, and the summary counts the samples of test processes outside the background band (priority 4), so a
+test JVM that escaped the policy shows. On Linux it is `nice` and the JVM flag only. It models a slow, single-CPU runner, not a loaded
+one: a race that only a busy machine's preemption opens may need the default mode.
 
 `deadline-sites.py` resolves the kotlinx functions exactly from each file's imports, but its timer and select forms are
 syntactic: a deadline through another library (Ktor's `HttpTimeout`), through a project helper (only the helper's own

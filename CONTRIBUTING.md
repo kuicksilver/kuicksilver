@@ -121,6 +121,7 @@ bash tools/check/clang-format.sh                                 # C formatting 
 ./gradlew :kuicksilver-quic:checkQuicArchitecture :kuicksilver-http3:checkHttp3Architecture :kuicksilver-http2:checkHttp2Architecture   # sans-IO and import rules
 ./gradlew checkKotlinAbi                                         # public ABI against the dumps in <module>/api/
 ./gradlew updateKotlinAbi                                        # regenerate the dumps after an intended API change
+bash tools/ci/lint-gates.sh --fast                              # the documentation references and repository checks CI's lint job runs (no Gradle); without --fast all its cheap checks
 bash tools/check/links.sh                                        # relative links in the Markdown files
 bash tools/check/doc-refs.sh                                     # docs: paths, anchors, symbols; docs and comments: private markers
 python3 tools/check/code-refs.py                                 # the File.kt:N lines docs/spec cites (--fix re-points moved ones, --write records new ones)
@@ -271,6 +272,9 @@ request without such tests is not merged. The tests run in the automated suites 
   prints the failures by test, for example
   `tools/ci/flake-hunt.sh -n 20 -b 8 http3 quic` for the JVM or `tools/ci/flake-hunt.sh -t macos -n 5 quic` for
   Kotlin/Native, `-T '*GoAwayTest'` for some tests only; a test process that died is listed apart from the failures.
+  `--quiet` replaces the burners with a slow runner that keeps the machine cool (one CPU per test JVM, one worker,
+  `nice`, and `taskpolicy -b` on macOS; 3 runs): `tools/ci/race-repeat.sh --quiet` repeats a branch's changed race tests
+  that way ([docs/process.md](docs/process.md#repository-checks)).
   `-Pkuicksilver.test.repeat=N` alone repeats a module's `jvmTest` N times in one build, each run with jvmTest's
   filter (`--tests` included) and its own results directory.
 - **Platforms.** Common behaviour is tested in `commonTest` so it runs on the JVM, Android and Native. Tests that need a
