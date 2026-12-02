@@ -1205,8 +1205,21 @@ public class TlsConnection private constructor(
      */
     @InternalKuicksilverApi
     public suspend fun closeTransportOutput() {
-        drainLock.withLock { transportOut.flushAndClose() }
+        drainLock.withLock {
+            transportOut.flushAndClose()
+            transportOutputClosed = true
+        }
     }
+
+    /**
+     * [closeTransportOutput] completed: the transport's output is ended (by this close, after what was written, or by an
+     * earlier abort that cancelled it). Set as the close returns, so an owner that bounded the call reads what happened,
+     * also when its bound fired just after the close was done.
+     */
+    @InternalKuicksilverApi
+    @Volatile
+    public var transportOutputClosed: Boolean = false
+        private set
 
     /** Cancels the pumps and frees the native session once they have stopped and nobody holds the lock (never while any caller is inside ksl). */
     override fun close() {
