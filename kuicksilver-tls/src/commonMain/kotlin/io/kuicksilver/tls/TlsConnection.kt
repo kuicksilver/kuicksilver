@@ -130,7 +130,8 @@ public class TlsConnection private constructor(
 
     /**
      * Plaintext from the peer. Closed cleanly after `close_notify`; closed with a [TlsException] on any other end, with a
-     * [CancellationException] when the connection's job was cancelled (also before its reader pump first ran).
+     * [CancellationException] when the connection's job was cancelled (also before its reader pump first ran). A cancel of
+     * it without a cause ends it with an IOException, never cleanly: only `close_notify` is a clean end.
      */
     public val input: ByteReadChannel get() = inputView
 
