@@ -31,7 +31,8 @@ import kotlin.time.Duration.Companion.seconds
  * own thread, when the pipeline stops it over a malformed body. The pipeline detaches the handler's output first and then
  * cancels the handler; a detached flush that returned at once never let the handler see that cancellation, so it spun at
  * full CPU and its coroutine never ended. A detached flush is still where the handler meets its cancellation: the handler
- * ends at once. Real threads (the handler on Dispatchers.Default).
+ * ends at once. Real threads: the handler runs on Dispatchers.Default in the first test and on its own spin thread in
+ * the second.
  */
 @OptIn(InternalAPI::class)
 class H1MalformedBodyStopTest {
@@ -88,7 +89,7 @@ class H1MalformedBodyStopTest {
             val looping = CompletableDeferred<Unit>()
             val spinExecutor =
                 java.util.concurrent.Executors
-                    .newSingleThreadExecutor()
+                    .newSingleThreadExecutor { r -> Thread(r, "h1-stop-spin").apply { isDaemon = true } }
             val spinThread = spinExecutor.asCoroutineDispatcher()
             val spinThreadOf = CompletableDeferred<Thread>()
             spinExecutor.execute { spinThreadOf.complete(Thread.currentThread()) }
