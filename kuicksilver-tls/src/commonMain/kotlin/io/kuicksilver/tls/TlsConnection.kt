@@ -558,6 +558,8 @@ public class TlsConnection private constructor(
     private suspend fun drainToTransport(): Int {
         var sent = 0
         drainLock.withLock {
+            // set after ksl queued the alert (noteReadAlert): this drain takes it out
+            val alertQueued = alertPending
             while (true) {
                 val n = lock.withLock { if (ssl == 0L) 0 else Ksl.tcpDrain(ssl, drainBuffer, 0, drainBuffer.size) }
                 if (n <= 0) break
@@ -565,6 +567,7 @@ public class TlsConnection private constructor(
                 sent += n
             }
             transportOut.flush()
+            if (alertQueued) alertSent = true
             cipherSent += sent // under drainLock: one drain at a time
         }
         drained.trySend(Unit)
@@ -681,6 +684,7 @@ public class TlsConnection private constructor(
                                 b
                             }
                         if (refusedPostHandshakeMessage(protocolVersion, e)) refusedAfterHandshake = true
+                        noteReadAlert(e)
                         throw e.toTlsFailure(presented).first.also { f -> pastBound?.let { f.addSuppressed(it) } }
                     }
                 when {
@@ -877,7 +881,7 @@ public class TlsConnection private constructor(
         val sent = lock.withLock { ssl != 0L && !closed && canSendFailureAlert() && Ksl.tcpAbort(ssl) }
         if (sent) {
             drainToTransport()
-            failureAlertSent = true
+            alertSent = true
         }
     }
 
@@ -889,20 +893,66 @@ public class TlsConnection private constructor(
     private fun canSendFailureAlert(): Boolean = (protocolVersion == TlsVersion.Tls13) == (config.role == TlsRole.Server)
 
     /**
-     * The fatal alert that failed the application's stream (internal_error, or one ksl raised at a refused write) was
-     * written and flushed to the transport: its owner may end the transport with a FIN, the peer fails on the alert (RFC
-     * 9846 section 6.1: no close_notify is owed after an error alert).
+     * A fatal alert of this side was written and flushed to the transport: the one that failed the application's stream
+     * (internal_error), one ksl raised at a refused write, or one it raised reading the peer's records (bad_record_mac,
+     * decode_error, unexpected_message). Its owner may end the transport with a FIN, the peer fails on the alert (RFC 9846
+     * section 6.1: no close_notify is owed after an error alert); a reset could erase the alert before the peer read it.
      */
     @InternalKuicksilverApi
     @Volatile
-    public var failureAlertSent: Boolean = false
+    public var alertSent: Boolean = false
         private set
+
+    /** ksl raised a fatal alert reading the peer's records and queued it: the next drain sends it ([alertSent]). */
+    @Volatile private var alertPending = false
+
+    /** ksl raised a fatal alert reading the peer's records that has not left yet: [sendPendingAlert] sends it. */
+    @InternalKuicksilverApi
+    public val alertUnsent: Boolean get() = alertPending && !alertSent
+
+    /**
+     * The peer ended the connection with a fatal alert (RFC 9846 section 6.2): the connection is over, no close_notify is
+     * owed to it, and its owner may end the transport with a FIN.
+     */
+    @InternalKuicksilverApi
+    @Volatile
+    public var peerAlerted: Boolean = false
+        private set
+
+    /**
+     * Whether the owner may end the transport's write side with a FIN: this side's close_notify ([closeNotifySent]) or a
+     * fatal alert of either side ([alertSent], [peerAlerted]) ended the session. Otherwise a FIN would end the stream for
+     * the peer as if complete (RFC 9846 section 6.1), and the owner resets the transport instead.
+     */
+    @InternalKuicksilverApi
+    public val mayEndTransport: Boolean get() = closeNotifySent || alertSent || peerAlerted
+
+    /**
+     * Sends an alert ksl raised reading the peer's records and has not sent yet ([alertPending]), within [timeout]: true once
+     * [alertSent]. For an owner about to end the transport while the drainer pump may not have run yet.
+     */
+    @InternalKuicksilverApi
+    public suspend fun sendPendingAlert(timeout: Duration): Boolean {
+        if (alertPending && !alertSent) runCatching { withTimeoutOrNull(timeout) { drainToTransport() } }
+        return alertSent
+    }
+
+    /** A read failed with [e]: a fatal alert ksl raised goes out with the next drain, one the peer sent is noted. */
+    private fun noteReadAlert(e: KslException.Internal) {
+        if (e.alert and 0xff == 0) return
+        if (e.alert and 0x100 != 0) {
+            peerAlerted = true
+        } else {
+            alertPending = true
+            drainRequests.trySend(Unit)
+        }
+    }
 
     /**
      * This side's `close_notify` was queued by ksl and written and flushed to the transport (the writer pump's end of a
      * closed [output]). Only then may the owner end the transport's write side with a FIN (RFC 9846 section 6.1: "Each
      * party MUST send a "close_notify" alert before closing its write side of the connection, unless it has already sent
-     * some error alert"): with neither this nor [failureAlertSent], a FIN reads as a complete stream to the peer, so the
+     * some error alert"): with neither this nor [alertSent], a FIN reads as a complete stream to the peer, so the
      * owner resets the transport instead. Not set by [shutdown]'s `afterSent`, which runs after the writer pump ended
      * however it ended.
      */
@@ -922,7 +972,7 @@ public class TlsConnection private constructor(
         if (!sent) return
         try {
             drainToTransport()
-            failureAlertSent = true
+            alertSent = true
         } catch (c: CancellationException) {
             throw c // the writer's cancellation stays its cause
         } catch (_: Throwable) {
@@ -945,7 +995,7 @@ public class TlsConnection private constructor(
         outputChannel.cancel(keptCause(cause))
         if (closed || !canSendFailureAlert()) return false
         withTimeoutOrNull(timeout) { writerJob?.join() }
-        return failureAlertSent
+        return alertSent
     }
 
     /**

@@ -2894,6 +2894,9 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.ChunkedBody
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.ChunkedBodyTest.whitespaceBeforeTheLineEndFailsWithAClearMessage
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1AfterResponseTest.everyKindOfResponse
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1AfterResponseTest.negative_connectionListsFollowTheListRules
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1CloseNotifyRuleTest.negative_aResponseRecordTheClientCannotDecryptEndsWithItsAlertAndAFin
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1CloseNotifyRuleTest.negative_aWebSocketCloseThatCannotSendCloseNotifyResetsTheConnection
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1CloseNotifyRuleTest.negative_anOrderlyClosePastItsBoundResetsTheConnection
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1FailedBodyTest.aBodyThatFailsAfterACompleteResponseIsLogged
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1FailedBodyTest.aChunkedBodyEndsWithItsLastChunk
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1FailedBodyTest.aCloseDelimitedBodyIsReadToTheClose
@@ -3289,6 +3292,7 @@ kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TcpSocketsTe
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TcpSocketsTest.negative_ipv6ListenerDoesNotAcceptIpv4
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TlsCloseNotifyRuleTest.negative_aCloseCancelledWhileItWaitsForTheWriterResetsTheConnection
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TlsCloseNotifyRuleTest.negative_aCloseWhoseBoundPassesBeforeCloseNotifyResetsTheConnection
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TlsCloseNotifyRuleTest.negative_aRecordTheClientCannotDecryptEndsWithItsAlertAndAFin
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TlsFailedStreamTest.aCompleteTlsStreamEndsCleanly
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TlsFailedStreamTest.aFailedSessionReachesTheReaderAsItsTlsException
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TlsFailedStreamTest.negative_aCancelledStreamEndsWithInternalError

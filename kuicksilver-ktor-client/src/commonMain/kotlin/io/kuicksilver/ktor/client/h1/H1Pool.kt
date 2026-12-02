@@ -82,6 +82,7 @@ import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.DelicateCoroutinesApi
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -446,7 +447,7 @@ internal class H1Connection(
             withTimeoutOrNull(ORDERLY_CLOSE_TIMEOUT) {
                 if (tls == null) {
                     output.flushAndClose()
-                } else if (tls.mayEndTransport()) {
+                } else if (tls.mayEndTransport) {
                     tls.closeTransportOutput()
                 }
             }
@@ -457,22 +458,39 @@ internal class H1Connection(
 }
 
 /**
- * Whether the transport under [this] session may end with a FIN: this side's close_notify, or a fatal alert, has left
- * (RFC 9846 section 6.1: "Each party MUST send a "close_notify" alert before closing its write side of the connection,
- * unless it has already sent some error alert"). Otherwise a FIN would end the stream for the peer as if complete.
- */
-private fun TlsConnection.mayEndTransport(): Boolean = closeNotifySent || failureAlertSent
-
-/**
  * Ends [socket] and the TLS session over it: a close (a FIN after what was written) without TLS or once [tls] may end its
- * transport ([mayEndTransport]), else a reset (the raw socket first: the session's close ends its output, and a raw
- * writer still draining would send a FIN ahead of the reset), never a FIN without close_notify.
+ * transport ([TlsConnection.mayEndTransport]: this side's close_notify, or a fatal alert of either side, ended the
+ * session; RFC 9846 section 6.1: "Each party MUST send a "close_notify" alert before closing its write side of the
+ * connection, unless it has already sent some error alert"), else a reset (the raw socket first: the session's close ends
+ * its output, and a raw writer still draining would send a FIN ahead of the reset), never a FIN without close_notify.
+ *
+ * A session that ended on a fatal alert (RFC 9846 section 6.2) is ended in a coroutine of its own, bounded: an alert ksl
+ * raised reading the server's records that has not left yet goes out first, and the transport's output is closed under
+ * the session's drain lock ([TlsConnection.closeTransportOutput]): the drainer pump, woken for the alert, may still be
+ * draining into it, and ktor-io's close of a channel moves its buffer unsynchronized against a write running then.
  */
 private fun endTransport(
     tls: TlsConnection?,
     socket: Socket,
 ) {
-    if (tls == null || tls.mayEndTransport()) {
+    if (tls != null && !tls.closeNotifySent && (tls.alertUnsent || tls.alertSent || tls.peerAlerted)) {
+        @OptIn(DelicateCoroutinesApi::class)
+        GlobalScope.launch(Dispatchers.Default) {
+            tls.sendPendingAlert(PENDING_ALERT_TIMEOUT)
+            val ended =
+                tls.mayEndTransport &&
+                    runCatching { withTimeoutOrNull(PENDING_ALERT_TIMEOUT) { tls.closeTransportOutput() } }.getOrNull() != null
+            if (ended) {
+                tls.close()
+                socket.close()
+            } else {
+                socket.abort()
+                tls.close()
+            }
+        }
+        return
+    }
+    if (tls == null || tls.mayEndTransport) {
         tls?.close()
         socket.close()
     } else {
@@ -480,6 +498,9 @@ private fun endTransport(
         tls.close()
     }
 }
+
+/** How long [endTransport] waits for a pending alert, and then for the transport's output to close, before it resets. */
+private val PENDING_ALERT_TIMEOUT = 1.seconds
 
 /** Reads and drops [input] to its end; a failed input (a reset, a TLS truncation) ends it too. */
 private suspend fun drainToEnd(input: ByteReadChannel) {
@@ -563,7 +584,7 @@ internal class H1Pool(
      * drop bound (`TlsConnection.INPUT_DROP_LIMIT`) it stops reading and the close comes under the rest: a response
      * abandoned mid-body is cut, as it was before the drop, not downloaded for as long as the wait lasts.
      */
-    private fun closeOrderly(
+    internal fun closeOrderly(
         tls: TlsConnection?,
         rawOut: ByteWriteChannel,
         tcp: Socket,
@@ -590,7 +611,7 @@ internal class H1Pool(
                     // (only after close_notify left: RFC 9846 section 6.1; else the finally resets the connection)
                     if (tls == null) {
                         rawOut.flushAndClose()
-                    } else if (tls.mayEndTransport()) {
+                    } else if (tls.mayEndTransport) {
                         tls.closeTransportOutput()
                     }
                 }

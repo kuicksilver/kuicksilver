@@ -37,10 +37,12 @@ import kotlinx.coroutines.DisposableHandle
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.Volatile
 import kotlin.coroutines.CoroutineContext
@@ -620,11 +622,17 @@ public class TlsSocket private constructor(
                 }
             tls.shutdown(drainTimeout = bound, stopAwaitingPeer = stopAwaitingPeer, afterSent = finAtOnce)
         } finally {
-            if (tls.closeNotifySent || tls.failureAlertSent) {
+            // an alert ksl raised reading the peer's records (bad_record_mac) goes out before the transport ends, whether or
+            // not the drainer pump ran since (bounded; also when this close was cancelled)
+            if (tls.alertUnsent) withContext(NonCancellable) { tls.sendPendingAlert(ALERT_CLOSE_TIMEOUT) }
+            if (tls.mayEndTransport) {
                 tls.close()
                 // everything handed to the socket's write channel reaches the wire before FIN; under the session's drain
                 // lock, since close() does not wait for the pumps, which may still be inside a drain into rawOut
                 runCatching { tls.closeTransportOutput() }
+                // after this side's fatal alert, what the peer still sends is read and dropped for a while before the
+                // close: a close over unread input resets, and the reset can erase the alert before the peer read it
+                if (tls.alertSent && !tls.closeNotifySent) runCatching { rawIn.lingerAfterAlert(ALERT_LINGER) }
                 raw.close()
             } else {
                 // no close_notify left (the socket's scope cancelled under the close's waits, the bound passed first, the

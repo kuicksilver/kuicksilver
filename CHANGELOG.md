@@ -2150,8 +2150,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   first, closed the raw socket gracefully all the same: once the peer read on it got everything queued and a FIN, a cut
   stream that a lenient peer takes for whole. The Ktor client's HTTP/1.1 and HTTP/2 connections over TLS (their orderly
   close past its bound, a WebSocket's close, a lost HTTP/2 transport) did the same. Such a close now resets the
-  connection; a FIN goes only after `close_notify` (or a fatal alert) left (`TlsConnection.closeNotifySent`,
-  `failureAlertSent`). A server's FIN right after its `close_notify` waits for it to have left as well.
+  connection; a FIN goes only after `close_notify` or a fatal alert of either side ended the session
+  (`TlsConnection.mayEndTransport`: `closeNotifySent`, `alertSent`, `peerAlerted`). A server's FIN right after its
+  `close_notify` waits for it to have left as well. An alert ksl raises reading the peer's records (bad_record_mac,
+  decode_error, unexpected_message) counts as sent once a drain took it to the transport, and a close sends one still
+  queued first: the connection then ends with the alert and a FIN (a `TlsSocket` reads and drops what the peer still
+  sends for a while first), not with a reset that could erase the alert before the peer read it (RFC 9846 section
+  6.2). The Ktor client's HTTP/2 setup that fails after the TLS handshake resets the connection instead of a FIN.
 
 - `Socket.tls`/`Socket.tlsServer`: `close()` after the socket's coroutine context was cancelled releases the raw socket.
   The graceful close ran in that cancelled scope and never started (nor its cleanup), so without a close bound (a

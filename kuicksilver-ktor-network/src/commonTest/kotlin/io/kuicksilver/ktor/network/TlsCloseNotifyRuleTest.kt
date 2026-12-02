@@ -2,22 +2,32 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.kuicksilver.ktor.network
 
+import io.ktor.network.selector.SelectorManager
+import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.network.sockets.openReadChannel
 import io.ktor.network.sockets.openWriteChannel
+import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ClosedByteChannelException
 import io.ktor.utils.io.readAvailable
+import io.ktor.utils.io.writeFully
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.tls.TlsConnection
 import io.kuicksilver.tls.TlsException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -35,8 +45,97 @@ class TlsCloseNotifyRuleTest {
     @Test fun negative_aCloseCancelledWhileItWaitsForTheWriterResetsTheConnection(): Unit =
         closeWithoutCloseNotify(bound = null, cancelScope = true)
 
+    /**
+     * A guard, not a reproduction: the close's bound passes before close_notify left. The bound's own watchdog aborts the
+     * socket at that moment as well (it did before the rule), so the close's drain bound alone is not reachable here.
+     */
     @Test fun negative_aCloseWhoseBoundPassesBeforeCloseNotifyResetsTheConnection(): Unit =
         closeWithoutCloseNotify(bound = 1.seconds, cancelScope = false)
+
+    /**
+     * RFC 9846 section 6.2: a record the client cannot decrypt (one byte of it flipped on the way) makes ksl raise
+     * bad_record_mac, which goes out to the server; the client's close after it then ends the connection with a FIN
+     * after the alert, as no close_notify is owed after an error alert (section 6.1). A reset there could erase the alert
+     * before the server read it; the rule that a close without close_notify resets took it for a stream cut short.
+     */
+    @Test fun negative_aRecordTheClientCannotDecryptEndsWithItsAlertAndAFin(): Unit =
+        runBlocking {
+            val selector = SelectorManager(Dispatchers.IO)
+            try {
+                val listener = bindTcp(selector, "127.0.0.1", 0)
+                val port = (listener.localAddress as InetSocketAddress).port
+                val ready = CompletableDeferred<CorruptingServer>()
+                // the server's coroutines live outside this test's scope, which would wait for them; close() ends them
+                val serverScope = kotlinx.coroutines.CoroutineScope(Dispatchers.IO + Job())
+                serverScope.launch { ready.complete(CorruptingServer(listener.accept(), serverScope)) }
+                val c = withTimeout(20.seconds) { connectTcp(selector, InetSocketAddress("127.0.0.1", port)).tls(clientConfig()) }
+                var serverTls: TlsConnection? = null
+                try {
+                    val s = withTimeout(20.seconds) { ready.await() }
+                    val tls = withTimeout(20.seconds) { s.tls.await() }
+                    serverTls = tls
+                    val r = c.openReadChannel()
+                    s.armed = true
+                    tls.output.writeFully(ByteArray(100), 0, 100)
+                    tls.output.flush()
+                    val failure = runCatching { withTimeout(10.seconds) { r.readAvailable(ByteArray(1), 0, 1) } }.exceptionOrNull()
+                    assertTrue(failure != null && failure !is CancellationException, "the corrupted record failed the read: $failure")
+                    c.close()
+                    val alert = runCatching { withTimeout(10.seconds) { tls.input.readAvailable(ByteArray(1), 0, 1) } }.exceptionOrNull()
+                    val received = generateSequence(alert) { it.cause }.filterIsInstance<TlsException.AlertReceived>().firstOrNull()
+                    assertEquals("bad_record_mac", received?.description, "the server read the client's alert, not $alert")
+                    assertEquals("fin", withTimeout(10.seconds) { s.transportEnd() }, "the end after the alert")
+                } finally {
+                    c.abort()
+                    serverTls?.close()
+                    serverScope.cancel()
+                    listener.close()
+                }
+            } finally {
+                selector.close()
+            }
+        }
+
+    /**
+     * A TLS server over an accepted socket whose output flips the last byte of the next chunk once [armed]: inside the
+     * last record's authentication tag, so the client fails it with bad_record_mac.
+     */
+    private class CorruptingServer(
+        private val socket: io.ktor.network.sockets.Socket,
+        scope: kotlinx.coroutines.CoroutineScope,
+    ) {
+        @kotlin.concurrent.Volatile var armed = false
+        private val rawIn = socket.openReadChannel()
+        private val rawOut = socket.openWriteChannel(autoFlush = true)
+        private val out = ByteChannel()
+        val tls: kotlinx.coroutines.Deferred<TlsConnection>
+
+        init {
+            scope.launch {
+                val buf = ByteArray(64 shl 10)
+                while (true) {
+                    val n = runCatching { out.readAvailable(buf, 0, buf.size) }.getOrDefault(-1)
+                    if (n < 0) break
+                    if (armed && n > 0) {
+                        armed = false
+                        buf[n - 1] = (buf[n - 1].toInt() xor 1).toByte()
+                    }
+                    rawOut.writeFully(buf, 0, n)
+                    rawOut.flush()
+                }
+            }
+            tls = scope.async { TlsConnection.server(rawIn, out, serverConfig()) }
+        }
+
+        /** Once the session ended on the client's alert: how the client's transport ended, "fin" or "reset: <failure>". */
+        suspend fun transportEnd(): String {
+            val buf = ByteArray(64 shl 10)
+            val failure = runCatching { while (rawIn.readAvailable(buf, 0, buf.size) >= 0) continue }.exceptionOrNull()
+            val end = if (failure == null && rawIn.closedCause == null) "fin" else "reset: ${failure ?: rawIn.closedCause}"
+            socket.close()
+            return end
+        }
+    }
 
     /**
      * The client fills the connection while the server does not read, then closes ([bound]): the close waits for the write
