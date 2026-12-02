@@ -85,6 +85,12 @@ class IdleFootprintTest {
         // (docs/benchmarks.md, "Memory"); this ceiling catches that mode coming back. 88-104 K with 4 KiB reassembly
         // windows, 292 K with per-stream staging arrays
         const val HTTP3_CEILING = 80_608L
+        // 33 864 measured (2026-12-02, JVM 21, every run): +120 B over 33 744, fields of three fixes: the write that takes no
+        // byte past the peer's credit (its scheduling group, turn and refusal marks on each of the four crypto SendStreams,
+        // +96; the manager's unsent count and set fields, +16, less the ArrayList of refused writers it replaced, -24),
+        // the draining period that frees the keys at once (the core's TLS facts kept past the release, +24) and the
+        // closing period's PTO and lateness (+8). 34 072 here and on the macOS runner while the two refused-writer sets and
+        // the scheduling-group map were made up front (+208), now by their first entry and let go once empty.
         // 33 744 measured again (2026-11-26, JVM 21, every run): the local transport parameters a qlog trace logs with the
         // peer's (quic-events-04 section 5.3) wait in the trace (QlogWriter.pendingLocalTp), which an untraced core lacks.
         // 33 928 on the macOS runner and here while the core held them, a TransportParameters and its version array

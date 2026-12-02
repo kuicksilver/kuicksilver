@@ -400,6 +400,75 @@ class StreamManagerGapsTest {
     }
 
     /**
+     * The sets of refused writers and the scheduling groups are made by their first entry and let go once empty, so an idle
+     * connection holds none of them (IdleFootprintTest: made up front they were 208 bytes of every QUIC core).
+     */
+    @Test fun negative_refusedSetsAndGroupsAreMadeByTheirFirstEntryAndLetGo() {
+        val m = manager(peerMaxData = 1500, streamWindow = 100_000)
+        assertEquals(emptyList(), m.lazyStateHeldForTest, "a new connection")
+        // the connection's credit: refused, then woken by MAX_DATA
+        val a = m.open(bidi = true, StreamPriority.Default)
+        val b = m.open(bidi = true, StreamPriority.Default)
+        assertEquals(1500, m.write(a, ByteArray(2000), 0, 2000, fin = false))
+        assertEquals(0, m.write(b, ByteArray(10), 0, 10, fin = false))
+        assertEquals(listOf("connRefused"), m.lazyStateHeldForTest)
+        m.events.clear()
+        assertTrue(m.onMaxData(3000))
+        val woken = m.events.filterIsInstance<ConnectionEvent.StreamWritable>().map { it.id }
+        assertEquals(setOf(a, b), woken.toSet())
+        assertEquals(emptyList(), m.lazyStateHeldForTest, "woken, the set is let go")
+        // a writer that gives up leaves it too
+        assertEquals(1500, m.write(b, ByteArray(2000), 0, 2000, fin = false))
+        assertEquals(0, m.write(a, ByteArray(10), 0, 10, fin = false))
+        assertEquals(listOf("connRefused"), m.lazyStateHeldForTest)
+        m.writerGone(a)
+        m.writerGone(b)
+        assertEquals(emptyList(), m.lazyStateHeldForTest, "the writers gone")
+        // refused again after being let go: a new set, and MAX_DATA still wakes it
+        assertEquals(0, m.write(a, ByteArray(10), 0, 10, fin = false))
+        m.events.clear()
+        assertTrue(m.onMaxData(4000))
+        assertEquals(listOf(a), m.events.filterIsInstance<ConnectionEvent.StreamWritable>().map { it.id })
+        assertEquals(emptyList(), m.lazyStateHeldForTest)
+        assertNull(m.invariantViolationForTest())
+
+        // a refused writer's stream that closes (its bytes and FIN acknowledged) takes it out of the set
+        val k = manager(peerMaxData = 100, streamWindow = 100_000)
+        val u = k.open(bidi = false, StreamPriority.Default)
+        assertEquals(100, k.write(u, ByteArray(200), 0, 200, fin = false))
+        assertEquals(listOf("connRefused"), k.lazyStateHeldForTest)
+        assertEquals(0, k.write(u, ByteArray(0), 0, 0, fin = true), "a FIN alone always goes")
+        for (f in generateSequence { sendOnce(k) }.toList()) k.onFramesAcked(f)
+        assertNull(k.sendStateForTest(u), "the stream closed")
+        assertEquals(emptyList(), k.lazyStateHeldForTest, "closed, it leaves no set behind")
+        assertNull(k.invariantViolationForTest())
+
+        // the buffer's room: refused, then woken by a reset that frees it
+        val n = manager()
+        val c = n.open(bidi = true, StreamPriority.Default)
+        val d = n.open(bidi = true, StreamPriority.Default)
+        n.write(d, ByteArray(1000), 0, 1000, fin = false)
+        assertTrue(n.write(c, ByteArray(bufferSize), 0, bufferSize, fin = false) < bufferSize)
+        assertEquals(listOf("bufferRefused"), n.lazyStateHeldForTest)
+        n.events.clear()
+        n.reset(d, 1)
+        assertEquals(1, writablesOf(n, c))
+        assertEquals(emptyList(), n.lazyStateHeldForTest, "woken, the set is let go")
+
+        // the groups: made by the first member, let go with the last
+        val g = manager()
+        val ids = List(2) { g.open(bidi = false, StreamPriority.Default) }
+        g.setGroup(ids[0], 100)
+        g.setGroup(ids[1], 200)
+        assertEquals(listOf("groups"), g.lazyStateHeldForTest)
+        for (id in ids) g.write(id, ByteArray(100), 0, 100, fin = true)
+        for (f in generateSequence { sendOnce(g) }.toList()) g.onFramesAcked(f)
+        assertEquals(0, g.groupCountForTest)
+        assertEquals(emptyList(), g.lazyStateHeldForTest, "the last member retired")
+        assertNull(g.invariantViolationForTest())
+    }
+
+    /**
      * A group whose members are both incremental and non-incremental is still one participant of its level: one turn per
      * round, its two kinds of members taking turns within it (review 3: it had one token per kind, so two turns).
      */

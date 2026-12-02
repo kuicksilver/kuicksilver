@@ -292,8 +292,9 @@ internal class StreamManager(
         finishedAwaitingResetAck?.removeAll { StreamIds.isLocal(it, role) }
         retiredAwaitingAck?.removeAll { StreamIds.isLocal(it, role) }
         dropEmptyResetSets()
-        bufferRefused.removeAll { (!streams.containsKey(it.id)).also { gone -> if (gone) it.bufferRefused = false } }
-        connRefused.removeAll { (!streams.containsKey(it.id)).also { gone -> if (gone) it.connRefused = false } }
+        bufferRefused?.removeAll { (!streams.containsKey(it.id)).also { gone -> if (gone) it.bufferRefused = false } }
+        connRefused?.removeAll { (!streams.containsKey(it.id)).also { gone -> if (gone) it.connRefused = false } }
+        dropEmptyRefusedSets()
         connUnsent = streams.values.sumOf { e -> e.send?.let { unsentOf(it) } ?: 0L }
         for (i in control.indices.reversed()) {
             val c = control[i]
@@ -573,7 +574,7 @@ internal class StreamManager(
         }
         if (connSend.used != 0L) return "${connSend.used} bytes of connection credit still charged to the dropped streams"
         if (sendBufferedBytes != 0L) return "$sendBufferedBytes bytes of the dropped streams still buffered"
-        if (connBlocked.isNotEmpty() || bufferRefused.isNotEmpty() || connRefused.isNotEmpty()) {
+        if (connBlocked.isNotEmpty() || !bufferRefused.isNullOrEmpty() || !connRefused.isNullOrEmpty()) {
             return "a dropped stream is still on a blocked list"
         }
         scheduler.next()?.let { return "the scheduler still holds dropped stream ${it.id}" }
@@ -909,7 +910,7 @@ internal class StreamManager(
         val grew = connSend.onMaxUpdate(max)
         if (!grew) return false // RFC 9000 section 21.6: a frame that raises nothing must not cost a pass over the streams
         // writers refused for the connection's credit may take the new credit
-        wakeAll(connRefused)
+        wakeAll(buffer = false)
         for (i in connBlocked.indices) {
             val s = connBlocked[i]
             s.connBlocked = false
@@ -1101,13 +1102,13 @@ internal class StreamManager(
         }
         if (conn <= 0 && !s.connRefused) {
             s.connRefused = true
-            connRefused += s
+            (connRefused ?: LinkedHashSet<SendStream>().also { connRefused = it }) += s
             reportConnBlocked()
         }
         // the buffer only when it is what held the write back: a stream at its credit waits for the credit
         if (buffer <= minOf(stream, conn) && !s.bufferRefused) {
             s.bufferRefused = true
-            bufferRefused += s
+            (bufferRefused ?: LinkedHashSet<SendStream>().also { bufferRefused = it }) += s
         }
     }
 
@@ -1138,11 +1139,20 @@ internal class StreamManager(
         }
     }
 
-    /** Writers refused for the connection's credit (MAX_DATA); woken by MAX_DATA or by a reset that drops unsent bytes. */
-    private val connRefused = LinkedHashSet<SendStream>()
+    /**
+     * Writers refused for the connection's credit (MAX_DATA); woken by MAX_DATA or by a reset that drops unsent bytes. Made by
+     * the first refused writer and let go once empty, as [bufferRefused]: an idle connection holds neither set.
+     */
+    private var connRefused: LinkedHashSet<SendStream>? = null
 
     /** Writers refused for room in the shared send buffer; woken when acknowledgements or resets release some. */
-    private val bufferRefused = LinkedHashSet<SendStream>()
+    private var bufferRefused: LinkedHashSet<SendStream>? = null
+
+    /** The refused sets that hold no writer any more are let go. */
+    private fun dropEmptyRefusedSets() {
+        if (connRefused?.isEmpty() == true) connRefused = null
+        if (bufferRefused?.isEmpty() == true) bufferRefused = null
+    }
 
     /**
      * The writer refused on [id] gave up without bytes left to write (a cancelled wait for credit): the stream no longer
@@ -1152,21 +1162,28 @@ internal class StreamManager(
     fun writerGone(id: Long) {
         val s = streams[id]?.send ?: return
         s.creditRefused = false
+        leaveRefusedSets(s)
+    }
+
+    /** [s] leaves the refused sets it is in; a set left empty is let go. */
+    private fun leaveRefusedSets(s: SendStream) {
         if (s.connRefused) {
             s.connRefused = false
-            connRefused.remove(s)
+            connRefused?.remove(s)
         }
         if (s.bufferRefused) {
             s.bufferRefused = false
-            bufferRefused.remove(s)
+            bufferRefused?.remove(s)
         }
+        dropEmptyRefusedSets()
     }
 
     /** Some live writer waits for the connection's credit (the refused set loses streams that ended). */
     private fun connWriteRefused(): Boolean {
-        if (connRefused.isEmpty()) return false
-        connRefused.removeAll { o -> (streams[o.id]?.send !== o || !o.takesWrites).also { gone -> if (gone) o.connRefused = false } }
-        return connRefused.isNotEmpty()
+        val set = connRefused ?: return false
+        set.removeAll { o -> (streams[o.id]?.send !== o || !o.takesWrites).also { gone -> if (gone) o.connRefused = false } }
+        dropEmptyRefusedSets()
+        return set.isNotEmpty()
     }
 
     /**
@@ -1283,6 +1300,7 @@ internal class StreamManager(
             e.send?.let {
                 scheduler.remove(it)
                 leaveGroup(it)
+                leaveRefusedSets(it) // no writer of a closed stream is woken: it keeps no set alive
             }
             if ((e.send?.reportedFinalSize ?: 0L) < 0 || (e.recv?.finalSize ?: 0L) < 0) finishedBeforeFinalSize++
             reportFinished(id)
@@ -1398,8 +1416,8 @@ internal class StreamManager(
     /** The priority the scheduler sends stream [id] with (a test hook); null without a sending half. */
     internal fun priorityForTest(id: Long): StreamPriority? = streams[id]?.send?.priority
 
-    /** The scheduling groups by id, each while it has a stream ([setGroup]). */
-    private val groups = HashMap<Long, SchedGroup>()
+    /** The scheduling groups by id, each while it has a stream ([setGroup]); made by the first, let go with the last. */
+    private var groups: HashMap<Long, SchedGroup>? = null
 
     /**
      * Puts stream [id] into scheduling group [groupId] (a WebTransport session: its CONNECT stream's id): the groups of one
@@ -1415,7 +1433,7 @@ internal class StreamManager(
         val scheduled = s.schedQueue >= 0
         if (scheduled) scheduler.remove(s)
         leaveGroup(s)
-        val g = groups.getOrPut(groupId) { SchedGroup(groupId) }
+        val g = (groups ?: HashMap<Long, SchedGroup>().also { groups = it }).getOrPut(groupId) { SchedGroup(groupId) }
         g.members++
         s.group = g
         if (scheduled || s.hasPending) scheduler.add(s)
@@ -1425,11 +1443,19 @@ internal class StreamManager(
     private fun leaveGroup(s: SendStream) {
         val g = s.group ?: return
         s.group = null
-        if (--g.members == 0) groups.remove(g.id)
+        if (--g.members == 0) {
+            val all = groups ?: return
+            all.remove(g.id)
+            if (all.isEmpty()) groups = null
+        }
     }
 
     /** The scheduling groups with a stream (a test hook). */
-    internal val groupCountForTest: Int get() = groups.size
+    internal val groupCountForTest: Int get() = groups?.size ?: 0
+
+    /** Which of the state made by its first entry the manager holds now (a test hook: an idle connection holds none). */
+    internal val lazyStateHeldForTest: List<String>
+        get() = listOfNotNull(connRefused?.let { "connRefused" }, bufferRefused?.let { "bufferRefused" }, groups?.let { "groups" })
 
     /** Marks stream [id] as carrying a tunnel: it gets a share of the frames whatever its urgency (RFC 9218 section 10.1). */
     fun markTunnel(id: Long) {
@@ -1508,7 +1534,7 @@ internal class StreamManager(
                 connUnsent -= newBytes
                 // the last credited byte goes out while a writer waits for more: blocked (RFC 9000 section 4.1)
                 if (s.creditRefused && limit.available <= 0) reportStreamBlocked(s, limit)
-                if (connRefused.isNotEmpty() && connSend.available <= 0) reportConnBlocked()
+                if (!connRefused.isNullOrEmpty() && connSend.available <= 0) reportConnBlocked()
             }
             FrameEncoder.streamHeader(w, s.id, range.offset, range.length, range.fin, withLength = true)
             val buf = if (range.length <= scratch.size) scratch else ByteArray(range.length)
@@ -1682,19 +1708,20 @@ internal class StreamManager(
             if (released > 0) noteSendReleased(s.id)
             if (s.state == SendState.DataRecvd || s.state == SendState.ResetSent) maybeClose(s.id)
         }
-        if (sendBufferedBytes < bufferedBefore) wakeAll(bufferRefused)
+        if (sendBufferedBytes < bufferedBefore) wakeAll(buffer = true)
     }
 
     /**
-     * Room came for the writers of [set] (the buffer's, or the connection's credit): each learns it once, the most urgent
-     * first (RFC 9218), so they run in that order and take the room in it. One still without room is refused again.
+     * Room came for the writers refused for it ([bufferRefused] with [buffer], else [connRefused]: the connection's credit):
+     * each learns it once, the most urgent first (RFC 9218), so they run in that order and take the room in it. The set is
+     * let go; one still without room is refused again.
      */
-    private fun wakeAll(set: LinkedHashSet<SendStream>) {
-        if (set.isEmpty()) return
+    private fun wakeAll(buffer: Boolean) {
+        val set = (if (buffer) bufferRefused else connRefused) ?: return
+        if (buffer) bufferRefused = null else connRefused = null
         val woken = if (set.size == 1) set.toList() else set.sortedBy { urgencyOf(it) }
-        set.clear()
         for (s in woken) {
-            if (set === bufferRefused) s.bufferRefused = false else s.connRefused = false
+            if (buffer) s.bufferRefused = false else s.connRefused = false
             wake(s)
         }
     }
@@ -1714,8 +1741,8 @@ internal class StreamManager(
 
     /** A reset released buffer room and dropped unsent bytes (connection credit): both kinds of refused writers may go on. */
     private fun wakeAfterReset() {
-        wakeAll(bufferRefused)
-        wakeAll(connRefused)
+        wakeAll(buffer = true)
+        wakeAll(buffer = false)
     }
 
     fun onFramesLost(f: SentFrames) {
