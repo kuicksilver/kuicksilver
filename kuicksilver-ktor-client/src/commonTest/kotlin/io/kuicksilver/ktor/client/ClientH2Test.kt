@@ -1112,27 +1112,53 @@ class ClientH2Test {
         clientTest {
             tlsH2WithSilentUdp(onRequest = { _, r -> ok(r) }, h1 = { _, input, _ -> readRequest(input) }) { port, log ->
                 testClient().use { c ->
-                    runCatching {
-                        withTimeout(10.seconds) {
-                            c.post("https://127.0.0.1:$port/upgrade") {
-                                setBody(
-                                    object : io.ktor.http.content.OutgoingContent.ProtocolUpgrade() {
-                                        override suspend fun upgrade(
-                                            input: io.ktor.utils.io.ByteReadChannel,
-                                            output: io.ktor.utils.io.ByteWriteChannel,
-                                            engineContext: kotlin.coroutines.CoroutineContext,
-                                            userContext: kotlin.coroutines.CoroutineContext,
-                                        ): kotlinx.coroutines.Job = kotlinx.coroutines.Job().also { it.complete() }
-                                    },
-                                )
-                            }
-                        }
+                    // the engine never sends such a body: the call fails, on a connection that offered http/1.1 only
+                    assertFailsWith<io.ktor.client.call.UnsupportedContentTypeException> {
+                        withTimeout(10.seconds) { c.post("https://127.0.0.1:$port/upgrade") { setBody(upgradeBody()) } }
                     }
                     // the server logs a connection when its TLS handshake is done: wait for that, not for the call's outcome
                     assertEquals("http/1.1", withTimeout(10.seconds) { log.accepted.receive() })
                     assertEquals(listOf<String?>("http/1.1"), log.protocols)
                 }
             }
+        }
+
+    /**
+     * A body that upgrades the connection fails the call before any byte of its request goes out, and the connection
+     * then ends in order (close_notify after the client's Finished). It failed after the request head instead, a request
+     * cut off, so the connection was reset at once: the server got a whole POST without a body as far as it could tell
+     * (no Content-Length, RFC 9112 section 6.3), which it may act on although the call failed, and the reset could drop the
+     * client's TLS Finished still queued in front of the socket (the client's handshake ends once the Finished is handed
+     * on, not once it was sent), so the server's handshake failed and the server never saw the connection
+     * (protocolUpgradeBodyGoesOverH1Only timed out on Android 7.0 in CI 14).
+     */
+    @Test fun negative_aProtocolUpgradeBodyFailsBeforeItsRequestHeadGoesOut() =
+        clientTest {
+            val read = kotlinx.coroutines.channels.Channel<Result<String>>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+            tlsH2WithSilentUdp(onRequest = { _, r -> ok(r) }, h1 = { _, input, _ -> read.send(runCatching { readRequest(input) }) }) {
+                port,
+                log,
+                ->
+                testClient().use { c ->
+                    assertFailsWith<io.ktor.client.call.UnsupportedContentTypeException> {
+                        withTimeout(10.seconds) { c.post("https://127.0.0.1:$port/upgrade") { setBody(upgradeBody()) } }
+                    }
+                    assertEquals("http/1.1", withTimeout(10.seconds) { log.accepted.receive() })
+                    // "": the stream ended cleanly before a request line; a request head, or a reset (a failure), is wrong
+                    val got = withTimeout(10.seconds) { read.receive() }
+                    assertEquals("", got.getOrElse { throw AssertionError("the connection was not ended in order: $it", it) })
+                }
+            }
+        }
+
+    private fun upgradeBody() =
+        object : io.ktor.http.content.OutgoingContent.ProtocolUpgrade() {
+            override suspend fun upgrade(
+                input: io.ktor.utils.io.ByteReadChannel,
+                output: io.ktor.utils.io.ByteWriteChannel,
+                engineContext: kotlin.coroutines.CoroutineContext,
+                userContext: kotlin.coroutines.CoroutineContext,
+            ): kotlinx.coroutines.Job = kotlinx.coroutines.Job().also { it.complete() }
         }
 
     @Test fun throughConnectProxyIsH2() =

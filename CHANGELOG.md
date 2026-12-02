@@ -2154,6 +2154,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client: a request whose body takes over the connection (`OutgoingContent.ProtocolUpgrade`, which the engine
+  never sends) now fails with `UnsupportedContentTypeException` before any byte of it goes out, and its
+  HTTP/1.1 connection ends in order. It failed only after the request head, so the connection was reset: the server had
+  received a whole POST without a body as far as it could tell (RFC 9112 section 6.3), and the reset could drop the
+  client's TLS Finished still queued in front of the socket, so the server's handshake failed.
+
 - Ktor client: a request that picked an HTTP/3 connection just before it stalled now goes over TCP even when it is
   only counted after the stalled connection has closed. Closing the connection ended its stall monitor, and that
   removed the pool's record of the stall. The request then found no stall, looked up a connection again, and set up a
