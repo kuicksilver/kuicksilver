@@ -1175,16 +1175,15 @@ public class TlsConnection private constructor(
         inputView.cancel(cause)
     }
 
+    /** The session's pumps have all ended: none reads the transport's input or writes its output any more. */
+    @InternalKuicksilverApi
+    public val pumpsEnded: Boolean get() = scope.coroutineContext[Job]!!.isCompleted
+
     /**
      * [close], then waits until the pumps have stopped: from then on nothing of this session reads the transport's input,
      * and its owner may read and drop what the peer still sends before it closes the transport (after a fatal alert, so
      * that a reset does not erase the alert before the peer read it). The caller bounds the wait.
      */
-
-    /** The session's pumps have all ended: none reads the transport's input or writes its output any more. */
-    @InternalKuicksilverApi
-    public val pumpsEnded: Boolean get() = scope.coroutineContext[Job]!!.isCompleted
-
     @InternalKuicksilverApi
     public suspend fun closeAndAwaitPumps() {
         close()

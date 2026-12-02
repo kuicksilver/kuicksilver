@@ -660,8 +660,10 @@ public class TlsSocket private constructor(
             // no close_notify left (the socket's scope cancelled under the close's waits, the bound passed first, the
             // session failed): a FIN would end the stream for the peer as if complete, against RFC 9846 section 6.1
             // ("Each party MUST send a "close_notify" alert before closing its write side of the connection, unless
-            // it has already sent some error alert"). The connection is reset instead, as by abort
-            abortTls()
+            // it has already sent some error alert"). The connection is reset instead, as by abort. Unless failTls took the
+            // end meanwhile (the application's stream failed under this close): its alert has left, and its own FIN, linger
+            // and close follow it; a reset here could erase that alert before the peer read it
+            if (alertEndTaken) tls.close() else abortTls()
         }
     }
 
