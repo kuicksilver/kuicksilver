@@ -19,6 +19,7 @@ import kotlinx.coroutines.withTimeout
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -46,9 +47,19 @@ class WebSocketLifetimeTest {
             block: Runnable,
         ) {
             when (mode.load()) {
-                INLINE -> block.run()
-                HELD -> held.trySend(block).getOrThrow()
-                else -> Dispatchers.Default.dispatch(context, block)
+                INLINE -> {
+                    block.run()
+                }
+
+                HELD -> {
+                    held.trySend(block).getOrThrow()
+                    // a release() between the mode read and the send drained before this block was queued
+                    if (mode.load() != HELD) drain()
+                }
+
+                else -> {
+                    Dispatchers.Default.dispatch(context, block)
+                }
             }
         }
 
@@ -59,7 +70,11 @@ class WebSocketLifetimeTest {
         /** Back to Dispatchers.Default; what was held goes there now. */
         fun release() {
             mode.store(DEFAULT)
-            while (true) Dispatchers.Default.dispatch(kotlin.coroutines.EmptyCoroutineContext, held.tryReceive().getOrNull() ?: break)
+            drain()
+        }
+
+        private fun drain() {
+            while (true) Dispatchers.Default.dispatch(EmptyCoroutineContext, held.tryReceive().getOrNull() ?: break)
         }
 
         private companion object {
@@ -204,6 +219,7 @@ class WebSocketLifetimeTest {
                     s.call.join() // returns at once
                     assertFalse(s.lifetime.ownCloseQueued, "the call is completed, the lifetime's handler has not run yet")
                 } finally {
+                    steer.release() // a no-op once released above; on a failure it does not leave the child suspended
                     held.complete(Unit)
                 }
                 assertGoingAwayOnce(s)
@@ -216,9 +232,11 @@ class WebSocketLifetimeTest {
     /**
      * The lifetime's child of the call ends before the call waits for it (forced here: its cancellation runs at once on
      * the cancelling thread), so the call completes inside `cancel()` and its handlers run there: the session still gets
-     * one Close, 1001 Going Away (RFC 6455 sections 7.1.7 and 7.4.1), queued before `cancel()` returned.
+     * its Close, 1001 Going Away (RFC 6455 sections 7.1.7 and 7.4.1), queued before `cancel()` returned. That a second
+     * Close is never queued is the claim's compare-and-set, which [negative_anApplicationsCloseFromAFinallyKeepsItsCode]
+     * exercises.
      */
-    @Test fun negative_aCallCompletedOnTheCancellingThreadClosesTheSessionOnce(): Unit =
+    @Test fun negative_aCallCompletedOnTheCancellingThreadStillClosesTheSession(): Unit =
         runBlocking {
             withTimeout(10.seconds) {
                 val steer = SteeredDispatcher()
