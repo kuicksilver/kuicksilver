@@ -1162,6 +1162,11 @@ internal class StreamManager(
     fun writerGone(id: Long) {
         val s = streams[id]?.send ?: return
         s.creditRefused = false
+        leaveRefusedSets(s)
+    }
+
+    /** [s] leaves the refused sets it is in; a set left empty is let go. */
+    private fun leaveRefusedSets(s: SendStream) {
         if (s.connRefused) {
             s.connRefused = false
             connRefused?.remove(s)
@@ -1295,6 +1300,7 @@ internal class StreamManager(
             e.send?.let {
                 scheduler.remove(it)
                 leaveGroup(it)
+                leaveRefusedSets(it) // no writer of a closed stream is woken: it keeps no set alive
             }
             if ((e.send?.reportedFinalSize ?: 0L) < 0 || (e.recv?.finalSize ?: 0L) < 0) finishedBeforeFinalSize++
             reportFinished(id)

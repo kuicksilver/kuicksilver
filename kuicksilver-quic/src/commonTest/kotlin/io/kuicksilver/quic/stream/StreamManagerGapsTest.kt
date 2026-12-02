@@ -432,6 +432,17 @@ class StreamManagerGapsTest {
         assertEquals(emptyList(), m.lazyStateHeldForTest)
         assertNull(m.invariantViolationForTest())
 
+        // a refused writer's stream that closes (its bytes and FIN acknowledged) takes it out of the set
+        val k = manager(peerMaxData = 100, streamWindow = 100_000)
+        val u = k.open(bidi = false, StreamPriority.Default)
+        assertEquals(100, k.write(u, ByteArray(200), 0, 200, fin = false))
+        assertEquals(listOf("connRefused"), k.lazyStateHeldForTest)
+        assertEquals(0, k.write(u, ByteArray(0), 0, 0, fin = true), "a FIN alone always goes")
+        for (f in generateSequence { sendOnce(k) }.toList()) k.onFramesAcked(f)
+        assertNull(k.sendStateForTest(u), "the stream closed")
+        assertEquals(emptyList(), k.lazyStateHeldForTest, "closed, it leaves no set behind")
+        assertNull(k.invariantViolationForTest())
+
         // the buffer's room: refused, then woken by a reset that frees it
         val n = manager()
         val c = n.open(bidi = true, StreamPriority.Default)
