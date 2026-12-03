@@ -269,10 +269,11 @@ quic-go, Android's platform TLS), and without it the server name of every connec
   4.1.1's own changes above them), the others apply at the same lines. The files are renamed `openssl-4.1.1-*` (the
   name says which release a patch applies to exactly) and renumbered `patch` to `patch_8`; their headers record the
   rebase. 4.1.0 with the twelve patches and 4.1.1 with the eight give the same lines in every hunk of the eight.
-- **What else 4.1.1 changes for Kuicksilver** (CHANGES.md): the ECH fixes above; an ECH client that was rejected
-  checks the server's ALPN against the outer ClientHello's list (`tls_parse_stoc_alpn`), only when an outer ALPN list is
-  set, which `ksl` never does, so it has no effect for Kuicksilver; a server no longer keeps every
-  repeated ClientHello for ECH (CVE-2026-123780); the TLS 1.3 binder buffer fix in `tls_construct_ctos_psk`. The QUIC
+- **What else 4.1.1 changes for Kuicksilver** (CHANGES.md, and the code diff where noted): the ECH fixes above; an ECH
+  client that was rejected checks the server's ALPN against the outer ClientHello's list (`tls_parse_stoc_alpn`), only when an outer ALPN list is
+  set, which `ksl` never does, so it has no effect for Kuicksilver (code diff); a server no longer keeps every
+  repeated ClientHello for ECH (CVE-2026-123780); the TLS 1.3 binder buffer fix in `tls_construct_ctos_psk`, a client-side memory-safety
+  fix on the resumption PSK path (code diff). The QUIC
   fixes are in OpenSSL's own QUIC stack, which Kuicksilver does not use.
 - **Size** (macOS arm64, `-Os`): the sections of `libcrypto.a` grow by 1,590 bytes and those of `libssl.a` by 4,134
   (5,724 in all, before the linker drops what is unused); the JNI library grows by 16 bytes (3,355,352 to 3,355,368).
