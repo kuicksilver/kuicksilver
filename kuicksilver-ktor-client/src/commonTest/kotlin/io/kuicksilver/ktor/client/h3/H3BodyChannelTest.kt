@@ -1,3 +1,5 @@
+// Copyright 2026 The Kuicksilver Authors
+// SPDX-License-Identifier: Apache-2.0
 package io.kuicksilver.ktor.client.h3
 
 import io.ktor.client.call.UnsupportedContentTypeException
