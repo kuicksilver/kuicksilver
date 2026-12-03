@@ -380,6 +380,8 @@ kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2ServerFloodTest.
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2ServerFloodTest.negative_refusedRequestFloodEndsCalm
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2StreamOutputTest.everyByteThenEndStream
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2StreamOutputTest.negative_aFailedStreamFailsTheWriter
+kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2StreamOutputTest.negative_aStreamFailingAfterTheOrderlyEndIsNoFailureOfTheChannel
+kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2StreamOutputTest.negative_aWriterReleasedOverAFailedStreamStopsAtOnce
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2StreamOutputTest.negative_cancelAfterFlushAndCloseSendsNoEndStream
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2StreamOutputTest.negative_cancelIsNoEndStream
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2StreamOutputTest.negative_cancelWakesAWaitingWriter
@@ -4092,6 +4094,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebSocke
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebSocketH2Test.echoOverExtendedConnect
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebSocketH2Test.gracefulStopLeavesAnOpenSessionRunning
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebSocketH2Test.kuicksilverClientOverH2
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebSocketH2Test.negative_aSenderLateToSeeItsStreamFailDoesNotReleaseTheWriter
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebSocketH2Test.negative_clientThatStopsReadingStallsTheServerUntilTheDeadline
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebSocketH2Test.negative_clientsCloseReleasesTheServersLead
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebSocketH2Test.negative_extendedConnectRefusedWhenDisabled

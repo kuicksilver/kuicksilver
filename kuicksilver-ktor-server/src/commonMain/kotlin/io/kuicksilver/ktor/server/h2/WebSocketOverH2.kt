@@ -86,6 +86,14 @@ internal object WebSocketOverH2 {
 }
 
 /**
+ * Test hook: runs, not cancellable, where the engine of a WebSocket over HTTP/2 takes a failure of its stream: in the sender
+ * once its hand-over to the stream failed (before the session's output takes that failure) and as the session's call ends
+ * (before the output is cancelled). Tests hold both, as a slow emulator schedules them late after the stream failed.
+ */
+@kotlin.concurrent.Volatile
+internal var h2WebSocketEngineLateForTest: (suspend () -> Unit)? = null
+
+/**
  * The response of a WebSocket-over-HTTP/2 call: the upgrade is answered `:status 200`, then Ktor's session reads the
  * client's DATA (checked frame by frame against the negotiated extensions, RFC 6455 section 5.2) and writes its frames
  * as DATA within the client's windows, each wait for window bounded by [sendStallMillis]. The session's end is the
@@ -138,12 +146,18 @@ internal class H2UpgradeResponse(
         markAnswered()
         // the frames go out as DATA within the client's windows, at most H2StreamOutput.DEFAULT_LIMIT ahead of the stream (the
         // session's writer waits beyond that: backpressure, RFC 9113 section 5.2); the channel's end is the stream's
-        // END_STREAM, its failure (the session failed) a RST_STREAM CANCEL
+        // END_STREAM, its failure (the session failed) a RST_STREAM CANCEL. The stream's failure fails the session's writes
+        // at once (streamFailure): the input's end that it causes releases the lead before the sender has seen it
         val output =
-            H2StreamOutput(CoroutineScope(call.coroutineContext)) { source, end ->
-                h2.sendBody(source, end = end, stallMillis = sendStallMillis, stallError = {
-                    IOException("the client took no WebSocket frames for $sendStallMillis ms")
-                })
+            H2StreamOutput(CoroutineScope(call.coroutineContext), streamFailure = { h2.failure }) { source, end ->
+                try {
+                    h2.sendBody(source, end = end, stallMillis = sendStallMillis, stallError = {
+                        IOException("the client took no WebSocket frames for $sendStallMillis ms")
+                    })
+                } catch (e: Throwable) {
+                    h2WebSocketEngineLateForTest?.let { withContext(NonCancellable) { it() } }
+                    throw e
+                }
             }
         // the frames are checked against the extensions negotiated here (RFC 6455 section 5.2, RFC 8441 section 5); the
         // check ends with the upgrade
@@ -180,6 +194,7 @@ internal class H2UpgradeResponse(
             stopWatch = releaseHeldEndOnStop(out, stopping, engineDispatcher) { guard.cancel() }
             upgrade.upgrade(input.channel, out, engineDispatcher, userDispatcher).join()
         } finally {
+            h2WebSocketEngineLateForTest?.let { withContext(NonCancellable) { it() } }
             stopWatch?.cancel()
             // the frame guard stops after the held end below, then the extension's state is freed (the guard inflates with a
             // codec of its own, so that order is for clarity, not safety)

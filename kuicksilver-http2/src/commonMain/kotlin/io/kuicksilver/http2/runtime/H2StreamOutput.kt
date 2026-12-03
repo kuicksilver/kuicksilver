@@ -36,13 +36,19 @@ import kotlinx.io.Sink
  * never open: the owner bounds that) and ends the stream: [send] gets an empty source with `end` true once the rest went
  * out. [cancel] (a session that failed or was cancelled) never ends the stream, also during a [flushAndClose]: the owner
  * resets it (RFC 8441 section 5: RST_STREAM with CANCEL). A failure of [send] (the stream was reset, the send-stall
- * deadline) fails this channel with it, so the writer's next call throws; it is never thrown into [scope]. One writer
- * coroutine at a time. For the engines only.
+ * deadline) fails this channel with it, so the writer's next call throws; it is never thrown into [scope]. So does the
+ * stream's own failure ([streamFailure]) as soon as the stream knows it, before [send] returns with it: [releaseLead] lifts
+ * the lead for a stream that can still take bytes, and a failed stream wakes its readers first (an input whose end
+ * releases the lead), so a writer released that way would otherwise run unbounded until [done] took the failure (seen on
+ * a slow Android emulator: 557 192 bytes taken against a bound of 163 848). One writer coroutine at a time. For the
+ * engines only.
  */
 @InternalKuicksilverApi
 public class H2StreamOutput(
     scope: CoroutineScope,
     private val limit: Int = DEFAULT_LIMIT,
+    /** The stream's failure once it failed (a reset, the connection, the send-stall deadline), null before: [send] fails with it. */
+    private val streamFailure: () -> Throwable? = { null },
     send: suspend (source: ByteReadChannel, end: Boolean) -> Unit,
 ) : ByteWriteChannel {
     private val buffer = Buffer()
@@ -114,7 +120,14 @@ public class H2StreamOutput(
 
     override val isClosedForWrite: Boolean get() = closed
 
-    override val closedCause: Throwable? get() = cause ?: failure
+    override val closedCause: Throwable? get() = failedNow()
+
+    /**
+     * Why this channel failed: its cancellation, [send]'s failure, or the stream's failure that [send] has not reported yet
+     * (until [done] is over, also while it is being cancelled; once it is over, [failure] is all it failed with: a stream
+     * that fails after it ended in order is not this channel's failure).
+     */
+    private fun failedNow(): Throwable? = cause ?: failure ?: if (done.isCompleted) null else streamFailure()
 
     /** The stream took everything and its END_STREAM: closed by [flushAndClose], nothing failed. */
     public val endedInOrder: Boolean get() = done.isCompleted && failure == null && cause == null && closed
@@ -130,8 +143,7 @@ public class H2StreamOutput(
         }
 
     private fun throwIfClosed() {
-        cause?.let { throw it }
-        failure?.let { throw it }
+        failedNow()?.let { throw it }
         if (closed) throw ClosedWriteChannelException(kotlinx.io.IOException("the WebSocket output is closed"))
     }
 
@@ -156,8 +168,9 @@ public class H2StreamOutput(
                 waiting0.value = false
             }
         }
-        cause?.let { throw it }
-        failure?.let { throw it }
+        // also a flush that [releaseLead] let through: the stream may have failed before [done] knew (its input's end,
+        // which releases the lead, comes first)
+        failedNow()?.let { throw it }
     }
 
     /**

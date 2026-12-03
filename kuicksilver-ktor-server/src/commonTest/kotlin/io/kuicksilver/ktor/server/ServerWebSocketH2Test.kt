@@ -1183,6 +1183,44 @@ class ServerWebSocketH2Test {
         }
 
     /**
+     * The same stall with a sender that is late to see its stream fail (the slow Android emulator's order, CI 16): the
+     * send-stall deadline fails the stream, whose failed input releases the lead (as the client's Close does), and the
+     * engine's reactions to the failure (the hand-over coroutine's, the call's end) are held until the session's writer
+     * has ended. Before, the released writer's flushes returned
+     * while the output did not know of the failure yet, and it ran on unbounded (557 192 bytes against a bound of 163 848
+     * on the emulator; here all of [total]); now the stream's failure fails its next flush.
+     */
+    @Test fun negative_aSenderLateToSeeItsStreamFailDoesNotReleaseTheWriter() =
+        serverTest {
+            val sent =
+                kotlinx.coroutines.flow
+                    .MutableStateFlow(0L)
+            val done = CompletableDeferred<Throwable?>()
+            val total = 4 * 1024 * 1024
+            io.kuicksilver.ktor.server.h2.h2WebSocketEngineLateForTest = { done.await() }
+            try {
+                val (server, port) =
+                    h2TlsServer(configure = { sendStallTimeoutForTest = 300.milliseconds }) { rawSender(total, sent, done) }
+                try {
+                    h2(port, settings = smallWindow) { c ->
+                        val s = c.connect()
+                        assertEquals(200, s.response().status)
+                        val failure = withTimeout(15.seconds) { done.await() }
+                        assertNotNull(failure, "the writer ran past its failed stream to the end (${sent.value} bytes)")
+                        val frame = 16_384L + 4
+                        val bound = 65_536L + io.kuicksilver.http2.runtime.H2StreamOutput.DEFAULT_LIMIT + 2 * frame
+                        assertTrue(sent.value <= bound, "the writer ran past its failed stream: ${sent.value} > $bound")
+                        s.release()
+                    }
+                } finally {
+                    server.stop(100, 500)
+                }
+            } finally {
+                io.kuicksilver.ktor.server.h2.h2WebSocketEngineLateForTest = null
+            }
+        }
+
+    /**
      * The server's own Close releases its writer's lead, as the client's does: an upgrade that writes a frame far beyond
      * the client's window and the lead (300 000 bytes) and its Close, then flushes, is not held in that flush while the
      * client reads nothing; the rest is bounded by the send-stall deadline (60 s here, so it plays no part). Before, the
