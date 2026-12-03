@@ -1,10 +1,12 @@
-OpenSSL 4.1.0: on an ECH rejection the client sends ech_required before its own flight
+OpenSSL 4.1.1: on an ECH rejection the client sends ech_required before its own flight
 
-Kuicksilver's own code, the eighth patch carried under ADR-0019 (docs/adr/0019-openssl-4-and-ech.md), applied after
-openssl-4.1.0-ech-grease-length.patch; pinned by its SHA-256 in gradle/openssl.toml as patch_8, applied by
+Kuicksilver's own code, the sixth patch carried under ADR-0019 (docs/adr/0019-openssl-4-and-ech.md), applied after
+openssl-4.1.1-ech-grease-length.patch; pinned by its SHA-256 in gradle/openssl.toml as patch_6, applied by
 tools/openssl/apply-patch.pl to the verified tarball, and dropped with the first OpenSSL release that fixes it (upstream
 issue https://github.com/openssl/openssl/issues/33831, which carries this fix and a reproducer). Applies to OpenSSL
 master at 3a3f13563825 too (patch(1) with offsets).
+Rebased from 4.1.0 to OpenSSL 4.1.1 on 2026-12-03 (hunk line numbers only: 4.1.1 has other changes above them), when
+4.1.1 made the carried patches 1, 2, 10 and 11 unnecessary.
 
 The bug: RFC 9849 section 6.1.6 has a client whose ECH was rejected complete the handshake, authenticated for the
 public_name, and then abort with ech_required "before sending any application data"; section 6.1.7: "If the server
@@ -53,7 +55,7 @@ diff --git a/ssl/ech/ech_local.h b/ssl/ech/ech_local.h
  static int do_compressed_cert(SSL_CONNECTION *sc)
  {
      /* If we negotiated RPK, we won't try to compress it */
-@@ -986,6 +997,14 @@
+@@ -1066,6 +1077,14 @@
                  }
              }
          }
@@ -68,7 +70,7 @@ diff --git a/ssl/ech/ech_local.h b/ssl/ech/ech_local.h
          break;
  
      case TLS_ST_CW_KEY_UPDATE:
-@@ -3577,15 +3596,12 @@
+@@ -3670,15 +3689,12 @@
  #endif
  
  #ifndef OPENSSL_NO_ECH
@@ -90,7 +92,7 @@ diff --git a/ssl/ech/ech_local.h b/ssl/ech/ech_local.h
  #endif /* OPENSSL_NO_ECH */
  
      return 1;
-@@ -4322,6 +4338,21 @@
+@@ -4415,6 +4431,21 @@
      int i;
      SSL *ssl = SSL_CONNECTION_GET_SSL(s);
  

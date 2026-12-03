@@ -806,11 +806,11 @@ static void test_crls(void) {
 }
 
 /* CRL distribution points of a peer's certificate against configured CRLs that carry an issuingDistributionPoint
-   (CVE-2026-121482, openssl/openssl@54e14955ef, carried as patch_11 under ADR-0019). OpenSSL 4.1.0 rebuilt the full name of
-   every nameRelativeToCRLIssuer distribution point (issuer name + fragment, a copy and a re-encoding) for every CRL it
-   scored, before any signature on the path is checked: a peer's certificate full of them, signed by nobody, cost
-   (CRLs of its issuer) x (its distribution points) name builds per verification. Built here with OpenSSL's own API: a CA, its
-   CRLs, and leaves with the distribution points each case needs. */
+   (CVE-2026-121482, openssl/openssl@54e14955ef, in OpenSSL 4.1.1; carried as a patch on 4.1.0, ADR-0019). OpenSSL 4.1.0
+   rebuilt the full name of every nameRelativeToCRLIssuer distribution point (issuer name + fragment, a copy and a
+   re-encoding) for every CRL it scored, before any signature on the path is checked: a peer's certificate full of them,
+   signed by nobody, cost (CRLs of its issuer) x (its distribution points) name builds per verification. Built here with
+   OpenSSL's own API: a CA, its CRLs, and leaves with the distribution points each case needs. */
 static void dp_ext(X509 *x, X509 *issuer, int nid, const char *value) {
     X509V3_CTX v;
     X509V3_set_ctx(&v, issuer, x, NULL, NULL, 0);
@@ -1035,8 +1035,8 @@ static void test_crl_dp_work(void) {
     printf(
         "  %d-byte leaf, %d relative distribution points: %.1f ms CPU against 1 CRL, %.1f ms against %d (x509 %d, %d)\n",
         evil_len, MANY, t1, tn, CRLS, e1, en);
-    /* refused at the first CRL scored for it (patch 11's bound), reported as a CRL that cannot be used for it: the bound below
-       holds because of that refusal, not because the verification stopped early for another reason */
+    /* refused at the first CRL scored for it (the bound of the CVE-2026-121482 fix), reported as a CRL that cannot be used
+       for it: the bound below holds because of that refusal, not because the verification stopped early for another reason */
     CHECK(e1 == X509_V_ERR_UNABLE_TO_GET_CRL && en == X509_V_ERR_UNABLE_TO_GET_CRL,
           "negative_crldp_flood: the unsigned leaf fails at the bound on relative distribution points");
     CHECK(tn <= 4 * t1 + 25.0,

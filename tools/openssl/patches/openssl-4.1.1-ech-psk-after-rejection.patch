@@ -1,10 +1,12 @@
-OpenSSL 4.1.0: the ECH client resumes a session in the outer handshake after a rejection
+OpenSSL 4.1.1: the ECH client resumes a session in the outer handshake after a rejection
 
-Kuicksilver's own code, the sixth patch carried under ADR-0019 (docs/adr/0019-openssl-4-and-ech.md), applied after
-openssl-4.1.0-ech-ee-checks.patch; pinned by its SHA-256 in gradle/openssl.toml as patch_6, applied by
+Kuicksilver's own code, the fourth patch carried under ADR-0019 (docs/adr/0019-openssl-4-and-ech.md), applied after
+openssl-4.1.1-ech-ee-checks.patch; pinned by its SHA-256 in gradle/openssl.toml as patch_4, applied by
 tools/openssl/apply-patch.pl to the verified tarball, and dropped with the first OpenSSL release that fixes it (upstream
 report drafted 2026-11-19, to be filed). Applies to OpenSSL master at 4a5704abc6d2 on top of the patches before it (git apply; extensions_clnt.c is 99
 lines further down there).
+Rebased from 4.1.0 to OpenSSL 4.1.1 on 2026-12-03 (hunk line numbers only: 4.1.1 has other changes above them), when
+4.1.1 made the carried patches 1, 2, 10 and 11 unnecessary.
 
 The bug: RFC 9849 section 6.1.2: "If ECH is rejected and the client-facing server replies with a "pre_shared_key"
 extension in its ServerHello, then the client MUST abort the handshake with an "illegal_parameter" alert."
@@ -16,7 +18,7 @@ The fix: when ECH was offered (not GREASE) and not accepted, a pre_shared_key in
 diff --git a/ssl/statem/extensions_clnt.c b/ssl/statem/extensions_clnt.c
 --- a/ssl/statem/extensions_clnt.c
 +++ b/ssl/statem/extensions_clnt.c
-@@ -2451,8 +2451,22 @@
+@@ -2473,8 +2473,22 @@
  
      if (!PACKET_get_net_2(pkt, &identity) || PACKET_remaining(pkt) != 0) {
          SSLfatal(s, SSL_AD_DECODE_ERROR, SSL_R_LENGTH_MISMATCH);

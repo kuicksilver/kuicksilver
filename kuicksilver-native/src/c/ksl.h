@@ -138,7 +138,7 @@ extern "C" {
                                        extension across the client's application profiles; the inner ClientHello of ECH (and a
                                        GREASE payload's length) pads its ALPN extension up to it (RFC 9849 section 6.1.3), so the
                                        profile does not show in the payload length. 0 (the default) pads none; 0 to 65541.
-                                       Sessions made afterwards take it (the ninth carried patch of ADR-0019). KSL_E_BAD_ARG on a
+                                       Sessions made afterwards take it (the seventh carried patch of ADR-0019). KSL_E_BAD_ARG on a
                                        server context or out of range, KSL_E_NOT_SUPPORTED in a build without ECH */
 /* clang-format on */
 #define KSL_ALPN_POLICY_OPEN 0     /* the default: a ClientHello without ALPN completes without it */
@@ -245,7 +245,7 @@ extern "C" {
                                       the list does not parse, on a server, with an IP literal as the verify name, or on a session that verifies nothing
                                       (KSL_VERIFY_NONE: a rejection needs an authenticated outer handshake, section 6.1.6); KSL_E_NOT_SUPPORTED
                                       when no ECHConfig is usable, when the context allows TLS 1.2 (KSL_OPT_MIN_VERSION KSL_TLS1_2: the
-                                      context then has ksl_tcp_abort's ClientHello extension, which OpenSSL 4.1.0 cannot combine with
+                                      context then has ksl_tcp_abort's ClientHello extension, which OpenSSL 4.1 cannot combine with
                                       ECH; ADR-0019), or in a build without ECH; KSL_E_TOO_LATE once the handshake started or a list was
                                       set. A rejected ECH ends the handshake with ech_required (KSL_GET_ECH_STATUS). Once the handshake started, the
                                       session's KSL_SET_VERIFY_NAME is KSL_E_TOO_LATE (after a rejection the outer handshake is checked
@@ -327,7 +327,7 @@ typedef struct ksl_client_hello {
 #define KSL_INIT_MISSING_SYMBOL (-3) /* no SSL_set_quic_tls_cbs */
 #define KSL_INIT_KEYLOG_ENV (-4)     /* SSLKEYLOGFILE set with a system libssl: refused */
 int ksl_init(void);                  /* idempotent */
-const char *ksl_version(void);       /* "ksl abi 7 / OpenSSL 4.1.0 ..." */
+const char *ksl_version(void);       /* "ksl abi 7 / OpenSSL 4.1.1 ..." */
 uint32_t ksl_abi_version(void);
 /* Live-object counters, process-wide (soak and churn tests; additive in ABI 6, see ADR-0003): objects ksl made and has not
  * freed yet. A handle-reference counter (pkey, session) counts the references ksl handed out and the caller has not dropped;

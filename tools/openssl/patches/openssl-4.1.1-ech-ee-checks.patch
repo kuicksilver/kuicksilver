@@ -1,10 +1,12 @@
-OpenSSL 4.1.0: the ECH client does not check the encrypted_client_hello extension of EncryptedExtensions
+OpenSSL 4.1.1: the ECH client does not check the encrypted_client_hello extension of EncryptedExtensions
 
-Kuicksilver's own code, the fifth patch carried under ADR-0019 (docs/adr/0019-openssl-4-and-ech.md), applied after
-openssl-4.1.0-ech-sni-padding.patch; pinned by its SHA-256 in gradle/openssl.toml as patch_5, applied by
+Kuicksilver's own code, the third patch carried under ADR-0019 (docs/adr/0019-openssl-4-and-ech.md), applied after
+openssl-4.1.1-ech-sni-padding.patch; pinned by its SHA-256 in gradle/openssl.toml as patch_3, applied by
 tools/openssl/apply-patch.pl to the verified tarball, and dropped with the first OpenSSL release that fixes it (upstream
 report drafted 2026-11-19, to be filed). Applies to OpenSSL master at 4a5704abc6d2 on top of the patches before it (git apply; extensions_clnt.c is 99
 lines further down there).
+Rebased from 4.1.0 to OpenSSL 4.1.1 on 2026-12-03 (hunk line numbers only: 4.1.1 has other changes above them), when
+4.1.1 made the carried patches 1, 2, 10 and 11 unnecessary.
 
 The bugs (tls_parse_stoc_ech, extensions_clnt.c; SSL_ech_get1_retry_config, ech_ssl_apis.c):
 - RFC 9849 section 5: "If the server sent this extension in response to the inner variant, then the client MUST abort
@@ -23,7 +25,7 @@ returns none after GREASE.
 diff --git a/ssl/statem/extensions_clnt.c b/ssl/statem/extensions_clnt.c
 --- a/ssl/statem/extensions_clnt.c
 +++ b/ssl/statem/extensions_clnt.c
-@@ -2842,7 +2842,55 @@
+@@ -2864,7 +2864,55 @@
  err:
      return EXT_RETURN_FAIL;
  }
@@ -79,7 +81,7 @@ diff --git a/ssl/statem/extensions_clnt.c b/ssl/statem/extensions_clnt.c
  /* if the server thinks we GREASE'd then we may get an ECHConfigList */
  int tls_parse_stoc_ech(SSL_CONNECTION *s, PACKET *pkt, unsigned int context,
      X509 *x, size_t chainidx)
-@@ -2866,11 +2914,24 @@
+@@ -2888,11 +2936,24 @@
              OSSL_ECH_SIGNAL_LEN);
          return 1;
      }

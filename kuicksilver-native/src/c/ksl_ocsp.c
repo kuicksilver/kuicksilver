@@ -590,7 +590,7 @@ static int anchor_status(X509_STORE_CTX *x, X509 *anchor) {
     ERR_clear_error();
     return e;
 }
-/* Whether the failure being reported is the refusal of the carried patch 11 (CVE-2026-121482, ADR-0019; upstream x509_vfy.c
+/* Whether the failure being reported is the refusal of OpenSSL 4.1.1's fix of CVE-2026-121482 (ADR-0019; upstream x509_vfy.c
    get_crldp_full_names): a certificate with more than 16 (MAX_DP_NAMES) nameRelativeToCRLIssuer distribution points, refused
    as X509_V_ERR_UNSPECIFIED with X509_R_INVALID_DISTPOINT on the error queue once a CRL of its issuer with an
    issuingDistributionPoint is scored. All three must hold (the code, the queued reason, the certificate's own count), so no

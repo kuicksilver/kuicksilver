@@ -383,7 +383,7 @@ static int server_name_cb(SSL *ssl, int *al, void *arg) {
    range (RFC 9846 section 11: "Values with the first byte 255 (decimal) are reserved for Private Use"); OpenSSL refuses a server's
    answer to an extension the client did not send (RFC 9846 section 4.3).
    Registered only on a client context that allows TLS 1.2 (KSL_OPT_MIN_VERSION KSL_TLS1_2), the only one where it can matter: a
-   renegotiation is TLS 1.2's. OpenSSL 4.1.0 cannot build an ECH ClientHello next to a custom extension whose callback declines to
+   renegotiation is TLS 1.2's. OpenSSL 4.1 cannot build an ECH ClientHello next to a custom extension whose callback declines to
    send it (bug A of ADR-0019: extensions_cust.c custom_ext_add marks it for the outer ClientHello, which then fails with
    internal_error), so a context that has it takes no ECH configuration (KSL_SET_ECH_CONFIG_LIST); ECH never needs TLS 1.2. */
 #define KSL_ABORT_EXT_TYPE 0xff5a

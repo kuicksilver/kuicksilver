@@ -670,7 +670,7 @@ class EchTest {
                 )
             val e = assertFailsWith<TlsException.EchRejected> { withTimeout(10.seconds) { rd.await() } }
             assertContentEquals(listB.bytes, e.retryConfigs?.bytes)
-            // RFC 9849 section 6.1.6: the client completes the handshake for the public_name (the eighth carried patch), so the
+            // RFC 9849 section 6.1.6: the client completes the handshake for the public_name (the sixth carried patch), so the
             // server's handshake ends with the client's Finished, and the ech_required that follows is its first read
             val srv = withTimeout(10.seconds) { rs.await() }
             try {

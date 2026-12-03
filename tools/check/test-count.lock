@@ -4556,7 +4556,7 @@ kuicksilver-native/src/commonTest	io.kuicksilver.native.KslSmokeTest.pkeyHandleS
 kuicksilver-native/src/commonTest	io.kuicksilver.native.KslSmokeTest.quicHandshakeInMemory
 kuicksilver-native/src/commonTest	io.kuicksilver.native.KslSmokeTest.sealOpenRoundTripAndWrongTag
 kuicksilver-native/src/commonTest	io.kuicksilver.native.KslSmokeTest.serverPauseModeIsRejected
-kuicksilver-native/src/commonTest	io.kuicksilver.native.KslSmokeTest.versionStringMentionsOpenSsl410
+kuicksilver-native/src/commonTest	io.kuicksilver.native.KslSmokeTest.versionStringMentionsOpenSsl411
 kuicksilver-native/src/commonTest	io.kuicksilver.native.KslSmokeTest.versionStringNamesTheKslAbi
 kuicksilver-native/src/commonTest	io.kuicksilver.native.LeakSentinelTest.aCloseAfterTheTestIsWaitedFor
 kuicksilver-native/src/commonTest	io.kuicksilver.native.LeakSentinelTest.aCloseWithinItsClosingPeriodIsNotSlow
