@@ -174,9 +174,13 @@ internal suspend fun h2WebSocket(
             webSocketAfterHandshake(data, values("sec-websocket-extensions"), values("sec-websocket-protocol"), lifetime.context)
         // the frames go out within the server's windows, at most H2StreamOutput.DEFAULT_LIMIT ahead of the stream (the
         // session's writer waits beyond that, RFC 9113 section 5.2); a stream that fails under the session (a reset, the
-        // connection, the socket timeout while it waits for window) fails the session's writes with it
+        // connection, the socket timeout while it waits for window) fails the session's writes with it, at once
+        // (streamFailure): the input's end that it causes releases the lead before the sender has seen it
         val output =
-            H2StreamOutput(CoroutineScope(callContext.minusKey(Job) + CoroutineName("kuicksilver-h2-websocket"))) { source, end ->
+            H2StreamOutput(
+                CoroutineScope(callContext.minusKey(Job) + CoroutineName("kuicksilver-h2-websocket")),
+                streamFailure = { stream.failure },
+            ) { source, end ->
                 stream.sendBody(source, end, data.explicitSocketTimeoutMillis()) {
                     io.ktor.client.plugins
                         .SocketTimeoutException(data, null)
@@ -230,7 +234,9 @@ internal suspend fun h2WebSocket(
                             else -> "T2"
                         },
                     )
-                    output.flushAndClose()
+                    // the stream may have failed meanwhile (the connection lost during T2): its END_STREAM cannot go out then,
+                    // and that is no failure of the session's end
+                    runCatching { output.flushAndClose() }
                     // after T2 the server has one close wait more to end its side, then the stream is reset with CANCEL;
                     // our END_STREAM still goes out once the engine was closed, the server's is not waited for then (a session
                     // ended before the server's Close gives it the grace, from the end of what this side sent)

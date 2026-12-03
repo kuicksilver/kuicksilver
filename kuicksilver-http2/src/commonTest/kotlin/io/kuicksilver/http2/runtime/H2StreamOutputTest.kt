@@ -169,6 +169,57 @@ class H2StreamOutputTest {
             }
         }
 
+    /**
+     * A writer released ([H2StreamOutput.releaseLead]: the input's end, which a failed stream wakes first) while the stream
+     * has failed and its sender has not seen it yet (late, as on a slow emulator: here never) stops at its next flush with
+     * the stream's failure. Before, the released flushes returned and the writer ran on unbounded (CI 16, Android API 24:
+     * 557 192 bytes against a bound of 163 848).
+     */
+    @Test fun negative_aWriterReleasedOverAFailedStreamStopsAtOnce() =
+        runTest {
+            val never = CompletableDeferred<Unit>()
+            var streamFailure: Throwable? = null
+            val out = H2StreamOutput(backgroundScope, streamFailure = { streamFailure }) { _, _ -> never.await() }
+            var flushed = 0L
+            val writer =
+                backgroundScope.async {
+                    runCatching {
+                        while (true) {
+                            out.writeFully(ByteArray(frame))
+                            out.flush()
+                            flushed += frame
+                        }
+                    }.exceptionOrNull()
+                }
+            runCurrent()
+            assertTrue(out.writerWaiting.value, "the writer waits at the limit")
+            val atTheLimit = flushed
+            val reset = kotlinx.io.IOException("reset")
+            streamFailure = reset // the stream fails first, then its input's end releases the lead
+            out.releaseLead()
+            runCurrent()
+            assertTrue(writer.isCompleted, "the released writer stopped")
+            assertSame(reset, writer.await())
+            assertEquals(atTheLimit, flushed, "no flush returned after the stream failed")
+            assertSame(reset, out.closedCause)
+            assertSame(reset, assertFailsWith<kotlinx.io.IOException> { out.writeFully(ByteArray(1)) })
+            assertFalse(out.done.isCompleted, "the sender is still late")
+        }
+
+    /** A stream that fails after it ended in order (the connection lost after our END_STREAM) is not the channel's failure. */
+    @Test fun negative_aStreamFailingAfterTheOrderlyEndIsNoFailureOfTheChannel() =
+        runTest {
+            var streamFailure: Throwable? = null
+            val out = H2StreamOutput(backgroundScope, streamFailure = { streamFailure }) { _, _ -> }
+            out.writeFully(ByteArray(10))
+            out.flush()
+            out.flushAndClose()
+            out.done.join()
+            streamFailure = kotlinx.io.IOException("the connection was lost")
+            assertTrue(out.endedInOrder)
+            assertNull(out.closedCause)
+        }
+
     /** A cancelled writer (a session that failed) does not end the stream: the owner resets it. */
     @Test fun negative_cancelIsNoEndStream() =
         runTest {

@@ -2169,6 +2169,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- HTTP/2, Ktor server and Ktor client: a WebSocket over HTTP/2 whose stream failed (the peer's `RST_STREAM`, the
+  send-stall deadline, the connection) no longer lets its session's writer run on unbounded. The failed stream ends the
+  session's input first, which releases the writer's lead (as the peer's Close does), and the released flushes returned
+  until the stream's sender had taken the failure: on a slow device the writer's buffer grew by everything it wrote
+  meanwhile (557 192 bytes against a bound of 163 848 on an Android emulator, all 4 MiB with the sender held). The
+  session's output now fails with the stream's failure at its next write or flush (bounded buffering under the flow control of
+  RFC 9113 section 5.2; RFC 8441 section 5).
 - `kuicksilver-ktor-network`: a failed TLS session no longer reads as a clean end on a `TlsSocket`.
   - **Before:** when a record failed to authenticate, a fatal alert arrived or the connection was reset, the socket
     cancelled the channel that ktor's `openReadChannel()` had returned. That dropped the plaintext still in the

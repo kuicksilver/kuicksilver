@@ -303,7 +303,11 @@ internal var headParsedForTest: (suspend (ByteReadChannel) -> Unit)? = null
 @kotlin.concurrent.Volatile
 internal var responseMovedForTest: (suspend () -> Unit)? = null
 
-/** Test hook: runs once a flush of a response returned, still inside the send-stall deadline; it gets the output. */
+/**
+ * Test hook: runs once a flush that carried bytes of a response returned, still inside the send-stall deadline; it gets the
+ * output. A flush with nothing moved (the writer reached the response before its handler wrote) does not run it: a test
+ * that orders a step after "part of the response is out" would else run it with nothing out.
+ */
 @kotlin.concurrent.Volatile
 internal var responseFlushedForTest: (suspend (ByteWriteChannel) -> Unit)? = null
 
@@ -1417,14 +1421,15 @@ private suspend fun ByteReadChannel.copyToClient(
     var sent = false
     try {
         while (!isClosedForRead) {
-            if (readBuffer.transferTo(output.writeBuffer) > 0 && !sent) {
+            val moved = readBuffer.transferTo(output.writeBuffer) > 0
+            if (moved && !sent) {
                 sent = true
                 responseMovedForTest?.invoke()
             }
             // completedWithin: a flush the socket took as the stall deadline fired is progress, not a client that stopped
             completedWithin(stall) {
                 output.flush()
-                responseFlushedForTest?.invoke(output)
+                if (moved) responseFlushedForTest?.invoke(output)
                 true
             } ?: throw ClientNotReading(stall)
             awaitContent()

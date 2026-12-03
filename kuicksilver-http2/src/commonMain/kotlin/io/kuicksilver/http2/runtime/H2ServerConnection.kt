@@ -245,6 +245,12 @@ public class H2ServerStream internal constructor(
     public val failed: Boolean get() = s.failed.isCompleted
 
     /**
+     * Why the stream failed, once it did; null before. Set before anything waiting on the stream wakes (its [body]'s reader,
+     * [sendBody], [invokeOnFailure]'s handlers): a writer whose wait something else ended can tell the stream failed under it.
+     */
+    public val failure: Throwable? get() = rt.lock.withLock { s.failure }
+
+    /**
      * Runs [handler] with the stream's failure once the stream fails: the client reset it (RST_STREAM), the request was
      * malformed after its head (content that does not match content-length), or the connection ended. At once when it
      * failed already. Not run for a stream that completed both ways.

@@ -246,6 +246,13 @@ public class H2ClientStream internal constructor(
     /** The response content; reading it credits the peer (flow control follows the application's reading). */
     public val body: ByteReadChannel get() = s.body
 
+    /**
+     * Why the stream failed (a reset, the connection, a deadline of its sender), once it did; null before. Set before anything
+     * waiting on the stream wakes (its [body]'s reader, [sendBody]): a writer whose wait something else ended can tell the
+     * stream failed under it.
+     */
+    public val failure: Throwable? get() = rt.lock.withLock { s.failure }
+
     /** The trailer fields, once the body was read to its end; null when there were none. */
     public val trailers: List<Pair<String, String>>? get() = rt.lock.withLock { s.trailers }
 
