@@ -784,11 +784,13 @@ class KslDatagramIoTest {
                             st.input.readExactly(data.size)
                         }
                     val st = c.openBidi()
-                    launch {
-                        st.output.writeFully(data, 0, data.size)
-                        st.output.flushAndClose()
-                    }
+                    val writer =
+                        launch {
+                            st.output.writeFully(data, 0, data.size)
+                            st.output.flushAndClose()
+                        }
                     assertContentEquals(data, sink.await())
+                    writer.join() // as in realUdpStartsAtTheConfiguredSizeAccelerated: the writer ends before the connections close
                     if (ecnOnHost) {
                         assertEquals(EcnState.Capable, c.stats.ecnState, "ECN validated over the accelerated socket")
                         assertEquals(EcnState.Capable, s.stats.ecnState)
@@ -844,11 +846,15 @@ class KslDatagramIoTest {
                     val data = ByteArray(1 shl 20) { it.toByte() }
                     val sink = async { s.acceptStream().input.readExactly(data.size) }
                     val st = c.openBidi()
-                    launch {
-                        st.output.writeFully(data, 0, data.size)
-                        st.output.flushAndClose()
-                    }
+                    val writer =
+                        launch {
+                            st.output.writeFully(data, 0, data.size)
+                            st.output.flushAndClose()
+                        }
                     assertContentEquals(data, sink.await())
+                    // the peer can read the last byte before the writer is back from writeFully: closing the connections first
+                    // fails its flushAndClose with the connection's close (RFC 9000 section 10.2), not a fault of the transfer
+                    writer.join()
                     assertEquals(1500, c.stats.pathMtu, "no black hole on loopback")
                     c.close()
                     s.close()
