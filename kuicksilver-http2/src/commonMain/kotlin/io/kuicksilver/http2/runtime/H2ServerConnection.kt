@@ -338,7 +338,14 @@ public class H2ServerStream internal constructor(
         neverIndexed: Set<String> = emptySet(),
     ): Unit = rt.respondTrailers(s, fields, neverIndexed)
 
-    /** Resets the stream with [code]. */
+    /**
+     * Resets the stream with [code]. NO_ERROR after a complete response asks the client to stop sending (RFC 9113 section
+     * 8.1): the reset goes out after the response's frames still queued, its END_STREAM among them, and not at all when the
+     * client ends its side first (the stream then closed in order). The stream counts as failed here at once, while it stays
+     * open on the wire until that queue is written, so a later reset does not replace a NO_ERROR one that waits. A client
+     * that closes its window (SETTINGS_INITIAL_WINDOW_SIZE 0) keeps the stream open until the connection's own end: an idle
+     * close, a stop's bound, its loss.
+     */
     public fun reset(code: Http2ErrorCode): Unit = rt.reset(s, code)
 
     /**

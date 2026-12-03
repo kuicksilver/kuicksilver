@@ -207,7 +207,9 @@ internal class H2UpgradeResponse(
                     // not once the server is stopping: the client is then stopped at once (RST_STREAM NO_ERROR after our
                     // END_STREAM, as after the close wait), so the stop's grace period is not spent waiting for it. The
                     // reset is sent here, before the stream counts as done: a stopping connection whose last stream this
-                    // was closes right after, and the client must see the stream stopped, not only the connection's end
+                    // was closes right after, and the client must see the stream stopped, not only the connection's end.
+                    // Our END_STREAM may still be queued (done is its hand-over, not its write): the reset goes out after
+                    // it (H2ConnectionCore.reset, RFC 9113 section 8.1), never in its place
                     if (output.endedInOrder) {
                         val clientEnded =
                             io.kuicksilver.tls.completedWithinUnless(

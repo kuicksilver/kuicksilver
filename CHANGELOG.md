@@ -2187,6 +2187,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
     of `close_notify` may report the end as a failure, never the reverse.
   - The refusal of ktor's own read channel on a `TlsSocket` is listed under Changed.
 
+- HTTP/2 and Ktor server: a WebSocket over HTTP/2 that a server stop ended in order no longer loses its END_STREAM. The
+  stop asks the client to stop with `RST_STREAM` `NO_ERROR` right after the session's end (RFC 9113 section 8.1); when the
+  connection's writer had not written that END_STREAM yet, the reset dropped it and went out in its place, and the client
+  saw the stream reset instead of ended (RFC 8441 section 5). A server's `NO_ERROR` reset of a stream whose complete
+  response is still queued now goes out after it.
 - HTTP/2 and Ktor client: a WebSocket over HTTP/2 whose END_STREAM was still in the connection's queue when the server
   reset the stream after its complete response (`RST_STREAM` `NO_ERROR`, RFC 9113 section 8.1) or when the connection was
   lost no longer holds its end, and `client.close()`, for the whole close wait (5 s by default). The runtime dropped the
