@@ -768,6 +768,9 @@ class TlsConnectionTest {
                     withTimeout(10.seconds) { held.await() }
                     clientJob.cancel()
                     withTimeout(10.seconds) { while (!c.input.isClosedForRead) runCatching { c.input.awaitContent() } }
+                    // the job's end fails the input, then the output, on the thread that completed the job: an input seen
+                    // closed says nothing of the output yet (an iOS simulator read the output's cause between the two)
+                    withTimeout(10.seconds) { while (!c.output.isClosedForWrite) kotlinx.coroutines.yield() }
                     for ((name, cause) in listOf("input" to c.input.closedCause, "output" to c.output.closedCause)) {
                         assertIs<kotlinx.coroutines.CancellationException>(cause, "the cancelled $name's cause")
                         assertTrue(
