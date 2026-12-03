@@ -47,7 +47,10 @@ import kotlinx.io.Sink
 public class H2StreamOutput(
     scope: CoroutineScope,
     private val limit: Int = DEFAULT_LIMIT,
-    /** The stream's failure once it failed (a reset, the connection, the send-stall deadline), null before: [send] fails with it. */
+    /**
+     * The stream's failure once it failed (a reset, the connection, the send-stall deadline), null before: the writer's
+     * next write or flush fails with it.
+     */
     private val streamFailure: () -> Throwable? = { null },
     send: suspend (source: ByteReadChannel, end: Boolean) -> Unit,
 ) : ByteWriteChannel {
@@ -127,7 +130,14 @@ public class H2StreamOutput(
      * (until [done] is over, also while it is being cancelled; once it is over, [failure] is all it failed with: a stream
      * that fails after it ended in order is not this channel's failure).
      */
-    private fun failedNow(): Throwable? = cause ?: failure ?: if (done.isCompleted) null else streamFailure()
+    private fun failedNow(): Throwable? {
+        cause?.let { return it }
+        failure?.let { return it }
+        // the stream's failure first, then whether [done] is over: a [done] that ends in order just after cannot make an
+        // answer that was a failure read as none, and one already over reports only what it failed with
+        val stream = streamFailure() ?: return null
+        return if (done.isCompleted) failure else stream
+    }
 
     /** The stream took everything and its END_STREAM: closed by [flushAndClose], nothing failed. */
     public val endedInOrder: Boolean get() = done.isCompleted && failure == null && cause == null && closed

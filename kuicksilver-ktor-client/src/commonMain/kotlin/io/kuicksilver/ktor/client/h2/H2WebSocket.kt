@@ -234,7 +234,9 @@ internal suspend fun h2WebSocket(
                             else -> "T2"
                         },
                     )
-                    output.flushAndClose()
+                    // the stream may have failed meanwhile (the connection lost during T2): its END_STREAM cannot go out then,
+                    // and that is no failure of the session's end
+                    runCatching { output.flushAndClose() }
                     // after T2 the server has one close wait more to end its side, then the stream is reset with CANCEL;
                     // our END_STREAM still goes out once the engine was closed, the server's is not waited for then (a session
                     // ended before the server's Close gives it the grace, from the end of what this side sent)
