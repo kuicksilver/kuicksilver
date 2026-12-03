@@ -111,8 +111,8 @@ quic-go, Android's platform TLS), and without it the server name of every connec
     extension, which every QUIC client has; upstream openssl/openssl@981f976bb0, pull request #33246, issue #33231);
   - `openssl-4.1.0-ech-hrr-rejection.patch` (was patch 2; bug C: a rejection after a HelloRetryRequest ended with
     `illegal_parameter` instead of the rejection path of RFC 9849 section 6.1.6; the `ssl/statem/statem_clnt.c` hunk of
-    pull request #33233, which 4.1.1 has verbatim: the only ECH change in its `statem_clnt.c`, so evidently the fix that
-    its CHANGES.md lists as CVE-2026-120665, "ECH server name verification bypass after HelloRetryRequest");
+    pull request #33233, which 4.1.1 has verbatim: the only ECH change in its `statem_clnt.c`, so probably (inferred, not stated) the fix
+    that its CHANGES.md lists as CVE-2026-120665, "ECH server name verification bypass after HelloRetryRequest");
   - `openssl-4.1.0-armcap-sve2-without-sve.patch` (was patch 10; not ECH: libcrypto's constructor `OPENSSL_cpuid_setup`
     executed the SVE instruction `cntb` whenever the kernel reported SVE2, and kernels without linux@064737920bdb report
     SVE2 without SVE on a CPU with SME but no SVE, such as an Android emulator on Apple M4, where `libksl` died with
@@ -255,7 +255,7 @@ quic-go, Android's platform TLS), and without it the server name of every connec
   - `ech-hrr-custom-ext` (openssl/openssl@981f976bb0): `ssl/statem/extensions.c` 1190-1199, the custom extensions'
     flags reset for every inner ClientHello (`s->ext.ech.attempted == 0 || s->ext.ech.ch_depth == 1`); the rest of
     that file is the same as after the patch.
-  - `ech-hrr-rejection` (pull request #33233; evidently CVE-2026-120665 of CHANGES.md): `ssl/statem/statem_clnt.c` 2049
+  - `ech-hrr-rejection` (pull request #33233; probably CVE-2026-120665 of CHANGES.md, inferred): `ssl/statem/statem_clnt.c` 2049
     (`after_hrr`), 2094 (the disagreeing confirmation is `illegal_parameter`) and 2116 (the `public_name` fallback only
     without a HelloRetryRequest); the other differences in that file are DTLS 1.3 KeyUpdate handling, post-handshake
     authentication after close_notify and the middlebox-compatibility macro.
@@ -270,7 +270,8 @@ quic-go, Android's platform TLS), and without it the server name of every connec
   name says which release a patch applies to exactly) and renumbered `patch` to `patch_8`; their headers record the
   rebase. 4.1.0 with the twelve patches and 4.1.1 with the eight give the same lines in every hunk of the eight.
 - **What else 4.1.1 changes for Kuicksilver** (CHANGES.md): the ECH fixes above; an ECH client that was rejected
-  checks the server's ALPN against the outer ClientHello's list (`tls_parse_stoc_alpn`); a server no longer keeps every
+  checks the server's ALPN against the outer ClientHello's list (`tls_parse_stoc_alpn`), only when an outer ALPN list is
+  set, which `ksl` never does, so it has no effect for Kuicksilver; a server no longer keeps every
   repeated ClientHello for ECH (CVE-2026-123780); the TLS 1.3 binder buffer fix in `tls_construct_ctos_psk`. The QUIC
   fixes are in OpenSSL's own QUIC stack, which Kuicksilver does not use.
 - **Size** (macOS arm64, `-Os`): the sections of `libcrypto.a` grow by 1,590 bytes and those of `libssl.a` by 4,134
@@ -280,7 +281,7 @@ quic-go, Android's platform TLS), and without it the server name of every connec
 
 ### The carried patch for bug B
 
-- **The patch** (dropped with 4.1.1, 2026-12-03). `tools/openssl/patches/openssl-4.1.0-ech-hrr-custom-ext.patch`, one hunk in
+- **The patch** (dropped with 4.1.1, 2026-12-03). `openssl-4.1.0-ech-hrr-custom-ext.patch`, one hunk in
   `ssl/statem/extensions.c` (`tls_construct_extensions`): the SENT and RECEIVED flags of the custom extensions are reset
   at the start of every inner ClientHello (`ch_depth == 1`), the second one after a HelloRetryRequest included, where
   4.1.0 resets them only without ECH. Since 2026-11-18 it is upstream's hunk of commit openssl/openssl@981f976bb0 verbatim (it replaced
@@ -356,7 +357,7 @@ quic-go, Android's platform TLS), and without it the server name of every connec
   by the server's initial message"; our fix covered only an accepting HelloRetryRequest followed by a rejecting
   ServerHello), and falls back to the `public_name` only at the first message. `test_ech.c` (`ech_rejected_after_hrr`,
   QUIC and TCP, and the retry) fails without it. OpenSSL 4.1.1 has that hunk (its `tls_process_server_hello`,
-  `statem_clnt.c` lines 2049, 2094 and 2116; evidently the fix of CVE-2026-120665), so the patch went with the move to
+  `statem_clnt.c` lines 2049, 2094 and 2116; probably the fix of CVE-2026-120665, inferred), so the patch went with the move to
   4.1.1.
 
 ### ECH in the Ktor engines (2026-11-18)

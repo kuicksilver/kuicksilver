@@ -4026,7 +4026,7 @@ QUIC loss recovery and congestion control (RFC 9002 review):
   more than 16 relative CRL distribution points fails verification when a CRL of its issuer with an
   issuingDistributionPoint is configured). 4.1.1 also fixes, among the paths Kuicksilver uses, a server keeping every
   repeated ClientHello of a connection for ECH, ECH or not (CVE-2026-123780, a memory denial of service), and contains the
-  ECH HelloRetryRequest fix Kuicksilver already carried (pull request #33233; evidently CVE-2026-120665 of its CHANGES.md). Its QUIC fixes
+  ECH HelloRetryRequest fix Kuicksilver already carried (pull request #33233; probably CVE-2026-120665 of its CHANGES.md, inferred). Its QUIC fixes
   are in OpenSSL's own QUIC stack, which Kuicksilver does not use.
 - Client and server engines, TLS sockets: a connection's write channel could be ended from one coroutine while another
   was still writing to it ([[GHSA-…]]). **Impact: on the JVM and Android, possible cross-connection data exposure:**
