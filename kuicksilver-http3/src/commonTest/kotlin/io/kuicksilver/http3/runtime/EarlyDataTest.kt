@@ -1798,18 +1798,22 @@ class EarlyDataTest {
                                     },
                                 )
                             val s = serverSide.await()
-                            launch {
-                                repeat(3) { i ->
-                                    val st = session.openUni()
-                                    st.output.writeFully(ByteArray(10_000) { i.toByte() })
-                                    st.output.flushAndClose()
+                            val writer =
+                                launch {
+                                    repeat(3) { i ->
+                                        val st = session.openUni()
+                                        st.output.writeFully(ByteArray(10_000) { i.toByte() })
+                                        st.output.flushAndClose()
+                                    }
                                 }
-                            }
                             repeat(3) { i ->
                                 val b = ByteArray(10_000)
                                 s.acceptUni().input.readFully(b)
                                 assertTrue(b.all { it == i.toByte() }, "stream $i in order")
                             }
+                            // the server reads the last byte before this writer is back from writeFully: the helper's close
+                            // before its last flushAndClose fails that write (RFC 9000 section 10.2)
+                            writer.join()
                             c.awaitFlow(session) { it.creditIdleForTest }
                             resumed().last().awaitFlow(s) { it.creditIdleForTest }
                         },

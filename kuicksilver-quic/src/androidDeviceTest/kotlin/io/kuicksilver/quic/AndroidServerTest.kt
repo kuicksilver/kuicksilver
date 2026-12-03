@@ -56,12 +56,15 @@ class AndroidServerTest {
                             st.output.flushAndClose()
                         }
                     val st = c.openBidi()
-                    launch {
-                        st.output.writeFully(data, 0, data.size)
-                        st.output.flushAndClose()
-                    }
+                    val writer =
+                        launch {
+                            st.output.writeFully(data, 0, data.size)
+                            st.output.flushAndClose()
+                        }
                     assertContentEquals(data, st.input.readExactly(data.size))
                     echo.join()
+                    // the peer reads the last byte before this writer is back from writeFully: closing first fails its flushAndClose with the close (RFC 9000 section 10.2)
+                    writer.join()
                     Log.i("kuicksilver", "server done: ecn=${s.stats.ecnState}, mtu=${s.stats.pathMtu}")
                     c.close()
                     s.close()

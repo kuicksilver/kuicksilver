@@ -790,7 +790,9 @@ class KslDatagramIoTest {
                             st.output.flushAndClose()
                         }
                     assertContentEquals(data, sink.await())
-                    writer.join() // as in realUdpStartsAtTheConfiguredSizeAccelerated: the writer ends before the connections close
+                    // the peer can read the last byte before the writer is back from writeFully: closing the connections first
+                    // fails its flushAndClose with the connection's close (RFC 9000 section 10.2), not a fault of the transfer
+                    writer.join()
                     if (ecnOnHost) {
                         assertEquals(EcnState.Capable, c.stats.ecnState, "ECN validated over the accelerated socket")
                         assertEquals(EcnState.Capable, s.stats.ecnState)

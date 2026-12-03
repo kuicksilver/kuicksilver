@@ -104,15 +104,19 @@ class MultiLoopTest {
                                 async {
                                     val c = ep.connect(server.localAddress, clientConfig)
                                     val st = c.openBidi()
-                                    launch {
-                                        st.output.writeFully(data, 0, data.size)
-                                        st.output.flushAndClose()
-                                    }
+                                    val writer =
+                                        launch {
+                                            st.output.writeFully(data, 0, data.size)
+                                            st.output.flushAndClose()
+                                        }
                                     val got = st.input.readExactly(data.size)
                                     // the echo's FIN too before the close: the bytes can all be here while the server's
                                     // flushAndClose has not run yet (its coroutine shares this thread with the other 99),
                                     // and a CONNECTION_CLOSE before it fails that write (run 43654092978, Windows)
                                     assertEquals(-1, st.input.readAvailable(ByteArray(1)), "the echo ends with its FIN")
+                                    // the client's own FIN too: the echo can be back before this writer is back from writeFully,
+                                    // and a close before its flushAndClose fails that write (RFC 9000 section 10.2)
+                                    writer.join()
                                     c.close()
                                     assertContentEquals(data, got)
                                 }
@@ -154,12 +158,15 @@ class MultiLoopTest {
                             st.output.flushAndClose()
                         }
                     val st = c.openBidi()
-                    launch {
-                        st.output.writeFully(data, 0, data.size)
-                        st.output.flushAndClose()
-                    }
+                    val writer =
+                        launch {
+                            st.output.writeFully(data, 0, data.size)
+                            st.output.flushAndClose()
+                        }
                     assertContentEquals(data, st.input.readExactly(data.size))
                     echo.join()
+                    // the peer reads the last byte before this writer is back from writeFully: closing first fails its flushAndClose with the close (RFC 9000 section 10.2)
+                    writer.join()
                     assertTrue(group.forwardedForTest(other) > 0, "the other loop forwarded to the owner")
                     assertEquals(1, group.connectionsPerLoopForTest()[owner], "the connection stayed with its owner")
                     assertEquals(
