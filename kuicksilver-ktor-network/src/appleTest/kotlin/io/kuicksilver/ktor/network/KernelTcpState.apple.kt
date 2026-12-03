@@ -37,6 +37,6 @@ internal actual fun kernelTcpStateOf(fd: Int): String =
         val u64 = { at: Int -> (0 until 8).fold(0L) { v, i -> v or ((b[at + i].toLong() and 0xff) shl (8 * i)) } }
         val state = b[0].toInt() and 0xff
         "${STATES.getOrElse(state) { "state $state" }} sndWnd=${u32(28)} sndBuffered=${u32(32)} rcvWnd=${u32(36)} " +
-            "rto=${u32(12)} txPackets=${u64(56)} txBytes=${u64(64)} retransmitted=${u64(72)} rxPackets=${u64(80)} " +
+            "rto=${u32(12)} txPackets=${u64(56)} txBytes=${u64(64)} retransmittedBytes=${u64(72)} rxPackets=${u64(80)} " +
             "rxBytes=${u64(88)}"
     }

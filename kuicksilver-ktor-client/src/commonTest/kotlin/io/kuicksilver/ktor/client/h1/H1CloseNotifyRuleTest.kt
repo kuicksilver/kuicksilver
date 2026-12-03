@@ -32,6 +32,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -180,7 +181,7 @@ class H1CloseNotifyRuleTest {
                 val readOn = CompletableDeferred<Unit>()
                 val sendNow = CompletableDeferred<Unit>()
                 val byteSent = CompletableDeferred<String>()
-                var serverRead = 0L
+                val serverRead = MutableStateFlow(0L) // the server's coroutine writes it, the failure message reads it
                 val server =
                     async {
                         val s = listener.accept()
@@ -201,7 +202,7 @@ class H1CloseNotifyRuleTest {
                                         byteSent.complete("the read ended before the write returned")
                                     }
                                 }
-                                endOf(tls.input) { serverRead = it }.also { coroutineContext.cancelChildren() }
+                                endOf(tls.input) { serverRead.value = it }.also { coroutineContext.cancelChildren() }
                             }
                         } finally {
                             tls.close()
@@ -225,10 +226,14 @@ class H1CloseNotifyRuleTest {
                     readOn.complete(Unit)
                     withTimeoutOrNull(30.seconds) { server.await() } ?: run {
                         // the failure says what each side shows, then what one byte from the server brings
-                        val before = "client tcp ${tcp.socketContext} kernel[${kernelTcpStateForTest(tcp)}]; server read $serverRead bytes"
+                        val before = "client tcp ${tcp.socketContext} kernel[${kernelTcpStateForTest(
+                            tcp,
+                        )}]; server read ${serverRead.value} bytes"
                         sendNow.complete(Unit)
                         val wrote = withTimeoutOrNull(5.seconds) { byteSent.await() } ?: "no answer from the write in 5 s"
-                        val after = withTimeoutOrNull(5.seconds) { server.await() } ?: "none in 5 s"
+                        val after =
+                            runCatching { withTimeoutOrNull(5.seconds) { server.await() } ?: "none in 5 s" }
+                                .getOrElse { "the server failed: $it" }
                         fail(
                             "no end of the client's stream in 30 s: $before. Then the server's byte: $wrote; the end after " +
                                 "it: $after; client tcp ${tcp.socketContext} kernel[${kernelTcpStateForTest(tcp)}]",

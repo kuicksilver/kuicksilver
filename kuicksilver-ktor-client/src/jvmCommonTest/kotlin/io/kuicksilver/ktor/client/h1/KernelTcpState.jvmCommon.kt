@@ -11,11 +11,22 @@ internal actual fun kernelTcpStateForTest(s: Socket): String {
     if (!System.getProperty("os.name").orEmpty().startsWith("Mac")) return "not read off macOS"
     val port = runCatching { (s.localAddress as? InetSocketAddress)?.port }.getOrNull() ?: return "no local port"
     return runCatching {
-        val p = ProcessBuilder("/usr/sbin/netstat", "-an", "-p", "tcp").redirectErrorStream(true).start()
-        val lines = p.inputStream.bufferedReader().readLines()
-        p.waitFor(5, TimeUnit.SECONDS)
-        lines
-            .filter { line -> line.split(Regex("\\s+")).any { it.endsWith(".$port") } }
+        // the output goes to a file and the wait is bounded first, so a stalled netstat can never hang the failure path
+        val out = java.io.File.createTempFile("ksl-netstat", ".txt")
+        try {
+            val p =
+                ProcessBuilder("/usr/sbin/netstat", "-an", "-p", "tcp")
+                    .redirectErrorStream(true)
+                    .redirectOutput(out)
+                    .start()
+            if (!p.waitFor(5, TimeUnit.SECONDS)) {
+                p.destroyForcibly()
+                return@runCatching "netstat gave no answer within 5 s"
+            }
+            out.readLines()
+        } finally {
+            out.delete()
+        }.filter { line -> line.split(Regex("\\s+")).any { it.endsWith(".$port") } }
             .joinToString(" | ") { it.trim().replace(Regex("\\s+"), " ") }
             .ifEmpty { "no connection on port $port" }
     }.getOrElse { "netstat failed: $it" }

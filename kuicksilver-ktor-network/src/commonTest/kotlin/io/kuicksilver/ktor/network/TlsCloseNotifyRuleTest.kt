@@ -82,8 +82,10 @@ class TlsCloseNotifyRuleTest {
                     withTimeout(20.seconds) { accepted.await() }
                     // a stream that stops: the server reads it all, then nothing comes
                     val out = c.openWriteChannel(autoFlush = true)
-                    out.writeFully(ByteArray(1 shl 20))
-                    out.flush()
+                    withTimeout(20.seconds) {
+                        out.writeFully(ByteArray(1 shl 20))
+                        out.flush()
+                    }
                     readOn.complete(Unit)
                     assertEquals("written", withTimeout(20.seconds) { read.byteSent.await() }, "the server's byte")
                     val end = withTimeoutOrNull(2.seconds) { seen.await() }
