@@ -104,6 +104,26 @@ class TlsCancelInputTest {
         }
 
     /**
+     * A cancel of the session's input without a cause is no clean end: ktor-io would take it for one, and a reader of the
+     * input (a TLS socket's relay) would then end its stream as complete without the peer's close_notify (RFC 9846 section
+     * 6.1). The input fails instead.
+     */
+    @Test fun negative_aCancelWithoutACauseIsNoCleanEnd(): Unit =
+        runBlocking {
+            val (cd, sd) = connect(TcpFixtures.client(), TcpFixtures.server(), BoundedChannelPair(), caches.new())
+            val client = withTimeout(20.seconds) { cd.await() }
+            val server = withTimeout(20.seconds) { sd.await() }
+            try {
+                client.cancelInput(null)
+                assertTrue(client.input.isClosedForRead, "the cancelled input is not closed for read")
+                assertTrue(client.input.closedCause != null, "a cancel without a cause read as a clean end")
+            } finally {
+                server.close()
+                client.close()
+            }
+        }
+
+    /**
      * The server's tickets (RFC 9846 section 4.7.1; six after a full TCP handshake) that came before the client's cut are
      * still stored: the cut ends the reading, not the records the session read before it.
      */

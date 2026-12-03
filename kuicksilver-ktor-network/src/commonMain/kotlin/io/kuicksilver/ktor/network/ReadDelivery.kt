@@ -25,7 +25,8 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  * ktor's `openReadChannel` hands out such a channel: a response the peer sent completely before resetting the connection
  * (a 413 or 401 to an upload the server stopped reading, which its close over unread data answers with a reset, RFC 9112
  * section 9.6) was lost when the reader had not taken it yet. The engines read through this. On sockets of this module
- * (TCP on every platform, [TlsSocket]); on any other socket it is `openReadChannel`.
+ * (TCP on every platform, [TlsSocket]); on any other socket it is `openReadChannel`. Applications read a [TlsSocket]
+ * through its public [TlsSocket.openReadChannel], which is this.
  */
 @InternalKuicksilverApi
 public fun Socket.openDeliveringReadChannel(): ByteReadChannel {
@@ -80,6 +81,30 @@ internal class ReadDelivery {
         val v = view
         if (v != null && v.inner === channel) v.failAfterBuffered(cause) else channel.cancel(keptCause(cause))
     }
+
+    /**
+     * [fail] from outside the loop that writes into [channel] (the socket's end stops that loop from another thread): what
+     * the channel holds already stays readable when it [delivers], and the reads past it fail with [cause], as after [fail].
+     * Any other channel is cancelled, as ktor's sockets do (a TlsSocket attaches no other: it refuses ktor's). Never
+     * suspends.
+     */
+    fun failFromOutside(
+        channel: ByteReadChannel,
+        cause: Throwable,
+    ) {
+        val v = view
+        if (v != null && v.inner === channel) v.failFromOutside(cause) else channel.cancel(keptCause(cause))
+    }
+
+    /**
+     * Records that [channel]'s stream ended cleanly (the peer's close_notify), before its writer closes it: the first end
+     * recorded wins, so an end of the socket after it ([failFromOutside]) leaves the clean end alone. Called by the loop
+     * that writes into the channel.
+     */
+    fun endCleanly(channel: ByteWriteChannel) {
+        val v = view
+        if (v != null && v.inner === channel) v.endCleanly()
+    }
 }
 
 /**
@@ -88,11 +113,34 @@ internal class ReadDelivery {
  * past the delivered bytes throws it, as a cancelled channel's reads do (ClosedByteChannelException with the failure as
  * its cause).
  */
-@OptIn(InternalAPI::class)
+@OptIn(InternalAPI::class, ExperimentalAtomicApi::class)
 internal class DeliveringReadChannel(
     internal val inner: ByteChannel,
 ) : ByteReadChannel {
-    @Volatile private var failure: Throwable? = null
+    // the first end recorded stays the one reported: the socket's end (failFromOutside) and the writer's own end that
+    // follows it (the writer then finds its channel closed) may come from two threads; a clean end ([CLEAN], the peer's
+    // close_notify) recorded first is never turned into a failure
+    private val recorded = AtomicReference<Throwable?>(null)
+
+    private val failure: Throwable? get() = recorded.load().takeIf { it !== CLEAN }
+
+    // set once a read threw the failure: every later read throws it too, also when the writer flushed a last chunk after
+    // the end from outside (failFromOutside does not wait for the writer), so no byte appears after a failure was reported
+    @Volatile private var failureReported = false
+
+    private fun record(cause: Throwable) {
+        recorded.compareAndSet(null, cause as? ClosedByteChannelException ?: ClosedByteChannelException(cause))
+    }
+
+    /** The clean end: recorded unless an end was already (see [recorded]). */
+    fun endCleanly() {
+        recorded.compareAndSet(null, CLEAN)
+    }
+
+    private fun reportFailure(f: Throwable): Nothing {
+        failureReported = true
+        throw f
+    }
 
     /**
      * Records [cause] and closes [inner] cleanly without waiting (its writer's own coroutine calls this): its bytes stay
@@ -100,8 +148,23 @@ internal class DeliveringReadChannel(
      */
     fun failAfterBuffered(cause: Throwable) {
         if (inner.closedCause != null) return // cancelled by the reader: its cause stays the one reported
-        if (failure == null) failure = cause as? ClosedByteChannelException ?: ClosedByteChannelException(cause)
+        record(cause)
         inner.close()
+    }
+
+    /**
+     * [failAfterBuffered] from another thread than [inner]'s writer: `close` would flush the writer's buffer under it, so
+     * [inner] ends with a `cancel` without a cause instead, which ktor-io's `ByteChannel` takes as a clean close that leaves
+     * what was flushed readable (`CloseToken(null)`: no cause, `isClosedForRead` once drained) and touches nothing of the
+     * writer's. What the writer flushes after it is still delivered; its next write fails, and its own failure finds this
+     * one recorded.
+     */
+    fun failFromOutside(cause: Throwable) {
+        if (inner.closedCause != null) return // cancelled by the reader: its cause stays the one reported
+        // closed by its writer already (a clean end, or a failure recorded before the close): that end stays
+        if (inner.isClosedForWrite) return
+        record(cause)
+        inner.cancel(null)
     }
 
     // an inner the reader cancelled keeps the reader's own cause, whatever failure came after
@@ -112,17 +175,23 @@ internal class DeliveringReadChannel(
 
     override val readBuffer: kotlinx.io.Source get() {
         val f = failure
-        if (f != null && inner.isClosedForRead && inner.closedCause == null) throw f
+        if (f != null && inner.closedCause == null && (failureReported || inner.isClosedForRead)) reportFailure(f)
         return inner.readBuffer
     }
 
     override suspend fun awaitContent(min: Int): Boolean {
+        if (failureReported && inner.closedCause == null) failure?.let { throw it }
         val enough = inner.awaitContent(min)
-        if (!enough) failure?.let { throw it }
+        if (!enough) failure?.let { reportFailure(it) }
         return enough
     }
 
     override fun cancel(cause: Throwable?) {
         inner.cancel(keptCause(cause))
+    }
+
+    private companion object {
+        /** [recorded]'s mark of a clean end. */
+        val CLEAN = ClosedByteChannelException(null)
     }
 }

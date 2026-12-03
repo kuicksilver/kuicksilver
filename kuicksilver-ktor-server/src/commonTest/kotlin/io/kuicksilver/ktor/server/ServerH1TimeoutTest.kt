@@ -248,7 +248,7 @@ class ServerH1TimeoutTest {
                     val tcp = connectTcp(selector, InetSocketAddress("127.0.0.1", port))
                     val socket: Socket = if (tls) tcp.tls(ServerFixtures.clientTls()) else tcp
                     val w = socket.openWriteChannel(autoFlush = true)
-                    val r = socket.openReadChannel()
+                    val r = (socket as? io.kuicksilver.ktor.network.TlsSocket)?.openReadChannel() ?: socket.openReadChannel()
                     w.writeStringUtf8("GET /large HTTP/1.1\r\nHost: server.test\r\n\r\n")
                     w.flush()
                     withTimeout(20.seconds) { closed.await() }

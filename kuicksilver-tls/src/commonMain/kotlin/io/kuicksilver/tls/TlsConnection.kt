@@ -130,7 +130,8 @@ public class TlsConnection private constructor(
 
     /**
      * Plaintext from the peer. Closed cleanly after `close_notify`; closed with a [TlsException] on any other end, with a
-     * [CancellationException] when the connection's job was cancelled (also before its reader pump first ran).
+     * [CancellationException] when the connection's job was cancelled (also before its reader pump first ran). A cancel of
+     * it without a cause ends it with an IOException, never cleanly: only `close_notify` is a clean end.
      */
     public val input: ByteReadChannel get() = inputView
 
@@ -1897,7 +1898,9 @@ private class DeliverThenFail(
     }
 
     override fun cancel(cause: Throwable?) {
-        inner.cancel(keptCause(cause)) // the application's or cancelInput's cause, a job's own cancellation too
+        // the application's or cancelInput's cause, a job's own cancellation too. Never none: ktor-io takes a cancel without
+        // a cause for a clean close, and a clean end of this input is the peer's close_notify alone (RFC 9846 section 6.1)
+        inner.cancel(keptCause(cause) ?: kotlinx.io.IOException("the session's input was cancelled"))
     }
 }
 

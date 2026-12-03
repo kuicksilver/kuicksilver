@@ -9,6 +9,7 @@ import io.ktor.network.sockets.openReadChannel
 import io.ktor.network.sockets.openWriteChannel
 import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.ClosedByteChannelException
 import io.ktor.utils.io.WriterJob
 import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.writeFully
@@ -133,9 +134,15 @@ class ReadLoopCancellationTest {
             try {
                 val c = withTimeout(20.seconds) { srv.client() }
                 try {
-                    val inbound = ByteChannel()
-                    val relay = c.attachForReading(inbound)
-                    assertKept(cancelAfterHello(inbound, relay), inbound.closedCause)
+                    // the socket's own read channel (a TlsSocket attaches no other); its failure comes under the
+                    // ClosedByteChannelException every read past the delivered bytes throws
+                    var started: WriterJob? = null
+                    c.afterReadRelayStartForTest = { started = it }
+                    val inbound = c.openReadChannel()
+                    val relay = checkNotNull(started) { "the relay started" }
+                    val failure = cancelAfterHello(inbound, relay)
+                    assertIs<ClosedByteChannelException>(inbound.closedCause, "the read side's failure")
+                    assertKept(failure, inbound.closedCause?.cause)
                 } finally {
                     done.complete(Unit)
                     c.close()

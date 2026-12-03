@@ -1197,6 +1197,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- **Breaking:** Ktor TLS sockets: ktor's own `openReadChannel()` and `connection()` extensions are refused on a
+  `TlsSocket` with an `IllegalStateException` that names `TlsSocket.openReadChannel()`. They create a plain ktor channel
+  that lets a failed session pass for a clean end (see Fixed). This covers a reference typed `Socket`, Java callers of
+  `SocketsKt.openReadChannel` and code compiled against an earlier release. A `TlsSocket` also accepts one read channel
+  only: a second one would split the plaintext.
+
 - Ktor client: a socket timeout of 10 s by default (a default change; ADR-0026). `engine { socketTimeout }` (stable, on
   the first screen, `Duration?`) is the time without progress on a call in either direction, as OkHttp's `readTimeout` and
   `writeTimeout`: a server that accepts a request and then stays silent, or stops reading an upload, fails the call with
@@ -2153,6 +2159,24 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   is a name, not an address (one with a leading-zero octet, octal to `inet_aton`, goes to the platform as before).
 
 ### Fixed
+
+- `kuicksilver-ktor-network`: a failed TLS session no longer reads as a clean end on a `TlsSocket`.
+  - **Before:** when a record failed to authenticate, a fatal alert arrived or the connection was reset, the socket
+    cancelled the channel that ktor's `openReadChannel()` had returned. That dropped the plaintext still in the
+    channel. A read started after the failure saw a clean end of stream: `readAvailable` and `read {}` returned -1,
+    `peek` and `readLine` returned null, and `discard` and `copyTo` returned normally. So a truncated stream could pass
+    for a complete one, against RFC 9846 section 6.
+  - **Now:** `TlsSocket.openReadChannel()` and `TlsSocket.connection()` are members of `TlsSocket`. They hide ktor's
+    extensions of the same name whenever the receiver's static type is `TlsSocket`. Their channel keeps the plaintext
+    received before a failure readable, and every read after it throws the failure: a `ClosedByteChannelException`
+    whose cause is the `TlsException`. `isClosedForRead` stays false and `closedCause` holds the failure. Once a read
+    has thrown it, every later read throws it too.
+  - **Also covered:** this side's `close()` or `abort()`, and a reset that the write pump hits first, when they come
+    before the peer's `close_notify`. Reads past the delivered bytes throw the `ConnectionEndedException` (or the
+    transport's failure) instead of returning -1. After the peer's `close_notify` the stream is complete, and stays a
+    clean end (-1) whatever this side does to the socket afterwards; a `close()` or `abort()` that races the arrival
+    of `close_notify` may report the end as a failure, never the reverse.
+  - The refusal of ktor's own read channel on a `TlsSocket` is listed under Changed.
 
 - Ktor client: a request that picked an HTTP/3 connection just before it stalled now goes over TCP even when it is
   only counted after the stalled connection has closed. Closing the connection ended its stall monitor, and that
