@@ -1910,6 +1910,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.h
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.http11RequiredThatClosedTheConnectionBeforeItIsPooled
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.http3SwitchedOffStillUsesH2
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.largeResponseIsComplete
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.negative_aProtocolUpgradeBodyFailsBeforeAnyConnection
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.negative_aRequestCancelledDuringTheHealthCheckGivesItsStreamBack
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.negative_aServerThatAllowsNoStreamIsARefusal
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.negative_anImmediateGoAwayIsARefusal
@@ -1923,7 +1924,6 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.n
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.negative_silentIdleConnectionIsRetiredByAHealthPing
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.negotiatesH2AndMultiplexes
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.nonIdempotentNotRetriedWhenProcessed
-kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.protocolUpgradeBodyGoesOverH1Only
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.raceTcpSideIsH2
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.refusedStreamRepeatAtTheRouteLimit
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.refusedStreamRetried
@@ -2035,6 +2035,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3Test.h
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3Test.h3UsesSameTrust
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3Test.h3WithAnotherConnectionIdLength
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3Test.headersRoundTripLowercase
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3Test.negative_aProtocolUpgradeBodyOpensNoRequestStream
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3Test.negative_fewerThanThreeUniStreamsAreRefused
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3Test.preferredFallsBackToH1WhenNoUdpServer
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3Test.queryParameterWithoutValue
@@ -3007,6 +3008,8 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h2.H2ReleaseFa
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h2.H2ReleaseFailureTest.negative_anExchangeWhoseReleaseThrowsAtTheCallsEndLogsIt
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h2.H2ReleaseFailureTest.negative_anExchangeWithoutAJobKeepsItsFailureOverTheRelease
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h2.H2ReleaseFailureTest.negative_anOpenWebSocketWhoseCallIsCancelledLogsTheReleaseFailure
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.H3BodyChannelTest.aBodyWithoutContentHasNoChannel
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.H3BodyChannelTest.negative_aProtocolUpgradeBodyHasNoChannel
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.H3FailureFactsTest.aCryptoErrorBeforeConfirmationIsARefusedHandshake
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.H3FailureFactsTest.negative_aConfirmedConnectionOrAnotherCodeIsNot
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.H3WebSocketStreamEndTest.aWholeStreamNotCutGetsAFin

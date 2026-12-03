@@ -8,6 +8,7 @@
 
 package io.kuicksilver.ktor.client.h2
 
+import io.ktor.client.call.UnsupportedContentTypeException
 import io.ktor.client.request.HttpRequestData
 import io.ktor.client.request.HttpResponseData
 import io.ktor.client.request.ResponseAdapterAttributeKey
@@ -16,6 +17,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpProtocolVersion
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.OutgoingContent
 import io.ktor.util.date.GMTDate
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.InternalAPI
@@ -199,7 +201,13 @@ internal suspend fun h2Exchange(
     val requestTime = GMTDate()
     val url = data.url
     val body = data.body.unwrap()
-    val hasBody = body !is io.ktor.http.content.OutgoingContent.NoContent && body !is io.ktor.http.content.OutgoingContent.ProtocolUpgrade
+    // defence in depth: KuicksilverEngine.route refuses such a body before any connection; HTTP/2 has no Upgrade (RFC 9113
+    // section 8.6), so never open a stream that would go out as a request without its body
+    if (body is OutgoingContent.ProtocolUpgrade) {
+        onReleased(conn.client.isUsable) // the caller's reservation goes back: no stream was opened
+        throw UnsupportedContentTypeException(body)
+    }
+    val hasBody = body !is OutgoingContent.NoContent
     // the request's own priority: its DATA (RFC 9218 section 9) and the RFC 7540 signal before the server's SETTINGS (2.1.1)
     val local = localPriority(data)
     val stream: H2ClientStream =

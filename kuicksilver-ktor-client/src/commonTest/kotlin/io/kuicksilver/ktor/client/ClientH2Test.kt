@@ -1107,30 +1107,33 @@ class ClientH2Test {
             }
         }
 
-    /** A request whose body upgrades the connection (not a WebSocket) needs HTTP/1.1: it offers only http/1.1 (RFC 9113 section 8.6). */
-    @Test fun protocolUpgradeBodyGoesOverH1Only() =
+    /**
+     * A body that takes over the connection (OutgoingContent.ProtocolUpgrade, also inside a ContentWrapper) is never sent:
+     * the call fails with UnsupportedContentTypeException before any connection (RFC 9113 section 8.6, RFC 9114 section
+     * 4.5: HTTP/2 and HTTP/3 have no Upgrade; over HTTP/1.1 the engine hands no connection to the content). It failed over
+     * HTTP/1.1 only after the request head, a request cut off, so the connection was reset: the server got a whole POST
+     * without a body as far as it could tell (RFC 9112 section 6.3), and the reset could drop the client's TLS Finished
+     * still queued in front of the socket (the client's handshake ends once the Finished is handed on, not once it was
+     * sent), so the server's handshake failed and the server never saw the connection (protocolUpgradeBodyGoesOverH1Only
+     * timed out on Android 7.0 in CI 14).
+     */
+    @Test fun negative_aProtocolUpgradeBodyFailsBeforeAnyConnection() =
         clientTest {
-            tlsH2WithSilentUdp(onRequest = { _, r -> ok(r) }, h1 = { _, input, _ -> readRequest(input) }) { port, log ->
+            val heads = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+            tlsH2WithSilentUdp(onRequest = { _, r -> ok(r) }, h1 = { _, input, _ ->
+                heads.send(runCatching { readRequest(input) }.getOrElse { "failed: $it" })
+            }) { port, log ->
                 testClient().use { c ->
-                    runCatching {
-                        withTimeout(10.seconds) {
-                            c.post("https://127.0.0.1:$port/upgrade") {
-                                setBody(
-                                    object : io.ktor.http.content.OutgoingContent.ProtocolUpgrade() {
-                                        override suspend fun upgrade(
-                                            input: io.ktor.utils.io.ByteReadChannel,
-                                            output: io.ktor.utils.io.ByteWriteChannel,
-                                            engineContext: kotlin.coroutines.CoroutineContext,
-                                            userContext: kotlin.coroutines.CoroutineContext,
-                                        ): kotlinx.coroutines.Job = kotlinx.coroutines.Job().also { it.complete() }
-                                    },
-                                )
-                            }
+                    for (body in listOf(protocolUpgradeBody(), wrappedBody(protocolUpgradeBody()))) {
+                        assertFailsWith<io.ktor.client.call.UnsupportedContentTypeException> {
+                            withTimeout(10.seconds) { c.post("https://127.0.0.1:$port/upgrade") { setBody(body) } }
                         }
                     }
-                    // the server logs a connection when its TLS handshake is done: wait for that, not for the call's outcome
-                    assertEquals("http/1.1", withTimeout(10.seconds) { log.accepted.receive() })
-                    assertEquals(listOf<String?>("http/1.1"), log.protocols)
+                    assertEquals(0, log.acceptCount, "a connection was made for a request that is never sent")
+                    // the client's first connection is the next call's: h2, as the server prefers; no HTTP/1.1 one got a head
+                    assertEquals(HttpProtocolVersion.HTTP_2_0, c.get("https://127.0.0.1:$port/").version)
+                    assertEquals(listOf<String?>("h2"), log.protocols)
+                    assertEquals(null, heads.tryReceive().getOrNull(), "an HTTP/1.1 connection got a request head")
                 }
             }
         }

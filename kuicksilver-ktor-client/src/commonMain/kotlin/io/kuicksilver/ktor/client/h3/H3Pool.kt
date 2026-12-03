@@ -4,6 +4,7 @@
 
 package io.kuicksilver.ktor.client.h3
 
+import io.ktor.client.call.UnsupportedContentTypeException
 import io.ktor.client.engine.mergeHeaders
 import io.ktor.client.plugins.ConnectTimeoutException
 import io.ktor.client.plugins.websocket.WEBSOCKETS_KEY
@@ -3586,8 +3587,14 @@ internal class H3Pool(
             kept: KeptRequestBody? = null,
         ): ByteReadChannel? =
             when (body) {
-                is OutgoingContent.NoContent, is OutgoingContent.ProtocolUpgrade -> {
+                is OutgoingContent.NoContent -> {
                     null
+                }
+
+                // never sent (RFC 9114 section 4.5: no Upgrade in HTTP/3); the engine refuses it before routing, this is
+                // the backstop, before a request stream is opened: never a request without its body
+                is OutgoingContent.ProtocolUpgrade -> {
+                    throw UnsupportedContentTypeException(body)
                 }
 
                 is OutgoingContent.ByteArrayContent -> {

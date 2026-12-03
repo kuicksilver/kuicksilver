@@ -1086,7 +1086,10 @@ internal class H1Pool(
         return true
     }
 
-    /** A body that takes over the connection (`Upgrade`): HTTP/2 has no such thing (RFC 9113 section 8.6), so HTTP/1.1. */
+    /**
+     * A body that takes over the connection (`Upgrade`): HTTP/2 has no such thing (RFC 9113 section 8.6). Defence in
+     * depth only: KuicksilverEngine.route refuses such a body before any connection.
+     */
     private fun upgrades(body: OutgoingContent): Boolean =
         when (body) {
             is OutgoingContent.ProtocolUpgrade -> true
