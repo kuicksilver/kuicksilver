@@ -624,7 +624,8 @@ class ClientH3Test {
             try {
                 for (mode in listOf(Http3Discovery.H3Only, Http3Discovery.Preferred)) {
                     testClient(mode).use { c ->
-                        // a connection first, so the request would go over HTTP/3 at once
+                        // a connection first: under H3Only the request would then go over HTTP/3 at once (under
+                        // Preferred the first call may still go over TCP, and the refusal must hold either way)
                         val first = c.get("https://127.0.0.1:$port/1")
                         if (mode == Http3Discovery.H3Only) assertEquals(HttpProtocolVersion.HTTP_3_0, first.version)
                         first.bodyAsText()

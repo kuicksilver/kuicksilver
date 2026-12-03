@@ -174,6 +174,7 @@ internal suspend fun writeBody(
 ) {
     val body = request.body.getUnwrapped()
     if (body is OutgoingContent.NoContent) return
+    // defence in depth: KuicksilverEngine.route refuses such a body before any connection
     if (body is OutgoingContent.ProtocolUpgrade) throw UnsupportedContentTypeException(body)
     request.firstContactBody()?.let {
         output.writeFully(it)

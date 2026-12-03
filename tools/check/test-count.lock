@@ -3003,6 +3003,8 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h2.H2ReleaseFa
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h2.H2ReleaseFailureTest.negative_anExchangeWhoseReleaseThrowsAtTheCallsEndLogsIt
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h2.H2ReleaseFailureTest.negative_anExchangeWithoutAJobKeepsItsFailureOverTheRelease
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h2.H2ReleaseFailureTest.negative_anOpenWebSocketWhoseCallIsCancelledLogsTheReleaseFailure
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.H3BodyChannelTest.aBodyWithoutContentHasNoChannel
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.H3BodyChannelTest.negative_aProtocolUpgradeBodyHasNoChannel
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.H3FailureFactsTest.aCryptoErrorBeforeConfirmationIsARefusedHandshake
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.H3FailureFactsTest.negative_aConfirmedConnectionOrAnotherCodeIsNot
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.H3WebSocketStreamEndTest.aWholeStreamNotCutGetsAFin

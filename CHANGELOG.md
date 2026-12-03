@@ -2157,9 +2157,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor client: a request whose body takes over the connection (`OutgoingContent.ProtocolUpgrade`, also inside a
   `ContentWrapper`), which the engine never sends, now fails with `UnsupportedContentTypeException` before any name
   resolution, connection or byte of the request, over every protocol (RFC 9113 section 8.6 and RFC 9114 section 4.5:
-  HTTP/2 and HTTP/3 have no Upgrade). Over HTTP/3 it went out as a POST without a body (`Upgrade` and `Connection`
+  HTTP/2 and HTTP/3 have no Upgrade). Over HTTP/3 it went out as a request without its body (`Upgrade` and `Connection`
   dropped as hop-by-hop fields) and the call succeeded. Over HTTP/1.1 it failed only after the request head, so the
-  connection was reset: the server had received a whole POST without a body as far as it could tell (RFC 9112 section
+  connection was reset: the server had received a whole request without its body as far as it could tell (RFC 9112 section
   6.3), and the reset could drop the client's TLS Finished still queued in front of the socket, so the server's
   handshake failed.
 
