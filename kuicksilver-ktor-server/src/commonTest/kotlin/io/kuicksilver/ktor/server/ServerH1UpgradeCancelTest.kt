@@ -144,10 +144,14 @@ class ServerH1UpgradeCancelTest {
         }
 
     @Test fun negative_anUpgradeCancelledUnderItsWritingSessionEndsWithAReset() {
-        // the order where part of the response is out: the cancel comes after the writer's first flush to the connection,
-        // which may carry only the 101 head (the session's bytes may follow it or not): any part out must end with a reset
+        // the order where part of the response is out: the cancel comes after the writer's first flush of response bytes to
+        // the connection, which may carry only the 101 head (the session's bytes may follow it or not), and the writer moves
+        // nothing more before the cancel (the slow emulator's order): any part out must end with a reset
         val onTheWire = Job()
-        responseFlushedForTest = { onTheWire.complete() }
+        responseFlushedForTest = {
+            onTheWire.complete()
+            cancelDone.join()
+        }
         beforeTheCancel = { onTheWire.join() }
         upgradeAndCancel { read ->
             assertTrue(read.isFailure, "the cut session ended cleanly, as if whole: ${read.getOrNull()?.take(80)}")
