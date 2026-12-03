@@ -36,6 +36,8 @@ import io.kuicksilver.http2.runtime.Http2Exception
 import io.kuicksilver.native.KslLoader
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -69,15 +71,25 @@ class ClientH2WebSocketTest {
         r.sendBody(ByteReadChannel("h2".encodeToByteArray()))
     }
 
-    /** A server-side WebSocket echo on [r] (answered 200 with [fields]): each text frame back with "echo:". */
+    /**
+     * A server-side WebSocket echo on [r] (answered 200 with [fields]): each text frame back with "echo:". [untilClose]: it
+     * returns once it answered the client's Close, whatever the client still sends, on every platform. Ktor's RawWebSocket
+     * does not: on the JVM its reader stops at the Close (WebSocketReader), on Native and the others it reads the stream to
+     * its end (RawWebSocketCommon), so an echo there returns only with the client's END_STREAM, and a stream that fails
+     * under it (the connection's loss) fails the handler's scope, and with it the test. With [untilClose] the session's
+     * reader runs under a job of its own, which a failure of its input does not leave.
+     */
     private suspend fun CoroutineScope.echo(
         r: H2ServerStream,
         fields: List<Pair<String, String>> = emptyList(),
+        untilClose: Boolean = false,
     ) {
         r.respond(200, fields)
         val out = ByteChannel()
         val sender = launch { runCatching { r.sendBody(out) } }
-        val ws = RawWebSocket(r.body, out, masking = false, coroutineContext = coroutineContext)
+        val own = if (untilClose) SupervisorJob(coroutineContext[Job]) else null
+        val context = if (own == null) coroutineContext else coroutineContext + own
+        val ws = RawWebSocket(r.body, out, masking = false, coroutineContext = context)
         try {
             for (frame in ws.incoming) {
                 when (frame) {
@@ -87,6 +99,7 @@ class ClientH2WebSocketTest {
 
                     is Frame.Close -> {
                         ws.outgoing.send(Frame.Close())
+                        if (untilClose) break
                     }
 
                     else -> {}
@@ -95,6 +108,7 @@ class ClientH2WebSocketTest {
         } finally {
             ws.outgoing.close()
             sender.join()
+            own?.complete() // its reader ends with the stream
         }
     }
 
@@ -409,7 +423,8 @@ class ClientH2WebSocketTest {
             val serverDone = CompletableDeferred<Unit>()
             tlsH2WithSilentUdp(enableConnectProtocol = true, onRequest = { _, r ->
                 if (r.method != "CONNECT") return@tlsH2WithSilentUdp ok(r)
-                echo(r)
+                // the echo returns at the client's Close, as the server's handler then waits: the client's END_STREAM is held
+                echo(r, untilClose = true)
                 serverDone.await() // its release (RST_STREAM NO_ERROR after the complete response) waits
             }) { port, _ ->
                 // the session's stream was given back: its end is over (H2WebSocket releases it last)
