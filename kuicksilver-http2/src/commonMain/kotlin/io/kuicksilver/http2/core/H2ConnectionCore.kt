@@ -544,7 +544,8 @@ internal class H2ConnectionCore(
      * to the peer: it is dropped without a RST_STREAM (section 6.4; a later stream closes it, section 5.1.1) and reported
      * as not processed. A stream already closed (the peer reset it, or it ended both ways) gets nothing (sections 5.1, 5.4.2).
      * [causedByPeer]: the driver found an error of the peer's on the stream (a malformed message, section 8.1.1), which
-     * takes from the glitch budget as the core's own stream errors do (MadeYouReset, CVE-2025-8671).
+     * takes from the glitch budget as the core's own stream errors do (MadeYouReset, CVE-2025-8671). A server's NO_ERROR
+     * reset of a stream whose complete response is still queued goes out after that response (section 8.1, as [release]).
      */
     fun reset(
         streamId: Int,
@@ -563,6 +564,13 @@ internal class H2ConnectionCore(
         if (isIdle(streamId) && s == null) return // section 6.4: never on an idle stream
         // section 5.1: nothing but PRIORITY on a closed stream, and section 5.4.2: no RST_STREAM in answer to the peer's
         if (s?.state == StreamState.CLOSED || (s == null && streamId in recentlyClosed)) return
+        if (code == Http2ErrorCode.NO_ERROR && s != null && !s.local && s.state == StreamState.HALF_CLOSED_LOCAL && s.out.isNotEmpty()) {
+            // section 8.1: a server asks the client to stop "after sending a complete response": the response's frames still
+            // queued (its END_STREAM) go out first, then the reset, as for [release]; a reset now would drop them (section
+            // 5.4.2), and the client would see the stream stopped without the response's end
+            s.stopPeerAfterFlush = true
+            return
+        }
         try {
             resetStream(streamId, code, now, causedByPeer)
         } catch (e: H2ConnectionError) {

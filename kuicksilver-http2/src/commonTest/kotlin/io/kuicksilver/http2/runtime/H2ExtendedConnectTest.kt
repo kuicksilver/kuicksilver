@@ -144,6 +144,37 @@ class H2ExtendedConnectTest {
             s.release()
         }
 
+    /**
+     * RFC 9113 section 8.1 and RFC 8441 section 5: a server whose tunnel ended in order (its END_STREAM handed to the
+     * connection) and that stops the client at once with RST_STREAM NO_ERROR (ktor-server's WebSocket at a server stop)
+     * gets its END_STREAM out first, then the reset, however late the writer takes them. Here the reset comes before the
+     * writer ran at all; before, it dropped the queued END_STREAM, and the client saw the tunnel reset instead of ended
+     * (ServerWebSocketH2Test.negative_stopReleasesTheEndHeldForPongs on an Android emulator, whose writer was late).
+     */
+    @Test fun negative_aServersNoErrorResetRightAfterItsEndKeepsTheEnd() =
+        runTest {
+            val (client, server) = pair()
+            val headSeen = CompletableDeferred<Unit>()
+            val reset = CompletableDeferred<Unit>()
+            backgroundScope.serve(server) { r ->
+                r.respond(200)
+                headSeen.await()
+                // queued with END_STREAM; nothing suspends before the reset, so the writer has not taken it yet
+                r.sendBody(ByteReadChannel("bye".encodeToByteArray()))
+                r.reset(Http2ErrorCode.NO_ERROR)
+                reset.complete(Unit)
+                assertTrue(r.failed, "stopped on this side at once")
+            }
+            client.awaitServerSettings()
+            val s = client.webSocket()
+            assertEquals(200, s.response().status)
+            headSeen.complete(Unit)
+            reset.await()
+            assertEquals("bye", s.body.readAll().decodeToString())
+            assertTrue(s.awaitServerEnd(), "the server's END_STREAM went out before its reset")
+            s.release()
+        }
+
     /** An ordinary request is not a tunnel: `protocol` is null on the server, and a GET cannot carry one (RFC 8441 section 4). */
     @Test fun negative_protocolOnlyWithConnect() =
         runTest {

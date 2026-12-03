@@ -68,6 +68,90 @@ class StreamStateTest {
         assertEquals(0, p.server.activeStreams)
     }
 
+    /** How the client's side of the stream stands when the server's deferred RST_STREAM NO_ERROR would go out. */
+    private enum class ClientSide { StillOpen, EndedMeanwhile }
+
+    /**
+     * RFC 9113 section 8.1: the server asks the client to stop "after sending a complete response". The driver's own
+     * RST_STREAM NO_ERROR on a stream whose complete response is still queued (its END_STREAM not written yet: a server's
+     * WebSocket over HTTP/2 stopped at once at a server stop, RFC 8441 section 5) goes out after the response's last frame,
+     * as [releasedRequestStillSendingIsStoppedWithNoErrorAfterTheResponse] does for a release. Before, the reset dropped
+     * the queued END_STREAM (section 5.4.2: a reset drops what is queued) and the client saw the stream stopped without
+     * the response's end (ServerWebSocketH2Test.negative_stopReleasesTheEndHeldForPongs on Android, a slow writer). A client
+     * that ended its side meanwhile closed the stream both ways: no RST_STREAM goes out then (section 5.1).
+     */
+    private fun noErrorResetAfterTheQueuedResponse(client: ClientSide) {
+        val p = RawH2Peer(Role.SERVER)
+        p.handshake()
+        p.send(p.headers(1, endStream = false)) // a request still open (a WebSocket's CONNECT)
+        p.read()
+        p.core.sendHeaders(1, OK, endStream = false)
+        p.read()
+        assertEquals(3, p.core.sendData(1, "bye".encodeToByteArray(), 0, 3, endStream = true)) // queued, not written
+        repeat(2) { p.core.reset(1, Http2ErrorCode.NO_ERROR, p.now) } // a second one changes nothing
+        if (client == ClientSide.EndedMeanwhile) p.send(p.data(1, 0, endStream = true))
+        val out = p.read().filter { it.streamId == 1 }
+        val data = assertIs<Frame.Data>(out.first(), "the response's last frame first")
+        assertTrue(data.endStream, "the response's END_STREAM was not dropped")
+        when (client) {
+            ClientSide.StillOpen -> {
+                assertEquals(listOf(Http2ErrorCode.NO_ERROR.code), p.resets().map { it.errorCode }, "then the reset")
+                assertIs<Frame.RstStream>(out.last())
+            }
+
+            ClientSide.EndedMeanwhile -> {
+                assertEquals(emptyList(), p.resets(), "a stream closed both ways gets no RST_STREAM")
+            }
+        }
+        p.core.release(1)
+        p.read()
+        assertEquals(0, p.core.activeStreams)
+        assertTrue(p.resets().size <= 1, "one RST_STREAM per stream at most")
+    }
+
+    @Test fun negative_aNoErrorResetOfAQueuedCompleteResponseGoesAfterIt() = noErrorResetAfterTheQueuedResponse(ClientSide.StillOpen)
+
+    @Test fun negative_aNoErrorResetOfAQueuedResponseSendsNothingOnceTheClientEnded() =
+        noErrorResetAfterTheQueuedResponse(ClientSide.EndedMeanwhile)
+
+    /** A CANCEL after a NO_ERROR reset that waits for the response's frames is still the stream's last frame, at once. */
+    @Test
+    fun negative_aCancelAfterAWaitingNoErrorResetDropsTheResponse() {
+        val p = RawH2Peer(Role.SERVER)
+        p.handshake()
+        p.send(p.headers(1, endStream = false))
+        p.read()
+        p.core.sendHeaders(1, OK, endStream = false)
+        p.read()
+        assertEquals(3, p.core.sendData(1, "bye".encodeToByteArray(), 0, 3, endStream = true))
+        p.core.reset(1, Http2ErrorCode.NO_ERROR, p.now)
+        p.core.reset(1, Http2ErrorCode.CANCEL, p.now)
+        val out = p.read().filter { it.streamId == 1 }
+        assertEquals(listOf(Http2ErrorCode.CANCEL.code), out.map { assertIs<Frame.RstStream>(it).errorCode })
+        p.core.release(1)
+        p.read()
+        assertEquals(0, p.core.activeStreams)
+        assertEquals(1, p.resets().size, "one RST_STREAM per stream")
+    }
+
+    /**
+     * Any other reset of a stream with a queued response is not the stop of section 8.1: RST_STREAM is the stream's last
+     * frame (section 5.4.2) and what was queued is dropped, as before.
+     */
+    @Test
+    fun negative_aCancelOfAQueuedCompleteResponseDropsIt() {
+        val p = RawH2Peer(Role.SERVER)
+        p.handshake()
+        p.send(p.headers(1, endStream = false))
+        p.read()
+        p.core.sendHeaders(1, OK, endStream = false)
+        p.read()
+        assertEquals(3, p.core.sendData(1, "bye".encodeToByteArray(), 0, 3, endStream = true))
+        p.core.reset(1, Http2ErrorCode.CANCEL, p.now)
+        val out = p.read().filter { it.streamId == 1 }
+        assertEquals(listOf(Http2ErrorCode.CANCEL.code), out.map { assertIs<Frame.RstStream>(it).errorCode })
+    }
+
     /** A handler still reading the request (not released) is not cut off by its own complete response. */
     @Test
     fun completeResponseBeforeReleaseLeavesTheRequestOpen() {

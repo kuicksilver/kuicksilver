@@ -338,7 +338,10 @@ public class H2ServerStream internal constructor(
         neverIndexed: Set<String> = emptySet(),
     ): Unit = rt.respondTrailers(s, fields, neverIndexed)
 
-    /** Resets the stream with [code]. */
+    /**
+     * Resets the stream with [code]. NO_ERROR after a complete response asks the client to stop sending (RFC 9113 section
+     * 8.1): the reset goes out after the response's frames still queued, its END_STREAM among them.
+     */
     public fun reset(code: Http2ErrorCode): Unit = rt.reset(s, code)
 
     /**
