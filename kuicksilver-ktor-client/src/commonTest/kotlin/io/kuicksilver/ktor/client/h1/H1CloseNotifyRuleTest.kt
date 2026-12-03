@@ -30,6 +30,7 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
@@ -38,6 +39,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.test.fail
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -176,6 +178,9 @@ class H1CloseNotifyRuleTest {
             try {
                 val port = (listener.localAddress as InetSocketAddress).port
                 val readOn = CompletableDeferred<Unit>()
+                val sendNow = CompletableDeferred<Unit>()
+                val byteSent = CompletableDeferred<String>()
+                var serverRead = 0L
                 val server =
                     async {
                         val s = listener.accept()
@@ -183,7 +188,21 @@ class H1CloseNotifyRuleTest {
                             TlsConnection.server(s.openReadChannel(), s.openWriteChannel(autoFlush = true), serverConfig())
                         try {
                             readOn.await()
-                            endOf(tls.input)
+                            coroutineScope {
+                                launch {
+                                    sendNow.await()
+                                    try {
+                                        tls.output.writeFully(ByteArray(1), 0, 1)
+                                        tls.output.flush()
+                                        byteSent.complete("written")
+                                    } catch (e: Throwable) {
+                                        byteSent.complete("failed: $e")
+                                    } finally {
+                                        byteSent.complete("the read ended before the write returned")
+                                    }
+                                }
+                                endOf(tls.input) { serverRead = it }.also { coroutineContext.cancelChildren() }
+                            }
                         } finally {
                             tls.close()
                             s.close()
@@ -204,7 +223,17 @@ class H1CloseNotifyRuleTest {
                     }
                     close(tls, rawOut, tcp)
                     readOn.complete(Unit)
-                    withTimeout(30.seconds) { server.await() }
+                    withTimeoutOrNull(30.seconds) { server.await() } ?: run {
+                        // the failure says what each side shows, then what one byte from the server brings
+                        val before = "client tcp ${tcp.socketContext} kernel[${kernelTcpStateForTest(tcp)}]; server read $serverRead bytes"
+                        sendNow.complete(Unit)
+                        val wrote = withTimeoutOrNull(5.seconds) { byteSent.await() } ?: "no answer from the write in 5 s"
+                        val after = withTimeoutOrNull(5.seconds) { server.await() } ?: "none in 5 s"
+                        fail(
+                            "no end of the client's stream in 30 s: $before. Then the server's byte: $wrote; the end after " +
+                                "it: $after; client tcp ${tcp.socketContext} kernel[${kernelTcpStateForTest(tcp)}]",
+                        )
+                    }
                 } finally {
                     readOn.complete(Unit)
                     tls.close()
@@ -216,11 +245,25 @@ class H1CloseNotifyRuleTest {
             }
         }
 
-    /** Reads [r] to its end: "close_notify" (a clean end), "reset" (the transport failed), or "fin: <failure>" (a truncation). */
-    private suspend fun endOf(r: ByteReadChannel): String {
+    /**
+     * Reads [r] to its end: "close_notify" (a clean end), "reset" (the transport failed), or "fin: <failure>" (a truncation).
+     * [read] gets the count read so far (the failure message's).
+     */
+    private suspend fun endOf(
+        r: ByteReadChannel,
+        read: (Long) -> Unit,
+    ): String {
         val buf = ByteArray(64 shl 10)
+        var total = 0L
         val failure =
-            runCatching { while (r.readAvailable(buf, 0, buf.size) >= 0) continue }.exceptionOrNull() ?: r.closedCause
+            runCatching {
+                while (true) {
+                    val n = r.readAvailable(buf, 0, buf.size)
+                    if (n < 0) break
+                    total += n
+                    read(total)
+                }
+            }.exceptionOrNull() ?: r.closedCause
                 ?: return "close_notify"
         // a FIN without close_notify is the session's truncation alone; a reset carries the transport's failure under it
         val transport =
