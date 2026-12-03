@@ -710,7 +710,7 @@ p_lines=$(grep -E '^\[ "\$gh" = 1 \] && sign_args\+=|^P=\(|^tagger=\$\(git confi
 tail_run() { # <dir> <version> <attack: none|unsigned-sbom|commit-zone|home-swift-repo>: the tail on <dir>/m2, output in $tail_out
   local d="$1"
   mkdir -p "$d/out/logs"; printf 'x' > "$d/x"; (cd "$d" && zip -q out/Kuicksilver.xcframework.zip x)
-  mkdir -p "$d/src"; for f in openssl-4.1.0.tar.gz openssl-4.1.0.tar.gz.asc zlib-1.4.tar.gz zlib-1.4.tar.gz.asc brotli-1.2.1.tar.gz; do printf 's' > "$d/src/$f"; done
+  mkdir -p "$d/src"; for f in openssl-4.1.1.tar.gz openssl-4.1.1.tar.gz.asc zlib-1.4.tar.gz zlib-1.4.tar.gz.asc brotli-1.2.1.tar.gz; do printf 's' > "$d/src/$f"; done
   git init -q --bare -b main "$d/swift.git"
   if [ "$3" = home-swift-repo ]; then   # the package repository already holds a file naming a home directory
     ( git init -q -b main "$d/seed" && cd "$d/seed" && printf 'built in /Users/someone/src\n' > NOTES && git add NOTES \
@@ -793,7 +793,7 @@ L="central prerelease: the end of a run (one upload, the prerelease's next steps
 order_ok=$(awk '/swift-package-check.sh local/ {a=NR} /Press Publish/ {b=NR} /consumer-smoke.sh --central/ {c=NR} / tag -s v/ {d=NR}
   /gh release create/ {e=NR} /gh workflow run pages -f version=/ {f=NR} END {print (a && a<b && b<c && c<d && d<e && e<f) ? "yes" : "no"}' <<< "$tail_out")
 if [ "$tail_rc" = 0 ] && [ "$tail_central" = 1 ] && [ "$order_ok" = yes ] && grep -q -- '--draft --prerelease' <<< "$tail_out" \
-    && grep -q "$cl/src/openssl-4.1.0.tar.gz $cl/src/openssl-4.1.0.tar.gz.asc" <<< "$tail_out" && grep -q "$cl/src/brotli-1.2.1.tar.gz" <<< "$tail_out" \
+    && grep -q "$cl/src/openssl-4.1.1.tar.gz $cl/src/openssl-4.1.1.tar.gz.asc" <<< "$tail_out" && grep -q "$cl/src/brotli-1.2.1.tar.gz" <<< "$tail_out" \
     && ! grep -q 'Publish Component' <<< "$tail_out"; then
   pass=$((pass+1)); echo "ok   $L"
 else fail=$((fail+1)); echo "FAIL $L: rc=$tail_rc central=$tail_central order=$order_ok"; printf '%s\n' "$tail_out" | tail -30 | sed 's/^/     | /'; fi

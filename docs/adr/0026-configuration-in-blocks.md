@@ -350,7 +350,7 @@ The design left these cases open or met them only in the code; each was decided 
   `MaxProtocol` below TLS 1.3 there now caps the client at it (TLS 1.2 then; QUIC sessions, whose floor is TLS 1.3, fail),
   where before the client's own top overrode it. The floor stays the client's: it is set after the file's and wins, as
   before. TLS 1.2 brought one more recommendation into play: RFC 9325
-  section 7.2.1's sequence-number nonce for AES-GCM, which OpenSSL 4.1.0 does not follow; the twelfth carried patch fixes
+  section 7.2.1's sequence-number nonce for AES-GCM, which OpenSSL 4.1 does not follow; a carried patch (`tls12-gcm-nonce-sequence`) fixes
   it (ADR-0019). Under TLS 1.2 the certificates travel in the clear; the option's KDoc says to keep `Tls13` with a client
   identity. The proxy hop shares the
   origin's default unless `proxies { tls { } }` says otherwise. The negotiated version is in the call diagnostics

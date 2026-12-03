@@ -1,20 +1,22 @@
-OpenSSL 4.1.0: no padding of the inner ALPN extension under ECH
+OpenSSL 4.1.1: no padding of the inner ALPN extension under ECH
 
-Kuicksilver's own code, the ninth patch carried under ADR-0019 (docs/adr/0019-openssl-4-and-ech.md), applied after
-openssl-4.1.0-ech-reject-client-flight.patch; pinned by its SHA-256 in gradle/openssl.toml as patch_9, applied by
+Kuicksilver's own code, the seventh patch carried under ADR-0019 (docs/adr/0019-openssl-4-and-ech.md), applied after
+openssl-4.1.1-ech-reject-client-flight.patch; pinned by its SHA-256 in gradle/openssl.toml as patch_7, applied by
 tools/openssl/apply-patch.pl to the verified tarball, and dropped with the first OpenSSL release that offers it (an
 upstream proposal is drafted, 2026-11-20, under openssl/openssl#33844).
+Rebased from 4.1.0 to OpenSSL 4.1.1 on 2026-12-03 (hunks unchanged), when 4.1.1 made the carried patches 1, 2, 10 and 11
+unnecessary.
 
 The gap: RFC 9849 section 6.1.3 has a client pad the inner ClientHello for what varies between its connections:
 "Clients SHOULD pad this extension [ALPN] by rounding up to the total size of the longest ALPN extension across all
-application profiles." OpenSSL 4.1.0 pads only the server_name (ossl_ech_calc_padding) and has no API to pad anything
+application profiles." OpenSSL 4.1.1 pads only the server_name (ossl_ech_calc_padding) and has no API to pad anything
 else, so two application profiles of one client (h3; h2 and http/1.1) give EncodedClientHelloInner lengths 9 octets
 apart, visible in the payload length whenever that crosses a 32-octet step.
 
 The change: SSL_CTX_ech_set_alpn_pad_target and SSL_ech_set_alpn_pad_target set the size, with its 4-octet header, of
 the longest ALPN extension across the client's profiles (0, the default, pads none; above OSSL_ECH_MAX_ALPN_EXT_LEN
 refused); ossl_ech_alpn_padding is max(0, target - the inner ALPN extension's size), which ossl_ech_calc_padding adds to
-the server_name padding before the 32-octet rounding, and which a GREASE payload (the seventh patch's
+the server_name padding before the 32-octet rounding, and which a GREASE payload (the fifth patch's
 ech_grease_clear_len) counts as a real offer would. New public functions: static builds only here, no libssl.num entry.
 
 diff --git a/include/openssl/ech.h b/include/openssl/ech.h

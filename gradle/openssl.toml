@@ -1,67 +1,50 @@
 # Copyright 2026 The Kuicksilver Authors
 # SPDX-License-Identifier: Apache-2.0
 # OpenSSL pin: the build downloads exactly this release and verifies its hash and signature. Update together: version, tarball SHA-256, signing key fingerprint.
-# 4.1.0 (ADR-0019): signed by the subkey C46ED3F2CBEFDA1FDAADA44264ED7B1DCCE71CB2 of the pinned release key; the SHA-256 is that of the
-# release's own .sha256 file.
+# 4.1.1 (ADR-0019; moved from 4.1.0 on 2026-12-03): signed by the subkey C46ED3F2CBEFDA1FDAADA44264ED7B1DCCE71CB2 of the pinned
+# release key; the SHA-256 is that of the release's own .sha256 file. 4.1.1 has the fixes of four patches carried on 4.1.0
+# (ech-hrr-custom-ext, ech-hrr-rejection, armcap-sve2-without-sve and crl-dp-dos, CVE-2026-121482), so they are gone; the
+# others are rebased onto 4.1.1 and renumbered.
 [openssl]
-version = "4.1.0"
-sha256 = "50c17baf54cb008f6ce42d50deb4b28050a1aad711636cabd4b241c7e90cc2fd"
+version = "4.1.1"
+sha256 = "cb6a1080edd2f71fd0cf785d57df479fe67998aa166151f407cb50e50db8fc62"
 pgp_fingerprint = "B146647E45A7B33947AB226B2A2C87D161692D40"
 configure_flags = "tools/openssl/configure-flags.txt"
-# The first OpenSSL patch carried under ADR-0019 (bug B: ECH after a HelloRetryRequest with a client's own custom extension,
-# which every QUIC client has), applied by tools/openssl/build.sh after the tarball's checks. Upstream code (commit
-# openssl/openssl@981f976bb0, on the openssl-4.1 branch); dropped with 4.1.1.
-patch = "tools/openssl/patches/openssl-4.1.0-ech-hrr-custom-ext.patch"
-patch_sha256 = "948946d06b17dc0344e4b6db9ff792917d9c1a40ed533e3f2cc9f56c00335e41"
-# The second carried patch (ADR-0019, bug C: an ECH rejection after a HelloRetryRequest), applied after the first. Upstream
-# code (pull request #33233, in review); dropped with the first release that merges it.
-patch_2 = "tools/openssl/patches/openssl-4.1.0-ech-hrr-rejection.patch"
-patch_2_sha256 = "eb23e1ba5067175b8550c6595837922b97d9008661d856342a426c0fd535e160"
-# The third carried patch (ADR-0019, M1): SSL_ech_get1_retry_config checks only the framing of the server's retry_configs and
-# hands them over as sent, so one ECHConfig OpenSSL cannot use no longer drops the others (ksl checks each one). Kuicksilver's
-# own code; dropped with the first release that fixes the upstream issue.
-patch_3 = "tools/openssl/patches/openssl-4.1.0-ech-retry-configs-raw.patch"
-patch_3_sha256 = "4cf0a4719d453ce2667ac943b7d541bcc5a03d4a46b46159ff8d202b8dc91241"
-# The fourth carried patch (ADR-0019, S1-rfc): the inner server_name padding of RFC 9849 section 6.1.3, max(0, M - D) (4.1.0 pads
-# 9 bytes less). Kuicksilver's own code; upstream issue #32170 (pull request #32930); dropped with the first release that fixes it.
-patch_4 = "tools/openssl/patches/openssl-4.1.0-ech-sni-padding.patch"
-patch_4_sha256 = "51aa52df86606da99e0c640ef0e9b6923c48d85f45dfa8c9b36f3ef809cd9a99"
-# The fifth carried patch (ADR-0019): the ECH client checks the encrypted_client_hello of EncryptedExtensions (RFC 9849
+# The first OpenSSL patch carried under ADR-0019 (M1), applied by tools/openssl/build.sh after the tarball's checks:
+# SSL_ech_get1_retry_config checks only the framing of the server's retry_configs and hands them over as sent, so one ECHConfig
+# OpenSSL cannot use no longer drops the others (ksl checks each one). Kuicksilver's own code; dropped with the first release
+# that fixes the upstream issue.
+patch = "tools/openssl/patches/openssl-4.1.1-ech-retry-configs-raw.patch"
+patch_sha256 = "ab76053d12eb51f71a9601c8e241bfb25a2b134632ff2d1ead6a1f436d8eb675"
+# The second carried patch (ADR-0019, S1-rfc): the inner server_name padding of RFC 9849 section 6.1.3, max(0, M - D) (4.1.1
+# pads 9 bytes less). Kuicksilver's own code; upstream issue #32170 (pull request #32930); dropped with the first release that
+# fixes it.
+patch_2 = "tools/openssl/patches/openssl-4.1.1-ech-sni-padding.patch"
+patch_2_sha256 = "8dcf19c19ac09d961c3d285089d4cec65bb9fad00420a0ad4be0abe73e68355c"
+# The third carried patch (ADR-0019): the ECH client checks the encrypted_client_hello of EncryptedExtensions (RFC 9849
 # sections 5, 6.1.6, 6.2.1: unsupported_extension after an acceptance, decode_error for retry_configs that do not parse or
 # have bytes after them; none handed out after GREASE). Kuicksilver's own code; dropped with the first release that fixes it.
-patch_5 = "tools/openssl/patches/openssl-4.1.0-ech-ee-checks.patch"
-patch_5_sha256 = "03771c0f5206eaea3814967f785ae8c14721631ee083de1937762c4a49e921b4"
-# The sixth carried patch (ADR-0019): illegal_parameter for a pre_shared_key in the ServerHello after an ECH rejection (RFC 9849
-# section 6.1.2). Kuicksilver's own code; dropped with the first release that fixes it.
-patch_6 = "tools/openssl/patches/openssl-4.1.0-ech-psk-after-rejection.patch"
-patch_6_sha256 = "e2b37d68ef29140306fafab17bdcd85bb4fd6eed65c04ba7be8ef943ed3c5b18"
-# The seventh carried patch (ADR-0019): a GREASE ECH payload of the length a real offer of the same ClientHello would have (RFC
+patch_3 = "tools/openssl/patches/openssl-4.1.1-ech-ee-checks.patch"
+patch_3_sha256 = "965f0e89002530a8dcbbf40b435d1cd21ff8dacf21b2cfb9e61fb5b2f673c305"
+# The fourth carried patch (ADR-0019): illegal_parameter for a pre_shared_key in the ServerHello after an ECH rejection (RFC
+# 9849 section 6.1.2). Kuicksilver's own code; dropped with the first release that fixes it.
+patch_4 = "tools/openssl/patches/openssl-4.1.1-ech-psk-after-rejection.patch"
+patch_4_sha256 = "cbb66419e469186257169eb5102974f1a931a38c2a69ab93ef172be472663105"
+# The fifth carried patch (ADR-0019): a GREASE ECH payload of the length a real offer of the same ClientHello would have (RFC
 # 9849 section 6.2.1: L+C). Kuicksilver's own code; dropped with the first release that fixes it.
-patch_7 = "tools/openssl/patches/openssl-4.1.0-ech-grease-length.patch"
-patch_7_sha256 = "dd007b63bb37d0989dc49dd1eb609de966e3adf8ebbd8a0afb7b730108b74279"
-# The eighth carried patch (ADR-0019): on an ECH rejection the client completes its flight (an empty Certificate when asked for
+patch_5 = "tools/openssl/patches/openssl-4.1.1-ech-grease-length.patch"
+patch_5_sha256 = "5fe03555c4ba989e894b5e3d5b25397ed926180ebcf81bcc1e4670b6c8b30c4f"
+# The sixth carried patch (ADR-0019): on an ECH rejection the client completes its flight (an empty Certificate when asked for
 # one, RFC 9849 section 6.1.7; its Finished) and then sends ech_required (section 6.1.6). Kuicksilver's own code, the fix posted
 # with upstream issue openssl/openssl#33831; dropped with the first release that fixes it.
-patch_8 = "tools/openssl/patches/openssl-4.1.0-ech-reject-client-flight.patch"
-patch_8_sha256 = "f0abcb89c18e2504bf7ee4d2fd2df99d9e41341ed56cc453488a7d847948e8a5"
-# The ninth carried patch (ADR-0019): the inner ALPN extension padded up to a target, the longest ALPN extension across the
+patch_6 = "tools/openssl/patches/openssl-4.1.1-ech-reject-client-flight.patch"
+patch_6_sha256 = "00d26c00da8ecd3a822d514cb72165be2789732ca4dad00e052883487bdaa93e"
+# The seventh carried patch (ADR-0019): the inner ALPN extension padded up to a target, the longest ALPN extension across the
 # client's application profiles (RFC 9849 section 6.1.3). Kuicksilver's own code; dropped with the first release that offers it.
-patch_9 = "tools/openssl/patches/openssl-4.1.0-ech-alpn-padding.patch"
-patch_9_sha256 = "981c4db4cf8bf36cdda9d55501983278e3c1816c7ea1bc2662099a8144923ad9"
-# The tenth carried patch (ADR-0019): libcrypto's constructor probes the SVE vector length only when the kernel reports SVE as
-# well as SVE2; a kernel that reports SVE2 alone (an Android emulator on Apple M4: SME, no SVE) made it die with SIGILL while
-# loading. Upstream code (commit openssl/openssl@cb5f5d00e4, on the openssl-4.1 branch as 658a1c947b); dropped with 4.1.1.
-patch_10 = "tools/openssl/patches/openssl-4.1.0-armcap-sve2-without-sve.patch"
-patch_10_sha256 = "544fe772aa31496dda0d459d10982ff859f94c3fd384763dab7978535d5ae2dc"
-# The eleventh carried patch (ADR-0019, not ECH): CVE-2026-121482, a CPU denial of service in certificate verification with CRLs
-# (crl_crldp_check built the full name of every relative CRL distribution point of a certificate again for each CRL of its
-# issuer, before any signature is checked). Upstream code (commit openssl/openssl@54e14955ef, on the openssl-4.1 branch as
-# openssl/openssl@14a9f9ad6e). Owner decision 2026-11-25: the pin moves to the first 4.1.x release that contains
-# openssl/openssl@14a9f9ad6e (expected 4.1.1) as soon as it ships, and this patch is dropped with it.
-patch_11 = "tools/openssl/patches/openssl-4.1.0-crl-dp-dos.patch"
-patch_11_sha256 = "0cf2c55e9d48be1156a44ccddc357e583c6a2aff670c598d7d5f8a6e2c660322"
-# The twelfth carried patch (ADR-0019, not ECH): the TLS 1.2 AES-GCM nonce_explicit is the record sequence number (RFC 9325
+patch_7 = "tools/openssl/patches/openssl-4.1.1-ech-alpn-padding.patch"
+patch_7_sha256 = "d463490ce1892c4029086103f406e2ffd16c5e78b692510aeaee5b46b70639ce"
+# The eighth carried patch (ADR-0019, not ECH): the TLS 1.2 AES-GCM nonce_explicit is the record sequence number (RFC 9325
 # section 7.2.1, RECOMMENDED), not a random start: the record layer hands the GCM context the whole IV with an invocation field
 # of zero. Kuicksilver's own code; upstream issue drafted, not filed; dropped with the first release that fixes it.
-patch_12 = "tools/openssl/patches/openssl-4.1.0-tls12-gcm-nonce-sequence.patch"
-patch_12_sha256 = "6207f58771f0566f0a9dc32aa413ab883f3561937710417f243c3aa172631c86"
+patch_8 = "tools/openssl/patches/openssl-4.1.1-tls12-gcm-nonce-sequence.patch"
+patch_8_sha256 = "32ab46b1695de1f7f3f531d4ed7476718b152317533e13a31ea5099df0b02da0"

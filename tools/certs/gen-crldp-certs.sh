@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Copyright 2026 The Kuicksilver Authors
 # SPDX-License-Identifier: Apache-2.0
-# Generates the small PKI (100-year validity) of the kuicksilver-tls test of the bound that carried OpenSSL patch 11 sets
+# Generates the small PKI (100-year validity) of the kuicksilver-tls test of the bound that OpenSSL 4.1.1's fix sets
 # (CVE-2026-121482, ADR-0019): a root, a server leaf it issued with 17 nameRelativeToCRLIssuer CRL distribution points (one
 # more than upstream's MAX_DP_NAMES), its key, and a CRL of the root with an issuingDistributionPoint (fullName). Written as
 # CrlDpCerts.kt for the kuicksilver-tls tests; the C tests build their own with OpenSSL's API (test_revocation.c). Kept apart

@@ -1197,6 +1197,15 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- The bundled OpenSSL moves from 4.1.0 to **4.1.1** (released 2026-12-01; pin, SHA-256 and signing subkey in
+  `gradle/openssl.toml` and `gradle/openssl-next.toml`; ADR-0019). 4.1.1 contains the fixes of four patches carried on
+  4.1.0, which are dropped: ECH after a HelloRetryRequest with a client's own custom extension
+  (`openssl-4.1.0-ech-hrr-custom-ext.patch`, openssl/openssl@981f976bb0) and an ECH rejection after a HelloRetryRequest
+  (`openssl-4.1.0-ech-hrr-rejection.patch`, pull request #33233), the SIGILL while libcrypto loaded on AArch64 Linux that
+  reports SVE2 without SVE (`openssl-4.1.0-armcap-sve2-without-sve.patch`) and CVE-2026-121482
+  (`openssl-4.1.0-crl-dp-dos.patch`, see Security). The other eight are rebased onto 4.1.1 unchanged but for their line
+  numbers, renamed `openssl-4.1.1-*.patch` and renumbered `patch` to `patch_8`, so every bundled OpenSSL build changes.
+  `Ksl.version()` names OpenSSL 4.1.1.
 - **Breaking:** Ktor TLS sockets: ktor's own `openReadChannel()` and `connection()` extensions are refused on a
   `TlsSocket` with an `IllegalStateException` that names `TlsSocket.openReadChannel()`. They create a plain ktor channel
   that lets a failed session pass for a clean end (see Fixed). This covers a reference typed `Socket`, Java callers of
@@ -4011,6 +4020,14 @@ QUIC loss recovery and congestion control (RFC 9002 review):
 
 ### Security
 
+- The bundled OpenSSL moves from 4.1.0 to **4.1.1** (2026-12-01; ADR-0019). CVE-2026-121482 (a peer's certificate made the
+  CRL check cost CPU in proportion to the configured CRLs times its distribution points) is now fixed by the release
+  itself, so the carried patch `openssl-4.1.0-crl-dp-dos.patch` is gone; the behaviour is the same (a certificate with
+  more than 16 relative CRL distribution points fails verification when a CRL of its issuer with an
+  issuingDistributionPoint is configured). 4.1.1 also fixes, among the paths Kuicksilver uses, a server keeping every
+  repeated ClientHello of a connection for ECH, ECH or not (CVE-2026-123780, a memory denial of service), and contains the
+  ECH HelloRetryRequest fix Kuicksilver already carried (pull request #33233; evidently CVE-2026-120665 of its CHANGES.md). Its QUIC fixes
+  are in OpenSSL's own QUIC stack, which Kuicksilver does not use.
 - Client and server engines, TLS sockets: a connection's write channel could be ended from one coroutine while another
   was still writing to it ([[GHSA-…]]). **Impact: on the JVM and Android, possible cross-connection data exposure:**
   bytes meant for one connection could be sent on another, or overwrite what another connection was sending or had

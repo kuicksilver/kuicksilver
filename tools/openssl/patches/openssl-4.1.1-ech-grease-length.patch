@@ -1,10 +1,12 @@
-OpenSSL 4.1.0: a GREASE ECH payload has a random length instead of a real offer's
+OpenSSL 4.1.1: a GREASE ECH payload has a random length instead of a real offer's
 
-Kuicksilver's own code, the seventh patch carried under ADR-0019 (docs/adr/0019-openssl-4-and-ech.md), applied after
-openssl-4.1.0-ech-psk-after-rejection.patch; pinned by its SHA-256 in gradle/openssl.toml as patch_7, applied by
+Kuicksilver's own code, the fifth patch carried under ADR-0019 (docs/adr/0019-openssl-4-and-ech.md), applied after
+openssl-4.1.1-ech-psk-after-rejection.patch; pinned by its SHA-256 in gradle/openssl.toml as patch_5, applied by
 tools/openssl/apply-patch.pl to the verified tarball, and dropped with the first OpenSSL release that fixes it (upstream
 report drafted 2026-11-19, to be filed). Applies to OpenSSL master at 4a5704abc6d2 on top of the patches before it (git apply; extensions_clnt.c is 99
 lines further down there).
+Rebased from 4.1.0 to OpenSSL 4.1.1 on 2026-12-03 (hunk line numbers only: 4.1.1 has other changes above them), when
+4.1.1 made the carried patches 1, 2, 10 and 11 unnecessary.
 
 The bug: RFC 9849 section 6.2.1 has a GREASE client "Set the payload field to a randomly generated string of L+C bytes,
 where C is the ciphertext expansion of the selected AEAD scheme and L is the size of the EncodedClientHelloInner the
@@ -173,7 +175,7 @@ diff --git a/ssl/ech/ech_internal.c b/ssl/ech/ech_internal.c
  {
 --- a/ssl/statem/extensions_clnt.c
 +++ b/ssl/statem/extensions_clnt.c
-@@ -2858,6 +2858,37 @@
+@@ -2880,6 +2880,37 @@
  }
  
  /*

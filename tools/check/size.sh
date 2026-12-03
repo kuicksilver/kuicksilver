@@ -11,6 +11,8 @@
 #   x86_64       3,991,440 -> 4,219,328 -> 4,205,360
 # Most of the arm64 growth is OpenSSL 4 itself (generated parameter decoders, the AES-CBC-HMAC-SHA ETM ciphers and their
 # armv8 assembly, which no option removes); ECH and HPKE in OpenSSL add about 38,000 bytes, ksl's own C about 11,000.
+# 4.1.0 -> 4.1.1 (2026-12-03, four carried patches dropped, eight rebased): the macOS arm64 archives' sections grow by
+# 5,724 bytes (libcrypto.a +1,590, libssl.a +4,134) and the JNI library by 16 bytes; the limits stay.
 # Usage: size.sh <aar|libksl.so> [limit] [target]
 set -uo pipefail
 in="${1:?aar or so}"; limit="${2:-3550000}"; target="${3:-3500000}"; tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT INT TERM HUP

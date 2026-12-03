@@ -912,11 +912,11 @@ static void test_accept(void) {
 static void test_hrr(void) {
     SECTION("ech_hello_retry_request");
     /* the server takes only secp384r1, the client sends no share for it: a HelloRetryRequest. OpenSSL 4.1.0 fails the second ECH
-       ClientHello with a custom extension (QUIC's transport parameters always are one); the patch of ADR-0019 fixes it */
+       ClientHello with a custom extension (QUIC's transport parameters always are one); 4.1.1 has the fix (ADR-0019) */
     blob ks = keyset(1, &key_a, 1);
     ksl_ctx *sc = ech_server(&id_both, &ks, "secp384r1"), *cc = ech_client(KSL_VERIFY_OPENSSL, 0);
     run q = quic_run(cc, sc, &key_a, NULL);
-    CHECK(ACCEPTED(q), "QUIC: ECH accepted after a HelloRetryRequest (bug B, the carried patch)");
+    CHECK(ACCEPTED(q), "QUIC: ECH accepted after a HelloRetryRequest (bug B, fixed in 4.1.1)");
     if (!ACCEPTED(q))
         report("quic hrr", q);
     run t = tcp_run(cc, sc, &key_a);
@@ -926,7 +926,7 @@ static void test_hrr(void) {
     /* rejected after a HelloRetryRequest (RFC 9849 sections 6.1.4, 7.1: the rejecting server may answer with an ECH extension
        of 8 random bytes, which is no acceptance): the rejection path, ech_required and the retry configurations, over QUIC and
        TCP, and the retry with them succeeds. OpenSSL 4.1.0 took that extension for an acceptance and ended with
-       illegal_parameter (bug C of ADR-0019, the second carried patch) */
+       illegal_parameter (bug C of ADR-0019, fixed in 4.1.1) */
     blob kb = keyset(1, &key_b, 1);
     ksl_ctx *sb = ech_server(&id_both, &kb, "secp384r1");
     run qs[2] = {quic_run(cc, sb, &key_a, NULL), tcp_run(cc, sb, &key_a)};
@@ -1229,7 +1229,7 @@ static void test_set_rules(void) {
     c = ech_session(c12, KSL_MODE_TCP, NULL);
     CHECK(ksl_ssl_set(c, KSL_SET_ECH_CONFIG_LIST, key_a.list, key_a.list_len) == KSL_ERROR &&
               last_code(c, NULL) == KSL_E_NOT_SUPPORTED,
-          "negative_ech_config_on_tls12_context (OpenSSL 4.1.0 bug A)");
+          "negative_ech_config_on_tls12_context (OpenSSL 4.1 bug A)");
     ksl_ssl_free(c);
     /* GREASE is not affected by bug A: a TLS 1.2 context still sends it and completes */
     ksl_ctx *plain = ech_server(&id_inner, NULL, NULL);
@@ -1530,8 +1530,8 @@ static void test_outcomes(void) {
             CHECK(ACCEPTED(again), "... and the retry with it is accepted");
         }
     }
-    /* M1 from a real server: retry_configs of 6 keys with long public names, 1.6 KB in all. OpenSSL 4.1.0 decoded the list
-       into a store before handing it out and refused it past 1500 bytes, so a good rejection read as one whose retry_configs do
+    /* M1 from a real server: retry_configs of 6 keys with long public names, 1.6 KB in all. OpenSSL 4.1 decodes the list
+       into a store before handing it out and refuses it past 1500 bytes, so a good rejection read as one whose retry_configs do
        not parse; with the patch they come back whole */
     {
         echkey big[6];
@@ -1719,9 +1719,9 @@ static size_t payload_for(ksl_ctx *cc, const echkey *k, const char *name) {
     return has ? hello_ech_payload : 0;
 }
 /* RFC 9849 section 6.1.3: with maximum_name_length M, an inner server_name of length D gets max(0, M - D) bytes of padding, then
-   the whole is rounded up to 32 bytes: every name up to M bytes gives the same payload length. OpenSSL 4.1.0 padded
-   max(0, M - D - 9), so a name of M bytes came out up to 9 bytes longer than a short one, visible whenever that crossed a
-   32-byte step (the fourth carried patch of ADR-0019). Every M of one 32-byte cycle above the 128-byte floor is tried. */
+   the whole is rounded up to 32 bytes: every name up to M bytes gives the same payload length. OpenSSL 4.1 pads
+   max(0, M - D - 9), so a name of M bytes comes out up to 9 bytes longer than a short one, visible whenever that crossed a
+   32-byte step (the second carried patch of ADR-0019). Every M of one 32-byte cycle above the 128-byte floor is tried. */
 static void test_padding(void) {
     SECTION("ech_inner_name_padding");
     ksl_ctx *cc = ech_client(KSL_VERIFY_OPENSSL, 0);
@@ -1774,7 +1774,7 @@ static void test_shared_config_id(void) {
     free(twin.pem);
     END();
 }
-/* ---------- the alerts on the wire (the carried patches 5 and 6 of ADR-0019) ---------- */
+/* ---------- the alerts on the wire (the carried patches 3 and 4 of ADR-0019) ---------- */
 static ksl_session *captured;
 static void capture_session(ksl_ssl *c) {
     ksl_drive(c); /* TCP: read the tickets that came with the server's last flight */
@@ -1883,7 +1883,7 @@ static void test_wire_alerts(void) {
 }
 /* RFC 9849 section 6.2.1: a GREASE payload is "a randomly generated string of L+C bytes", L the padded
    EncodedClientHelloInner of a real offer of the same ClientHello: GREASE and a real offer (maximum_name_length 0, the same
-   name and ALPN, with and without a ticket to offer) have one payload length (the carried patch 7 of ADR-0019) */
+   name and ALPN, with and without a ticket to offer) have one payload length (the carried patch 5 of ADR-0019) */
 static size_t first_payload(ksl_ctx *cc, const echkey *k, const char *name, int mode) {
     ksl_ssl *c = ksl_ssl_new(cc, mode);
     ksl_ssl_set(c, KSL_SET_SNI, (const uint8_t *)name, strlen(name));
@@ -1959,7 +1959,7 @@ static void test_grease_length(void) {
 }
 
 /* RFC 9849 section 6.1.3: "Clients SHOULD pad this extension [ALPN] by rounding up to the total size of the longest ALPN
-   extension across all application profiles." KSL_OPT_ECH_ALPN_PAD (the ninth carried patch) is that size: with it, a client
+   extension across all application profiles." KSL_OPT_ECH_ALPN_PAD (the seventh carried patch) is that size: with it, a client
    offering h3 and one offering h2 and http/1.1 (18 bytes of ALPN extension, the longest) give one payload length for every
    server name, real offers and GREASE alike. Without it some names show the difference (the control). */
 static void test_alpn_padding(void) {

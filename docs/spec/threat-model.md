@@ -114,8 +114,8 @@ Pre-release status: with `loops > 1` each loop answers with a stateless reset on
   4.1.0 built the full name of each relative CRL distribution point of the certificate again for every CRL of its issuer
   with an issuingDistributionPoint (CVE-2026-121482), so an unsigned leaf under a configured issuer's name with about
   4,400 of them in the 100 KiB certificate list cost 27 ms of CPU per such CRL, 0.83 s against 32 (macos-arm64);
-  the carried patch 11 (ADR-0019, upstream 54e14955ef) builds them once per certificate and fails closed on more than 16
-  relative distribution points, only when a CRL of the certificate's issuer with an issuingDistributionPoint is configured
+  OpenSSL 4.1.1 (upstream 54e14955ef, carried as a patch on 4.1.0 until the pin moved on 2026-12-03; ADR-0019) builds
+  them once per certificate and fails closed on more than 16 relative distribution points, only when a CRL of the certificate's issuer with an issuingDistributionPoint is configured
   (`VerifyReason.UnknownRevocationStatus`, unknown_ca: the peer's certificate is the cause, not an internal error).
 - **Not covered:** stripping the staple of a certificate that is not must-staple on the pause path (the soft-fail window, as
   above): `Platform` off Linux Native, where beyond the staple the OS verifier decides (Apple and Windows apply their own
@@ -1256,8 +1256,8 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
   be at most 65,537 bytes, an ECHConfig of version 0xfe0d must be well formed to its last byte, and no extension type
   may appear twice (§4, §4.2). A list that fails does not parse. Then OpenSSL reads each entry alone, and an entry of
   another version, with an unsupported KEM, suite or mandatory extension, or a `public_name` that is no DNS name or
-  reads as IPv4, is ignored on its own (§4, §4.2, §6.1.7). For `retry_configs` this holds since the third carried
-  patch: OpenSSL 4.1.0 had dropped the whole list for one such entry, for a first entry of another version and for a list
+  reads as IPv4, is ignored on its own (§4, §4.2, §6.1.7). For `retry_configs` this holds since the first carried
+  patch: OpenSSL 4.1 unpatched drops the whole list for one such entry, for a first entry of another version and for a list
   past 1500 bytes. A rejected ECH is never a success. OpenSSL authenticates the outer handshake for the `public_name`
   (`ksl_match_leaf` and the paused path take that name, `KSL_GET_VERIFY_NAME`) and ends it with `ech_required`, so
   nothing of it reaches the application and its session tickets never arrive. `retry_configs` are reported only after
@@ -1265,21 +1265,21 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
   out, not read back from the last alert. Some outcomes the RFC makes failures are never reported as a rejection, so
   there is no retry configuration and no "securely disabled": a server that resumes a session after rejecting
   (§6.1.2), `retry_configs` that do not parse (§6.1.6), `retry_configs` on an accepted ECH (§5), and malformed ones after
-  GREASE (§6.2.1). Each fails the handshake with the alert the RFC names, over TCP and QUIC (the fifth and sixth carried patches;
+  GREASE (§6.2.1). Each fails the handshake with the alert the RFC names, over TCP and QUIC (the third and fourth carried patches;
   `ksl`'s own checks stay as a second line). An ECH client offers TLS 1.3 only, so a server that
   answers TLS 1.2 gets no connection (the Ktor client too, whose default allows TLS 1.2 elsewhere:
   `negative_echHostWithATls12OnlyServerFailsWithoutFallback`). A server refuses an accepted inner ClientHello that offers TLS 1.2 or below, with
   `illegal_parameter` (§7.1). The server's keys are replaced whole under a lock made with the context (rotation, also
   the first set from several threads), and each session copies the set it starts with. GREASE ECH hides whether a
   client has a configuration, takes a cipher suite at random per handshake, and has a real offer's payload length for
-  the same ClientHello (§6.2.1, the seventh carried patch). A server key set whose keys share a config_id is refused:
+  the same ClientHello (§6.2.1, the fifth carried patch). A server key set whose keys share a config_id is refused:
   OpenSSL tries only the first key of a config_id, and a client of the other would be rejected (§4.1, §7.1). Keys are
   loaded from PEM only: a store made by `OSSL_ECHSTORE_new_config` and used directly would decrypt no client
   configured from DNS (bug L of ADR-0019). The
-  inner server name is padded by max(0, M − D) (§6.1.3, the fourth carried patch). OpenSSL 4.1.0 needs two upstream
-  patches for ECH after a HelloRetryRequest (QUIC's transport parameters; a rejection after one: bugs B and C of
-  ADR-0019). On a rejection no client certificate and no session ticket is exchanged (§6.1.7), because OpenSSL aborts
-  once the server's Finished is verified.
+  inner server name is padded by max(0, M − D) (§6.1.3, the second carried patch). ECH after a HelloRetryRequest
+  (QUIC's transport parameters; a rejection after one: bugs B and C of ADR-0019) works since OpenSSL 4.1.1, which has
+  upstream's fixes (carried as patches on 4.1.0). On a rejection no client certificate and no session ticket is exchanged (§6.1.7), because OpenSSL aborts once the server's
+  Finished is verified.
 - **Mitigations (`kuicksilver-tls`):** the origin's pins (`TrustConfig.Pinned`) are not applied to the `public_name`'s
   certificate, which the base trust authenticates for that name; the connection only reports the rejection, and the retry
   is held to the pins. Trust on first use takes no first contact from a rejection: a `public_name` without a stored key
@@ -1323,9 +1323,9 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
   protected (RFC 9849 §10.2, "Unauthenticated and Plaintext DNS"; RFC 9848 §8), and so is an attacker's ability to block
   that query and with it ECH (RFC 9848 §8: abandoning the request on a failed protected lookup, `Exchange(secure = true)`,
   is the defence); the destination address, the CONNECT line to a proxy, and the traffic's size and timing; split mode (a
-  client-facing server forwarding to a backend) is not implemented. On a rejection the client answers a CertificateRequest with an empty Certificate (§6.1.7, the eighth carried patch, upstream
+  client-facing server forwarding to a backend) is not implemented. On a rejection the client answers a CertificateRequest with an empty Certificate (§6.1.7, the sixth carried patch, upstream
   issue https://github.com/openssl/openssl/issues/33831). The inner ALPN extension is padded to the longest of Kuicksilver's application
-  profiles (§6.1.3, the ninth carried patch), so the profile does not show in the payload length. Certificate validation under an accepted ECH stays offline on Windows, Apple and the JVM (§10.7: the JVM builds the path from
+  profiles (§6.1.3, the seventh carried patch), so the profile does not show in the payload length. Certificate validation under an accepted ECH stays offline on Windows, Apple and the JVM (§10.7: the JVM builds the path from
   the presented certificates and validates it without revocation or AIA fetches), and a custom verifier is told the name is
   hidden.
 

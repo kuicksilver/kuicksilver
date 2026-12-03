@@ -1,6 +1,7 @@
 # ADR-0019. OpenSSL 4.x and Encrypted Client Hello
 
-Date: 2026-11-18. Status: accepted (owner decision 2026-11-18); the move to OpenSSL 4.1.0 is implemented (below, Implementation). Supersedes in part
+Date: 2026-11-18. Status: accepted (owner decision 2026-11-18); the move to OpenSSL 4.1.0 is implemented, and the pin moved to 4.1.1 on
+2026-12-03 (below, Implementation). Supersedes in part
 [ADR-0002](0002-openssl-first-backend.md): its pin of the OpenSSL 3.5 LTS branch. The rest of ADR-0002 (OpenSSL as the
 first backend, linked statically; the transport behind the `QuicCrypto` interface; BoringSSL as a possible fallback)
 stands.
@@ -62,80 +63,80 @@ quic-go, Android's platform TLS), and without it the server name of every connec
   shared mode with key rotation and retry configurations. No split mode.
 - **Bug A is worked around in `ksl`**: no client custom extension that declines to be sent on an ECH session; the bug is
   reported to OpenSSL as well.
-- **Eleven carried OpenSSL patches, as an exception** (owner decisions 2026-11-18: bug B, then bug C; 2026-11-19: M1,
+- **Carried OpenSSL patches, as an exception** (owner decisions 2026-11-18: bug B, then bug C; 2026-11-19: M1,
   the padding of section 6.1.3, then the client checks of sections 5, 6.1.2, 6.1.6 and 6.2.1 and the GREASE length;
   2026-11-20: the client's flight on a rejection, section 6.1.7, then the ALPN padding of section 6.1.3; decided
-  2026-11-21 (owner): patch 10, the SVE probe that crashed on load, carried verbatim from upstream cb5f5d00e4 / PR #33481
-  (openssl-4.1 658a1c947b), dropped with 4.1.1; decided 2026-11-25 (owner): patch 11, the CPU denial of service
+  2026-11-21 (owner): the SVE probe that crashed on load, carried verbatim from upstream cb5f5d00e4 / PR #33481
+  (openssl-4.1 658a1c947b), dropped with 4.1.1; decided 2026-11-25 (owner): the CPU denial of service
   CVE-2026-121482 that a peer's certificate causes on the CRL path, carried verbatim from upstream 54e14955ef / PR #33546
   (openssl-4.1 14a9f9ad6e), and the pin moves to the first 4.1.x release that has 14a9f9ad6e as soon as it ships,
-  dropping the patch).
-  Until now the bundled OpenSSL has been the upstream release tarball exactly, checked by its signature and SHA-256 and
-  nothing else. The build carries eleven minimal patches, applied in this order:
-  1. `openssl-4.1.0-ech-hrr-custom-ext.patch` (bug B: ECH after a HelloRetryRequest with a client's own custom
-     extension, which every QUIC client has). Upstream code: the `ssl/statem/extensions.c` hunk of OpenSSL commit
-     openssl/openssl@981f976bb0 (pull request #33246, issue #33231), merged to master, openssl-4.1 and openssl-4.0 on 2026-11-13;
-     dropped with 4.1.1, the first release that has it;
-  2. `openssl-4.1.0-ech-hrr-rejection.patch` (bug C: a rejection after a HelloRetryRequest ends with `illegal_parameter`
-     instead of the rejection path of RFC 9849 section 6.1.6). Upstream code until it merges: the
-     `ssl/statem/statem_clnt.c` hunk of OpenSSL pull request #33233 (open, in review; the patch header records the PR
-     head commit it was taken from); dropped with the first release that merges it;
-  3. `openssl-4.1.0-ech-retry-configs-raw.patch` (M1, Kuicksilver's own code: `SSL_ech_get1_retry_config` checks only
-     the framing of the server's `retry_configs` and hands them over as sent. 4.1.0 decoded them into a store first,
-     which dropped the whole list for one ECHConfig it could not use, for a first entry of another version and for a list
-     past 1500 bytes, and gave no way to tell a list that does not frame from those. `ksl` checks each ECHConfig itself);
-  4. `openssl-4.1.0-ech-sni-padding.patch` (Kuicksilver's own code: the inner server_name padding of RFC 9849 section
-     6.1.3 is max(0, M − D); 4.1.0 compared M with D + 9 and padded 9 bytes less);
-  5. `openssl-4.1.0-ech-ee-checks.patch` (Kuicksilver's own code: the client checks the `encrypted_client_hello` of
+  dropping the patch; 2026-11-26: the TLS 1.2 AES-GCM nonce; 2026-11-25 and 2026-12-03 (owner): the pin moved to 4.1.1).
+  Until 0.3.0 the bundled OpenSSL had been the upstream release tarball exactly, checked by its signature and SHA-256 and
+  nothing else. On 4.1.0 the build carried twelve minimal patches; since the move to 4.1.1 (2026-12-03, below) it carries
+  eight, applied in this order:
+  1. `openssl-4.1.1-ech-retry-configs-raw.patch` (M1, Kuicksilver's own code: `SSL_ech_get1_retry_config` checks only
+     the framing of the server's `retry_configs` and hands them over as sent. OpenSSL 4.1 decodes them into a store first,
+     which drops the whole list for one ECHConfig it cannot use, for a first entry of another version and for a list
+     past 1500 bytes, and gives no way to tell a list that does not frame from those. `ksl` checks each ECHConfig itself);
+  2. `openssl-4.1.1-ech-sni-padding.patch` (Kuicksilver's own code: the inner server_name padding of RFC 9849 section
+     6.1.3 is max(0, M − D); OpenSSL 4.1 compares M with D + 9 and pads 9 bytes less);
+  3. `openssl-4.1.1-ech-ee-checks.patch` (Kuicksilver's own code: the client checks the `encrypted_client_hello` of
      EncryptedExtensions at that message: `unsupported_extension` after an acceptance (section 5), `decode_error` for
      `retry_configs` that do not parse or have bytes after the list (sections 6.1.6, 6.2.1), and none handed out after
-     GREASE; 4.1.0 checked only the list's length, so over TCP the client sent `ech_required` or nothing);
-  6. `openssl-4.1.0-ech-psk-after-rejection.patch` (Kuicksilver's own code: `illegal_parameter` for a pre_shared_key in
-     the ServerHello after a rejection, section 6.1.2; 4.1.0 resumed with the inner session's key);
-  7. `openssl-4.1.0-ech-grease-length.patch` (Kuicksilver's own code: a GREASE payload of L+C, L the padded
-     EncodedClientHelloInner a real offer of the same ClientHello would have, section 6.2.1; 4.1.0 picked 144 to 240 at
-     random);
-  8. `openssl-4.1.0-ech-reject-client-flight.patch` (Kuicksilver's own code, the fix posted with upstream issue #33831: on
+     GREASE; OpenSSL 4.1 checks only the list's length, so over TCP the client sent `ech_required` or nothing);
+  4. `openssl-4.1.1-ech-psk-after-rejection.patch` (Kuicksilver's own code: `illegal_parameter` for a pre_shared_key in
+     the ServerHello after a rejection, section 6.1.2; OpenSSL 4.1 resumes with the inner session's key);
+  5. `openssl-4.1.1-ech-grease-length.patch` (Kuicksilver's own code: a GREASE payload of L+C, L the padded
+     EncodedClientHelloInner a real offer of the same ClientHello would have, section 6.2.1; OpenSSL 4.1 picks 144 to 240
+     at random);
+  6. `openssl-4.1.1-ech-reject-client-flight.patch` (Kuicksilver's own code, the fix posted with upstream issue #33831: on
      a rejection the client answers a CertificateRequest with an empty Certificate and no CertificateVerify, section
-     6.1.7, sends its Finished and then `ech_required` under the application keys, section 6.1.6; 4.1.0 sent the alert
-     while the server's Finished was processed, before any of its flight, and with middlebox compatibility mode in a
+     6.1.7, sends its Finished and then `ech_required` under the application keys, section 6.1.6; OpenSSL 4.1 sends the
+     alert while the server's Finished is processed, before any of its flight, and with middlebox compatibility mode in a
      plaintext record);
-  9. `openssl-4.1.0-ech-alpn-padding.patch` (Kuicksilver's own code: `SSL_CTX_ech_set_alpn_pad_target` and
+  7. `openssl-4.1.1-ech-alpn-padding.patch` (Kuicksilver's own code: `SSL_CTX_ech_set_alpn_pad_target` and
      `SSL_ech_set_alpn_pad_target` set the size of the longest ALPN extension across the client's profiles, and the
      inner ALPN extension is padded up to it before the 32-octet rounding, a GREASE payload sized alike, section 6.1.3;
-     4.1.0 padded the server name only and had no API for anything else; upstream proposal drafted under #33844);
-  10. `openssl-4.1.0-armcap-sve2-without-sve.patch` (not ECH: libcrypto's constructor `OPENSSL_cpuid_setup` executed
-     the SVE instruction `cntb` whenever the kernel reported SVE2, and kernels without linux@064737920bdb report
-     SVE2 without SVE on a CPU with SME but no SVE, such as an Android emulator on Apple M4, where `libksl` died with
-     SIGILL while it loaded). Upstream code: the `crypto/armcap.c` change of OpenSSL commit openssl/openssl@cb5f5d00e4
-     (pull request #33481), merged to master and to openssl-4.1 (658a1c947b) on 2026-11-04; dropped with 4.1.1;
-  11. `openssl-4.1.0-crl-dp-dos.patch` (not ECH: CVE-2026-121482, openssl/srt#560. With CRLs configured (`AnchoredCa(roots,
-     crls)`, `X509_V_FLAG_CRL_CHECK_ALL`), `crl_crldp_check` built the full name of every nameRelativeToCRLIssuer
-     distribution point of a certificate again for each CRL of its issuer that has an issuingDistributionPoint, in
-     `check_revocation`, which runs before any signature on the path is checked: a peer's leaf under a configured
-     issuer's name, signed by nobody, with about 4,400 such points in the 100 KiB certificate list cost 27 ms of CPU per
-     such CRL and 0.83 s against 32 of them (macos-arm64, `test_revocation.c` `revocation_crl_distribution_points`). The
-     fix builds the names once per certificate and fails closed on more than 16 relative points when such a CRL is
-     scored; `ksl` reports that refusal, `X509_V_ERR_UNSPECIFIED` in OpenSSL (internal_error), as
-     `X509_V_ERR_UNABLE_TO_GET_CRL`: unknown_ca, `VerifyReason.UnknownRevocationStatus`). Upstream code: OpenSSL commit openssl/openssl@54e14955ef (pull request #33546), merged to master on
-     2026-11-18 and to openssl-4.1 as 14a9f9ad6e, verbatim. Owner decision 2026-11-25: dropped with the first 4.1.x
-     release that contains 14a9f9ad6e (expected 4.1.1), and the pin moves to that release as soon as it ships;
-  12. `openssl-4.1.0-tls12-gcm-nonce-sequence.patch` (not ECH; added 2026-11-26 with the Ktor client's TLS 1.2 default,
+     OpenSSL 4.1 pads the server name only and has no API for anything else; upstream proposal drafted under #33844);
+  8. `openssl-4.1.1-tls12-gcm-nonce-sequence.patch` (not ECH; added 2026-11-26 with the Ktor client's TLS 1.2 default,
      ADR-0026: RFC 9325 section 7.2.1 RECOMMENDS the 64-bit record sequence number as the TLS 1.2 AES-GCM
-     nonce_explicit, and 4.1.0's record layer let the provider start the invocation field with `RAND_bytes`
+     nonce_explicit, and OpenSSL 4.1's record layer lets the provider start the invocation field with `RAND_bytes`
      (`gcm_tls_iv_set_fixed`). The record layer now passes the whole IV with an invocation field of zero (length -1, which
      the provider already takes), so the explicit nonce is 0, 1, 2 ... under each key. ChaCha20-Poly1305 was already
      sequence-based (RFC 7905 section 2). Kuicksilver's own code, minimal; an upstream issue is drafted for the owner, not
      filed; dropped with the first release that fixes it; C `tcp_tls12_gcm_nonce_is_the_sequence_number`).
-  The rules for all twelve:
-  - bugs B and C are known upstream (B: issue #33231, fixed; C: pull request #33233), and their patches carry
-    upstream's code verbatim (source hunks only, the build has no tests). Patch 4's bug is known upstream (issue #32170, pull request #32930 with the same fix); for patch 3, pull request #33405
-    covers part of the bug. The rest of patch 3 and patches 5 to 7 are drafted (2026-11-19) as one upstream report, to be
-    filed (drafts E, H, I, J, K). Patch 8's bug is filed (#33831), with the patch as its proposed fix. Patches 3 to 7 are minimal, apply to OpenSSL master
-    at 4a5704abc6d2 and 3a3f13563825 too (git apply), and their headers name the bug and the fix. Each patch is dropped on its own condition above, or with the first release
-    that fixes its issue;
+  Dropped with the move to 4.1.1 (2026-12-03), each because the 4.1.1 tarball has its fix (the file after the patch on
+  4.1.0 equals 4.1.1's in every line the patch touches; below, "The move to 4.1.1"):
+  - `openssl-4.1.0-ech-hrr-custom-ext.patch` (was patch 1; bug B: ECH after a HelloRetryRequest with a client's own custom
+    extension, which every QUIC client has; upstream openssl/openssl@981f976bb0, pull request #33246, issue #33231);
+  - `openssl-4.1.0-ech-hrr-rejection.patch` (was patch 2; bug C: a rejection after a HelloRetryRequest ended with
+    `illegal_parameter` instead of the rejection path of RFC 9849 section 6.1.6; the `ssl/statem/statem_clnt.c` hunk of
+    pull request #33233, which 4.1.1 has verbatim: the only ECH change in its `statem_clnt.c`, so evidently the fix that
+    its CHANGES.md lists as CVE-2026-120665, "ECH server name verification bypass after HelloRetryRequest");
+  - `openssl-4.1.0-armcap-sve2-without-sve.patch` (was patch 10; not ECH: libcrypto's constructor `OPENSSL_cpuid_setup`
+    executed the SVE instruction `cntb` whenever the kernel reported SVE2, and kernels without linux@064737920bdb report
+    SVE2 without SVE on a CPU with SME but no SVE, such as an Android emulator on Apple M4, where `libksl` died with
+    SIGILL while it loaded; upstream openssl/openssl@cb5f5d00e4, pull request #33481, openssl-4.1 658a1c947b);
+  - `openssl-4.1.0-crl-dp-dos.patch` (was patch 11; not ECH: CVE-2026-121482, openssl/srt#560. With CRLs configured
+    (`AnchoredCa(roots, crls)`, `X509_V_FLAG_CRL_CHECK_ALL`), `crl_crldp_check` built the full name of every
+    nameRelativeToCRLIssuer distribution point of a certificate again for each CRL of its issuer that has an
+    issuingDistributionPoint, in `check_revocation`, which runs before any signature on the path is checked: a peer's
+    leaf under a configured issuer's name, signed by nobody, with about 4,400 such points in the 100 KiB certificate list
+    cost 27 ms of CPU per such CRL and 0.83 s against 32 of them (macos-arm64, `test_revocation.c`
+    `revocation_crl_distribution_points`). The fix builds the names once per certificate and fails closed on more than 16
+    relative points when such a CRL is scored; `ksl` reports that refusal, `X509_V_ERR_UNSPECIFIED` in OpenSSL
+    (internal_error), as `X509_V_ERR_UNABLE_TO_GET_CRL`: unknown_ca, `VerifyReason.UnknownRevocationStatus`. Upstream
+    openssl/openssl@54e14955ef, pull request #33546, openssl-4.1 14a9f9ad6e; owner decision 2026-11-25: the pin moves to
+    the first 4.1.x release that contains it, which 4.1.1 is).
+  The rules for all of them:
+  - bugs B and C were known upstream (B: issue #33231; C: pull request #33233) and are fixed in 4.1.1. Patch 2's bug is
+    known upstream (issue #32170, pull request #32930 with the same fix); for patch 1, pull request #33405 covers part of
+    the bug. The rest of patch 1 and patches 3 to 5 are drafted (2026-11-19) as one upstream report, to be filed (drafts
+    E, H, I, J, K). Patch 6's bug is filed (#33831), with the patch as its proposed fix. Patches 1 to 5 are minimal, apply
+    to OpenSSL master at 4a5704abc6d2 and 3a3f13563825 too (git apply), and their headers name the bug and the fix. Each
+    patch is dropped on its own condition above, or with the first release that fixes its issue;
   - the patches live in the repository and are pinned by their SHA-256 next to the tarball's pin (`patch`,
-    `patch_sha256`, then `patch_2`, `patch_2_sha256`, and so on up to `patch_12`); `tools/openssl/build.sh` applies them in
+    `patch_sha256`, then `patch_2`, `patch_2_sha256`, and so on, at most up to `patch_12`); `tools/openssl/build.sh` applies them in
     that order to the verified tarball (`apply-patch.pl`, exactly, all or none) and refuses a patch whose hash differs,
     and a patch without all the ones before it;
   - the patches and their hashes are listed in the build's provenance (`provenance.txt`, the release provenance and the
@@ -144,7 +145,7 @@ quic-go, Android's platform TLS), and without it the server name of every connec
   - no further patch is carried without a new decision;
   - the other gaps of OpenSSL 4.1 are closed in `ksl` without a patch (below, "ECH in `ksl`"): section 7.1, a server
     that accepts an inner ClientHello offering TLS 1.2; a GREASE suite that never changes; keys sharing a config_id.
-    `ksl`'s own checks of sections 5, 6.1.2, 6.1.6 and 6.2.1 stay as a second line behind patches 5 and 6.
+    `ksl`'s own checks of sections 5, 6.1.2, 6.1.6 and 6.2.1 stay as a second line behind patches 3 and 4.
   - **Bug L (found 2026-11-19).** A store made by `OSSL_ECHSTORE_new_config` builds its HPKE info from other bytes than
     the same key read back from PEM or published in DNS, so a server using such a store directly decrypts no client
     configured from DNS. `ksl` loads keys from PEM only (`ksl_ech_keys_new`, `OSSL_ECHSTORE_read_pem`) and never hands
@@ -178,7 +179,7 @@ quic-go, Android's platform TLS), and without it the server name of every connec
   the troubleshooting text of `KslException.Version`, and the system-OpenSSL build mode on Linux, which today refuses
   4.x and will then need 4.x for ECH.
 - **A patched OpenSSL until upstream fixes the bug.** A user who verifies a release no longer gets the upstream tarball
-  alone: the published OpenSSL is that tarball plus two patches whose hashes are pinned and listed in the provenance, and
+  alone: the published OpenSSL is that tarball plus the carried patches, whose hashes are pinned and listed in the provenance, and
   `verify-release.sh` applies them before comparing. The patches are reviewed like our own code, and every OpenSSL update
   checks whether each is still needed.
 
@@ -241,9 +242,45 @@ quic-go, Android's platform TLS), and without it the server name of every connec
   (armeabi-v7a) and 4,205,360 (x86_64). `tools/check/size.sh` now fails above 3,550,000 and warns above a target of
   3,500,000 (was 3,200,000 and 2,900,000), in `tools/ci/local-matrix.sh` and the CI android job alike.
 
+### The move to 4.1.1 (2026-12-03)
+
+- **Pin.** `gradle/openssl.toml` and `gradle/openssl-next.toml` name 4.1.1 (released 2026-12-01). The tarball came from
+  the GitHub release `openssl-4.1.1` (`gh release download`); its SHA-256
+  `cb6a1080edd2f71fd0cf785d57df479fe67998aa166151f407cb50e50db8fc62` is the one of the release's own `.sha256` file and
+  of the downloaded bytes, and `tools/openssl/fetch.sh` verifies its signature with the vendored release key, made by the
+  same signing subkey `C46ED3F2CBEFDA1FDAADA44264ED7B1DCCE71CB2` as 4.1.0's.
+- **Four patches dropped, each proved against the 4.1.1 source.** For each, the file 4.1.0 has after the patch was
+  compared with 4.1.1's file: every line the patch adds or removes is the same in 4.1.1, and the patch applies in reverse
+  to 4.1.1 (`patch -R --dry-run`); what else differs in those files is unrelated 4.1.1 work.
+  - `ech-hrr-custom-ext` (openssl/openssl@981f976bb0): `ssl/statem/extensions.c` 1190-1199, the custom extensions'
+    flags reset for every inner ClientHello (`s->ext.ech.attempted == 0 || s->ext.ech.ch_depth == 1`); the rest of
+    that file is the same as after the patch.
+  - `ech-hrr-rejection` (pull request #33233; evidently CVE-2026-120665 of CHANGES.md): `ssl/statem/statem_clnt.c` 2049
+    (`after_hrr`), 2094 (the disagreeing confirmation is `illegal_parameter`) and 2116 (the `public_name` fallback only
+    without a HelloRetryRequest); the other differences in that file are DTLS 1.3 KeyUpdate handling, post-handshake
+    authentication after close_notify and the middlebox-compatibility macro.
+  - `armcap-sve2-without-sve` (cb5f5d00e4 / 658a1c947b): `crypto/armcap.c` 471, the vector length probed only when both
+    `ARMV8_SVE` and `ARMV9_SVE2` are set; the other difference is the Neoverse N3/V3 entries of the SHA3 list.
+  - `crl-dp-dos` (54e14955ef / 14a9f9ad6e; CHANGES.md: CVE-2026-121482): `crypto/x509/x509_vfy.c` 38 (`MAX_DP_NAMES`),
+    1407 (`get_crldp_full_names`) and 2174 (the names built once per certificate); the other difference is the DANE
+    fix of CVE-2026-84786 in `check_dane_pkeys`.
+- **Eight patches rebased.** Their hunks are unchanged; `ech-ee-checks`, `ech-psk-after-rejection`, `ech-grease-length`
+  and `ech-reject-client-flight` start further down (`extensions_clnt.c` +22 lines, `statem_clnt.c` +80 to +93 lines,
+  4.1.1's own changes above them), the others apply at the same lines. The files are renamed `openssl-4.1.1-*` (the
+  name says which release a patch applies to exactly) and renumbered `patch` to `patch_8`; their headers record the
+  rebase. 4.1.0 with the twelve patches and 4.1.1 with the eight give the same lines in every hunk of the eight.
+- **What else 4.1.1 changes for Kuicksilver** (CHANGES.md): the ECH fixes above; an ECH client that was rejected
+  checks the server's ALPN against the outer ClientHello's list (`tls_parse_stoc_alpn`); a server no longer keeps every
+  repeated ClientHello for ECH (CVE-2026-123780); the TLS 1.3 binder buffer fix in `tls_construct_ctos_psk`. The QUIC
+  fixes are in OpenSSL's own QUIC stack, which Kuicksilver does not use.
+- **Size** (macOS arm64, `-Os`): the sections of `libcrypto.a` grow by 1,590 bytes and those of `libssl.a` by 4,134
+  (5,724 in all, before the linker drops what is unused); the JNI library grows by 16 bytes (3,355,352 to 3,355,368).
+  The Android size gate (`tools/check/size.sh`, 3,550,000 bytes, target 3,500,000) is measured again by CI; the limits
+  stay.
+
 ### The carried patch for bug B
 
-- **The patch.** `tools/openssl/patches/openssl-4.1.0-ech-hrr-custom-ext.patch`, one hunk in
+- **The patch** (dropped with 4.1.1, 2026-12-03). `tools/openssl/patches/openssl-4.1.0-ech-hrr-custom-ext.patch`, one hunk in
   `ssl/statem/extensions.c` (`tls_construct_extensions`): the SENT and RECEIVED flags of the custom extensions are reset
   at the start of every inner ClientHello (`ch_depth == 1`), the second one after a HelloRetryRequest included, where
   4.1.0 resets them only without ECH. Since 2026-11-18 it is upstream's hunk of commit openssl/openssl@981f976bb0 verbatim (it replaced
@@ -259,7 +296,7 @@ quic-go, Android's platform TLS), and without it the server name of every connec
   `kuicksilver:openssl:patch`. The double build and `verify-release.sh` run the same `build.sh`, so they apply it too.
   `tools/openssl/apply-patch-test.sh` (CI lint) keeps the applier exact and the hash check in place.
 - **Leaving.** Renovate's note for an OpenSSL update says to check the release for the fix: the patch, its two pin
-  lines and the file go with 4.1.1 (the later patches are renumbered: `patch_2` becomes `patch`, and so on). `gradle/openssl-next.toml` carries the same lines while it
+  lines and the file went with 4.1.1 (2026-12-03; the later patches were renumbered). `gradle/openssl-next.toml` carries the same lines while it
   names a release without the fix, so the `openssl-next` job tests what would ship.
 - **Upstream.** Bug B is OpenSSL issue #33231, fixed by openssl/openssl@981f976bb0; bug A is issue #33487 with pull request #33532 in
   review. Nothing is filed from here.
@@ -280,12 +317,12 @@ quic-go, Android's platform TLS), and without it the server name of every connec
   where RFC 9849 ignores that ECHConfig alone; `ksl_ech_config_list_check` hands each entry to OpenSSL as a list of one
   and keeps those it takes. Before that, `list_syntax_ok` checks the syntax OpenSSL leaves out: an ECHConfig of
   version 0xfe0d well formed to its last byte, no extension type twice (section 4.2). It is the one ECH parser of `ksl`
-  (fuzz mode `0xfc`), for lists from DNS, configurations and `retry_configs` alike (the third carried patch gives it
+  (fuzz mode `0xfc`), for lists from DNS, configurations and `retry_configs` alike (the first carried patch gives it
   the server's bytes).
 - **Outcomes OpenSSL 4.1 does not refuse (2026-11-19).** A rejection is recorded when our `ech_required` goes out
   (`info_cb`). A server that resumed a session after a rejection (section 6.1.2), `retry_configs` that do not parse
   (sections 6.1.6, 6.2.1) and `retry_configs` on an accepted ECH (section 5) are refused by OpenSSL itself with the
-  alert the section names, over TCP and QUIC, since patches 5 and 6. `ksl`'s own checks stay as a second line: such an
+  alert the section names, over TCP and QUIC, since patches 3 and 4. `ksl`'s own checks stay as a second line: such an
   outcome is never reported as a rejection (no retry configurations, never "securely disabled"), and a completed
   handshake with them fails before it counts as established.
 - **The server's side of section 7.1.** ksl's ClientHello callback sees the decrypted inner ClientHello of an accepted
@@ -303,9 +340,9 @@ quic-go, Android's platform TLS), and without it the server name of every connec
   context; every session takes its own copy when it is made (`SSL_set1_echstore`), so `SSL_CTX_set1_echstore`, which
   swaps the context's store without a lock, is never used.
 - **System OpenSSL.** ECH is compiled only with the bundled OpenSSL 4 (`KSL_HAS_ECH`): the system-OpenSSL build mode keeps
-  its range of 3.5 to 3.x, which has no ECH, and a system 4.x would lack the carried patch. Such a build reports ECH
+  its range of 3.5 to 3.x, which has no ECH, and a system 4.x would lack the carried patches. Such a build reports ECH
   unavailable.
-- **Bug C (found 2026-11-18; the second carried patch, owner decision 2026-11-18).** After a HelloRetryRequest, OpenSSL
+- **Bug C (found 2026-11-18; the second carried patch until 4.1.1, owner decision 2026-11-18).** After a HelloRetryRequest, OpenSSL
   4.1.0's client takes any `encrypted_client_hello` extension in the HelloRetryRequest for an acceptance
   (`statem_clnt.c`: `hrrsignal_p != NULL`), and a server that rejects ECH may send one with eight random bytes (RFC 9849
   section 7.1; OpenSSL's own server does: `extensions_srvr.c`, `tls_construct_stoc_ech`). The client then ended the
@@ -318,8 +355,9 @@ quic-go, Android's platform TLS), and without it the server name of every connec
   ServerHello's confirmation disagrees with it, in either direction (RFC 9849 section 6.1.4: acceptance "is determined
   by the server's initial message"; our fix covered only an accepting HelloRetryRequest followed by a rejecting
   ServerHello), and falls back to the `public_name` only at the first message. `test_ech.c` (`ech_rejected_after_hrr`,
-  QUIC and TCP, and the retry) fails without it. While the pull request is open, every OpenSSL update re-checks it
-  against the patch.
+  QUIC and TCP, and the retry) fails without it. OpenSSL 4.1.1 has that hunk (its `tls_process_server_hello`,
+  `statem_clnt.c` lines 2049, 2094 and 2116; evidently the fix of CVE-2026-120665), so the patch went with the move to
+  4.1.1.
 
 ### ECH in the Ktor engines (2026-11-18)
 
@@ -346,8 +384,8 @@ quic-go, Android's platform TLS), and without it the server name of every connec
   configuration (section 6.2.1) and never the origin's configuration.
 - **Server.** `echKeys` on the TLS connector (TCP and HTTP/3) and `kuicksilver.tls.echKeys`; the `sniSelector` sees the
   `public_name` during a rejection and its certificate is the one the client checks.
-- **No client certificate on a rejection.** With the eighth patch the client answers a CertificateRequest with an empty
-  Certificate (RFC 9849 section 6.1.7), sends no CertificateVerify, sends its Finished and then `ech_required` (section
+- **No client certificate on a rejection.** With the sixth patch (the eighth until 4.1.1) the client answers a
+  CertificateRequest with an empty Certificate (RFC 9849 section 6.1.7), sends no CertificateVerify, sends its Finished and then `ech_required` (section
   6.1.6), as BoringSSL does; over QUIC that flight leaves in the packets of the CONNECTION_CLOSE. The C test
   `ech_rejection_sends_no_client_certificate` (the server reads the empty Certificate, the Finished and then the alert) and
   `EchRejectionFlightTest` (QUIC transport) pin it. Upstream issue https://github.com/openssl/openssl/issues/33831.

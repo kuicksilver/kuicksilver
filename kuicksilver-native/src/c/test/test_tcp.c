@@ -3219,8 +3219,8 @@ static void test_tls12_gcm_nonce_policy(void) {
 static void test_tls12_gcm_nonce_is_the_sequence_number(void) {
     SECTION("tcp_tls12_gcm_nonce_is_the_sequence_number");
     /* RFC 9325 section 7.2.1 (RECOMMENDED): "TLS 1.2 implementations use the 64-bit sequence number to populate the
-       nonce_explicit part of the GCM nonce". OpenSSL 4.1.0 starts the invocation field at random; the bundled OpenSSL
-       carries patch 12 (openssl-4.1.0-tls12-gcm-nonce-sequence.patch), so records 0 (Finished), 1 and 2 (application data)
+       nonce_explicit part of the GCM nonce". OpenSSL 4.1 starts the invocation field at random; the bundled OpenSSL
+       carries patch 8 (openssl-4.1.1-tls12-gcm-nonce-sequence.patch), so records 0 (Finished), 1 and 2 (application data)
        of each side carry the nonces 0, 1, 2, for both AES-GCM suites, and a second connection starts at 0 again (a new
        key). A bundled build without the patch fails here. A system OpenSSL (KSL_SYSTEM_OPENSSL) has no patch: a probe
        connection tells which library this is, and an unpatched one is reported and held to what RFC 5288 section 3 and
@@ -3237,7 +3237,7 @@ static void test_tls12_gcm_nonce_is_the_sequence_number(void) {
     if (system_openssl && !sequence)
         printf(
             "  NOTE: system OpenSSL %s starts the TLS 1.2 AES-GCM nonce at random: RFC 9325 section 7.2.1 is met only "
-            "with the bundled OpenSSL (patch 12)%s\n",
+            "with the bundled OpenSSL (patch 8)%s\n",
             OpenSSL_version(OPENSSL_VERSION), lenient ? "" : "; KSL_TEST_STRICT_GCM_NONCE=1: failing");
     for (int round = 0; round < 4; round++) {
         uint64_t v[2][3] = {{9, 9, 9}, {9, 9, 9}};

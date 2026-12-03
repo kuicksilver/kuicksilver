@@ -738,7 +738,7 @@ class RevocationTest {
     }
 
     /**
-     * The bound of the carried OpenSSL patch 11 (CVE-2026-121482, ADR-0019): a leaf with 17 relative CRL distribution points,
+     * The bound of OpenSSL 4.1.1's fix of CVE-2026-121482 (ADR-0019): a leaf with 17 relative CRL distribution points,
      * one more than upstream's MAX_DP_NAMES, against a configured CRL of its issuer with an issuingDistributionPoint. OpenSSL
      * refuses it with X509_V_ERR_UNSPECIFIED (internal_error, as if ksl had failed); ksl reports it as a configured CRL that
      * cannot be used for the certificate: [VerifyReason.UnknownRevocationStatus] and unknown_ca (48), fail closed.

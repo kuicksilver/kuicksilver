@@ -166,7 +166,7 @@ operating system.
 
 - **Branch.** OpenSSL 4.1.x from 0.3.0, and the 4.2 LTS branch once it is released (planned by OpenSSL for April 2027;
   [ADR-0019](adr/0019-openssl-4-and-ech.md)): Encrypted Client Hello needs OpenSSL 4, and 3.5 LTS has none. The pin,
-  **4.1.0** today, is in `gradle/openssl.toml` together with the tarball's SHA-256 and the fingerprint of the OpenSSL
+  **4.1.1** today, is in `gradle/openssl.toml` together with the tarball's SHA-256 and the fingerprint of the OpenSSL
   release signing key; the build verifies both before compiling (`tools/openssl/fetch.sh`). Its libcrypto contains zlib and brotli for TLS
   certificate compression, pinned in `gradle/compression-libs.toml` and verified the same way (brotli, which signs no
   release, by its SHA-256, the tag and tree checked against the repository when the pin changes; [ADR-0025](adr/0025-zlib-and-brotli-in-libcrypto.md)).

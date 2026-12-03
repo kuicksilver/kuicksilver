@@ -1,9 +1,11 @@
-OpenSSL 4.1.0: the TLS 1.2 AES-GCM nonce_explicit starts at a random value, not the record sequence number
+OpenSSL 4.1.1: the TLS 1.2 AES-GCM nonce_explicit starts at a random value, not the record sequence number
 
-Kuicksilver's own code, the twelfth patch carried under ADR-0019 (docs/adr/0019-openssl-4-and-ech.md), applied after
-openssl-4.1.0-crl-dp-dos.patch; pinned by its SHA-256 in gradle/openssl.toml as patch_12, applied by
+Kuicksilver's own code, the eighth patch carried under ADR-0019 (docs/adr/0019-openssl-4-and-ech.md), applied after
+openssl-4.1.1-ech-alpn-padding.patch; pinned by its SHA-256 in gradle/openssl.toml as patch_8, applied by
 tools/openssl/apply-patch.pl to the verified tarball, and dropped with the first OpenSSL release that fixes it (an
 upstream issue is drafted, not filed).
+Rebased from 4.1.0 to OpenSSL 4.1.1 on 2026-12-03 (hunks unchanged), when 4.1.1 made the carried patches 1, 2, 10 and 11
+unnecessary.
 
 The gap: RFC 9325 section 7.2.1 (RECOMMENDED): "TLS 1.2 implementations use the 64-bit sequence number to populate the
 nonce_explicit part of the GCM nonce" (RFC 5288 section 3 allows any value that is unique per key). The TLS 1.2 record

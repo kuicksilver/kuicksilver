@@ -248,7 +248,7 @@ int ksl_ech_set_config_list(ksl_ssl *s, const uint8_t *data, size_t len) {
         ksl_ssl_set_error(s, KSL_E_TOO_LATE, "ksl: ECH is set once, before the handshake starts");
         return KSL_ERROR;
     }
-    /* OpenSSL 4.1.0 bug A (ADR-0019): a client custom extension that declines to be sent breaks the ECH ClientHello; the only one
+    /* OpenSSL 4.1 bug A (ADR-0019): a client custom extension that declines to be sent breaks the ECH ClientHello; the only one
        ksl registers (ksl_tcp_abort's) is on contexts that allow TLS 1.2, which ECH never needs */
     if (s->owner->abort_ext) {
         ksl_ssl_set_error(
@@ -453,7 +453,7 @@ int ksl_ech_retry_configs(ksl_ssl *s, uint8_t *out, size_t cap, size_t *len) {
 /* A client handshake that completed (ksl_drive). RFC 9849 section 5: an encrypted_client_hello extension in EncryptedExtensions
    answers only the outer ClientHello; "If the server sent this extension in response to the inner variant, then the client MUST
    abort with an unsupported_extension alert". Section 6.2.1: after GREASE "the client MUST check the extension syntactically and
-   abort the connection with a decode_error alert if it is invalid". The fifth carried patch of ADR-0019 has OpenSSL abort at the
+   abort the connection with a decode_error alert if it is invalid". The third carried patch of ADR-0019 has OpenSSL abort at the
    EncryptedExtensions with those alerts, over TCP and QUIC; this is the second line, for an OpenSSL without it: the session
    fails before it is reported established, over QUIC with that alert (the CONNECTION_CLOSE takes it from last_alert), over TCP
    without one (the client's Finished is written, and OpenSSL 4.1 has no call to send an alert afterwards). */
@@ -481,7 +481,7 @@ int ksl_ech_check_done(ksl_ssl *s) {
 }
 
 /* A client handshake that failed (ksl_drive): after our ech_required, the ECH errors RFC 9849 has the client report instead of a
-   rejection. The fifth and sixth carried patches of ADR-0019 have OpenSSL abort before ech_required with the alert the section names
+   rejection. The third and fourth carried patches of ADR-0019 have OpenSSL abort before ech_required with the alert the section names
    (over TCP and QUIC), and this never runs then; it is the second line, for an OpenSSL without them: over QUIC the alert is the one
    the section names (the CONNECTION_CLOSE takes it from last_alert), over TCP OpenSSL wrote ech_required already, and the message
    names the error. */
@@ -546,7 +546,7 @@ int ksl_ech_inner_versions_ok(SSL *ssl) {
 }
 
 /* RFC 9849 section 6.2.1: a GREASE ECH extension sets "the cipher_suite field to a supported HpkeSymmetricCipherSuite. The
-   selection SHOULD vary, so that all plausible configurations are exercised"; OpenSSL 4.1.0 sends its default suite
+   selection SHOULD vary, so that all plausible configurations are exercised"; OpenSSL 4.1 sends its default suite
    (HKDF-SHA256, AES-128-GCM) every time, a fixed mark among clients that vary it. Each GREASE handshake takes one of the suites a
    Kuicksilver client uses with a real ECHConfig (HKDF-SHA256 with AES-128-GCM, AES-256-GCM or ChaCha20-Poly1305; X25519, the KEM
    of RFC 9849's mandatory suite), at random. Set when the handshake starts, not at ksl_ssl_new: SSL_ech_set1_grease_suite marks
