@@ -660,13 +660,6 @@ io.kuicksilver.ktor.server.h1.HeadLimitedInput.awaitContent | kotlinx.io.Source.
 io.kuicksilver.ktor.server.h1.HeadLimitedInput.awaitContent | kotlinx.io.Source.readAtMostTo | 1
 io.kuicksilver.ktor.server.h1.ServerPipelineKt$startH1Pipeline$1.invokeSuspend | java.util.Collection.add | 1
 io.kuicksilver.ktor.server.h1.ServerPipelineKt$startH1Pipeline$1.invokeSuspend | kotlinx.coroutines.Job.join | 1
-io.kuicksilver.ktor.server.h1.ServerPipelineKt.copyToClient-exY8QGI | io.ktor.utils.io.ByteReadChannel.awaitContent | 1
-io.kuicksilver.ktor.server.h1.ServerPipelineKt.copyToClient-exY8QGI | io.ktor.utils.io.ByteReadChannel.getReadBuffer | 1
-io.kuicksilver.ktor.server.h1.ServerPipelineKt.copyToClient-exY8QGI | io.ktor.utils.io.ByteReadChannel.isClosedForRead | 1
-io.kuicksilver.ktor.server.h1.ServerPipelineKt.copyToClient-exY8QGI | io.ktor.utils.io.ByteWriteChannel.getWriteBuffer | 1
-io.kuicksilver.ktor.server.h1.ServerPipelineKt.copyToClient-exY8QGI | kotlin.jvm.functions.Function1.invoke | 1
-io.kuicksilver.ktor.server.h1.ServerPipelineKt.copyToClient-exY8QGI | kotlinx.io.RawSink.write | 1
-io.kuicksilver.ktor.server.h1.ServerPipelineKt.copyToClient-exY8QGI | kotlinx.io.Source.transferTo | 1
 io.kuicksilver.ktor.server.h1.ServerPipelineKt.pipelineWriterLoop-QkTvx9o | io.ktor.utils.io.ByteWriteChannel.cancel | 1
 io.kuicksilver.ktor.server.h1.ServerPipelineKt.pipelineWriterLoop-QkTvx9o | java.lang.Number.intValue | 4
 io.kuicksilver.ktor.server.h1.ServerPipelineKt.pipelineWriterLoop-QkTvx9o | java.util.concurrent.atomic.AtomicReferenceFieldUpdater.get | 4
@@ -678,6 +671,10 @@ io.kuicksilver.ktor.server.h1.ServerPipelineKt.skipEmptyLines | kotlinx.io.Sourc
 io.kuicksilver.ktor.server.h1.ServerPipelineKt.skipEmptyLines | kotlinx.io.Source.getBuffer | 2
 io.kuicksilver.ktor.server.h1.ServerPipelineKt.skipEmptyLines | kotlinx.io.Source.skip | 2
 io.kuicksilver.ktor.server.h2.H2Response.send | java.lang.Number.intValue | 1
+io.kuicksilver.ktor.server.h2.H2UpgradeResponse.respondUpgrade | java.util.Collection.add | 1
+io.kuicksilver.ktor.server.h2.H2UpgradeResponse.respondUpgrade | java.util.Iterator.hasNext | 1
+io.kuicksilver.ktor.server.h2.H2UpgradeResponse.respondUpgrade | java.util.Iterator.next | 1
+io.kuicksilver.ktor.server.h2.H2UpgradeResponse.respondUpgrade | java.util.Set.contains | 1
 io.kuicksilver.quic.ConnectionCore.<init> | java.util.Iterator.hasNext | 1
 io.kuicksilver.quic.ConnectionCore.<init> | java.util.Iterator.next | 1
 io.kuicksilver.quic.KslDatagramIo$Companion.receiveInSlices$io_kuicksilver_kuicksilver_quic | java.lang.Number.intValue | 1
