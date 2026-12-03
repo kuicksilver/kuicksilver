@@ -76,9 +76,10 @@ class StreamStateTest {
      * RST_STREAM NO_ERROR on a stream whose complete response is still queued (its END_STREAM not written yet: a server's
      * WebSocket over HTTP/2 stopped at once at a server stop, RFC 8441 section 5) goes out after the response's last frame,
      * as [releasedRequestStillSendingIsStoppedWithNoErrorAfterTheResponse] does for a release. Before, the reset dropped
-     * the queued END_STREAM (section 5.4.2: a reset drops what is queued) and the client saw the stream stopped without
-     * the response's end (ServerWebSocketH2Test.negative_stopReleasesTheEndHeldForPongs on Android, a slow writer). A client
-     * that ended its side meanwhile closed the stream both ways: no RST_STREAM goes out then (section 5.1).
+     * the queued END_STREAM (RST_STREAM is the last frame, section 5.4.2, so what is queued is dropped) and the client saw
+     * the stream stopped without the response's end (ServerWebSocketH2Test.negative_stopReleasesTheEndHeldForPongs on
+     * Android, a slow writer). A client that ended its side meanwhile closed the stream both ways: no RST_STREAM goes out
+     * then (section 5.1).
      */
     private fun noErrorResetAfterTheQueuedResponse(client: ClientSide) {
         val p = RawH2Peer(Role.SERVER)
