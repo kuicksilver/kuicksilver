@@ -306,6 +306,7 @@ internal class H2Runtime(
 
     private inline fun <T> withCore(block: H2ConnectionCore.() -> T): T {
         var wantsWrite = false
+        var dropped = false
         try {
             return lock.withLock {
                 try {
@@ -313,13 +314,24 @@ internal class H2Runtime(
                 } finally {
                     // wantsWrite first: finding DATA that waits can give connection window back and wake writers
                     wantsWrite = core.wantsWrite || core.isClosed
+                    if (core.queuedDropped != queuedDroppedSeen) {
+                        queuedDroppedSeen = core.queuedDropped
+                        dropped = true
+                    }
                     takeEventsLocked()
                 }
             }
         } finally {
+            // frames the core dropped from a queue (the peer's reset of a stream whose END_STREAM was still queued, a
+            // connection error) are never written: the waits for them look again ([awaitQueuedWritten]); a stream complete
+            // both ways is not failed, so nothing else wakes them
+            if (dropped) written.update { it + 1 }
             afterCore(wantsWrite)
         }
     }
+
+    /** The core's [H2ConnectionCore.queuedDropped] as [withCore] last saw it. Under [lock]. */
+    private var queuedDroppedSeen = 0L
 
     /**
      * [withCore] for a call the core may refuse because the stream ended under us (IllegalStateException from
@@ -808,6 +820,9 @@ internal class H2Runtime(
         onChange()
     }
 
+    /** The writer ended (drained, failed or cancelled with the transport's loss): nothing queued is written any more. */
+    @Volatile private var writerOver = false
+
     /** Why this side ended the connection with a connection error the transport reported ([transportFailed]), and its reason. */
     @Volatile private var localError: Pair<Throwable, String>? = null
 
@@ -838,6 +853,10 @@ internal class H2Runtime(
         } catch (e: Throwable) {
             lost(e)
         } finally {
+            // nothing queued is written from now on: the waits for the writer ([awaitQueuedWritten], a body's END_STREAM
+            // behind its last DATA) look again, before the transport's close below, which may take its bound
+            writerOver = true
+            written.update { it + 1 }
             // RFC 9113 section 5.4.1 and 6.8: the last GOAWAY is in the output; a transport that is still sound is closed
             // in order behind it (a hard close would drop what the transport has not sent yet)
             closeTransportOnce(graceful = drained && (transportLost == null || lostInOrder))
@@ -1076,13 +1095,16 @@ internal class H2Runtime(
     /**
      * Suspends until nothing of [s] waits in the core's queue: what it queued (its END_STREAM) was handed to the transport
      * by the writer, which writes in order, so a RST_STREAM queued after this returns goes out after it. A reset drops
-     * what is still queued (RFC 9113 section 5.4.2: it is the stream's last frame). At once for a stream that is gone; the
-     * caller bounds the wait (a transport that takes nothing more).
+     * what is still queued (RFC 9113 section 5.4.2: it is the stream's last frame). At once for a stream that is gone, and
+     * once the writer is over ([writerOver]: the transport was lost or closed, nothing queued is written any more); the
+     * caller bounds the wait (a transport that takes nothing more). The peer's reset of a stream that ended both ways, or
+     * a connection error, drops its queue without failing it (it is complete): [withCore] wakes this wait then, as the
+     * writer's end does, since no stream failure will.
      */
     suspend fun awaitQueuedWritten(s: StreamRt) {
         while (true) {
             val seen = written.value
-            if (!lock.withLock { core.hasQueued(s.id) }) return
+            if (writerOver || !lock.withLock { core.hasQueued(s.id) }) return
             written.first { it != seen }
         }
     }

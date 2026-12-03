@@ -1127,8 +1127,15 @@ internal class H2ConnectionCore(
         if (n > 0 && !closed) creditConnection(n, lastNow)
     }
 
+    /**
+     * How many times frames waiting in a stream's queue were dropped without being written (a reset, a connection error):
+     * the driver wakes whoever waits for them to be written, which no write will now.
+     */
+    internal var queuedDropped = 0L
+
     /** Drops what [s] still had to send; DATA that was never written gives its window back to the connection. */
     internal fun dropQueued(s: H2Stream) {
+        if (s.out.isNotEmpty()) queuedDropped++
         var refund = 0L
         for (item in s.out) if (item is OutItem.Data && item.connCharged) refund += item.length // a waiting one gave it back
         s.out.clear()
