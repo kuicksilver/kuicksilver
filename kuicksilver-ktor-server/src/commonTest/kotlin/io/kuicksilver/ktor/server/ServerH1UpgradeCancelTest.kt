@@ -210,7 +210,11 @@ class ServerH1UpgradeCancelTest {
                 })
             server.startSuspend(false)
             try {
-                val port = server.engine.resolvedConnectors().first().port
+                val port =
+                    server.engine
+                        .resolvedConnectors()
+                        .first()
+                        .port
                 val read =
                     runCatching {
                         withTimeout(20.seconds) {
