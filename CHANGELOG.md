@@ -3560,6 +3560,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   4291 section 2.5.5.2), as it does an all-zero one; before, the JVM read it as an IPv4 address (and probed it on an IPv6
   path) while Kotlin/Native kept it as IPv6, and encoding such parameters again failed (found by the
   `quic.transportParameters` fuzz target; only our own parameters are encoded, so a peer could not trigger the failure).
+  `PreferredAddress` now refuses such an address as its `ipv6` on every platform: the JVM already did (it reads it as
+  IPv4), while a Kotlin/Native server advertised it.
 QUIC loss recovery and congestion control (RFC 9002 review):
 
 - A PTO probe owed in a packet number space that was then discarded (a server's Initial probe held back by its

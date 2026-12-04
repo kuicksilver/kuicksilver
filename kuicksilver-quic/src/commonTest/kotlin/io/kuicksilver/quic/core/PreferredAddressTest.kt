@@ -399,6 +399,17 @@ class PreferredAddressTest {
     }
 
     /**
+     * An IPv4-mapped address is refused as ipv6 on every platform: clients take it for no IPv6 address (RFC 4291 section
+     * 2.5.5.2), so a server advertising it offered nothing. The JVM reads it as IPv4 (the family check refuses it); Kotlin/Native
+     * kept its 16 bytes and the server advertised it.
+     */
+    @Test fun negative_v4MappedIsNoIpv6PreferredAddress() {
+        val e = assertFailsWith<IllegalArgumentException> { PreferredAddress(null, InetSocketAddress("::ffff:192.0.2.1", 4433)) }
+        assertTrue(e.message!!.startsWith("ipv6 is "), e.message)
+        assertTrue(e.message!!.endsWith("192.0.2.1"), e.message)
+    }
+
+    /**
      * A host name is refused naming that name, on every platform, and never looked up for the message: on Kotlin/Native
      * the literal was built with `resolveAddress()`, a `getaddrinfo` call that failed for a name that does not resolve.
      * On the JVM and Android java.net resolves a name when the address is built (a real DNS query), so this test does not

@@ -15,7 +15,7 @@ import io.kuicksilver.quic.core.AddressClass
  * (threat-model 3.14).
  *
  * @property ipv4 The IPv4 address and port, or null when none is offered.
- * @property ipv6 The IPv6 address and port, or null when none is offered.
+ * @property ipv6 The IPv6 address and port, or null when none is offered; not an IPv4-mapped address (`::ffff:0:0/96`).
  */
 @ExperimentalKuicksilverApi
 public class PreferredAddress internal constructor(
@@ -44,7 +44,11 @@ public class PreferredAddress internal constructor(
             require(!AddressClass.isUnsafeDestination(it, originLocal = true)) { "ipv4 is unspecified, multicast or broadcast" }
         }
         ipv6?.let {
-            require(AddressClass.ipBytes(it).size == 16) { "ipv6 is not an IPv6 literal: ${it.ipLiteral()}" }
+            val ip = AddressClass.ipBytes(it)
+            require(ip.size == 16) { "ipv6 is not an IPv6 literal: ${it.ipLiteral()}" }
+            // ::ffff:0:0/96 names an IPv4 host (RFC 4291 section 2.5.5.2): its place is ipv4, and clients take it for no IPv6
+            // address. The JVM already reads it as IPv4 (refused above); Kotlin/Native keeps 16 bytes
+            require(!AddressClass.isV4Mapped(ip)) { "ipv6 is an IPv4-mapped address, which belongs in ipv4: ${it.ipLiteral()}" }
             require(it.port in 1..65535) { "ipv6 needs a port" }
             require(
                 !AddressClass.isReflectivePort(it.port),
