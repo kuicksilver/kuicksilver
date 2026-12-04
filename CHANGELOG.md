@@ -2176,10 +2176,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   orderly close instead of after the close wait. The HTTP/3 server also aborts a call cancelled while its end is held for
   the client's Close (the server's Close went first) with `H3_REQUEST_CANCELLED` both ways, STOP_SENDING first, before
   the guard stops; before, the cancellation skipped that cleanup and the stream got neither a reset nor a FIN.
-- Ktor server: an HTTP/1.1 upgrade that failed (an exception, not a cancellation) cancels its connection's output
-  instead of ending it in order, so the failed session is not presented as whole.
+- Ktor server: an HTTP/1.1 upgrade that failed (an exception, not a cancellation) now cancels its connection's output:
+  a reset on plain TCP, an `internal_error` alert and then the FIN over TLS; before, the engine ended the output in
+  order, and the client read the 101 and the session's bytes followed by a clean end, as if the session had ended whole.
+  The cleanup after an HTTP/1.1 upgrade (the frame guard stopped, the permessage-deflate state freed, the input
+  cancelled) now also runs when ending the output throws; before, that exception skipped it.
 - Ktor server: a WebSocket over HTTP/2 whose upgrade failed (an exception, not a cancellation) is reset with `CANCEL`
-  (RFC 8441 section 5); before, the engine ended the stream in order and waited the close wait for the client's
+  (RFC 8441 section 5); before, the engine ended the stream in order and waited the close wait (5 s) for the client's
   END_STREAM.
 - Ktor server: a WebSocket over HTTP/3 whose upgrade failed (an exception, not a cancellation) is aborted with
   `H3_REQUEST_CANCELLED` both ways (RFC 9220 section 3); before, the engine ended the stream in order and waited the
