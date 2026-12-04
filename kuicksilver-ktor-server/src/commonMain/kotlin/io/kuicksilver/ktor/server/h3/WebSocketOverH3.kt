@@ -163,10 +163,15 @@ internal class H3UpgradeResponse(
             // section 3 has "RST exceptions" as a stream error of type H3_REQUEST_CANCELLED, so both directions are aborted
             // with it, STOP_SENDING first (RFC 9114 section 4.1.1), never left with neither a FIN nor a reset. A session
             // whose writer ended inside a frame (the guard resets that already) gets no FIN after the cut frame: the same
-            // reset, both directions. Before the guard stops, so that nothing else stops the client's direction first
-            // (RFC 9000 section 3.5: a STOP_SENDING's code is the first one sent)
+            // reset, both directions. So does a session that failed (its output cancelled with a cause, at a frame
+            // boundary: Ktor's writer failed or the client stopped our direction), as over HTTP/2: a failed session is not
+            // an orderly closure (RFC 9220 section 3). Before the guard stops, so that nothing else stops the client's
+            // direction first (RFC 9000 section 3.5: a STOP_SENDING's code is the first one sent)
             val aborted =
-                heldEndCancelled != null || !currentCoroutineContext().isActive || sessionOutput?.isWebSocketFrameCut() == true
+                heldEndCancelled != null ||
+                    !currentCoroutineContext().isActive ||
+                    stream.output.closedCause != null ||
+                    sessionOutput?.isWebSocketFrameCut() == true
             if (aborted) {
                 runCatching { stream.stopSending(Http3ErrorCode.REQUEST_CANCELLED) }
                 runCatching { stream.reset(Http3ErrorCode.REQUEST_CANCELLED) }

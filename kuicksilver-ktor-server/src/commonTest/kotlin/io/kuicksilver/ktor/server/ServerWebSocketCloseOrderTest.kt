@@ -9,6 +9,8 @@ import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.network.sockets.openReadChannel
 import io.ktor.network.sockets.openWriteChannel
 import io.ktor.server.application.install
+import io.ktor.server.response.respond
+import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import io.ktor.server.websocket.WebSockets
 import io.ktor.server.websocket.webSocket
@@ -643,6 +645,67 @@ class ServerWebSocketCloseOrderTest {
                         withTimeout(5.seconds) { callJob.await() }.cancel()
                         // well within the close wait (5 s), after which the client would be stopped with H3_NO_ERROR
                         assertEquals(Http3ErrorCode.REQUEST_CANCELLED, withTimeout(3.seconds) { stopped.await() })
+                    }
+                } finally {
+                    c.close()
+                }
+            } finally {
+                ep.close()
+                server.stop(100, 500)
+            }
+        }
+
+    /** An upgrade whose session writes one whole frame and then fails its output with a cause, at that frame boundary. */
+    private object FailingAtABoundary : io.ktor.http.content.OutgoingContent.ProtocolUpgrade() {
+        override suspend fun upgrade(
+            input: ByteReadChannel,
+            output: io.ktor.utils.io.ByteWriteChannel,
+            engineContext: kotlin.coroutines.CoroutineContext,
+            userContext: kotlin.coroutines.CoroutineContext,
+        ): kotlinx.coroutines.Job =
+            kotlinx.coroutines.CoroutineScope(engineContext).launch {
+                output.writeFully(byteArrayOf(0x81.toByte(), 1, 'a'.code.toByte())) // a whole Text frame
+                output.flush()
+                output.cancel(kotlinx.io.IOException("the session failed"))
+            }
+    }
+
+    /**
+     * Reads the server's direction of [st] to its end; returns the RESET_STREAM code it ended with, null for a FIN.
+     */
+    private suspend fun resetCodeOf(st: QuicStream): Long? {
+        val b = ByteArray(4096)
+        while (true) {
+            val n =
+                try {
+                    st.input.readAvailable(b, 0, b.size)
+                } catch (e: Throwable) {
+                    val reset = generateSequence(e) { it.cause }.filterIsInstance<io.kuicksilver.quic.QuicException.StreamError.Reset>()
+                    return assertNotNull(reset.firstOrNull(), "the server's direction ended with $e").code
+                }
+            if (n < 0) return st.input.closedCause?.let { e -> error("the server's direction ended with $e") }
+        }
+    }
+
+    /**
+     * A session whose output failed with a cause at a frame boundary (Ktor's writer failed) is no orderly closure (RFC 9220
+     * section 3): both directions are aborted with H3_REQUEST_CANCELLED, STOP_SENDING included (RFC 9114 section 4.1.1),
+     * as over HTTP/2 (CANCEL). Before, the engine took the failed output for an orderly end and the client's direction was
+     * stopped with H3_NO_ERROR.
+     */
+    @Test fun negative_h3SessionFailedAtAFrameBoundaryAbortsWithRequestCancelled() =
+        h3ServerTest {
+            val (server, port) = tlsServer { routing { get("/fail") { call.respond(FailingAtABoundary) } } }
+            val ep = Http3Endpoint.bind(InetSocketAddress("127.0.0.1", 0))
+            try {
+                val c = ep.connect(InetSocketAddress("127.0.0.1", port), ServerFixtures.clientTls(alpn = listOf("h3")))
+                try {
+                    c.peerSettings.filterNotNull().first()
+                    val st = rawExtendedConnect(c.quic, "websocket", "/fail", listOf("sec-websocket-version" to "13"))
+                    coroutineScope {
+                        val stopped = async { st.awaitSendStopped() }
+                        assertEquals(Http3ErrorCode.REQUEST_CANCELLED, withTimeout(5.seconds) { stopped.await() }, "STOP_SENDING")
+                        assertEquals(Http3ErrorCode.REQUEST_CANCELLED, withTimeout(5.seconds) { resetCodeOf(st) }, "RESET_STREAM")
                     }
                 } finally {
                     c.close()
