@@ -65,7 +65,7 @@ Search this page for the exact text or code you see; the table sends you to the 
 | clients get HTTP/2 where they got HTTP/1.1, WebSockets arrive over HTTP/2 | [HTTP/2 after upgrading](#http2-instead-of-http11-after-upgrading) |
 | the warning "QUIC per-IP limit (<n>) reached for <address>; …" | [the per-IP limit](#quic-per-ip-limit-reached) |
 | the client's warning "HTTP/3 to <origin> failed (<reason>); using TCP for <duration>. See response.kuicksilverDiagnostics" | [the client never uses HTTP/3](#the-ktor-client-never-uses-http3-or-stops-using-it) |
-| the server's error "accepting ended, the listener is closed", "accepting failed", "the TCP selector died"; one TCP port refuses connections while the others work | [a TCP connector stops accepting](#a-tcp-connector-stops-accepting) |
+| the server's error "accepting ended, the listener is closed", "accepting ended by a cancellation not the server's", "accepting failed", "the TCP selector died"; one TCP port refuses connections while the others work; the client's error "the TCP selector died" | [a TCP connector stops accepting](#a-tcp-connector-stops-accepting) |
 
 ## Getting more information
 
@@ -1067,12 +1067,18 @@ internal certificate or forwards absolute `https://` targets, turn the check off
 
 ### A TCP connector stops accepting
 
-The server logs an ERROR "<connector>: accepting ended, the listener is closed: …", "<connector>: accepting failed, the
-listener is closed: …" or "<connector>: the TCP selector died, the connector accepts no more connections: …", and that
-port refuses new connections while the server and its other connectors keep running. The connector's accept loop met a
-failure it cannot recover from: on the JVM and Android, the ktor-network selector its sockets wait on closed or its
-selection loop failed (the error names the cause), and the connections on it fail too. The connector is not reopened;
-restart the server. Earlier builds let such a failure reach the thread's uncaught exception handler, which kills an
+The server logs an ERROR "<connector>: accepting ended, the listener is closed: …", "<connector>: accepting ended by a
+cancellation not the server's, the listener is closed: …", "<connector>: accepting failed, the listener is closed: …" or
+"<connector>: the TCP selector died, the connector accepts no more connections: …", and that port refuses new
+connections while the server and its other connectors keep running. The connector's accept loop met a failure it cannot
+recover from: on the JVM and Android, the ktor-network selector its sockets wait on closed or its selection loop failed
+(the error names the cause), and the connections on it fail too. A connector at `tcp { maxConnections }` when its
+selector dies waits for a free slot first: its listener stays open until a connection ends, then closes. The connector
+is not reopened; restart the server.
+
+The Ktor client logs the ERROR "the TCP selector died, the engine's TCP connections fail from now on: …" through its
+`observability { logger }` when the same happens to its selector: every TCP connection of that engine fails from then on
+(HTTP/3 is not affected). Close that `HttpClient` and create a new one. Earlier builds let such a failure reach the thread's uncaught exception handler, which kills an
 Android process. A health check that probes one port does not see the others: probe each TCP port the server listens on.
 
 ### A PROXY protocol connector resets connections

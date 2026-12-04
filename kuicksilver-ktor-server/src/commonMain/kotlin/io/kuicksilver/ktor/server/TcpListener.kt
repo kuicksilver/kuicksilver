@@ -281,6 +281,7 @@ internal fun KuicksilverApplicationEngine.startTcp(
                     val perIpRefusals = RefusalReporter(ACCEPT_FAILURE_LOG_INTERVAL) { log.warn("${l.config}: $it") }
                     val untrustedRefusals = RefusalReporter(ACCEPT_FAILURE_LOG_INTERVAL) { log.warn("${l.config}: $it") }
                     val proxyProtocol = l.proxyProtocol
+                    var fatal = false
                     try {
                         // the checks cheapest first: a slot of tcp { maxConnections } before accept (none free: the backlog
                         // holds the client), tcp { maxConnectionsPerIp } right after it (no lock, no suspension), then the HTTP/2
@@ -579,8 +580,13 @@ internal fun KuicksilverApplicationEngine.startTcp(
                         }
                         coroutineContext.cancel()
                     } catch (e: Throwable) {
-                        // a virtual machine error (out of memory, stack overflow) is not hidden
-                        if (e.isVirtualMachineError()) throw e
+                        // a virtual machine error (out of memory, stack overflow) is not hidden, nor held up: the connections
+                        // are cancelled and not waited for (a join in a cancelled coroutine would replace it with a cancellation)
+                        if (e.isVirtualMachineError()) {
+                            fatal = true
+                            coroutineContext.cancel()
+                            throw e
+                        }
                         // the last resort, as for the connections: a failure thrown out of this coroutine reaches no handler
                         // (the server job is a root), which crashes the process on Android and aborts it on Kotlin/Native
                         logGuarded { log.error("${l.config}: accepting failed, the listener is closed: $e", e) }
@@ -589,7 +595,7 @@ internal fun KuicksilverApplicationEngine.startTcp(
                         server.close()
                         draining.complete()
                         connections.complete()
-                        connections.join()
+                        if (!fatal) connections.join()
                     }
                 }
             }

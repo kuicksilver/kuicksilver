@@ -2170,15 +2170,17 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 ### Fixed
 
 - Ktor server and Ktor client (JVM and Android): a TCP socket whose ktor-network selector closed or died under it now
-  fails with an `IOException`, as a closed socket does. ktor-network ended such a wait in four ways, none an
-  `IOException`: `ClosedSelectorException` or `ClosedSendChannelException` (both `IllegalStateException`s), a
-  `CancellationException` that was not the caller's, or, when its selection loop failed, that failure itself. The
-  server's accept loop rethrew the `ClosedSelectorException`, no handler took it, and the thread's uncaught exception
-  handler killed the Android process (seen once in CI, Android 7.0). Now a listener whose selector is gone closes its
-  socket and logs an ERROR (`accepting ended, the listener is closed`); a selection loop that fails is logged as an ERROR
-  with its cause (`the TCP selector died`; the client engine logs it through its `observability { logger }`), where
-  ktor-network dropped it. Reads, writes and connects waiting on such a selector fail with an `IOException`. The
-  caller's own cancellation stays a cancellation.
+  fails with an `IOException`, as a closed socket does. ktor-network ended such a wait in four ways: `ClosedSelectorException`
+  or `ClosedSendChannelException` (both `IllegalStateException`s), a `CancellationException` that was not the caller's,
+  or, when its selection loop failed, that failure itself. The first three, and the fourth when it is no `IOException`,
+  now become an `IOException`; a loop failure that is an `IOException` reaches the waits registered then as it is (an
+  accept then backs off once and closes the listener at its next attempt). The server's accept loop rethrew the
+  `ClosedSelectorException`, no handler took it, and the thread's uncaught exception handler killed the Android process
+  (seen once in CI, Android 7.0). Now a listener whose selector is gone closes its socket and logs an ERROR (`accepting
+  ended, the listener is closed`), and a selection loop that fails is logged as an ERROR with its cause (`the TCP
+  selector died`; the client engine logs it through its `observability { logger }`), where ktor-network dropped it,
+  unless that failure is itself a cancellation or the loop dies before its first selection. Reads, writes and connects
+  waiting on such a selector fail with an `IOException`. The caller's own cancellation stays a cancellation.
 - Ktor server (all platforms): any other failure of a TCP connector's accept loop, a cancellation that is not the
   server's included, is logged as an ERROR and ends only that connector's accepting; before, it left the loop with no
   handler, which crashes an Android process and aborts a Kotlin/Native one. A virtual machine error still propagates.
