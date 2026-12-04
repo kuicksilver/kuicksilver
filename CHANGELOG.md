@@ -2169,6 +2169,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor server and Ktor client: the WebSocket frame guard no longer cancels the transport's input when it is stopped
+  inside a frame's payload (it copied payloads with ktor-io's `copyTo`, which cancels its source when cancelled). Over
+  HTTP/3 that sent STOP_SENDING with `H3_NO_ERROR`, which could go out ahead of a cancelled call's
+  `H3_REQUEST_CANCELLED` (RFC 9220 section 3; seen once in the Android release gate) or right after the server's FIN of an
+  orderly close instead of after the close wait. The HTTP/3 server also aborts a call cancelled while its end is held for
+  the client's Close (the server's Close went first) with `H3_REQUEST_CANCELLED` both ways, STOP_SENDING first, before
+  the guard stops; before, the cancellation skipped that cleanup and the stream got neither a reset nor a FIN.
 - HTTP/2, Ktor server and Ktor client: a WebSocket over HTTP/2 whose stream failed (the peer's `RST_STREAM`, the
   send-stall deadline, the connection) no longer lets its session's writer run on unbounded. The failed stream ends the
   session's input first, which releases the writer's lead (as the peer's Close does), and the released flushes returned

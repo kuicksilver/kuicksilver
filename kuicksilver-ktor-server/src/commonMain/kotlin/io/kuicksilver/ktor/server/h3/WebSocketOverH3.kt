@@ -29,6 +29,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.CoroutineContext
 import kotlin.io.encoding.Base64
@@ -147,33 +148,47 @@ internal class H3UpgradeResponse(
             upgrade.upgrade(input.channel, out, engineDispatcher, userDispatcher).join()
         } finally {
             stopWatch?.cancel()
-            // the session is over: nothing reads its input any more, so the guard stops right after the held end below,
-            // before it copies what the client still sends into a channel nobody reads; then the extension's state is freed
-            // (the guard inflates with a codec of its own)
             // the stream end the frame guard held for Pongs after the server's Close is ended first, while the guard still
             // reads the client's Pings and Close (RFC 6455 section 5.5.2): a handler that returns right after its Close
-            // (at once in order when the server is stopping, as the wait for the client's FIN below)
-            awaitWebSocketHeldEnd(sessionOutput, stopping)
-            guard.cancel()
-            webSocket?.done()
-            // a call cancelled while the session ran, or while the flush below waits, cannot end the stream in order: RFC
-            // 9220 section 3 has "RST exceptions" as a stream error of type H3_REQUEST_CANCELLED, so both directions are
-            // aborted with it, STOP_SENDING first (RFC 9114 section 4.1.1), never left with neither a FIN nor a reset.
-            // After an orderly end the server's FIN goes at once (RFC 6455 section 5.5.1: "The server MUST close the
-            // underlying TCP connection immediately"; RFC 9220 section 3: "Orderly TCP-level closures are represented as a
-            // FIN bit on the stream"), and the client's FIN is awaited after it, what it still sends read and dropped
-            // (RFC 6455 section 7.1.1: "discarding any trailing bytes"): a client "SHOULD wait for the server to close the
-            // connection" and sends its FIN then. Only a client that has not ended its side within the close wait is
-            // stopped, with H3_NO_ERROR (RFC 9114 section 4.1: the code "SHOULD be used when requesting that the client stop
-            // sending"); one that did gets no STOP_SENDING (RFC 9000 section 3.5: once all stream data was received
-            // "sending a STOP_SENDING frame is unnecessary")
-            // A session whose writer ended inside a frame (the guard resets that already) gets no FIN after the cut frame:
-            // the same reset, both directions
-            if (sessionOutput?.isWebSocketFrameCut() == true) {
+            // (at once in order when the server is stopping, as the wait for the client's FIN below). A call cancelled
+            // meanwhile ends that wait, not the cleanup below
+            val heldEndCancelled =
+                try {
+                    awaitWebSocketHeldEnd(sessionOutput, stopping)
+                    null
+                } catch (e: CancellationException) {
+                    e
+                }
+            // a call cancelled while the session ran, or while its end was held, cannot end the stream in order: RFC 9220
+            // section 3 has "RST exceptions" as a stream error of type H3_REQUEST_CANCELLED, so both directions are aborted
+            // with it, STOP_SENDING first (RFC 9114 section 4.1.1), never left with neither a FIN nor a reset. A session
+            // whose writer ended inside a frame (the guard resets that already) gets no FIN after the cut frame: the same
+            // reset, both directions. Before the guard stops, so that nothing else stops the client's direction first
+            // (RFC 9000 section 3.5: a STOP_SENDING's code is the first one sent)
+            val aborted =
+                heldEndCancelled != null || !currentCoroutineContext().isActive || sessionOutput?.isWebSocketFrameCut() == true
+            if (aborted) {
                 runCatching { stream.stopSending(Http3ErrorCode.REQUEST_CANCELLED) }
                 runCatching { stream.reset(Http3ErrorCode.REQUEST_CANCELLED) }
+            }
+            // the session is over: nothing reads its input any more, so the guard stops, before it copies what the client
+            // still sends into a channel nobody reads; then the extension's state is freed (the guard inflates with a codec
+            // of its own)
+            guard.cancel()
+            webSocket?.done()
+            if (aborted) {
                 stream.input.cancel()
+                heldEndCancelled?.let { throw it }
+                currentCoroutineContext().ensureActive()
             } else {
+                // After an orderly end the server's FIN goes at once (RFC 6455 section 5.5.1: "The server MUST close the
+                // underlying TCP connection immediately"; RFC 9220 section 3: "Orderly TCP-level closures are represented as
+                // a FIN bit on the stream"), and the client's FIN is awaited after it, what it still sends read and dropped
+                // (RFC 6455 section 7.1.1: "discarding any trailing bytes"): a client "SHOULD wait for the server to close the
+                // connection" and sends its FIN then. Only a client that has not ended its side within the close wait is
+                // stopped, with H3_NO_ERROR (RFC 9114 section 4.1: the code "SHOULD be used when requesting that the client
+                // stop sending"); one that did gets no STOP_SENDING (RFC 9000 section 3.5: once all stream data was received
+                // "sending a STOP_SENDING frame is unnecessary"). A call cancelled while the flush waits is aborted as above
                 try {
                     currentCoroutineContext().ensureActive()
                     stream.output.flushAndClose()

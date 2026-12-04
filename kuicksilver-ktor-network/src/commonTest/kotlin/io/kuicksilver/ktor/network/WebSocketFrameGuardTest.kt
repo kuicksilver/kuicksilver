@@ -89,4 +89,51 @@ class WebSocketFrameGuardTest {
             val e = assertFails { out.readBuffer() }
             assertTrue(generateSequence(e) { it.cause }.any { it.message == "connection reset" }, e.stackTraceToString())
         }
+
+    /**
+     * A guard stopped by the end of its session (the engine cancels it once the session is over) leaves the transport's
+     * input as it is, whether it waited for the rest of a frame's payload or for room in its output there: the input is
+     * the engine's, which stops the peer with its own code (RFC 9220 section 3: H3_REQUEST_CANCELLED for a cancelled call)
+     * or reads it to its end after the close (RFC 6455 section 7.1.1). Before, ktor-io's `copyTo` cancelled the input as it
+     * was cancelled, and over HTTP/3 that sent STOP_SENDING with H3_NO_ERROR, which could go out ahead of the engine's
+     * H3_REQUEST_CANCELLED (release gate, Android) or right after the server's FIN of an orderly close.
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun negative_aStoppedGuardLeavesItsInputToTheEngine() =
+        runTest {
+            // 1 KiB of a 2 KiB frame: the guard waits for the rest; 1.5 MiB of a 2 MiB one: it waits for room in its output
+            val frames =
+                listOf(
+                    bytes(0x82, 0x7e, 0x08, 0x00) to 1024,
+                    bytes(0x82, 0x7f, 0, 0, 0, 0, 0, 0x20, 0, 0) to 1536 * 1024,
+                )
+            for ((length, sent) in frames) {
+                val raw = ByteChannel()
+                launch {
+                    raw.writeFully(length)
+                    raw.writeFully(ByteArray(sent))
+                    raw.flush()
+                }
+                val session = kotlinx.coroutines.Job()
+                val ended = kotlinx.coroutines.CompletableDeferred<Unit>()
+                val out =
+                    guardWebSocketInput(
+                        raw,
+                        0,
+                        untilClose = false,
+                        peerMasks = false,
+                        context = coroutineContext + session,
+                        onEnd = { ended.complete(Unit) },
+                    )
+                runCurrent() // the guard is inside the payload
+                assertTrue(!ended.isCompleted, "the guard is still copying the frame of $sent bytes sent")
+                session.cancel()
+                runCurrent()
+                assertTrue(ended.isCompleted, "the guard stopped")
+                assertTrue(raw.closedCause == null && !raw.isClosedForWrite, "the input was cancelled: ${raw.closedCause}")
+                out.cancel(null)
+                raw.cancel(null)
+            }
+        }
 }

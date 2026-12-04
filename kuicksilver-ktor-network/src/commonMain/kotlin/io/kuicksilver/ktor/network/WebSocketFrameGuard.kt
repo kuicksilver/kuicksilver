@@ -6,7 +6,6 @@ package io.kuicksilver.ktor.network
 
 import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
-import io.ktor.utils.io.copyTo
 import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.readByte
 import io.ktor.utils.io.readFully
@@ -463,12 +462,28 @@ private class InputGuard(
         messageBytes += length
         if (text) return textFrame(length, mask, fin)
         out.writeFully(header, 0, headerLength)
-        if (length > 0 && input.copyTo(out, length) < length) {
-            // ktor-io's copyTo stops on an input failed with a cause as at its end, without the cause
-            input.closedCause?.let { throw it }
-            throw EOFException("the stream ended inside a frame")
-        }
+        copyPayload(length)
         out.flush()
+    }
+
+    /**
+     * Hands [length] bytes of the input on as they are, each piece as it arrives. Not with ktor-io's `copyTo`: that cancels
+     * its source when it fails or is cancelled, and the input is the engine's, which stops the peer itself (with its own
+     * code, or after reading to the peer's end). A guard stopped inside a payload cancelled it: over HTTP/3 a STOP_SENDING
+     * with H3_NO_ERROR, which could go out ahead of a cancelled call's H3_REQUEST_CANCELLED (RFC 9220 section 3) or right
+     * after the server's FIN of an orderly close.
+     */
+    private suspend fun copyPayload(length: Long) {
+        val buf = buffer()
+        var left = length
+        while (left > 0) {
+            val n = input.readAvailable(buf, 0, minOf(left, buf.size.toLong()).toInt())
+            // ktor-io's readAvailable answers an input that ended, or failed with a cause, with -1
+            if (n < 0) throw input.closedCause ?: EOFException("the stream ended inside a frame")
+            out.writeFully(buf, 0, n)
+            out.flush()
+            left -= n
+        }
     }
 
     /**

@@ -508,6 +508,89 @@ class ServerWebSocketCloseOrderTest {
             }
         }
 
+    /**
+     * The client's Close followed by the start of a frame it never finishes (RFC 6455 section 5.5.1 forbids it): the
+     * session ends while the frame guard waits inside that frame's payload, and the server then reads and drops the
+     * client's direction to its FIN within the close wait, without STOP_SENDING while the client holds its FIN back.
+     * Before, the guard's end cancelled the stream's input (ktor-io's `copyTo` cancels its source when cancelled) and a
+     * STOP_SENDING with H3_NO_ERROR went right after the server's FIN.
+     */
+    @Test fun negative_h3NoStopSendingWhenTheSessionEndsInsideAClientFrame() =
+        h3ServerTest {
+            val (server, port) = tlsServer { routes() }
+            val ep = Http3Endpoint.bind(InetSocketAddress("127.0.0.1", 0))
+            try {
+                val c = ep.connect(InetSocketAddress("127.0.0.1", port), ServerFixtures.clientTls(alpn = listOf("h3")))
+                try {
+                    c.peerSettings.filterNotNull().first()
+                    val st = rawExtendedConnect(c.quic, "websocket", "/ws", listOf("sec-websocket-version" to "13"))
+                    coroutineScope {
+                        val stopped = async { st.awaitSendStopped() }
+                        assertEquals(1L, readH3Frame(st.input).first, "the 200's HEADERS")
+                        // the Close, then 1 KiB of a 2 KiB masked Binary frame (key 0), in one DATA frame (2-byte varint length)
+                        val ws = clientClose + byteArrayOf(0x82.toByte(), 0xFE.toByte(), 0x08, 0x00, 0, 0, 0, 0) + ByteArray(1024)
+                        st.output.writeFully(byteArrayOf(0, (0x40 or (ws.size shr 8)).toByte(), ws.size.toByte()) + ws)
+                        st.output.flush()
+                        // the server's Close and FIN
+                        while (runCatching { readH3Frame(st.input) }.isSuccess) continue
+                        assertNull(withTimeoutOrNull(SLOW_CLIENT) { stopped.await() }, "STOP_SENDING while the client holds its FIN")
+                        st.output.flushAndClose()
+                        assertNull(withTimeoutOrNull(SLOW_CLIENT) { stopped.await() }, "STOP_SENDING after the client's FIN")
+                    }
+                } finally {
+                    c.close()
+                }
+            } finally {
+                ep.close()
+                server.stop(100, 500)
+            }
+        }
+
+    /**
+     * A call cancelled while the server's end is held for the client's Close (the server's Close went out first, RFC 6455
+     * section 5.5.2) aborts both directions with H3_REQUEST_CANCELLED, STOP_SENDING first (RFC 9220 section 3, RFC 9114
+     * section 4.1.1), at once and not after the close wait. Before, the cancellation ended the engine's wait for the held
+     * end and left the rest of its cleanup undone: the stream got neither a reset nor a FIN, the frame guard went on
+     * reading, and the extension's state was not freed.
+     */
+    @Test fun negative_h3CallCancelledWhileItsEndIsHeldAbortsWithRequestCancelled() =
+        h3ServerTest {
+            val callJob = CompletableDeferred<kotlinx.coroutines.Job>()
+            val (server, port) =
+                tlsServer {
+                    install(WebSockets)
+                    routing {
+                        webSocket("/held") {
+                            callJob.complete(call.coroutineContext[kotlinx.coroutines.Job]!!)
+                            close(CloseReason(CloseReason.Codes.NORMAL, "bye"))
+                        }
+                    }
+                }
+            val ep = Http3Endpoint.bind(InetSocketAddress("127.0.0.1", 0))
+            try {
+                val c = ep.connect(InetSocketAddress("127.0.0.1", port), ServerFixtures.clientTls(alpn = listOf("h3")))
+                try {
+                    c.peerSettings.filterNotNull().first()
+                    val st = rawExtendedConnect(c.quic, "websocket", "/held", listOf("sec-websocket-version" to "13"))
+                    coroutineScope {
+                        val stopped = async { st.awaitSendStopped() }
+                        assertEquals(1L, readH3Frame(st.input).first, "the 200's HEADERS")
+                        val (type, close) = readH3Frame(st.input)
+                        assertEquals(0L to 0x88, type to (close[0].toInt() and 0xff), "the server's Close in a DATA frame")
+                        // the client holds its Close back: the server's end is held, and the call is cancelled meanwhile
+                        withTimeout(5.seconds) { callJob.await() }.cancel()
+                        // well within the close wait (5 s), after which the client would be stopped with H3_NO_ERROR
+                        assertEquals(Http3ErrorCode.REQUEST_CANCELLED, withTimeout(3.seconds) { stopped.await() })
+                    }
+                } finally {
+                    c.close()
+                }
+            } finally {
+                ep.close()
+                server.stop(100, 500)
+            }
+        }
+
     private companion object {
         /** How long the slow clients hold their FIN back: a behaviour under test, not a wait. */
         val SLOW_CLIENT = 500.milliseconds
