@@ -2502,6 +2502,19 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   channel the job's cancellation, then closes it) ended the application's read channel as if the peer had closed; it now
   fails with the kept cancellation. A `withTimeout`'s `TimeoutCancellationException` keeps its type. `JobCancellationCauseTest` and the job-cancellation
   cases of `ServerFailedChannelResponseTest` fail on the previous engine with `-Dkotlinx.coroutines.debug=off`.
+- HTTP/1.1 bodies cut by a cancellation, the rest of the entry above (CI 20, API 24): the client's response body, read
+  in another coroutine than its cancelled call, could still read as complete. ktor-io's `readAvailable` answers -1 for a
+  channel that failed before the read (it throws only to a reader waiting at that moment), so a reader between two reads
+  took the failed body for a whole one; the body now fails every read once it has a cause, as the HTTP/2 and HTTP/3 bodies
+  do. And ktor-io's `copyTo`, which the engines used for a Content-Length body, a close-delimited one and a chunk's data
+  (client response bodies, client uploads, server request bodies, the server's content without the chunked coding and an
+  HTTP/1.1 upgrade's input), ended its output with the job's own `JobCancellationException` when the cancellation landed
+  inside it: dropped outside the coroutines debug mode, the cut read as the body's end (RFC 9112 section 8). The copies
+  now keep the cause (`copyToKeepingCause`, internal), the client's body parser keeps it also when its call is cancelled
+  before it runs, and a response body read to its framed end stays complete when its call ends right after (ktor's
+  `writer {}` had dropped what its reader had not taken yet). `H1CancelledBodyTest`, `H1CancelledBodyCopyTest`,
+  `KeptCopyTest` and `JobCancellationCauseTest.negative_aCancelledCallsBodyFailsInAReaderThatReadsOnAfterTheCallH1` fail
+  on the previous engine with `-Dkotlinx.coroutines.debug=off`.
 - HTTP/1.1 client, a streamed upload the server stopped taking: the call could fail with
   `ClosedByteChannelException` ("connection closed") instead of its `SocketTimeoutException`. The timeout's expiry
   closes the connection under the stalled body, whose write then fails too, and that failure, preferred as the call's

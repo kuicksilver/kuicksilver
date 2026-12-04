@@ -226,9 +226,15 @@ class JobCancellationCauseTest {
     /**
      * A response body read in another coroutine than the call's fails when the call is cancelled, never ends as complete:
      * the engine cancelled it with the call's own cancellation (`callContext[Job].invokeOnCompletion` over HTTP/3, ktor's
-     * body writer over HTTP/1.1), a JobCancellationException that ktor-io dropped outside the debug mode.
+     * body writer over HTTP/1.1), a JobCancellationException that ktor-io dropped outside the debug mode. With
+     * [readAfterTheCallEnded] the reader reads on only once the call's job has ended (the order CI 20 met on API 24, where
+     * the reader was between two reads when the body failed): ktor-io's `readAvailable` answered -1 for a body that had
+     * failed before the read, and the HTTP/1.1 body passed for a complete one.
      */
-    private suspend fun cancelledCall(discovery: Http3Discovery?) {
+    private suspend fun cancelledCall(
+        discovery: Http3Discovery?,
+        readAfterTheCallEnded: Boolean = false,
+    ) {
         val (server, port) =
             testServer {
                 routing {
@@ -250,6 +256,7 @@ class JobCancellationCauseTest {
                     c.prepareGet("https://127.0.0.1:$port/held").execute { r ->
                         val body: ByteReadChannel = r.rawContent
                         val started = CompletableDeferred<Unit>()
+                        val callEnded = CompletableDeferred<Unit>()
                         val reader =
                             readers.async {
                                 val b = ByteArray(8192)
@@ -258,16 +265,28 @@ class JobCancellationCauseTest {
                                     val n = body.readAvailable(b, 0, b.size)
                                     if (n < 0) break
                                     read += n
-                                    if (read >= 5) started.complete(Unit)
+                                    if (read >= 5) {
+                                        started.complete(Unit)
+                                        if (readAfterTheCallEnded) callEnded.await()
+                                    }
                                 }
                                 read
                             }
                         withTimeout(10.seconds) { started.await() }
-                        r.coroutineContext.job.cancel()
+                        val call = r.coroutineContext.job
+                        // the engine's work under the call (the HTTP/1.1 body parser), for the failure's message
+                        val engineJobs = call.children.toList()
+                        call.cancel()
+                        if (readAfterTheCallEnded) {
+                            withTimeout(10.seconds) { call.join() }
+                            callEnded.complete(Unit)
+                        }
                         withTimeout(10.seconds) { reader.join() } // a reader that hangs fails the test here
                         assertNotNull(
                             reader.getCompletionExceptionOrNull(),
-                            "the body of a cancelled call read as complete: ${if (reader.isCancelled) "" else reader.getCompleted()} bytes",
+                            "the body of a cancelled call read as complete: " +
+                                "${if (reader.isCancelled) "" else reader.getCompleted()} bytes; " +
+                                "the body's cause ${body.closedCause}; the call's job $call; its jobs at the cancel $engineJobs",
                         )
                         assertKept(body.closedCause, "the cancelled call's body")
                         checked = true
@@ -284,6 +303,12 @@ class JobCancellationCauseTest {
     @Test fun negative_aCancelledCallsBodyFailsInAnotherReaderH1() = clientTest { cancelledCall(null) }
 
     @Test fun negative_aCancelledCallsBodyFailsInAnotherReaderH3() = h3Test { cancelledCall(Http3Discovery.H3Only) }
+
+    @Test fun negative_aCancelledCallsBodyFailsInAReaderThatReadsOnAfterTheCallH1() =
+        clientTest { cancelledCall(null, readAfterTheCallEnded = true) }
+
+    @Test fun negative_aCancelledCallsBodyFailsInAReaderThatReadsOnAfterTheCallH3() =
+        h3Test { cancelledCall(Http3Discovery.H3Only, readAfterTheCallEnded = true) }
 
     /** The helper itself: what reaches a ktor channel's reader of a job's cancellation, of our own types and of a timeout. */
     @Test fun keptCauseKeepsOnlyWhatKtorWouldDrop() {

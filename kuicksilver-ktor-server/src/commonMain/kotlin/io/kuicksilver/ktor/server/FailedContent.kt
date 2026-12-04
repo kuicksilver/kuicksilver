@@ -8,9 +8,9 @@ import io.ktor.server.engine.BaseApplicationResponse
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.InternalAPI
-import io.ktor.utils.io.copyTo
 import io.ktor.utils.io.discard
 import io.kuicksilver.io.keptCause
+import io.kuicksilver.ktor.network.copyToKeepingCause
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -75,7 +75,10 @@ internal suspend fun ByteWriteChannel.copyContentFrom(
     val content = readChannel.failureIsNoEnd()
     val copied =
         try {
-            withContext(Dispatchers.Unconfined) { content.copyTo(this@copyContentFrom, length ?: Long.MAX_VALUE) }
+            // kept (copyToKeepingCause): a call cancelled inside ktor's copyTo ended a response channel that is not
+            // KeptCauseWriteChannel (HTTP/1.1 content without the chunked coding, delimited by its length or the close) with
+            // the job's own cancellation, which ktor-io drops outside the coroutines debug mode: a clean end
+            withContext(Dispatchers.Unconfined) { content.copyToKeepingCause(this@copyContentFrom, length ?: Long.MAX_VALUE) }
         } catch (e: IOException) {
             // a channel cancelled together with this call (a writer {} of the call's scope): the call's cancellation, which a
             // failed channel's IOException ([failureIsNoEnd]) would otherwise stand in for

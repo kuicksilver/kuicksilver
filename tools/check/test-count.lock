@@ -2543,6 +2543,8 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.InactivityTest
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.InactivityTest.negative_stalledApplicationTimesOut
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.InactivityTest.negative_stalledSenderTimesOut
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.JobCancellationCauseTest.keptCauseKeepsOnlyWhatKtorWouldDrop
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.JobCancellationCauseTest.negative_aCancelledCallsBodyFailsInAReaderThatReadsOnAfterTheCallH1
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.JobCancellationCauseTest.negative_aCancelledCallsBodyFailsInAReaderThatReadsOnAfterTheCallH3
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.JobCancellationCauseTest.negative_aCancelledCallsBodyFailsInAnotherReaderH1
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.JobCancellationCauseTest.negative_aCancelledCallsBodyFailsInAnotherReaderH3
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.JobCancellationCauseTest.negative_aChunkedUploadCutByAJobCancellationGetsNoLastChunk
@@ -2915,6 +2917,15 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.ChunkedBody
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.ChunkedBodyTest.whitespaceBeforeTheLineEndFailsWithAClearMessage
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1AfterResponseTest.everyKindOfResponse
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1AfterResponseTest.negative_connectionListsFollowTheListRules
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1CancelledBodyTest.aCloseDelimitedBodyEndedByTheCloseStaysCompleteWhenItsCallEnds
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1CancelledBodyTest.aContentLengthBodyReadToItsEndStaysCompleteWhenItsCallEnds
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1CancelledBodyTest.negative_aBodyWhoseCallWasCancelledBeforeItsParserRanFails
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1CancelledBodyTest.negative_aChunkedBodyCutAtItsLastChunkFails
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1CancelledBodyTest.negative_aChunkedBodyCutBetweenChunksFails
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1CancelledBodyTest.negative_aChunkedBodyCutInsideAChunkFails
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1CancelledBodyTest.negative_aCloseDelimitedBodyCutByItsCallFails
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1CancelledBodyTest.negative_aContentLengthBodyCutByItsCallFails
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1CancelledBodyTest.negative_anUploadCutByItsCallFailsTheConnectionsOutput
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1CloseNotifyRuleTest.negative_aResponseRecordTheClientCannotDecryptEndsWithItsAlertAndAFin
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1CloseNotifyRuleTest.negative_aWebSocketCloseThatCannotSendCloseNotifyResetsTheConnection
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1CloseNotifyRuleTest.negative_anOrderlyClosePastItsBoundResetsTheConnection
@@ -3250,6 +3261,8 @@ kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.IdleSelector
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.IdleSelectorCloseTest.negative_abortOfASocketWithAnIdleWriterResetsThePeer
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.IdleSelectorCloseTest.negative_abortOfAnIdleSocketResetsThePeer
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.IdleSelectorCloseTest.negative_closeOfAnIdleSocketReleasesTheDescriptor
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.KeptCopyTest.aCopyStopsAtItsLimitAndHandsASourcesFailureOn
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.KeptCopyTest.negative_aCopyCancelledWithItsJobFailsBothChannelsWithTheKeptCause
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.KtorVersionPolicyTest.otherMinorOrMajorFails
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.KtorVersionPolicyTest.runtimeKtorIsSupported
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.KtorVersionPolicyTest.sameMinorPasses
@@ -4281,6 +4294,9 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.ChunkedBody
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.ChunkedBodyTest.plainChunks
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.ChunkedBodyTest.validTrailerFieldLinesAreDiscarded
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.ChunkedBodyTest.whitespaceBeforeTheLineEndFailsWithAClearMessage
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.H1CancelledBodyCopyTest.negative_aChunkedRequestBodyCutInsideAChunkFailsForTheHandler
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.H1CancelledBodyCopyTest.negative_aContentLengthRequestBodyCutByACancellationFailsForTheHandler
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.H1CancelledBodyCopyTest.negative_aResponsesContentCutByItsCallsCancellationFailsTheResponseChannel
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.H1ConnectionPointTest.deprecatedHostAndPortWithoutLocalAddress
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.H1ConnectionPointTest.hostsAreTheAddressLiterals
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.H1ConnectionPointTest.ipv6Literal

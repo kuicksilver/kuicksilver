@@ -30,13 +30,12 @@ import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.InternalAPI
 import io.ktor.utils.io.charsets.TooLongLineException
 import io.ktor.utils.io.close
-import io.ktor.utils.io.copyAndClose
-import io.ktor.utils.io.copyTo
 import io.ktor.utils.io.discard
 import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writePacket
 import io.kuicksilver.io.keptCause
 import io.kuicksilver.ktor.network.connectionOptions
+import io.kuicksilver.ktor.network.copyToKeepingCause
 import io.kuicksilver.ktor.network.fieldListElements
 import io.kuicksilver.ktor.network.stopWriterBeforeClose
 import io.kuicksilver.tls.completedWithin
@@ -407,7 +406,9 @@ internal class RequestFraming private constructor(
                 onComplete = onComplete,
             )
         }
-        val copied = input.copyTo(out, contentLength)
+        // kept (copyToKeepingCause): a pipeline cancelled inside ktor's copyTo ended the handler's body as if it were complete,
+        // and readRequestBody's failure of it was then a no-op
+        val copied = input.copyToKeepingCause(out, contentLength)
         if (copied < contentLength) throw EOFException("The connection closed after $copied of $contentLength body bytes")
         onComplete()
     }
@@ -802,7 +803,16 @@ internal fun CoroutineScope.startH1Pipeline(
                         val copy =
                             launch(start = CoroutineStart.UNDISPATCHED) {
                                 try {
-                                    input.copyAndClose(upgradeChannel)
+                                    // not ktor's copyAndClose: cancelled inside it, it ended the upgrade's input with the
+                                    // job's own cancellation, which ktor-io drops outside the coroutines debug mode: the
+                                    // handler read the connection's end instead of the cut (copyToKeepingCause)
+                                    input.copyToKeepingCause(upgradeChannel)
+                                    // a connection that failed before a read: the copy stops as at its end
+                                    input.closedCause?.let {
+                                        upgradeChannel.cancel(keptCause(it))
+                                        throw it
+                                    }
+                                    upgradeChannel.flushAndClose()
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (e: Throwable) {

@@ -38,14 +38,11 @@ import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.ClosedReadChannelException
 import io.ktor.utils.io.InternalAPI
-import io.ktor.utils.io.copyTo
 import io.ktor.utils.io.readBuffer
 import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writePacket
-import io.ktor.utils.io.writer
 import io.ktor.websocket.RawWebSocket
 import io.kuicksilver.http3.message.PriorityField
-import io.kuicksilver.io.keptCancellation
 import io.kuicksilver.io.keptCause
 import io.kuicksilver.ktor.client.HeldTransportEnd
 import io.kuicksilver.ktor.client.WEBSOCKET_CLOSE_WAIT_MILLIS
@@ -60,6 +57,7 @@ import io.kuicksilver.ktor.client.withSocketTimeout
 import io.kuicksilver.ktor.network.DEFAULT_WEBSOCKET_MAX_MESSAGE_SIZE
 import io.kuicksilver.ktor.network.WebSocketPongs
 import io.kuicksilver.ktor.network.connectionOptions
+import io.kuicksilver.ktor.network.copyToKeepingCause
 import io.kuicksilver.ktor.network.guardWebSocketInput
 import io.kuicksilver.ktor.network.guardWebSocketOutput
 import io.kuicksilver.tls.completedWithin
@@ -387,8 +385,10 @@ private suspend fun processOutgoingContent(
 ): Long {
     /** Copies [source], up to [limit]: fails when [source] has bytes past it. */
     suspend fun copy(source: ByteReadChannel): Long {
-        if (limit == null) return source.copyTo(channel)
-        val copied = source.copyTo(channel, limit)
+        // kept (copyToKeepingCause): ktor's copyTo failed [channel] with a call's cancellation that ktor-io drops outside the
+        // coroutines debug mode, and the chunked encoder took the cut body for a complete one and sent the last chunk
+        if (limit == null) return source.copyToKeepingCause(channel)
+        val copied = source.copyToKeepingCause(channel, limit)
         if (copied == limit && source.awaitContent()) {
             // the rest is never read: a producer waiting for room in [source] ends with the failure instead of waiting for ever
             val e = bodyLengthMismatch(longer = true, limit)
@@ -406,7 +406,7 @@ private suspend fun processOutgoingContent(
         }
 
         is OutgoingContent.ReadChannelContent -> {
-            // ktor's copyTo ends on a source that failed as on one that ended: only a clean end is the body's end
+            // the copy ends on a source that failed as on one that ended: only a clean end is the body's end
             val source = kept?.take() ?: body.readFrom()
             val n = copy(source)
             source.closedCause?.let { throw it }
@@ -716,31 +716,41 @@ internal suspend fun readResponse(
                         // reusable only when the whole body went through and ended by its framing (length or chunks), not
                         // by connection close: a writer whose reader gave up (an abandoned body) can complete without an
                         // exception, and that connection still has the rest of the body on the wire. The connection is
-                        // settled before the body's channel closes (the writer closes it after this block): the
+                        // settled before the body's channel closes (the parser closes it after onBodyDone): the
                         // application that sees the body's end, and sends its next request at once, finds it idle (or
                         // knows it gone). Settled when the writer completed, the connection could be missing then and the
                         // next request opened another one. [settled] only once onBodyDone returned: one that threw is
                         // settled again, as Close
                         var settled = false
+                        // not ktor's writer {}: it ends its channel with its job's own cancellation (a call cancelled before
+                        // the parser ran, or after the body was read but before the writer's end), which ktor-io drops
+                        // outside the coroutines debug mode, so the cut body read as complete (and a complete one lost
+                        // what its reader had not taken yet). Every end with a cause is kept here (keptCause), and a body
+                        // read to its framed end stays complete whatever happens to the call after
+                        val channel = ByteChannel(autoFlush = true)
                         val parser =
-                            scope.writer(autoFlush = true) {
+                            scope.launch {
                                 try {
                                     framing.readBody(
                                         input.withSocketTimeout(request, bodySocketTimeoutMillis(headers[HttpHeaders.ContentType])),
                                         channel,
                                     )
-                                } catch (e: kotlinx.coroutines.CancellationException) {
-                                    // the call was cancelled while its body was read: ktor's writer would end the body with
-                                    // the job's own cancellation, which ktor-io drops outside the coroutines debug mode, and a
-                                    // reader in another coroutine took the cut body for a complete one (keptCancellation)
-                                    channel.cancel(keptCancellation(e))
-                                    throw e
+                                    onBodyDone(afterResponse(keepAlive && framing.delimited, requestBodySent()))
+                                    settled = true
+                                } catch (e: Throwable) {
+                                    // the body's failure is its reader's, not the call's (as in ktor's writer {}): a cut body,
+                                    // or the call cancelled while its body was read, fails the body with the kept cause
+                                    channel.cancel(keptCause(e))
+                                    return@launch
                                 }
-                                onBodyDone(afterResponse(keepAlive && framing.delimited, requestBodySent()))
-                                settled = true
+                                channel.flushAndClose()
                             }
-                        parser.job.invokeOnCompletion { if (!settled) onBodyDone(AfterResponse.Close) }
-                        parser.channel
+                        parser.invokeOnCompletion { cause ->
+                            // a parser cancelled before it ran never reached its catch: the body fails with the kept cause
+                            if (cause != null) channel.cancel(keptCause(cause))
+                            if (!settled) onBodyDone(AfterResponse.Close)
+                        }
+                        H1ResponseBody(channel)
                     }
                 }
 
@@ -872,16 +882,17 @@ internal class ResponseFraming private constructor(
             }
 
             transferEncoding == null && contentLength >= 0 -> {
-                val copied = input.copyTo(out, contentLength)
+                // kept (copyToKeepingCause): a call cancelled inside ktor's copyTo ended [out] as if the body were complete
+                val copied = input.copyToKeepingCause(out, contentLength)
                 if (copied < contentLength) {
                     throw PeerTruncation("The connection closed after $copied of $contentLength body bytes")
                 }
             }
 
-            // ktor's copyTo ends on a connection that failed (a reset) as on one that closed: only the close ends this body,
+            // the copy ends on a connection that failed (a reset) as on one that closed: only the close ends this body,
             // or a cut one would pass for the whole
             else -> {
-                input.copyTo(out, Long.MAX_VALUE)
+                input.copyToKeepingCause(out)
                 input.closedCause?.let { throw it }
             }
         }

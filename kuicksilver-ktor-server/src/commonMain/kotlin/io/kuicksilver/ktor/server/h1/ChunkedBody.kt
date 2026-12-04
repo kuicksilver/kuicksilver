@@ -13,9 +13,9 @@ import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.InternalAPI
 import io.ktor.utils.io.close
-import io.ktor.utils.io.copyTo
 import io.ktor.utils.io.readByte
 import io.kuicksilver.io.keptCause
+import io.kuicksilver.ktor.network.copyToKeepingCause
 import kotlinx.io.EOFException
 import kotlinx.io.IOException
 
@@ -55,7 +55,9 @@ internal suspend fun decodeChunkedBody(
                 onComplete()
                 break
             }
-            val copied = input.copyTo(out, chunkSize)
+            // kept (copyToKeepingCause): ktor's copyTo failed [out] with a cancellation that ktor-io drops outside the
+            // coroutines debug mode, and the catch below then found [out] closed as if the body were complete
+            val copied = input.copyToKeepingCause(out, chunkSize)
             if (copied < chunkSize) throw EOFException("The chunked body ended inside a chunk")
             skipCrLf(input)
             out.flush()
