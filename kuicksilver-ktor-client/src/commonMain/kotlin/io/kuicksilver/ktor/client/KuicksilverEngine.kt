@@ -172,7 +172,15 @@ internal class KuicksilverEngine(
     private val echFromRecords: Boolean = config.tls.ech.fromHttpsRecords
 
     @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
-    private val selector = engineSelector(dispatcher) // a socket closed on it is released at once (EngineSelector.kt)
+    private val selector =
+        // a socket closed on it is released at once (EngineSelector.kt); a death of its selection loop fails every TCP
+        // connection of the engine from then on (connects and the sockets on it fail with an IOException): an error
+        engineSelector(dispatcher) { e ->
+            val logger = events.logger
+            if (logger.isEnabled(LogLevel.Error)) {
+                logger.log(LogLevel.Error, "the TCP selector died, the engine's TCP connections fail from now on: $e", e)
+            }
+        }
     private val engineJob = SupervisorJob(requests)
 
     /** Background work that outlives a call (a QUIC setup that lost the race); completed by [close] so the cleanup can run. */

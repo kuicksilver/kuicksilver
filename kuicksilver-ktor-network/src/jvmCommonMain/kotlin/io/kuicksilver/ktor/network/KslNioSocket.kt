@@ -218,7 +218,7 @@ internal class KslNioSocket(
                         channel.flush()
                         selectable.interestOp(SelectInterest.READ, true)
                         try {
-                            selectorClosedAsIo { selector.select(selectable, SelectInterest.READ) }
+                            selectorClosedAsIo(selector) { selector.select(selectable, SelectInterest.READ) }
                         } finally {
                             selectable.interestOp(SelectInterest.READ, false)
                         }
@@ -300,7 +300,7 @@ internal class KslNioSocket(
                     writeWaits.incrementAndGet()
                     selectable.interestOp(SelectInterest.WRITE, true)
                     try {
-                        selectorClosedAsIo { selector.select(selectable, SelectInterest.WRITE) }
+                        selectorClosedAsIo(selector) { selector.select(selectable, SelectInterest.WRITE) }
                     } finally {
                         selectable.interestOp(SelectInterest.WRITE, false) // writable again: no wake-ups until the next 0
                     }
@@ -444,7 +444,7 @@ internal class KslNioServerSocket(
     override suspend fun accept(): Socket {
         val accepted =
             try {
-                selectorClosedAsIo { delegate.accept() }
+                selectorClosedAsIo(selector) { delegate.accept() }
             } catch (e: SelectorClosedException) {
                 runCatching { delegate.close() }
                 throw e
@@ -537,47 +537,109 @@ private val releaseStates = java.util.WeakHashMap<SelectorManager, ReleaseState>
 internal val releaseFailures = AtomicLong()
 
 /**
- * A wait on a socket's ktor-network selector that ended because the selector closed while the socket's owner still runs:
- * an I/O failure of the socket, as a closed socket's.
+ * A wait on a socket's ktor-network selector that ended because the selector is closed while the socket's owner still runs:
+ * an I/O failure of the socket, as a closed socket's. Its cause is what ended the selector's selection loop when it died by
+ * itself and that is known ([selectorDeathCause]), the wait's own end ([wait], then also suppressed) otherwise.
  */
 internal class SelectorClosedException(
-    cause: Throwable,
-) : IOException("the socket's selector is closed", cause)
+    death: Throwable?,
+    wait: Throwable,
+) : IOException(
+        if (death == null) "the socket's selector is closed" else "the socket's selector is closed: its selection loop failed: $death",
+        death ?: wait,
+    ) {
+    init {
+        if (death != null && death !== wait) addSuppressed(wait)
+    }
+}
 
 /**
- * Runs [block], a wait on a ktor-network selector (or a call that waits on one: accept, connect), with the selector's
- * closure as the I/O failure it is for the socket ([SelectorClosedException]). ktor-network 3.6.1's `ActorSelectorManager`
- * ends such a wait in one of three ways, none an IOException: a wait registered before the close is resumed with
+ * Runs [block], a wait on [selector] (or a call that waits on it: accept, connect), with the selector's closure as the I/O
+ * failure it is for the socket ([SelectorClosedException]). ktor-network 3.6.1's `ActorSelectorManager` ends such a wait in
+ * four ways, none an IOException: a wait registered when the selector is closed is resumed with
  * `ClosedSelectorCancellationException`, a CancellationException that is not the waiter's own (its coroutine then ended as
- * cancelled, silently: a listener stopped accepting with nothing said); one still queued when the selection loop ended with
- * `ClosedSendChannelException`; and one that comes after the close with `java.nio.channels.ClosedSelectorException`, both
- * IllegalStateExceptions. The engine's accept loop rethrew the last, and nothing handled it: the thread's uncaught
- * exception handler killed the Android process (CI 19, API 24). The waiter's own cancellation stays a cancellation.
+ * cancelled, silently: a listener stopped accepting with nothing said); one still queued then with
+ * `ClosedSendChannelException`; one that comes after the close with `java.nio.channels.ClosedSelectorException` (both
+ * IllegalStateExceptions); and a wait registered when the selection loop died by itself (the loop catches any failure,
+ * closes the selector and hands that failure to the waits registered then) with that failure, whatever it is. The first
+ * three always mean a closed selector. Any other end that is no IOException (an IOException passes as it is) counts as
+ * the fourth when the selector is known closed: its death was recorded ([selectorDeathCause]) or a probe selection fails
+ * ([selectorIsClosed]); otherwise it passes as it is. The engine's accept loop rethrew the ClosedSelectorException, and
+ * nothing handled it: the thread's uncaught exception handler killed the Android process (CI 19, API 24). The waiter's own
+ * cancellation always stays a cancellation, whatever the selector said, and a virtual machine error passes.
  */
-internal suspend inline fun <T> selectorClosedAsIo(block: () -> T): T =
+internal suspend inline fun <T> selectorClosedAsIo(
+    selector: SelectorManager,
+    block: () -> T,
+): T =
     try {
         block()
-    } catch (e: SelectorManagerSupport.ClosedSelectorCancellationException) {
-        currentCoroutineContext().ensureActive() // the selector closed with the waiter's scope: its cancellation
-        throw SelectorClosedException(e)
-    } catch (e: ClosedSelectorException) {
-        throw SelectorClosedException(e)
-    } catch (e: ClosedSendChannelException) {
-        throw SelectorClosedException(e)
+    } catch (e: IOException) {
+        throw e
+    } catch (e: Throwable) {
+        if (e is VirtualMachineError) throw e
+        currentCoroutineContext().ensureActive() // the waiter's own cancellation, whatever ended the wait
+        throw selectorWaitFailure(selector, e)
     }
+
+/** [selectorClosedAsIo]'s verdict on [e], a wait's end that is no IOException, while the waiter is active. */
+internal suspend fun selectorWaitFailure(
+    selector: SelectorManager,
+    e: Throwable,
+): Throwable =
+    when {
+        e is SelectorManagerSupport.ClosedSelectorCancellationException ||
+            e is ClosedSelectorException ||
+            e is ClosedSendChannelException -> SelectorClosedException(selectorDeathCause(selector), e)
+
+        selectorDeathCause(selector) != null || selectorIsClosed(selector) -> SelectorClosedException(selectorDeathCause(selector), e)
+
+        else -> e
+    }
+
+/**
+ * Whether [selector] is closed, by a probe: one selection of WRITE on a waker channel, ready at once. A closed selector
+ * fails it without waiting (or resumes it with its close); an open one selects it within [SELECTOR_PROBE_TIMEOUT]. False
+ * when no waker can be opened or the selection takes longer: not known closed. The caller's own cancellation is rethrown.
+ */
+internal suspend fun selectorIsClosed(selector: SelectorManager): Boolean {
+    val waker = openWaker(selector) ?: return false
+    val selectable = WakerSelectable(waker)
+    try {
+        waker.configureBlocking(false)
+        selectable.interestOp(SelectInterest.WRITE, true)
+        withTimeoutOrNull(SELECTOR_PROBE_TIMEOUT) { selector.select(selectable, SelectInterest.WRITE) }
+        return false
+    } catch (e: IOException) {
+        return false // the waker's own failure: not the selector's
+    } catch (e: Throwable) {
+        if (e is VirtualMachineError) throw e
+        currentCoroutineContext().ensureActive()
+        return true
+    } finally {
+        runCatching { waker.close() }
+        runCatching { selector.notifyClosed(selectable) }
+    }
+}
+
+/** How long [selectorIsClosed] waits for its selection. */
+private val SELECTOR_PROBE_TIMEOUT: Duration = 5.seconds
+
+/** A channel writable at once and never written: the sink of a pipe whose source is closed, or a datagram channel; null when none opens. */
+private fun openWaker(selector: SelectorManager): SelectableChannel? =
+    runCatching<SelectableChannel> {
+        val pipe = selector.provider.openPipe()
+        pipe.source().close() // never registered: closed at once
+        pipe.sink()
+    }.recoverCatching { selector.provider.openDatagramChannel() } // a datagram channel is writable at once too
+        .getOrNull()
 
 /** One selection on [selector]: WRITE on a waker channel, ready at once; bounded, for a selector that closes meanwhile. */
 private suspend fun selectOnce(
     selector: SelectorManager,
     state: ReleaseState,
 ) {
-    val waker: SelectableChannel? =
-        runCatching<SelectableChannel> {
-            val pipe = selector.provider.openPipe()
-            pipe.source().close() // never registered: closed at once
-            pipe.sink()
-        }.recoverCatching { selector.provider.openDatagramChannel() } // a datagram channel is writable at once too
-            .getOrNull()
+    val waker = openWaker(selector)
     if (waker == null) {
         releaseFailures.incrementAndGet()
         return

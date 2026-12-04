@@ -6,10 +6,14 @@ import io.ktor.network.selector.InterestSuspensionsMap
 import io.ktor.network.selector.SelectInterest
 import io.ktor.network.selector.Selectable
 import io.ktor.network.selector.SelectorManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.ClosedSendChannelException
 import kotlinx.coroutines.launch
+import java.nio.channels.ClosedSelectorException
 import java.nio.channels.Pipe
 import java.nio.channels.SelectableChannel
 import java.util.concurrent.atomic.AtomicBoolean
@@ -21,17 +25,36 @@ import java.util.concurrent.atomic.AtomicBoolean
  * descriptors. The wait ends when the selector closes (it resumes every suspension with an error); the pipe is closed then.
  * The waiting coroutine is not a child of the selector's job: a scope that closes its selector only after its children
  * ended (the server's listener) must not wait for it.
+ *
+ * The wait also tells a death of the selection loop from a close. `ActorSelectorManager` (ktor-network 3.6.1) catches any
+ * failure of its loop, closes the selector and resumes the waits registered then with that failure; a close resumes them
+ * with `ClosedSelectorCancellationException`, a cancellation of the selector's scope with that cancellation. Anything
+ * else is the death's cause: it is recorded for the selector ([selectorDeathCause]) and goes to [onDeath]. The wait is
+ * resumed unconfined, so the cause is recorded during the loop's own sweep, before the other waits it resumes run.
  */
-internal actual fun keepSelecting(selector: SelectorManager) {
+internal actual fun keepSelecting(
+    selector: SelectorManager,
+    onDeath: ((Throwable) -> Unit)?,
+) {
     val pipe = selector.provider.openPipe()
     pipe.source().configureBlocking(false)
     val keeper = PipeKeeper(pipe)
     keeper.interestOp(SelectInterest.READ, true)
-    CoroutineScope(selector.coroutineContext.minusKey(Job)).launch(start = CoroutineStart.UNDISPATCHED) {
+    CoroutineScope(selector.coroutineContext.minusKey(Job) + Dispatchers.Unconfined).launch(start = CoroutineStart.UNDISPATCHED) {
         try {
             selector.select(keeper, SelectInterest.READ)
-        } catch (_: Throwable) {
-            // the selector closed (or this coroutine was cancelled with it): nothing to keep any more
+        } catch (e: Throwable) {
+            // the selector closed (or this coroutine was cancelled with it): nothing to keep any more; or its loop died
+            if (isSelectorDeath(e)) {
+                recordSelectorDeath(selector, e)
+                if (onDeath != null) {
+                    try {
+                        onDeath(e)
+                    } catch (f: Throwable) {
+                        if (f is VirtualMachineError) throw f
+                    }
+                }
+            }
         } finally {
             keeper.close()
         }
@@ -71,3 +94,24 @@ private class PipeKeeper(
 
     override fun dispose() = close()
 }
+
+/**
+ * Whether [e], ending a wait on a selector, is its selection loop's own failure: not a close (`ClosedSelectorCancellationException`,
+ * a CancellationException; `ClosedSendChannelException` for a wait still queued; `ClosedSelectorException` for one after it)
+ * and not a cancellation of the selector's scope.
+ */
+private fun isSelectorDeath(e: Throwable): Boolean =
+    e !is CancellationException && e !is ClosedSendChannelException && e !is ClosedSelectorException
+
+/** What ended the selection loop of each selector that died ([keepSelecting]), dropped with the selector. */
+private val selectorDeaths = java.util.WeakHashMap<SelectorManager, Throwable>()
+
+private fun recordSelectorDeath(
+    selector: SelectorManager,
+    cause: Throwable,
+) {
+    synchronized(selectorDeaths) { selectorDeaths.putIfAbsent(selector, cause) }
+}
+
+/** What ended [selector]'s selection loop when it died by itself, as its keeper saw it; null otherwise (or not yet seen). */
+internal fun selectorDeathCause(selector: SelectorManager): Throwable? = synchronized(selectorDeaths) { selectorDeaths[selector] }

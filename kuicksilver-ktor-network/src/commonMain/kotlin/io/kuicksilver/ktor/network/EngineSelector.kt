@@ -15,9 +15,21 @@ import kotlin.coroutines.CoroutineContext
  * (Ktor issue KTOR-10016). Here the selector always has one interest pending (a pipe nobody
  * writes to), so it keeps selecting and every select flushes the deferred closes. Kotlin/Native's selector closes the
  * descriptor itself: nothing is added there.
+ *
+ * [onDeath] is told when the selector's selection loop ended by itself, with what ended it (JVM and Android): ktor-network's
+ * `ActorSelectorManager` catches any failure of its loop, closes the selector and hands the failure only to the waits
+ * registered then, so without it the cause was lost and every later wait saw a bare `ClosedSelectorException`. Such a
+ * selector never selects again: the sockets on it fail, and a listener on it closes. A close or a cancellation of the
+ * selector's scope is no death. Whatever [onDeath] throws is dropped (a virtual machine error excepted).
  */
 @InternalKuicksilverApi
-public fun engineSelector(context: CoroutineContext): SelectorManager = SelectorManager(context).also { keepSelecting(it) }
+public fun engineSelector(
+    context: CoroutineContext,
+    onDeath: ((Throwable) -> Unit)? = null,
+): SelectorManager = SelectorManager(context).also { keepSelecting(it, onDeath) }
 
-/** Keeps [selector] selecting for as long as it is open (see [engineSelector]). */
-internal expect fun keepSelecting(selector: SelectorManager)
+/** Keeps [selector] selecting for as long as it is open (see [engineSelector]); [onDeath] as there. */
+internal expect fun keepSelecting(
+    selector: SelectorManager,
+    onDeath: ((Throwable) -> Unit)?,
+)

@@ -23,7 +23,7 @@ public actual suspend fun connectTcp(
 ): Socket {
     require(receiveBufferSize >= 0) { "receiveBufferSize $receiveBufferSize is negative" }
     val socket =
-        selectorClosedAsIo {
+        selectorClosedAsIo(selector) {
             aSocket(selector).tcp().connect(remote) { if (receiveBufferSize > 0) this.receiveBufferSize = receiveBufferSize }
         }
     return KslNioSocket(socket, selector, CLIENT_CLOSE_TIMEOUT)
@@ -36,7 +36,7 @@ public actual suspend fun connectTcpAddress(
 ): Socket =
     // a literal: java.net.InetSocketAddress parses it without a lookup
     KslNioSocket(
-        selectorClosedAsIo { aSocket(selector).tcp().connect(InetSocketAddress(address.hostText, address.port)) },
+        selectorClosedAsIo(selector) { aSocket(selector).tcp().connect(InetSocketAddress(address.hostText, address.port)) },
         selector,
         CLIENT_CLOSE_TIMEOUT,
     )
