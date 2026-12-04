@@ -3556,6 +3556,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   An Initial that does not decrypt creates a connection and removes it at once, so each forged 1200-byte Initial from any
   address cost a walk over the IDs of every connection on the loop (and over the slots a past peak left behind). A removal
   now visits only the connection's own IDs, and the table halves once at most an eighth of it is in use.
+- HTTP/2: our own GOAWAY was queued past the control-frame bound (`floodLimits { maxControlFramesQueued }`, CVE-2019-9512
+  and CVE-2019-9515), so a connection whose peer left that many frames unread held one more; on a full queue the
+  connection now ends with ENHANCE_YOUR_CALM instead, as for any other control frame (found by the `http2.connectionServer`
+  fuzz target; only our application or the graceful close queues a GOAWAY, so a peer could add at most one frame).
 QUIC loss recovery and congestion control (RFC 9002 review):
 
 - A PTO probe owed in a packet number space that was then discarded (a server's Initial probe held back by its

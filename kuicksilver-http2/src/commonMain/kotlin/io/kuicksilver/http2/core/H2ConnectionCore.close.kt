@@ -107,11 +107,17 @@ internal fun H2ConnectionCore.streamError(
 
 internal fun H2ConnectionCore.calm(message: String): Nothing = throw H2ConnectionError(Http2ErrorCode.ENHANCE_YOUR_CALM, message)
 
+@OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
 internal fun H2ConnectionCore.sendGoAway(
     lastId: Int,
     code: Http2ErrorCode,
     debug: ByteArray,
 ) {
+    // CVE-2019-9512/9515: our own GOAWAY counts against the bound as every other control frame does. A peer that left
+    // that many unread ends with ENHANCE_YOUR_CALM, whose GOAWAY replaces the queue (connectionError clears it first)
+    if (code == Http2ErrorCode.NO_ERROR && controlQueued >= settings.maxControlFramesQueued) {
+        return connectionError(Http2ErrorCode.ENHANCE_YOUR_CALM, "more than ${settings.maxControlFramesQueued} control frames queued")
+    }
     // section 6.8: the last stream identifier never grows from one GOAWAY to the next
     val last = if (goAwaySentLastId >= 0) minOf(lastId, goAwaySentLastId) else lastId
     goAwaySentLastId = last

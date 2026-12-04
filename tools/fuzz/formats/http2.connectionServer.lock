@@ -1,6 +1,7 @@
 # http2.connectionServer: <input> <SHA-256 of its bytes> <SHA-256 of the operations its program decodes> (16 hex digits each);
 # written by CommittedCorpusReplayTest with KUICKSILVER_FUZZ_FORMATS=record (docs/process.md)
 kuicksilver-http2/src/jvmTest/resources/io/kuicksilver/http2/fuzz/H2ConnectionFuzzTestInputs/connectionServer/continuation	b9b0233b65ab7aa9	ba798b396747acbe
+kuicksilver-http2/src/jvmTest/resources/io/kuicksilver/http2/fuzz/H2ConnectionFuzzTestInputs/connectionServer/crash-own-goaway-past-control-bound	80df6665d922a1ca	940fbba83ee8c19d
 kuicksilver-http2/src/jvmTest/resources/io/kuicksilver/http2/fuzz/H2ConnectionFuzzTestInputs/connectionServer/finding-peer-list-limit-1	7235a51bf50dd7d3	fad2668d83ae6d5d
 kuicksilver-http2/src/jvmTest/resources/io/kuicksilver/http2/fuzz/H2ConnectionFuzzTestInputs/connectionServer/finding-reset-after-queued-response	dc5dd3ad8ef66f61	a374b860193d22b5
 kuicksilver-http2/src/jvmTest/resources/io/kuicksilver/http2/fuzz/H2ConnectionFuzzTestInputs/connectionServer/get-then-data	74a021daa39bd25a	dc142a985c112aea
