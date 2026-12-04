@@ -867,6 +867,26 @@ class StreamManagerGapsTest {
         assertTrue(controlKinds(m).isEmpty(), "final size 0 is known: no MAX_STREAM_DATA")
     }
 
+    /**
+     * The first STOP_SENDING code wins (RFC 9000 section 3.5 sends one request per receiving part; the HTTP/3 layer relies on
+     * it: an abort's H3_REQUEST_CANCELLED sent first is never followed by a later H3_NO_ERROR from a body's cancel): a second
+     * stopSending queues nothing, and a lost frame goes again with the first code.
+     */
+    @Test fun negative_theFirstStopSendingCodeWinsAndIsTheOneRetransmitted() {
+        val m = manager(TlsRole.Server)
+        recv(m, 0, 0, ByteArray(1))
+        m.stopSending(0, 0x10c)
+        m.stopSending(0, 0x100)
+        assertEquals(listOf(ControlKind.StopSending to 0x10cL), controlKinds(m).map { it.kind to it.a })
+        m.stopSending(0, 0x100)
+        assertTrue(controlKinds(m).isEmpty(), "a later stopSending queues nothing")
+        val lost = SentFrames()
+        lost.addId(SentFrames.ID_STOP_SENDING, 0, 0x10c)
+        m.onFramesLost(lost)
+        m.stopSending(0, 0x100)
+        assertEquals(listOf(ControlKind.StopSending to 0x10cL), controlKinds(m).map { it.kind to it.a })
+    }
+
     /** A lost STREAM_DATA_BLOCKED goes again only while data still waits at that limit (RFC 9000 section 3.1 after a reset). */
     @Test fun negative_lostStreamDataBlockedWithNothingLeftToSendIsDropped() {
         val m = manager(streamWindow = 100)
