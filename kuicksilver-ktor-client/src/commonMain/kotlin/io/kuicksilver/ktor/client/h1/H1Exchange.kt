@@ -719,8 +719,9 @@ internal suspend fun readResponse(
                         // Content-Length or by the close is settled before its channel closes (the parser closes it after
                         // onBodyDone): the application that sees the body's end, and sends its next request at once, finds
                         // the connection idle (or knows it gone). A chunked body's channel is closed by decodeChunkedBody
-                        // itself, in its finally, just before onBodyDone runs: its reader may see the end first. Settled when the writer completed, the connection could be missing then and the
-                        // next request opened another one. [settled] only once onBodyDone returned: one that threw is
+                        // itself, in its finally, just before onBodyDone runs: its reader may see the end first. Settled
+                        // when the parser completed, the connection could be missing then and the next request opened
+                        // another one. [settled] only once onBodyDone returned: one that threw is
                         // settled again, as Close
                         var settled = false
                         // not ktor's writer {}: it ends its channel with its job's own cancellation (a call cancelled before
