@@ -128,6 +128,8 @@ internal class H3UpgradeResponse(
         // the session's guarded output: whether its last frame went out whole decides between a FIN and a reset
         var sessionOutput: io.ktor.utils.io.ByteWriteChannel? = null
         var stopWatch: kotlinx.coroutines.Job? = null
+        // the session ended (its join returned): only then may a cancellation of the held end be thrown from the finally
+        var sessionEnded = false
         try {
             val input =
                 startServerWebSocket(
@@ -148,12 +150,14 @@ internal class H3UpgradeResponse(
             // the client's Close
             stopWatch = releaseHeldEndOnStop(out, stopping, engineDispatcher) { guard.cancel() }
             upgrade.upgrade(input.channel, out, engineDispatcher, userDispatcher).join()
+            sessionEnded = true
         } finally {
             stopWatch?.cancel()
             // the stream end the frame guard held for Pongs after the server's Close is ended first, while the guard still
             // reads the client's Pings and Close (RFC 6455 section 5.5.2): a handler that returns right after its Close
             // (at once in order when the server is stopping, as the wait for the client's FIN below). A call cancelled
-            // meanwhile ends that wait, not the cleanup below
+            // meanwhile ends that wait, not the cleanup below; a call cancelled before it, while the session ran, is the
+            // isActive check below (the wait returns at once then, with no held end, or throws)
             val heldEndCancelled =
                 try {
                     awaitWebSocketHeldEnd(sessionOutput, stopping)
@@ -188,8 +192,11 @@ internal class H3UpgradeResponse(
             webSocket?.done()
             if (aborted) {
                 stream.input.cancel()
-                heldEndCancelled?.let { throw it }
-                currentCoroutineContext().ensureActive()
+                // never in place of a failure the session's join was already propagating
+                if (sessionEnded) {
+                    heldEndCancelled?.let { throw it }
+                    currentCoroutineContext().ensureActive()
+                }
             } else {
                 // After an orderly end the server's FIN goes at once (RFC 6455 section 5.5.1: "The server MUST close the
                 // underlying TCP connection immediately"; RFC 9220 section 3: "Orderly TCP-level closures are represented as

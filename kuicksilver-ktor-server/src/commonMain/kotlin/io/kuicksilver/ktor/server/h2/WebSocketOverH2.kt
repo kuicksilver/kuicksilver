@@ -27,6 +27,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -166,6 +167,8 @@ internal class H2UpgradeResponse(
         // the session's guarded output: whether its last frame went out whole decides between END_STREAM and a reset
         var sessionOutput: io.ktor.utils.io.ByteWriteChannel? = null
         var stopWatch: Job? = null
+        // the session ended (its join returned): only then may a cancellation of the held end be thrown from the finally
+        var sessionEnded = false
         try {
             val input =
                 startServerWebSocket(
@@ -193,12 +196,14 @@ internal class H2UpgradeResponse(
             // the client's Close
             stopWatch = releaseHeldEndOnStop(out, stopping, engineDispatcher) { guard.cancel() }
             upgrade.upgrade(input.channel, out, engineDispatcher, userDispatcher).join()
+            sessionEnded = true
         } finally {
             h2WebSocketEngineLateForTest?.let { withContext(NonCancellable) { it() } }
             stopWatch?.cancel()
             // the stream end the frame guard held for Pongs after the server's Close is ended first, while the guard still
             // reads the client's Pings and Close (RFC 6455 section 5.5.2): a handler that returns right after its Close. A
-            // call cancelled meanwhile (or before) ends that wait, not the cleanup below
+            // call cancelled meanwhile ends that wait, not the cleanup below; a call cancelled before it, while the session
+            // ran, is the isActive check below (the wait returns at once then, with no held end, or throws)
             val heldEndCancelled =
                 try {
                     awaitWebSocketHeldEnd(sessionOutput, stopping)
@@ -229,7 +234,11 @@ internal class H2UpgradeResponse(
             guard.cancel()
             webSocket?.done()
             if (aborted) {
-                heldEndCancelled?.let { throw it }
+                // never in place of a failure the session's join was already propagating
+                if (sessionEnded) {
+                    heldEndCancelled?.let { throw it }
+                    currentCoroutineContext().ensureActive()
+                }
             } else {
                 runCatching { output.flushAndClose() }
                 try {

@@ -613,19 +613,21 @@ class ServerWebSocketCloseOrderTest {
     /**
      * A call cancelled while the server's end is held for the client's Close (the server's Close went out first, RFC 6455
      * section 5.5.2) aborts both directions with H3_REQUEST_CANCELLED, STOP_SENDING first (RFC 9220 section 3, RFC 9114
-     * section 4.1.1), at once and not after the close wait. Before, the cancellation ended the engine's wait for the held
-     * end and left the rest of its cleanup undone: the stream got neither a reset nor a FIN, the frame guard went on
-     * reading, and the extension's state was not freed.
+     * section 4.1.1), at once and not after the close wait, RESET_STREAM with the same code, and the session's
+     * permessage-deflate state is freed. Before, the cancellation ended the engine's wait for the held end and left the
+     * rest of its cleanup undone: the stream got neither a reset nor a FIN, the frame guard went on reading, and the
+     * extension's state was not freed.
      */
     @Test fun negative_h3CallCancelledWhileItsEndIsHeldAbortsWithRequestCancelled() =
         h3ServerTest {
-            val callJob = CompletableDeferred<kotlinx.coroutines.Job>()
+            val session = CompletableDeferred<Pair<kotlinx.coroutines.Job, PerMessageDeflate>>()
             val (server, port) =
                 tlsServer {
-                    install(WebSockets)
+                    install(WebSockets) { extensions { install(PerMessageDeflate) } }
                     routing {
                         webSocket("/held") {
-                            callJob.complete(call.coroutineContext[kotlinx.coroutines.Job]!!)
+                            val deflate = assertNotNull(call.attributes.perMessageDeflate(), "permessage-deflate negotiated")
+                            session.complete(call.coroutineContext[kotlinx.coroutines.Job]!! to deflate)
                             close(CloseReason(CloseReason.Codes.NORMAL, "bye"))
                         }
                     }
@@ -635,16 +637,22 @@ class ServerWebSocketCloseOrderTest {
                 val c = ep.connect(InetSocketAddress("127.0.0.1", port), ServerFixtures.clientTls(alpn = listOf("h3")))
                 try {
                     c.peerSettings.filterNotNull().first()
-                    val st = rawExtendedConnect(c.quic, "websocket", "/held", listOf("sec-websocket-version" to "13"))
+                    val headers = listOf("sec-websocket-version" to "13", "sec-websocket-extensions" to "permessage-deflate")
+                    val st = rawExtendedConnect(c.quic, "websocket", "/held", headers)
                     coroutineScope {
                         val stopped = async { st.awaitSendStopped() }
                         assertEquals(1L, readH3Frame(st.input).first, "the 200's HEADERS")
                         val (type, close) = readH3Frame(st.input)
                         assertEquals(0L to 0x88, type to (close[0].toInt() and 0xff), "the server's Close in a DATA frame")
                         // the client holds its Close back: the server's end is held, and the call is cancelled meanwhile
-                        withTimeout(5.seconds) { callJob.await() }.cancel()
+                        val (callJob, deflate) = withTimeout(5.seconds) { session.await() }
+                        callJob.cancel()
                         // well within the close wait (5 s), after which the client would be stopped with H3_NO_ERROR
-                        assertEquals(Http3ErrorCode.REQUEST_CANCELLED, withTimeout(3.seconds) { stopped.await() })
+                        assertEquals(Http3ErrorCode.REQUEST_CANCELLED, withTimeout(3.seconds) { stopped.await() }, "STOP_SENDING")
+                        assertEquals(Http3ErrorCode.REQUEST_CANCELLED, withTimeout(3.seconds) { resetCodeOf(st) }, "RESET_STREAM")
+                        withTimeout(3.seconds) { callJob.join() }
+                        val compressed = runCatching { deflate.processOutgoingFrame(Frame.Binary(true, ByteArray(4096))) }
+                        assertIs<IllegalStateException>(compressed.exceptionOrNull(), "the extension was not freed")
                     }
                 } finally {
                     c.close()

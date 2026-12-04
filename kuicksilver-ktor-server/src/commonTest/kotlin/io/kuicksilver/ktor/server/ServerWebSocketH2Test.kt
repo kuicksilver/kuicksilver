@@ -949,7 +949,8 @@ class ServerWebSocketH2Test {
      * resets the stream with CANCEL at once (RFC 8441 section 5: "RST exceptions are represented with the RST_STREAM
      * frame ... with the CANCEL error code"), not after the close wait (5 s), and the session's permessage-deflate state
      * is freed. Before, the cancellation ended the engine's wait for the held end and skipped the rest of its cleanup:
-     * the frame guard was not stopped and the extension's zlib state was never freed (the stream's release reset it).
+     * the frame guard was not stopped and the extension's zlib state was never freed. The CANCEL assertion passed before
+     * too (the stream's release resets an unfinished stream with CANCEL); the deflate check is what catches the regression.
      */
     @Test fun negative_callCancelledWhileItsEndIsHeldResetsWithCancelAndFreesTheSession() =
         serverTest {
