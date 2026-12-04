@@ -109,7 +109,8 @@ internal class H1Response(
         // a WebSocket's guarded output: whether its last frame went out whole decides between a clean end and a reset
         var sessionOutput: ByteWriteChannel? = null
         var stopWatch: Job? = null
-        // the session ended (its join returned): only then may a cancellation of the held end be thrown from the finally
+        // the session ended (its join returned), or never started (the 1011 refusal): the try did not fail. Otherwise the
+        // output is cancelled, and only then may a cancellation of the held end be thrown from the finally
         var sessionEnded = false
         try {
             val upgradedInput =
@@ -124,7 +125,10 @@ internal class H1Response(
                             webSocketMaxMessageSize,
                             output,
                             call.application.environment.log,
-                        ) ?: return // a Close with 1011 went out instead
+                        ) ?: run {
+                            sessionEnded = true // a Close with 1011 went out instead: the connection ends in order after it
+                            return
+                        }
                     webSocket = ws
                     ws.channel
                 } else {
@@ -156,13 +160,17 @@ internal class H1Response(
                     // frame, which would end a truncated stream as if whole (RFC 6455 section 7.1.1); a failed response resets
                     // the connection
                     output.cancel(kotlinx.io.IOException("the WebSocket session ended inside a frame"))
-                } else if (heldEndCancelled != null || !currentCoroutineContext().isActive) {
-                    // cancelled while the session ran or its end was held (the isActive check: a cancellation that ended the
-                    // session itself, not the wait above): its writer (a child of the upgrade's job, which the join above did
-                    // not wait for) may still be inside a write of [output], and flushAndClose moves the channel's write buffer
-                    // unsynchronized against it (ktor-io's flushWriteBuffer). A cancel touches neither buffer, and a session cut
-                    // by a cancellation is not a stream that ended whole
-                    output.cancel(kotlinx.io.IOException("the call was cancelled while its upgraded session ran"))
+                } else if (!sessionEnded || heldEndCancelled != null || !currentCoroutineContext().isActive) {
+                    // an upgrade that failed (the try threw: an orderly end would present it as whole, and a flushAndClose
+                    // that failed in turn would replace its failure), or cancelled while the session ran or its end was
+                    // held (the isActive check: a cancellation that ended the session itself, not the wait above): its
+                    // writer (a child of the upgrade's job, which the join above did not wait for) may still be inside a
+                    // write of [output], and flushAndClose moves the channel's write buffer unsynchronized against it
+                    // (ktor-io's flushWriteBuffer). A cancel touches neither buffer, and a session cut by a cancellation is
+                    // not a stream that ended whole
+                    val cancelled = heldEndCancelled != null || !currentCoroutineContext().isActive
+                    val why = if (cancelled) "the call was cancelled while its upgraded session ran" else "the upgraded session failed"
+                    output.cancel(kotlinx.io.IOException(why))
                 } else {
                     output.flushAndClose()
                 }
