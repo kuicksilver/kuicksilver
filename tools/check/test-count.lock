@@ -4107,6 +4107,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebSocke
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebSocketH2Test.negative_clientThatStopsReadingStallsTheServerUntilTheDeadline
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebSocketH2Test.negative_clientsCloseReleasesTheServersLead
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebSocketH2Test.negative_extendedConnectRefusedWhenDisabled
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebSocketH2Test.negative_h2FailedUpgradeResetsWithCancel
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebSocketH2Test.negative_headersOnAWebSocketStreamAreAStreamError
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebSocketH2Test.negative_newMessagesAfterTheClientsCloseAreDiscarded
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebSocketH2Test.negative_orderlyCloseSendsNoReset

@@ -991,6 +991,44 @@ class ServerWebSocketH2Test {
         }
 
     /**
+     * An upgrade that failed (its [OutgoingContent.ProtocolUpgrade.upgrade] threw, not a cancellation) is no orderly end
+     * of the tunnel: the stream is reset with CANCEL (RFC 8441 section 5), not ended with END_STREAM. Before, the engine
+     * ended it in order and waited the close wait for the client's END_STREAM.
+     */
+    @Test fun negative_h2FailedUpgradeResetsWithCancel() =
+        serverTest {
+            val (server, port) =
+                h2TlsServer {
+                    routing {
+                        get("/fail") {
+                            call.respond(
+                                object : OutgoingContent.ProtocolUpgrade() {
+                                    override suspend fun upgrade(
+                                        input: ByteReadChannel,
+                                        output: ByteWriteChannel,
+                                        engineContext: CoroutineContext,
+                                        userContext: CoroutineContext,
+                                    ): Job = throw IllegalStateException("the upgrade failed")
+                                },
+                            )
+                        }
+                    }
+                }
+            try {
+                RawH2Client.connect(port).use { raw ->
+                    raw.preface()
+                    raw.headers(1, extendedConnect("/fail"), endStream = false)
+                    assertNotNull(raw.await { it.stream == 1 && it.type == RawFrame.HEADERS })
+                    val end = raw.await(3.seconds) { it.stream == 1 && (it.type == RawFrame.RST_STREAM || it.endStream) }
+                    assertEquals(RawFrame.RST_STREAM, assertNotNull(end, "no end within 3 s").type, "reset, not END_STREAM")
+                    assertEquals(Http2ErrorCode.CANCEL.code, end.errorCode)
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /**
      * A connection that carries only a WebSocket is in use: the stream counts as an open request, which the idle close
      * (`tcp { idleTimeout }`) waits to be 0, and the WebSocket keeps it until the session ends.
      */

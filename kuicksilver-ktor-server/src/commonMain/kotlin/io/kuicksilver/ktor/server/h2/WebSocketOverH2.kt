@@ -167,7 +167,8 @@ internal class H2UpgradeResponse(
         // the session's guarded output: whether its last frame went out whole decides between END_STREAM and a reset
         var sessionOutput: io.ktor.utils.io.ByteWriteChannel? = null
         var stopWatch: Job? = null
-        // the session ended (its join returned): only then may a cancellation of the held end be thrown from the finally
+        // the session ended (its join returned), or never started (the 1011 refusal): the try did not fail. Otherwise the
+        // stream is reset, and only then may a cancellation of the held end be thrown from the finally
         var sessionEnded = false
         try {
             val input =
@@ -184,7 +185,10 @@ internal class H2UpgradeResponse(
                     // reply among them, must not wait behind a window the client may never open again (RFC 6455 section
                     // 5.5.1); the send-stall deadline bounds them
                     onPeerClose = { output.releaseLead() },
-                ) ?: return // a Close with 1011 went out instead (the finally ends the stream after it)
+                ) ?: run {
+                    sessionEnded = true // a Close with 1011 went out instead (the finally ends the stream after it, in order)
+                    return
+                }
             webSocket = input
             // the server's frames go out unmasked, checked as they leave (RFC 6455 section 5.1, the text and compression rules).
             // Once the server's own Close is written the session is closing: its writer is no longer held at the lead, as
@@ -211,13 +215,14 @@ internal class H2UpgradeResponse(
                 } catch (e: CancellationException) {
                     e
                 }
-            // a call cancelled while the session ran or its end was held cannot end the stream in order: CANCEL both ways
-            // (RFC 8441 section 5). Otherwise the session's output ends the stream: END_STREAM once its last frames went
+            // a call cancelled while the session ran or its end was held, or an upgrade that failed (the try threw), cannot
+            // end the stream in order: CANCEL both ways (RFC 8441 section 5). Otherwise the session's output ends the stream: END_STREAM once its last frames went
             // out, then the client's END_STREAM is waited for (CLOSE_WAIT), so an orderly close ends with both flags and no
             // RST_STREAM; a client that has not ended by then is stopped when the stream is released (RST_STREAM NO_ERROR
             // after our END_STREAM, RFC 9113 section 8.1)
             val aborted =
-                heldEndCancelled != null ||
+                !sessionEnded ||
+                    heldEndCancelled != null ||
                     !currentCoroutineContext().isActive ||
                     output.closedCause != null ||
                     sessionOutput?.isWebSocketFrameCut() == true
