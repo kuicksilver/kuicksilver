@@ -4383,6 +4383,9 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h2.ClientSigna
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h2.ClientSignalTest.parsesACompleteSet
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h3.H3AuthorityTest.defaultPortFollowsTheScheme
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h3.H3AuthorityTest.hostAndPort
+kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.AcceptSelectorClosedJvmTest.negative_aForcedStopWithALiveConnectionClosesTheSelectorQuietly
+kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.AcceptSelectorClosedJvmTest.negative_aSelectorClosedRightAfterTheStartEndsTheListenerAndSaysSo
+kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.AcceptSelectorClosedJvmTest.negative_anAcceptAfterTheSelectorClosedEndsTheListenerWithoutACrash
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.CurlHttp3Test.curlDownloadsOverHttp3Only
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.EngineLoggerSlf4jJvmTest.everySlf4jFormGoesToTheApplicationsLogger
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.EngineLoggerSlf4jJvmTest.negative_disabledLevelsAreNeitherBuiltNorDelivered

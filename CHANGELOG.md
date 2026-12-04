@@ -2169,6 +2169,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor server and Ktor client (JVM and Android): a TCP socket whose ktor-network selector closed under it now fails with
+  an `IOException`, as a closed socket does. ktor-network ended such a wait with `ClosedSelectorException` or
+  `ClosedSendChannelException` (both `IllegalStateException`s) or a `CancellationException` that was not the caller's.
+  The server's accept loop rethrew the `ClosedSelectorException`, and no handler took it: the thread's uncaught
+  exception handler killed the Android process (seen once in CI, Android 7.0). A listener whose selector is gone now closes
+  and logs a warning (`accepting ended, the listener is closed`) instead of stopping silently, and any other failure of the
+  accept loop is logged as an error and ends only that connector's accepting; it no longer crashes the process. A read or
+  write waiting on such a selector, and a connect, fail with an `IOException`.
 - Ktor server and Ktor client: the WebSocket frame guard no longer cancels the transport's input when it is stopped
   inside a frame's payload (it copied payloads with ktor-io's `copyTo`, which cancels its source when cancelled). Over
   HTTP/3 that sent STOP_SENDING with `H3_NO_ERROR`, which could go out ahead of a cancelled call's

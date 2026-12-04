@@ -220,6 +220,7 @@ internal fun KuicksilverApplicationEngine.startTcp(
         val latch: CompletableJob = Job()
         val rootJob = launch(CoroutineName("kuicksilver-server-${l.config}"), start = CoroutineStart.UNDISPATCHED) { latch.join() }
         val selector = engineSelector(coroutineContext) // a socket closed on it is released at once (EngineSelector.kt)
+        tcpSelectorsForTest += selector
         val timeout = configuration.tcp.idleTimeout
 
         val headerTimeout = configuration.requestHeaderTimeout
@@ -555,6 +556,16 @@ internal fun KuicksilverApplicationEngine.startTcp(
                             }
                         }
                     } catch (e: IOException) {
+                        // the listening socket closed under the loop, not by the stop (which cancels this coroutine first):
+                        // on the JVM and Android its selector closed (KslNioServerSocket), and the connector accepts no more
+                        if (isActive) log.warn("${l.config}: accepting ended, the listener is closed: $e")
+                        coroutineContext.cancel()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        // the last resort, as for the connections: a failure thrown out of this coroutine reaches no handler
+                        // (the server job is a root), which crashes the process on Android and aborts it on Kotlin/Native
+                        log.error("${l.config}: accepting failed, the listener is closed", e)
                         coroutineContext.cancel()
                     } finally {
                         server.close()

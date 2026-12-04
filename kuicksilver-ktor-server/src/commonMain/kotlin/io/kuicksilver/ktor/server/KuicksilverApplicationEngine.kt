@@ -1135,6 +1135,9 @@ public class KuicksilverApplicationEngine(
     /** TCP connections closed at accept because their address serves an HTTP/2 penalty ([h2Offenders]); for tests. */
     internal val refusedOffenders = kotlinx.coroutines.flow.MutableStateFlow(0L)
 
+    /** The ktor-network selector of every TCP connector, in start order; for tests. */
+    internal val tcpSelectorsForTest = ArrayList<io.ktor.network.selector.SelectorManager>()
+
     /** The connection limits of every TCP connector, for [KuicksilverServerProbe]; written at startup. */
     internal val tcpLimitsForProbe = ArrayList<TcpLimits>()
 
