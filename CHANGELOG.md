@@ -2176,6 +2176,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   orderly close instead of after the close wait. The HTTP/3 server also aborts a call cancelled while its end is held for
   the client's Close (the server's Close went first) with `H3_REQUEST_CANCELLED` both ways, STOP_SENDING first, before
   the guard stops; before, the cancellation skipped that cleanup and the stream got neither a reset nor a FIN.
+- Ktor server: a WebSocket over HTTP/1.1 whose call is cancelled while its end is held for the client's Close (the
+  server's Close went first) now ends its connection at once, stops its frame guard and frees the session's
+  permessage-deflate state; before, the cancellation ended the engine's wait for the held end and skipped that cleanup
+  (the connection's socket stayed open).
 - Ktor server: a WebSocket over HTTP/2 whose call is cancelled while its end is held for the client's Close (the server's
   Close went first) now stops its frame guard and frees the session's permessage-deflate state; before, the cancellation
   ended the engine's wait for the held end and skipped that cleanup (the stream's release still reset it with `CANCEL`).

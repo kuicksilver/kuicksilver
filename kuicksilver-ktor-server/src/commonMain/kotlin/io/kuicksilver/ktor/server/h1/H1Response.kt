@@ -38,6 +38,7 @@ import io.kuicksilver.ktor.server.copyContentFrom
 import io.kuicksilver.ktor.server.releaseHeldEndOnStop
 import io.kuicksilver.ktor.server.startServerWebSocket
 import io.kuicksilver.ktor.server.webSocketHandshakeRefusal
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -107,6 +108,8 @@ internal class H1Response(
         // a WebSocket's guarded output: whether its last frame went out whole decides between a clean end and a reset
         var sessionOutput: ByteWriteChannel? = null
         var stopWatch: Job? = null
+        // the session ended (its join returned): only then may a cancellation of the held end be thrown from the finally
+        var sessionEnded = false
         try {
             val upgradedInput =
                 if (isWebSocket) {
@@ -132,31 +135,42 @@ internal class H1Response(
             stopWatch = sessionOutput?.let { releaseHeldEndOnStop(it, stopping, engineDispatcher) { guard.cancel() } }
             val upgradedJob = upgrade.upgrade(upgradedInput, upgradedOutput, engineDispatcher, userDispatcher)
             upgradedJob.join()
+            sessionEnded = true
         } finally {
             stopWatch?.cancel()
-            // the frame guard stops after the held end below, then the extension's state is freed (the guard inflates with a
-            // codec of its own, so that order is for clarity, not safety)
             // the transport end the frame guard held for Pongs after the server's Close is ended first, while the guard
             // still reads the client's Pings and Close (RFC 6455 section 5.5.2): a handler that returns right after its
-            // Close (a raw session) leaves that to the engine; a stop of the server ends it at once, in order
-            awaitWebSocketHeldEnd(sessionOutput, stopping)
-            guard.cancel()
-            webSocket?.done()
+            // Close (a raw session) leaves that to the engine; a stop of the server ends it at once, in order. A call
+            // cancelled meanwhile ends that wait, not the cleanup below
+            val heldEndCancelled =
+                try {
+                    awaitWebSocketHeldEnd(sessionOutput, stopping)
+                    null
+                } catch (e: CancellationException) {
+                    e
+                }
             if (sessionOutput?.isWebSocketFrameCut() == true) {
                 // a session whose writer ended inside a frame (the guard resets that already): never a FIN after the cut
                 // frame, which would end a truncated stream as if whole (RFC 6455 section 7.1.1); a failed response resets
                 // the connection
                 output.cancel(kotlinx.io.IOException("the WebSocket session ended inside a frame"))
-            } else if (!currentCoroutineContext().isActive) {
-                // cancelled while the session ran: its writer (a child of the upgrade's job, which the join above did not
-                // wait for) may still be inside a write of [output], and flushAndClose moves the channel's write buffer
-                // unsynchronized against it (ktor-io's flushWriteBuffer). A cancel touches neither buffer, and a session
-                // cut by a cancellation is not a stream that ended whole
+            } else if (heldEndCancelled != null || !currentCoroutineContext().isActive) {
+                // cancelled while the session ran or its end was held (the isActive check: a cancellation that ended the
+                // session itself, not the wait above): its writer (a child of the upgrade's job, which the join above did
+                // not wait for) may still be inside a write of [output], and flushAndClose moves the channel's write buffer
+                // unsynchronized against it (ktor-io's flushWriteBuffer). A cancel touches neither buffer, and a session cut
+                // by a cancellation is not a stream that ended whole
                 output.cancel(kotlinx.io.IOException("the call was cancelled while its upgraded session ran"))
             } else {
                 output.flushAndClose()
             }
+            // then the frame guard stops and the extension's state is freed (the guard inflates with a codec of its own, so
+            // that order is for clarity, not safety)
+            guard.cancel()
+            webSocket?.done()
             input.cancel()
+            // never in place of a failure the session's join was already propagating
+            if (sessionEnded) heldEndCancelled?.let { throw it }
         }
     }
 

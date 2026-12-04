@@ -24,10 +24,13 @@ import io.ktor.utils.io.readLine
 import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writeStringUtf8
 import io.ktor.websocket.CloseReason
+import io.ktor.websocket.Frame
 import io.ktor.websocket.close
 import io.kuicksilver.http3.Http3Endpoint
 import io.kuicksilver.http3.Http3ErrorCode
 import io.kuicksilver.ktor.network.connectTcp
+import io.kuicksilver.ktor.network.websocket.PerMessageDeflate
+import io.kuicksilver.ktor.network.websocket.perMessageDeflate
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.QuicClientConfig
 import io.kuicksilver.quic.QuicConnection
@@ -48,6 +51,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
@@ -191,6 +196,63 @@ class ServerWebSocketCloseOrderTest {
             } finally {
                 selector.close()
                 if (!stopped) server.stop(100, 500)
+            }
+        }
+
+    /**
+     * HTTP/1.1 over TLS: a call cancelled while the server's end is held for the client's Close (the server's Close went
+     * first, RFC 6455 section 5.5.2) ends the connection at once, not after the close wait (5 s), and frees the session's
+     * permessage-deflate state. Before, the cancellation ended the engine's wait for the held end and skipped the rest of
+     * its cleanup: the frame guard was not stopped and the extension's zlib state was never freed.
+     */
+    @Test fun negative_h1CallCancelledWhileItsEndIsHeldEndsTheConnectionAndFreesTheSession() =
+        serverTest {
+            val session = CompletableDeferred<Pair<kotlinx.coroutines.Job, PerMessageDeflate>>()
+            val (server, port) =
+                tlsServer {
+                    install(WebSockets) { extensions { install(PerMessageDeflate) } }
+                    routing {
+                        webSocket("/held") {
+                            val deflate = assertNotNull(call.attributes.perMessageDeflate(), "permessage-deflate negotiated")
+                            session.complete(call.coroutineContext[kotlinx.coroutines.Job]!! to deflate)
+                            close(CloseReason(CloseReason.Codes.NORMAL, "bye"))
+                        }
+                    }
+                }
+            val selector = SelectorManager(Dispatchers.IO)
+            try {
+                coroutineScope {
+                    val socket = connectTcp(selector, InetSocketAddress("127.0.0.1", port))
+                    val tls =
+                        TlsConnection.client(
+                            socket.openReadChannel(),
+                            socket.openWriteChannel(autoFlush = true),
+                            ServerFixtures.clientTls(),
+                            coroutineContext,
+                        )
+                    tls.output.writeStringUtf8(
+                        "GET /held HTTP/1.1\r\nHost: server.test\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+                            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n" +
+                            "Sec-WebSocket-Extensions: permessage-deflate\r\n\r\n",
+                    )
+                    tls.output.flush()
+                    assertTrue(tls.input.readLine(LineEnding.Lenient)!!.startsWith("HTTP/1.1 101"))
+                    while (tls.input.readLine(LineEnding.Lenient)!!.isNotEmpty()) continue
+                    assertEquals(8, readServerFrame(tls.input), "the server's Close")
+                    // the client holds its Close back: the server's end is held, and the call is cancelled meanwhile
+                    val (callJob, deflate) = withTimeout(5.seconds) { session.await() }
+                    callJob.cancel()
+                    // well within the close wait (5 s): the connection ends (reset or closed, not in order: a cut session)
+                    withTimeout(3.seconds) { runCatching { tls.input.discard() } }
+                    withTimeout(3.seconds) { callJob.join() }
+                    val compressed = runCatching { deflate.processOutgoingFrame(Frame.Binary(true, ByteArray(4096))) }
+                    assertIs<IllegalStateException>(compressed.exceptionOrNull(), "the extension was not freed")
+                    tls.close()
+                    socket.close()
+                }
+            } finally {
+                selector.close()
+                server.stop(100, 500)
             }
         }
 
