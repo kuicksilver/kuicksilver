@@ -25,7 +25,21 @@ private fun kernelTcpStateOf(s: KslNioSocket): String {
     if (!System.getProperty("os.name").orEmpty().startsWith("Mac")) return "not read off macOS"
     val port = (s.localAddress as? InetSocketAddress)?.port ?: return "no local port"
     return runCatching {
-        // the output goes to a file and the wait is bounded first, so a stalled netstat can never hang the failure path
+        val lines = netstatTcpLines() ?: return@runCatching "netstat gave no answer within 5 s"
+        lines
+            .filter { line -> line.split(Regex("\\s+")).any { it.endsWith(".$port") } }
+            .joinToString(" | ") { it.trim().replace(Regex("\\s+"), " ") }
+            .ifEmpty { "no connection on port $port" }
+    }.getOrElse { "netstat failed: $it" }
+}
+
+/**
+ * The lines of macOS's `netstat -an -p tcp`, or null off macOS, when it gave no answer within 5 s, or when it failed.
+ * The output goes to a file and the wait is bounded first, so a stalled netstat can never hang a test's failure path.
+ */
+internal fun netstatTcpLines(): List<String>? {
+    if (!System.getProperty("os.name").orEmpty().startsWith("Mac")) return null
+    return runCatching {
         val out = java.io.File.createTempFile("ksl-netstat", ".txt")
         try {
             val p =
@@ -35,13 +49,11 @@ private fun kernelTcpStateOf(s: KslNioSocket): String {
                     .start()
             if (!p.waitFor(5, TimeUnit.SECONDS)) {
                 p.destroyForcibly()
-                return@runCatching "netstat gave no answer within 5 s"
+                return@runCatching null
             }
             out.readLines()
         } finally {
             out.delete()
-        }.filter { line -> line.split(Regex("\\s+")).any { it.endsWith(".$port") } }
-            .joinToString(" | ") { it.trim().replace(Regex("\\s+"), " ") }
-            .ifEmpty { "no connection on port $port" }
-    }.getOrElse { "netstat failed: $it" }
+        }
+    }.getOrNull()
 }

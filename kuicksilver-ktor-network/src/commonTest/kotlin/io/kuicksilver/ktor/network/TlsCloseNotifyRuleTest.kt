@@ -104,12 +104,15 @@ class TlsCloseNotifyRuleTest {
         }
 
     /**
-     * The other check of the byte: a FIN is never taken for the reset it draws. A plain TCP client fills the connection
-     * while the server does not read, then closes gracefully (its write side drains, then a FIN). The server reads with
-     * the cut-stream tests' gate (a quiet second and the client's descriptor released): the client's data and its FIN
-     * come before any quiet second, so the read ends with -1 and no cause, the clean end, before a byte could go out.
+     * The other check of the byte: a FIN is never taken for a lost reset. A plain TCP client fills the connection while
+     * the server does not read, then closes gracefully (its write side drains, then a FIN). The server reads with the
+     * cut-stream tests' gate: here the client's data and its FIN come before any quiet second, so the read ends with -1
+     * and no cause, the clean end, and no byte goes out. That FIN cannot be stalled on loopback on purpose (it waits only
+     * behind a lost window update), so the stall is checked on the kernel's view instead: the ends this FIN left (the
+     * client's FIN_WAIT_2, the server's CLOSE_WAIT) judge a reset after the server's byte as the FIN it is ([judged]),
+     * where the platform reads them.
      */
-    @Test fun negative_aFinIsNeverTakenForTheResetTheServersByteDraws(): Unit =
+    @Test fun negative_aFinIsNeverTakenForALostReset(): Unit =
         runBlocking {
             val selector = SelectorManager(Dispatchers.IO)
             try {
@@ -136,6 +139,13 @@ class TlsCloseNotifyRuleTest {
                             assertEquals("close_notify", end.verdict, "a FIN reads as the clean end (${end.path})")
                             assertFalse(end.afterByte, "the FIN came before any byte (${end.path})")
                             assertEquals(0, read.probes, "the server's bytes before the FIN")
+                            // as if the FIN had waited and the server's byte had drawn XNU's reset for data after a close
+                            val ends = kernelEnds(client, peer)
+                            if (ends.client != KernelEnds.UNKNOWN || ends.server != KernelEnds.UNKNOWN) {
+                                val stalled = ServerRead.End("reset", "the reset the byte drew (a model)", end.bytes, afterByte = true)
+                                val verdict = judged(stalled, ends)
+                                assertTrue(verdict.startsWith("fin"), "a reset after the byte, with the ends a FIN left ($ends): $verdict")
+                            }
                         } finally {
                             peer.close()
                         }
@@ -355,11 +365,17 @@ class TlsCloseNotifyRuleTest {
      * between the two kernels on loopback (a zero window's sequence check or the rate limits of challenge ACKs and
      * resets; which one is not shown). So, as a host answers a segment for a connection it no longer has with a reset
      * (RFC 9293 section 3.10.7.1), the server sends one byte once its read has been quiet for a second and the client's
-     * socket has released its descriptor ([ServerRead.mayProbe]), and again each quiet second after: the reset that
-     * answers it is the end. A FIN cannot pass for it: the client's data and FIN arrive in order before the read goes
-     * quiet, and the read then ends with -1, a "fin" verdict ([negative_aFinIsNeverTakenForTheResetTheServersByteDraws]);
-     * a client still open answers nothing ([negative_aClientStillOpenGetsNoEndFromTheServersByte]). When no end comes in
-     * 30 s, the failure says what the kernel and both sockets show, then what one more byte brought.
+     * socket is done ([clientGone]), and again each quiet second after: the reset that answers it is the end. A FIN must
+     * not pass for it: an orderly close whose tail still waits behind the server's window would answer the byte with a
+     * reset too (XNU resets data that reaches a closed socket). Normally the client's data and FIN arrive in order before
+     * the read goes quiet, and the read ends with -1, a "fin" verdict; a FIN that waits (behind a lost window update)
+     * shows in the kernel's table, read as the byte goes ([kernelEnds]): a reset after the byte with the client's
+     * end in FIN_WAIT_1/FIN_WAIT_2/CLOSING/TIME_WAIT, or the server's in CLOSE_WAIT, is judged a FIN ([judged],
+     * [negative_aFinIsNeverTakenForALostReset]). The table is read on macOS's JVM (both ends) and on Kotlin/Native (the
+     * server's end only: the client's descriptor is closed); a FIN that waits there, and anywhere on Linux's and Android's
+     * JVM, leaves only the timing: a quiet second with the tail still unsent, which a loopback reader does not see unless
+     * a window update was lost. A client still open answers nothing ([negative_aClientStillOpenGetsNoEndFromTheServersByte]).
+     * When no end comes in 30 s, the failure says what the kernel and both sockets show, then what one more byte brought.
      * [resetLost]: through [ResetLosingRelay] (a model, see its test).
      */
     private fun closeWithoutCloseNotify(
@@ -399,8 +415,9 @@ class TlsCloseNotifyRuleTest {
                     val end = withTimeoutOrNull(30.seconds) { seen.await() } ?: fail(noEnd(c, s, read, seen))
                     assertEquals(
                         "reset",
-                        end.verdict,
-                        "how the client's stream ended (${end.path}, ${end.bytes} bytes read, ${read.probes} bytes sent)",
+                        judged(end, read.probedEnds),
+                        "how the client's stream ended (${end.path}, ${end.bytes} bytes read, ${read.probes} bytes sent, " +
+                            "first after ${read.probedState})",
                     )
                     if (relay == null) {
                         // the server's kernel lost the client's reset: the byte drew another (the evidence, in CI's log)
@@ -426,9 +443,11 @@ class TlsCloseNotifyRuleTest {
         }
 
     /**
-     * The gate of the server's byte ([ServerRead.mayProbe]): the client's TCP socket has released its descriptor (its
-     * job completed), so the kernel no longer has its connection after a reset; until then a byte could reach a client
-     * that is still there. Records both sockets' state the first time it opens (the failure message and CI's log).
+     * The gate of the server's byte ([ServerRead.mayProbe]): the client's TCP socket's job completed and, where the
+     * kernel's table is read ([kernelEnds]), the client's end is no longer ESTABLISHED. The job alone is not the
+     * descriptor's close on the JVM: the JDK closes a channel registered with a selector only at the selector's next pass,
+     * and until then a byte reaches a client that is still there. Records the kernel's ends and both sockets' state the
+     * first time it opens ([judged], the failure message and CI's log).
      */
     private fun clientGone(
         c: TlsSocket,
@@ -436,10 +455,25 @@ class TlsCloseNotifyRuleTest {
         read: ServerRead,
     ): Boolean {
         if (!c.rawSocket.socketContext.isCompleted) return false
-        if (read.probedState == null) {
-            read.probedState = "client ${rawStateForTest(c)}; server ${rawStateForTest(s)}; the server read ${read.bytes} bytes"
+        val ends = kernelEnds(c, s)
+        if (ends.client == "ESTABLISHED") return false
+        if (read.probedEnds == null) {
+            read.probedEnds = ends
+            read.probedState = "$ends; client ${rawStateForTest(c)}; server ${rawStateForTest(s)}; the server read ${read.bytes} bytes"
         }
         return true
+    }
+
+    /**
+     * [end]'s verdict, but a reset that came after the server's byte while the kernel's [ends] (read as the byte went)
+     * showed a FIN is that FIN: "fin: ..." ([finShownBy]).
+     */
+    private fun judged(
+        end: ServerRead.End,
+        ends: KernelEnds?,
+    ): String {
+        if (end.verdict != "reset" || !end.afterByte || ends == null) return end.verdict
+        return finShownBy(ends)?.let { "fin: the server's byte drew the reset, but $it ($ends)" } ?: end.verdict
     }
 
     /**
@@ -500,6 +534,9 @@ class TlsCloseNotifyRuleTest {
 
         /** Both sockets' state when the first byte was allowed ([clientGone]), or null. */
         @Volatile var probedState: String? = null
+
+        /** The kernel's ends when the first byte was allowed ([clientGone]), or null. */
+        @Volatile var probedEnds: KernelEnds? = null
 
         val sendNow = CompletableDeferred<Unit>()
         val byteSent = CompletableDeferred<String>()

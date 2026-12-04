@@ -177,10 +177,15 @@ class H1CloseNotifyRuleTest {
      * macOS can drop the client's reset (CI 20: the client's connection gone from the kernel's table, the server's
      * ESTABLISHED with nothing queued after it read all 4 MB, and one byte from the server 30 s later drew a reset at once;
      * a FIN would have left the server's side in CLOSE_WAIT, a reset its kernel took would show it CLOSED). So the server
-     * sends one byte each time its read was quiet for a second once the client's TCP socket released its descriptor: a host
-     * answers a segment for a connection it no longer has with a reset (RFC 9293 section 3.10.7.1), which then ends the
-     * read. A FIN cannot pass for it: it arrives in order after the client's data, before the read goes quiet, and ends
-     * the read as "fin" (ktor-network's TlsCloseNotifyRuleTest checks both sides of the byte).
+     * sends one byte each time its read was quiet for a second once the client's TCP socket is done: its job completed and,
+     * where the kernel's table is read ([kernelEnds]), its end no longer ESTABLISHED (on the JVM the job completes
+     * before the JDK closes a channel registered with a selector, at the selector's next pass). A host answers a segment for
+     * a connection it no longer has with a reset (RFC 9293 section 3.10.7.1), which then ends the read. A FIN must not pass
+     * for it (XNU resets data that reaches a closed socket whose tail still waits): normally it arrives in order after the
+     * client's data, before the read goes quiet, and ends the read as "fin"; one that waits (behind a lost window update)
+     * shows in the kernel's ends read as the byte goes, and a reset after the byte is then returned as "fin: ..."
+     * ([finShownBy]). The ends are read on macOS's JVM only: elsewhere that waiting FIN leaves only the timing (ktor-network's
+     * TlsCloseNotifyRuleTest checks both sides of the byte, and the native server's end).
      */
     private suspend fun stuckThenClosed(close: suspend (TlsConnection, io.ktor.utils.io.ByteWriteChannel, Socket) -> Unit): String =
         coroutineScope {
@@ -192,6 +197,7 @@ class H1CloseNotifyRuleTest {
                 val byteSent = CompletableDeferred<String>()
                 val probes = Channel<Unit>(Channel.CONFLATED)
                 val probed = MutableStateFlow<String?>(null) // both sides' state when the first byte was allowed
+                val probedEnds = MutableStateFlow<Pair<String, String>?>(null) // the kernel's ends then
                 val clientTcp = MutableStateFlow<Socket?>(null) // set by the test, read by the server's coroutine
                 val serverRead = MutableStateFlow(0L) // the server's coroutine writes it, the failure message reads it
                 val server =
@@ -223,12 +229,17 @@ class H1CloseNotifyRuleTest {
                                     }
                                 }
                                 val quiet: () -> Unit = {
-                                    // the client's descriptor is released: a byte can no longer reach a client still there
+                                    // the client's socket is done: a byte can no longer reach a client still there
                                     clientTcp.value?.takeIf { it.socketContext.isCompleted }?.let {
-                                        if (probed.value == null) {
-                                            probed.value = "kernel[${kernelTcpStateForTest(it)}]; server read ${serverRead.value} bytes"
+                                        val ends = kernelEnds(it, s)
+                                        if (ends.first != "ESTABLISHED") {
+                                            if (probedEnds.value == null) {
+                                                probedEnds.value = ends
+                                                probed.value =
+                                                    "kernel[${kernelTcpStateForTest(it)}]; server read ${serverRead.value} bytes"
+                                            }
+                                            probes.trySend(Unit)
                                         }
-                                        probes.trySend(Unit)
                                     }
                                 }
                                 endOf(tls.input, quiet) { serverRead.value = it }.also { coroutineContext.cancelChildren() }
@@ -259,7 +270,9 @@ class H1CloseNotifyRuleTest {
                     if (end != null && probedAt != null) {
                         println("H1CloseNotifyRuleTest: the server's byte drew the end $end; before it: $probedAt")
                     }
-                    end ?: run {
+                    // a reset after the byte while the kernel showed a FIN is that FIN
+                    val finShown = probedEnds.value?.takeIf { end == "reset" }?.let { ends -> finShownBy(ends)?.let { "$it ($ends)" } }
+                    finShown?.let { "fin: the server's byte drew the reset, but $it" } ?: end ?: run {
                         // the failure says what each side shows, then what one byte from the server brings
                         val before = "client tcp ${tcp.socketContext} kernel[${kernelTcpStateForTest(
                             tcp,
