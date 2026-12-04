@@ -1,0 +1,16 @@
+diff --git a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/wire/TransportParametersCodec.kt b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/wire/TransportParametersCodec.kt
+index dbac48265..7b98799f5 100644
+--- a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/wire/TransportParametersCodec.kt
++++ b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/wire/TransportParametersCodec.kt
+@@ -290,10 +290,7 @@ internal object TransportParametersCodec {
+                                     .addressOf(v4, p4)
+                             }
+                         tp.preferredIpv6 =
+-                            if (p6 == 0 || v6.all { it == 0.toByte() } ||
+-                                io.kuicksilver.quic.core.AddressClass
+-                                    .isV4Mapped(v6)
+-                            ) {
++                            if (p6 == 0 || v6.all { it == 0.toByte() }) {
+                                 null
+                             } else {
+                                 io.kuicksilver.quic.core.AddressClass
