@@ -196,25 +196,40 @@ internal class H2UpgradeResponse(
         } finally {
             h2WebSocketEngineLateForTest?.let { withContext(NonCancellable) { it() } }
             stopWatch?.cancel()
-            // the frame guard stops after the held end below, then the extension's state is freed (the guard inflates with a
-            // codec of its own, so that order is for clarity, not safety)
             // the stream end the frame guard held for Pongs after the server's Close is ended first, while the guard still
-            // reads the client's Pings and Close (RFC 6455 section 5.5.2): a handler that returns right after its Close
-            awaitWebSocketHeldEnd(sessionOutput, stopping)
-            guard.cancel()
-            webSocket?.done()
-            // a call cancelled while the session ran cannot end the stream in order: CANCEL both ways (RFC 8441 section 5).
-            // Otherwise the session's output ends the stream: END_STREAM once its last frames went out, then the client's
-            // END_STREAM is waited for (CLOSE_WAIT), so an orderly close ends with both flags and no RST_STREAM; a client
-            // that has not ended by then is stopped when the stream is released (RST_STREAM NO_ERROR after our END_STREAM,
-            // RFC 9113 section 8.1)
-            if (!currentCoroutineContext().isActive || output.closedCause != null || sessionOutput?.isWebSocketFrameCut() == true) {
+            // reads the client's Pings and Close (RFC 6455 section 5.5.2): a handler that returns right after its Close. A
+            // call cancelled meanwhile (or before) ends that wait, not the cleanup below
+            val heldEndCancelled =
+                try {
+                    awaitWebSocketHeldEnd(sessionOutput, stopping)
+                    null
+                } catch (e: CancellationException) {
+                    e
+                }
+            // a call cancelled while the session ran or its end was held cannot end the stream in order: CANCEL both ways
+            // (RFC 8441 section 5). Otherwise the session's output ends the stream: END_STREAM once its last frames went
+            // out, then the client's END_STREAM is waited for (CLOSE_WAIT), so an orderly close ends with both flags and no
+            // RST_STREAM; a client that has not ended by then is stopped when the stream is released (RST_STREAM NO_ERROR
+            // after our END_STREAM, RFC 9113 section 8.1)
+            val aborted =
+                heldEndCancelled != null ||
+                    !currentCoroutineContext().isActive ||
+                    output.closedCause != null ||
+                    sessionOutput?.isWebSocketFrameCut() == true
+            if (aborted) {
                 // cancelled, or the session failed (its output cancelled) or ended inside a frame (never END_STREAM after a cut
                 // frame), or the stream failed under it: CANCEL, unless the
                 // stream failed already (the client's RST_STREAM, a stream error of ours such as a HEADERS on the tunnel, the
                 // send-stall deadline), which RFC 9113 section 5.4.2 answers with nothing more
                 output.cancel(output.closedCause ?: CancellationException("the call was cancelled"))
                 runCatching { h2.reset(Http2ErrorCode.CANCEL) }
+            }
+            // then the frame guard stops and the extension's state is freed (the guard inflates with a codec of its own, so
+            // that order is for clarity, not safety)
+            guard.cancel()
+            webSocket?.done()
+            if (aborted) {
+                heldEndCancelled?.let { throw it }
             } else {
                 runCatching { output.flushAndClose() }
                 try {

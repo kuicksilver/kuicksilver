@@ -43,6 +43,7 @@ import io.kuicksilver.http2.runtime.H2ClientStream
 import io.kuicksilver.http2.runtime.Http2Exception
 import io.kuicksilver.ktor.network.connectTcp
 import io.kuicksilver.ktor.network.tls
+import io.kuicksilver.ktor.network.websocket.perMessageDeflate
 import io.kuicksilver.native.KslLoader
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -940,6 +941,51 @@ class ServerWebSocketH2Test {
                 }
             } finally {
                 if (!stopped) server.stop(100, 500)
+            }
+        }
+
+    /**
+     * A call cancelled while the server's end is held for Pongs (the server's Close went first, RFC 6455 section 5.5.2)
+     * resets the stream with CANCEL at once (RFC 8441 section 5: "RST exceptions are represented with the RST_STREAM
+     * frame ... with the CANCEL error code"), not after the close wait (5 s), and the session's permessage-deflate state
+     * is freed. Before, the cancellation ended the engine's wait for the held end and skipped the rest of its cleanup:
+     * the frame guard was not stopped and the extension's zlib state was never freed (the stream's release reset it).
+     */
+    @Test fun negative_callCancelledWhileItsEndIsHeldResetsWithCancelAndFreesTheSession() =
+        serverTest {
+            val session = kotlinx.coroutines.CompletableDeferred<Pair<Job, io.kuicksilver.ktor.network.websocket.PerMessageDeflate>>()
+            val (server, port) =
+                h2TlsServer {
+                    install(WebSockets) { extensions { install(io.kuicksilver.ktor.network.websocket.PerMessageDeflate) } }
+                    routing {
+                        webSocket("/held") {
+                            val deflate = assertNotNull(call.attributes.perMessageDeflate(), "permessage-deflate negotiated")
+                            session.complete(call.coroutineContext.job to deflate)
+                            close(CloseReason(CloseReason.Codes.NORMAL, "bye"))
+                        }
+                    }
+                }
+            try {
+                RawH2Client.connect(port).use { raw ->
+                    raw.preface()
+                    raw.headers(1, extendedConnect("/held") + ("sec-websocket-extensions" to "permessage-deflate"), endStream = false)
+                    assertNotNull(raw.await { it.stream == 1 && it.type == RawFrame.HEADERS })
+                    val close = assertNotNull(raw.await { it.stream == 1 && it.type == RawFrame.DATA }, "the server's Close")
+                    assertEquals(0x88, close.payload[0].toInt() and 0xff)
+                    assertTrue(!close.endStream, "the end is held for the client's Close")
+                    // the client holds its Close back; the call is cancelled meanwhile
+                    val (callJob, deflate) = withTimeout(5.seconds) { session.await() }
+                    callJob.cancel()
+                    val reset = raw.await(3.seconds) { it.stream == 1 && (it.type == RawFrame.RST_STREAM || it.endStream) }
+                    assertEquals(RawFrame.RST_STREAM, assertNotNull(reset).type, "the stream is reset, not ended in order")
+                    assertEquals(Http2ErrorCode.CANCEL.code, reset.errorCode)
+                    // once the call is over the session's state was freed: a frame it would compress fails (PerMessageDeflate.dispose)
+                    withTimeout(3.seconds) { callJob.join() }
+                    val compressed = runCatching { deflate.processOutgoingFrame(Frame.Binary(true, ByteArray(4096))) }
+                    assertIs<IllegalStateException>(compressed.exceptionOrNull(), "the extension was not freed")
+                }
+            } finally {
+                server.stop(100, 500)
             }
         }
 
