@@ -2176,6 +2176,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   orderly close instead of after the close wait. The HTTP/3 server also aborts a call cancelled while its end is held for
   the client's Close (the server's Close went first) with `H3_REQUEST_CANCELLED` both ways, STOP_SENDING first, before
   the guard stops; before, the cancellation skipped that cleanup and the stream got neither a reset nor a FIN.
+- Ktor server: a WebSocket over HTTP/3 whose client resets its direction mid-session (RESET_STREAM without
+  STOP_SENDING) is answered with `H3_REQUEST_CANCELLED` (RFC 9220 section 3); before, the server ended its direction with
+  a FIN, as for an orderly closure.
 - Ktor server: a WebSocket over HTTP/3 whose session output failed with a cause at a frame boundary (Ktor's writer
   failed) now aborts both directions with `H3_REQUEST_CANCELLED` at once (RFC 9220 section 3, RFC 9114 section 4.1.1),
   as HTTP/2 resets with `CANCEL`; before, the engine took it for an orderly end.

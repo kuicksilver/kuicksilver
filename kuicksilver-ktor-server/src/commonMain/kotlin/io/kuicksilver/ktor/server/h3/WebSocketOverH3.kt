@@ -24,6 +24,8 @@ import io.kuicksilver.ktor.server.h2.WebSocketOverH2
 import io.kuicksilver.ktor.server.releaseHeldEndOnStop
 import io.kuicksilver.ktor.server.startServerWebSocket
 import io.kuicksilver.ktor.server.webSocketHandshakeRefusal
+import io.kuicksilver.quic.Initiator
+import io.kuicksilver.quic.QuicException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
@@ -165,12 +167,15 @@ internal class H3UpgradeResponse(
             // whose writer ended inside a frame (the guard resets that already) gets no FIN after the cut frame: the same
             // reset, both directions. So does a session that failed (its output cancelled with a cause, at a frame
             // boundary: Ktor's writer failed or the client stopped our direction), as over HTTP/2: a failed session is not
-            // an orderly closure (RFC 9220 section 3). Before the guard stops, so that nothing else stops the client's
-            // direction first (RFC 9000 section 3.5: a STOP_SENDING's code is the first one sent)
+            // an orderly closure (RFC 9220 section 3), nor is a session the client reset (its RESET_STREAM, which ended
+            // the session through its input before the abandoned request's watch cancelled the call, if it ever does: that
+            // watch sees only a STOP_SENDING). Before the guard stops, so that nothing else stops the client's direction
+            // first (RFC 9000 section 3.5: a STOP_SENDING's code is the first one sent)
             val aborted =
                 heldEndCancelled != null ||
                     !currentCoroutineContext().isActive ||
                     stream.output.closedCause != null ||
+                    stream.input.closedCause.isPeerReset() ||
                     sessionOutput?.isWebSocketFrameCut() == true
             if (aborted) {
                 runCatching { stream.stopSending(Http3ErrorCode.REQUEST_CANCELLED) }
@@ -222,3 +227,11 @@ internal class H3UpgradeResponse(
         }
     }
 }
+
+/** Whether this failure of a request stream's input is the client's RESET_STREAM of it (an abort, RFC 9114 section 4.1.1). */
+private fun Throwable?.isPeerReset(): Boolean =
+    this != null &&
+        generateSequence(this) { it.cause }.any {
+            (it is Http3Exception.Protocol && it.initiator == Initiator.Peer && it.streamId != null) ||
+                (it is QuicException.StreamError.Reset && it.initiator == Initiator.Peer)
+        }

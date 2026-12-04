@@ -716,6 +716,33 @@ class ServerWebSocketCloseOrderTest {
             }
         }
 
+    /**
+     * A client that resets its direction mid-session (RESET_STREAM alone, no STOP_SENDING: nothing cancels the call) aborts
+     * the tunnel: the server answers with H3_REQUEST_CANCELLED both ways (RFC 9220 section 3: "RST exceptions are represented
+     * with a stream error ... of type H3_REQUEST_CANCELLED"; RFC 9114 section 4.1.1), never a FIN as for an orderly end.
+     * Before, the reset ended the session through its input and the engine ended the stream in order.
+     */
+    @Test fun negative_h3ClientResetMidSessionIsAnsweredWithRequestCancelled() =
+        h3ServerTest {
+            val (server, port) = tlsServer { routes() }
+            val ep = Http3Endpoint.bind(InetSocketAddress("127.0.0.1", 0))
+            try {
+                val c = ep.connect(InetSocketAddress("127.0.0.1", port), ServerFixtures.clientTls(alpn = listOf("h3")))
+                try {
+                    c.peerSettings.filterNotNull().first()
+                    val st = rawExtendedConnect(c.quic, "websocket", "/ws", listOf("sec-websocket-version" to "13"))
+                    assertEquals(1L, readH3Frame(st.input).first, "the 200's HEADERS")
+                    st.reset(Http3ErrorCode.REQUEST_CANCELLED)
+                    assertEquals(Http3ErrorCode.REQUEST_CANCELLED, withTimeout(5.seconds) { resetCodeOf(st) }, "not a FIN")
+                } finally {
+                    c.close()
+                }
+            } finally {
+                ep.close()
+                server.stop(100, 500)
+            }
+        }
+
     private companion object {
         /** How long the slow clients hold their FIN back: a behaviour under test, not a wait. */
         val SLOW_CLIENT = 500.milliseconds
