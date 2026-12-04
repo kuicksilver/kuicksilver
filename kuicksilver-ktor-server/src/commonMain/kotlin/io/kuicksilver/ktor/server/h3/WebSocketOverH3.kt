@@ -250,7 +250,9 @@ internal class H3UpgradeResponse(
  * direction is an abort instead, STOP_SENDING and RESET_STREAM with H3_REQUEST_CANCELLED (RFC 9220 section 3: "RST
  * exceptions are represented with a stream error ... of type H3_REQUEST_CANCELLED"; whatever the reset's code), never a FIN.
  * The reset is the transport's record ([receiveResetByPeer]), which comes before the session sees its input fail, so a
- * writer that ends in order because of it always finds it here.
+ * writer that ends in order because of it always finds it here. Taking an H3_NO_ERROR reset for an abort is safe only
+ * because this server sends no STOP_SENDING (H3_NO_ERROR) on the stream before its own FIN: the request body's cancel
+ * (ServerRequestStream's BodyReadChannel onCancel) would send one if the stream's input were cancelled early.
  */
 @OptIn(io.ktor.utils.io.InternalAPI::class)
 private class AbortOnPeerReset(

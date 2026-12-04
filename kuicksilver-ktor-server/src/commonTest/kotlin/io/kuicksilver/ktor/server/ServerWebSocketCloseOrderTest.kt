@@ -763,6 +763,65 @@ class ServerWebSocketCloseOrderTest {
     @Test fun h3ClientResetWithRequestCancelledMidSessionIsAnsweredWithRequestCancelled() =
         clientResetMidSessionIsAnsweredWithRequestCancelled(Http3ErrorCode.REQUEST_CANCELLED)
 
+    /**
+     * An upgrade that ends its output in order once its input ended (the client's reset ends it), then keeps its session
+     * until [clientSawEnd]: the engine's finally cannot run before the client has seen how the stream ended, so only the
+     * transport end the guard closes in order can turn that end into the abort.
+     */
+    private class EndsInOrderOnInputEnd(
+        val clientSawEnd: CompletableDeferred<Unit>,
+    ) : io.ktor.http.content.OutgoingContent.ProtocolUpgrade() {
+        override suspend fun upgrade(
+            input: ByteReadChannel,
+            output: io.ktor.utils.io.ByteWriteChannel,
+            engineContext: kotlin.coroutines.CoroutineContext,
+            userContext: kotlin.coroutines.CoroutineContext,
+        ): kotlinx.coroutines.Job =
+            kotlinx.coroutines.CoroutineScope(engineContext).launch {
+                try {
+                    input.discard()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    // the client's reset: the input failed
+                }
+                output.flushAndClose()
+                withTimeoutOrNull(3.seconds) { clientSawEnd.await() }
+            }
+    }
+
+    /**
+     * The regression test of the abort at the client's reset (RFC 9220 section 3: any RESET_STREAM, H3_NO_ERROR included,
+     * is an RST exception): a writer that ends its output in order because the client reset its direction gets
+     * H3_REQUEST_CANCELLED on the wire, not a FIN, before the engine's finally runs. Before (the reset looked for only in
+     * the finally), the FIN went out first, every time.
+     */
+    @Test fun negative_h3WriterEndingInOrderAfterTheClientsResetIsAborted() =
+        h3ServerTest {
+            val clientSawEnd = CompletableDeferred<Unit>()
+            val (server, port) = tlsServer { routing { get("/inorder") { call.respond(EndsInOrderOnInputEnd(clientSawEnd)) } } }
+            val ep = Http3Endpoint.bind(InetSocketAddress("127.0.0.1", 0))
+            try {
+                val c = ep.connect(InetSocketAddress("127.0.0.1", port), ServerFixtures.clientTls(alpn = listOf("h3")))
+                try {
+                    c.peerSettings.filterNotNull().first()
+                    val st = rawExtendedConnect(c.quic, "websocket", "/inorder", listOf("sec-websocket-version" to "13"))
+                    assertEquals(1L, readH3Frame(st.input).first, "the 200's HEADERS")
+                    st.reset(Http3ErrorCode.NO_ERROR)
+                    try {
+                        assertEquals(Http3ErrorCode.REQUEST_CANCELLED, withTimeout(5.seconds) { resetCodeOf(st) }, "not a FIN")
+                    } finally {
+                        clientSawEnd.complete(Unit)
+                    }
+                } finally {
+                    c.close()
+                }
+            } finally {
+                ep.close()
+                server.stop(100, 500)
+            }
+        }
+
     /** An upgrade that fails at once: its [upgrade] throws instead of returning the session's job. */
     private object FailingUpgrade : io.ktor.http.content.OutgoingContent.ProtocolUpgrade() {
         override suspend fun upgrade(
