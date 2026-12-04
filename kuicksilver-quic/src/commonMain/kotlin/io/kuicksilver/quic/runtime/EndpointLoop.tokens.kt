@@ -9,7 +9,7 @@ import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.quic.ConnectionCore
 import io.kuicksilver.quic.LogLevel
 import io.kuicksilver.quic.emit
-import io.kuicksilver.quic.runtime.EndpointLoop.Companion.TOKEN_STORE_TIMEOUT
+import io.kuicksilver.quic.runtime.EndpointLoop.Companion.STORE_CALL_TIMEOUT
 import io.kuicksilver.tls.QuicSessionTicket
 import io.kuicksilver.tls.TlsConfig
 import io.kuicksilver.tls.completedWithin
@@ -52,7 +52,7 @@ internal fun EndpointLoop.storeToken(
         try {
             // bounded like take: a store that hangs must not keep coroutines (and tokens) around for good
             var done = false
-            withTimeoutOrNull(TOKEN_STORE_TIMEOUT) {
+            withTimeoutOrNull(STORE_CALL_TIMEOUT) {
                 store.put(key, token)
                 done = true
             }
@@ -65,20 +65,20 @@ internal fun EndpointLoop.storeToken(
     }
 }
 
-/** A token store call ran past [TOKEN_STORE_TIMEOUT]: the connection goes on without it; logged once per endpoint loop. */
+/** A token store call ran past [STORE_CALL_TIMEOUT]: the connection goes on without it; logged once per endpoint loop. */
 private fun EndpointLoop.tokenStoreSlow(
     call: String,
     key: String,
 ) {
     if (!tokenStoreSlowLogged.compareAndSet(0, 1)) return
     observer.logger.emit(LogLevel.Warn) {
-        "token store $call for $key took more than $TOKEN_STORE_TIMEOUT; going on without it (logged once per endpoint loop)"
+        "token store $call for $key took more than $STORE_CALL_TIMEOUT; going on without it (logged once per endpoint loop)"
     }
 }
 
 /**
  * A token for the next connection to [key] from the configured store (in the caller's coroutine), or null: a store that fails
- * or takes longer than [TOKEN_STORE_TIMEOUT] is logged and the connection goes on without a token.
+ * or takes longer than [STORE_CALL_TIMEOUT] is logged and the connection goes on without a token.
  */
 internal suspend fun EndpointLoop.takeToken(
     store: io.kuicksilver.quic.QuicTokenStore,
@@ -87,7 +87,7 @@ internal suspend fun EndpointLoop.takeToken(
     try {
         // completedWithin: take removes the token from the store, so one it returned as the deadline fired is kept (boxed:
         // null is a store without a token, a missing box the deadline)
-        val taken = completedWithin(TOKEN_STORE_TIMEOUT) { listOf(store.take(key)) }
+        val taken = completedWithin(STORE_CALL_TIMEOUT) { listOf(store.take(key)) }
         if (taken == null) tokenStoreSlow("take", key)
         taken?.single()?.takeIf { it.isNotEmpty() && it.size <= ConnectionCore.MAX_KEPT_TOKEN }
     } catch (e: Throwable) {

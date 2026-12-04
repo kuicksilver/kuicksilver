@@ -832,7 +832,7 @@ internal class EndpointLoop private constructor(
         const val FORWARD_MAX: Int = SLOT_SIZE
 
         /** How long `connect` waits for `QuicTokenStore.take` (and a stored token for `put`) before going on without it. */
-        val TOKEN_STORE_TIMEOUT: Duration = Duration.parse("250ms")
+        val STORE_CALL_TIMEOUT: Duration = Duration.parse("250ms")
 
         /** The runtime's slots bound what may be advertised as `max_udp_payload_size` (and so what PMTUD probes): refused above, never silently truncated. */
         internal fun checkPayloadSize(quic: io.kuicksilver.quic.QuicConfig) =

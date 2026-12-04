@@ -3273,6 +3273,9 @@ void run_udp(void) {
                 snprintf(want_recv, sizeof want_recv, "recvmsg: %s", strerror(ENOBUFS));
                 struct err_args w1 = {r, EINVAL, "sendmsg"}, w2 = {r, ENOBUFS, "recvmsg"};
                 pthread_t t1, t2;
+                /* joined only when created (up1, up2); zeroed for the analyzers that cannot see that */
+                memset(&t1, 0, sizeof t1);
+                memset(&t2, 0, sizeof t2);
                 int up1 = pthread_create(&t1, NULL, err_writer, &w1) == 0;
                 int up2 = up1 && pthread_create(&t2, NULL, err_writer, &w2) == 0;
                 CHECK(up1 && up2, "error writers");
