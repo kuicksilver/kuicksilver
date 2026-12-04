@@ -401,6 +401,14 @@ public val Http3Stream.contentHandedToTransport: Long?
     get() = (this as? io.kuicksilver.http3.runtime.Http3StreamImpl)?.handedToTransport
 
 /**
+ * Whether the peer reset its direction of [this] stream (RESET_STREAM, whatever its code: RFC 9220 section 3 makes any of
+ * them an abort of a tunnel), read from the QUIC stream itself. False for streams of other implementations.
+ */
+@InternalKuicksilverApi
+public val Http3Stream.receiveResetByPeer: Boolean
+    get() = (this as? io.kuicksilver.http3.runtime.Http3StreamImpl)?.receiveResetByPeer == true
+
+/**
  * Returns once the first [bytes] written to [Http3Stream.output] were acknowledged by the peer. Until then a reset of the
  * stream or the connection's close may discard them. Neither the output's flush nor [contentHandedToTransport] says so:
  * the flush returns once the stream's channel holds less than its capacity, and the connection's send buffer takes data

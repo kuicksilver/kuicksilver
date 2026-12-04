@@ -411,6 +411,15 @@ internal class Http3StreamImpl(
     /** [ResponseWriterImpl.handedToTransport] of this stream's writer; null for a writer of another kind. */
     internal val handedToTransport: Long? get() = (writer as? ResponseWriterImpl)?.handedToTransport
 
+    /**
+     * The peer reset its direction of the QUIC stream (RESET_STREAM, whatever its code), read from the transport's own
+     * record, not from [input]'s mapped failure (which may stand for the reset as another exception, or not yet).
+     */
+    internal val receiveResetByPeer: Boolean
+        get() =
+            generateSequence(st.input.closedCause) { it.cause }
+                .any { it is QuicException.StreamError.Reset && it.initiator == io.kuicksilver.quic.Initiator.Peer }
+
     /** [ResponseWriterImpl.awaitAcknowledged] of this stream's writer; returns at once for a writer of another kind. */
     internal suspend fun awaitAcknowledged(bytes: Long) {
         (writer as? ResponseWriterImpl)?.awaitAcknowledged(bytes)

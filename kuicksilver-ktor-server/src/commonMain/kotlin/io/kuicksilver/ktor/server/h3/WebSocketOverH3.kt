@@ -9,12 +9,15 @@ import io.ktor.http.HeadersBuilder
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.OutgoingContent
 import io.ktor.server.application.PipelineCall
+import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.cancel
 import io.ktor.utils.io.discard
 import io.kuicksilver.http3.Http3ErrorCode
 import io.kuicksilver.http3.Http3Exception
 import io.kuicksilver.http3.Http3Headers
 import io.kuicksilver.http3.Http3ServerRequest
+import io.kuicksilver.http3.Http3Stream
+import io.kuicksilver.http3.receiveResetByPeer
 import io.kuicksilver.ktor.network.DEFAULT_WEBSOCKET_MAX_MESSAGE_SIZE
 import io.kuicksilver.ktor.network.isWebSocketFrameCut
 import io.kuicksilver.ktor.server.ServerWebSocket
@@ -24,8 +27,6 @@ import io.kuicksilver.ktor.server.h2.WebSocketOverH2
 import io.kuicksilver.ktor.server.releaseHeldEndOnStop
 import io.kuicksilver.ktor.server.startServerWebSocket
 import io.kuicksilver.ktor.server.webSocketHandshakeRefusal
-import io.kuicksilver.quic.Initiator
-import io.kuicksilver.quic.QuicException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
@@ -144,7 +145,9 @@ internal class H3UpgradeResponse(
                     onInputEnd = { guardStopped.complete(Unit) },
                 ) ?: return // a Close with 1011 went out instead
             webSocket = input
-            val out = input.output(stream.output)
+            // the client's RESET_STREAM ends the session through its input, and Ktor's writer then ends its output in order:
+            // the transport end turns that into the abort (RFC 9220 section 3) before a FIN can go out
+            val out = input.output(AbortOnPeerReset(stream))
             sessionOutput = out
             // a stop lets the end held for Pongs after the server's Close go at once, and ends a session still waiting for
             // the client's Close
@@ -171,15 +174,17 @@ internal class H3UpgradeResponse(
             // whose writer ended inside a frame (the guard resets that already) gets no FIN after the cut frame: the same
             // reset, both directions. So does a session that failed (its output cancelled with a cause, at a frame
             // boundary: Ktor's writer failed or the client stopped our direction), as over HTTP/2: a failed session is not
-            // an orderly closure (RFC 9220 section 3), nor is a session the client reset (its RESET_STREAM, which ended
-            // the session through its input before the abandoned request's watch cancelled the call, if it ever does: that
-            // watch sees only a STOP_SENDING). Before the guard stops, so that nothing else stops the client's direction
-            // first (RFC 9000 section 3.5: a STOP_SENDING's code is the first one sent)
+            // an orderly closure (RFC 9220 section 3), nor is a session the
+            // client reset (any RESET_STREAM, whatever its code: the abandoned request's watch cancels the call only for a
+            // STOP_SENDING or a reset other than H3_NO_ERROR, and the reset may end the session through its input first;
+            // [AbortOnPeerReset] aborted the stream already then, and no STOP_SENDING goes to a direction the client reset,
+            // RFC 9000 section 3.5). Before the guard stops, so that nothing else stops the client's direction first (RFC
+            // 9000 section 3.5: a STOP_SENDING's code is the first one sent)
             val aborted =
                 heldEndCancelled != null ||
                     !currentCoroutineContext().isActive ||
                     stream.output.closedCause != null ||
-                    stream.input.closedCause.isPeerReset() ||
+                    stream.receiveResetByPeer ||
                     sessionOutput?.isWebSocketFrameCut() == true
             if (aborted) {
                 runCatching { stream.stopSending(Http3ErrorCode.REQUEST_CANCELLED) }
@@ -235,10 +240,23 @@ internal class H3UpgradeResponse(
     }
 }
 
-/** Whether this failure of a request stream's input is the client's RESET_STREAM of it (an abort, RFC 9114 section 4.1.1). */
-private fun Throwable?.isPeerReset(): Boolean =
-    this != null &&
-        generateSequence(this) { it.cause }.any {
-            (it is Http3Exception.Protocol && it.initiator == Initiator.Peer && it.streamId != null) ||
-                (it is QuicException.StreamError.Reset && it.initiator == Initiator.Peer)
+/**
+ * [stream]'s output as the session's frame guard ends it: an orderly end ([flushAndClose]) once the client has reset its
+ * direction is an abort instead, STOP_SENDING and RESET_STREAM with H3_REQUEST_CANCELLED (RFC 9220 section 3: "RST
+ * exceptions are represented with a stream error ... of type H3_REQUEST_CANCELLED"; whatever the reset's code), never a FIN.
+ * The reset is the transport's record ([receiveResetByPeer]), which comes before the session sees its input fail, so a
+ * writer that ends in order because of it always finds it here.
+ */
+@OptIn(io.ktor.utils.io.InternalAPI::class)
+private class AbortOnPeerReset(
+    private val stream: Http3Stream,
+) : ByteWriteChannel by stream.output {
+    override suspend fun flushAndClose() {
+        if (stream.receiveResetByPeer) {
+            runCatching { stream.stopSending(Http3ErrorCode.REQUEST_CANCELLED) }
+            runCatching { stream.reset(Http3ErrorCode.REQUEST_CANCELLED) }
+            return
         }
+        stream.output.flushAndClose()
+    }
+}
