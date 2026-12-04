@@ -169,4 +169,60 @@ class ServerH1UpgradeCancelTest {
             assertEquals("", read.getOrThrow(), "part of a cut upgrade went out and then ended cleanly, as if whole")
         }
     }
+
+    /**
+     * An upgrade that failed (its [OutgoingContent.ProtocolUpgrade.upgrade] threw, not a cancellation) after its session
+     * wrote: the connection ends with a reset, never with the clean end of a session that ended whole (over TLS: an
+     * internal_error alert, then the FIN). A response none of which went out may still end cleanly with nothing sent (the
+     * pipeline's FailedBeforeItsFirstByte, as above). Before, the engine ended the output in order: the client read the
+     * 101 and the session's bytes, then a clean end.
+     */
+    @Test fun negative_aFailedUpgradeEndsWithAReset() =
+        serverTest {
+            val server =
+                embeddedServer(Kuicksilver, configure = {
+                    connector {
+                        host = "127.0.0.1"
+                        port = 0
+                    }
+                }, module = {
+                    routing {
+                        get("/up") {
+                            call.respond(
+                                object : OutgoingContent.ProtocolUpgrade() {
+                                    override val headers: Headers =
+                                        headersOf(HttpHeaders.Upgrade to listOf("foo"), HttpHeaders.Connection to listOf("Upgrade"))
+
+                                    override suspend fun upgrade(
+                                        input: ByteReadChannel,
+                                        output: ByteWriteChannel,
+                                        engineContext: CoroutineContext,
+                                        userContext: CoroutineContext,
+                                    ): Job {
+                                        output.writeStringUtf8("switched")
+                                        output.flush()
+                                        throw IllegalStateException("the upgrade failed")
+                                    }
+                                },
+                            )
+                        }
+                    }
+                })
+            server.startSuspend(false)
+            try {
+                val port = server.engine.resolvedConnectors().first().port
+                val read =
+                    runCatching {
+                        withTimeout(20.seconds) {
+                            rawHttp(port, "GET /up HTTP/1.1\r\nHost: s\r\nConnection: Upgrade\r\nUpgrade: foo\r\n\r\n", tls = null)
+                        }
+                    }
+                assertTrue(
+                    read.isFailure || read.getOrThrow().isEmpty(),
+                    "a failed upgrade ended cleanly, as if whole: ${read.getOrNull()?.take(120)}",
+                )
+            } finally {
+                server.stop(100, 500)
+            }
+        }
 }
