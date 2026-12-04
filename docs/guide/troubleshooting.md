@@ -65,6 +65,7 @@ Search this page for the exact text or code you see; the table sends you to the 
 | clients get HTTP/2 where they got HTTP/1.1, WebSockets arrive over HTTP/2 | [HTTP/2 after upgrading](#http2-instead-of-http11-after-upgrading) |
 | the warning "QUIC per-IP limit (<n>) reached for <address>; …" | [the per-IP limit](#quic-per-ip-limit-reached) |
 | the client's warning "HTTP/3 to <origin> failed (<reason>); using TCP for <duration>. See response.kuicksilverDiagnostics" | [the client never uses HTTP/3](#the-ktor-client-never-uses-http3-or-stops-using-it) |
+| the server's error "accepting ended, the listener is closed", "accepting failed", "the TCP selector died"; one TCP port refuses connections while the others work | [a TCP connector stops accepting](#a-tcp-connector-stops-accepting) |
 
 ## Getting more information
 
@@ -1063,6 +1064,16 @@ internal certificate or forwards absolute `https://` targets, turn the check off
 `tlsConnector { allowMisdirectedHosts = true }` or `plainConnector { allowMisdirectedHosts = true }` (both
 `@DelicateKuicksilverApi`; `kuicksilver.connector.allowMisdirectedHosts` for the deployment port)
 ([Misdirected requests](server-proxies.md#misdirected-requests)). Never set it on a connector that clients reach directly.
+
+### A TCP connector stops accepting
+
+The server logs an ERROR "<connector>: accepting ended, the listener is closed: …", "<connector>: accepting failed, the
+listener is closed: …" or "<connector>: the TCP selector died, the connector accepts no more connections: …", and that
+port refuses new connections while the server and its other connectors keep running. The connector's accept loop met a
+failure it cannot recover from: on the JVM and Android, the ktor-network selector its sockets wait on closed or its
+selection loop failed (the error names the cause), and the connections on it fail too. The connector is not reopened;
+restart the server. Earlier builds let such a failure reach the thread's uncaught exception handler, which kills an
+Android process. A health check that probes one port does not see the others: probe each TCP port the server listens on.
 
 ### A PROXY protocol connector resets connections
 

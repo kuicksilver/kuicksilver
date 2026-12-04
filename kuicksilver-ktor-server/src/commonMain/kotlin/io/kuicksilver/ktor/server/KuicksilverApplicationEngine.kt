@@ -962,6 +962,7 @@ public class KuicksilverApplicationEngine(
                     // connectors that never started are no part of the probe's count
                     servers.forEach { tcpConnectionsForProbe -= it.connections }
                     servers.forEach { tcpLimitsForProbe -= it.limits }
+                    servers.forEach { tcpSelectorsForTest -= it.selector }
                     // an endpoint bound next to its TCP socket but not yet serving (another connector failed) is closed here
                     servers.forEach { srv ->
                         runCatching { srv.h3Endpoint.getCompleted() }.getOrNull()?.let { e -> if (h3.none { it.endpoint === e }) e.close() }

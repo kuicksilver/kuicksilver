@@ -1899,8 +1899,12 @@ server.start(wait = true)
   and header fields) above 64 KiB, the HTTP/3 default `maxFieldSectionSize`, gets `431 Request Header Fields Too
   Large` and the connection closes; a single line above 8 KiB gets 400. A failing `accept()` (the descriptor table
   full: EMFILE, ENFILE) is retried after 5 ms, doubling up to 1 s, instead of at once, and logged at most once per
-  10 s with the number of failures left out. How many connections a connector holds, in all and per client address,
-  is bounded too: [Connection limits](#connection-limits).
+  10 s with the number of failures left out. A listener that can no longer accept (its socket closed under the loop:
+  on the JVM and Android, the TCP selector of the connector died or closed; or any other failure of the accept loop)
+  closes its socket and logs an ERROR; it is never reopened, while the other connectors and the server keep running, so a
+  health check needs one probe per TCP port ([troubleshooting](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/troubleshooting.md#a-tcp-connector-stops-accepting)).
+  How many connections a connector holds, in all and per client address, is bounded too:
+  [Connection limits](#connection-limits).
 - A TLS handshake failure closes only that connection. `resolvedConnectors()` reports the real ports when you bind port
   0; `stop(grace, timeout)` stops accepting, sends GOAWAY to every HTTP/3 connection at once, raises `ApplicationStopPreparing`
   and waits for running calls (HTTP/1.1 and HTTP/3) until the grace period, then cuts what is left at the timeout.
@@ -6342,6 +6346,7 @@ Search this page for the exact text or code you see; the table sends you to the 
 | clients get HTTP/2 where they got HTTP/1.1, WebSockets arrive over HTTP/2 | [HTTP/2 after upgrading](#http2-instead-of-http11-after-upgrading) |
 | the warning "QUIC per-IP limit (<n>) reached for <address>; …" | [the per-IP limit](#quic-per-ip-limit-reached) |
 | the client's warning "HTTP/3 to <origin> failed (<reason>); using TCP for <duration>. See response.kuicksilverDiagnostics" | [the client never uses HTTP/3](#the-ktor-client-never-uses-http3-or-stops-using-it) |
+| the server's error "accepting ended, the listener is closed", "accepting failed", "the TCP selector died"; one TCP port refuses connections while the others work | [a TCP connector stops accepting](#a-tcp-connector-stops-accepting) |
 
 ### Getting more information
 
@@ -7340,6 +7345,16 @@ internal certificate or forwards absolute `https://` targets, turn the check off
 `tlsConnector { allowMisdirectedHosts = true }` or `plainConnector { allowMisdirectedHosts = true }` (both
 `@DelicateKuicksilverApi`; `kuicksilver.connector.allowMisdirectedHosts` for the deployment port)
 ([Misdirected requests](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/server-proxies.md#misdirected-requests)). Never set it on a connector that clients reach directly.
+
+#### A TCP connector stops accepting
+
+The server logs an ERROR "<connector>: accepting ended, the listener is closed: …", "<connector>: accepting failed, the
+listener is closed: …" or "<connector>: the TCP selector died, the connector accepts no more connections: …", and that
+port refuses new connections while the server and its other connectors keep running. The connector's accept loop met a
+failure it cannot recover from: on the JVM and Android, the ktor-network selector its sockets wait on closed or its
+selection loop failed (the error names the cause), and the connections on it fail too. The connector is not reopened;
+restart the server. Earlier builds let such a failure reach the thread's uncaught exception handler, which kills an
+Android process. A health check that probes one port does not see the others: probe each TCP port the server listens on.
 
 #### A PROXY protocol connector resets connections
 

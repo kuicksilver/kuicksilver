@@ -24,7 +24,8 @@ import kotlin.time.Duration.Companion.seconds
  * the server job is a root coroutine with no handler, so it reached the thread's uncaught exception handler and the
  * Android process died (CI 19, API 24, during ServerH1FramingTest); an accept already waiting got ktor's
  * ClosedSelectorCancellationException instead and the listener stopped accepting without a word. Now the listener closes,
- * says so in a warning, and the server still stops cleanly. JVM only: the probe is the default uncaught exception handler.
+ * says so in an error (it never accepts again), and the server still stops cleanly. JVM only: the probe is the default
+ * uncaught exception handler.
  */
 class AcceptSelectorClosedJvmTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
@@ -76,7 +77,7 @@ class AcceptSelectorClosedJvmTest {
         }
         assertEquals(emptyList(), uncaught.toList(), "uncaught exceptions")
         assertFalse(server.engine.stopWasForcedForTest, "the stop ran out its grace period")
-        log.assertLogged("WARN", "accepting ended", "selector")
+        log.assertLogged("ERROR", "accepting ended", "selector")
     }
 
     @Test fun negative_anAcceptAfterTheSelectorClosedEndsTheListenerWithoutACrash() =
@@ -87,7 +88,7 @@ class AcceptSelectorClosedJvmTest {
     /**
      * The stop's own closing of the selector: a forced stop (no grace) with a live connection and a waiting accept cancels
      * the server job, whose listener's job comes before its selector, so the accept ends as the cancellation it is: no
-     * uncaught exception, and no warning that the listener ended by itself.
+     * uncaught exception, and no error that the listener ended by itself.
      */
     @Test fun negative_aForcedStopWithALiveConnectionClosesTheSelectorQuietly() =
         serverTest {

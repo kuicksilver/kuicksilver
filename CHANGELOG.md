@@ -2169,14 +2169,21 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
-- Ktor server and Ktor client (JVM and Android): a TCP socket whose ktor-network selector closed under it now fails with
-  an `IOException`, as a closed socket does. ktor-network ended such a wait with `ClosedSelectorException` or
-  `ClosedSendChannelException` (both `IllegalStateException`s) or a `CancellationException` that was not the caller's.
-  The server's accept loop rethrew the `ClosedSelectorException`, and no handler took it: the thread's uncaught
-  exception handler killed the Android process (seen once in CI, Android 7.0). A listener whose selector is gone now closes
-  and logs a warning (`accepting ended, the listener is closed`) instead of stopping silently, and any other failure of the
-  accept loop is logged as an error and ends only that connector's accepting; it no longer crashes the process. A read or
-  write waiting on such a selector, and a connect, fail with an `IOException`.
+- Ktor server and Ktor client (JVM and Android): a TCP socket whose ktor-network selector closed or died under it now
+  fails with an `IOException`, as a closed socket does. ktor-network ended such a wait in four ways, none an
+  `IOException`: `ClosedSelectorException` or `ClosedSendChannelException` (both `IllegalStateException`s), a
+  `CancellationException` that was not the caller's, or, when its selection loop failed, that failure itself. The
+  server's accept loop rethrew the `ClosedSelectorException`, no handler took it, and the thread's uncaught exception
+  handler killed the Android process (seen once in CI, Android 7.0). Now a listener whose selector is gone closes its
+  socket and logs an ERROR (`accepting ended, the listener is closed`); a selection loop that fails is logged as an ERROR
+  with its cause (`the TCP selector died`; the client engine logs it through its `observability { logger }`), where
+  ktor-network dropped it. Reads, writes and connects waiting on such a selector fail with an `IOException`. The
+  caller's own cancellation stays a cancellation.
+- Ktor server (all platforms): any other failure of a TCP connector's accept loop, a cancellation that is not the
+  server's included, is logged as an ERROR and ends only that connector's accepting; before, it left the loop with no
+  handler, which crashes an Android process and aborts a Kotlin/Native one. A virtual machine error still propagates.
+  The connector is not reopened while the server and its other connectors keep running: monitor every TCP port
+  ([troubleshooting](docs/guide/troubleshooting.md#a-tcp-connector-stops-accepting)).
 - Ktor server and Ktor client: the WebSocket frame guard no longer cancels the transport's input when it is stopped
   inside a frame's payload (it copied payloads with ktor-io's `copyTo`, which cancels its source when cancelled). Over
   HTTP/3 that sent STOP_SENDING with `H3_NO_ERROR`, which could go out ahead of a cancelled call's

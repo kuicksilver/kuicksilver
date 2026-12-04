@@ -89,6 +89,8 @@ internal class TcpServer(
     val connections: Job,
     /** Its `tcp { maxConnections }` and `tcp { maxConnectionsPerIp }`, listed for the probe ([KuicksilverApplicationEngine.tcpLimitsForProbe]). */
     val limits: TcpLimits,
+    /** Its ktor-network selector, listed for tests ([KuicksilverApplicationEngine.tcpSelectorsForTest]). */
+    val selector: SelectorManager,
 )
 
 /** `port = 0`: TCP + UDP pairs tried before HTTP/3 is given up for the connector. */
@@ -219,7 +221,12 @@ internal fun KuicksilverApplicationEngine.startTcp(
         val socket = CompletableDeferred<ServerSocket>()
         val latch: CompletableJob = Job()
         val rootJob = launch(CoroutineName("kuicksilver-server-${l.config}"), start = CoroutineStart.UNDISPATCHED) { latch.join() }
-        val selector = engineSelector(coroutineContext) // a socket closed on it is released at once (EngineSelector.kt)
+        // a socket closed on it is released at once (EngineSelector.kt); a death of its selection loop is the connector's
+        // end: the listener closes (KslNioServerSocket), its connections fail, and nothing recovers it
+        val selector =
+            engineSelector(coroutineContext) { e ->
+                logGuarded { log.error("${l.config}: the TCP selector died, the connector accepts no more connections: $e", e) }
+            }
         tcpSelectorsForTest += selector
         val timeout = configuration.tcp.idleTimeout
 
@@ -557,15 +564,26 @@ internal fun KuicksilverApplicationEngine.startTcp(
                         }
                     } catch (e: IOException) {
                         // the listening socket closed under the loop, not by the stop (which cancels this coroutine first):
-                        // on the JVM and Android its selector closed (KslNioServerSocket), and the connector accepts no more
-                        if (isActive) log.warn("${l.config}: accepting ended, the listener is closed: $e")
+                        // on the JVM and Android its selector closed (KslNioServerSocket). Nothing reopens it: an error
+                        if (isActive) logGuarded { log.error("${l.config}: accepting ended, the listener is closed: $e", e) }
                         coroutineContext.cancel()
                     } catch (e: CancellationException) {
-                        throw e
+                        // the stop's cancellation ends the loop quietly; one that is not this coroutine's own (a wait ended
+                        // by something else's cancellation) would end accepting with nothing said
+                        if (!isActive) throw e
+                        logGuarded {
+                            log.error(
+                                "${l.config}: accepting ended by a cancellation not the server's, the listener is closed: $e",
+                                e,
+                            )
+                        }
+                        coroutineContext.cancel()
                     } catch (e: Throwable) {
+                        // a virtual machine error (out of memory, stack overflow) is not hidden
+                        if (e.isVirtualMachineError()) throw e
                         // the last resort, as for the connections: a failure thrown out of this coroutine reaches no handler
                         // (the server job is a root), which crashes the process on Android and aborts it on Kotlin/Native
-                        log.error("${l.config}: accepting failed, the listener is closed", e)
+                        logGuarded { log.error("${l.config}: accepting failed, the listener is closed: $e", e) }
                         coroutineContext.cancel()
                     } finally {
                         server.close()
@@ -580,7 +598,19 @@ internal fun KuicksilverApplicationEngine.startTcp(
             latch.complete()
         }
         rootJob.invokeOnCompletion { selector.close() }
-        return TcpServer(rootJob, acceptJob, socket, h3Endpoint, draining, connections, limits)
+        return TcpServer(rootJob, acceptJob, socket, h3Endpoint, draining, connections, limits, selector)
+    }
+}
+
+/**
+ * Runs [line], a log line of the accept loop's last resort: what the application's logger throws is dropped (a virtual
+ * machine error excepted), so a failing logger cannot carry the failure being reported out of the loop after all.
+ */
+private inline fun logGuarded(line: () -> Unit) {
+    try {
+        line()
+    } catch (e: Throwable) {
+        if (e.isVirtualMachineError()) throw e
     }
 }
 
