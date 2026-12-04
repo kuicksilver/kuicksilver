@@ -762,6 +762,44 @@ class ServerWebSocketCloseOrderTest {
     @Test fun h3ClientResetWithRequestCancelledMidSessionIsAnsweredWithRequestCancelled() =
         clientResetMidSessionIsAnsweredWithRequestCancelled(Http3ErrorCode.REQUEST_CANCELLED)
 
+    /** An upgrade that fails at once: its [upgrade] throws instead of returning the session's job. */
+    private object FailingUpgrade : io.ktor.http.content.OutgoingContent.ProtocolUpgrade() {
+        override suspend fun upgrade(
+            input: ByteReadChannel,
+            output: io.ktor.utils.io.ByteWriteChannel,
+            engineContext: kotlin.coroutines.CoroutineContext,
+            userContext: kotlin.coroutines.CoroutineContext,
+        ): kotlinx.coroutines.Job = throw IllegalStateException("the upgrade failed")
+    }
+
+    /**
+     * An upgrade that failed (not a cancellation) is no orderly closure (RFC 9220 section 3): both directions are aborted
+     * with H3_REQUEST_CANCELLED at once (RFC 9114 section 4.1.1). Before, the engine ended the stream in order, a FIN, and
+     * waited the close wait (5 s) for the client's.
+     */
+    @Test fun negative_h3FailedUpgradeAbortsWithRequestCancelled() =
+        h3ServerTest {
+            val (server, port) = tlsServer { routing { get("/fail") { call.respond(FailingUpgrade) } } }
+            val ep = Http3Endpoint.bind(InetSocketAddress("127.0.0.1", 0))
+            try {
+                val c = ep.connect(InetSocketAddress("127.0.0.1", port), ServerFixtures.clientTls(alpn = listOf("h3")))
+                try {
+                    c.peerSettings.filterNotNull().first()
+                    val st = rawExtendedConnect(c.quic, "websocket", "/fail", listOf("sec-websocket-version" to "13"))
+                    coroutineScope {
+                        val stopped = async { st.awaitSendStopped() }
+                        assertEquals(Http3ErrorCode.REQUEST_CANCELLED, withTimeout(3.seconds) { resetCodeOf(st) }, "RESET_STREAM")
+                        assertEquals(Http3ErrorCode.REQUEST_CANCELLED, withTimeout(3.seconds) { stopped.await() }, "STOP_SENDING")
+                    }
+                } finally {
+                    c.close()
+                }
+            } finally {
+                ep.close()
+                server.stop(100, 500)
+            }
+        }
+
     private companion object {
         /** How long the slow clients hold their FIN back: a behaviour under test, not a wait. */
         val SLOW_CLIENT = 500.milliseconds

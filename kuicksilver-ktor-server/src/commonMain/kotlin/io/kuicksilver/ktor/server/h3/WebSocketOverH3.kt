@@ -129,7 +129,8 @@ internal class H3UpgradeResponse(
         // the session's guarded output: whether its last frame went out whole decides between a FIN and a reset
         var sessionOutput: io.ktor.utils.io.ByteWriteChannel? = null
         var stopWatch: kotlinx.coroutines.Job? = null
-        // the session ended (its join returned): only then may a cancellation of the held end be thrown from the finally
+        // the session ended (its join returned), or never started (the 1011 refusal): the try did not fail. Otherwise the
+        // stream is aborted, and only then may a cancellation of the held end be thrown from the finally
         var sessionEnded = false
         try {
             val input =
@@ -143,7 +144,10 @@ internal class H3UpgradeResponse(
                     stream.output,
                     call.application.environment.log,
                     onInputEnd = { guardStopped.complete(Unit) },
-                ) ?: return // a Close with 1011 went out instead
+                ) ?: run {
+                    sessionEnded = true // a Close with 1011 went out instead: the stream ends in order after it
+                    return
+                }
             webSocket = input
             // the client's RESET_STREAM ends the session through its input, and Ktor's writer then ends its output in order:
             // the transport end turns that into the abort (RFC 9220 section 3) before a FIN can go out
@@ -174,14 +178,15 @@ internal class H3UpgradeResponse(
             // whose writer ended inside a frame (the guard resets that already) gets no FIN after the cut frame: the same
             // reset, both directions. So does a session that failed (its output cancelled with a cause, at a frame
             // boundary: Ktor's writer failed or the client stopped our direction), as over HTTP/2: a failed session is not
-            // an orderly closure (RFC 9220 section 3), nor is a session the
+            // an orderly closure (RFC 9220 section 3); nor is a session whose upgrade failed (the try threw), nor one the
             // client reset (any RESET_STREAM, whatever its code: the abandoned request's watch cancels the call only for a
             // STOP_SENDING or a reset other than H3_NO_ERROR, and the reset may end the session through its input first;
             // [AbortOnPeerReset] aborted the stream already then, and no STOP_SENDING goes to a direction the client reset,
             // RFC 9000 section 3.5). Before the guard stops, so that nothing else stops the client's direction first (RFC
             // 9000 section 3.5: a STOP_SENDING's code is the first one sent)
             val aborted =
-                heldEndCancelled != null ||
+                !sessionEnded ||
+                    heldEndCancelled != null ||
                     !currentCoroutineContext().isActive ||
                     stream.output.closedCause != null ||
                     stream.receiveResetByPeer ||
