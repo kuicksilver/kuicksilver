@@ -6630,6 +6630,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.wire.TransportParametersTest
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.wire.TransportParametersTest.negative_preferredAddressIgnored
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.wire.TransportParametersTest.negative_preferredAddressLengthMismatch
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.wire.TransportParametersTest.negative_preferredAddressWithZeroLengthCid
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.wire.TransportParametersTest.negative_v4MappedInTheIpv6FieldIsAbsent
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.wire.TransportParametersTest.preferredAddressRoundTrip
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.wire.TransportParametersTest.reservedParametersIgnored
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.wire.TransportParametersTest.resetStreamAtBothCodepoints

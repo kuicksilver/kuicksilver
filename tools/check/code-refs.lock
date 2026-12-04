@@ -16,4 +16,4 @@ kuicksilver-interop/src/commonMain/kotlin/io/kuicksilver/interop/HqInteropClient
 kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ZeroRtt.kt:274	(old.resetStreamAt && !tp.resetStreamAt)
 kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/wire/TransportParametersCodec.kt:44	private const val RESET_STREAM_AT_LEGACY = 0x17f7586d2cb571L
 kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/wire/TransportParametersCodec.kt:133	empty(RESET_STREAM_AT_LEGACY)
-kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/wire/TransportParametersCodec.kt:332	RESET_STREAM_AT, RESET_STREAM_AT_LEGACY -> {
+kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/wire/TransportParametersCodec.kt:338	RESET_STREAM_AT, RESET_STREAM_AT_LEGACY -> {

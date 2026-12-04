@@ -114,7 +114,8 @@ internal object AddressClass {
         return false
     }
 
-    private fun isV4Mapped(b: ByteArray): Boolean {
+    /** 16 bytes under `::ffff:0:0/96` (RFC 4291 section 2.5.5.2): an IPv4 address in IPv6 form. */
+    fun isV4Mapped(b: ByteArray): Boolean {
         for (i in 0 until 10) {
             if (b[i].toInt() !=
                 0
