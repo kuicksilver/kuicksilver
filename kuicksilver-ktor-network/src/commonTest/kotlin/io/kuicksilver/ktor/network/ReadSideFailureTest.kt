@@ -31,6 +31,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.test.fail
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -50,16 +52,25 @@ class ReadSideFailureTest {
             val peerOut = peer.openWriteChannel()
             peerOut.writeFully("hello".encodeToByteArray())
             peerOut.flush()
-            while (input.availableForRead < 5) yield() // received, not taken
+            within({ "the peer's 5 bytes received (${input.availableForRead} so far)" }, 10.seconds, client, peer) {
+                while (input.availableForRead < 5) yield() // received, not taken
+            }
             peer.abort()
-            // a reset can be lost (see TlsFailedStreamTest): a write brings another
-            while (withTimeoutOrNull(2.seconds) { awaitFailed(input) } == null) {
-                try {
-                    output.writeByte(0)
-                } catch (_: IOException) {
+            // a reset can be lost (macOS dropped one in CI 20, see TlsCloseNotifyRuleTest): each write after a quiet 2 s
+            // brings another, as the peer's host answers a segment for a connection it no longer has with a reset
+            var probes = 0
+            var refused = 0
+            within({ "the reset failed the read side ($probes bytes written after it, $refused refused)" }, 20.seconds, client, peer) {
+                while (withTimeoutOrNull(2.seconds) { awaitFailed(input) } == null) {
+                    probes++
+                    try {
+                        output.writeByte(0)
+                    } catch (_: IOException) {
+                        refused++
+                    }
                 }
             }
-            val (read, failure) = input.readToEnd()
+            val (read, failure) = within({ "the read to the end" }, 10.seconds, client, peer) { input.readToEnd() }
             assertEquals("hello", read, "the bytes received before the reset")
             assertNotNull(failure, "a reset connection read as an orderly end")
             assertFalse(failure is CancellationException, "the read side failed with $failure")
@@ -145,24 +156,48 @@ class ReadSideFailureTest {
         assertTrue(end is ConnectionEndedException.LocalClose && expected in end.message.orEmpty(), "the read side failed with $failure")
     }
 
+    /**
+     * A connected pair on loopback for [block], bounded as a whole; the sockets and the listener close however it ends
+     * (a failed or timed-out block left the listener open before: CI 20's leak sentinel counted it).
+     */
     private fun withPair(block: suspend (client: Socket, peer: Socket) -> Unit) =
         runBlocking {
             val selector = SelectorManager(Dispatchers.IO)
             try {
-                withTimeout(30.seconds) {
-                    val server = bindTcp(selector, "127.0.0.1", 0)
+                val server = bindTcp(selector, "127.0.0.1", 0)
+                try {
                     val port = (server.localAddress as InetSocketAddress).port
-                    val client = connectTcp(selector, InetSocketAddress("127.0.0.1", port))
-                    val peer = server.accept()
-                    block(client, peer)
-                    client.close()
-                    peer.close()
+                    val client =
+                        withTimeoutOrNull(10.seconds) { connectTcp(selector, InetSocketAddress("127.0.0.1", port)) }
+                            ?: fail("the connect to the listener on $port: not within 10 s")
+                    try {
+                        val peer = withTimeoutOrNull(10.seconds) { server.accept() } ?: fail("the accept: not within 10 s")
+                        try {
+                            withTimeout(60.seconds) { block(client, peer) }
+                        } finally {
+                            peer.close()
+                        }
+                    } finally {
+                        client.close()
+                    }
+                } finally {
                     server.close()
                 }
             } finally {
                 selector.close()
             }
         }
+
+    /** [block] within [bound], or a failure that names the [step] and says where both sockets' close stands. */
+    private suspend fun <T : Any> within(
+        step: () -> String,
+        bound: Duration,
+        client: Socket,
+        peer: Socket,
+        block: suspend () -> T,
+    ): T =
+        withTimeoutOrNull(bound) { block() }
+            ?: fail("${step()}: not within $bound; client ${rawStateForTest(client)}; peer ${rawStateForTest(peer)}")
 
     /** Waits, without reading, until [input] has failed. */
     private suspend fun awaitFailed(input: ByteReadChannel) {
