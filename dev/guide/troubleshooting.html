@@ -40,13 +40,14 @@ h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
 </head>
 <body>
 <header><a class="name" href="../../index.html">Kuicksilver</a><span class="version">0.3.0-SNAPSHOT</span><a href="../../index.html">Home</a> <a href="../guide/index.html">Guide</a> <a href="../api/index.html">API reference</a></header>
-<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>612511494c503adf8ad86282557ae3f808ee935c</code> (2026-11-20T09:32:18Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
-<div class="layout"><nav class="pages"><ul><li><a href="index.html">Guide</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="configuration.html">Configuration reference</a></li><li class="current"><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="building.html">Building from source</a></li></ul></nav><main>
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>049a0b9c352a483102ce1e6d70d8cd15d31599a1</code> (2026-12-03T18:25:36Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="layout"><nav class="pages"><ul><li><a href="index.html">Guide</a></li><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li><li><a href="server.html">Ktor server engine</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="zero-rtt.html">0-RTT</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="glossary.html">Glossary</a></li><li><a href="configuration.html">Configuration reference</a></li><li class="current"><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul></nav><main>
 <h1 id="troubleshooting">Troubleshooting</h1>
 <p><strong>What this page is for.</strong> It lists the symptoms you may see with Kuicksilver (an exception, a log line, a counter that does
 not move), what causes each one and what to do about it.</p>
 <p><strong>Before you start</strong></p>
 <ul>
+<li>Words such as origin, alternative, route or race: the <a href="glossary.html">glossary</a>.</li>
 <li>Have the exact text or code of the failure: the exception type and message, the log line, or the counter name.</li>
 <li>Know the module you use (QUIC, HTTP/3, the Ktor client or server) and its version. The entries describe 0.3.0 behaviour;
 some entries name the release that changed the behaviour (&quot;since 0.2.1&quot;, &quot;since 0.3.0&quot;); the CHANGELOG lists every change.</li>
@@ -75,6 +76,10 @@ counter or a qlog trace than by guessing.</p>
 <td><a href="#connect-fails-with-handshake-timeout-after-10s">handshake timeout</a></td>
 </tr>
 <tr>
+<td><code>ConnectionLost.ServerConnectionIdChanged</code>, <code>fallback = ServerConnectionIdChanged</code>; HTTP/3 to an msquic server (IIS, Kestrel on Windows) works on the first connection and falls back to TCP on resumed ones</td>
+<td><a href="#msquic-servers-and-a-large-clienthello">msquic servers</a></td>
+</tr>
+<tr>
 <td><code>TransportClosed(code = 0x02)</code>, <code>CONNECTION_REFUSED</code>, <code>fallback = Refused</code></td>
 <td><a href="#connect-fails-at-once-with-transportclosedcode--0x02">CONNECTION_REFUSED</a> and <a href="#connections-are-refused-or-dropped">refusals and limits</a></td>
 </tr>
@@ -99,6 +104,18 @@ counter or a qlog trace than by guessing.</p>
 <td><a href="#calls-over-http2-fail-or-a-server-misbehaves-with-http2">HTTP/2 failures</a></td>
 </tr>
 <tr>
+<td>a Ktor client SSE session (<code>client.sse {}</code>, <code>serverSentEventsSession()</code>) that gets no events and ends without an error over HTTP/3</td>
+<td><a href="#an-sse-session-gets-no-events-over-http3">SSE sessions without events</a></td>
+</tr>
+<tr>
+<td>responses come over HTTP/2 or HTTP/1.1, never HTTP/3</td>
+<td><a href="#httpclient-uses-another-engine">another engine</a>, then <a href="#the-ktor-client-never-uses-http3-or-stops-using-it">the client never uses HTTP/3</a></td>
+</tr>
+<tr>
+<td><code>response.kuicksilverDiagnostics</code> is <code>null</code></td>
+<td><a href="#httpclient-uses-another-engine">another engine</a></td>
+</tr>
+<tr>
 <td><code>kuicksilverDiagnostics.fallback</code>, <code>ProtocolReason</code>, <code>FallbackReason</code> (every value)</td>
 <td><a href="#the-ktor-client-never-uses-http3-or-stops-using-it">the client never uses HTTP/3</a></td>
 </tr>
@@ -115,8 +132,32 @@ counter or a qlog trace than by guessing.</p>
 <td><a href="#a-proxy-protocol-connector-resets-connections">the PROXY protocol</a></td>
 </tr>
 <tr>
+<td><code>QuicStalledException</code>, <code>fallback = QuicStalled</code>, <code>&quot;HTTP/3 connection stalled&quot;</code></td>
+<td><a href="#calls-fail-with-quicstalledexception-or-fall-back-with-quicstalled">stalled HTTP/3 connections</a></td>
+</tr>
+<tr>
 <td><code>ConnectTimeoutException</code> on the Ktor client</td>
 <td><a href="#requests-wait-and-then-fail-with-connecttimeoutexception">requests wait and then fail</a></td>
+</tr>
+<tr>
+<td><code>SocketTimeoutException</code> on the Ktor client without <code>HttpTimeout</code> (0.3.0), <code>Socket timeout has expired</code></td>
+<td><a href="#calls-fail-with-sockettimeoutexception-after-10-s">calls fail with <code>SocketTimeoutException</code></a></td>
+</tr>
+<tr>
+<td><code>PinMismatch(host=…, chain=[…])</code>, &quot;tls { pins { add(…) } }: … is not a pin&quot;, &quot;not a host pattern&quot;, &quot;two sources of pins&quot;</td>
+<td><a href="#the-handshake-fails-with-a-certificate-error">certificate errors</a> and <a href="#tls--pins----is-refused">pins refused</a></td>
+</tr>
+<tr>
+<td><code>TrustConfig.fromPem</code> or <code>fromPemFile</code>: &quot;holds no certificate&quot;, &quot;holds a private key&quot;, &quot;encrypted PEM block&quot;, &quot;contains a private key&quot;</td>
+<td><a href="#trustconfigfrompemfile-refuses-the-file"><code>fromPemFile</code> refuses the file</a></td>
+</tr>
+<tr>
+<td>a failed Ktor client call: over QUIC or TCP? <code>kuicksilverDiagnostics</code> on the exception, <code>connectFailed</code>, <code>ConnectFailure</code></td>
+<td><a href="#a-ktor-client-call-failed-over-which-transport">which transport failed</a></td>
+</tr>
+<tr>
+<td>the client fails against a server with <code>protocol_version</code> or <code>handshake_failure</code></td>
+<td><a href="#the-client-cannot-connect-to-a-server-that-speaks-tls-12-only">a server that speaks TLS 1.2 only</a></td>
 </tr>
 <tr>
 <td>a TLS 1.2 client refused with <code>protocol_version</code> or <code>handshake_failure</code>, <code>kuicksilver.tls.versions</code> refused</td>
@@ -125,6 +166,38 @@ counter or a qlog trace than by guessing.</p>
 <tr>
 <td><code>KslException.NativeLoad</code>, <code>Unavailable</code></td>
 <td><a href="#kslexceptionnativeload-or-kslloaderavailability-is-unavailable">native library</a></td>
+</tr>
+<tr>
+<td><code>QuicException.DontFragmentUnavailable</code>, &quot;QUIC not used: the UDP socket cannot set Don't Fragment&quot;, <code>fallback = QuicUnavailable</code></td>
+<td><a href="#quic-is-not-used-dontfragmentunavailable">QUIC is not used without Don't Fragment</a></td>
+</tr>
+<tr>
+<td>the server does not start: &quot;<key> is not a Kuicksilver key&quot;, &quot;<key> was replaced in 0.3.0 by <key>&quot;, &quot;use off instead of 0&quot;</td>
+<td><a href="#the-server-refuses-to-start-with-a-key-of-applicationconf">configuration keys refused</a></td>
+</tr>
+<tr>
+<td><code>IllegalArgumentException</code> &quot;… is derived by the engine (…); remove it&quot;</td>
+<td><a href="#the-engine-refuses-an-option-is-derived-by-the-engine">derived options</a></td>
+</tr>
+<tr>
+<td>the engine does not start: &quot;… must be …&quot;, &quot;… are two sources of one identity: set one&quot;, &quot;proxyProtocol { } needs at least one trusted source: trust(...)&quot;</td>
+<td><a href="#the-engine-refuses-its-configuration">configuration refused</a></td>
+</tr>
+<tr>
+<td><code>TlsException.Config</code> &quot;expected exactly one PKCS#8 PRIVATE KEY block&quot;</td>
+<td><a href="#the-servers-private-key-is-refused">the private key is refused</a></td>
+</tr>
+<tr>
+<td>clients get HTTP/2 where they got HTTP/1.1, WebSockets arrive over HTTP/2</td>
+<td><a href="#http2-instead-of-http11-after-upgrading">HTTP/2 after upgrading</a></td>
+</tr>
+<tr>
+<td>the warning &quot;QUIC per-IP limit (<n>) reached for <address>; …&quot;</td>
+<td><a href="#quic-per-ip-limit-reached">the per-IP limit</a></td>
+</tr>
+<tr>
+<td>the client's warning &quot;HTTP/3 to <origin> failed (<reason>); using TCP for <duration>. See response.kuicksilverDiagnostics&quot;</td>
+<td><a href="#the-ktor-client-never-uses-http3-or-stops-using-it">the client never uses HTTP/3</a></td>
 </tr>
 </tbody>
 </table>
@@ -140,13 +213,13 @@ counter or a qlog trace than by guessing.</p>
 <tbody>
 <tr>
 <td>Logger</td>
-<td><code>QuicEndpointConfig.logger = KuicksilverLogger.stderr(LogLevel.Debug)</code>; Ktor client <code>engine { logger = … }</code>; Ktor server <code>logger = …</code></td>
-<td><code>Debug</code>: each connection's lifecycle (<code>&quot;&lt;client|server&gt; connection &lt;id&gt; opened, peer &lt;address&gt;&quot;</code>, <code>&quot;connection &lt;id&gt; handshake complete, ALPN &lt;alpn&gt;&quot;</code>, <code>&quot;connection &lt;id&gt; path changed (&lt;reason&gt;): &lt;old&gt; -&gt; &lt;new&gt;&quot;</code>, <code>&quot;connection &lt;id&gt; closed[ before its handshake completed]: &lt;reason&gt;&quot;</code>); <code>Info</code>: an endpoint shutting down or closing; <code>Warn</code>: degradations such as the fallback to the portable socket; <code>Error</code>: an endpoint loop that died. Lines on standard error start with <code>kuicksilver: &lt;LEVEL&gt;</code></td>
+<td><code>quicEndpointConfig { observability { logger = KuicksilverLogger.platform(LogLevel.Debug) } }</code>; Ktor client and server <code>observability { logger = … }</code> (default: the platform's logger at <code>Warn</code>, <code>KuicksilverLogger.Default</code>; the Ktor server's default is its <code>environment.log</code>)</td>
+<td><code>Debug</code>: each connection's lifecycle (<code>&quot;&lt;client|server&gt; connection &lt;id&gt; opened, peer &lt;address&gt;&quot;</code>, <code>&quot;connection &lt;id&gt; handshake complete, ALPN &lt;alpn&gt;&quot;</code>, <code>&quot;connection &lt;id&gt; path changed (&lt;reason&gt;): &lt;old&gt; -&gt; &lt;new&gt;&quot;</code>, <code>&quot;connection &lt;id&gt; closed[ before its handshake completed]: &lt;reason&gt;&quot;</code>); <code>Info</code>: an endpoint shutting down or closing; <code>Warn</code>: degradations such as the fallback to the portable socket; <code>Error</code>: an endpoint loop that died. Lines of <code>KuicksilverLogger.stderr(level)</code> start with <code>kuicksilver: &lt;LEVEL&gt;</code></td>
 </tr>
 <tr>
 <td>Connection listener</td>
-<td><code>QuicEndpointConfig.listener</code> (Ktor: <code>http3 { connectionListener }</code>, server <code>connectionListener</code>)</td>
-<td><code>onOpened</code>, <code>onHandshakeCompleted</code>, <code>onZeroRtt</code>, <code>onPathChanged</code> and <code>onClosed</code> with the <code>QuicException.ConnectionLost</code> reason</td>
+<td><code>quicEndpointConfig { observability { connectionListener } }</code> (Ktor client and server: <code>observability { connectionListener }</code>)</td>
+<td><code>onOpened</code>, <code>onHandshakeCompleted</code>, <code>onZeroRtt</code>, <code>onPathChanged</code>, <code>onPathsUpdated</code> (paths and their connection IDs, <code>ConnectionInfo.paths</code>) and <code>onClosed</code> with the <code>QuicException.ConnectionLost</code> reason</td>
 </tr>
 <tr>
 <td>Endpoint counters</td>
@@ -160,22 +233,22 @@ counter or a qlog trace than by guessing.</p>
 </tr>
 <tr>
 <td>qlog</td>
-<td><code>quicConfig { qlog = AsyncQlogSink(DirectoryQlogSink(dir)) }</code>; Ktor client <code>http3 { qlog = … }</code>; Ktor server <code>qlog = …</code>; on Android <code>qlogDirectory(context)</code> (API 26 and up) gives a sink in the app's cache directory</td>
+<td><code>quicEndpointConfig { observability { qlog = AsyncQlogSink(DirectoryQlogSink(dir)) } }</code>; Ktor client and server <code>observability { qlog = … }</code>; on Android <code>qlogDirectory(context)</code> (API 26 and up) gives a sink in the app's cache directory</td>
 <td>one <code>&lt;odcid&gt;_&lt;client|server&gt;_&lt;random&gt;.sqlog</code> file (JSON-SEQ) per connection, in a directory only this user can change, readable with qvis; <code>ConnectionInfo.id</code> and the logger's <code>&lt;id&gt;</code> are the same original destination connection ID</td>
 </tr>
 <tr>
 <td>Ktor client events</td>
-<td><code>engine { eventListener = object : KuicksilverEventListener() { … } }</code></td>
-<td>why a protocol was chosen (<code>protocolSelected</code> with a <code>ProtocolReason</code>), the race (<code>raceEnded</code>), <code>altSvcUsed</code>, <code>altSvcMarkedBroken</code>, <code>fallback</code>, <code>retry</code>, pool reuse</td>
+<td><code>engine { observability { eventListener = object : KuicksilverEventListener() { … } } }</code></td>
+<td>why a protocol was chosen (<code>protocolSelected</code> with a <code>ProtocolReason</code>), the race (<code>raceEnded</code>), <code>altSvcUsed</code>, <code>altSvcMarkedBroken</code>, <code>fallback</code>, <code>retry</code>, pool reuse, <code>connectFailed</code> (a TCP, proxy, TLS or QUIC setup that failed, with its address)</td>
 </tr>
 <tr>
 <td>Ktor client diagnostics</td>
-<td><code>response.kuicksilverDiagnostics</code>; the engine logger at <code>Info</code></td>
-<td>per response: the protocol, why not HTTP/3 (<code>FallbackReason</code>), the alternative, the race; one log line per such call</td>
+<td><code>response.kuicksilverDiagnostics</code>, <code>exception.kuicksilverDiagnostics</code>; the engine logger at <code>Info</code></td>
+<td>per call: the protocol and <code>transport</code>, why not HTTP/3 (<code>FallbackReason</code>), the alternative, the race, the <code>connection</code> (QUIC: path, connection IDs, RTT, moves during the call; TCP: addresses, ALPN), the failed setups; one log line per such call</td>
 </tr>
 <tr>
 <td>Ktor server events</td>
-<td><code>eventListener = object : KuicksilverServerEventListener() { … }</code></td>
+<td><code>observability { eventListener = object : KuicksilverServerEventListener() { … } }</code></td>
 <td>connections per protocol, <code>tlsHandshakeFailed</code>, requests with their failure</td>
 </tr>
 <tr>
@@ -185,31 +258,32 @@ counter or a qlog trace than by guessing.</p>
 </tr>
 </tbody>
 </table>
-<p>The logger, the listeners and the newer <code>EndpointStats</code> counters are experimental API (<code>@ExperimentalKuicksilverApi</code>, see
-<a href="https://github.com/kuicksilver/kuicksilver/blob/612511494c503adf8ad86282557ae3f808ee935c/docs/stability.md">stability</a>); <code>QuicConnection.stats</code> and the first <code>EndpointStats</code> counters are stable. None of it costs
+<p>The logger (<code>KuicksilverLogger</code>, the engines' <code>observability { logger }</code>) and qlog are stable; the listeners, the Ktor
+client's <code>kuicksilverDiagnostics</code> and the newer <code>EndpointStats</code> counters are experimental API (<code>@ExperimentalKuicksilverApi</code>,
+see <a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/stability.md">stability</a>); <code>QuicConnection.stats</code> and the first <code>EndpointStats</code> counters are stable. None of it costs
 anything per packet. Details: <a href="quic.html#observability">QUIC: Observability</a>,
-<a href="quic.html#qlog">QUIC: qlog</a>, <a href="ktor.html#observability-experimental">Ktor: Observability</a>.</p>
+<a href="quic.html#qlog">QUIC: qlog</a>, <a href="observability.html">Observability</a>.</p>
 <p>A failed connection's cause is always a <code>QuicException</code>: <code>QuicConnection.closed</code> completes with it, and every waiting
-call (<code>openBidi</code>, <code>acceptStream</code>, the stream channels, <code>sendDatagram</code>) fails with the same instance. Look at its type and
-fields before its message.</p>
+call (<code>openBidi</code>, <code>acceptStream</code>, the stream channels, <code>sendDatagram</code>) fails with the same reason (on the JVM a copy may
+carry the receiving stack). Look at its type and fields before its message.</p>
 <h2 id="connecting">Connecting</h2>
 <h3 id="connect-fails-with-handshake-timeout-after-10s"><code>connect</code> fails with &quot;Handshake timeout after 10s&quot;</h3>
 <p><code>QuicException.ConnectionLost.Timeout</code> with <code>kind = TimeoutKind.Handshake</code>: nothing the handshake needed came back
 within <code>QuicConfig.handshakeTimeout</code> (10 s).</p>
 <p><strong>Which timeout fired.</strong> A raw QUIC <code>connect</code> has one timer, <code>QuicConfig.handshakeTimeout</code>. The Ktor client has two for an
 HTTP/3 setup, and the earlier one ends it: the connect timeout (<code>HttpTimeout</code>'s <code>connectTimeoutMillis</code>, else the engine's
-<code>connectTimeout</code>, 10 s) and the QUIC handshake timer (<code>engine { quic = quicConfig { handshakeTimeout = ... } }</code>, 10 s; with
-<code>http3 { earlyData = true }</code> it is cut to the connect timeout). Either way the response's diagnostics say
+<code>connectTimeout</code>, 10 s) and the QUIC handshake timer, which the engine sets to its own <code>connectTimeout</code> (since 0.3.0;
+<code>http3 { quic { handshakeTimeout } }</code> is refused as derived). Either way the response's diagnostics say
 <code>fallback = HandshakeTimeout</code>; <code>h3Failure</code> tells them apart: a <code>ConnectTimeoutException</code> is the connect timeout, a
 <code>QuicException.ConnectionLost.Timeout</code> (<code>h3Failure=Timeout</code> in the engine's log line) is the handshake timer. In <code>H3Only</code>
 mode the call fails with that exception itself. On the server, <code>EndpointStats.handshakesFailedTimeout</code> counts handshakes
-its own <code>handshakeTimeout</code> ended (the Ktor server sets it through <code>quic</code>).</p>
+its own <code>handshakeTimeout</code> ended (the Ktor server sets it with <code>http3 { quic { handshakeTimeout } }</code>).</p>
 <p><strong>Finding the cause, in order.</strong> Each step rules out a row of the table below:</p>
 <ol>
 <li>Does TCP work to the same host and port (<code>curl -sI https://host:port/</code>)? If not, the host or the port is wrong, or the
 server is down: this is not a QUIC problem.</li>
 <li>Does <code>curl --http3-only -sI https://host:port/</code> connect from the same network as the client? If it does, the problem is
-the client's network or its configuration (a VPN, a proxy, <code>H1Only</code>); if it does not, go on.</li>
+the client's network or its configuration (a VPN, a proxy, <code>http3 { enabled = false }</code>); if it does not, go on.</li>
 <li>Does UDP reach the server? <code>sudo tcpdump -ni any udp port &lt;port&gt;</code> on the server, or <code>EndpointStats.datagramsReceived</code>
 (Ktor server: <code>engine.http3Stats</code>) while the client tries. Nothing arrives: a firewall, a security group, a missing
 UDP port mapping or load balancer listener (first row).</li>
@@ -233,12 +307,12 @@ retransmitted Initials (loss) or a long pause after the server's certificate (th
 <tr>
 <td>UDP is blocked between client and server (corporate firewall, captive portal, a cloud security group open for TCP 443 only)</td>
 <td>the server's <code>EndpointStats.datagramsReceived</code> does not move; TCP to the same port works; the Ktor client's <code>kuicksilverDiagnostics.fallback</code> is <code>HandshakeTimeout</code>, later <code>BrokenAlternative</code></td>
-<td>open UDP on the port (<a href="deployment.html#firewalls-and-security-groups">Deploying the HTTP/3 server</a>); with the Ktor client use <code>Http3DiscoveryMode.Auto</code> or <code>Preferred</code>, which fall back to HTTP/1.1 (<a href="#the-ktor-client-never-uses-http3-or-stops-using-it">The Ktor client never uses HTTP/3</a>)</td>
+<td>open UDP on the port (<a href="deployment.html#firewalls-and-security-groups">Deploying the HTTP/3 server</a>); with the Ktor client use <code>Http3Discovery.Auto</code> or <code>Preferred</code>, which fall back to TCP (<a href="#the-ktor-client-never-uses-http3-or-stops-using-it">The Ktor client never uses HTTP/3</a>)</td>
 </tr>
 <tr>
 <td>The server refuses silently: <code>maxConnections</code> (10 000) or <code>maxConnectionsPerIp</code> (256) reached</td>
 <td>server <code>EndpointStats.connectionsRefusedLimits</code>, <code>initialsDropped</code> (Ktor server: <code>engine.http3Stats</code>)</td>
-<td>raise the limits in <code>quicEndpointConfig { }</code> (Ktor server: <code>quicMaxConnections</code>, <code>quicMaxConnectionsPerIp</code>) or spread the load</td>
+<td>raise the limits in <code>quicEndpointConfig { }</code> (Ktor server: <code>http3 { endpoint { maxConnections, maxConnectionsPerIp } }</code>) or spread the load</td>
 </tr>
 <tr>
 <td>Wrong address or port, nothing listening</td>
@@ -248,7 +322,7 @@ retransmitted Initials (loss) or a long pause after the server's certificate (th
 <tr>
 <td>Heavy loss on the first flight (radio links, a peer using <code>X25519MLKEM768</code>, whose first flights span two datagrams)</td>
 <td>the qlog shows Initial retransmissions at 1 s, 2 s, 4 s</td>
-<td>lower <code>QuicConfig.initialRtt</code> (default 333 ms, at most 10 s), see <a href="quic.html#configuration">QUIC: Configuration</a>; a client endpoint that already finished a connection to the same server address starts from its last smoothed RTT on its own</td>
+<td>lower <code>quicConfig { expert { initialRtt } }</code> (default 333 ms, at most 10 s), see <a href="quic.html#configuration">QUIC: Configuration</a>; a client endpoint that already finished a connection to the same server address starts from its last smoothed RTT on its own</td>
 </tr>
 <tr>
 <td>The client's platform verifier waits on slow OCSP or AIA fetches (<code>TrustConfig.Platform</code> on Apple and Windows)</td>
@@ -273,12 +347,45 @@ retransmitted Initials (loss) or a long pause after the server's certificate (th
 <tr>
 <td>The server's UDP port is closed and the network answers with ICMP unreachable</td>
 <td><code>tcpdump</code> on the client shows the ICMP answer</td>
-<td>the server's listener (<a href="#the-server-serves-http11-but-no-http3">The server serves HTTP/1.1 but no HTTP/3</a>); Kuicksilver does not report ICMP yet, so the client waits for its timeout (<code>fallback = UdpUnreachable</code> is reserved for it)</td>
+<td>the server's listener (<a href="#the-server-serves-http11-or-http2-but-no-http3">The server serves HTTP/1.1 or HTTP/2 but no HTTP/3</a>); Kuicksilver does not report ICMP yet, so the client waits for its timeout (<code>fallback = UdpUnreachable</code> is reserved for it)</td>
 </tr>
 </tbody>
 </table>
 <p>With <code>ConnectionLost.VersionNegotiation</code> instead (&quot;version negotiation failed: server offers [<versions>], we support
 [<versions>]&quot;) the server speaks none of <code>QuicConfig.versions</code>; add <code>VersionProfile.V2</code> or <code>V1</code> as the server expects.</p>
+<h3 id="msquic-servers-and-a-large-clienthello">msquic servers and a large ClientHello</h3>
+<p>msquic servers (IIS, .NET Kestrel on Windows) with a ClientHello of 3 or more datagrams (resumption with ML-KEM and ECH
+GREASE): QUIC fails per RFC 9000 section 7.3 (msquic#4905); requests go over TCP.</p>
+<p><strong>Why.</strong> Before its listener has the whole ClientHello, msquic acknowledges what it has from a provisional Source
+Connection ID, the client's own Destination Connection ID; then it sends the ServerHello from a new one and names that one
+in <code>initial_source_connection_id</code> (msquic#3762, #4905). RFC 9000 section 7.2 makes the client keep the first server SCID
+and discard every later packet with another, and section 7.3 holds the server's transport parameter to that first SCID, so
+the handshake cannot complete. The client does not wait for its handshake timeout: the first switched packet that decrypts
+and carries handshake data ends the attempt at once, silently, with <code>QuicException.ConnectionLost.ServerConnectionIdChanged</code>
+(about two round trips after the first Initial). quic-go, ngtcp2, quinn, picoquic, neqo and OpenSSL's client fail such a
+handshake too (by their timeouts); until 0.3.0 Kuicksilver let it through.</p>
+<p><strong>When.</strong> A first connection's ClientHello (X25519MLKEM768) fits 2 datagrams, and msquic answers it whole. A resumed
+connection's ClientHello adds the pre-shared key and a GREASE ECH extension sized like a real offer (RFC 9849 section
+6.2.1), about 2.4 KB, which takes 3; a lost ClientHello datagram does it too. The Ktor client resumes QUIC connections only
+with <code>http3 { earlyData { enabled = true } }</code>, so without it only a lost datagram makes this happen.</p>
+<p><strong>What you see</strong> with the Ktor client (<code>Auto</code>, <code>Preferred</code> or <code>http3 { hints }</code>):</p>
+<ul>
+<li>With <code>http3 { earlyData { enabled = true } }</code> (opt-in) the resumed connection is handed out at once and wins the race, and a GET
+goes early. The switched ServerHello ends it about two round trips in, and the call is served without waiting for a
+timeout, over TCP (<code>fallback = ServerConnectionIdChanged</code>, <code>h3Failure</code> the exception) or over a fresh full HTTP/3
+handshake when that wins. When the failed handshake offered resumption (<code>ServerConnectionIdChanged.resumptionOffered</code>),
+the alternative is not marked broken: the engine drops the host's session tickets and stops
+resuming to it (no 0-RTT) for 5 minutes, doubling at each new failure up to 2 days and forgotten when the network
+changes, so the next calls use HTTP/3 with full handshakes, whose ClientHello msquic answers. Before the early end such a
+call waited for min(handshakeTimeout, connectTimeout), 10 s by default.</li>
+<li>Without <code>earlyData</code> (a lost ClientHello datagram): the default race starts HTTP/3 first and TCP after a head start of
+1.5 × the smoothed RTT, clamped to 100 ms..2 s, so the call is served over TCP with little extra wait, as
+<code>fallback = ServerConnectionIdChanged</code> when QUIC failed first or <code>fallback = H3NotReady</code> with <code>h3Failure = null</code> when TCP
+won. A full handshake that fails so marks the alternative broken as any other failure does (5 minutes, doubling up to
+2 days): not resuming would change nothing there.</li>
+<li><code>H3Only</code> fails the call with <code>ServerConnectionIdChanged</code> once the attempt ends; the raw QUIC API fails <code>connect</code> with it.</li>
+</ul>
+<p>Interop: <a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/spec/interop.md#msquics-provisional-scid-the-cells-expected-red-2026-11-21">msquic's provisional SCID</a>.</p>
 <h3 id="connect-fails-at-once-with-transportclosedcode--0x02"><code>connect</code> fails at once with <code>TransportClosed(code = 0x02)</code></h3>
 <p>&quot;transport closed by Peer: code 0x2&quot;: the server refused with CONNECTION_REFUSED. A Kuicksilver server does that
 statelessly when its accept queue is full (<code>QuicEndpointConfig.acceptQueue</code>, 128 connections waiting for <code>accept()</code>)
@@ -287,8 +394,8 @@ queue is closed with the reason &quot;accept queue full&quot;. The server counts
 <code>connectionsRefusedShutdown</code>.</p>
 <p>Fix on the server: accept faster (one coroutine per connection, <code>incomingConnections()</code>), or raise <code>acceptQueue</code> for
 bursty arrivals. On the client, retry after a delay; during a shutdown, connect to another instance. The Kuicksilver Ktor
-client does this by itself: the call falls back to HTTP/1.1 (<code>fallback = Refused</code>), the alternative is not marked
-broken, and the next call tries HTTP/3 again (<a href="ktor.html#racing-and-fallback">Ktor: Racing and fallback</a>).</p>
+client does this by itself: the call falls back to TCP (<code>fallback = Refused</code>), the alternative is not marked
+broken, and the next call tries HTTP/3 again (<a href="client-http3.html#racing-and-fallback">Racing and fallback</a>).</p>
 <h3 id="the-handshake-fails-with-a-certificate-error">The handshake fails with a certificate error</h3>
 <p>The client closes with a TLS alert: <code>TransportClosed(code = 0x0100 + alert, initiator = Local)</code> whose <code>cause</code> is a
 <code>TlsException.Verify</code> with a <code>reason: VerifyReason</code>; over TCP you get the <code>TlsException.Verify</code> itself (on the JVM a
@@ -316,9 +423,9 @@ broken, and the next call tries HTTP/3 again (<a href="ktor.html#racing-and-fall
 <td>the certificate's names (<code>presented</code>) do not include <code>serverName</code>; connecting by IP literal to a certificate without that IP is the common case. Fix the name, or use <code>TrustConfig.ExpectedName</code> behind a proxy; the check cannot be disabled</td>
 </tr>
 <tr>
-<td><code>PinMismatch(chainPins)</code></td>
+<td><code>PinMismatch(chainPins, host)</code></td>
 <td>42</td>
-<td>no pin of <code>TrustConfig.Pinned</code> matches the validated chain (or a <code>TrustConfig.Tofu</code> key changed); <code>chainPins</code> lists what the chain has, leaf first. Rotate pins before rotating keys</td>
+<td>no pin of the host's <code>tls { pins { } }</code> (or of <code>TrustConfig.Pinned</code>) matches the validated chain, or a <code>TrustConfig.Tofu</code> key changed; the message is <code>PinMismatch(host=&lt;host&gt;, chain=[&lt;pins&gt;])</code>: <code>host</code> is the request's host whose pins failed, <code>chainPins</code> what the chain has, leaf first, in the <code>sha256/</code> text. Under the default <code>PinScope.Leaf</code> only the leaf's pin counts, even when the chain also holds a pinned CA key (<code>scope = PinScope.AnyInValidatedChain</code> for OkHttp's rule). Rotate pins before rotating keys</td>
 </tr>
 <tr>
 <td><code>Expired</code>, <code>NotYetValid</code></td>
@@ -338,7 +445,7 @@ broken, and the next call tries HTTP/3 again (<a href="ktor.html#racing-and-fall
 <tr>
 <td><code>BadSignature</code>, <code>BadEncoding</code>, <code>NoCertificate</code></td>
 <td>42</td>
-<td>a damaged chain, or a server that requires a client certificate the client did not configure (<code>identity</code>)</td>
+<td>a damaged chain, or a server that requires a client certificate the client did not configure (<code>identity</code>; the Ktor client's <code>tls { identity }</code>). The client then gets the server's alert, a <code>TlsException.AlertReceived</code> with <code>description</code> <code>certificate_required</code> and <code>code</code> 116 under TLS 1.3, whatever the timing: a call over HTTP/2 fails with <code>Http2Exception.ConnectionClosed</code> &quot;the connection was lost: <cause>&quot; (the alert as its cause), one over HTTP/1.1 with the <code>TlsException</code> itself, one over HTTP/3 with <code>TransportClosed(code = 0x0174)</code> whose <code>cause</code> is the alert</td>
 </tr>
 <tr>
 <td><code>CertificateTransparency</code></td>
@@ -371,7 +478,7 @@ closes with the TLS alert <code>no_application_protocol</code> (120): the client
 <tbody>
 <tr>
 <td>Ktor client, <code>fallback = TlsFailure</code></td>
-<td>the HTTP/3 attempt fails, the call goes over HTTP/1.1</td>
+<td>the HTTP/3 attempt fails, the call goes over TCP</td>
 <td>the server does not speak <code>h3</code> on that UDP port (another QUIC service, an HTTP/3 proxy for other protocols, or a server without HTTP/3); the Ktor engines offer <code>h3</code> themselves, check what runs on the port</td>
 </tr>
 <tr>
@@ -417,7 +524,7 @@ closes with the TLS alert <code>no_application_protocol</code> (120): the client
 <tr>
 <td>Over TCP (Ktor client)</td>
 <td>HTTP/1.1 where HTTP/2 was expected</td>
-<td>the server did not pick <code>h2</code>: it is not offered by the server (<code>http2 = false</code> on the Kuicksilver server), or <code>http2 { enabled = false }</code> on the client</td>
+<td>the server did not pick <code>h2</code>: it is not offered by the server (<code>http2 { enabled = false }</code> on the Kuicksilver server; on by default since 0.3.0), or <code>http2 { enabled = false }</code> on the client</td>
 </tr>
 </tbody>
 </table>
@@ -468,7 +575,7 @@ client knows at once), or it drops the Initial silently (the client waits for it
 <td><code>connectionsRefusedAcceptQueue</code></td>
 <td><code>TransportClosed(code = 0x02)</code></td>
 <td><code>acceptQueue</code> (128) handshaken connections wait for <code>accept()</code></td>
-<td>accept faster, or raise <code>acceptQueue</code> (Ktor server: <code>quicAcceptQueue</code>)</td>
+<td>accept faster, or raise <code>acceptQueue</code> (Ktor server: <code>http3 { endpoint { acceptQueue } }</code>)</td>
 </tr>
 <tr>
 <td><code>connectionsRefusedShutdown</code></td>
@@ -479,7 +586,7 @@ client knows at once), or it drops the Initial silently (the client waits for it
 <tr>
 <td><code>connectionsRefusedLimits</code>, <code>initialsDropped</code></td>
 <td>nothing, then &quot;Handshake timeout after 10s&quot;</td>
-<td><code>maxConnections</code> (10 000) or <code>maxConnectionsPerIp</code> (256) reached (Ktor server: <code>quicMaxConnections</code>, <code>quicMaxConnectionsPerIp</code>), <code>initialQueueCap</code> overflow, or an Initial from a reflective source port (53, 123, 1900, 5353, 11211)</td>
+<td><code>maxConnections</code> (10 000) or <code>maxConnectionsPerIp</code> (256) reached (Ktor server: <code>http3 { endpoint { maxConnections, maxConnectionsPerIp } }</code>; the per-IP refusal logs a <a href="#quic-per-ip-limit-reached">warning</a>), <code>expert { initialAdmissionQueue }</code> overflow, or an Initial from a reflective source port (53, 123, 1900, 5353, 11211)</td>
 <td>raise the limit in <code>quicEndpointConfig { }</code> (Ktor server: <a href="deployment.html#quic-connection-limits">QUIC connection limits</a>), or find the client that holds the connections; a NAT puts many users behind one IP</td>
 </tr>
 <tr>
@@ -491,8 +598,8 @@ client knows at once), or it drops the Initial silently (the client waits for it
 <tr>
 <td><code>statelessRateLimited</code></td>
 <td>nothing</td>
-<td>Retry, Version Negotiation, Stateless Reset or refusals withheld by <code>statelessPerAddressPerSecond</code> (8) or <code>statelessTotalPerSecond</code> (1000)</td>
-<td>a flood or a scan; when real clients are hit, raise the limits in <code>quicEndpointConfig { }</code> (QUIC API). The Ktor server engine keeps them at their defaults and offers no option: make clients reach it from their own addresses instead (<a href="deployment.html#kubernetes">Deploying: Kubernetes</a>)</td>
+<td>Retry, Version Negotiation, Stateless Reset or refusals withheld by <code>expert { statelessPerAddressPerSecond }</code> (8) or <code>expert { statelessTotalPerSecond }</code> (1000)</td>
+<td>a flood or a scan; when real clients are hit, raise the limits in <code>quicEndpointConfig { expert { } }</code> (Ktor server: <code>http3 { endpoint { expert { } } }</code>, experimental), or better make clients reach the server from their own addresses (<a href="deployment.html#kubernetes">Deploying: Kubernetes</a>)</td>
 </tr>
 <tr>
 <td><code>invalidTokens</code>, <code>retriesSent</code></td>
@@ -502,26 +609,27 @@ client knows at once), or it drops the Initial silently (the client waits for it
 </tr>
 </tbody>
 </table>
-<p>The Ktor engines have their own limits: the client waits for a free connection beyond <code>maxConnectionsCount</code> or
-<code>maxConnectionsPerRoute</code> and fails with <code>ConnectTimeoutException</code> when the connect timeout runs out first (<a href="#requests-wait-and-then-fail-with-connecttimeoutexception">requests wait and then fail</a>).</p>
+<p>The Ktor engines have their own limits: the client waits for a free connection beyond <code>pool { maxConnections }</code> or
+<code>pool { maxConnectionsPerRoute }</code> and fails with <code>ConnectTimeoutException</code> when the connect timeout runs out first (<a href="#requests-wait-and-then-fail-with-connecttimeoutexception">requests wait and then fail</a>).</p>
 <h3 id="quicclientconfig-or-quicserverconfig-cannot-be-built"><code>QuicClientConfig</code> or <code>QuicServerConfig</code> cannot be built</h3>
 <p><code>TlsException.Config</code> from <code>build()</code> means the <code>TlsConfig</code> cannot carry QUIC (RFC 9001 section 4): &quot;QUIC requires TLS
 1.3 only&quot;, &quot;QUIC requires a non-empty ALPN list&quot; or &quot;TLS_AES_128_CCM_8_SHA256 is not allowed in QUIC&quot;. A client without a reference identity fails with &quot;a client needs serverName
 (or ExpectedName) as the reference identifier&quot;. <code>IllegalArgumentException</code> from a builder names the value out of range,
-for example &quot;keepAlive must be at most 3/4 of maxIdleTimeout&quot;, &quot;initialRtt must be positive and at most 10 s&quot; or
-&quot;server QuicConfig.connectionIdLength (<n>) must equal the endpoint's connectionIdLength (<m>) …&quot;.</p>
+for example &quot;keepAlive must be at most 3/4 of maxIdleTimeout&quot; or &quot;expert { initialRtt } must be positive and at most 10 s&quot;.
+Since 0.3.0 the connection ID length is the endpoint's alone (<code>quicEndpointConfig { connectionIdLength }</code>): the
+endpoint gives it to its server's and its connections' <code>QuicConfig</code>, so the two cannot disagree any more.</p>
 <h2 id="connections-that-end">Connections that end</h2>
 <h3 id="idle-timeout-after-30s">&quot;Idle timeout after 30s&quot;</h3>
 <p><code>ConnectionLost.Timeout</code> with <code>kind = TimeoutKind.Idle</code>: nothing arrived for the idle timeout both peers agreed on, the
 smaller of our <code>QuicConfig.maxIdleTimeout</code> (30 s) and the peer's, never below 3 x PTO; <code>duration</code> is that value. No
 CONNECTION_CLOSE is sent.</p>
 <ul>
-<li><strong>A quiet but wanted connection</strong> (a push channel waiting for events): set <code>QuicConfig.keepAlive</code> to a PING interval
+<li><strong>A quiet but wanted connection</strong> (a push channel waiting for events): set <code>quicConfig { keepAlive }</code> to a PING interval
 of at most 3/4 of <code>maxIdleTimeout</code>, for example <code>keepAlive = 10.seconds</code>; PINGs then go out at least every half of the
 effective idle timeout, also when the peer's is shorter. A NAT on the path may forget an idle UDP mapping sooner than
 30 s; keep-alive covers that too.</li>
-<li><strong>The peer's timeout is shorter</strong>: the effective value is the minimum; raise it on both sides, or keep the connection busy with <code>keepAlive</code>. The Ktor server takes
-<code>quicMaxIdleTimeout</code> (when <code>quic</code> is not assigned; otherwise set <code>maxIdleTimeout</code> in <code>quic</code>).</li>
+<li><strong>The peer's timeout is shorter</strong>: the effective value is the minimum; raise it on both sides, or keep the connection busy with <code>keepAlive</code>. The Ktor engines take it as
+<code>http3 { quic { maxIdleTimeout } }</code> (<code>kuicksilver.http3.quic.maxIdleTimeout</code> with <code>EngineMain</code>).</li>
 <li><strong>The peer vanished</strong> (a server restarted without a Stateless Reset, a phone lost coverage): the timeout is the
 intended outcome. A client that follows networks (<a href="quic.html#network-changes">Network changes</a>) survives a change of
 network instead.</li>
@@ -597,13 +705,14 @@ stream after <code>awaitHandshake()</code> (the HTTP/3 client does this itself f
 <li><code>ConnectionLost.ZeroRttRejected</code> (&quot;0-RTT rejected&quot;): the server rejected 0-RTT and chose another ALPN than the ticket's,
 or the client asked for <code>EarlyDataState.Required</code> and got no 0-RTT. Retry on a new connection with <code>connectEarly</code> off
 or <code>Allowed</code>.</li>
-<li>0-RTT never happens: the server needs <code>QuicServerConfig.earlyData = true</code> (Ktor server <code>quicEarlyData</code>); a server
-that asks for client certificates cannot accept 0-RTT (building a <code>QuicServerConfig</code> with <code>earlyData = true</code> and a
-<code>clientAuth</code> other than <code>None</code> throws <code>IllegalArgumentException</code> &quot;earlyData cannot be combined with client
+<li>0-RTT never happens: the server needs <code>QuicServerConfig.acceptEarlyData = true</code> (Ktor server
+<code>http3 { earlyData { enabled = true } }</code>), the Ktor client <code>http3 { earlyData { enabled = true } }</code>; a server
+that asks for client certificates cannot accept 0-RTT (building a <code>QuicServerConfig</code> with <code>acceptEarlyData = true</code> and a
+<code>clientAuth</code> other than <code>None</code> throws <code>IllegalArgumentException</code> &quot;acceptEarlyData cannot be combined with client
 certificates&quot;, and the Ktor server's start fails the same way); a ticket is single-use and lives in the endpoint (or Ktor engine) that received
 it, and a server whose configuration changed (ALPN, transport limits, HTTP/3 SETTINGS) refuses old tickets. The
 counters <code>zeroRttOffered</code>, <code>zeroRttAccepted</code> and <code>zeroRttRejected</code>, and <code>ConnectionListener.onZeroRtt</code>, show the
-outcome. Background: <a href="https://github.com/kuicksilver/kuicksilver/blob/612511494c503adf8ad86282557ae3f808ee935c/docs/adr/0015-0rtt-implementation.md">ADR-0015</a>.</li>
+outcome. When 0-RTT can help at all, and how to check it with the Ktor client: <a href="zero-rtt.html">0-RTT</a>.</li>
 </ul>
 <h2 id="migration-and-network-changes">Migration and network changes</h2>
 <h3 id="migrate-throws-pathvalidationexception"><code>migrate</code> throws <code>PathValidationException</code></h3>
@@ -657,9 +766,8 @@ row while a large packet is unanswered, bring the connection back to 1200 and pa
 (<a href="quic.html#path-mtu">QUIC: Path MTU</a>). Each drop costs a few round trips.</p>
 <ul>
 <li>Watch <code>ConnectionStats.pathMtu</code>, <code>ConnectionEvent.MtuUpdated</code> and the qlog.</li>
-<li>On a path you know is constrained, set <code>QuicConfig.pmtud = false</code> (stays at 1200) or lower <code>maxUdpPayloadSize</code>
-(default 1452, 1200..65527; a <code>QuicEndpoint</code> refuses more than 1500 with &quot;maxUdpPayloadSize <n> exceeds the endpoint
-runtime's 1500-byte datagram slots&quot;).</li>
+<li>On a path you know is constrained, set <code>quicConfig { pathMtu { discovery = false } }</code> (stays at 1200) or lower
+<code>pathMtu { maxSend }</code> (1372 inside WireGuard; <a href="quic.html#tunnels-and-nat-paths-wireguard">QUIC: Tunnels and NAT paths</a>).</li>
 <li><code>pathMtu</code> stuck at 1200 on a healthy path means the socket has no DF: the portable socket is in use
 (<a href="#the-accelerated-socket-is-not-used">the accelerated socket is not used</a>).</li>
 </ul>
@@ -670,7 +778,10 @@ runtime's 1500-byte datagram slots&quot;).</li>
 <li><strong>Receive windows</strong>: a slow reader keeps the initial windows (512 KiB per stream, 768 KiB per connection); they grow
 to <code>maxStreamWindow</code> (6 MiB) and <code>maxConnectionWindow</code> (15 MiB) only while the application reads a whole window in
 under four RTTs. On a long fat path, raise <code>initialStreamWindow</code> / <code>initialConnectionWindow</code> and the maxima.</li>
-<li><strong>Send buffer</strong>: <code>maxSendBuffer</code> (4 MiB) bounds unacknowledged data per connection; writers wait beyond it.</li>
+<li><strong>Send buffer</strong>: <code>maxSendBuffer</code> (4 MiB) bounds unacknowledged data per connection; writers wait beyond it. A write
+takes no byte beyond the peer's flow-control credit (its MAX_STREAM_DATA for the stream, its MAX_DATA for the
+connection), so a peer that stops reading one stream (without STOP_SENDING) holds that stream's writer only, and a
+<code>flush()</code> of more than the peer's credit waits for the peer to read.</li>
 <li><strong>The socket refuses datagrams</strong>: a rising <code>ConnectionStats.datagramsDroppedSocket</code> (or <code>EndpointStats.datagramsDroppedSocket</code>)
 means the send buffer, not the network, is the bottleneck.</li>
 <li><strong>ECN</strong>: <code>ConnectionStats.ecnState</code> is <code>Failed</code> when a path bleached or mangled marks; that is harmless, ECN is just off.</li>
@@ -690,14 +801,36 @@ warning reads &quot;accelerated UDP socket unavailable (<reason>); using the por
 reaching <code>Capable</code>.</li>
 <li>A QUIC server on Kotlin/Native needs the accelerated socket; without it <code>bind</code> with a <code>server</code> throws
 <code>UnsupportedOperationException</code> (&quot;a QUIC server on Kotlin/Native needs the accelerated ksl socket (Linux, Apple,
-Windows), which is unavailable here&quot;), and the Ktor server serves HTTP/1.1 only, logging &quot;HTTP/3 is not served on port
-<port>: <reason>&quot;.</li>
+Windows), which is unavailable here&quot;), not <code>DontFragmentUnavailable</code>: the portable socket, client-only there (and
+without Don't Fragment), is not tried; the once-per-process warning then ends in &quot;no QUIC server without it&quot;. An
+accelerated socket the system gave no DF (a seccomp filter) fails it with <code>QuicException.DontFragmentUnavailable</code>. In
+both cases the Ktor server serves HTTP/1.1 and HTTP/2 only, logging &quot;HTTP/3 is not served on port <port>: <reason>&quot;
+(<code>http3Status</code> names the exception). A UDP port in use fails the bind with the bind's own <code>IOException</code>, as on the
+JVM: a Ktor server on a fixed port fails its start, one on port 0 tries another TCP and UDP pair.</li>
+</ul>
+<h3 id="quic-is-not-used-dontfragmentunavailable">QUIC is not used (<code>DontFragmentUnavailable</code>)</h3>
+<p>QUIC is used only on a UDP socket that sets the Don't Fragment bit (RFC 9000 section 14). Where it cannot,
+<code>DatagramIo.open</code> and <code>QuicEndpoint.bind</code> throw <code>QuicException.DontFragmentUnavailable</code> (&quot;QUIC not used: the UDP socket
+cannot set Don't Fragment (RFC 9000 section 14) <on any traffic>: <why>&quot;), a Ktor server serves HTTP/1.1 and HTTP/2 only
+(<code>KuicksilverApplicationEngine.http3Status</code> says why), and the Ktor client sends the call over TCP at once
+(<code>fallback = QuicUnavailable</code>). Where only one address family lacks it, nothing is sent to that family: the connection
+ends with <code>TransportClosed</code> (NO_VIABLE_PATH) caused by the error, a server drops that family's Initials and a Ktor server
+sends no <code>Alt-Svc</code> to its clients (<code>http3Status</code> names <code>notServedFamily</code>; <code>QuicEndpoint.noDontFragmentFamily</code>).</p>
+<ul>
+<li>The JVM without the <code>ksl</code> native library below JDK 19 (no <code>IP_DONTFRAGMENT</code>): load <code>ksl</code>
+(<a href="#kslexceptionnativeload-or-kslloaderavailability-is-unavailable">native library</a>) or use JDK 19 or later. QUIC with
+kuicksilver's TLS needs <code>ksl</code> anyway.</li>
+<li>The system refuses both DF modes (probe and DO), for example a seccomp filter or a sandboxed network stack: allow
+<code>setsockopt</code> of <code>IP_MTU_DISCOVER</code> / <code>IPV6_MTU_DISCOVER</code>.</li>
+<li>Kotlin/Native when the accelerated socket cannot open: the portable <code>ktor-network</code> socket cannot set DF.</li>
+<li>Without <code>ksl</code> on Linux and Windows, an IPv6-bound dual-stack socket has no DF for IPv4-mapped traffic: IPv4
+destinations are refused, IPv6 works.</li>
 </ul>
 <h3 id="a-quic-lb-configuration-is-refused">A QUIC-LB configuration is refused</h3>
 <p><code>QuicEndpointConfig.Builder.build()</code> refuses a <code>loadBalancer</code> whose <code>1 + serverId + nonceLength</code> differs from
 <code>connectionIdLength</code> (&quot;loadBalancer connection IDs are N bytes…&quot;), a <code>connectionIdLength</code> below 8, an endpoint without a
 server, and a plaintext configuration (no <code>key</code>) next to a <code>preferredAddress</code>. <code>updateLoadBalancer</code> throws
-<code>IllegalStateException</code> on an endpoint built without <code>loadBalancer</code> (the Ktor engine: without <code>quicLoadBalancer</code>), and
+<code>IllegalStateException</code> on an endpoint built without <code>loadBalancer</code> (the Ktor engine: without <code>http3 { endpoint { loadBalancer } }</code>), and
 <code>IllegalArgumentException</code> for another length, for a server ID this endpoint used in clear that is now encrypted, or the
 other way round (draft-ietf-quic-load-balancers-21 section 9.7: give the encrypted configuration other server IDs), and for
 a <code>configId</code> the current or previous configuration still holds with another key, server ID or nonce length (&quot;configId N
@@ -713,7 +846,7 @@ plaintext nonces must survive a restart (draft section 9.6), so give it a <code>
 Windows) or with a custom <code>io</code>, the loops share one socket (<a href="quic.html#several-loops-on-one-port">QUIC: Several loops on one port</a>).
 <code>bind</code> still throws &quot;loops &gt; 1 needs the accelerated transport&quot; where the accelerated socket cannot open (a sandbox
 that refuses <code>bind</code>, a platform without <code>ksl_udp</code>) and no <code>io</code> is given: use <code>loops = 1</code> there (Ktor server:
-<code>udpSocketCount = 1</code>), or several processes behind a QUIC-aware load balancer (a QUIC-LB one: <a href="quic.html#behind-a-load-balancer">QUIC: Behind a load balancer</a>)
+<code>http3 { endpoint { loops = 1 } }</code>), or several processes behind a QUIC-aware load balancer (a QUIC-LB one: <a href="quic.html#behind-a-load-balancer">QUIC: Behind a load balancer</a>)
 (<a href="deployment.html#connection-ids-and-several-instances">Deploying the HTTP/3 server: Connection IDs and several instances</a>).</p>
 <h3 id="datagrams-lost-with-loops--1-on-macos-or-windows">Datagrams lost with <code>loops &gt; 1</code> on macOS or Windows</h3>
 <p><code>EndpointStats.datagramsDispatchDropped</code> above 0: a loop fell more than 512 datagrams behind the socket's receiver (more
@@ -790,7 +923,7 @@ exception from the first connection. <code>NativeUnavailableReason</code>:</p>
 <tr>
 <td><code>NoLibraryForPlatform</code></td>
 <td>&quot;resource META-INF/native/<name> not on the classpath&quot;</td>
-<td>the JVM jar has no library for this OS and CPU (see <a href="https://github.com/kuicksilver/kuicksilver/blob/612511494c503adf8ad86282557ae3f808ee935c/docs/stability.md#platforms">stability: Platforms</a>); musl (Alpine) is not supported</td>
+<td>the JVM jar has no library for this OS and CPU (see <a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/stability.md#platforms">stability: Platforms</a>); musl (Alpine) is not supported</td>
 </tr>
 <tr>
 <td><code>LoadFailed</code></td>
@@ -805,7 +938,7 @@ exception from the first connection. <code>NativeUnavailableReason</code>:</p>
 <tr>
 <td><code>AbiMismatch</code></td>
 <td><code>KslException.AbiMismatch</code> &quot;ksl ABI <n> in the native library, <m> expected&quot;</td>
-<td>the native library belongs to another Kuicksilver release, usually through <code>-Dkuicksilver.native.path</code> or <code>-Dkuicksilver.native.system=true</code>; use the library of the same version (<a href="https://github.com/kuicksilver/kuicksilver/blob/612511494c503adf8ad86282557ae3f808ee935c/docs/stability.md#the-native-library-abi-ksl">stability</a>)</td>
+<td>the native library belongs to another Kuicksilver release, usually through <code>-Dkuicksilver.native.path</code> or <code>-Dkuicksilver.native.system=true</code>; use the library of the same version (<a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/stability.md#the-native-library-abi-ksl">stability</a>)</td>
 </tr>
 </tbody>
 </table>
@@ -841,11 +974,230 @@ to this user. Point it at a directory of your own.</li>
 <code>platform(&quot;io.ktor:ktor-bom:3.6.&lt;patch&gt;&quot;)</code>, and look for a library that pulls a newer Ktor
 (<code>./gradlew dependencies</code>). <code>-Dkuicksilver.ktor.versionCheck=false</code> skips the check at your own risk
 (<a href="ktor.html#supported-ktor-versions">Ktor: Supported Ktor versions</a>).</p>
+<h3 id="the-server-refuses-to-start-with-a-key-of-applicationconf">The server refuses to start with a key of application.conf</h3>
+<p>Since 0.3.0 every key under <code>kuicksilver.</code> must be one <code>EngineMain</code> knows: a key is the path of its option in the
+server's DSL (<code>kuicksilver.http3.endpoint.maxConnections</code> is <code>http3 { endpoint { maxConnections } }</code>), and the list of
+keys is in the <a href="configuration.html#hocon-keys">configuration reference</a>. Anything else stops the start with an
+<code>IllegalArgumentException</code> that names the key, instead of leaving a misspelt option at its default without a word:</p>
+<ul>
+<li>&quot;<key> was replaced in 0.3.0 by <key>&quot;: a key of 0.2.x or of an earlier 0.3.0 snapshot. Rename it as the message says
+(the whole table is in <a href="configuration.html#migrating-from-02x">Migrating from 0.2.x</a>); the old key is never read, there
+are no aliases. The 0.2.x switch <code>kuicksilver.http3 = true</code> gets &quot;kuicksilver.http3 = true|false was replaced in 0.3.0
+by kuicksilver.http3.enabled&quot;: HOCON cannot hold <code>kuicksilver.http3</code> as a value and as a block at once, so it is
+<code>kuicksilver.http3.enabled</code> now (or <code>kuicksilver.http3 { enabled = true }</code>). If one file has both, HOCON keeps the
+later definition, so search the file for the old line.</li>
+<li>&quot;<key> is not a Kuicksilver key[; did you mean <key>?]&quot;: a misspelt or invented key; the hint is the closest known
+key (a renamed key or a known one within three edits, or the known key with the same last name).</li>
+<li>&quot;<key>: use off instead of 0&quot;: &quot;none&quot; or &quot;no limit&quot; is <code>off</code> for the keys that have one (<code>tls.reloadInterval</code>,
+<code>http2.repeatOffenderPenalty</code>, <code>http3.endpoint.maxConnectionsPerIp</code>, <code>http3.quic.maxIdleTimeout</code>,
+<code>http3.quic.keepAlive</code>, <code>tcp.maxConnectionsPerIp</code>); <code>0</code> there was &quot;off&quot; for some keys in 0.2.x and is refused.</li>
+</ul>
+<p><code>application.yaml</code> takes the same keys and fails the same way. Keys of your own belong outside <code>kuicksilver.</code>.</p>
+<h3 id="the-engine-refuses-an-option-is-derived-by-the-engine">The engine refuses an option: &quot;is derived by the engine&quot;</h3>
+<p><code>IllegalArgumentException</code> &quot;<block> is derived by the engine (<reason>); remove it&quot;, when the client engine is created
+or the server starts: the block sets an option whose value follows from another one, which the engine sets itself
+(since 0.3.0). Remove the assignment; the reason in parentheses says where the value comes from.</p>
+<table>
+<thead>
+<tr>
+<th>Engine</th>
+<th>Derived option</th>
+<th>Its source</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>client</td>
+<td><code>http3 { quic { handshakeTimeout } }</code></td>
+<td>the engine's <code>connectTimeout</code></td>
+</tr>
+<tr>
+<td>client and server</td>
+<td><code>http3 { quic { expert { resetStreamAt } } }</code></td>
+<td>on for WebTransport</td>
+</tr>
+<tr>
+<td>client and server</td>
+<td><code>http3 { quic { expert { cancelErrorCode } } }</code></td>
+<td>HTTP/3 resets streams with its own codes</td>
+</tr>
+<tr>
+<td>client and server</td>
+<td><code>http3 { settings { enableConnectProtocol } }</code></td>
+<td>on for WebSockets and WebTransport (the server: and CONNECT-UDP)</td>
+</tr>
+<tr>
+<td>client and server</td>
+<td><code>http3 { settings { h3Datagram } }</code></td>
+<td>follows the QUIC datagrams</td>
+</tr>
+<tr>
+<td>client</td>
+<td><code>http3 { settings { webTransport { enabled, maxSessions } } }</code></td>
+<td><code>http3 { webTransport { } }</code>; the per-session limits <code>initialMaxStreamsBidi</code>, <code>initialMaxStreamsUni</code> and <code>initialMaxData</code> stay the client's to set here</td>
+</tr>
+<tr>
+<td>server</td>
+<td><code>http3 { settings { webTransport { } } }</code></td>
+<td><code>http3 { webTransport { } }</code></td>
+</tr>
+<tr>
+<td>client and server</td>
+<td><code>http3 { settings { earlyData } }</code></td>
+<td>the server's <code>http3 { earlyData { policy } }</code>; the client's 0-RTT is <code>http3 { earlyData { enabled } }</code></td>
+</tr>
+</tbody>
+</table>
+<p>The client also refuses <code>http3 { enabled = false }</code> together with <code>discovery = Http3Discovery.H3Only</code> (&quot;http3 {
+discovery = H3Only } needs http3 { enabled }: with HTTP/3 off no request could be sent&quot;).</p>
+<h3 id="the-engine-refuses-its-configuration">The engine refuses its configuration</h3>
+<p>A value out of range fails as soon as it is assigned in the DSL (or, from <code>application.conf</code>, when the server starts), and
+a combination of options when the client engine is created or the server starts, with an <code>IllegalArgumentException</code> that names the option by its block path and says what it takes:
+&quot;tcp { maxConnectionsPerIp } must be at least 1, or null (off)&quot;, &quot;tls { reloadInterval } must be at least 1 second, or
+null&quot;. The ranges are in the <a href="configuration.html">configuration reference</a>. Two refusals are about combinations:</p>
+<ul>
+<li>&quot;tls { identity } and tls { pemFiles(...) } are two sources of one identity: set one&quot;, and the same for
+<code>tls { clientTrust }</code> and <code>tls { clientCaFile(...) }</code> (&quot;are two sources of one trust: set one&quot;): keep the one you
+mean. <code>pemFiles</code> with <code>reloadInterval</code> is the one that picks up renewed files.</li>
+<li>&quot;proxyProtocol { } needs at least one trusted source: trust(...)&quot;: a connector that reads the PROXY protocol must
+name the load balancers allowed to send it (<a href="server-proxies.html#proxy-protocol">Behind a proxy or load balancer</a>).</li>
+<li>&quot;socketTimeout must be at least 1 ms or null (none)&quot;: the client's <code>engine { socketTimeout }</code>; <code>null</code> turns it off.</li>
+<li>The client's pins: <a href="#tls--pins----is-refused"><code>tls { pins { } }</code> is refused</a>.</li>
+</ul>
+<h3 id="tls--pins----is-refused"><code>tls { pins { } }</code> is refused</h3>
+<p>The client's per-host pins are checked when they are added (<code>add</code>) and when the client engine is created, each with an
+<code>IllegalArgumentException</code>:</p>
+<ul>
+<li>&quot;<pin> is a sha1/ pin, which is not supported&quot;: OkHttp also takes SHA-1 pins; use the
+<code>sha256/</code> pin of the same key (OkHttp's pin failure message prints both).</li>
+<li>&quot;… is not a pin: expected sha256/ and the base64 of 32 bytes&quot;: a pin with another prefix, damaged base64 or the wrong
+length.</li>
+<li>&quot;… not a host pattern: …&quot;, the reason after it: a non-ASCII name (write its A-labels, <code>xn--…</code>), an <code>xn--</code> label that is
+not valid Punycode, a <code>*</code> anywhere but a leading <code>*.</code> or <code>**.</code>, a wildcard in front of an IP literal, or a name the TLS
+layer would not take as a server name (an empty label, a label over 63 characters, <code>_</code>, a hyphen first or last, a last
+label of digits only, an IPv6 zone).</li>
+<li>&quot;… needs at least one pin&quot;: <code>add</code> without pins.</li>
+<li>&quot;<block> and <block> are two sources of pins&quot;: use <code>pins { }</code> for pins per host,
+or <code>Pinned</code> for every host of the client, not both. The same for <code>proxies { tls { } }</code>.</li>
+<li>&quot;<block> cannot be combined with trust = <trust>&quot;: pins never sit on <code>TrustConfig.Tofu</code> or <code>TrustConfig.Custom</code>
+(also inside <code>ExpectedName</code>), which decide alone (ADR-0011).</li>
+</ul>
+<p>With pins configured, a request whose host the TLS layer cannot take as a server name (<code>https://127.1/</code>, <code>2130706433</code>, an
+IPv6 zone, a non-ASCII host) fails with <code>TlsException.Config</code> (&quot;invalid host name …&quot; and the like) before it connects:
+pins fail closed, never open.</p>
+<h3 id="trustconfigfrompemfile-refuses-the-file"><code>TrustConfig.fromPemFile</code> refuses the file</h3>
+<p><code>TrustConfig.fromPem(text)</code> and <code>fromPemFile(path)</code> take CA certificates (<code>-----BEGIN CERTIFICATE-----</code> blocks) only:</p>
+<table>
+<thead>
+<tr>
+<th>Message</th>
+<th>Meaning and fix</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>TlsException.Config</code> &quot;… holds no certificate (-----BEGIN CERTIFICATE-----): only &quot;X509 CRL&quot; blocks&quot; (or &quot;no PEM block at all&quot;)</td>
+<td>the file has other blocks, or is DER (binary): convert with <code>openssl x509 -inform der -in ca.der -out ca.pem</code></td>
+</tr>
+<tr>
+<td><code>TlsException.Config</code> &quot;<what> holds a private key; a trust anchor is a CA certificate&quot;</td>
+<td>a key instead of (or next to) the certificate: pass the CA's certificate; a key never goes into a client</td>
+</tr>
+<tr>
+<td><code>TlsException.Config</code> &quot;… holds an encrypted PEM block (a password-protected key); …&quot;</td>
+<td>an <code>ENCRYPTED PRIVATE KEY</code> or a legacy key with <code>Proc-Type: 4,ENCRYPTED</code>: the same mistake, password-protected</td>
+</tr>
+<tr>
+<td><code>IOException</code> &quot;<path> contains <kind> private key; it must hold <what> only&quot; (kind &quot;a&quot; or &quot;an encrypted&quot;; what &quot;CA certificates&quot;)</td>
+<td>the same from a file, refused before the library makes a <code>String</code> of it</td>
+</tr>
+<tr>
+<td><code>IOException</code> &quot;<path> is larger than 1048576 bytes&quot;</td>
+<td>a CA file is a few KiB; a larger one is not a CA bundle</td>
+</tr>
+<tr>
+<td><code>TlsException.Config</code> &quot;malformed PEM: …&quot;, &quot;malformed certificate DER&quot;, &quot;unterminated PEM block CERTIFICATE&quot;</td>
+<td>a damaged or cut file</td>
+</tr>
+</tbody>
+</table>
+<p>A client with your CA fails on every public host with <code>UnknownIssuer</code>: the CA replaces the platform's roots
+(<a href="engine-tls.html#your-own-ca">Your own CA</a>).</p>
+<h3 id="the-servers-private-key-is-refused">The server's private key is refused</h3>
+<p><code>TlsException.Config</code> &quot;expected exactly one PKCS#8 PRIVATE KEY block&quot; when the server starts, from <code>tls { pemFiles(…) }</code>,
+<code>TlsIdentity.fromPem</code> or the <code>kuicksilver.tls.privateKey</code> key: the key file is not an unencrypted PKCS#8 key. Its first
+line must be <code>-----BEGIN PRIVATE KEY-----</code>. A key in the older formats (<code>BEGIN EC PRIVATE KEY</code>, <code>BEGIN RSA PRIVATE KEY</code>)
+converts once, without a passphrase on the result:</p>
+<pre><code class="language-sh">openssl pkcs8 -topk8 -nocrypt -in key.pem -out privkey.pem
+</code></pre>
+<p>An encrypted key (<code>BEGIN ENCRYPTED PRIVATE KEY</code>) is not supported: decrypt it the same way, and protect the file with
+its permissions instead. The same message comes when the file holds two keys.</p>
+<h3 id="http2-instead-of-http11-after-upgrading">HTTP/2 instead of HTTP/1.1 after upgrading</h3>
+<p>Since 0.3.0 the server engine serves HTTP/2 on its TLS connectors by default: their ALPN offers <code>h2</code>, then <code>http/1.1</code>,
+so every client that offers both (browsers, curl, OkHttp, the JDK's client, Kuicksilver's) gets HTTP/2 where 0.2 gave
+it HTTP/1.1 (<a href="server.html#http2-on-the-server">HTTP/2 on the server</a>). Plain connectors and h2c are unchanged. Signs
+of it: <code>call.request.httpVersion</code> is <code>HTTP/2.0</code>, access logs and metrics show <code>h2</code>
+(<code>HTTP_2_0</code> in <code>connectionOpened</code> of the server's event listener).</p>
+<ul>
+<li>To serve HTTP/1.1 alone again, for a middlebox or a client whose HTTP/2 is broken: <code>http2 { enabled = false }</code>
+(<code>kuicksilver.http2.enabled = false</code> with <code>EngineMain</code>).</li>
+<li>WebSockets come over HTTP/2 with it (RFC 8441, Extended CONNECT): a browser's <code>wss://</code> opens on its HTTP/2 connection
+to the origin. A proxy in front that does not know RFC 8441 breaks those WebSockets; turn them off with
+<code>webSockets { overHttp2 = false }</code> (<code>kuicksilver.webSockets.overHttp2 = false</code>), and they go over HTTP/1.1 again
+(<a href="realtime.html#websockets-over-http2">WebSockets over HTTP/2</a>).</li>
+<li>A client without the certificate a server with <code>tls { clientAuth = ClientAuth.Required }</code> asks for sees the refusal
+differently over HTTP/2: the Ktor client's call fails with <code>Http2Exception.ConnectionClosed</code> carrying the TLS alert, where over HTTP/1.1 it failed with
+the <code>TlsException</code> itself.</li>
+</ul>
+<h3 id="quic-per-ip-limit-reached">QUIC per-IP limit reached</h3>
+<p>The server logs &quot;QUIC per-IP limit (<n>) reached for <address>; behind NAT or kube-proxy set …&quot; (at <code>Warn</code>, the first
+time and then at most once every 5 minutes per endpoint) when a client address already holds the most QUIC connections
+one address may hold (256 by default) and a new client from it is dropped: that client gets no answer and, if it can,
+falls back to TCP after its handshake timeout. Behind a NAT, a carrier-grade NAT or Kubernetes <code>kube-proxy</code> with
+<code>externalTrafficPolicy: Cluster</code> many clients share one address: raise the limit or turn it off with
+<code>http3 { endpoint { maxConnectionsPerIp = null } }</code> (<code>kuicksilver.http3.endpoint.maxConnectionsPerIp = off</code>); where the
+server sees real client addresses, keep it, since it stops one address from taking every connection slot
+(<a href="deployment.html#quic-connection-limits">Deploying: QUIC connection limits</a>). <code>EndpointStats.connectionsRefusedLimits</code>
+(Ktor server: <code>engine.http3Stats</code>) counts these refusals.</p>
+<h3 id="httpclient-uses-another-engine"><code>HttpClient()</code> uses another engine</h3>
+<p>Responses come over HTTP/2 or HTTP/1.1 and never HTTP/3, the engine logs nothing, and <code>response.kuicksilverDiagnostics</code>
+is <code>null</code>: the request did not go through Kuicksilver. <code>HttpClient()</code> without an engine argument takes the engine Ktor
+finds first, through <code>ServiceLoader</code> on the JVM and Android: OkHttp's and the Android engine (priority 1.0) come before
+Kuicksilver (0.5), which comes before CIO (0.0); on Kotlin/Native Ktor's engine list decides. An app that has
+<code>ktor-client-okhttp</code> or <code>ktor-client-android</code> among its dependencies, even only through another library, gets that
+engine.</p>
+<p>Pass the engine: <code>HttpClient(Kuicksilver)</code> (<code>io.kuicksilver.ktor.client.Kuicksilver</code>), everywhere a client is created,
+including the clients of libraries that accept an <code>HttpClient</code>. To see which engine a client has, print
+<code>client.engine</code>. A shrunk JVM application that lost Kuicksilver's <code>ServiceLoader</code> entry has the same symptom
+(<a href="#android">the keep rules</a>).</p>
 <h3 id="the-ktor-client-never-uses-http3-or-stops-using-it">The Ktor client never uses HTTP/3, or stops using it</h3>
+<p>Go through these in order:</p>
+<ol>
+<li><strong>Is it Kuicksilver?</strong> <code>response.kuicksilverDiagnostics</code> is <code>null</code> for another engine: <a href="#httpclient-uses-another-engine"><code>HttpClient()</code> uses another
+engine</a>.</li>
+<li><strong>Is it the first request to the host?</strong> In the default <code>Auto</code> mode the first request goes over TCP and learns the
+server's <code>Alt-Svc</code>; the next one races HTTP/3 against the TCP connection already open, and HTTP/3 serves the requests
+once its connection is up. <code>fallback</code> is <code>NoAlternative</code>, then <code>H3NotReady</code>: both are normal.</li>
+<li><strong>Does the server announce HTTP/3?</strong> <code>curl -sI https://&lt;host&gt;/ | grep -i alt-svc</code> must show <code>h3=&quot;:&lt;port&gt;&quot;</code>. A proxy or
+CDN in front may strip it; an alternative on an unprivileged port (1024 and up) is ignored for an origin on a
+privileged one (<a href="client-http3.html#discovery-and-alt-svc">Discovery and Alt-Svc</a>).</li>
+<li><strong>Does a proxy apply?</strong> <code>fallback = Proxy</code>: HTTP/3 never goes through an HTTP or SOCKS proxy (an emulator's or a
+debugging proxy's settings count) (<a href="#requests-go-through-a-proxy-or-not-unexpectedly">proxies</a>).</li>
+<li><strong>Does UDP get through?</strong> <code>fallback = HandshakeTimeout</code>, later <code>BrokenAlternative</code>: a firewall, VPN or security group
+blocks UDP to the port. <code>curl --http3-only https://&lt;host&gt;/</code> from the same network tells.</li>
+</ol>
 <p>Every response says why: <code>response.kuicksilverDiagnostics?.fallback</code> is a <code>FallbackReason</code> (<code>HandshakeTimeout</code> when UDP
 is blocked, <code>NoAlternative</code> without <code>Alt-Svc</code>, <code>BrokenAlternative</code>, <code>TlsFailure</code>, ...), with what to check for each in
-<a href="ktor.html#why-did-this-request-not-use-http3">Ktor: Why did this request not use HTTP/3?</a>; with
-<code>engine { logger = KuicksilverLogger.stderr(LogLevel.Info) }</code> the engine logs one line per such call. The event
+the <code>FallbackReason</code> table below; with
+<code>engine { observability { logger = KuicksilverLogger.platform(LogLevel.Info) } }</code> the engine logs one line per call that
+HTTP/3 could have served and did not (at <code>observability { protocolChoiceLogLevel }</code>, <code>Info</code> by default, which the
+default logger at <code>Warn</code> leaves out; <code>engine { observability { protocolChoiceLogLevel = LogLevel.Warn } }</code> instead
+logs those lines at <code>Warn</code>, so the default logger shows them). An origin whose responses advertise no HTTP/3 gets one line of its own, on its
+first call: &quot;<origin>: no usable HTTP/3 alternative, using <protocol>&quot; means the server sends no <code>Alt-Svc</code>, while
+a line with <code>HandshakeTimeout</code> or <code>marked broken</code> means it announces HTTP/3 and the client cannot reach it. The
+first time an alternative is marked broken on a network the engine also logs one warning that the default logger shows:
+&quot;HTTP/3 to <origin> failed (<reason>); using TCP for <duration>. See response.kuicksilverDiagnostics&quot;; after it the
+alternative is skipped for that long, and the next warning comes only after a network change. The event
 listener tells the same story as it happens; check <code>KuicksilverEventListener.protocolSelected</code>'s <code>ProtocolReason</code>:</p>
 <table>
 <thead>
@@ -857,7 +1209,7 @@ listener tells the same story as it happens; check <code>KuicksilverEventListene
 <tbody>
 <tr>
 <td><code>Configuration</code></td>
-<td><code>discovery</code> is <code>H1Only</code> or <code>H3Only</code></td>
+<td>the configuration decided: <code>http3 { enabled = false }</code> sends the call over TCP; <code>discovery = Http3Discovery.H3Only</code> sends it over HTTP/3 (it is not a reason HTTP/3 was left out)</td>
 </tr>
 <tr>
 <td><code>NotSecure</code></td>
@@ -869,19 +1221,19 @@ listener tells the same story as it happens; check <code>KuicksilverEventListene
 </tr>
 <tr>
 <td><code>Http3Disabled</code></td>
-<td><code>http3 { http3Allowed }</code> returned false: check the remote configuration behind it</td>
+<td><code>http3 { allowed }</code> returned false: check the remote configuration behind it</td>
 </tr>
 <tr>
 <td><code>NoAlternative</code></td>
-<td><code>Auto</code> mode and the origin has not announced <code>h3</code> in <code>Alt-Svc</code> yet, or the entry expired; the first request always goes over HTTP/1.1. Use <code>quicHints</code> or <code>Preferred</code> for origins you know speak HTTP/3, and <code>FileAltSvcStore</code> to keep alternatives across restarts</td>
+<td><code>Auto</code> mode and the origin has not announced <code>h3</code> in <code>Alt-Svc</code> yet, or the entry expired; the first request always goes over TCP (HTTP/2 or HTTP/1.1). Use <code>http3 { hints }</code> or <code>Preferred</code> for origins you know speak HTTP/3, and <code>FileAltSvcStore</code> to keep alternatives across restarts</td>
 </tr>
 <tr>
 <td><code>BrokenAlternative</code></td>
-<td>HTTP/3 to this origin failed while HTTP/1.1 worked (UDP blocked, a QUIC error), so the alternative is skipped for 5 minutes, doubling per repeat up to 2 days; <code>altSvcMarkedBroken</code> reported it. Set <code>networkId</code> so a network change forgets the marks</td>
+<td>HTTP/3 to this origin failed while TCP worked (UDP blocked, a QUIC error), so the alternative is skipped for 5 minutes, doubling per repeat up to 2 days; <code>altSvcMarkedBroken</code> reported it. Set <code>network { networkId }</code> so a network change forgets the marks</td>
 </tr>
 <tr>
 <td><code>Race</code></td>
-<td>the race went to HTTP/1.1: QUIC did not finish within its head start (1.5 x the origin's smoothed RTT, 250 ms without history, 100 ms..2 s; <code>hardDelay</code> overrides it), and (since 0.3.0) on a network where QUIC was never seen working HTTP/1.1 starts after 10 ms. The QUIC setup goes on and serves the next requests</td>
+<td>the race went to TCP: QUIC did not finish within its head start (1.5 x the origin's smoothed RTT, 250 ms without history, 100 ms..2 s; <code>http3 { expert { raceHeadStart } }</code> overrides it), and (since 0.3.0) on a network where QUIC was never seen working TCP starts after 10 ms. The QUIC setup goes on and serves the next requests</td>
 </tr>
 <tr>
 <td><code>ExistingConnection</code></td>
@@ -921,19 +1273,19 @@ when a call that could have used HTTP/3 went over TCP; <code>null</code> when it
 </tr>
 <tr>
 <td><code>Configuration</code></td>
-<td><code>discovery = H1Only</code></td>
+<td><code>http3 { enabled = false }</code></td>
 </tr>
 <tr>
 <td><code>Http3Disabled</code></td>
-<td><code>http3Allowed</code> returned false</td>
+<td><code>http3 { allowed }</code> returned false</td>
 </tr>
 <tr>
 <td><code>NoAlternative</code></td>
-<td><code>Auto</code> mode without <code>Alt-Svc</code> for the origin yet; see <code>quicHints</code>, <code>Preferred</code></td>
+<td><code>Auto</code> mode without <code>Alt-Svc</code> for the origin yet: the first call to an origin always goes over TCP; or the server sends none, a proxy strips it, or it names an unprivileged port for a privileged origin. See <code>http3 { hints }</code>, <code>Preferred</code>, <code>FileAltSvcStore</code></td>
 </tr>
 <tr>
 <td><code>MisdirectedRequest</code></td>
-<td>the HTTP/3 alternative answered 421; it was dropped from the origin's alternatives (RFC 7838 section 6) and the call went over HTTP/1.1. The server's virtual host does not cover this authority on that port</td>
+<td>the HTTP/3 alternative answered 421; it was dropped from the origin's alternatives (RFC 7838 section 6) and the call went over TCP. The server's virtual host does not cover this authority on that port</td>
 </tr>
 <tr>
 <td><code>BrokenAlternative</code></td>
@@ -945,15 +1297,19 @@ when a call that could have used HTTP/3 went over TCP; <code>null</code> when it
 </tr>
 <tr>
 <td><code>HandshakeTimeout</code></td>
-<td>QUIC got no answer within the connect timeout: UDP blocked, see <a href="#connect-fails-with-handshake-timeout-after-10s">handshake timeout</a></td>
+<td>QUIC got no answer within the handshake or connect timeout: UDP to the port is blocked (a firewall, a VPN, a cloud security group open for TCP only), see <a href="#connect-fails-with-handshake-timeout-after-10s">handshake timeout</a></td>
 </tr>
 <tr>
 <td><code>UdpUnreachable</code></td>
-<td>reserved, not produced yet: calls that would show it show <code>HandshakeTimeout</code></td>
+<td>not produced in 0.3.0; a blocked UDP port shows as <code>HandshakeTimeout</code></td>
+</tr>
+<tr>
+<td><code>QuicUnavailable</code></td>
+<td>this host's UDP socket cannot set Don't Fragment, so QUIC is not used: <a href="#quic-is-not-used-dontfragmentunavailable">QUIC is not used without Don't Fragment</a></td>
 </tr>
 <tr>
 <td><code>H3NotReady</code></td>
-<td>HTTP/1.1 won the race before HTTP/3 answered; not a failure, the QUIC setup goes on</td>
+<td>TCP won the race before HTTP/3 answered; not a failure, the QUIC setup goes on</td>
 </tr>
 <tr>
 <td><code>Refused</code></td>
@@ -977,31 +1333,56 @@ when a call that could have used HTTP/3 went over TCP; <code>null</code> when it
 </tr>
 <tr>
 <td><code>StreamFailed</code></td>
-<td>one request stream failed (reset, malformed response) and the idempotent request was repeated over HTTP/1.1</td>
+<td>one request stream failed (reset, malformed response) and the idempotent request was repeated over TCP</td>
 </tr>
 <tr>
 <td><code>Other</code></td>
 <td>any other HTTP/3 failure; <code>h3Failure</code> has the exception</td>
 </tr>
 <tr>
+<td><code>QuicStalled</code></td>
+<td>the HTTP/3 connection stopped carrying packets under the request (a network that cuts UDP flows): the connection was closed, the alternative marked broken, and the request went over TCP: <a href="#calls-fail-with-quicstalledexception-or-fall-back-with-quicstalled">stalled HTTP/3 connections</a></td>
+</tr>
+<tr>
 <td><code>H2Refused</code></td>
 <td>the server answered HTTP/2 with <code>HTTP_1_1_REQUIRED</code>: <a href="#calls-over-http2-fail-or-a-server-misbehaves-with-http2">HTTP/2 failures</a></td>
+</tr>
+<tr>
+<td><code>ServerConnectionIdChanged</code></td>
+<td>the server switched its Source Connection ID during the QUIC handshake (an msquic server given a ClientHello of 3 or more datagrams): this call went over TCP at once; after a resumed handshake the next ones use HTTP/3 without resumption (no 0-RTT) for a while, after a full one the alternative is marked broken: <a href="#msquic-servers-and-a-large-clienthello">msquic servers</a></td>
 </tr>
 </tbody>
 </table>
 <p>An alternative on an unprivileged port (1024 and up) is ignored for an origin on a privileged port, and only <code>h3</code>
-alternatives over verified TLS count (<a href="ktor.html#discovery-and-alt-svc">Ktor: Discovery and Alt-Svc</a>).</p>
+alternatives over verified TLS count (<a href="client-http3.html#discovery-and-alt-svc">Discovery and Alt-Svc</a>).</p>
 <h3 id="quic-misbehaves-in-production">QUIC misbehaves in production</h3>
 <p>When HTTP/3 causes trouble on some networks or after a release and you need it off before a fix ships, flip
-<code>http3 { http3Allowed }</code> from your remote configuration and, to drop the open connections at once, call
-<code>client.closeHttp3Connections()</code>: requests go over HTTP/1.1 from the next one on, calls in flight finish, and switching
-back needs no warm-up (<a href="ktor.html#turning-http3-off-remotely">Ktor: Turning HTTP/3 off remotely</a>). Clients in
+<code>http3 { allowed }</code> from your remote configuration and, to drop the open connections at once, call
+<code>client.closeHttp3Connections()</code>: requests go over TCP (HTTP/2 or HTTP/1.1) from the next one on, calls in flight finish, and switching
+back needs no warm-up (<a href="client-http3.html#turning-http3-off-remotely">Turning HTTP/3 off remotely</a>). Clients in
 <code>H3Only</code> mode fail instead of using TCP. Before that, <code>response.kuicksilverDiagnostics</code> and a qlog trace
 (<a href="#getting-more-information">Getting more information</a>) usually tell what goes wrong.</p>
+<h3 id="calls-fail-with-quicstalledexception-or-fall-back-with-quicstalled">Calls fail with <code>QuicStalledException</code>, or fall back with <code>QuicStalled</code></h3>
+<p>The HTTP/3 connection under the call stopped carrying packets in both directions: its probe timeouts went unanswered and
+nothing came back from the server for <code>http3 { stall { minSilence } }</code> (2 s), or a 0-RTT request got no answer at all (<a href="client-http3.html#stalled-http3-connections">Stalled
+HTTP/3 connections</a>). Networks that cut UDP flows do this: a firewall or NAT that
+drops a UDP flow after its first packets or after a few seconds, a VPN, a captive portal. The engine drained the
+connection and marked the alternative broken (5 minutes, doubling at each new stall on this network). An idempotent
+request without a response yet went over TCP at once (<code>fallback = QuicStalled</code>); a POST, a streamed body, or a response
+body under way waited <code>stall { abandonAfter }</code> (10 s) for the path to come back and then failed with <code>QuicStalledException</code>,
+which the application may retry (the next call goes over TCP).</p>
+<ul>
+<li>One stall now and then is the detection working. Many on one network: QUIC does not work there; the broken mark
+already keeps the calls on TCP, and <code>network { networkId }</code> makes a new network start afresh.</li>
+<li>On a path with very long RTTs or long loss bursts, raise <code>stall { minSilence }</code> or <code>stall { probeTimeouts }</code>; for outages
+longer than 10 s that should not fail a POST (a slow handover), raise <code>stall { abandonAfter }</code>.</li>
+<li>A qlog trace (<code>observability { qlog }</code>) shows the probe timeouts (<code>pto_count</code>) and the silence.</li>
+<li><code>http3 { stall { enabled = false } }</code> waits for the QUIC idle timeout instead, as before 0.3.0.</li>
+</ul>
 <h3 id="requests-go-through-a-proxy-or-not-unexpectedly">Requests go through a proxy, or not, unexpectedly</h3>
-<p>Since 0.3.0 the Ktor client follows the platform's proxy settings by default (<code>proxyResolver = ProxyResolvers.System</code>), so a
-request may go through a proxy you did not configure in code, over HTTP/1.1 (<code>protocolSelected</code> reports
-<code>ProtocolReason.Proxy</code>). Set <code>proxyResolver = ProxyResolvers.None</code> to connect directly, exempt the host in the
+<p>Since 0.3.0 the Ktor client follows the platform's proxy settings by default (<code>proxies { resolver = ProxyResolvers.System }</code>), so a
+request may go through a proxy you did not configure in code, over HTTP/1.1, or HTTP/2 inside the tunnel (<code>protocolSelected</code> reports
+<code>ProtocolReason.Proxy</code>). Set <code>proxies { resolver = ProxyResolvers.None }</code> to connect directly, exempt the host in the
 settings (<code>no_proxy</code>, the OS bypass list), or set <code>proxy</code> explicitly. On macOS, iOS and Windows a proxy
 auto-configuration (a PAC URL or script, or WPAD) is run (on Apple platforms by the engine itself, on Windows by
 WinHTTP), and a lookup waits for it at most 5 seconds; one that cannot be fetched or run in that time makes the engine
@@ -1010,45 +1391,92 @@ use the next setting (on Windows the fixed proxy), else connect directly. On Win
 script, the engine logs that once at Info level instead (&quot;detect the proxy automatically (WPAD), and no proxy
 auto-configuration script was found&quot;), as detection is on by default there: those requests use the fixed proxy setting,
 if any, else connect directly, and detection runs again after 5 minutes.
-Set <code>proxy</code> or a <code>proxyResolver</code> of your own to decide the route yourself.
+Set <code>proxy</code> or a <code>proxies { resolver }</code> of your own to decide the route yourself.
 A request that fails with <code>UnsupportedOperationException</code> (&quot;the proxy URL's scheme is not supported&quot;) has a proxy
 setting the engine cannot use, such as <code>socks4://</code>; it is never bypassed. The message does not name the scheme a proxy
 URL from the environment gave: a user name before <code>://</code> reads as one.</p>
-<h3 id="requests-through-an-https-proxy-fail-with-proxytlsexception">Requests through an <code>https://</code> proxy fail with <code>ProxyTlsException</code></h3>
-<p>The TLS handshake with the proxy itself failed; nothing of the request was sent. Its <code>cause</code> says why: a
+<h3 id="requests-through-an-https-or-connect-udp-proxy-fail-with-proxytlsexception">Requests through an <code>https://</code> or CONNECT-UDP proxy fail with <code>ProxyTlsException</code></h3>
+<p>The TLS handshake with the proxy itself failed (over TCP to an <code>https://</code> proxy, over QUIC to a <code>proxies { connectUdp }</code> proxy);
+nothing of the request was sent. Its <code>cause</code> says why: a
 <code>TlsException.Verify</code> whose <code>reason</code> is <code>HostnameMismatch</code> means the proxy's certificate does not name the proxy's host
 as configured (an address where the certificate names a host, or the reverse; the origin's <code>ExpectedName</code> and pins do
-not apply to the proxy), another reason that its chain is not trusted: the proxy's trust is the engine's <code>trust</code>
-without pins unless <code>proxyTls = { trust = ... }</code> says otherwise, so a proxy under a corporate CA needs that CA there.
+not apply to the proxy), another reason that its chain is not trusted: the proxy's trust is the engine's <code>tls { trust }</code>
+without pins unless <code>proxies { tls { trust = ... } }</code> says otherwise, so a proxy under a corporate CA needs that CA there.
 An alert or a closed connection usually means the proxy does not speak TLS on that port (an <code>http://</code> proxy named as
-<code>https://</code>). A failure of the origin's TLS behind the proxy is a <code>TlsException</code>, not a <code>ProxyTlsException</code>.</p>
+<code>https://</code>); from a CONNECT-UDP proxy, <code>AlertReceived</code> with certificate_required (116) means it wants a client
+certificate, which only <code>proxies { tls { identity = ... } }</code> gives (the engine's <code>tls { identity }</code> is the origin's), and
+no_application_protocol (120) that it does not offer <code>h3</code>. The QUIC hop to a CONNECT-UDP proxy is always TLS 1.3, whatever
+<code>proxies { tls { versions } }</code> allows over TCP. A failure of the origin's TLS behind the proxy is a <code>TlsException</code>, not a <code>ProxyTlsException</code>.</p>
+<h3 id="a-ktor-client-call-failed-over-which-transport">A Ktor client call failed: over which transport?</h3>
+<p><code>e.kuicksilverDiagnostics</code> on the exception says it (<a href="observability.html#why-did-this-call-fail">Why did this call fail?</a>):
+<code>transport</code> is <code>Quic</code> or <code>Tcp</code>, <code>h3Failure</code> is HTTP/3's failure when TCP came after it, and <code>connectFailures</code> names each
+setup that failed with its stage and address (a QUIC one also with <code>quicProgress</code>: <code>NoPacketReceived</code> is UDP blocked or
+a silent server, <code>HandshakeStarted</code> a server that answered and then stopped), and a connect timeout as one failure per
+attempt it cut short, or as <code>NameLookup</code>, <code>PoolWait</code> or <code>H2DialWait</code> when the time went to waiting before any address
+was tried (<code>PoolWait</code>: raise <code>pool { maxConnectionsPerRoute }</code>, or find the calls holding the connections): a <code>TlsHandshake</code> failure with <code>TlsException.AlertReceived</code>
+(<code>protocol_version</code> or <code>handshake_failure</code>) is a client set to TLS 1.3 only (<code>TlsVersions.Tls13</code>) or an ECH host (always
+TLS 1.3) meeting a TLS 1.2 server, or a server that speaks neither TLS 1.2 with the client's suites nor TLS 1.3 (<a href="#the-client-cannot-connect-to-a-server-that-speaks-tls-12-only">a server
+that speaks TLS 1.2 only</a>); <code>TcpConnect</code> failures for every address mean nothing listens there or a
+firewall rejects it; a <code>QuicHandshake</code> timeout is UDP blocked (<a href="#connect-fails-with-handshake-timeout-after-10s">handshake timeout</a>).
+It is null on a connection's failure met while reading a response body (the instance every request on the connection
+gets carries no call's diagnostics) and on a cancellation; <code>callFailed</code> has the request's own diagnostics in its
+attributes.</p>
 <h3 id="h3only-requests-time-out"><code>H3Only</code> requests time out</h3>
-<p>With <code>Http3DiscoveryMode.H3Only</code> there is no fallback: when UDP is blocked the call fails with Ktor's
+<p>With <code>Http3Discovery.H3Only</code> there is no fallback: when UDP is blocked the call fails with Ktor's
 <code>ConnectTimeoutException</code> (the engine's <code>connectTimeout</code>, 10 s, or <code>HttpTimeout</code>'s connect timeout) or the QUIC
 <code>ConnectionLost.Timeout</code> (&quot;Handshake timeout after 10s&quot;), whichever comes first. Use <code>Preferred</code> where TCP must remain
 possible.</p>
 <h3 id="requests-wait-and-then-fail-with-connecttimeoutexception">Requests wait and then fail with <code>ConnectTimeoutException</code></h3>
-<p>HTTP/1.1 requests beyond <code>maxConnectionsPerRoute</code> (100) or <code>maxConnectionsCount</code> (1000) wait in FIFO order and share
+<p>HTTP/1.1 requests beyond <code>pool { maxConnectionsPerRoute }</code> (100) or <code>pool { maxConnections }</code> (1000) wait in FIFO order and share
 the connect timeout. Over HTTP/2 a request waits only when every connection of its route is at the server's
 SETTINGS_MAX_CONCURRENT_STREAMS and the route has no room for another connection. A pile-up usually means response bodies that are never read or closed, which keep their
 connections. Read or cancel every body; raise the limits only for real concurrency. HTTP/3 requests instead wait for
 the server's stream credit (MAX_STREAMS) until the request or socket timeout
-(<a href="ktor.html#connection-pool">Ktor: Connection pool</a>).</p>
+(<a href="client.html#connection-pool">Connection pool</a>).</p>
 <p>A WebSocket over HTTP/1.1 fails with <code>ConnectTimeoutException</code> (&quot;The WebSocket was not connected within the connect
 timeout&quot;) when the server accepted the connection but did not answer the opening handshake within the connect timeout.
 WebSockets to one IP address connect one at a time (RFC 6455 section 4.1), so the next one to that address waited for
 this one until then. That queue does not count against the connect timeout of the WebSockets in it: many WebSockets
 started at once to one address connect one after another, bounded only by each call's request timeout (<code>HttpTimeout</code>)
 or its cancellation.</p>
+<h3 id="calls-fail-with-sockettimeoutexception-after-10-s">Calls fail with <code>SocketTimeoutException</code> after 10 s</h3>
+<p>Since 0.3.0 the client has a socket timeout of its own, <code>engine { socketTimeout }</code>, 10 s as OkHttp's read and write
+timeouts: a call that makes no progress for that long, in either direction, fails with Ktor's <code>SocketTimeoutException</code>
+(&quot;Socket timeout has expired [url=…, socket_timeout=…] ms&quot;), also without <code>HttpTimeout</code>. A server that takes longer
+than that before it answers, or pauses longer inside a body, needs a longer value:</p>
+<ul>
+<li>for every call, <code>engine { socketTimeout = 30.seconds }</code> (<code>null</code>: none);</li>
+<li>for one call, <code>timeout { socketTimeoutMillis = 60_000 }</code> on the request (with <code>HttpTimeout</code> installed or not), or
+<code>HttpTimeoutConfig.INFINITE_TIMEOUT_MS</code> for none: a long poll, a report that takes a minute to build.</li>
+</ul>
+<p>A download or upload that keeps moving never trips it, however long it takes. WebSockets, SSE (Ktor's <code>SSE</code> plugin, and a
+<code>text/event-stream</code> body the request's <code>Accept</code> asked for) and WebTransport sessions are left alone unless a per-request
+<code>timeout { }</code> sets a value. <code>HttpTimeout</code>'s <code>socketTimeoutMillis</code> always wins over the engine's
+(<a href="client.html#timeouts">Timeouts</a>). Over HTTP/3 a stall stops the timer and fails the call with <code>QuicStalledException</code> at
+<code>stall { abandonAfter }</code> instead (<a href="#calls-fail-with-quicstalledexception-or-fall-back-with-quicstalled">stalled HTTP/3 connections</a>).</p>
+<p>Known issue of 0.3.0 snapshots: Ktor's <code>SSE</code> plugin received no events over HTTP/2 and HTTP/3 (the raw body arrived);
+fixed in 0.3.0.</p>
+<h3 id="the-client-cannot-connect-to-a-server-that-speaks-tls-12-only">The client cannot connect to a server that speaks TLS 1.2 only</h3>
+<p>The client offers TLS 1.2 and 1.3 by default, so a TLS 1.2 server works, unless:</p>
+<ul>
+<li>the client is set to TLS 1.3 only (<code>tls { versions = TlsVersions.Tls13 }</code>), or the host has an Encrypted Client Hello
+configuration (<code>tls { ech { } }</code>, or one from its HTTPS record), which makes its connections TLS 1.3 only: the server
+answers <code>protocol_version</code>. Allow TLS 1.2 again for a client that must reach it, or give that server a client of its
+own;</li>
+<li>the server offers only suites outside the client's TLS 1.2 profile (CBC suites, static RSA key exchange, finite-field
+DHE): the handshake fails with <code>handshake_failure</code>. Only the server's configuration fixes that; the profile is fixed
+(<a href="engine-tls.html#tls-versions-on-the-client">TLS versions on the client</a>).</li>
+</ul>
+<p>HTTP/3 needs TLS 1.3, so such a server is reached over TCP only.</p>
 <h3 id="a-tls-12-client-cannot-connect-to-the-server">A TLS 1.2 client cannot connect to the server</h3>
 <p>A client without TLS 1.3 (an older Android or JDK, an embedded HTTP stack, some scanners) gets a <code>protocol_version</code>
-alert: a TLS connector speaks TLS 1.3 only unless it allows TLS 1.2 with <code>versions = TlsVersions.Tls12And13</code>, the
+alert: a TLS connector speaks TLS 1.3 only unless it allows TLS 1.2 with <code>tls { versions = TlsVersions.Tls12And13 }</code>, the
 <code>EngineMain</code> key <code>kuicksilver.tls.versions = tls12And13</code>, or Ktor's <code>enabledProtocols = listOf(&quot;TLSv1.2&quot;, &quot;TLSv1.3&quot;)</code>
-(<a href="ktor.html#tls-12-on-the-server">TLS 1.2 on the server</a>). A TLS 1.2 client that still gets <code>handshake_failure</code> offers
+(<a href="engine-tls.html#tls-12-on-the-server">TLS 1.2 on the server</a>). A TLS 1.2 client that still gets <code>handshake_failure</code> offers
 none of the profile's suites (only CBC, SHA-1 or static RSA ones), offers only RSA suites to a server with an ECDSA
 certificate, or leaves out Extended Master Secret: these are refused on purpose (RFC 9325 sections 3.5, 4.1 and 4.2).
-At startup, &quot;kuicksilver.tls.versions applies to the port of kuicksilver.tls.certificateChain&quot; means the key was set
-next to <code>-sslPort</code>: set <code>ktor.security.ssl.enabledProtocols</code> for that port instead; and &quot;the Kuicksilver engine serves
+At startup, &quot;tls { versions } (kuicksilver.tls.versions) does not apply to <connector>: use ktor.security.ssl.enabledProtocols there&quot;
+means the option was set for a port Ktor's own <code>sslConnector</code> (<code>-sslPort</code>) serves: set <code>ktor.security.ssl.enabledProtocols</code> for that port instead; and &quot;the Kuicksilver engine serves
 [TLSv1.3] or [TLSv1.2, TLSv1.3]&quot; means <code>enabledProtocols</code> asked for TLS 1.2 alone or an older version.</p>
 <h3 id="a-chunked-body-fails-with-whitespace-before-the-end-of-a-chunk-size-line">A chunked body fails with &quot;Whitespace before the end of a chunk size line&quot;</h3>
 <p>The peer wrote a chunk-size line with SP or HTAB right before its CRLF (<code>5 \r\n</code>). RFC 9112 section 7.1 allows
@@ -1062,7 +1490,7 @@ implementations tolerate it.</p>
 for a request the server did not process (GOAWAY, REFUSED_STREAM) or answered with HTTP_1_1_REQUIRED. Send bodies the
 engine can replay (bytes, a <code>WriteChannelContent</code> writer) when such retries matter.</p>
 <h3 id="calls-over-http2-fail-or-a-server-misbehaves-with-http2">Calls over HTTP/2 fail, or a server misbehaves with HTTP/2</h3>
-<p>The client offers HTTP/2 to every <code>https://</code> server over TCP since 0.3.0 (<a href="ktor.html#http2-on-the-client">Ktor: HTTP/2 on the
+<p>The client offers HTTP/2 to every <code>https://</code> server over TCP since 0.3.0 (<a href="client.html#http2-on-the-client">HTTP/2 on the
 client</a>). A server or middlebox whose HTTP/2 is broken shows as <code>Http2Exception</code> failures
 (<code>StreamReset</code>, <code>ConnectionClosed</code>, <code>MalformedMessage</code>) where HTTP/1.1 worked before. <code>engine { http2 { enabled = false } }</code>
 offers only <code>http/1.1</code> again, as in 0.2; report the server's behaviour (with the <code>Http2Exception</code> and its code).</p>
@@ -1075,12 +1503,20 @@ for those calls, and the diagnostics line says <code>fallback=H2Refused</code> w
 <li><code>Http2Exception.MalformedMessage</code>: the server's response broke RFC 9113 section 8 (a connection-specific field such as
 <code>transfer-encoding</code> or <code>connection</code>, an uppercase field name, a content-length that does not match the body). Fix the
 server; the engine does not accept such responses over HTTP/2.</li>
-<li><code>Http2Exception.FieldSectionTooLarge</code>: the response's header fields exceed <code>http2 { settings.maxHeaderListSize }</code>
+<li><code>Http2Exception.FieldSectionTooLarge</code>: the response's header fields exceed <code>http2 { settings { maxFieldSectionSize } }</code>
 (64 KiB); raise it only for a server you trust.</li>
 <li><code>Http2Exception.ConnectionClosed</code> mentioning PING: <code>pingInterval</code> is set and the server did not answer a PING within
-it; raise the interval or leave it at <code>Duration.INFINITE</code>.</li>
+it; raise the interval or leave it at <code>null</code> (no PINGs, the default).</li>
 </ul>
-<h3 id="the-server-serves-http11-but-no-http3">The server serves HTTP/1.1 but no HTTP/3</h3>
+<h3 id="an-sse-session-gets-no-events-over-http3">An SSE session gets no events over HTTP/3</h3>
+<p>A Ktor client before 0.3.0: its SSE sessions over HTTP/3 got no events (at most those that arrived with the response) and
+ended without an error, while the same session over HTTP/1.1, or the same stream read as a plain body, worked. The engine
+released the response's stream as soon as Ktor completed the call, which the <code>SSE</code> plugin does before the session reads.
+Fixed in 0.3.0: a session holds its stream until it ends, over HTTP/3 and HTTP/2 alike (<a href="realtime.html#server-sent-events">Server-sent
+events</a>). On 0.2, <code>engine { http3 { discovery = Http3DiscoveryMode.H1Only } }</code> keeps a
+client on HTTP/1.1; it applies to every request of that client, so give SSE a client of its own with it and keep HTTP/3
+for the rest.</p>
+<h3 id="the-server-serves-http11-or-http2-but-no-http3">The server serves HTTP/1.1 or HTTP/2 but no HTTP/3</h3>
 <p>The server logs why:</p>
 <ul>
 <li>&quot;HTTP/3 is not served on port <port>: <reason>&quot;: the platform cannot run a QUIC server here.</li>
@@ -1088,11 +1524,11 @@ it; raise the interval or leave it at <code>Duration.INFINITE</code>.</li>
 neither the UDP twin of a TCP port nor the TCP twin of a UDP port the OS picked was free.</li>
 <li>A fixed port whose UDP side is taken fails the start instead.</li>
 </ul>
-<p>Without HTTP/3 the server sends no <code>Alt-Svc</code>. Also check <code>http3 = true</code>, that a firewall passes UDP to the port, and
-that <code>altSvc</code> is on so clients learn about HTTP/3 (<a href="deployment.html">Deploying the HTTP/3 server</a> has a checklist for
+<p>Without HTTP/3 the server sends no <code>Alt-Svc</code>. Also check <code>http3 { enabled }</code> (on by default), that a firewall passes UDP to the port, and
+that <code>http3 { altSvc }</code> is on so clients learn about HTTP/3 (<a href="deployment.html">Deploying the HTTP/3 server</a> has a checklist for
 the network in front of the server). <code>Alt-Svc: clear</code> instead of <code>h3=…</code>, or new QUIC clients refused with
-CONNECTION_REFUSED (0x2) while HTTP/1.1 answers, mean <code>engine.http3Advertising</code> is <code>Clear</code> or <code>Drain</code>
-(<a href="ktor.html#turning-http3-off-on-the-server">Ktor: Turning HTTP/3 off on the server</a>).</p>
+CONNECTION_REFUSED (0x2) while TCP answers, mean <code>engine.http3Advertising</code> is <code>Clear</code> or <code>Drain</code>
+(<a href="server.html#turning-http3-off-on-the-server">Turning HTTP/3 off on the server</a>).</p>
 <h3 id="the-server-answers-421-misdirected-request">The server answers <code>421 Misdirected Request</code></h3>
 <p>Since 0.3.0 a TLS connector answers 421 to a request whose host the certificate of its connection does not name, and
 the application never sees the request (neither routing nor plugins such as CallLogging) (RFC 9110 section 7.4 requires the rejection). Browsers that reuse a connection
@@ -1116,11 +1552,12 @@ A-label (<code>xn--…</code>).</li>
 </ul>
 <p>Only when every client of a connector is a trusted gateway, such as a TLS-terminating proxy that re-encrypts with an
 internal certificate or forwards absolute <code>https://</code> targets, turn the check off for that connector:
-<code>tlsConnector { trustedGateway = true }</code> or <code>plainConnector { trustedGateway = true }</code>
-(<a href="ktor.html#misdirected-requests">Ktor: Misdirected requests</a>). Never set it on a connector that clients reach directly.</p>
+<code>tlsConnector { allowMisdirectedHosts = true }</code> or <code>plainConnector { allowMisdirectedHosts = true }</code> (both
+<code>@DelicateKuicksilverApi</code>; <code>kuicksilver.connector.allowMisdirectedHosts</code> for the deployment port)
+(<a href="server-proxies.html#misdirected-requests">Misdirected requests</a>). Never set it on a connector that clients reach directly.</p>
 <h3 id="a-proxy-protocol-connector-resets-connections">A PROXY protocol connector resets connections</h3>
-<p>A connector with <code>proxyProtocol</code> serves only connections that start with a PROXY protocol header from one of its
-<code>trustedSources</code> (<a href="ktor.html#proxy-protocol">PROXY protocol</a>).</p>
+<p>A connector with <code>proxyProtocol { }</code> serves only connections that start with a PROXY protocol header from one of the
+sources its <code>trust(...)</code> names (<a href="server-proxies.html#proxy-protocol">PROXY protocol</a>).</p>
 <table>
 <thead>
 <tr>
@@ -1131,7 +1568,7 @@ internal certificate or forwards absolute <code>https://</code> targets, turn th
 </thead>
 <tbody>
 <tr>
-<td>The proxy's address is not in <code>trustedSources</code> (a new load balancer node, an IPv6 address, an address after SNAT)</td>
+<td>The proxy's address is not among the <code>trust(...)</code> sources (<code>kuicksilver.connector.proxyProtocol.trustedSources</code>) (a new load balancer node, an IPv6 address, an address after SNAT)</td>
 <td>a warning &quot;Refused a connection from <address>&quot; ending &quot;it is not a trusted source of the PROXY protocol&quot;, <code>connectionRefused</code> with <code>PROXY protocol untrusted source</code></td>
 <td>add the address the server sees (the warning names it) or its block</td>
 </tr>

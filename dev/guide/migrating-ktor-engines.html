@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Migrating from another Ktor engine - Kuicksilver 0.3.0-SNAPSHOT</title>
+<meta name="robots" content="noindex">
+<style>
+:root { --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --code: #f6f8fa; --link: #0969da; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --code: #151b23; --link: #4493f8; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI",
+  "Noto Sans", Helvetica, Arial, sans-serif; }
+a { color: var(--link); }
+header { border-bottom: 1px solid var(--line); padding: 12px 16px; display: flex; gap: 16px; flex-wrap: wrap; align-items: baseline; }
+header .name { font-weight: 600; color: var(--fg); text-decoration: none; }
+header .version { color: var(--muted); }
+.layout { display: flex; max-width: 1280px; margin: 0 auto; }
+nav.pages { flex: 0 0 220px; padding: 16px; border-right: 1px solid var(--line); }
+nav.pages ul { list-style: none; padding: 0; margin: 0; }
+nav.pages li { margin: 4px 0; }
+nav.pages .current { font-weight: 600; }
+main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; }
+pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 85%; }
+pre { background: var(--code); padding: 12px 16px; overflow-x: auto; border-radius: 6px; }
+:not(pre) > code { background: var(--code); padding: 0.1em 0.3em; border-radius: 4px; }
+table { border-collapse: collapse; display: block; overflow-x: auto; }
+th, td { border: 1px solid var(--line); padding: 6px 12px; vertical-align: top; }
+blockquote { margin: 0; padding: 0 16px; color: var(--muted); border-left: 4px solid var(--line); }
+li.task { list-style: none; }
+h1, h2, h3 { line-height: 1.25; }
+.snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px 16px; }
+@media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } }
+h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
+@media (max-width: 760px) { .layout { display: block; } nav.pages { border-right: 0; border-bottom: 1px solid var(--line); }
+  main { padding: 16px; } }
+</style>
+</head>
+<body>
+<header><a class="name" href="../../index.html">Kuicksilver</a><span class="version">0.3.0-SNAPSHOT</span><a href="../../index.html">Home</a> <a href="../guide/index.html">Guide</a> <a href="../api/index.html">API reference</a></header>
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>049a0b9c352a483102ce1e6d70d8cd15d31599a1</code> (2026-12-03T18:25:36Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="layout"><nav class="pages"><ul><li><a href="index.html">Guide</a></li><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li><li><a href="server.html">Ktor server engine</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="zero-rtt.html">0-RTT</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li><li class="current"><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="glossary.html">Glossary</a></li><li><a href="configuration.html">Configuration reference</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul></nav><main>
+<h1 id="migrating-from-another-ktor-engine">Migrating from another Ktor engine</h1>
+<p><strong>What this page is for.</strong> Swapping a Ktor client engine (CIO, OkHttp, Android, Darwin, Java) or a Ktor server engine
+(Netty, CIO, Jetty, Tomcat) for Kuicksilver: what changes in the engine's configuration and what stays the same. Your
+routes, plugins and client calls do not change. Apps that call OkHttp directly, or through Retrofit:
+<a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a>.</p>
+<p><strong>Before you start</strong></p>
+<ul>
+<li>Kuicksilver needs Ktor 3.6.x, with every <code>io.ktor</code> artifact on the same version: an application on another Ktor
+version moves to 3.6 first (<a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/install.md#supported-ktor-versions">Install: Supported Ktor versions</a>).</li>
+<li>Dependencies as in the <a href="quickstart.html#1-add-the-dependencies">Quickstart</a>. Remove the old engine's artifact
+(<code>ktor-client-okhttp</code>, <code>ktor-server-netty</code>...) when nothing else uses it.</li>
+<li>Every Kotlin block on this page that shows Kuicksilver compiles with no opt-in (stable API only). The engines are
+<code>io.kuicksilver.ktor.client.Kuicksilver</code> and <code>io.kuicksilver.ktor.server.Kuicksilver</code>: two objects with the same name.</li>
+</ul>
+<h2 id="the-client-engine">The client engine</h2>
+<!-- guide-sync: not compiled (other engines, for comparison) -->
+<pre><code class="language-kotlin">// CIO here (requestTimeout is CIO's own setting); the OkHttp, Android, Darwin and Java engines swap the same way
+val client = HttpClient(CIO) { engine { requestTimeout = 15_000 } }
+</code></pre>
+<p>becomes</p>
+<pre><code class="language-kotlin">val client = HttpClient(Kuicksilver) {
+    install(HttpTimeout) { requestTimeoutMillis = 15_000 }
+}
+</code></pre>
+<ul>
+<li><strong>Name the engine.</strong> <code>HttpClient()</code> without an argument picks the OkHttp, Android, Java, Apache or Jetty engine over
+Kuicksilver when one of them is on the class path. Pass <code>Kuicksilver</code> everywhere a client is created, and drop the other engine's dependency if
+nothing else needs it.</li>
+<li><strong>Timeouts</strong> go through Ktor's <code>HttpTimeout</code> plugin, as with every engine; without it the engine's own
+<code>connectTimeout</code> (10 s) and <code>socketTimeout</code> (10 s without progress, <a href="client.html#timeouts">Timeouts</a>) apply. CIO's engine has a <code>requestTimeout</code> of its own, 15 s by default, that
+is lost in the swap: set <code>HttpTimeout</code>'s <code>requestTimeoutMillis</code> to keep it;
+the Android engine's <code>connectTimeout</code> and <code>socketTimeout</code> are <code>connectTimeoutMillis</code> and <code>socketTimeoutMillis</code>.</li>
+<li><strong>The engine's own settings</strong> move to blocks of <code>engine { }</code>:</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Old engine setting</th>
+<th>Kuicksilver</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CIO <code>maxConnectionsCount</code>, <code>endpoint { maxConnectionsPerRoute; keepAliveTime }</code></td>
+<td><code>pool { maxConnections; maxConnectionsPerRoute; idleTimeout }</code>: the limits have CIO's defaults (1000, 100); an idle connection stays 5 min, where CIO keeps it 5 s</td>
+</tr>
+<tr>
+<td>CIO <code>endpoint { connectTimeout }</code>, <code>https { trustManager }</code></td>
+<td><code>connectTimeout</code>; <code>tls { trust }</code></td>
+</tr>
+<tr>
+<td>OkHttp <code>config { }</code>, <code>preconfigured</code></td>
+<td>the settings themselves: <a href="migrating-from-okhttp.html#setting-by-setting">Migrating from OkHttp</a></td>
+</tr>
+<tr>
+<td>Android <code>sslManager</code></td>
+<td><code>tls { trust }</code>; the platform's trust, including the Network Security Config, is the default</td>
+</tr>
+<tr>
+<td>Darwin <code>handleChallenge</code> (pinning)</td>
+<td><code>tls { pins { add(host, pins…) } }</code>, or <code>tls { trust = TrustConfig.Pinned(...) }</code> for every host (<a href="engine-tls.html#certificate-pinning">Certificate pinning</a>)</td>
+</tr>
+<tr>
+<td>Darwin <code>configureSession</code></td>
+<td>none: Kuicksilver does not use <code>URLSession</code> (<a href="ios.html">iOS</a>)</td>
+</tr>
+<tr>
+<td>Darwin and App Transport Security</td>
+<td>ATS governs <code>URLSession</code>, not Kuicksilver's own sockets: its <code>Info.plist</code> exceptions do nothing here, and an <code>http://</code> URL is not blocked by ATS (<a href="app-store.html">App Store</a>)</td>
+</tr>
+<tr>
+<td>TLS versions</td>
+<td>the client offers TLS 1.2 and 1.3 by default (<code>TlsVersions.Tls12And13</code>), TLS 1.2 with ECDHE and AEAD suites only; <code>tls { versions = TlsVersions.Tls13 }</code> for TLS 1.3 only</td>
+</tr>
+<tr>
+<td><code>proxy</code></td>
+<td>the same Ktor <code>proxy</code>; HTTP/3 never goes through an HTTP proxy</td>
+</tr>
+<tr>
+<td><code>pipelining</code>, <code>threadsCount</code></td>
+<td>not used</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>What you gain:</strong> HTTP/3 once a server announces it (the first request to a host stays on TCP), HTTP/2, and the same
+engine on the JVM, Android, iOS, macOS, Linux and Windows. What each option does, by block:
+<a href="configuration.html#ktor-client">configuration: Ktor client</a>.</li>
+</ul>
+<h2 id="the-server-engine">The server engine</h2>
+<!-- guide-sync: not compiled (other engines, for comparison) -->
+<pre><code class="language-kotlin">embeddedServer(Netty, port = 8443, module = Application::module).start(wait = true)   // or CIO, Jetty, Tomcat
+</code></pre>
+<p>becomes, with TLS and HTTP/3 on the same port:</p>
+<pre><code class="language-kotlin">embeddedServer(Kuicksilver, configure = {
+    tls { pemFiles(&quot;/etc/tls/fullchain.pem&quot;, &quot;/etc/tls/privkey.pem&quot;) } // the key unencrypted PKCS#8
+    tlsConnector { port = 8443 } // HTTP/1.1, HTTP/2 and HTTP/3 on one port
+}, module = Application::module).start(wait = true)
+</code></pre>
+<ul>
+<li><strong>Cleartext as before.</strong> <code>embeddedServer(Kuicksilver, port = 8080, module = ...)</code> serves plain HTTP/1.1, as Netty and
+CIO do: behind a TLS-terminating proxy, for instance. HTTP/3 needs TLS on the server itself, so it needs a
+<code>tlsConnector</code> or an identity in <code>tls { }</code>.</li>
+<li><strong>TLS.</strong> <code>tls { pemFiles(...) }</code> reads the chain and the key (unencrypted PKCS#8, <code>-----BEGIN PRIVATE KEY-----</code>;
+<a href="quickstart.html#2-a-server">Quickstart</a> converts another key format), and <code>tls { reloadInterval }</code> picks up renewed
+files. On the JVM, Ktor's <code>sslConnector(keyStore, ...)</code> and the <code>ktor.security.ssl.*</code> keys still work, as in the Netty
+and Jetty engines, TLS 1.3 only unless its <code>enabledProtocols</code> names <code>TLSv1.2</code> and <code>TLSv1.3</code>
+(<a href="server.html">Ktor server engine</a>).</li>
+<li><strong><code>EngineMain</code>.</strong> Set <code>mainClass</code> to <code>io.kuicksilver.ktor.server.EngineMain</code>. The <code>ktor.deployment.*</code> keys keep their
+meaning, with two differences: a port without <code>ktor.deployment.host</code> listens on every interface, IPv6 and IPv4 (Netty
+and CIO: IPv4 <code>0.0.0.0</code>), and <code>ktor.deployment.connectionIdleTimeoutSeconds</code> is the engine's <code>tcp { idleTimeout }</code>
+(45 s). The engine's own keys are under <code>kuicksilver.</code> and follow the DSL, and an unknown key under <code>kuicksilver.</code>
+fails the start (<a href="server-config-file.html">Configuration file (EngineMain)</a>).</li>
+<li><strong>Open UDP.</strong> HTTP/3 needs the port open for UDP next to TCP, in the firewall, the security group and the container's
+port mappings (<a href="deployment.html">Deploying the HTTP/3 server</a>).</li>
+<li><strong>What does not change:</strong> the application, its routes and plugins (<code>StatusPages</code>, <code>CallLogging</code>, <code>WebSockets</code>,
+<code>ContentNegotiation</code>...). Ktor's engine contract tests run against Kuicksilver (<a href="ktor.html#compatibility">Ktor engines:
+Compatibility</a>).</li>
+<li><strong>What differs:</strong>
+<ul>
+<li>TLS 1.3 only by default on the server: <code>tls { versions = TlsVersions.Tls12And13 }</code> for old clients.</li>
+<li>Limits the other engines do not set: a 30 s deadline for a complete request head (<code>requestHeaderTimeout</code>), at
+most 256 QUIC connections per client address (<code>http3 { endpoint { maxConnectionsPerIp } }</code>, <code>null</code> behind a NAT
+or kube-proxy) (<a href="configuration.html#first-screen-ktor-server">configuration: first screen</a>).</li>
+<li><code>call.request.local.remoteHost</code> is an IP literal: the engine makes no reverse DNS lookup.</li>
+<li>The engine cannot be a CONNECT proxy for TCP tunnels; it can be a CONNECT-UDP proxy for HTTP/3
+(<a href="server.html#connect-udp-over-http3-experimental">CONNECT-UDP over HTTP/3</a>).</li>
+</ul>
+</li>
+</ul>
+
+</main></div>
+</body>
+</html>

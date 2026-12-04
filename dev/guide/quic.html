@@ -40,8 +40,8 @@ h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
 </head>
 <body>
 <header><a class="name" href="../../index.html">Kuicksilver</a><span class="version">0.3.0-SNAPSHOT</span><a href="../../index.html">Home</a> <a href="../guide/index.html">Guide</a> <a href="../api/index.html">API reference</a></header>
-<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>612511494c503adf8ad86282557ae3f808ee935c</code> (2026-11-20T09:32:18Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
-<div class="layout"><nav class="pages"><ul><li><a href="index.html">Guide</a></li><li class="current"><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="configuration.html">Configuration reference</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="building.html">Building from source</a></li></ul></nav><main>
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>049a0b9c352a483102ce1e6d70d8cd15d31599a1</code> (2026-12-03T18:25:36Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="layout"><nav class="pages"><ul><li><a href="index.html">Guide</a></li><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li><li><a href="server.html">Ktor server engine</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="zero-rtt.html">0-RTT</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="glossary.html">Glossary</a></li><li><a href="configuration.html">Configuration reference</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li class="current"><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul></nav><main>
 <h1 id="quic-with-kuicksilver">QUIC with Kuicksilver</h1>
 <p><strong>What this page is for.</strong> It explains the QUIC layer on its own: configuring, binding an endpoint, opening streams, and the
 transport features (0-RTT, migration, congestion control, load balancing, datagrams, qlog). For HTTP/3 see
@@ -50,9 +50,9 @@ transport features (0-RTT, migration, congestion control, load balancing, datagr
 <ul>
 <li>Dependency: <code>io.kuicksilver:kuicksilver-quic:0.3.0</code> or newer (it brings <code>kuicksilver-tls</code>).
 Built with Kotlin 2.4.20: JVM and Android need Kotlin 2.3 or newer, Kotlin/Native 2.4.x
-(<a href="https://github.com/kuicksilver/kuicksilver/blob/612511494c503adf8ad86282557ae3f808ee935c/docs/stability.md#kotlin-version">Kotlin version</a>).</li>
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/stability.md#kotlin-version">Kotlin version</a>).</li>
 <li>Platforms: JVM 17 or newer, Android <code>minSdk</code> 24, iOS 15, macOS 12 (macOS 11 on the JVM), Linux, Windows
-(<a href="https://github.com/kuicksilver/kuicksilver/blob/612511494c503adf8ad86282557ae3f808ee935c/docs/stability.md#platforms">Platforms</a>).</li>
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/stability.md#platforms">Platforms</a>).</li>
 <li>A <code>TlsConfig</code> with ALPN set: a server needs an identity (certificate chain and private key), a client needs a trust
 configuration (<a href="tls.html#configuration">TLS: Configuration</a>).</li>
 </ul>
@@ -65,11 +65,10 @@ the two sides of an echo.</p>
 <strong>Imports.</strong> The code blocks on this page start after their imports; these are the imports they use, and the test that
 compiles them fails when a name moves. <code>InetSocketAddress</code> is ktor-network's <code>io.ktor.network.sockets.InetSocketAddress</code>
 on every target, not <code>java.net.InetSocketAddress</code>. Experimental API needs <code>@file:OptIn(ExperimentalKuicksilverApi::class)</code>
-or the module-wide opt-in (<a href="https://github.com/kuicksilver/kuicksilver/blob/612511494c503adf8ad86282557ae3f808ee935c/docs/stability.md#stability-levels">stability</a>). The Android and Apple samples under
+or the module-wide opt-in (<a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/stability.md#stability-levels">stability</a>). The Android and Apple samples under
 <a href="#network-changes">Network changes</a> also use <code>io.kuicksilver.quic.followDefaultNetwork</code> (one extension per platform), and
 <a href="#testing-your-application">Testing your application</a> uses <code>io.kuicksilver.testing.MemoryNetwork</code>.</p>
-<pre><code class="language-kotlin">// guide:quic:imports
-import io.ktor.network.sockets.InetSocketAddress
+<pre><code class="language-kotlin">import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.utils.io.LineEnding
 import io.ktor.utils.io.discard
 import io.ktor.utils.io.readLine
@@ -138,7 +137,6 @@ Linux, Apple or Windows, which serve on the accelerated socket), the client on a
 included. Both name the same ALPN; the client verifies the server against a private CA. The block is common code: a
 test compiles it for the JVM and every Kotlin/Native target and runs it with the common tests.</p>
 <pre><code class="language-kotlin">val dir = &quot;/etc/my-proto&quot;   // where the PEM files are
-// guide:quic:custom-alpn
 // the PEM files, read with kotlinx-io: common code, the same on every target
 val chainPem = SystemFileSystem.source(Path(dir, &quot;fullchain.pem&quot;)).buffered().use { it.readString() }   // leaf first
 val keyPem = SystemFileSystem.source(Path(dir, &quot;privkey.pem&quot;)).buffered().use { it.readString() }       // PKCS#8
@@ -209,7 +207,7 @@ sides support datagrams by default; see <a href="#datagrams-rfc-9221">Datagrams<
 </ul>
 <p>A Kotlin/Native executable for this client needs nothing beyond the dependency; the klib carries OpenSSL and <code>ksl</code>
 statically. On Linux the binary needs glibc, the system zlib (<code>libz.so.1</code>) and <code>libresolv.so.2</code> where it runs
-(<a href="https://github.com/kuicksilver/kuicksilver/blob/612511494c503adf8ad86282557ae3f808ee935c/docs/stability.md#platforms">Platforms</a>). Replace <code>0.3.0</code> with the version you use:</p>
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/stability.md#platforms">Platforms</a>). Replace <code>0.3.0</code> with the version you use:</p>
 <!-- guide-sync: not compiled (a Gradle build script) -->
 <pre><code class="language-kotlin">// build.gradle.kts
 plugins {
@@ -233,13 +231,12 @@ kotlin {
 (<code>docs/guide/tls.md</code>). The configs that wrap it have DSL entry points of their own: <code>quicClientConfig(tls) { }</code>,
 <code>quicServerConfig(tls) { }</code> and <code>quicEndpointConfig { }</code> (each <code>Builder</code> stays available). Every option with its default
 and range is in the <a href="configuration.html">configuration reference</a>.</p>
-<pre><code class="language-kotlin">// guide:quic:config
-val quic = quicConfig {
+<pre><code class="language-kotlin">val quic = quicConfig {
     maxIdleTimeout = 30.seconds
-    initialStreamWindow = 512 * 1024L
+    flowControl { initialStreamWindow = 512 * 1024L }
     maxBidiStreams = 100
     versions = listOf(VersionProfile.V1)   // preference order; listOf(VersionProfile.V2, VersionProfile.V1) opts into v2 (RFC 9368/9369)
-    greaseQuicBit = true                    // RFC 9287
+    expert { greaseQuicBit = true }                    // RFC 9287
 }
 </code></pre>
 <p>QUIC is stricter than TLS over TCP about the <code>TlsConfig</code> it accepts (RFC 9001 section 4): TLS 1.3 only, a non-empty
@@ -254,8 +251,7 @@ the real RTT is longer (quic-go starts at 100 ms: 300 ms, 600 ms, 1.2 s ...). Co
 <code>X25519MLKEM768</code> (each first flight spans two datagrams, so a loss is twice as likely) or for mobile clients on lossy
 radio links with modest RTTs; keep the default for satellite or other long-RTT paths. It also sets the floor of a path
 validation, max(3 x PTO, 6 x <code>initialRtt</code>) (RFC 9000 §8.2.4).</p>
-<pre><code class="language-kotlin">// guide:quic:initial-rtt
-val lossyMobile = quicConfig { initialRtt = 100.milliseconds }
+<pre><code class="language-kotlin">val lossyMobile = quicConfig { expert { initialRtt = 100.milliseconds } }
 </code></pre>
 <p>Flow control: each stream starts with a receive window of <code>initialStreamWindow</code> (default 512 KiB) and the connection
 with <code>initialConnectionWindow</code> (768 KiB). A window is updated each time the application has read a quarter of it and
@@ -270,9 +266,15 @@ up to a third of the idle timeout (the smaller of both sides' <code>maxIdleTimeo
 acknowledged, so a connection blocked because its peer stopped reading stays open, at the cost of about three small
 packets per idle period (about 95 in 10 minutes with the default 30 s); bound such a wait in the application if it must
 not last. A report at a new limit goes out at once and starts the fast gaps again.</p>
-<p>A client that prefers v2 but must start in v1 (the widely deployed version) sets <code>initialVersion = VersionProfile.V1</code>
+<p>A client that prefers v2 but must start in v1 (the widely deployed version) sets <code>expert { initialVersion = VersionProfile.V1 }</code>
 with <code>versions = listOf(VersionProfile.V2, VersionProfile.V1)</code>: the first flight is v1, the server upgrades it through
 compatible version negotiation (RFC 9368 section 2.3).</p>
+<p>Which version a connection ended up with is <code>QuicConnection.version</code> (experimental, 0.3.0): <code>VersionProfile.V1</code> or
+<code>VersionProfile.V2</code>, null until the handshake settled it. With more than one version configured it can differ from the
+one the client's first flight offered, so read it rather than <code>versions</code> or <code>initialVersion</code>. It is set before
+<code>awaitHandshake()</code> returns and before <code>onHandshakeCompleted</code> (a server's 0-RTT connection: when it accepted the early
+data), never changes afterwards and stays readable after the close; <code>ConnectionInfo.version</code> is the same value for a
+connection listener, and the Ktor client's <code>QuicConnectionSnapshot.version</code> carries it per call.</p>
 <h2 id="binding-an-endpoint-and-connecting">Binding an endpoint and connecting</h2>
 <p>A socket error inside the endpoint loop ends the endpoint: every connection fails with <code>ConnectionLost.Internal</code>,
 <code>accept()</code> and <code>connect()</code> throw <code>EndpointClosing</code>. A send that the socket refuses (a packet filter answering EPERM, an
@@ -300,8 +302,7 @@ With <code>IoPreference.Portable</code>, or where <code>ksl</code> cannot open i
 path. A QUIC server on Kotlin/Native needs the accelerated socket (Linux, Apple, Windows): without it <code>bind</code> with a <code>server</code> throws
 <code>UnsupportedOperationException</code>, since the portable Native socket is client-only (ADR-0006). Socket buffer sizes, GSO
 and GRO on a server host: <a href="deployment.html#the-host">Deploying the HTTP/3 server: The host</a>.</p>
-<pre><code class="language-kotlin">// guide:quic:client-connect
-val client = QuicEndpoint.bind(InetSocketAddress(&quot;0.0.0.0&quot;, 0))
+<pre><code class="language-kotlin">val client = QuicEndpoint.bind(InetSocketAddress(&quot;0.0.0.0&quot;, 0))
 val connection = client.connect(
     serverAddress,   // an InetSocketAddress; the TLS config carries the name to verify
     quicClientConfig(tlsClientConfig) { this.quic = quic },
@@ -317,8 +318,7 @@ with code 0), an idle timeout, a stateless reset, our own <code>stopSending</cod
 <code>copyTo</code> and the rest throw instead of reporting an end, and the channel is not <code>isClosedForRead</code>. A loop that stops at
 -1 therefore cannot take a truncated stream for a complete one; <code>closedCause</code> still says why a channel failed. (ktor-io's
 own <code>ByteChannel</code> reports a cancelled channel as closed and answers -1 from <code>readAvailable</code>; <code>QuicStream.input</code> does not.)</p>
-<pre><code class="language-kotlin">// guide:quic:echo
-val stream = connection.openBidi()
+<pre><code class="language-kotlin">val stream = connection.openBidi()
 stream.output.writeStringUtf8(&quot;ping\n&quot;)
 stream.output.flushAndClose()
 val reply = stream.input.readLine(LineEnding.Lenient)
@@ -326,8 +326,7 @@ connection.close(code = 0, reason = &quot;done&quot;)
 </code></pre>
 <h2 id="accepting-on-the-server">Accepting on the server</h2>
 <p>The server side accepts connections whose handshake already completed, then streams the peer opened in id order.</p>
-<pre><code class="language-kotlin">// guide:quic:server-accept
-val server = QuicEndpoint.bind(
+<pre><code class="language-kotlin">val server = QuicEndpoint.bind(
     InetSocketAddress(&quot;0.0.0.0&quot;, 4433),
     quicEndpointConfig { this.server = quicServerConfig(tlsServerConfig) { this.quic = quic } },
 )
@@ -343,18 +342,15 @@ a failing selector with <code>internal_error</code> (0x150). <code>QuicConnectio
 admission policy act before any TLS session exists, so they are the same with or without a selector.</p>
 <h2 id="0-rtt-opt-in-experimental">0-RTT (opt-in, experimental)</h2>
 <p>0-RTT lets a returning client send data with its first flight instead of one round trip later (RFC 9001 section 4.6;
-design in <a href="https://github.com/kuicksilver/kuicksilver/blob/612511494c503adf8ad86282557ae3f808ee935c/docs/adr/0015-0rtt-implementation.md">ADR-0015</a>). It is off on both sides by default.</p>
+design in <a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/adr/0015-0rtt-implementation.md">ADR-0015</a>). It is off on both sides by default.</p>
 <blockquote>
-<p><strong>Replay warning.</strong> An attacker who sees the client's first flight can send it to the server again (RFC 9846
-section 8). Write early only what is safe to execute twice, and act on anything else only after
-<code>awaitHandshake()</code>. The server limits replays (OpenSSL's ticket-age check, a window 10 s wide, one use per ticket in a replay
-register shared by the endpoint's loops, tickets bound to the configuration that issued them), but a replay into
-another server process with shared ticket keys passes the age check alone.</p>
+<p><strong>Replay warning.</strong> An attacker who sees the client's first flight can send it to the server again. Write early only
+what is safe to execute twice, and act on anything else only after <code>awaitHandshake()</code>. When 0-RTT helps, what must
+not run early and how the server limits replays: <a href="zero-rtt.html">0-RTT</a>, the one page about it.</p>
 </blockquote>
-<pre><code class="language-kotlin">// guide:quic:zero-rtt
-@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
 val server = QuicEndpoint.bind(addr, quicEndpointConfig {
-    this.server = quicServerConfig(tlsServerConfig) { earlyData = true }   // tickets that allow 0-RTT
+    this.server = quicServerConfig(tlsServerConfig) { acceptEarlyData = true }   // tickets that allow 0-RTT
 })
 val client = QuicEndpoint.bind(InetSocketAddress(&quot;0.0.0.0&quot;, 0))
 val config = quicClientConfig(tlsClientConfig) { earlyData = EarlyDataState.Allowed }
@@ -376,13 +372,13 @@ streams&quot;): they fail with <code>QuicException.StreamError.EarlyDataRejected
 <code>earlyDataAccepted</code> is false. The connection goes on with the server's new limits; send again on new streams what you
 still want. <code>Http3Connection.request</code> does that itself for its early requests. If the server chose another ALPN, or
 <code>EarlyDataState.Required</code> was asked for, the connection closes with <code>QuicException.ConnectionLost.ZeroRttRejected</code>.</li>
-<li><strong>Server side.</strong> With <code>earlyData = true</code>, <code>accept()</code> returns a connection as soon as its 0-RTT is accepted, so the
+<li><strong>Server side.</strong> With <code>acceptEarlyData = true</code>, <code>accept()</code> returns a connection as soon as its 0-RTT is accepted, so the
 application can answer in 0.5-RTT. <code>QuicStream.receivedEarly</code> marks streams whose data came in 0-RTT.
 <code>earlyDataContext</code> binds application settings into tickets, and <code>Http3Endpoint</code> puts its SETTINGS there.</li>
 <li><strong>Client certificates.</strong> A server that asks for client certificates cannot accept 0-RTT: building a
-<code>QuicServerConfig</code> with <code>earlyData = true</code> and a <code>clientAuth</code> other than <code>None</code> throws <code>IllegalArgumentException</code>
-(&quot;earlyData cannot be combined with client certificates&quot;), and the Ktor server's <code>quicEarlyData</code> fails the start the
-same way. A client with an identity may still ask for 0-RTT; such a server never offers it.</li>
+<code>QuicServerConfig</code> with <code>acceptEarlyData = true</code> and a <code>clientAuth</code> other than <code>None</code> throws <code>IllegalArgumentException</code>
+(&quot;acceptEarlyData cannot be combined with client certificates&quot;), and the Ktor server's <code>http3 { earlyData { enabled } }</code>
+fails the start the same way. A client with an identity may still ask for 0-RTT; such a server never offers it.</li>
 <li><strong>Keys.</strong> The client drops its 0-RTT key when the 1-RTT key arrives. The server drops its 0-RTT key 3 PTO after the
 first 1-RTT packet (RFC 9001 section 4.9.3).</li>
 </ul>
@@ -392,8 +388,7 @@ first 1-RTT packet (RFC 9001 section 4.9.3).</li>
 connection to that server skips the Retry round trip a busy or <code>AlwaysRetry</code> server asks unvalidated clients for, and
 the server's first flight is not held to three times what the client sent. Clients keep nothing by default: give the
 client configuration a <code>tokenStore</code> (experimental).</p>
-<pre><code class="language-kotlin">// guide:quic:token-store
-@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
 val tokens = MemoryTokenStore(maxServers = 256, tokensPerServer = 4)   // share it between connections
 val config = quicClientConfig(tlsClientConfig) { tokenStore = tokens }
 val first = client.connect(addr, config)    // the server's NEW_TOKEN lands in `tokens` after the handshake
@@ -425,8 +420,7 @@ longer accepts it (another process, an expired one) costs nothing: the server tr
 <p><code>incomingConnections()</code> turns <code>accept()</code> into a <code>Flow</code> that completes when the endpoint closes, and
 <code>incomingStreams()</code> does the same for <code>acceptStream()</code>: it completes when the connection ends for any reason, whose
 cause stays in <code>closed</code>. Cancelling a collector leaves the endpoint or the connection alone.</p>
-<pre><code class="language-kotlin">// guide:quic:incoming
-supervisorScope {                                     // one failing connection or stream does not stop the others
+<pre><code class="language-kotlin">supervisorScope {                                     // one failing connection or stream does not stop the others
     server.incomingConnections().collect { connection -&gt;
         launch {
             connection.incomingStreams().collect { stream -&gt;
@@ -594,18 +588,23 @@ JVM socket waits up to 5 ms once for room), the rest of the batch is lost: loss 
 <code>stats.datagramsDroppedSocket</code> counts it per connection. A steady rise there means the socket, not the network, is the
 bottleneck.</p>
 <h2 id="path-mtu">Path MTU</h2>
-<p>Datagrams start at 1200 bytes. On a socket that sets DF, DPLPMTUD (RFC 8899) probes upwards with PING+PADDING packets
-towards min(<code>maxUdpPayloadSize</code>, the peer's <code>max_udp_payload_size</code>) (1452 by default; <code>QuicEndpoint</code> refuses a value above
+<p>Datagrams start at 1200 bytes, or at <code>pathMtu { initial }</code> (see <a href="#tunnels-and-nat-paths-wireguard">Tunnels and NAT paths</a>).
+On a socket that sets DF, DPLPMTUD (RFC 8899) probes upwards with PING+PADDING packets
+towards min(<code>pathMtu { maxReceive }</code>, <code>pathMtu { maxSend }</code>, the peer's <code>max_udp_payload_size</code>) (1452 by default; <code>QuicEndpoint</code> refuses a value above
 its 1500-byte datagram slots at <code>bind</code>/<code>connect</code>, the sans-IO core takes up to 65527), twenty bytes at a time, at most three tries per
-size; probes are not congestion controlled and their loss is not a congestion signal. Three consecutive lost large
-packets, or two PTOs in a row while sending above 1200, mean the path shrank: the connection drops back to 1200, tells
+size; probes count in the congestion window but their loss is not a congestion signal. Three consecutive lost large
+datagrams, or two PTOs in a row while a datagram above 1200 is unanswered (one PTO while the path has acknowledged nothing yet; during the handshake too), mean the path shrank: the connection drops back to 1200, tells
 the congestion controller, waits a minute, and searches again; a successful search repeats every ten minutes. The core
 raises <code>MtuUpdated(path, mtu)</code>, <code>stats.pathMtu</code> and <code>maxDatagramSize</code> follow, and queued datagrams that no longer fit are
-dropped (<code>stats.datagramsDroppedSend</code>). <code>pmtud = false</code> keeps 1200. The portable socket sets DF where the JDK has the
-option (<code>IP_DONTFRAGMENT</code>, JDK 19 and later; RFC 9000 section 14: &quot;MUST be set if possible&quot;) but reports no DF capability,
+dropped (<code>stats.datagramsDroppedSend</code>). <code>pathMtu { discovery = false }</code> keeps <code>pathMtu { initial }</code> (1200 by default) as the ceiling. The
+portable socket sets DF on all its traffic
+(RFC 9000 section 14), in probe mode where the system takes it (Linux, Android, Windows; through <code>ksl</code> on the JVM), else
+in DO mode, where a forged ICMP message can make the system refuse sends to the peer: such a refusal of a datagram of at
+most 1200 bytes closes that path, or ends the connection with NO_VIABLE_PATH (an HTTP/3 client falls back to TCP). A
+socket that cannot set DF is not used for QUIC (<code>QuicException.DontFragmentUnavailable</code>). It reports no DF capability,
 so there the MTU stays 1200 and the search does not run; the accelerated socket sets DF (in probe mode on Linux, Android and Windows; Darwin has no probe mode) and the
 search runs (1452 on loopback).</p>
-<p>ICMP helps only as a hint (<code>pmtudIcmpHints</code>, experimental, on by default; RFC 8899 section 4.6). On Linux and Android the
+<p>ICMP helps only as a hint (<code>pathMtu { icmpHints }</code>, on by default; RFC 8899 section 4.6). On Linux and Android the
 accelerated socket reads ICMP Packet Too Big messages, and every accelerated socket reports a send the kernel refused as
 too large (EMSGSIZE). A Packet Too Big counts only when it quotes one of the connection's own packets on its active path
 and leaves at least 1200 bytes of payload, and an endpoint looks at no more than 64 a second (<code>EndpointStats.ptbAccepted</code>,
@@ -640,6 +639,56 @@ smaller initial window after a restore: an MTU change never raises the window in
 </tr>
 </tbody>
 </table>
+<h3 id="tunnels-and-nat-paths-wireguard">Tunnels and NAT paths (WireGuard)</h3>
+<p>A tunnel lowers the MTU below what the search would try first, and a NAT or a firewall may drop large datagrams without an
+ICMP message. Inside WireGuard (interface MTU 1420) a UDP payload of at most 1392 bytes fits over IPv4 and 1372 over IPv6
+(1420 minus the 20- or 40-byte IP header and the 8-byte UDP header). Two options of <code>pathMtu { }</code> tune the size for such a path:</p>
+<ul>
+<li><code>initial</code> (1200..65527, default 1200; less is refused, RFC 9000 section 14): the size the connection's first path
+starts with, Initial packets included, which are padded to it (section 14.1: they &quot;MAY exceed 1200 bytes if the sender
+believes that the network path and peer both support the size&quot;). A value above <code>maxSend</code> or <code>maxReceive</code>
+is lowered to it, and to the peer's <code>max_udp_payload_size</code> once its transport parameters arrive (a client's first flight goes
+before that; a server knows the client's from its first Initial). Only a socket that sets DF uses it; elsewhere the size stays 1200.</li>
+<li><code>maxSend</code> (1200..65527, default 65527: no cap of its own): the largest datagram sent, initial size and DPLPMTUD
+probes included (RFC 8899 section 4.4: &quot;The MAX_PLPMTU MAY be reduced by an application that sets a maximum to the size of
+datagrams it will send&quot;). Unlike <code>maxReceive</code> it is not advertised, so the peer's datagrams to us are not limited by it.</li>
+</ul>
+<p>The configured size is a guess, not a fact, so a wrong one cannot break a connection for good: DPLPMTUD's black-hole detection
+watches it from the first datagram, judging the datagram's size, so a datagram that coalesces several smaller packets (an
+Initial with a 0-RTT packet, a resumed server's Initial and Handshake) counts as large too. A client whose 1400-byte Initials
+vanish on a 1300-byte path falls back to 1200 at its first PTO (while nothing has been acknowledged, one PTO is enough), about
+1 s into the handshake at the default <code>initialRtt</code>, and the handshake completes; the same holds for a server's first flight,
+so even two misconfigured ends finish in about 2–3 s. Should the 1400-byte datagram be acknowledged after all (a slow first
+answer), the size comes back. On a path whose RTT is above about 1 s (satellite, a congested mobile link) the first answer
+may come after that PTO: the fallback is then spurious, and when the acknowledgment of the large datagram is lost too, the
+size stays at 1200 until the minute's pause ends and the search (or, with <code>discovery = false</code>, the probe of the start) restores it.
+A path that stops carrying the size later falls back after two PTOs or three lost large datagrams. A 0-RTT flight stays within the
+<code>max_udp_payload_size</code> the ticket remembers (RFC 9000 section 7.4.1). The kernel's EMSGSIZE for a regular datagram above its
+interface MTU (a start above a tunnel's MTU on the sending host) does not shortcut this: such a datagram counts as lost and the
+PTO rule falls back, because on some systems a forged Packet Too Big that the kernel cached can cause the same error, and only
+the probe in flight is settled by it. With <code>discovery</code> on, the search goes on upwards from the start;
+with <code>discovery = false</code> the start is also the ceiling, and after a fall back probes only go up to it again. A path to another IP
+address (a migration) starts at 1200, since its MTU is unknown; a NAT rebinding keeps the size and its black-hole detection.</p>
+<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+val tunnel = quicConfig {
+    pathMtu { initial = 1350 }   // the handshake at 1350 bytes: fits WireGuard over IPv4 and IPv6
+    pathMtu { maxSend = 1372 }   // never more than WireGuard carries over IPv6; DPLPMTUD searches up to it
+}
+</code></pre>
+<p>A Ktor server started with <code>EngineMain</code> takes the same options as <code>application.conf</code> keys under <code>kuicksilver.http3.quic</code>, the path of <code>http3 { quic { } }</code>
+(<a href="configuration.html#hocon-keys">configuration reference</a>); the <code>kuicksilver-ktor-server</code> tests load this block as it stands:</p>
+<pre><code class="language-hocon">kuicksilver.http3 {
+    quic {
+        pathMtu {
+            initial = 1350
+            maxSend = 1372
+            discovery = true           # false: never above pathMtu.initial
+        }
+        maxIdleTimeout = 60s
+        keepAlive = 15s                # PINGs keep a NAT's UDP mapping open while the application is quiet
+    }
+}
+</code></pre>
 <h2 id="ecn">ECN</h2>
 <p>Each path validates ECN before relying on it (RFC 9000 section 13.4): the first ten packets go out with ECT(0); the peer's
 ACK_ECN counts must appear, never shrink and cover every newly acknowledged marked packet, and the path must not lose all
@@ -660,14 +709,12 @@ where a connection stands: <code>Disabled</code>, <code>Testing</code>, <code>Un
 installed, a peer's update is followed automatically, and packets of the previous phase still decrypt until three PTOs
 after the first packet of the new phase arrived. A caller driving <code>ConnectionCore</code> directly can start an update once the
 handshake is confirmed and, for a later update, three PTOs after the peer acknowledged the current phase (section 6.5):</p>
-<pre><code class="language-kotlin">// guide:quic:key-update
-@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
 if (core.initiateKeyUpdate(now)) println(&quot;key phase ${core.stats.keyUpdates}&quot;)   // false while RFC 9001 section 6.1 forbids it
 </code></pre>
 <p>The coroutine API exposes the same as <code>QuicConnection.keyUpdate()</code>, which suspends until RFC 9001 section 6.1 allows
 the update:</p>
-<pre><code class="language-kotlin">// guide:quic:key-update-api
-connection.keyUpdate()
+<pre><code class="language-kotlin">connection.keyUpdate()
 println(connection.stats.keyUpdates)   // ours and the peer's
 </code></pre>
 <p>The AEAD limits of RFC 9001 section 6.6 are enforced without configuration: at 7/8 of the confidentiality limit of an
@@ -687,7 +734,7 @@ makes the endpoint also listen on those addresses and offer them to clients in <
 client that moves there validates the path first; the server switches its connection to the preferred socket only once it
 validated the client's address there too (until then everything non-probing leaves the original socket), reports
 <code>PathChangeReason.PreferredAddress</code> and closes the original path. Nothing else happens on a preferred socket: a new
-connection is never started there, and nothing is answered statelessly. With <code>allowMigration = false</code> a move to the
+connection is never started there, and nothing is answered statelessly. With <code>migration { allow = false }</code> a move to the
 preferred address is still taken, but only from the client's current address. With several loops every loop listens on
 the preferred addresses as on the main one: with <code>SO_REUSEPORT</code> where the kernel balances, else on one shared socket per
 address. Each preferred socket binds the literal address it
@@ -702,7 +749,7 @@ The close is attempted, but no socket is left on the preferred address to send i
 there may not receive it and ends at its idle timeout instead. Datagrams still arriving for the preferred address are
 dropped (<code>datagramsDroppedStateless</code>), never answered from the main socket. The failure is logged as a warning and
 counted once in <code>EndpointStats.preferredAddressFailures</code>; everything on the main socket goes on.</p>
-<p>A client follows a server's preferred address by default (<code>followPreferredAddress</code>, experimental; RFC 9000 section 9.6):
+<p>A client follows a server's preferred address by default (<code>migration { followPreferredAddress }</code>; RFC 9000 section 9.6):
 once the handshake is confirmed it validates a path to the address of the family it uses, with the server's
 sequence-1 connection ID, and moves there when the server answers. Only probes go there before that, and a failed
 validation leaves the connection where it was. A server reached on a public address cannot send the client to a
@@ -728,12 +775,11 @@ datagram ahead of everything else, and no PMTU probe goes to an address still un
 reports <code>PathEvent.Changed(old, new, reason)</code>, <code>PathEvent.Validated(path)</code> and <code>PathEvent.Failed(path)</code> events, and <code>pathState(id)</code>
 answers for any path (<code>Closed</code> once a path was closed or evicted, <code>Unknown</code> for an id never issued). Every migration and every 10 000 packets the connection switches to an unused connection ID of the
 peer and retires the old one; a connection ID the peer retired keeps routing for 3 × PTO so packets in flight still
-arrive (at most 32 retired IDs per connection route at once; beyond that the oldest stops early). <code>allowMigration = false</code> advertises <code>disable_active_migration</code> and drops datagrams from other addresses; a
+arrive (at most 32 retired IDs per connection route at once; beyond that the oldest stops early). <code>migration { allow = false }</code> advertises <code>disable_active_migration</code> and drops datagrams from other addresses; a
 move to a loopback or link-local address from a connection that did not start on one is refused unless
-<code>allowMigrationToLoopback</code> is set.</p>
+<code>migration { allowToLoopback }</code> (delicate) is set.</p>
 <p>A client moves on its own with a second socket:</p>
-<pre><code class="language-kotlin">// guide:quic:migration
-val change = connection.migrate(DatagramIo.open(InetSocketAddress(&quot;0.0.0.0&quot;, 0)))   // addPath + probe + switchTo
+<pre><code class="language-kotlin">val change = connection.migrate(DatagramIo.open(InetSocketAddress(&quot;0.0.0.0&quot;, 0)))   // addPath + probe + switchTo
 println(&quot;now on ${change.new.localAddress} (${change.reason})&quot;)
 </code></pre>
 <p><code>addPath(io)</code> opens a path through another socket, <code>probe()</code> validates it with a <code>PATH_CHALLENGE</code> (and re-validates a path
@@ -758,8 +804,7 @@ when the active path fails validation and no other validated path remains, the c
 <p>A phone moves between Wi-Fi and cellular; the connection can follow it instead of dying with the old network.
 <code>NetworkMigrator</code> (experimental) watches a <code>Flow</code> of the platform's network handles and migrates a client connection
 whenever the network changes:</p>
-<pre><code class="language-kotlin">// guide:quic:network-migrator
-@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
 val migrator = NetworkMigrator(connection, networks, { DatagramIo.open(InetSocketAddress(&quot;0.0.0.0&quot;, 0)) }, scope)
 val log = scope.launch { migrator.events.collect { println(&quot;network: $it&quot;) } }
 migrator.start()
@@ -782,8 +827,7 @@ ends, without a <code>Failed</code> for the migration it cut short. If the netwo
 event and the migrator stops; the exception never reaches <code>scope</code>. Only a client migrates (RFC 9000 section 9): a
 server connection is refused with <code>IllegalArgumentException</code>.</p>
 <p>On Android, <code>followDefaultNetwork</code> does the wiring (API 24+):</p>
-<pre><code class="language-kotlin">// guide:quic:android-follow
-@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
 val cm = context.getSystemService(ConnectivityManager::class.java)
 val migrator = connection.followDefaultNetwork(cm, lifecycleScope)   // started; migrator.close() stops it
 lifecycleScope.launch { migrator.events.collect { Log.i(&quot;quic&quot;, &quot;$it&quot;) } }
@@ -802,8 +846,7 @@ network access whatever the default network is; and a server that advertised <co
 (<code>Failed</code> events), so the app reconnects instead. As in Chromium's QUIC session pool, losing the network does not close
 the connection: if no network returns within the idle timeout, the connection closes as usual.</p>
 <p>On iOS and macOS, <code>followDefaultNetwork(scope)</code> does the same with the Network framework:</p>
-<pre><code class="language-kotlin">// guide:quic:apple-follow
-@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
 val migrator = connection.followDefaultNetwork(scope)   // started; migrator.close() stops it
 scope.launch { migrator.events.collect { println(&quot;quic: $it&quot;) } }
 </code></pre>
@@ -823,8 +866,7 @@ route. No entitlement or <code>Info.plist</code> key is needed for a client; a s
 <code>DatagramIo</code> throws it for the same conditions. The endpoint loop then stops reading and writing that socket, without
 retrying it in a loop, and every connection reports <code>PathEvent.SocketLost(path, cause)</code> for its paths on it; the
 connection is not closed. Recovery is a move to a fresh socket:</p>
-<pre><code class="language-kotlin">// guide:quic:socket-lost
-@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
 connection.pathEvents.collect { e -&gt;
     if (e is PathEvent.SocketLost &amp;&amp; e.path.id == connection.activePath?.id) connection.rebind()
 }
@@ -858,7 +900,7 @@ download, about a thousand times in two seconds). An empty
 bucket closes the connection with <code>PROTOCOL_VIOLATION</code> and the reason <code>excessive peer activity (0x10=…)</code>, listing the frame types that spent the tokens; <code>closed</code> then
 completes with <code>ConnectionLost.TransportClosed(code = 0x0a)</code>. Honest peers never spend: retransmitted data,
 keep-alive PINGs and real flow-control updates cost nothing, and <code>stats.glitchTokensSpent</code> stays at zero through a
-lossy transfer. Set <code>glitchProtection = false</code> in <code>quicConfig { }</code> to turn it off for a connection.</p>
+lossy transfer. Set <code>expert { glitchProtection = false }</code> (delicate) in <code>quicConfig { }</code> to turn it off for a connection.</p>
 <h2 id="several-loops-on-one-port">Several loops on one port</h2>
 <p>A server endpoint can run <code>loops</code> endpoint loops, each with its own single-threaded dispatcher, its own admission state
 and its own reset key; the Retry and NEW_TOKEN keys are shared by the loops, so a token one loop issued validates a
@@ -888,13 +930,12 @@ their own would: the main one ends the endpoint, a preferred-address one takes t
 In-process routing keeps receiving sequential: one receive system call per datagram on Darwin, so a bulk transfer over
 many connections gains less than handshakes do, and the gain stops where that one receiver is saturated. One connection
 never runs faster with more loops: it lives on one loop, by design. More loops than cores gain nothing. Measured on an
-Apple Silicon Mac with in-process routing (<a href="https://github.com/kuicksilver/kuicksilver/blob/612511494c503adf8ad86282557ae3f808ee935c/docs/benchmarks.md#several-loops-on-one-socket-s34-2026-11-07">Benchmarks: Several loops on one socket</a>):
+Apple Silicon Mac with in-process routing (<a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/benchmarks.md#several-loops-on-one-socket-s34-2026-11-07">Benchmarks: Several loops on one socket</a>):
 4 loops complete 3.3–3.5 times the handshakes of one; 8 bulk connections move 1.2–1.3 times the bytes, where the
 receiver's one <code>recvmsg</code> per datagram is saturated.</p>
 <p>Inside each loop a flush visits only the connections something happened to since the last one, and the timers sit in a
 heap, so neither grows with the number of idle connections.</p>
-<pre><code class="language-kotlin">// guide:quic:loops
-val withLoops = QuicEndpointConfig.Builder().apply { this.server = serverConfig; loops = 4 }.build()
+<pre><code class="language-kotlin">val withLoops = QuicEndpointConfig.Builder().apply { this.server = serverConfig; loops = 4 }.build()
 </code></pre>
 <p><code>QuicEndpoint.bind(InetSocketAddress(&quot;0.0.0.0&quot;, 4433), withLoops)</code> then starts the four loops on port 4433.</p>
 <h2 id="behind-a-load-balancer">Behind a load balancer</h2>
@@ -904,8 +945,7 @@ address changes (<a href="deployment.html#connection-ids-and-several-instances">
 A QUIC-LB load balancer routes by connection ID instead: each server writes its server ID into every connection ID it
 issues, and the balancer reads it back. Give the endpoint the configuration your load balancer's configuration agent
 assigned this server:</p>
-<pre><code class="language-kotlin">// guide:quic:load-balancer
-@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
 val lbKey = KslQuicCrypto.newLoadBalancerKey(keyBytes) // wipes keyBytes; the endpoint takes its own copy
 val lb = QuicLbConfig(configId = 1, serverId = byteArrayOf(0x31, 0x44, 0x1a), nonceLength = 4, key = lbKey)
 val behindLb =
@@ -920,7 +960,7 @@ block when they are 16 bytes together, a four-pass Feistel network otherwise), s
 server a connection is on; without one they travel in clear, and the server then hands each connection only its
 handshake ID (no NEW_CONNECTION_ID, as the draft asks, so clients cannot migrate to a new ID). The key bytes go into the
 native layer once (<code>newLoadBalancerKey</code> wipes your array); an endpoint takes its own copy when it is given the
-configuration, so you may close your handle after <code>bind</code> or <code>updateLoadBalancer</code>. <code>connectionIdLength</code> must equal <code>1 + serverId + nonceLength</code> and be at least 8; a plaintext configuration
+configuration, so you may close your handle after <code>bind</code> or <code>updateLoadBalancer</code>. The endpoint's <code>connectionIdLength</code> must equal <code>1 + serverId + nonceLength</code> and be at least 8; a plaintext configuration
 cannot be combined with a <code>preferredAddress</code>.</p>
 <p>Nonces come from a counter, permuted with a key derived from the configuration key (in clear, a key of the process),
 so they show no pattern and none repeats: every endpoint of the process that uses the same key and nonce length (in
@@ -935,8 +975,7 @@ retried after a back-off counted in receive batches (one, doubling to 1,024, tim
 meanwhile) and counted in <code>EndpointStats.loadBalancerReservationFailures</code>; once the reserved nonces are used up, the
 requests in between get an unroutable ID.</p>
 <p>To roll out a new configuration (a new key, say), give it to the load balancers first, then to each server:</p>
-<pre><code class="language-kotlin">// guide:quic:load-balancer-update
-val nextKey = KslQuicCrypto.newLoadBalancerKey(nextKeyBytes)
+<pre><code class="language-kotlin">val nextKey = KslQuicCrypto.newLoadBalancerKey(nextKeyBytes)
 val next = QuicLbConfig(configId = 2, serverId = byteArrayOf(0x31, 0x44, 0x1a), nonceLength = 4, key = nextKey)
 endpoint.updateLoadBalancer(next)
 </code></pre>
@@ -953,7 +992,7 @@ rate limits), counted in <code>EndpointStats.loadBalancerNoncesExhausted</code> 
 connection that had its full set of IDs then keeps them and gets no more; one whose configuration changes to plaintext
 gets exactly one plaintext ID. A
 server ID used in clear must never be used encrypted, or the other way round (the call refuses it).</p>
-<p>The Ktor server takes the configuration as <code>quicLoadBalancer</code> and changes it with <code>engine.updateLoadBalancer(next)</code>;
+<p>The Ktor server takes the configuration as <code>http3 { endpoint { loadBalancer } }</code> (its connection ID length follows) and changes it with <code>engine.updateLoadBalancer(next)</code>;
 <code>Http3Endpoint.updateLoadBalancer</code> does the same for an HTTP/3 endpoint, and <code>EndpointCore.updateLoadBalancer</code> for a
 sans-IO endpoint driven by your own loop.</p>
 <p>With several loops on one port, every loop issues IDs of the same configuration; the loop that owns an ID is the one it
@@ -981,7 +1020,7 @@ of decryptions a second, per address and in total) and hashes to that loop; unro
 <h2 id="admission-and-endpoint-limits">Admission and endpoint limits</h2>
 <p>A server decides per new client Initial whether to create a connection. <code>handleDatagram</code> runs only cheap checks on an
 unknown Initial (1200 bytes, a supported version, a DCID of at least 8 bytes, no reflective source port such as 53 or
-123) and copies it into a bounded queue of <code>initialQueueCap</code> (1024) entries; the loop then calls <code>processPending</code> once
+123) and copies it into a bounded queue of <code>expert { initialAdmissionQueue }</code> (1024) entries; the loop then calls <code>processPending</code> once
 per receive batch. That step checks the Retry token, the accept queue, the hard limits (<code>maxConnections</code>,
 <code>maxConnectionsPerIp</code>, 256 per IP by default; both count the whole endpoint, every loop, as <code>acceptQueue</code> does) and asks <code>ConnectionAdmission.admit(attempt)</code>, which answers <code>Allow</code>,
 <code>Retry</code>, <code>Drop</code> or <code>Close(code)</code>. <code>acceptQueue</code> (128 by default, shared by all loops) counts only the connections
@@ -992,8 +1031,7 @@ at once with <code>ConnectionLost.TransportClosed(code = 0x02)</code> and no TLS
 more: a handshake admitted earlier that completes while <code>acceptQueue</code> connections wait is closed with
 CONNECTION_REFUSED as well. An application whose <code>accept()</code> loop lags behind bursts raises <code>acceptQueue</code>. Handshakes in
 flight are bounded by <code>maxConnections</code>, <code>maxConnectionsPerIp</code> and the admission policy (Retry).</p>
-<pre><code class="language-kotlin">// guide:quic:admission
-val config = quicEndpointConfig {
+<pre><code class="language-kotlin">val config = quicEndpointConfig {
     server = serverConfig
     admission = ConnectionAdmission.default(maxInflightHandshakes = 256, maxHandshakeBufferBytes = 8L * 1024 * 1024)
     maxConnectionsPerIp = 64
@@ -1007,7 +1045,8 @@ every unvalidated client prove its address first. A <code>Retry</code> for an at
 address is a contract violation: the endpoint drops the Initial and counts it in <code>EndpointStats.admissionContractViolations</code>
 instead of sending a second Retry. An exception out of <code>admit</code> is treated as <code>Drop</code> and counted the same way. Stateless
 answers (Retry, Version Negotiation, Stateless Reset, INVALID_TOKEN close) are rate limited per address
-(<code>statelessPerAddressPerSecond</code>, 8) and in total (<code>statelessTotalPerSecond</code>, 1000). <code>QuicEndpoint.stats</code> exposes every
+(<code>expert { statelessPerAddressPerSecond }</code>, 8) and in total (<code>expert { statelessTotalPerSecond }</code>, 1000), both in
+<code>quicEndpointConfig { }</code>. <code>QuicEndpoint.stats</code> exposes every
 counter, summed over the loops (see <a href="#observability">Observability</a>).</p>
 <p><strong>NEW_TOKEN.</strong> Once a connection's handshake is confirmed, the server sends the client one address-validation token
 (RFC 9000 section 8.1.3), and one more each time the client is validated on a new IP address, at most four per
@@ -1018,8 +1057,9 @@ in this process (shared by every loop, rotated hourly; tokens do not survive a r
 instance), bound to the client's IP address but not its port, valid for
 <code>QuicServerConfig.newTokenLifetime</code> (24 hours; null issues none) and accepted once: a register of the tokens it
 accepted, kept for at least the lifetime, treats a second use as no token.</p>
-<p>The register holds at least <code>newTokenReplayCapacity</code> tokens per lifetime (1,048,576 by default, 32 MiB allocated when the first
-token is shown; about 32 bytes per token, rounded up to a power of two). It never forgets a token early: once it is full
+<p>The register holds at least <code>newTokenReplayCapacity</code> tokens per lifetime (1,048,576 by default). Its memory grows with
+its load: 128 KiB when the first token is shown, doubled as stripes fill, up to about 32 bytes per token (32 MiB at the
+default, rounded up to a power of two). It never forgets a token early: once it is full
 (first in parts, as its 64 stripes fill unevenly), a returning client's token is treated as absent, not accepted
 twice, so the client gets whatever the policy gives a client without a token (a Retry under <code>AlwaysRetry</code> or under
 load). Entries age out one to two lifetimes after they were added. A server that expects more returning clients per
@@ -1031,15 +1071,14 @@ honest clients only the round trip their tokens would have saved.</p>
 <p>A token that does not validate (forged, expired, another IP, used before) is never refused with INVALID_TOKEN; the
 Initial is treated as one without a token, and <code>newTokensRejected</code> counts it. A policy may still answer a token holder
 with a Retry. Clients keep tokens only with a <code>tokenStore</code> (<a href="#address-tokens-new_token">Address tokens</a>).</p>
-<pre><code class="language-kotlin">// guide:quic:new-token
-@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
 val config = quicEndpointConfig {
     server = quicServerConfig(tlsServerConfig) { newTokenLifetime = 6.hours }   // null: issue none
     admission = ConnectionAdmission.AlwaysRetry   // returning clients with a token skip the Retry
 }
 </code></pre>
 <h2 id="reliable-stream-reset-experimental">Reliable stream reset (experimental)</h2>
-<p><code>QuicConfig.resetStreamAt = true</code> advertises <code>reset_stream_at</code> (draft-ietf-quic-reliable-stream-reset). When the peer
+<p><code>quicConfig { expert { resetStreamAt = true } }</code> advertises <code>reset_stream_at</code> (draft-ietf-quic-reliable-stream-reset). When the peer
 advertised it too, <code>QuicStream.resetAt(code, reliableSize)</code> abandons a stream like <code>reset</code> but keeps delivering its first
 <code>reliableSize</code> bytes, retransmitting them as needed; the peer reads them and then fails with the reset. Only bytes
 already flushed to the stream count (a larger size is cut to them). Without the peer's parameter <code>resetAt</code> is a plain
@@ -1056,7 +1095,7 @@ size of each half of a stream (RFC 9000 section 4.5), the flow-control credit it
 sending half's size is known once its reset is queued (<code>reset</code>, the reset that answers the peer's STOP_SENDING, or
 <code>resetAt</code> once its frame goes out) or once its FIN first went out; the receiving half's as soon as the peer's FIN,
 RESET_STREAM or RESET_STREAM_AT arrives, also when the bytes were never read or after <code>stopSending</code>. A protocol that
-counts data across streams, such as WebTransport flow control (draft-ietf-webtrans-http3-16 section 5.4), needs it for a
+counts data across streams, such as WebTransport flow control (draft-ietf-webtrans-http3-17 section 5.4), needs it for a
 stream that was reset. The size counts every byte of the stream, an application's own header too: WebTransport
 subtracts its stream header itself. A stream sent in 0-RTT reports its size only after the server accepted the early
 data; a rejection fails both with <code>QuicException.StreamError.EarlyDataRejected</code>, a lost connection with its
@@ -1067,29 +1106,28 @@ once per half.</p>
 not and in order or not, and then its final size: what QUIC flow control counts (RFC 9000 section 4.1), so a protocol
 with limits of its own across streams can check bytes nobody has read yet.</p>
 <p><code>QuicStream.sendReleased</code> is the sending counterpart: a <code>StateFlow&lt;Long&gt;</code> of the bytes of our half the connection's send
-buffer (<code>maxSendBuffer</code>, shared by every stream) has let go of, acknowledged by the peer or dropped by a reset, and all
+buffer (<code>flowControl { maxSendBuffer }</code>, shared by every stream) has let go of, acknowledged by the peer or dropped by a reset, and all
 of them once the stream retired or the connection ended. The bytes written minus these are what the stream holds of the
-shared buffer: a stream the peer never reads keeps what its window did not let out, and a protocol multiplexing users
+shared buffer: a write takes no byte beyond the peer's credit for the stream or the connection, so a stream the peer
+never reads keeps at most what its window let out until it is acknowledged, and a protocol multiplexing users
 that do not trust each other over one connection (WebTransport sessions) can cap each user's share with it. It is kept
 up to date from its first read on, which catches up with what was released before.</p>
 <h2 id="datagrams-rfc-9221">Datagrams (RFC 9221)</h2>
-<p>Both sides advertise <code>max_datagram_frame_size</code> (65 535 by default; <code>maxDatagramFrameSize = 0</code> turns the extension off and
+<p>Both sides advertise <code>max_datagram_frame_size</code> (65 535 by default; <code>datagrams { maxFrameSize = null }</code> turns the extension off and
 rejects DATAGRAM frames). On the sans-IO core, <code>maxDatagramPayload</code> says how many bytes fit one frame for the current
 peer and MTU, less 32 bytes kept for a short ACK next to a full-size datagram (0 when the peer does not support datagrams); a <code>DatagramSender</code> set on the core is asked for frames while
 each 1-RTT packet is built with an open congestion window, and learns through <code>onAcked</code> / <code>onLost</code> what became of each
-id — datagrams are never retransmitted. Received payloads wait in a queue of 128 (<code>datagramReceiveQueue</code>); when it is
+id — datagrams are never retransmitted. Received payloads wait in a queue of 128 (<code>datagrams { receiveQueue }</code>); when it is
 full the oldest is dropped and counted in <code>stats.datagramsDropped</code> (which also counts received UDP datagrams the connection
 discarded unprocessed: from an unknown server address, a late Initial, a full undecryptable-packet buffer). The core raises <code>DatagramsReadable</code> and hands them out
 with <code>readDatagram</code>.</p>
 <p>On a <code>QuicConnection</code>:</p>
-<pre><code class="language-kotlin">// guide:quic:datagrams
-connection.sendDatagram(reading, DatagramPolicy.LatestWins(key = &quot;temperature&quot;))   // replaces a queued reading of the same key
+<pre><code class="language-kotlin">connection.sendDatagram(reading, DatagramPolicy.LatestWins(key = &quot;temperature&quot;))   // replaces a queued reading of the same key
 when (val r = connection.trySendDatagram(frame, DatagramPolicy.Reject)) { DatagramSendResult.QueueFull -&gt; dropFrame(); DatagramSendResult.Closed -&gt; stop(); else -&gt; {} }
 peer.datagrams.collect { d -&gt; handle(d.data) }   // on the receiving end (the other connection of the pair)
 </code></pre>
-<p><code>sendDatagram</code> copies the payload into the loop's send queue of 32 datagrams / 1 MiB (<code>datagramSendQueue</code>,
-<code>datagramSendQueueBytes</code>). <code>DropOldest</code> (the default) and <code>LatestWins</code> never wait: a full queue drops its oldest entry, or
-the entry with the same key. The hand-over to the loop is bounded too (at most another <code>datagramSendQueue</code> datagrams), so
+<p><code>sendDatagram</code> copies the payload into the loop's send queue of 32 datagrams / 1 MiB (<code>datagrams { sendQueue, sendQueueBytes }</code>). <code>DropOldest</code> (the default) and <code>LatestWins</code> never wait: a full queue drops its oldest entry, or
+the entry with the same key. The hand-over to the loop is bounded too (at most another <code>sendQueue</code> datagrams), so
 a burst that outruns the loop drops its oldest datagrams even on an idle network; send a burst you cannot lose under
 <code>Reject</code>. <code>Reject</code> makes <code>trySendDatagram</code> answer <code>QueueFull</code> and <code>sendDatagram</code> suspend until room
 returns. <code>trySendDatagram</code> never enters the loop and allocates only the copy plus a small wrapper. A payload above
@@ -1101,7 +1139,7 @@ ahead of strictly more urgent streams' data (the sans-IO hook is <code>DatagramS
 both ways: more urgent bulk streams hold such datagrams back, and the datagrams go ahead of streams of the same or a
 lower urgency, so a flood of them starves those. The send queue keeps one FIFO per urgency: a datagram never waits
 behind a less urgent one, and datagrams of one urgency leave in the order they were queued (all RFC 9221 asks). HTTP/3
-sends every HTTP datagram at its request stream's priority this way (WebTransport, draft-ietf-webtrans-http3-16
+sends every HTTP datagram at its request stream's priority this way (WebTransport, draft-ietf-webtrans-http3-17
 section 3.4).</p>
 <h2 id="testing-your-application">Testing your application</h2>
 <p><code>io.kuicksilver.testing.MemoryNetwork</code> (module <code>kuicksilver-testing</code>) is a UDP network in memory: every <code>open(address)</code>
@@ -1112,11 +1150,10 @@ counts what vanished; it is safe to share between endpoint loops on different th
 holds at most <code>receiveBuffer</code> unread datagrams (256 by default) and drops what arrives on top, a datagram larger than the
 receiver's slot is dropped rather than truncated, and <code>open</code> on port 0 binds a free ephemeral port (49152 and up) unless
 <code>assignEphemeralPorts = false</code>. Marks are always bleached: sockets report no ECN.</p>
-<pre><code class="language-kotlin">// guide:quic:memory-network
-val network = MemoryNetwork()
+<pre><code class="language-kotlin">val network = MemoryNetwork()
 val wifi = InetSocketAddress(&quot;10.0.0.1&quot;, 50000)
-val server = QuicEndpoint.bind(InetSocketAddress(&quot;10.0.0.2&quot;, 443), quicEndpointConfig { this.server = serverConfig; io = { network.open(it) } })
-val client = QuicEndpoint.bind(wifi, quicEndpointConfig { io = { network.open(it) } })
+val server = QuicEndpoint.bind(InetSocketAddress(&quot;10.0.0.2&quot;, 443), quicEndpointConfig { this.server = serverConfig; runtime { io = { network.open(it) } } })
+val client = QuicEndpoint.bind(wifi, quicEndpointConfig { runtime { io = { network.open(it) } } })
 val connection = client.connect(server.localAddress, quicClientConfig(tlsClientConfig))
 val accepted = server.accept()
 echo(connection, accepted, 1024)                                       // ... the application talks
@@ -1129,7 +1166,7 @@ its JVM and macOS tests over real UDP.</p>
 <p>A connection ends exactly once, and <code>closed</code> completes with the reason: <code>ApplicationClosed</code> (ours or the peer's
 <code>close(code)</code>), <code>TransportClosed</code> (a protocol error, a TLS alert as <code>0x0100 + alert</code>), <code>Timeout</code>, <code>StatelessReset</code>,
 <code>NoViablePath</code>, <code>VersionNegotiation</code> or <code>Internal</code>. From then on everything that waits on the connection fails with that
-same exception: <code>openBidi</code>, <code>acceptStream</code>, <code>sendDatagram</code>, <code>keyUpdate</code>, <code>addPath</code>, <code>exportKeyingMaterial</code>, the stream
+same reason (on the JVM a copy may carry the receiving stack): <code>openBidi</code>, <code>acceptStream</code>, <code>sendDatagram</code>, <code>keyUpdate</code>, <code>addPath</code>, <code>exportKeyingMaterial</code>, the stream
 channels (a writer waiting for send-buffer room gets <code>ClosedWriteChannelException</code> with it as the cause) and the
 <code>datagrams</code> flow, which throws it even after a local <code>close</code>; <code>incomingStreams()</code> completes instead. <code>trySendDatagram</code>
 throws it too rather than answering <code>QueueFull</code>, so a caller retrying on <code>QueueFull</code> cannot spin on a dead connection.
@@ -1141,10 +1178,17 @@ waiting. <code>QuicEndpoint.close()</code> is asynchronous too: it closes every 
 returns, and <code>connect</code>/<code>accept</code> throw <code>EndpointClosing</code> from then on. <code>pathEvents</code> is a hot flow without replay, so start
 collecting it before <code>migrate</code> or <code>probe</code>. <code>stats</code> can be read from any thread; it is a snapshot whose fields are read
 without a lock.</p>
+<p>A quiet connection shows nothing of a path that stopped carrying packets: with nothing in flight no probe timeout fires
+(RFC 9002 section 6.2) until the idle timeout ends it. <code>ping()</code> (experimental) sends one PING to test the path (RFC 9000
+section 10.1.2): a live peer acknowledges it, and on a dead path it leads to probe timeouts that <code>stats.ptoCount</code> counts.
+It answers false before the handshake completed (the handshake's own probes test the path then) and once the connection
+is closing. <code>stats.idleTimeout</code> (experimental) is the idle timeout in force, the smaller of both sides' once the peer's
+transport parameters arrived: a PING at least every half of it keeps the connection open. The Ktor client's stall detection uses it (<a href="client-http3.html#stalled-http3-connections">Stalled HTTP/3 connections</a>);
+<code>QuicConfig.keepAlive</code> sends PINGs on a timer instead.</p>
 <h2 id="observability">Observability</h2>
 <p>Everything below is experimental (<code>@ExperimentalKuicksilverApi</code>) except <code>QuicConnection.stats</code>, <code>QuicEndpoint.stats</code> with
 the first <code>EndpointStats</code> counters (<code>initialsDropped</code> to <code>connectionsCreated</code>) and <code>DirectoryQlogSink</code>, which are stable
-(<a href="https://github.com/kuicksilver/kuicksilver/blob/612511494c503adf8ad86282557ae3f808ee935c/docs/stability.md">stability</a>). None of it costs anything per packet unless you turn it on: the counters are plain fields of the endpoint loop, and the logger and the listener are called per connection
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/stability.md">stability</a>). None of it costs anything per packet unless you turn it on: the counters are plain fields of the endpoint loop, and the logger and the listener are called per connection
 event, not per datagram.</p>
 <p><strong>Counters.</strong> <code>QuicEndpoint.stats</code> is an <code>EndpointStats</code> snapshot summed over every loop, cheap enough to scrape every
 few seconds from any thread (fields are read without a lock and may lag the loop by a few events):</p>
@@ -1194,38 +1238,55 @@ few seconds from any thread (fields are read without a lock and may lag the loop
 </tr>
 </tbody>
 </table>
-<pre><code class="language-kotlin">// guide:quic:stats
-@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
 val stats = server.stats
 println(&quot;${stats.connectionsActive} live, ${stats.handshakesCompleted} handshakes, ${stats.connectionsRefusedAcceptQueue} refused&quot;)
 </code></pre>
 <p><code>QuicConnection.stats</code> has the per-connection view (RTT, congestion window, losses, path MTU).</p>
-<p><strong>Logger.</strong> <code>QuicEndpointConfig.logger</code> takes a <code>KuicksilverLogger</code>: two methods, <code>isEnabled(level)</code> and
-<code>log(level, message, cause)</code>, so bridging it to SLF4J, Logcat or <code>os_log</code> is a few lines and the library depends on no
-logging framework. The default, <code>KuicksilverLogger.Stderr</code>, writes warnings and errors to standard error (what the
-library did before it had a logger); <code>KuicksilverLogger.None</code> drops everything and <code>KuicksilverLogger.stderr(level)</code>
-picks another threshold. <code>Debug</code> logs each connection's lifecycle (opened, handshake complete, path change, 0-RTT outcome,
+<p><strong>Logger.</strong> <code>quicEndpointConfig { observability { logger } }</code> takes a <code>KuicksilverLogger</code>: two methods, <code>isEnabled(level)</code>
+and <code>log(level, message, cause)</code>, so bridging it to a logging framework of your own is a few lines. The default,
+<code>KuicksilverLogger.Default</code>, is the platform's logger at <code>Warn</code> (since 0.3.0; before, standard error): SLF4J on the JVM
+(logger <code>io.kuicksilver</code>; standard error when no SLF4J provider is on the classpath), Logcat on Android (tag
+<code>Kuicksilver</code>), <code>NSLog</code> on Apple platforms, standard error on Linux and Windows. <code>KuicksilverLogger.platform(level)</code> is
+the same logger at another threshold, <code>KuicksilverLogger.Stderr</code> and <code>KuicksilverLogger.stderr(level)</code> write to standard
+error, and <code>KuicksilverLogger.None</code> drops everything. <code>Debug</code> logs each connection's lifecycle (opened, handshake complete, path change, 0-RTT outcome,
 close with its reason), <code>Info</code> the endpoint's (shutting down, closing), <code>Warn</code> degradations (a fallback to the portable
 socket, a failing listener or qlog sink), <code>Error</code> a loop that died. A logger that throws is ignored and counted in
 <code>listenerFailures</code>. A line is built only when its level is enabled. The library never
 logs secrets: keys, traffic secrets, session tickets, Retry and address-validation tokens and reset tokens stay out of
 every level; connection IDs and addresses are logged.</p>
-<p><strong>Connection listener.</strong> <code>QuicEndpointConfig.listener</code> takes a <code>ConnectionListener</code> whose callbacks report
+<p><strong>Connection listener.</strong> <code>observability { connectionListener }</code> (experimental) takes a <code>ConnectionListener</code> whose callbacks report
 <code>onOpened</code>, <code>onHandshakeCompleted</code>, <code>onZeroRtt</code> (accepted or rejected), <code>onPathChanged</code> and <code>onClosed</code> with the
 <code>ConnectionLost</code> reason: who closed (<code>initiator</code>), the code and, for a transport error, the frame type. They run on the
 loop that owns the connection, in order, exactly once each for opened and closed, so they must not block; an exception
 out of one, a <code>CancellationException</code> included, is logged and counted in <code>listenerFailures</code>, and the connection goes on. <code>ConnectionInfo.id</code> is the original destination connection ID in
 hex, the same name the connection's qlog trace has.</p>
-<pre><code class="language-kotlin">// guide:quic:observability
-@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+<p><strong>Paths and connection IDs</strong> (0.3.0). <code>ConnectionInfo.paths</code> lists the connection's paths, the active one first, each a
+<code>PathInfo</code>: its <code>id</code>, <code>localAddress</code> and <code>remoteAddress</code>, validation <code>state</code>, whether it is <code>active</code>, and the connection
+IDs on it with their sequence numbers (RFC 9000 section 5.1): <code>localConnectionId</code>, ours, as the peer's packets on the
+path carry it, and <code>remoteConnectionId</code>, the peer's, which our packets carry. <code>ConnectionInfo.pathChanges</code> counts the
+moves to another path so far (the difference of two readings counts the moves between them). The list is there from
+the connection's creation, before <code>onOpened</code>, with the handshake's IDs: a client sends to the random ID it chose
+(<code>remoteConnectionIdSequence</code> -1) until the server's first Initial gives the server's own, and shows its handshake ID
+(sequence 0) until the server's first 1-RTT packet shows which of its IDs the server uses. The list is built on the
+loop only when something on it changed — an ID rotated (by us every 10 000 packets, by the peer as it likes), a path
+was added, validated, failed, closed or became active, an address changed — and published as a whole, so reading it
+from any thread costs nothing and never sees half a change; after the connection closed it keeps the last one. The
+listener's <code>onPathsUpdated(connection, paths)</code> hears each new list (never before <code>onOpened</code>), and
+<code>QuicConnection.info</code> is the same <code>ConnectionInfo</code> for code that holds the connection rather than a listener callback.
+Connection IDs are linkable identifiers: anyone who sees one on the network can tie the packets that carry it to one
+connection, which is why a migration takes new ones (RFC 9000 section 9.5). Showing them in your own app is fine;
+sending them anywhere else (analytics, crash reports, a server) links the user's networks to each other. The library
+never logs these IDs, and <code>PathInfo.toString()</code> leaves them out.</p>
+<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
 val observed = quicEndpointConfig {
     this.server = quicServerConfig(tlsServerConfig)
-    logger = KuicksilverLogger.stderr(LogLevel.Info)
-    listener = object : ConnectionListener {
+    observability { logger = KuicksilverLogger.stderr(LogLevel.Info) }
+    observability { connectionListener = object : ConnectionListener {
         override fun onClosed(connection: ConnectionInfo, reason: QuicException.ConnectionLost) {
             println(&quot;${connection.id} ${connection.remoteAddress}: ${reason.message}&quot;)
         }
-    }
+    } }
 }
 </code></pre>
 <h2 id="graceful-shutdown">Graceful shutdown</h2>
@@ -1238,8 +1299,7 @@ finish; QUIC itself has no &quot;go away&quot; signal, so tell your peers throug
 connection has closed, or at the deadline, whatever is left is closed with an application CONNECTION_CLOSE (<code>code</code>, 0 by
 default) and the endpoint closes; <code>shutdown</code> returns when the socket is released, like <code>closeAndJoin</code>. Calling it again,
 or <code>close()</code>, ends the grace period at once.</p>
-<pre><code class="language-kotlin">// guide:quic:shutdown
-@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
 server.shutdown(grace = 30.seconds)
 </code></pre>
 <h2 id="qlog">qlog</h2>
@@ -1252,10 +1312,12 @@ client that reuses a CID a file of its own. qlog on a public server is a disk-ex
 ceilings besides the fixed 64 MiB per connection (<a href="configuration.html#fixed-limits">fixed limits</a>): at most <code>maxOpenTraces</code> traces open at once (256) and
 <code>maxTotalBytes</code> written over its lifetime (1 GiB); beyond them connections are not traced
 (<code>DirectoryQlogSink(dir, maxOpenTraces, maxTotalBytes)</code>, <em>experimental</em>). HTTP header and trailer values are
-redacted in the trace unless the sink sets <code>logHeaderValues</code> (the constructor's fourth parameter, <em>experimental</em>).</p>
+redacted in the trace unless the sink sets <code>logHeaderValues</code> (the constructor's fourth parameter, <em>experimental</em>). The
+sink belongs to the endpoint, <code>quicEndpointConfig { observability { qlog } }</code>, and traces each of its connections, client
+and server alike (since 0.3.0 a connection has no sink of its own: the sink gets each connection's ID and can keep
+them apart).</p>
 <pre><code class="language-kotlin">val qlogDir = &quot;/var/log/kuicksilver/qlog&quot;
-// guide:quic:qlog
-val quicWithQlog = quicConfig { qlog = DirectoryQlogSink(qlogDir) }
+val endpointWithQlog = quicEndpointConfig { observability { qlog = DirectoryQlogSink(qlogDir) } }
 </code></pre>
 <p>On Android, <code>qlogDirectory(context, name = &quot;kuicksilver-qlog&quot;)</code> (experimental, 0.3.0, in <code>io.kuicksilver.quic.qlog</code>)
 returns a <code>DirectoryQlogSink</code> for the directory <code>name</code> in the app's cache directory. It creates the directory owner-only
@@ -1267,18 +1329,19 @@ first thing the system clears when storage runs low. Pull the traces with <code>
 <code>AsyncQlogSink</code>: the loop only queues records, and one writer on <code>Dispatchers.IO</code> (one thread at a time) opens, writes and
 closes the files. Its queue holds <code>queueCapacity</code> records (8192) over all connections; a record that finds it full is
 dropped and counted in <code>dropped</code>, so a stalled disk loses trace lines, never throughput. <code>sampleEvery = n</code> traces one
-connection in n; <code>flush()</code> waits for what is queued and <code>close()</code> stops the writer after it.</p>
-<pre><code class="language-kotlin">// guide:quic:qlog-async
-@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
-val quicWithAsyncQlog = quicConfig { qlog = AsyncQlogSink(DirectoryQlogSink(qlogDir), sampleEvery = 10) }
+connection in n; <code>flush()</code> waits for what is queued and <code>close()</code> stops the writer after it. A trace is closed when its
+connection's resources are released, at the latest by <code>QuicEndpoint.closeAndJoin()</code>; the Ktor client engine's
+<code>client.engine.coroutineContext.job.join()</code> waits for that after <code>client.close()</code> (<a href="client.html#closing-the-client">Closing the
+client</a>).</p>
+<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+val endpointWithAsyncQlog = quicEndpointConfig { observability { qlog = AsyncQlogSink(DirectoryQlogSink(qlogDir), sampleEvery = 10) } }
 </code></pre>
 <h2 id="the-sans-io-core-directly">The sans-IO core directly</h2>
 <p><code>ConnectionCore</code> has no coroutines and no sockets (ADR-0004): <code>handleDatagram</code> feeds it a received datagram,
 <code>poll</code> fills a <code>PacketBatch</code> with what it wants to send, <code>nextTimeoutOrNever</code>/<code>onTimeout</code> drive its one timer, <code>nextEvent</code>
 drains application-visible events. A caller with its own loop (for example a real-time protocol with its own
 scheduler) can drive it directly instead of going through <code>QuicEndpoint</code>.</p>
-<pre><code class="language-kotlin">// guide:quic:core-loop
-@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
 val core = ConnectionCore.client(quic, tlsClientConfig, KslQuicCrypto, remote, Random, now)
 val out = PacketBatch(capacity = 4)
 try {

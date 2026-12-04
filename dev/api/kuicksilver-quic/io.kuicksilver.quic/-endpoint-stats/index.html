@@ -31,7 +31,7 @@
 <script type="text/javascript" src="../../../scripts/main.js" defer></script>
 <script type="text/javascript" src="../../../scripts/prism.js" async></script>
 <script type="text/javascript" src="../../../ui-kit/ui-kit.min.js" defer></script></head>
-<body><div class="snapshot" style="background:#fff8c5;color:#3b2300;padding:8px 16px;font:14px/1.5 sans-serif;border-bottom:1px solid #d4a72c" role="note"><strong>Development snapshot</strong> of <code>612511494c503adf8ad86282557ae3f808ee935c</code> (2026-11-20T09:32:18Z), not a release.</div>
+<body><div class="snapshot" style="background:#fff8c5;color:#3b2300;padding:8px 16px;font:14px/1.5 sans-serif;border-bottom:1px solid #d4a72c" role="note"><strong>Development snapshot</strong> of <code>049a0b9c352a483102ce1e6d70d8cd15d31599a1</code> (2026-12-03T18:25:36Z), not a release.</div>
 
 <div class="root">
     <header class="navigation theme-dark" id="navigation-wrapper" role="banner">
@@ -95,7 +95,7 @@
   <div class="breadcrumbs"><a href="../../index.html">kuicksilver-quic</a><span class="delimiter">/</span><a href="../index.html">io.kuicksilver.quic</a><span class="delimiter">/</span><span class="current">EndpointStats</span></div>
   <div class="cover ">
     <h1 class="cover"><span>Endpoint</span><wbr><span><span>Stats</span></span></h1>
-    <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">class </span><a href="index.html">EndpointStats</a><span class="source-link-wrapper"><span class="source-link" data-element-type="source-link">(<a href="https://github.com/kuicksilver/kuicksilver/blob/612511494c503adf8ad86282557ae3f808ee935c/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/EndpointStats.kt#L13">source</a>)</span></span></div><p class="paragraph">A snapshot of an endpoint's stateless work, admission outcomes and connection lifecycle; every counter counts since the endpoint started. <code class="lang-kotlin">QuicEndpoint.stats</code> sums it over every loop of the endpoint (docs/guide/quic.md, "Observability"). The loops keep plain counters, so taking a snapshot allocates this object only and costs nothing per packet; values are read without a lock and may lag the loops by a few events.</p></div></div>
+    <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">class </span><a href="index.html">EndpointStats</a><span class="source-link-wrapper"><span class="source-link" data-element-type="source-link">(<a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/EndpointStats.kt#L13">source</a>)</span></span></div><p class="paragraph">A snapshot of an endpoint's stateless work, admission outcomes and connection lifecycle; every counter counts since the endpoint started. <code class="lang-kotlin">QuicEndpoint.stats</code> sums it over every loop of the endpoint (docs/guide/quic.md, "Observability"). The loops keep plain counters, so taking a snapshot allocates this object only and costs nothing per packet; values are read without a lock and may lag the loops by a few events.</p></div></div>
   </div>
   <div class="tabbedcontent">
     <div class="tabs-section" tabs-section="tabs-section"><button class="section-tab" data-active="" data-togglable="CONSTRUCTOR,TYPE,PROPERTY,FUNCTION">Members</button></div>
@@ -247,7 +247,7 @@
                   </span></span></div>
               <div>
                 <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">val </span><a href="datagrams-dropped-queue.html">datagramsDroppedQueue</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></div><div class="brief "><p class="paragraph">Datagrams dropped because a bounded queue was full: the Initial admission queue (<code class="lang-kotlin">initialQueueCap</code>) or a loop's queue of datagrams forwarded by another loop.</p></div></div></div>
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">val </span><a href="datagrams-dropped-queue.html">datagramsDroppedQueue</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></div><div class="brief "><p class="paragraph">Datagrams dropped because a bounded queue was full: the Initial admission queue (<code class="lang-kotlin">expert { initialAdmissionQueue }</code>) or a loop's queue of datagrams forwarded by another loop.</p></div></div></div>
                 </div>
               </div>
             </div>
@@ -323,6 +323,21 @@
               <div>
                 <div class="title">
                   <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">val </span><a href="datagrams-sent.html">datagramsSent</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></div><div class="brief "><p class="paragraph">UDP datagrams handed to the endpoint's sockets, stateless answers included.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1663174248%2FProperties%2F42191490" anchor-label="datagramsSkippedNoDf" id="1663174248%2FProperties%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="datagrams-skipped-no-df.html"><span>datagrams</span><wbr><span>Skipped</span><wbr><span>No</span><wbr><span><span>Df</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1663174248%2FProperties%2F42191490"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">val </span><a href="datagrams-skipped-no-df.html">datagramsSkippedNoDf</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></div><div class="brief "><p class="paragraph">Datagrams not sent because the socket cannot set Don't Fragment for their destination's address family (no DF, no QUIC: RFC 9000 section 14; <a href="../-quic-endpoint/no-dont-fragment-family.html">QuicEndpoint.noDontFragmentFamily</a>); not counted in <a href="datagrams-sent.html">datagramsSent</a>. Their path closes, or their connection ends, at once, so their packets leave loss and congestion state with it.</p></div></div></div>
                 </div>
               </div>
             </div>

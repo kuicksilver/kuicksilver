@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quickstart - Kuicksilver 0.3.0-SNAPSHOT</title>
+<meta name="robots" content="noindex">
+<style>
+:root { --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --code: #f6f8fa; --link: #0969da; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --code: #151b23; --link: #4493f8; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI",
+  "Noto Sans", Helvetica, Arial, sans-serif; }
+a { color: var(--link); }
+header { border-bottom: 1px solid var(--line); padding: 12px 16px; display: flex; gap: 16px; flex-wrap: wrap; align-items: baseline; }
+header .name { font-weight: 600; color: var(--fg); text-decoration: none; }
+header .version { color: var(--muted); }
+.layout { display: flex; max-width: 1280px; margin: 0 auto; }
+nav.pages { flex: 0 0 220px; padding: 16px; border-right: 1px solid var(--line); }
+nav.pages ul { list-style: none; padding: 0; margin: 0; }
+nav.pages li { margin: 4px 0; }
+nav.pages .current { font-weight: 600; }
+main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; }
+pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 85%; }
+pre { background: var(--code); padding: 12px 16px; overflow-x: auto; border-radius: 6px; }
+:not(pre) > code { background: var(--code); padding: 0.1em 0.3em; border-radius: 4px; }
+table { border-collapse: collapse; display: block; overflow-x: auto; }
+th, td { border: 1px solid var(--line); padding: 6px 12px; vertical-align: top; }
+blockquote { margin: 0; padding: 0 16px; color: var(--muted); border-left: 4px solid var(--line); }
+li.task { list-style: none; }
+h1, h2, h3 { line-height: 1.25; }
+.snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px 16px; }
+@media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } }
+h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
+@media (max-width: 760px) { .layout { display: block; } nav.pages { border-right: 0; border-bottom: 1px solid var(--line); }
+  main { padding: 16px; } }
+</style>
+</head>
+<body>
+<header><a class="name" href="../../index.html">Kuicksilver</a><span class="version">0.3.0-SNAPSHOT</span><a href="../../index.html">Home</a> <a href="../guide/index.html">Guide</a> <a href="../api/index.html">API reference</a></header>
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>049a0b9c352a483102ce1e6d70d8cd15d31599a1</code> (2026-12-03T18:25:36Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="layout"><nav class="pages"><ul><li><a href="index.html">Guide</a></li><li class="current"><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li><li><a href="server.html">Ktor server engine</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="zero-rtt.html">0-RTT</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="glossary.html">Glossary</a></li><li><a href="configuration.html">Configuration reference</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul></nav><main>
+<h1 id="quickstart">Quickstart</h1>
+<p><strong>What this page is for.</strong> A first HTTP/3 server with the Ktor server engine and a first HTTP/3 request with the Ktor
+client engine, on your machine: the dependencies, a local test certificate, the server, the client, and what each does
+without configuring anything. Every Kotlin block on this page compiles with no opt-in (stable API only).</p>
+<h2 id="1-add-the-dependencies">1. Add the dependencies</h2>
+<p>You need Kotlin 2.3 or newer (Kotlin/Native: 2.4.x), JVM 17 or newer (Android: <code>minSdk</code> 24; iOS 15) and Ktor 3.6.x:
+another Ktor version fails when the engine is created (<a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/install.md#supported-ktor-versions">Install: Supported Ktor
+versions</a>).</p>
+<p><strong>0.3.0 is the release in preparation and not published yet.</strong> A release candidate, 0.3.0-rc1, will be on Maven
+Central first. Until then the block below does not resolve: build the library from a checkout and depend on
+<code>0.3.0-SNAPSHOT</code> with <code>mavenLocal()</code>, which needs Docker (and Xcode on macOS) even for a JVM application
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/install.md#versions">Install: Versions</a> has the commands).</p>
+<!-- guide-sync: not compiled (a Gradle build script) -->
+<pre><code class="language-kotlin">// build.gradle.kts
+dependencies {
+    implementation(platform(&quot;io.kuicksilver:kuicksilver-bom:0.3.0&quot;))
+    implementation(platform(&quot;io.ktor:ktor-bom:3.6.1&quot;))
+    implementation(&quot;io.kuicksilver:kuicksilver-ktor-client&quot;) // the client engine
+    implementation(&quot;io.kuicksilver:kuicksilver-ktor-server&quot;) // the server engine
+    implementation(&quot;io.ktor:ktor-server-core&quot;)
+}
+</code></pre>
+<p>Android, Kotlin Multiplatform with iOS and Kotlin/Native setups: <a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/install.md#gradle">Install: Gradle</a>.</p>
+<h2 id="2-a-server">2. A server</h2>
+<p>The server needs a certificate chain and its private key as PEM files. To try it locally, make a test CA and a
+certificate for <code>localhost</code> with an OpenSSL 3 command line (on macOS <code>/usr/bin/openssl</code> is LibreSSL, which lacks
+<code>-copy_extensions</code>: use Homebrew's <code>openssl</code>):</p>
+<pre><code class="language-sh">openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout ca.key -out ca.pem -days 30 \
+  -subj &quot;/CN=Local test CA&quot; -addext &quot;basicConstraints=critical,CA:TRUE&quot; -addext &quot;keyUsage=critical,keyCertSign&quot;
+openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout privkey.pem -out server.csr \
+  -subj &quot;/CN=localhost&quot; -addext &quot;subjectAltName=DNS:localhost,IP:127.0.0.1,IP:::1&quot; -addext &quot;extendedKeyUsage=serverAuth&quot;
+openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -days 30 -copy_extensions copy -out fullchain.pem
+</code></pre>
+<p><strong>The key must be unencrypted PKCS#8</strong>: its file starts with <code>-----BEGIN PRIVATE KEY-----</code>, as the commands above write
+it. A key that starts with <code>BEGIN EC PRIVATE KEY</code> or <code>BEGIN RSA PRIVATE KEY</code> fails the start with <code>TlsException.Config</code>
+(&quot;expected exactly one PKCS#8 PRIVATE KEY block&quot;); convert it once with
+<code>openssl pkcs8 -topk8 -nocrypt -in key.pem -out privkey.pem</code>.</p>
+<p>The imports of this page's server code, then the server:</p>
+<pre><code class="language-kotlin">import io.ktor.server.engine.embeddedServer
+import io.ktor.server.request.httpVersion
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.get
+import io.ktor.server.routing.routing
+import io.kuicksilver.ktor.server.Kuicksilver
+</code></pre>
+<pre><code class="language-kotlin">fun main() {
+    embeddedServer(Kuicksilver, configure = {
+        tls { pemFiles(&quot;fullchain.pem&quot;, &quot;privkey.pem&quot;) } // the key: unencrypted PKCS#8, &quot;BEGIN PRIVATE KEY&quot;
+        tlsConnector { port = 8443 } // TCP 8443: HTTP/2 and HTTP/1.1; UDP 8443: HTTP/3
+    }) {
+        routing {
+            get(&quot;/&quot;) { call.respondText(&quot;Hello over ${call.request.httpVersion}\n&quot;) }
+        }
+    }.start(wait = true)
+}
+</code></pre>
+<p>Check it with curl (<code>--http3-only</code> needs a curl built with HTTP/3: <code>curl --version</code> lists <code>HTTP3</code>):</p>
+<pre><code class="language-sh">curl --cacert ca.pem -i https://localhost:8443/              # Hello over HTTP/2, and alt-svc: h3=&quot;:8443&quot;; ma=86400
+curl --cacert ca.pem --http3-only https://localhost:8443/    # Hello over HTTP/3
+</code></pre>
+<p>Without configuring anything, the server speaks HTTP/2 and HTTP/1.1 on TCP and HTTP/3 on UDP of the same port, announces
+HTTP/3 with <code>Alt-Svc</code>, allows TLS 1.3 only (TLS 1.2 for old clients: <code>tls { versions }</code>), logs through Ktor's application
+log, and keeps 0-RTT and WebTransport off. A <code>tlsConnector</code> without a <code>host</code> listens on every interface, IPv6 and IPv4;
+Ktor's own <code>embeddedServer(..., port = ...)</code> connector listens on IPv4 <code>0.0.0.0</code> only.</p>
+<p><strong>On a real host</strong>, certbot's <code>fullchain.pem</code> and <code>privkey.pem</code> take the place of the test files, with port 443:</p>
+<ul>
+<li>Open the port for <strong>both TCP and UDP</strong> in the firewall and the cloud security group: with UDP closed, clients
+quietly stay on HTTP/2.</li>
+<li>Port 443 needs root, or the capability to bind it: run the server as its own user with <code>CAP_NET_BIND_SERVICE</code>
+(systemd: <code>AmbientCapabilities=CAP_NET_BIND_SERVICE</code>).</li>
+<li>certbot's <code>privkey.pem</code> is readable by root only. Give the server's user read access (a group with read access to
+<code>/etc/letsencrypt/live</code> and <code>/etc/letsencrypt/archive</code>, or an ACL), or copy the files where it can read them from a
+certbot deploy hook; <code>tls { reloadInterval }</code> picks up each renewal.</li>
+</ul>
+<p>More in <a href="deployment.html">Deploying the HTTP/3 server</a> (Docker, Kubernetes, load balancers) and, for the same server from
+<code>application.conf</code>, <a href="server-config-file.html">Configuration file (EngineMain)</a>.</p>
+<h2 id="3-a-client">3. A client</h2>
+<p>The imports of this page's client code:</p>
+<pre><code class="language-kotlin">import io.ktor.client.HttpClient
+import io.ktor.client.request.get
+import io.kuicksilver.ktor.client.Kuicksilver
+import io.kuicksilver.tls.TrustConfig
+import kotlinx.coroutines.delay
+import kotlin.time.Duration.Companion.seconds
+</code></pre>
+<p>The client below talks to the server of step 2, which surely announces HTTP/3, and trusts the test CA:</p>
+<pre><code class="language-kotlin">suspend fun main() {
+    val client = HttpClient(Kuicksilver) { // name the engine: HttpClient() alone may pick another one
+        engine { tls { trust = TrustConfig.fromPemFile(&quot;ca.pem&quot;) } }
+    }
+    repeat(3) {
+        println(client.get(&quot;https://localhost:8443/&quot;).version) // HTTP/2.0, then HTTP/3.0 from about the third request
+        delay(1.seconds)
+    }
+    client.close()
+}
+</code></pre>
+<ul>
+<li><strong>Name the engine.</strong> <code>HttpClient()</code> without an argument takes the engine Ktor finds first, and the OkHttp, Android, Java,
+Apache and Jetty engines come before Kuicksilver on the JVM and Android. In an app that already has <code>ktor-client-okhttp</code>,
+it is OkHttp that answers, silently (<a href="troubleshooting.html#httpclient-uses-another-engine">troubleshooting</a>).</li>
+<li><strong>HTTP/3 starts after the first request.</strong> The first request to a host goes over TCP, and its response announces
+HTTP/3 in an <code>Alt-Svc</code> header field. The second request races HTTP/3 against the TCP connection that is already open,
+and TCP usually wins that one; from about the third request on, the HTTP/3 connection serves the requests. Your own API
+can skip the TCP-only start with <code>engine { http3 { hints = setOf(HostPort(&quot;api.example.com&quot;, 443)) } }</code> (<code>HostPort</code> is
+<code>io.kuicksilver.ktor.client.HostPort</code>; <a href="configuration.html#first-screen-ktor-client">configuration: first screen</a>).</li>
+<li><strong>A public host.</strong> Drop the <code>engine { }</code> block, which trusts only the test CA: the client then trusts the platform's
+store. If every response stays <code>HTTP/2.0</code>, the host does not announce HTTP/3 or UDP does not get through:
+<a href="troubleshooting.html#the-ktor-client-never-uses-http3-or-stops-using-it">troubleshooting</a> tells which.</li>
+<li><strong>Keep one client.</strong> Create the <code>HttpClient</code> once and share it: it holds the connections, what it learned from <code>Alt-Svc</code>
+and the TLS session tickets.</li>
+</ul>
+<p>Without configuring anything, the client falls back to TCP when HTTP/3 fails, speaks HTTP/2 or HTTP/1.1 over TCP, offers
+TLS 1.2 and 1.3 with the platform's trust store (TLS 1.2 with ECDHE key exchange and AEAD ciphers only; TLS 1.3 only is
+<code>tls { versions = TlsVersions.Tls13 }</code>), tries IPv6 and IPv4 addresses (Happy Eyeballs), logs warnings and up through the platform's
+logger (SLF4J on the JVM, standard error when no SLF4J binding is on the class path; Logcat on Android; <code>NSLog</code> on
+Apple platforms),
+and keeps 0-RTT and connection migration off.</p>
+<h2 id="next-steps">Next steps</h2>
+<ul>
+<li>The options most applications set, one table per engine: <a href="configuration.html#first-screen">configuration: first screen</a>,
+and which setting controls what: <a href="configuration.html#which-setting-controls-what">Which setting controls what</a>.</li>
+<li>The client in an app: timeouts, a private CA, Android and iOS: <a href="client.html">Ktor client engine</a>; pins and client
+certificates: <a href="engine-tls.html">TLS in the Ktor engines</a>.</li>
+<li>Coming from OkHttp or Retrofit: <a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a>; from another Ktor engine:
+<a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a>.</li>
+<li>Words such as origin, alternative and route: the <a href="glossary.html">glossary</a>.</li>
+</ul>
+
+</main></div>
+</body>
+</html>

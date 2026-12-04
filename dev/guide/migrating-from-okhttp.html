@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Migrating from OkHttp and Retrofit - Kuicksilver 0.3.0-SNAPSHOT</title>
+<meta name="robots" content="noindex">
+<style>
+:root { --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --code: #f6f8fa; --link: #0969da; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --code: #151b23; --link: #4493f8; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI",
+  "Noto Sans", Helvetica, Arial, sans-serif; }
+a { color: var(--link); }
+header { border-bottom: 1px solid var(--line); padding: 12px 16px; display: flex; gap: 16px; flex-wrap: wrap; align-items: baseline; }
+header .name { font-weight: 600; color: var(--fg); text-decoration: none; }
+header .version { color: var(--muted); }
+.layout { display: flex; max-width: 1280px; margin: 0 auto; }
+nav.pages { flex: 0 0 220px; padding: 16px; border-right: 1px solid var(--line); }
+nav.pages ul { list-style: none; padding: 0; margin: 0; }
+nav.pages li { margin: 4px 0; }
+nav.pages .current { font-weight: 600; }
+main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; }
+pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 85%; }
+pre { background: var(--code); padding: 12px 16px; overflow-x: auto; border-radius: 6px; }
+:not(pre) > code { background: var(--code); padding: 0.1em 0.3em; border-radius: 4px; }
+table { border-collapse: collapse; display: block; overflow-x: auto; }
+th, td { border: 1px solid var(--line); padding: 6px 12px; vertical-align: top; }
+blockquote { margin: 0; padding: 0 16px; color: var(--muted); border-left: 4px solid var(--line); }
+li.task { list-style: none; }
+h1, h2, h3 { line-height: 1.25; }
+.snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px 16px; }
+@media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } }
+h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
+@media (max-width: 760px) { .layout { display: block; } nav.pages { border-right: 0; border-bottom: 1px solid var(--line); }
+  main { padding: 16px; } }
+</style>
+</head>
+<body>
+<header><a class="name" href="../../index.html">Kuicksilver</a><span class="version">0.3.0-SNAPSHOT</span><a href="../../index.html">Home</a> <a href="../guide/index.html">Guide</a> <a href="../api/index.html">API reference</a></header>
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>049a0b9c352a483102ce1e6d70d8cd15d31599a1</code> (2026-12-03T18:25:36Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="layout"><nav class="pages"><ul><li><a href="index.html">Guide</a></li><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li><li><a href="server.html">Ktor server engine</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="zero-rtt.html">0-RTT</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li><li class="current"><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="glossary.html">Glossary</a></li><li><a href="configuration.html">Configuration reference</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul></nav><main>
+<h1 id="migrating-from-okhttp-and-retrofit">Migrating from OkHttp and Retrofit</h1>
+<p><strong>What this page is for.</strong> Moving an Android or JVM app that calls OkHttp directly, or through Retrofit, to the Ktor
+client with the Kuicksilver engine: what replaces each OkHttp setting, pinning, timeouts, interceptors, and what is
+different. Coming from Ktor's own OkHttp engine (<code>HttpClient(OkHttp)</code>) is only an engine swap: <a href="migrating-ktor-engines.html">Migrating from another
+Ktor engine</a>.</p>
+<p><strong>Before you start</strong></p>
+<ul>
+<li>Kuicksilver is an engine for the <strong>Ktor client</strong>, not a transport for OkHttp. There is no adapter in either direction:
+OkHttp cannot send its calls through Kuicksilver, and Kuicksilver does not implement OkHttp's <code>Call.Factory</code>,
+<code>Interceptor</code> or <code>EventListener</code>. Moving means moving your calls to <code>HttpClient</code>. Code that keeps an <code>OkHttpClient</code>
+keeps working as before, without HTTP/3, so both can live in one app while you move it piece by piece. An OkHttp and
+Retrofit bridge is planned for 0.4.0 (<a href="#retrofit">Retrofit</a>).</li>
+<li>Dependencies as in the <a href="quickstart.html#1-add-the-dependencies">Quickstart</a> (the client engine and Ktor 3.6.x). The
+Ktor plugins below (<code>HttpTimeout</code>, <code>HttpRequestRetry</code>, <code>HttpCookies</code>, <code>HttpCache</code>) are in <code>ktor-client-core</code>.</li>
+<li>Every Kuicksilver block on this page compiles with no opt-in (stable API only). <code>currentPin</code>, <code>backupPin</code> and <code>token()</code> stand
+for your own values: the pins of your server's keys (made as in <a href="#certificate-pinning">Certificate pinning</a>) and your
+access token.</li>
+</ul>
+<h2 id="the-same-client-side-by-side">The same client, side by side</h2>
+<p>An OkHttp client as many apps build it:</p>
+<!-- guide-sync: not compiled (OkHttp code, for comparison) -->
+<pre><code class="language-kotlin">val client = OkHttpClient.Builder()
+    .connectTimeout(10, TimeUnit.SECONDS)
+    .readTimeout(15, TimeUnit.SECONDS)
+    .writeTimeout(15, TimeUnit.SECONDS)
+    .callTimeout(60, TimeUnit.SECONDS)
+    .certificatePinner(CertificatePinner.Builder().add(&quot;api.example.com&quot;, currentPin, backupPin).build())
+    .connectionPool(ConnectionPool(5, 5, TimeUnit.MINUTES))
+    .cookieJar(cookieJar)
+    .cache(Cache(cacheDir, 10L * 1024 * 1024))
+    .addInterceptor { chain -&gt;
+        chain.proceed(chain.request().newBuilder().header(&quot;Authorization&quot;, &quot;Bearer ${token()}&quot;).build())
+    }
+    .build()
+</code></pre>
+<p>The same with Kuicksilver. The imports:</p>
+<pre><code class="language-kotlin">import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpRequestRetry
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.api.createClientPlugin
+import io.ktor.client.plugins.cache.HttpCache
+import io.ktor.client.plugins.cookies.HttpCookies
+import io.ktor.client.request.get
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
+import io.kuicksilver.ktor.client.Kuicksilver
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+</code></pre>
+<pre><code class="language-kotlin">val client = HttpClient(Kuicksilver) {
+    engine {
+        connectTimeout = 10.seconds   // connectTimeout
+        socketTimeout = 15.seconds    // readTimeout and writeTimeout: time without progress
+        tls {
+            pins { add(&quot;api.example.com&quot;, currentPin, backupPin) }   // certificatePinner: same patterns, same &quot;sha256/...&quot; text
+        }
+        pool {
+            maxIdleConnectionsPerRoute = 5   // connectionPool(ConnectionPool(5, 5, MINUTES))
+            idleTimeout = 5.minutes
+        }
+    }
+    install(HttpTimeout) {
+        requestTimeoutMillis = 60_000   // callTimeout
+    }
+    install(HttpRequestRetry) {   // your own retries: GET only, a POST is never sent twice
+        retryOnExceptionIf(maxRetries = 2) { request, _ -&gt; request.method == HttpMethod.Get }
+    }
+    install(HttpCookies)   // cookieJar
+    install(HttpCache)     // cache, in memory
+    install(createClientPlugin(&quot;BearerHeader&quot;) {
+        // addInterceptor: an application interceptor that sets a header
+        onRequest { request, _ -&gt; request.headers[HttpHeaders.Authorization] = &quot;Bearer ${token()}&quot; }
+    })
+}
+</code></pre>
+<p>A call is a <code>suspend</code> function instead of <code>execute()</code> or <code>enqueue()</code>; cancel it by cancelling its coroutine:</p>
+<pre><code class="language-kotlin">val body = client.get(&quot;https://api.example.com/users/42&quot;).bodyAsText()   // a non-2xx status does not throw
+</code></pre>
+<p>As with OkHttp, a 404 or 500 is a response, not an exception; <code>expectSuccess = true</code> in the <code>HttpClient { }</code> block makes
+Ktor throw for them. Create the client once and share it, as with OkHttp.</p>
+<h2 id="setting-by-setting">Setting by setting</h2>
+<table>
+<thead>
+<tr>
+<th>OkHttp</th>
+<th>Kuicksilver and Ktor</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>connectTimeout</code></td>
+<td><code>HttpTimeout</code>'s <code>connectTimeoutMillis</code>, else <code>engine { connectTimeout }</code></td>
+<td><code>HttpTimeout</code>'s wins when set; covers DNS, the pool wait, TCP and TLS or the QUIC handshake; 10 s by default, as OkHttp's</td>
+</tr>
+<tr>
+<td><code>readTimeout</code>, <code>writeTimeout</code></td>
+<td><code>engine { socketTimeout }</code>, or <code>HttpTimeout</code>'s <code>socketTimeoutMillis</code>, which wins</td>
+<td>one inactivity timeout for both directions, 10 s by default, as OkHttp's; <code>null</code> for none; not applied to WebSocket sessions and SSE by default (<a href="client.html#timeouts">Timeouts</a>)</td>
+</tr>
+<tr>
+<td><code>callTimeout</code></td>
+<td><code>HttpTimeout</code>'s <code>requestTimeoutMillis</code>, or <code>withTimeout { }</code> around the call</td>
+<td><code>requestTimeoutMillis</code> holds for each request sent (a redirect or a retry starts it again); OkHttp's covers the whole call, as <code>withTimeout</code> does</td>
+</tr>
+<tr>
+<td><code>connectionSpecs</code> (TLS versions, suites)</td>
+<td><code>engine { tls { versions; cipherSuites } }</code></td>
+<td>TLS 1.2 and 1.3 by default, as OkHttp's; TLS 1.2 only with ECDHE key exchange and AEAD suites (OkHttp's default also takes some CBC suites); <code>versions = TlsVersions.Tls13</code> for TLS 1.3 only (the default is <code>TlsVersions.Tls12And13</code>); HTTP/3 is always TLS 1.3</td>
+</tr>
+<tr>
+<td><code>certificatePinner</code></td>
+<td><code>tls { pins { add(&quot;api.example.com&quot;, pin1, pin2) } }</code></td>
+<td>the same patterns (<code>*.</code>, <code>**.</code>) and <code>sha256/&lt;base64&gt;</code> text, per host; see <a href="#certificate-pinning">Certificate pinning</a> for the differences</td>
+</tr>
+<tr>
+<td><code>sslSocketFactory</code> with your own <code>X509TrustManager</code></td>
+<td><code>tls { trust = TrustConfig.fromPemFile(caPath) }</code> (or <code>fromPem(caPem)</code>); on the JVM <code>TrustConfig.fromTrustManager(trustManager)</code></td>
+<td>a private CA, which replaces the platform's roots; <a href="engine-tls.html#your-own-ca">Your own CA</a>, and <a href="tls.html#trust">TLS: Trust</a> for every variant</td>
+</tr>
+<tr>
+<td><code>sslSocketFactory</code> with a <code>KeyManager</code> (a client certificate)</td>
+<td><code>tls { identity = TlsIdentity.fromPem(…) }</code>; on the JVM <code>TlsIdentity.fromKeyStore</code> or <code>fromPkcs12</code></td>
+<td><a href="engine-tls.html#mutual-tls-client-certificates">Mutual TLS</a></td>
+</tr>
+<tr>
+<td><code>hostnameVerifier</code></td>
+<td>none</td>
+<td>the host name is always checked (RFC 9525); <code>TrustConfig.ExpectedName</code> checks another name</td>
+</tr>
+<tr>
+<td><code>connectionPool</code></td>
+<td><code>engine { pool { } }</code></td>
+<td>the pool belongs to one <code>HttpClient</code>: two clients never share connections, where OkHttp clients made with <code>newBuilder()</code> share one pool; <a href="client.html#connection-pool">Connection pool</a> compares the defaults</td>
+</tr>
+<tr>
+<td><code>dispatcher.maxRequests</code>, <code>maxRequestsPerHost</code></td>
+<td><code>pool { maxConnections; maxConnectionsPerRoute }</code></td>
+<td>these limit connections, not requests; HTTP/2 and HTTP/3 carry many requests on one</td>
+</tr>
+<tr>
+<td><code>protocols(listOf(Protocol.HTTP_1_1))</code></td>
+<td><code>engine { http2 { enabled = false }; http3 { enabled = false } }</code></td>
+<td>HTTP/2 and HTTP/3 are both on by default; <code>http2 { enabled = false }</code> alone still lets HTTP/3 in</td>
+</tr>
+<tr>
+<td><code>retryOnConnectionFailure</code></td>
+<td>built in</td>
+<td>the engine repeats an idempotent request once when a pooled connection turns out closed; a request HTTP/3 failed goes over TCP when it cannot have reached the server, or when it is idempotent and its body can be sent again; anything else: <code>HttpRequestRetry</code>, whose <code>retryOnException</code> repeats every method, POST included</td>
+</tr>
+<tr>
+<td><code>followRedirects</code>, <code>followSslRedirects</code></td>
+<td><code>followRedirects</code> in <code>HttpClient { }</code> (Ktor's <code>HttpRedirect</code>)</td>
+<td>on by default; Ktor follows redirects of GET and HEAD only and never from <code>https</code> to <code>http</code>, where OkHttp turns a POST into a GET on 301, 302 and 303</td>
+</tr>
+<tr>
+<td><code>addInterceptor</code></td>
+<td>a client plugin: <code>createClientPlugin</code> (<code>onRequest</code>, <code>onResponse</code>), or <code>plugin(HttpSend).intercept</code> to send again</td>
+<td>Ktor's custom client plugins; give yours a name of its own (Ktor's <code>Auth</code> plugin exists)</td>
+</tr>
+<tr>
+<td><code>HttpLoggingInterceptor</code></td>
+<td>Ktor's <code>Logging</code> plugin (<code>ktor-client-logging</code>)</td>
+<td></td>
+</tr>
+<tr>
+<td><code>addNetworkInterceptor</code></td>
+<td>none</td>
+<td>there is no hook between the engine and the wire; to observe, use the event listener (next row)</td>
+</tr>
+<tr>
+<td><code>eventListener</code></td>
+<td><code>engine { observability { eventListener } }</code> (experimental)</td>
+<td><code>KuicksilverEventListener</code>: <code>callStart</code>, <code>callEnd</code>, <code>callFailed</code>, <code>dnsStart</code>, <code>dnsEnd</code>, <code>connectionAcquired</code> and more (<a href="observability.html">Observability</a>)</td>
+</tr>
+<tr>
+<td><code>authenticator</code> (answers 401)</td>
+<td>Ktor's <code>Auth</code> plugin (<code>ktor-client-auth</code>)</td>
+<td></td>
+</tr>
+<tr>
+<td><code>proxy</code>, <code>proxySelector</code></td>
+<td>Ktor's <code>proxy</code>; <code>engine { proxies { resolver } }</code> (experimental)</td>
+<td>the system proxy settings are used by default; HTTP/3 never goes through an HTTP or SOCKS proxy, only through a CONNECT-UDP one (<a href="client-proxies.html#proxies">Proxies</a>)</td>
+</tr>
+<tr>
+<td><code>proxyAuthenticator</code></td>
+<td><code>engine { proxies { credentials } }</code> (experimental)</td>
+<td>Basic credentials sent with the first request to the proxy; a 407 challenge is not answered, and Digest and NTLM are not supported</td>
+</tr>
+<tr>
+<td><code>dns</code></td>
+<td><code>engine { network { dns } }</code> (experimental)</td>
+<td></td>
+</tr>
+<tr>
+<td><code>cookieJar</code></td>
+<td><code>install(HttpCookies)</code></td>
+<td>in memory by default; your own <code>CookiesStorage</code> to keep them</td>
+</tr>
+<tr>
+<td><code>cache</code></td>
+<td><code>install(HttpCache)</code></td>
+<td>in memory and without a size limit by default (OkHttp's <code>Cache</code> is on disk, with a maximum size); give it a storage of your own for anything large</td>
+</tr>
+<tr>
+<td><code>pingInterval</code></td>
+<td><code>install(WebSockets) { pingIntervalMillis }</code> for WebSockets; <code>engine { http2 { pingInterval } }</code> for HTTP/2 connections</td>
+<td></td>
+</tr>
+<tr>
+<td><code>MockWebServer</code> in tests</td>
+<td>Ktor's <code>MockEngine</code>, or a local Kuicksilver server</td>
+<td>a <code>MockEngine</code> test does not run Kuicksilver</td>
+</tr>
+<tr>
+<td>Android Network Security Config</td>
+<td>honoured with the default trust</td>
+<td>cleartext rules for <code>http://</code>; with <code>TrustConfig.Platform</code> (the default) its trust anchors and <code>&lt;pin-set&gt;</code> through the platform's <code>TrustManager</code> (<a href="tls.html#platform-trust">TLS: Platform trust</a>); another trust, <code>AnchoredCa</code> say, does not read them</td>
+</tr>
+<tr>
+<td>Android <code>minSdk</code></td>
+<td>24</td>
+<td>the AAR brings its native library for three ABIs, its R8 rules (applied as consumer rules) and the <code>INTERNET</code> and <code>ACCESS_NETWORK_STATE</code> permissions (merged into your manifest)</td>
+</tr>
+<tr>
+<td>app size</td>
+<td></td>
+<td>OkHttp is pure Kotlin; Kuicksilver brings a native library with OpenSSL inside: under 3,550,000 bytes for arm64-v8a (the release gate's limit), one per ABI (<a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/install.md#gradle">Install: Gradle</a>)</td>
+</tr>
+</tbody>
+</table>
+<h2 id="certificate-pinning">Certificate pinning</h2>
+<p>The pins are the same text as OkHttp's: <code>sha256/</code> and the base64 SHA-256 of the server's public key (SPKI). From the
+certificate file:</p>
+<pre><code class="language-sh">echo &quot;sha256/$(openssl x509 -in cert.pem -noout -pubkey | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | openssl base64)&quot;
+</code></pre>
+<p><code>CertificatePinner.Builder().add(pattern, pins…)</code> is <code>tls { pins { add(pattern, pins…) } }</code>: the same patterns (a host,
+<code>*.</code> for one label, <code>**.</code> for any number of labels), the same text, one match among the matching patterns' pins is
+enough, and the pins hold for HTTP/3 and the TCP fallback alike. The differences:</p>
+<ul>
+<li><strong>The leaf's key by default.</strong> OkHttp accepts a pin that matches any certificate of the chain; Kuicksilver matches the
+server's own certificate unless <code>scope = PinScope.AnyInValidatedChain</code> is set inside <code>pins { }</code>
+(<code>io.kuicksilver.tls.PinScope</code>), which gives OkHttp's behaviour (your intermediate CA's key, say).</li>
+<li><strong><code>sha1/</code> pins are refused</strong> when the client is built; use the <code>sha256/</code> pin of the same key (OkHttp's failure message
+lists both).</li>
+<li><strong>A request to <code>api.example.com.</code></strong> (with the trailing dot) is pinned as <code>api.example.com</code>; OkHttp would not pin it.</li>
+<li><strong>Connection coalescing</strong> (<code>pool { coalescing }</code>, off by default) shares a connection only between hosts with the same
+pins.</li>
+</ul>
+<p>The chain is still verified against <code>trust</code>, the pins come on top (<a href="engine-tls.html#certificate-pinning">Certificate pinning</a>).
+Pin a backup key you hold offline, or a key change locks the app out until it is updated. <code>TrustConfig.Pinned</code> pins
+every host of a client instead; it cannot be combined with <code>pins { }</code>.</p>
+<h2 id="what-is-different">What is different</h2>
+<ul>
+<li><strong>HTTP/3.</strong> The first request to a host goes over TCP (HTTP/2 or HTTP/1.1); once the server announced HTTP/3 with
+<code>Alt-Svc</code>, the next request races it against TCP, and the HTTP/3 connection serves the requests after that. <code>engine { http3 { hints } }</code> names your own API's hosts to use
+HTTP/3 from the first request (<a href="configuration.html#first-screen-ktor-client">configuration: first screen</a>).</li>
+<li><strong>Timeouts.</strong> 10 s to connect and 10 s without progress, as OkHttp's, and no call timeout. The socket timeout leaves
+WebSocket sessions, SSE and WebTransport alone by default; a long poll that waits longer sets its own per request
+(<a href="client.html#timeouts">Timeouts</a>).</li>
+<li><strong>Name the engine.</strong> <code>HttpClient()</code> without an argument picks the OkHttp, Android, Java, Apache or Jetty engine when
+one of them is on the class path. Write <code>HttpClient(Kuicksilver)</code>.</li>
+<li><strong>TLS.</strong> TLS 1.2 and 1.3, as with OkHttp, but TLS 1.2 only with ECDHE and AEAD suites: a server that offers only CBC
+or RSA key exchange suites fails the handshake (<a href="troubleshooting.html#a-ktor-client-call-failed-over-which-transport">troubleshooting</a>).</li>
+<li><strong>Ktor's version.</strong> Kuicksilver needs Ktor 3.6.x (<a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/install.md#supported-ktor-versions">Install: Supported Ktor versions</a>).</li>
+</ul>
+<h2 id="retrofit">Retrofit</h2>
+<p>Retrofit builds its calls on OkHttp, and Kuicksilver cannot be put under it today. A bridge that serves an
+<code>OkHttpClient</code>'s calls (and so Retrofit's) through Kuicksilver, <code>kuicksilver-okhttp</code>, is planned for 0.4.0; its shape is
+not final. Until then, three ways to go:</p>
+<ol>
+<li><strong>Keep Retrofit on OkHttp.</strong> Nothing changes and nothing breaks, and those calls get no HTTP/3. Move the calls that
+gain most (large downloads, calls on mobile networks) to a Ktor client first.</li>
+<li><strong>Ktorfit</strong>, a separate open-source project (not part of Kuicksilver, not tested by it): Retrofit-style annotated
+interfaces whose implementation is generated at compile time on top of a Ktor <code>HttpClient</code>, which can be
+<code>HttpClient(Kuicksilver)</code>. Your interfaces change little; check that the Ktorfit version you pick works with Ktor
+3.6.x.</li>
+<li><strong>Plain Ktor calls.</strong> Each interface method becomes a <code>suspend</code> function that calls the client; Retrofit's converters
+become Ktor's <code>ContentNegotiation</code> plugin (<code>ktor-client-content-negotiation</code> with <code>ktor-serialization-kotlinx-json</code>,
+say), <code>Call&lt;T&gt;</code> becomes a suspend call, <code>Response&lt;T&gt;</code> an <code>HttpResponse</code>.</li>
+</ol>
+<p>Not supported in 0.3.0: a Retrofit <code>callFactory</code> backed by Kuicksilver. None exists, and writing one means implementing
+OkHttp's <code>Call</code> on top of Ktor; we do not recommend it, and the 0.4.0 bridge is the planned way. Libraries that take an <code>OkHttpClient</code> (image loaders, SDKs)
+keep their own OkHttp; some image loaders can fetch through a Ktor client instead (Coil 3, for one, documents a Ktor-based network fetcher; check its current documentation).</p>
+
+</main></div>
+</body>
+</html>

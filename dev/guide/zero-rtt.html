@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>0-RTT - Kuicksilver 0.3.0-SNAPSHOT</title>
+<meta name="robots" content="noindex">
+<style>
+:root { --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --code: #f6f8fa; --link: #0969da; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --code: #151b23; --link: #4493f8; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI",
+  "Noto Sans", Helvetica, Arial, sans-serif; }
+a { color: var(--link); }
+header { border-bottom: 1px solid var(--line); padding: 12px 16px; display: flex; gap: 16px; flex-wrap: wrap; align-items: baseline; }
+header .name { font-weight: 600; color: var(--fg); text-decoration: none; }
+header .version { color: var(--muted); }
+.layout { display: flex; max-width: 1280px; margin: 0 auto; }
+nav.pages { flex: 0 0 220px; padding: 16px; border-right: 1px solid var(--line); }
+nav.pages ul { list-style: none; padding: 0; margin: 0; }
+nav.pages li { margin: 4px 0; }
+nav.pages .current { font-weight: 600; }
+main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; }
+pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 85%; }
+pre { background: var(--code); padding: 12px 16px; overflow-x: auto; border-radius: 6px; }
+:not(pre) > code { background: var(--code); padding: 0.1em 0.3em; border-radius: 4px; }
+table { border-collapse: collapse; display: block; overflow-x: auto; }
+th, td { border: 1px solid var(--line); padding: 6px 12px; vertical-align: top; }
+blockquote { margin: 0; padding: 0 16px; color: var(--muted); border-left: 4px solid var(--line); }
+li.task { list-style: none; }
+h1, h2, h3 { line-height: 1.25; }
+.snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px 16px; }
+@media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } }
+h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
+@media (max-width: 760px) { .layout { display: block; } nav.pages { border-right: 0; border-bottom: 1px solid var(--line); }
+  main { padding: 16px; } }
+</style>
+</head>
+<body>
+<header><a class="name" href="../../index.html">Kuicksilver</a><span class="version">0.3.0-SNAPSHOT</span><a href="../../index.html">Home</a> <a href="../guide/index.html">Guide</a> <a href="../api/index.html">API reference</a></header>
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>049a0b9c352a483102ce1e6d70d8cd15d31599a1</code> (2026-12-03T18:25:36Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="layout"><nav class="pages"><ul><li><a href="index.html">Guide</a></li><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li><li><a href="server.html">Ktor server engine</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="observability.html">Observability and diagnostics</a></li><li class="current"><a href="zero-rtt.html">0-RTT</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="glossary.html">Glossary</a></li><li><a href="configuration.html">Configuration reference</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul></nav><main>
+<h1 id="0-rtt">0-RTT</h1>
+<p><strong>What this page is for.</strong> Everything an application needs to decide whether to turn on 0-RTT, turn it on in the Ktor
+client and server engines, and check that it works. It is the one page about 0-RTT; the QUIC and HTTP/3 guides only
+name their own switches (<a href="#without-ktor">Without Ktor</a>).</p>
+<p><strong>Before you start</strong></p>
+<ul>
+<li>Words such as origin, alternative, route or race: the <a href="glossary.html">glossary</a>.</li>
+<li>0-RTT is experimental (<code>@ExperimentalKuicksilverApi</code>): the code on this page needs
+<code>@file:OptIn(ExperimentalKuicksilverApi::class)</code> (<a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/stability.md#stability-levels">stability</a>). The design is in
+<a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/adr/0015-0rtt-implementation.md">ADR-0015</a>.</li>
+<li>It exists only over HTTP/3 (QUIC). HTTP/2 and HTTP/1.1 over TCP never send or accept early data.</li>
+</ul>
+<h2 id="what-it-buys-and-what-it-costs">What it buys and what it costs</h2>
+<p>A client that connected to a server before holds a session ticket from it. With 0-RTT, the next connection carries the
+first requests in its first flight, one round trip earlier than a full handshake. Off by default on both sides.</p>
+<p>The price is <strong>replay</strong>: an attacker who recorded the client's first flight can send it to the server again (RFC 9846
+section 8), and the server runs the early requests a second time. So the server decides which requests may run early,
+and only requests that are safe to run twice may.</p>
+<p>0-RTT gains nothing when:</p>
+<ul>
+<li>the server has not turned it on (without it, a Kuicksilver server issues no QUIC session tickets at all);</li>
+<li>the client has no ticket yet: tickets live in memory in the <code>HttpClient</code> and are used once, so after an app start
+(or with a new <code>HttpClient</code>) the first connection to each server is a full handshake, and 0-RTT starts from the next
+connection. Keep one <code>HttpClient</code> for the life of the process;</li>
+<li>the requests are not GET, HEAD or OPTIONS without a body: everything else waits for the handshake anyway;</li>
+<li>the server asks for client certificates (mutual TLS), which 0-RTT cannot carry;</li>
+<li>the server's configuration changed since the ticket was issued: with other ALPN, transport limits or HTTP/3 SETTINGS
+the connection still resumes, in 1-RTT, and only its early data is refused; under another certificate the ticket
+resumes nothing and the handshake is a full one.</li>
+</ul>
+<h2 id="the-client">The client</h2>
+<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+val client = HttpClient(Kuicksilver) {
+    engine { http3 { earlyData { enabled = true } } }
+}
+</code></pre>
+<ul>
+<li>On a new HTTP/3 connection to a server it has a ticket for, the engine sends GET, HEAD and OPTIONS requests without a
+body in 0-RTT; other requests wait for the handshake.</li>
+<li>A <code>425 Too Early</code> is retried once after the handshake; when the server rejects 0-RTT as a whole, the early requests
+are repeated once on the same connection after its handshake. Neither counts in the diagnostics' <code>attempts</code>.</li>
+<li>The fallback stays intact. A 0-RTT connection wins the race against TCP at once only on a network where QUIC was
+already seen working; elsewhere it must complete its handshake first, so a network that drops UDP loses nothing. The
+connect timeout bounds its handshake: a request sent early on a path that went dark fails then and goes over TCP. A
+request that waited for the handshake was never sent when the handshake fails, and goes over TCP like any other.</li>
+<li>Each ticket is checked against the current <code>tls { trust }</code> before use, and all of them are dropped when the client
+closes. Nothing is written to disk.</li>
+</ul>
+<h2 id="the-server">The server</h2>
+<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+val server = embeddedServer(Kuicksilver, configure = {
+    tlsConnector {
+        tls { this.identity = identity }
+        port = 443
+    }
+    http3 { earlyData { enabled = true } }
+}) {
+    routing {
+        get(&quot;/&quot;) { call.respondText(&quot;early: ${call.request.receivedEarly}&quot;) }
+    }
+}
+</code></pre>
+<p>With <code>EngineMain</code>: <code>kuicksilver.http3.earlyData.enabled = true</code>. What happens to an early request depends on the
+early-data policy, <code>http3 { earlyData { policy } }</code>:</p>
+<ul>
+<li>Requests the policy calls <strong>replayable</strong> (GET, HEAD and OPTIONS by default) run at once, before the handshake
+completes, and <code>call.request.receivedEarly</code> is true for them.</li>
+<li>Every other early request waits for the handshake under the default policy, <code>Http3EarlyDataPolicy.WaitForHandshake()</code>.
+A replayed copy never completes the handshake (the attacker lacks the key), so it never runs.</li>
+<li><code>Http3EarlyDataPolicy.Reject425()</code> answers those with <code>425 Too Early</code> instead, without running the handler; the client
+repeats them after its handshake (RFC 8470 section 5.2). Replayable requests still run early under both policies.</li>
+<li>A server that asks for client certificates cannot accept 0-RTT: <code>earlyData { enabled = true }</code> with a
+<code>tls { clientAuth }</code> other than <code>None</code> fails the start.</li>
+</ul>
+<h3 id="what-must-not-run-early">What must not run early</h3>
+<p>Turn 0-RTT on only when every request the policy calls replayable is safe to execute twice. Check the handlers of
+GET, HEAD and OPTIONS (and of anything you add to <code>replayable</code>) for:</p>
+<ul>
+<li>state they change: counters, rate limits and quotas, &quot;mark as read&quot;, a cart, a vote;</li>
+<li>one-time things a GET consumes: a sign-in or password-reset link, an e-mail confirmation, a download token, a nonce;</li>
+<li>actions behind a GET: sign-in or sign-out, sending a message or a push notification, starting a job, a payment;</li>
+<li>records that must be exact: billing or audit entries written per request.</li>
+</ul>
+<p>An early request carries the same cookies and <code>Authorization</code> header as the original, so a replay is authorized too:
+authentication does not make a state-changing request safe. Reads are fine. When some GETs change state, narrow the
+policy instead of turning 0-RTT off, and check <code>receivedEarly</code> in handlers that cannot be moved:</p>
+<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+val policy = Http3EarlyDataPolicy.WaitForHandshake(replayable = { request -&gt;
+    request.method == &quot;GET&quot; &amp;&amp; request.path.orEmpty().startsWith(&quot;/static/&quot;)   // only these may run early
+})
+val narrowed = embeddedServer(Kuicksilver, configure = {
+    tlsConnector {
+        tls { this.identity = identity }
+        port = 443
+    }
+    http3 {
+        earlyData {
+            enabled = true
+            this.policy = policy
+        }
+    }
+}) {
+    routing {
+        get(&quot;/feed&quot;) {
+            if (call.request.receivedEarly) { /* a replay is possible here: no side effects */ }
+            call.respondText(&quot;feed&quot;)
+        }
+    }
+}
+</code></pre>
+<h3 id="behind-a-gateway">Behind a gateway</h3>
+<p>A CDN or reverse proxy that forwards a request it received in early data marks it <code>Early-Data: 1</code> (RFC 8470 section
+5.1), and such a request may be a replay whatever the state of the connection it arrives on. This holds with or
+without <code>earlyData { enabled }</code>: over HTTP/1.1 and HTTP/3 the engine sets <code>call.request.receivedEarly</code> for it and
+answers <code>425 Too Early</code> to any such request the policy does not call replayable (over HTTP/1.1: anything but GET, HEAD
+and OPTIONS), without running the handler; the gateway forwards the 425 and its client retries after its handshake.
+Gate side effects on <code>receivedEarly</code>, not on the TLS state of your own connection.</p>
+<h3 id="how-the-server-limits-replays">How the server limits replays</h3>
+<p>A replay can only repeat requests the policy runs early, and the server also limits how often and where:</p>
+<ol>
+<li><strong>A short window.</strong> A ticket's 0-RTT is accepted only while the ticket's age by the server's clock lies within
+[claimed − 1 s, claimed + 9 s] of the age the client claims (OpenSSL's fixed window, 10 s wide; RFC 9846 section 8.3),
+so a recorded flight is useless at most 10 s after the original.</li>
+<li><strong>Once per ticket, per process.</strong> A process-wide replay register remembers every ticket whose 0-RTT it accepted,
+for at least 20 seconds (longer than the window), and refuses that ticket's 0-RTT a second time. Every listener and
+every <code>http3 { endpoint { loops } }</code> loop of the process shares it. When it is full (it uses at most 1 MiB), 0-RTT is
+refused and the handshake goes on in 1-RTT: it fails closed.</li>
+<li><strong>The configuration that issued the ticket.</strong> A ticket allows 0-RTT only for the same ALPN, transport parameters and
+HTTP/3 SETTINGS (otherwise the connection resumes in 1-RTT without its early data), and resumes only under the
+certificate it was issued with, so after a <a href="engine-tls.html#certificate-rotation">certificate reload</a> old tickets resume
+nothing.</li>
+<li><strong>The handshake.</strong> A replayed flight never completes the handshake, so what waits for it, or got a 425, never runs
+from a replay.</li>
+</ol>
+<p><strong>Several processes.</strong> The register is per process. Session ticket keys are generated per process by default, so a
+ticket issued by one instance resumes nothing on another (the client just runs a full handshake there), and a replay
+sent to another instance gets no 0-RTT. With ticket keys shared between processes (<code>SessionTicketConfig.keys</code> in a
+<code>TlsConfig</code> of the QUIC API; the Ktor server engine always uses the keys its process generated), or a server restarted
+within the 10-second window with the same keys, a replayed flight can be accepted once per process: a replayable
+request may then run once more on each. Keep that in mind before calling a request replayable on a multi-instance
+deployment (<a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/spec/threat-model.md#38-0-rtt-and-replay">threat model 3.8</a>).</p>
+<h2 id="check-that-it-works">Check that it works</h2>
+<p>On the client, a connection listener hears the outcome of every connection that tried 0-RTT:</p>
+<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+observability {
+    connectionListener = object : ConnectionListener {
+        override fun onZeroRtt(connection: ConnectionInfo, outcome: ZeroRttOutcome) {
+            println(&quot;0-RTT to ${connection.remoteAddress}: $outcome&quot;)   // Accepted or Rejected
+        }
+    }
+}
+</code></pre>
+<p>(inside <code>engine { }</code>, next to <code>http3 { earlyData { } }</code>; the imports are <code>io.kuicksilver.quic.ConnectionListener</code>,
+<code>ConnectionInfo</code> and <code>ZeroRttOutcome</code>). No call means 0-RTT was not tried: the client had no ticket yet, or the server
+issues none. On the server, <code>call.request.receivedEarly</code> is true for a request that ran before the handshake completed.
+When it never happens, or is rejected: <a href="troubleshooting.html#0-rtt-is-rejected">troubleshooting: 0-RTT is rejected</a>.</p>
+<h2 id="without-ktor">Without Ktor</h2>
+<p>The same feature under the names of the lower layers; the rules above (replay, what must not run early, the server's
+limits) are the same:</p>
+<table>
+<thead>
+<tr>
+<th>Layer</th>
+<th>Client</th>
+<th>Server</th>
+<th>Guide</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Ktor engines</td>
+<td><code>engine { http3 { earlyData { enabled = true } } }</code></td>
+<td><code>http3 { earlyData { enabled = true; policy } }</code></td>
+<td>this page</td>
+</tr>
+<tr>
+<td>HTTP/3 API</td>
+<td><code>Http3Endpoint.connectEarly</code>, a request with <code>allowEarlyData = true</code></td>
+<td><code>quicServerConfig(tls) { acceptEarlyData = true }</code>, <code>Http3Settings.earlyData</code> (the policy)</td>
+<td><a href="http3.html#0-rtt-opt-in-experimental">HTTP/3: 0-RTT</a></td>
+</tr>
+<tr>
+<td>QUIC API</td>
+<td><code>quicClientConfig(tls) { earlyData = EarlyDataState.Allowed }</code>, <code>QuicEndpoint.connectEarly</code></td>
+<td><code>quicServerConfig(tls) { acceptEarlyData = true }</code></td>
+<td><a href="quic.html#0-rtt-opt-in-experimental">QUIC: 0-RTT</a></td>
+</tr>
+</tbody>
+</table>
+
+</main></div>
+</body>
+</html>

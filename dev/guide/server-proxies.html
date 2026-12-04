@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Behind a proxy or load balancer - Kuicksilver 0.3.0-SNAPSHOT</title>
+<meta name="robots" content="noindex">
+<style>
+:root { --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --code: #f6f8fa; --link: #0969da; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --code: #151b23; --link: #4493f8; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI",
+  "Noto Sans", Helvetica, Arial, sans-serif; }
+a { color: var(--link); }
+header { border-bottom: 1px solid var(--line); padding: 12px 16px; display: flex; gap: 16px; flex-wrap: wrap; align-items: baseline; }
+header .name { font-weight: 600; color: var(--fg); text-decoration: none; }
+header .version { color: var(--muted); }
+.layout { display: flex; max-width: 1280px; margin: 0 auto; }
+nav.pages { flex: 0 0 220px; padding: 16px; border-right: 1px solid var(--line); }
+nav.pages ul { list-style: none; padding: 0; margin: 0; }
+nav.pages li { margin: 4px 0; }
+nav.pages .current { font-weight: 600; }
+main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; }
+pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 85%; }
+pre { background: var(--code); padding: 12px 16px; overflow-x: auto; border-radius: 6px; }
+:not(pre) > code { background: var(--code); padding: 0.1em 0.3em; border-radius: 4px; }
+table { border-collapse: collapse; display: block; overflow-x: auto; }
+th, td { border: 1px solid var(--line); padding: 6px 12px; vertical-align: top; }
+blockquote { margin: 0; padding: 0 16px; color: var(--muted); border-left: 4px solid var(--line); }
+li.task { list-style: none; }
+h1, h2, h3 { line-height: 1.25; }
+.snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px 16px; }
+@media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } }
+h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
+@media (max-width: 760px) { .layout { display: block; } nav.pages { border-right: 0; border-bottom: 1px solid var(--line); }
+  main { padding: 16px; } }
+</style>
+</head>
+<body>
+<header><a class="name" href="../../index.html">Kuicksilver</a><span class="version">0.3.0-SNAPSHOT</span><a href="../../index.html">Home</a> <a href="../guide/index.html">Guide</a> <a href="../api/index.html">API reference</a></header>
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>049a0b9c352a483102ce1e6d70d8cd15d31599a1</code> (2026-12-03T18:25:36Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="layout"><nav class="pages"><ul><li><a href="index.html">Guide</a></li><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li><li><a href="server.html">Ktor server engine</a></li><li class="current"><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="zero-rtt.html">0-RTT</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="glossary.html">Glossary</a></li><li><a href="configuration.html">Configuration reference</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul></nav><main>
+<h1 id="behind-a-proxy-or-load-balancer">Behind a proxy or load balancer</h1>
+<p><strong>What this page is for.</strong> What the server engine does about requests for host names its certificate does not
+name (<code>421 Misdirected Request</code>), and how it reads the client's address from the PROXY protocol of an L4 load balancer.</p>
+<p><strong>Before you start</strong></p>
+<ul>
+<li>Words such as origin, alternative, route or race: the <a href="glossary.html">glossary</a>.</li>
+<li>Load balancers, Kubernetes, QUIC connection IDs and UDP behind them: <a href="deployment.html">Deploying the HTTP/3 server</a>.</li>
+<li>The imports of the code blocks: <a href="ktor.html#imports">Ktor engines: Imports</a>.</li>
+</ul>
+<h2 id="misdirected-requests">Misdirected requests</h2>
+<p>A TLS connector answers <code>421 Misdirected Request</code> to a request whose host the certificate of its connection does not
+name (whatever scheme the request names: the application would see it as https), over HTTP/1.1, HTTP/2 and HTTP/3. The
+engine answers it itself: neither routing nor plugins such as StatusPages or CallLogging see that request (RFC 9110
+section 7.4: such a request &quot;MUST be rejected&quot;). Browsers send these: they reuse an HTTP/2 or HTTP/3 connection for another host at
+the same address, and a 421 makes them retry on a connection of its own. On HTTP/2 and HTTP/3 only that request's stream
+ends; the connection serves the others.</p>
+<p>The host is checked as a client checks it: against the subjectAltName of the certificate that connection presented (the
+<code>sniSelector</code>'s choice, or the identity current at its handshake when a <code>TlsIdentity.Reloadable</code> rotates), a wildcard
+<code>*.example.com</code> for one whole left-most label, an IP literal against the certificate's IP addresses, never the subject CN.
+The port is not checked: a certificate names none. On a connector with an <code>sniSelector</code>, which may give each name its own
+certificate, client-certificate requirement and trust, a request must also be for the name the connection was set up for
+(its SNI name, or an IP address when the client sent no SNI), so a request cannot reach a name that requires a client
+certificate over a connection that asked for none. So a certificate must name every host the server is reached under,
+<code>localhost</code> and the addresses included where clients use them.</p>
+<p>Behind a gateway that terminates TLS and forwards requests for names the certificate here does not carry (it re-encrypts
+with an internal certificate), turn the check off for that connector only. RFC 9110 allows it for connections &quot;from a
+trusted gateway&quot;, so the connector must accept no other clients:</p>
+<pre><code class="language-kotlin">tlsConnector {
+    tls { identity = internalIdentity }
+    port = 8443
+    allowMisdirectedHosts = true // every client of this port is the gateway
+}
+</code></pre>
+<p>A plain connector has no certificate at all, so a request whose target is an absolute <code>https://</code> URI
+(<code>GET https://example.com/ HTTP/1.1</code>) gets 421 there too. Origin-form requests (<code>GET / HTTP/1.1</code> with any <code>Host</code>), which
+a gateway in front of the server sends, are served as before. A gateway that forwards absolute <code>https</code> targets to a plain
+port needs <code>plainConnector { allowMisdirectedHosts = true }</code> (delicate) instead of Ktor's <code>connector { }</code>.</p>
+<h2 id="proxy-protocol">PROXY protocol</h2>
+<p>Behind an L4 load balancer or a TCP proxy (HAProxy, AWS NLB, Envoy, nginx <code>stream</code>) the server's TCP peer is the proxy.
+A proxy that speaks the PROXY protocol (HAProxy's, versions 1 and 2) sends the client's address first on each
+connection, and a connector with <code>proxyProtocol { }</code> reports that client as <code>call.request.origin</code>:</p>
+<pre><code class="language-kotlin">plainConnector {
+    port = 8080
+    proxyProtocol {
+        trust(&quot;10.0.0.0/8&quot;, &quot;2001:db8:1::/48&quot;) // the load balancers' addresses
+    }
+}
+</code></pre>
+<pre><code class="language-kotlin">import io.ktor.server.plugins.origin
+import io.kuicksilver.ktor.server.proxyHeader
+
+get(&quot;/&quot;) {
+    val client = call.request.origin.remoteAddress // the client the header names
+    val proxy = call.request.local.remoteAddress // the TCP peer: the load balancer
+    val sni = call.request.proxyHeader?.authority // a TLV, when the proxy sends one
+    call.respondText(&quot;$client via $proxy for $sni&quot;)
+}
+</code></pre>
+<p><code>tlsConnector { proxyProtocol { … } }</code> takes the header before the TLS handshake (HAProxy <code>send-proxy-v2</code>
+on a TCP-mode backend). The rules (<a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/adr/0022-proxy-protocol.md">ADR-0022</a>, the details in
+<a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/spec/rfc/spec-haproxy-proxy-protocol.md">spec-haproxy-proxy-protocol.md</a>):</p>
+<ul>
+<li>Only the sources given to <code>trust(…)</code> may send the header, and every connection to the connector must come from one of them: any
+other peer is closed at accept, before a byte is read (an event <code>connectionRefused</code> with the reason
+<code>PROXY protocol untrusted source</code>, and a warning at most every 10 s). A client that reaches the port around the proxy
+can therefore not choose its own address. List the proxies' own addresses, as the server sees them; an IPv4 proxy
+matches an IPv4 entry also on a dual-stack listener. Where a firewall alone decides who reaches the port, list
+<code>0.0.0.0/0</code> and <code>::/0</code>: every peer must then send a header.</li>
+<li>Every connection must start with a valid version 1 or 2 header, complete within <code>headerTimeout</code> (5 s, at least 3 s, the
+spec's bound for a TCP retransmit; <code>requestHeaderTimeout</code> must then be at least 3 s too, or the start fails); otherwise it is reset (reason <code>PROXY protocol header</code>). Health checks of the proxy
+must send one too (HAProxy sends LOCAL with <code>send-proxy-v2</code>); a LOCAL header, whatever family and length it carries, or
+an <code>UNKNOWN</code> one leaves the origin as the connection's.</li>
+<li><code>call.request.local</code> stays the TCP connection, for logs that need the real hop. <code>XForwardedHeaders</code> and
+<code>ForwardedHeaders</code> overwrite the origin whenever their fields are present, and behind an L4 proxy those fields come
+from the client: install them only when an HTTP proxy in front of the server sets or strips them. <code>call.request.proxyHeader</code> gives the whole header:
+version, command, family, both addresses and ports, and the version 2 TLVs (<code>alpn</code>, <code>authority</code>, <code>uniqueId</code>, <code>ssl</code>,
+<code>netns</code>, any other by type); a CRC32c TLV is verified before the connection is served.</li>
+<li><code>http2 { repeatOffenderPenalty }</code> counts the client the header names and never the proxy (a flood behind a header that
+names no client strikes nobody); <code>tcp { maxConnectionsPerIp }</code> counts TCP peers, so on such a connector it limits each proxy's
+connections: leave it off there, or size it for a proxy.</li>
+<li>HTTP/3 on a TLS connector's port takes no header (UDP): its requests report their UDP peer. Set <code>http3 { altSvc = false }</code>
+unless the proxy forwards UDP on the same port number.</li>
+<li><code>EngineMain</code>: <code>kuicksilver.connector.proxyProtocol.trustedSources</code> (a list or a comma-separated string),
+<code>kuicksilver.connector.proxyProtocol.headerTimeout</code> and <code>kuicksilver.connector.proxyProtocol.maxHeaderSize</code> turn it on
+for the deployment port; next to Ktor's <code>-sslPort</code> connector the start fails.</li>
+</ul>
+
+</main></div>
+</body>
+</html>

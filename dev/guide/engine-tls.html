@@ -1,0 +1,543 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TLS in the Ktor engines - Kuicksilver 0.3.0-SNAPSHOT</title>
+<meta name="robots" content="noindex">
+<style>
+:root { --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --code: #f6f8fa; --link: #0969da; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --code: #151b23; --link: #4493f8; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI",
+  "Noto Sans", Helvetica, Arial, sans-serif; }
+a { color: var(--link); }
+header { border-bottom: 1px solid var(--line); padding: 12px 16px; display: flex; gap: 16px; flex-wrap: wrap; align-items: baseline; }
+header .name { font-weight: 600; color: var(--fg); text-decoration: none; }
+header .version { color: var(--muted); }
+.layout { display: flex; max-width: 1280px; margin: 0 auto; }
+nav.pages { flex: 0 0 220px; padding: 16px; border-right: 1px solid var(--line); }
+nav.pages ul { list-style: none; padding: 0; margin: 0; }
+nav.pages li { margin: 4px 0; }
+nav.pages .current { font-weight: 600; }
+main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; }
+pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 85%; }
+pre { background: var(--code); padding: 12px 16px; overflow-x: auto; border-radius: 6px; }
+:not(pre) > code { background: var(--code); padding: 0.1em 0.3em; border-radius: 4px; }
+table { border-collapse: collapse; display: block; overflow-x: auto; }
+th, td { border: 1px solid var(--line); padding: 6px 12px; vertical-align: top; }
+blockquote { margin: 0; padding: 0 16px; color: var(--muted); border-left: 4px solid var(--line); }
+li.task { list-style: none; }
+h1, h2, h3 { line-height: 1.25; }
+.snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px 16px; }
+@media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } }
+h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
+@media (max-width: 760px) { .layout { display: block; } nav.pages { border-right: 0; border-bottom: 1px solid var(--line); }
+  main { padding: 16px; } }
+</style>
+</head>
+<body>
+<header><a class="name" href="../../index.html">Kuicksilver</a><span class="version">0.3.0-SNAPSHOT</span><a href="../../index.html">Home</a> <a href="../guide/index.html">Guide</a> <a href="../api/index.html">API reference</a></header>
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>049a0b9c352a483102ce1e6d70d8cd15d31599a1</code> (2026-12-03T18:25:36Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="layout"><nav class="pages"><ul><li><a href="index.html">Guide</a></li><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li><li><a href="server.html">Ktor server engine</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li class="current"><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="zero-rtt.html">0-RTT</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="glossary.html">Glossary</a></li><li><a href="configuration.html">Configuration reference</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul></nav><main>
+<h1 id="tls-in-the-ktor-engines">TLS in the Ktor engines</h1>
+<p><strong>What this page is for.</strong> The TLS tasks of the client and server engines: trusting your own CA, certificate pinning,
+client certificates (mutual TLS), reloading a renewed certificate, a certificate per host name (SNI), TLS 1.2 for old clients and
+Encrypted Client Hello.</p>
+<p><strong>Before you start</strong></p>
+<ul>
+<li>Words such as origin, alternative, route or race: the <a href="glossary.html">glossary</a>.</li>
+<li>A server certificate from PEM files, and a local test certificate: <a href="quickstart.html#2-a-server">Quickstart</a>. Trust and
+certificates below the engines (<code>TrustConfig</code>, <code>TlsIdentity</code>, TLS over a socket): <a href="tls.html">TLS</a>.</li>
+<li>The imports of the code blocks: <a href="ktor.html#imports">Ktor engines: Imports</a>.</li>
+</ul>
+<h2 id="your-own-ca">Your own CA</h2>
+<p>A client that talks to servers under a private CA (a company CA, a test CA, a server's self-signed certificate) trusts
+that CA's certificates from a PEM file:</p>
+<pre><code class="language-kotlin">val internal = HttpClient(Kuicksilver) {
+    engine { tls { trust = TrustConfig.fromPemFile(caFile) } }   // caFile: your CA's PEM file; fromPem(text) for text
+}
+</code></pre>
+<ul>
+<li><strong>It replaces the platform's roots</strong>, it does not add to them: a server whose chain does not lead to one of the file's
+certificates fails, public servers included. Use the client for your own servers only, and keep a default client for
+everything else. On Android the app's Network Security Config is bypassed with it (OpenSSL verifies the chain inside
+the library); an app that wants the system's roots and its own CA together declares both in the Network Security
+Config's <code>&lt;trust-anchors&gt;</code> and keeps the default <code>TrustConfig.Platform</code>.</li>
+<li><strong>What the file may hold.</strong> Every <code>CERTIFICATE</code> block becomes a trust anchor, a server certificate too; text around the
+blocks (<code>openssl x509 -text</code> output, comments) and Windows line ends are fine. Refused, each with its own message: a
+file with no certificate (the message names the blocks it found instead), a private key (also next to the
+certificates: a key never belongs in a CA file, and it is refused before the library makes a <code>String</code> of it), an
+encrypted block, a damaged certificate, a file larger than 1 MiB. The errors are <code>TlsException.Config</code> for the content
+and <code>IOException</code> for the file (<a href="troubleshooting.html#trustconfigfrompemfile-refuses-the-file">troubleshooting</a>).</li>
+<li><strong>Read once</strong>, when you call it: a changed file is seen by the next client you build.</li>
+<li>On Android, from a raw resource: <code>TrustConfig.fromPem(resources.openRawResource(R.raw.ca).reader().readText())</code>.</li>
+<li>Pins on top: <code>tls { trust = TrustConfig.fromPemFile(path); pins { … } }</code> (<a href="#certificate-pinning">Certificate pinning</a>).</li>
+</ul>
+<p>There is no <code>caFile()</code> option on the client: <code>fromPemFile</code> is the one way (the server's <code>tls { clientCaFile(path) }</code>
+exists because it watches the file for a new bundle).</p>
+<h2 id="certificate-pinning">Certificate pinning</h2>
+<p>A client that talks to its own servers can pin their keys on top of the certificate checks, per host, as OkHttp's
+<code>CertificatePinner</code> does. A host the patterns match is accepted only when its chain verifies against <code>trust</code> (the
+platform's store by default) and the public key (SPKI, SHA-256) of its leaf is one of that host's pins:</p>
+<pre><code class="language-kotlin">val pinned = HttpClient(Kuicksilver) {
+    engine {
+        tls {
+            pins {
+                add(&quot;api.example.com&quot;, currentPin, backupPin)   // &quot;sha256/&lt;base64&gt;&quot;: your server's key and a backup
+                add(&quot;**.cdn.example.com&quot;, cdnPin)              // OkHttp's patterns: *. one label, **. any number
+            }
+        }
+    }
+}
+</code></pre>
+<p>A pin is <code>sha256/</code> and the base64 SHA-256 of the key's SubjectPublicKeyInfo, the text OkHttp's <code>CertificatePinner</code>
+uses. From the server's certificate:</p>
+<pre><code class="language-sh">echo &quot;sha256/$(openssl x509 -in cert.pem -noout -pubkey | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | openssl base64)&quot;
+</code></pre>
+<p>From a live server, without the certificate file (check that you reach the real server, not a proxy that intercepts
+TLS):</p>
+<pre><code class="language-sh">echo &quot;sha256/$(openssl s_client -connect api.example.com:443 -servername api.example.com &lt;/dev/null 2&gt;/dev/null \
+  | openssl x509 -noout -pubkey | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | openssl base64)&quot;
+</code></pre>
+<p><strong>Patterns</strong> are OkHttp's: a host (<code>api.example.com</code>), <code>*.</code> for exactly one label in front (<code>*.example.com</code> matches
+<code>www.example.com</code>, not <code>example.com</code> nor <code>a.b.example.com</code>), <code>**.</code> for any number of labels in front, none included
+(<code>**.example.com</code> matches <code>example.com</code> and every name under it), or an IP literal. Hosts are keyed exactly as the TLS
+layer names the server it checks (<code>HostName.normalize</code>): case, spaces or tabs around the name and one trailing dot change
+nothing (a request to <code>api.example.com.</code> is pinned as <code>api.example.com</code>, which OkHttp would not pin). The name after the
+wildcard follows the TLS layer's rules too: ASCII letters, digits and hyphens, no <code>_</code>, no hyphen first or last, a last
+label that is not all digits. An internationalized name is written as its A-labels (<code>xn--bcher-kva.example</code> for
+<code>bücher.example</code>, as IDNA's ToASCII or <code>idn2</code> gives it): a non-ASCII pattern is refused, as the TLS layer refuses a
+non-ASCII host, and an <code>xn--</code> label must be valid Punycode. The host is the request URL's: the pins of every pattern
+that matches it count, and one match is enough. A host no pattern matches has no pins; once any pin is configured, a
+request whose host the TLS layer cannot take as a name (<code>127.1</code>, <code>2130706433</code>, an IPv6 zone) fails with
+<code>TlsException.Config</code> rather than going unpinned. A <code>*</code> anywhere else or in front of an IP literal, a <code>sha1/</code> pin (use the
+<code>sha256/</code> pin of the same key) or a pin that is not 32 bytes fails when the client is built.</p>
+<p><strong>When no pin matches</strong>, the handshake fails with <code>TlsException.Verify</code> whose <code>reason</code> is <code>VerifyReason.PinMismatch</code>;
+its message names the host and the chain's pins:
+<code>certificate verification failed: PinMismatch(host=api.example.com, chain=[sha256/…, sha256/…])</code>. Over TCP the call
+throws that exception (on the JVM a <code>TlsException</code> is a <code>javax.net.ssl.SSLException</code>). Over QUIC the connection ends
+with <code>QuicException.ConnectionLost.TransportClosed</code> (TLS alert 42, <code>bad_certificate</code>) whose <code>cause</code> is the
+<code>TlsException.Verify</code>; in the default <code>Auto</code> mode the call then goes over TCP, fails the same way there, and throws the
+TCP failure with the HTTP/3 one in <code>suppressed</code>. <code>PinMismatch.chainPins</code> lists the pins of the server's validated chain,
+leaf first, in the same <code>sha256/</code> form: logged once, it shows what to pin, or which key the server changed to. It is
+empty when the mismatch came from an Android Network Security Config <code>&lt;pin-set&gt;</code> (the platform's check, with the default
+trust), which does not say what the chain has
+(<a href="troubleshooting.html#the-handshake-fails-with-a-certificate-error">troubleshooting</a>).</p>
+<ul>
+<li><strong>Every protocol and route.</strong> HTTP/3 over QUIC and the TCP fallback (HTTP/2, HTTP/1.1) use the same pins, so a
+blocked UDP path never leads to a connection with weaker checks; so does an <code>Alt-Svc</code> alternative (it must present the
+origin's certificate) and the origin's TLS inside a proxy's tunnel. A redirect to another host meets that host's pins,
+or none. A pin never replaces the name check or the chain's verification.</li>
+<li><strong>The leaf's key by default.</strong> <code>scope = PinScope.AnyInValidatedChain</code> inside <code>pins { }</code> (<code>io.kuicksilver.tls.PinScope</code>)
+lets a pin match any certificate of the validated chain (your intermediate CA's key, say), as OkHttp's pins do; the
+default <code>PinScope.Leaf</code> is the strictest.</li>
+<li><strong>Connection coalescing</strong> (<code>pool { coalescing }</code>) puts two hosts on one connection only when they have the same pins.</li>
+<li><strong>Proxies.</strong> The engine's pins never apply to the TLS to an <code>https://</code> proxy; <code>proxies { tls { pins { } } }</code> pins the
+proxy's own host (<a href="client-proxies.html#proxies">Proxies</a>).</li>
+<li>Pin a backup key you hold offline as well, or a key change locks the app out until it is updated.</li>
+</ul>
+<p><strong>Pins for every host.</strong> <code>TrustConfig.Pinned</code> pins the whole client instead: every host it talks to must present one of
+the keys. It is the form for a client that talks to one server only; a client that sets it together with <code>pins { }</code> is
+refused when it is built (two sources of pins), and so are pins on a <code>TrustConfig.Tofu</code> or <code>TrustConfig.Custom</code> trust.</p>
+<pre><code class="language-kotlin">val single = HttpClient(Kuicksilver) {
+    engine {
+        tls {
+            trust = TrustConfig.Pinned(
+                setOf(SpkiSha256.parse(currentPin), SpkiSha256.parse(backupPin)),
+                base = TrustConfig.Platform,   // the chain is still verified; the pin comes on top
+            )
+        }
+    }
+}
+</code></pre>
+<p>A <code>Pinned</code> trust names the origin's keys, so the TLS to a proxy starts from its <code>base</code> instead. The variants and their
+rules: <a href="tls.html#trust">TLS: Trust</a>.</p>
+<h2 id="mutual-tls-client-certificates">Mutual TLS (client certificates)</h2>
+<p>A server that admits only clients with a certificate from its own CA sets <code>clientAuth = ClientAuth.Required</code> and a
+<code>clientTrust</code> in its <code>tls { }</code> (the engine's, for every TLS connector, or one connector's own <code>tls { }</code> for that port
+only):</p>
+<pre><code class="language-kotlin">val clientCaPem = File(&quot;client-ca.pem&quot;).readText()
+val clientCa = Certificate.parsePem(clientCaPem)   // the CA that issues the client certificates
+val server = embeddedServer(Kuicksilver, configure = {
+    tls {
+        identity = TlsIdentity.fromPem(chainPem, keyPem.toCharArray())
+        clientAuth = ClientAuth.Required                 // no handshake without a client certificate that chains to clientCa
+        clientTrust = TrustConfig.AnchoredCa(clientCa)   // or clientCaFile(&quot;/etc/kuicksilver/client-ca.pem&quot;)
+    }
+    tlsConnector { port = 443 }
+}) {
+    routing {
+        get(&quot;/whoami&quot;) { call.respondText(&quot;client ${call.request.peerCertificates.first().dnsNames}&quot;) }
+    }
+}
+server.start(wait = true)
+</code></pre>
+<p>The client presents its certificate with <code>tls { identity }</code>, for HTTP/3, HTTP/2 and HTTP/1.1 alike:</p>
+<pre><code class="language-kotlin">val identity = TlsIdentity.fromPem(clientChainPem, clientKeyPem.toCharArray())   // every target; the key array is zeroed
+val client = HttpClient(Kuicksilver) {
+    engine {
+        tls {
+            this.identity = identity                                            // presented over HTTP/3, HTTP/2 and HTTP/1.1 alike
+            trust = TrustConfig.AnchoredCa(Certificate.parsePem(serverCaPem))   // or keep Platform for a public server certificate
+        }
+    }
+}
+</code></pre>
+<ul>
+<li><strong>The server.</strong> <code>clientAuth</code> is <code>None</code> (the default), <code>Optional</code> (a certificate is asked for; a client without one
+still connects, and <code>peerCertificates</code> is empty) or <code>Required</code> (the handshake fails without one). Any value but <code>None</code>
+needs <code>clientTrust = TrustConfig.AnchoredCa(...)</code> (optionally inside <code>TrustConfig.Pinned</code>, the only trust for client
+certificates) or <code>clientCaFile(path)</code>, which reads a PEM bundle as that <code>AnchoredCa</code>; without either the start fails
+with <code>IllegalArgumentException</code> naming <code>tls { clientTrust }</code>. With <code>EngineMain</code>: <code>kuicksilver.tls.clientAuth</code> and
+<code>kuicksilver.tls.clientCa</code>. The setting applies to the TCP side and the HTTP/3
+side of the connector. <code>call.request.peerCertificates</code> is the client's chain as it was validated, leaf first, over
+TCP or QUIC. On the JVM, an <code>sslConnector</code> with a trust store requires client certificates the same way.</li>
+<li><strong>The client's key.</strong> <code>TlsIdentity.fromPem(chain, key)</code> works on every target: the chain in PEM, leaf first, and the
+private key as one unencrypted PKCS#8 block (<code>-----BEGIN PRIVATE KEY-----</code>) in a <code>CharArray</code>. On the JVM (not
+Android) <code>TlsIdentity.fromPkcs12(bytes, password)</code> and <code>TlsIdentity.fromKeyStore(keyStore, alias, password)</code> read a
+<code>.p12</code> file or a <code>KeyStore</code> directly. Elsewhere convert a <code>.p12</code> once:
+<code>openssl pkcs12 -in client.p12 -nokeys -out client-chain.pem</code> and
+<code>openssl pkcs12 -in client.p12 -nocerts -nodes | openssl pkcs8 -topk8 -nocrypt -out client-key.pem</code>. The key has to
+be importable: a key that never leaves Android Keystore or the Apple Keychain cannot be used.</li>
+<li><strong>The client certificate.</strong> One that carries an extended key usage must list <code>clientAuth</code> (TLS Web Client
+Authentication); otherwise the server refuses it with <code>InvalidPurpose</code> (alert 43). One without that extension is
+accepted.</li>
+<li><strong>A client without a certificate</strong>, against <code>Required</code>: the server ends the handshake with the TLS alert
+<code>certificate_required</code> (116). Over TCP (<code>http3 { enabled = false }</code>) the client's side of the TLS handshake has
+completed by then, so the alert ends the connection the request is on: over HTTP/2, which the server offers by default
+since 0.3.0, the call fails with <code>Http2Exception.ConnectionClosed</code> (&quot;the connection was lost: TLS alert received from
+the peer: certificate_required (116)&quot;) whose root cause is a <code>TlsException.AlertReceived</code>; over HTTP/1.1 (a server
+with <code>http2 { enabled = false }</code>) with an <code>IOException</code> (Ktor's <code>ClosedByteChannelException</code>) whose message is &quot;TLS
+alert received from the peer: certificate_required (116)&quot;, with the same root cause. Over QUIC (<code>H3Only</code>) the call fails with
+<code>QuicException.ConnectionLost.TransportClosed</code>, <code>code</code> 0x174 (0x0100 + 116), with a <code>TlsException.AlertReceived</code> as
+its cause. In <code>Preferred</code> mode HTTP/3 fails that way first (the event listener's <code>raceEnded</code> or <code>fallback</code> gets that
+<code>TransportClosed</code>), the call goes on over TCP and fails there as over TCP, with no <code>suppressed</code> exceptions: the TCP
+setup did not fail. The server counts the failure by transport: over QUIC in
+<code>handshakesFailedTls</code> (<code>engine.http3Stats</code>), over TCP in its event listener's <code>tlsHandshakeFailed</code>.</li>
+<li><strong>0-RTT.</strong> A server that asks for client certificates cannot accept 0-RTT: <code>http3 { earlyData { enabled = true } }</code>
+together with a <code>clientAuth</code> other than <code>None</code> fails the start with <code>IllegalArgumentException</code> &quot;acceptEarlyData cannot
+be combined with client certificates&quot; (<a href="zero-rtt.html">0-RTT</a>). A client with a <code>tls { identity }</code> may keep
+<code>http3 { earlyData { enabled } }</code> on; such a
+server never offers it 0-RTT, so its connections use full handshakes.</li>
+<li><strong>Rotation.</strong> The server's own identity can be a <code>TlsIdentity.Reloadable</code> (<a href="#certificate-rotation">Certificate rotation</a>).
+The client CA in <code>clientTrust</code> is read when the server starts; a <code>TrustConfig.reloadable(...)</code> CA, or <code>clientCaFile</code>
+with <code>reloadInterval</code>, rotates without a restart (<a href="#certificate-rotation">Certificate rotation</a>, &quot;The client CA&quot;).</li>
+</ul>
+<h2 id="certificate-rotation">Certificate rotation</h2>
+<p>A renewed certificate can be put in place without a restart (experimental). Give the connector a
+<code>TlsIdentity.Reloadable</code> and call <code>reload</code> when the new files are there (from a deploy hook, an admin route, a timer):</p>
+<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+val identity = TlsIdentity.reloadable(TlsIdentity.fromPem(chainPem, keyChars)) // the key array is zeroed after import
+val server = embeddedServer(Kuicksilver, configure = {
+    tlsConnector {
+        tls { this.identity = identity }
+        port = 443
+    }
+}, module = Application::module)
+// later, when the renewed files are in place: new TCP and QUIC handshakes present them, open connections keep theirs
+identity.reload(TlsIdentity.fromPem(renewedChainPem, renewedKeyChars))
+</code></pre>
+<p><code>keyChars</code> and <code>renewedKeyChars</code> are the key files read into <code>CharArray</code>s (not through a <code>String</code>, which would leave the
+key on the heap). Every handshake whose ClientHello arrives after <code>reload</code> returns, HTTP/1.1 and HTTP/2 over TCP and
+HTTP/3 over QUIC, presents the new chain and key (also on a TCP connection accepted before the reload); handshakes in
+progress and open connections keep the old ones. A key that does not match its
+certificate fails in <code>fromPem</code>, and <code>reload</code> refuses an expired leaf and one not valid yet (<code>TlsException.Config</code>): the
+identity in use stays. Session tickets are bound to the certificate they were issued under, so after a reload clients
+run one full handshake and see the new certificate (see <a href="tls.html#rotating-the-server-certificate">Rotating the server certificate</a>
+for ownership, resumption and key compromise). The same works for the engine's <code>tls { identity }</code> (Ktor's own
+connectors served over TLS); on the JVM, an <code>sslConnector</code> keystore is read once, so build the identity with
+<code>TlsIdentity.fromKeyStore</code> and wrap it yourself instead.</p>
+<p>PEM files need no code of yours: <code>tls { pemFiles(chain, key); reloadInterval = 1.hours }</code> (the <a href="ktor.html#minimal-example">first
+screen</a>) has the engine watch them, with the rules of <code>EngineMain</code> below. For a source of your own the
+application decides when to reload; a check of the files once an hour, from the application's own coroutine scope (it
+ends when the server stops):</p>
+<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+val chainFile = File(&quot;/etc/letsencrypt/live/example.com/fullchain.pem&quot;)
+val keyFile = File(&quot;/etc/letsencrypt/live/example.com/privkey.pem&quot;)
+/** A PEM key file as a CharArray without a String of it (PEM is ASCII); the bytes are wiped. */
+fun readKeyChars(file: File): CharArray {
+    val bytes = file.readBytes()
+    try {
+        return CharArray(bytes.size) { bytes[it].toInt().toChar() }
+    } finally {
+        bytes.fill(0)
+    }
+}
+
+/** Reloads [identity] when the chain file changed since [served] (its modification time); returns the time now served. */
+fun reloadIfChanged(identity: TlsIdentity.Reloadable, chainFile: File, keyFile: File, served: Long): Long {
+    val modified = chainFile.lastModified()
+    if (modified == served) return served
+    return try {
+        val next = TlsIdentity.fromPem(chainFile.readText(), readKeyChars(keyFile))   // fails while the key does not match yet
+        try {
+            identity.reload(next)                          // refuses an expired certificate, or one not valid yet
+        } catch (e: TlsException) {
+            next.close()                                   // a refused identity is still ours to close
+            throw e
+        }
+        modified
+    } catch (e: TlsException) {
+        served                                             // the old identity keeps serving; tried again at the next check
+    } catch (e: IOException) {
+        served
+    }
+}
+
+val identity = TlsIdentity.reloadable(TlsIdentity.fromPem(chainFile.readText(), readKeyChars(keyFile)))
+val server = embeddedServer(Kuicksilver, configure = {
+    tlsConnector {
+        tls { this.identity = identity }
+        port = 443
+    }
+}) {
+    launch {
+        var served = chainFile.lastModified()
+        while (true) {
+            delay(1.hours)
+            served = reloadIfChanged(identity, chainFile, keyFile, served)
+        }
+    }
+    module()
+}
+</code></pre>
+<p><code>reload</code> itself writes nothing to a log: log the outcome where <code>reloadIfChanged</code> returns (with <code>EngineMain</code> the engine
+logs it, below). To see from outside which certificate a server presents, <code>openssl s_client -connect &lt;host&gt;:443 -servername &lt;host&gt; &lt;/dev/null | openssl x509 -noout -dates -serial</code> shows the dates and serial of the leaf served over TCP.</p>
+<p>With <code>tls { pemFiles(…) }</code> and <code>reloadInterval</code> in code, or <code>kuicksilver.tls.reloadInterval</code> (<code>1h</code>, <code>30m</code>, ...; <code>off</code>
+by default) with <code>EngineMain</code>, the engine checks the PEM files (<code>kuicksilver.tls.certificateChain</code> and
+<code>kuicksilver.tls.privateKey</code>) that often. It reloads when the chain file holds other certificates than those served: a chain read
+twice a second apart with the same content, and a key that matches it. Tools that write the chain before the key
+(certbot) or swap a symlinked directory (Kubernetes secrets) are covered: a pair that does not match yet keeps the old
+identity and is tried again after 1 s, then 2 s, 4 s and so on up to the interval. Failures are logged as warnings
+(once per distinct failure, never with key material); a successful reload is logged at info level, and the files are
+read once more a second later, so a chain whose writer paused longer than that is corrected then. Each file is read
+whole on every check and refused above 1 MiB; a chain file that also holds a private key is refused, at startup too (keep
+the key in its own file). The stop waits at most a second for a check in progress (a read on a hung network file system
+cannot be interrupted). Polling once an hour means a renewed certificate may wait an hour to be served; certbot's <code>--deploy-hook</code>
+(or a restart) is the alternative when it must take effect at once. With <code>reloadInterval</code> set, the files at startup get the same checks as a reload, so an expired or not yet valid
+certificate fails the start; without it, the engine serves the files as they are, as before. The identity the engine
+read from files is closed when the server stops.</p>
+<p><strong>The client CA.</strong> A connector that asks for client certificates (<a href="#mutual-tls-client-certificates">Mutual TLS</a>) can
+rotate the CA bundle it verifies them with in the same way: give it <code>tls { clientTrust = TrustConfig.reloadable(TrustConfig.AnchoredCa(roots)) }</code>
+(alone or as the <code>base</code> of <code>Pinned</code>) and call <code>reload(TrustConfig.AnchoredCa(newRoots))</code>. Handshakes whose ClientHello
+arrives after <code>reload</code> returns, HTTP/1.1 and HTTP/2 over TCP and HTTP/3 over QUIC, verify client certificates against the
+new bundle. After <code>reload</code> returns, no handshake accepts a certificate that only a removed CA vouches for: one in progress
+is checked again against the new bundle when it completes, a TCP connection accepted before the reload is no way around
+it, and a session ticket from before the reload is not resumed. Open connections are not affected. <code>reload</code> refuses a bundle in which no certificate is
+valid now (<a href="tls.html#rotating-the-client-ca">Rotating the client CA</a>).</p>
+<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+val clientCa = TrustConfig.reloadable(TrustConfig.AnchoredCa(Certificate.parsePem(caBundlePem)))
+val server = embeddedServer(Kuicksilver, configure = {
+    tls {
+        this.identity = identity
+        clientAuth = ClientAuth.Required
+        clientTrust = clientCa
+    }
+    tlsConnector { port = 443 }
+}, module = Application::module)
+// later: new TCP and QUIC handshakes verify client certificates against the new bundle
+clientCa.reload(TrustConfig.AnchoredCa(Certificate.parsePem(renewedBundlePem)))
+</code></pre>
+<p>In code, <code>tls { clientCaFile(path) }</code> reads a PEM file of CA certificates as <code>clientTrust</code>; with <code>EngineMain</code>,
+<code>kuicksilver.tls.clientAuth</code> (<code>optional</code> or <code>required</code>) and <code>kuicksilver.tls.clientCa</code> ask for client certificates on
+the deployment port. With <code>reloadInterval</code> (<code>kuicksilver.tls.reloadInterval</code>) set, the CA file is watched at that interval with the rules above: a changed bundle is used once two reads a second apart agree. A
+file holding a private key, a damaged file and a bundle with no certificate valid now keep the bundle in use, and so do
+they at startup (where they fail the start). A reload is logged at info level, a failure as a warning, and so is a bundle
+holding certificates that are not CA certificates (each is an anchor: a client presenting exactly it is accepted). The
+keys apply to the port of <code>kuicksilver.tls.certificateChain</code>; on the JVM, a <code>-sslPort</code> connector (<code>ktor.security.ssl.*</code>)
+takes client certificates from its <code>trustStore</code> instead, and the start is refused when both are configured.</p>
+<h2 id="certificate-per-name-sni">Certificate per name (SNI)</h2>
+<p>One connector can serve several names, each with its own certificate (RFC 6066 section 3): its <code>sniSelector</code> sees the
+ClientHello's server name and answers with the identity, and optionally the client-certificate policy, trust and OCSP
+response, for it:</p>
+<pre><code class="language-kotlin">tlsConnector {
+    port = 443
+    tls {
+        identity = defaultIdentity
+        sniSelector = { hello -&gt;
+            when (hello.serverName) {
+                &quot;api.example.com&quot; -&gt; ServerTlsOverride(apiIdentity)
+                &quot;admin.example.com&quot; -&gt; ServerTlsOverride(adminIdentity, clientAuth = ClientAuth.Required, trust = adminCa)
+                else -&gt; null // a name not served here: the handshake ends with unrecognized_name
+            }
+        }
+    }
+}
+</code></pre>
+<p>The selector answers for TCP (HTTP/1.1, HTTP/2) and HTTP/3 alike, so a name gets the same certificate and policy on every
+protocol, and the <code>Alt-Svc</code> its TCP responses carry leads to a QUIC endpoint that presents it. It is a suspending
+function: it may look the identity up (a cache, a store); on QUIC it runs off the connection's loop while that handshake
+waits, and a handshake that times out meanwhile cancels it. On QUIC it runs for each new connection's ClientHello, before
+the client's address is validated (as RFC 9001 section 4.3 notes, a server that parses the ClientHello to decide can
+require a Retry first): keep it cheap, or let <code>http3 { endpoint { admission } }</code> ask unvalidated clients for a Retry. A ClientHello without a server name (a client that connected
+to an address) reaches it with <code>serverName == null</code>, and <code>null</code> from it then means the connector's own identity
+(<code>defaultIdentity</code>). An answer's <code>alpn</code> restricts its name: without one the name gets every protocol of the connector;
+with one TCP negotiates from that list without <code>h3</code> (which identifies HTTP/3 over QUIC only, RFC 9114 section 3.1; a list
+of <code>h3</code> alone serves the name over HTTP/3 only, and its TCP handshake ends with <code>no_application_protocol</code>), and the name is
+served over HTTP/3, and advertised with <code>Alt-Svc</code> on its TCP responses, only when the list names <code>h3</code>
+(<code>listOf(&quot;h3&quot;, &quot;h2&quot;, &quot;http/1.1&quot;)</code>); a TCP client without ALPN speaks HTTP/1.1 (RFC 9113 section 3.3: &quot;HTTP/2 connections
+over TLS MUST use protocol negotiation in TLS&quot;), so a list without <code>http/1.1</code> refuses it with <code>no_application_protocol</code>
+(the connector's <code>alpnFallback</code>, <a href="tls.html#configuration">TLS guide</a>); otherwise its QUIC handshake ends with
+<code>no_application_protocol</code> (CRYPTO_ERROR 0x178, RFC 7301 section 3.2) and its TCP responses carry no <code>Alt-Svc</code> (RFC 7838
+section 2.1: an alternative must serve the origin). Return the same <code>TrustConfig</code> and <code>OcspStapling</code> objects for a name,
+so that its handshakes share one TLS context. A selector
+that throws ends that handshake (on QUIC with <code>internal_error</code>; the exception's text is not sent to the client).</p>
+<p>Session tickets resume only under the name and the certificate they were issued under: a client that comes back with a
+ticket of another name, or after the selector started answering with another certificate, runs one full handshake (no
+0-RTT) and gets a new ticket. A name whose answer asks for client certificates gets no 0-RTT and no tickets on HTTP/3
+(<code>http3 { earlyData { enabled } }</code> applies to the other names). Requests on a connection must be for the name its identity was chosen for:
+see <a href="server-proxies.html#misdirected-requests">Misdirected requests</a>.</p>
+<h2 id="tls-versions-on-the-client">TLS versions on the client</h2>
+<p>The client offers TLS 1.2 and TLS 1.3 by default, over TCP; the server picks the highest both speak. TLS 1.2 runs under
+a fixed profile: ECDHE key exchange with AES-GCM or ChaCha20-Poly1305 (AEAD) suites only, so a server that offers only CBC
+suites or static RSA key exchange fails the handshake. TLS 1.3 only (<code>tls { versions = TlsVersions.Tls13 }</code>; the default is <code>TlsVersions.Tls12And13</code>) refuses TLS 1.2
+servers instead; a host with an Encrypted Client Hello configuration gets TLS 1.3 only either way
+(<a href="#encrypted-client-hello-experimental">below</a>). HTTP/3 is always TLS 1.3 (QUIC). Under TLS 1.2 the certificates travel
+in the clear, the server's chain and the client's own: a client with a <code>tls { identity }</code> is better set to
+<code>TlsVersions.Tls13</code>. With <code>TlsVersions.Tls12And13</code> and HTTP/2 on, a <code>keyExchangeGroups</code> list without <code>SECP256R1</code> is
+refused (HTTP/2 over TLS 1.2 needs P-256, RFC 9113 section 9.2.2). Every refusal of a <code>tls { }</code> or <code>proxies { tls { } }</code>
+setting comes when the client engine is created. A server that fails: <a href="troubleshooting.html#the-client-cannot-connect-to-a-server-that-speaks-tls-12-only">troubleshooting</a>.</p>
+<h2 id="tls-12-on-the-server">TLS 1.2 on the server</h2>
+<p>A TLS connector speaks TLS 1.3 only by default: a client without it is refused with a <code>protocol_version</code> alert.
+<code>tls { versions = TlsVersions.Tls12And13 }</code> (on the engine, or in one <code>tlsConnector</code>'s <code>tls { }</code>), the <code>EngineMain</code>
+key <code>kuicksilver.tls.versions = tls12And13</code> for the deployment port, or <code>enabledProtocols = listOf(&quot;TLSv1.2&quot;, &quot;TLSv1.3&quot;)</code> on Ktor's <code>sslConnector</code> (JVM) serves TLS 1.2 clients too (RFC 9325 section 3.1.1: &quot;Implementations MUST
+support TLS 1.2&quot;). Turn it on only for clients that have no TLS 1.3 (older devices, embedded HTTP stacks, some
+proxies and scanners): any client can then end up on TLS 1.2.</p>
+<ul>
+<li>A client that offers TLS 1.3 still gets it; a TLS 1.2 ServerHello carries the RFC 9846 downgrade sentinel, so a
+TLS 1.3 client notices an attacker who removed 1.3 from its offer.</li>
+<li>TLS 1.2 runs under the RFC 9325 profile: ECDHE with AES-GCM or ChaCha20-Poly1305 only (no static RSA, no CBC, no
+SHA-1 MAC, no finite-field DHE), Extended Master Secret required (a client without it is refused with
+<code>handshake_failure</code>), no renegotiation, no compression. Among the suites a client offers, the server picks AES-256-GCM
+first, then ChaCha20-Poly1305 (first when the client prefers it), then AES-128-GCM.</li>
+<li>An ECDSA certificate serves the TLS 1.2 clients that offer an ECDHE-ECDSA suite (most do); a client that offers only
+RSA suites needs a connector with an RSA certificate (2048 bits or more).</li>
+<li>With HTTP/2 on (the default), HTTP/2 is offered over TLS 1.2 too (RFC 9113 section 9.2), where the handshake can
+support <code>TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256</code> with P-256, the suite section 9.2.2 makes mandatory for such
+deployments: with an rsaEncryption certificate and <code>secp256r1</code> among the key-exchange groups. A TLS 1.2 handshake
+whose certificate has no rsaEncryption key (an EC or an RSA-PSS key, an <code>sniSelector</code>'s answer included) or whose
+groups leave P-256 out gets <code>http/1.1</code> instead (a client that offers <code>h2</code> alone gets <code>no_application_protocol</code>, so a
+TLS 1.2 client that speaks only HTTP/2 needs an RSA certificate, or TLS 1.3); a resumed TLS 1.2 session gets the same
+answer as its full handshake. A connector holds one certificate (no RSA and ECDSA pair side by side), so serve such
+clients from a connector, or an <code>sniSelector</code> answer, with an RSA one. The
+start says so at Info for the connector's own certificate, and fails for a connector whose <code>keyExchangeGroups</code> leave
+<code>secp256r1</code> out. TLS 1.3 clients get HTTP/2 either way. A client's attempt to renegotiate ends an HTTP/2 connection
+with GOAWAY PROTOCOL_ERROR, an HTTP/1.1 one goes on with the renegotiation refused.</li>
+<li>Client certificates, <code>sniSelector</code> and tickets work as over TLS 1.3. A TLS 1.2 session resumes for at most
+<code>SessionTicketConfig.ticketLifetime</code> after its full handshake (12 hours by default, at most half of <code>rotateEvery</code>),
+however often its ticket is renewed (TLS 1.2 has no fresh key exchange on resumption; RFC 9325 section 3.4). With
+explicit ticket keys the library does not rotate them: replace them at least every <code>rotateEvery</code>, as that option
+promises.</li>
+<li>HTTP/3 on the same port stays TLS 1.3 (QUIC allows nothing else).</li>
+</ul>
+<h2 id="encrypted-client-hello-experimental">Encrypted Client Hello (experimental)</h2>
+<p>The engine offers Encrypted Client Hello (RFC 9849) on every <code>https://</code> connection, over TCP and HTTP/3: the ClientHello on
+the network names only the configuration's <code>public_name</code>, and the origin's name travels encrypted. Where the
+configuration comes from, for each connection:</p>
+<ol>
+<li>the <code>ech</code> parameter of the HTTPS record whose endpoint the connection goes to (RFC 9848), when <code>network { httpsRecords }</code>
+looks records up (<code>Http3Discovery.Auto</code>) and <code>tls { ech { fromHttpsRecords } }</code> is on (the default; it does nothing
+while <code>httpsRecords</code> is <code>Off</code>, the default);</li>
+<li>else <code>tls { ech { configLists } }</code> for the request's host, given out of band (keys compared as host names: case, a trailing dot
+and IPv6 brackets do not matter, and two keys for one host fail the engine's creation);</li>
+<li>else none, and the connection sends GREASE ECH (<code>tls { ech { grease } }</code>, on by default, RFC 9849 section 6.2.1), so that it
+looks like one with ECH.</li>
+</ol>
+<pre><code class="language-kotlin">val publishedEch = &quot;AEj+DQBE...&quot; // optional: the base64 of the origin's `ech` parameter, had out of band
+val client =
+    HttpClient(Kuicksilver) {
+        engine {
+            // the records' `ech`, through your DNS-over-HTTPS exchange (see &quot;HTTPS records&quot;)
+            network { httpsRecords = HttpsRecordSource.Exchange(secure = true) { query -&gt; dohPost(query) } }
+            tls { ech { configLists = mapOf(&quot;example.com&quot; to EchConfigList.parseBase64(publishedEch)) } }
+        }
+    }
+</code></pre>
+<ul>
+<li><strong>Rejection.</strong> A server that cannot decrypt the configuration (it rotated its keys) answers with its retry
+configurations after the client authenticated it for the <code>public_name</code>: the engine retries once, on a new connection
+to the addresses the request already resolved (over HTTP/3 the same address; over TCP the race of those addresses
+again), with them (RFC 9849 section 6.1.6), or without ECH when the server sent none, or none of a version this client
+supports (&quot;securely disabled&quot;). Retry configurations of the supported version of which none is usable fail the
+request instead: never a retry with the name in the clear. A retry that is rejected again fails the request with
+<code>TlsException.EchRejected</code> in its causes. No request is processed on a rejected connection: a 0-RTT request the server
+ignored there is sent again on the retry. Retry configurations are used for that retry only, never stored.</li>
+<li><strong>SVCB-reliant.</strong> When every endpoint of the origin's HTTPS records has an <code>ech</code> parameter, the request never falls back
+to a connection without it: not to the origin's own address, not to the endpoint an AliasMode chain appends, not to an
+<code>Alt-Svc</code> alternative whose own records have none (RFC 9848 sections 5.1 and 6); when no endpoint can be reached the
+request fails. With ECH from the records the engine also sends no ClientHello before the records resolved (section 5.3),
+within the connect timeout: <code>httpsRecordWait</code> does not apply then.</li>
+<li><strong>0-RTT.</strong> With <code>http3 { earlyData { enabled } }</code> the early data goes under the inner ClientHello's session. A server that rejects ECH
+ignores it (RFC 9849 section 6.1; RFC 8446 section 4.2.10), and the engine sends the request again on the retry; it is
+processed once.</li>
+<li><strong>Certificates.</strong> On an accepted ECH the certificate is checked for the origin, as always, with its pins. On a rejection
+it is checked for the <code>public_name</code> by the base trust (<code>Platform</code>, <code>AnchoredCa</code>, a custom verifier); the origin's pins
+(<code>TrustConfig.Pinned</code>) do not apply to it, and <code>TrustConfig.Tofu</code> accepts a <code>public_name</code> only with a key stored for it
+earlier (a rejection is no first contact). Such a connection only triggers the retry, which is held to the pins. No client
+certificate is sent on a rejected connection.</li>
+<li><strong>Proxies.</strong> Through an HTTP CONNECT or SOCKS5 proxy the TLS session inside the tunnel is the origin's, with
+<code>tls { ech { configLists } }</code> or GREASE (HTTPS records are not looked up through a proxy, RFC 9460 section 3.2); the same holds
+for the HTTP/3 connection inside a CONNECT-UDP tunnel, whose retry after a rejection goes through the same tunnel. The
+proxy learns the origin's name from the CONNECT line or the CONNECT-UDP target. The hop to an <code>http://</code> proxy is plain
+TCP; the TLS (or QUIC) hop to an <code>https://</code> or CONNECT-UDP proxy has a ClientHello of its own, which never offers the
+origin's configuration: it sends GREASE as <code>tls { ech { grease } }</code> says, and <code>proxies { tls { ech { configLists } } }</code>
+may set the proxy's own (its entry for the proxy's host is what that hop offers). A rejection on that hop fails the request as a proxy failure, never as a retry of the origin's ECH.</li>
+<li><strong>TLS 1.3 only.</strong> ECH needs TLS 1.3 (RFC 9849 section 6.1): under the default <code>TlsVersions.Tls12And13</code>, the
+connections to a host with an ECH configuration (from <code>configLists</code> or its HTTPS record) are TLS 1.3 only, the retry
+after the server securely disabled ECH included; other hosts keep TLS 1.2.</li>
+<li><strong>Unusable configurations.</strong> A <code>configLists</code> entry with no ECHConfig this build can use, or any entry in a build without
+ECH (a system OpenSSL), fails the engine's creation with <code>IllegalArgumentException</code> (two different messages): a list
+given for a host never turns into GREASE with the host's name in the clear. The engine builds each entry's client
+configuration when it is created, for that check: a <code>TlsException.Config</code> from that build becomes the entry's
+<code>IllegalArgumentException</code>, whose message names the host. An HTTPS record's <code>ech</code> with nothing usable
+is different: that connection sends GREASE, as RFC 9849 section 6.1 allows (&quot;If no compatible configuration is found,
+then the client SHOULD proceed as described in Section 6.2&quot;); a record whose <code>mandatory</code> names <code>ech</code> is skipped then,
+since it must not be reached without ECH (RFC 9848 section 5).</li>
+<li><strong>What it does not hide.</strong> The DNS queries for the origin's records and addresses (protect them with DNS over HTTPS),
+the server's address, and the traffic's sizes and timing.</li>
+</ul>
+<h2 id="encrypted-client-hello-on-the-server">Encrypted Client Hello on the server</h2>
+<p><em>Experimental.</em> With <code>tls { echKeys }</code> the TLS connectors decrypt Encrypted Client Hello (RFC 9849, shared mode) on TCP and HTTP/3
+alike, so the name a client asks for never crosses the network in the clear. Make a key with OpenSSL 4 and publish its
+ECHConfigList in the <code>ech</code> parameter of the HTTPS record of every name the connector serves (RFC 9848):</p>
+<pre><code class="language-shell">openssl ech -public_name cover.example.com -out ech-1.pem   # the PEM: the private key and an ECHCONFIG block
+</code></pre>
+<pre><code class="language-kotlin">val ech1 = File(&quot;/etc/kuicksilver/ech-1.pem&quot;)
+val ech2 = File(&quot;/etc/kuicksilver/ech-2.pem&quot;)
+val keys = EchServerKeys(listOf(EchKey(ech1.readBytes())))
+val server =
+    embeddedServer(Kuicksilver, configure = {
+        tls {
+            this.identity = identity
+            echKeys = keys
+        }
+        tlsConnector { port = 443 }
+    }) { routing { get(&quot;/&quot;) { call.respondText(&quot;hidden&quot;) } } }
+// later: a new key; the old one still decrypts for clients that hold it, but is not sent in retry configurations
+keys.rotate(listOf(EchKey(ech2.readBytes()), EchKey(ech1.readBytes(), inRetryConfigs = false)))
+</code></pre>
+<ul>
+<li><strong>The public name.</strong> A client whose configuration the server cannot decrypt (an old key, or GREASE) gets the keys' retry
+configurations, but only after it authenticated the server for the configuration's <code>public_name</code> (RFC 9849 section
+6.1.7): the connector's certificate must cover that name. With an <code>sniSelector</code> the selector is asked for the
+<code>public_name</code> then (the outer ClientHello's name), and its answer is the certificate the client checks; after an
+accepted ECH it is asked for the inner name, as without ECH.</li>
+<li><strong>Key material.</strong> <code>EchKey</code> takes the PEM as a <code>ByteArray</code> or <code>CharArray</code> and zeroes it; its own copy is zeroed once
+<code>EchServerKeys</code> (or <code>rotate</code>) has read it into native memory, so such a key is used once. A <code>String</code> cannot be wiped and
+stays in memory as long as the key. <code>kuicksilver.tls.echKeys</code> reads its files without making a <code>String</code>.</li>
+<li><strong>Rotation.</strong> <code>rotate</code> replaces the whole set for handshakes that start afterwards, on TCP and QUIC; handshakes in
+progress keep the set they started with. Keep a replaced key (<code>inRetryConfigs = false</code>) until the DNS TTL of the old
+record has run out. The keys of a set need distinct config_ids: one sharing a config_id with another (1 case in 256
+for keys made apart) is refused with &quot;two ECH keys share a config_id&quot;; make the new key again with <code>openssl ech</code>
+before publishing it.</li>
+<li><strong>Shared mode only.</strong> The connector is both the client-facing and the backend server; split mode (a front end that
+forwards to a backend) is not supported.</li>
+<li><code>EngineMain</code>: <code>kuicksilver.tls.echKeys</code> (above).</li>
+</ul>
+
+</main></div>
+</body>
+</html>

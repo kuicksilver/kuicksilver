@@ -40,8 +40,8 @@ h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
 </head>
 <body>
 <header><a class="name" href="../../index.html">Kuicksilver</a><span class="version">0.3.0-SNAPSHOT</span><a href="../../index.html">Home</a> <a href="../guide/index.html">Guide</a> <a href="../api/index.html">API reference</a></header>
-<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>612511494c503adf8ad86282557ae3f808ee935c</code> (2026-11-20T09:32:18Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
-<div class="layout"><nav class="pages"><ul><li><a href="index.html">Guide</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li class="current"><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="configuration.html">Configuration reference</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="building.html">Building from source</a></li></ul></nav><main>
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>049a0b9c352a483102ce1e6d70d8cd15d31599a1</code> (2026-12-03T18:25:36Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="layout"><nav class="pages"><ul><li><a href="index.html">Guide</a></li><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li><li><a href="server.html">Ktor server engine</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="zero-rtt.html">0-RTT</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="glossary.html">Glossary</a></li><li><a href="configuration.html">Configuration reference</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li class="current"><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul></nav><main>
 <h1 id="tls-with-kuicksilver">TLS with Kuicksilver</h1>
 <p><strong>What this page is for.</strong> It explains the TLS layer on its own: building a <code>TlsConfig</code>, trust and certificate checks, TLS
 over a socket or any channel, session resumption, key logging and key exchange groups. QUIC, Ktor and the socket wrapper all
@@ -50,9 +50,9 @@ use the same configuration object.</p>
 <ul>
 <li>Dependency: <code>io.kuicksilver:kuicksilver-tls:0.3.0</code> or newer (the socket wrapper is <code>io.kuicksilver:kuicksilver-ktor-network</code>).
 Built with Kotlin 2.4.20: JVM and Android need Kotlin 2.3 or newer, Kotlin/Native 2.4.x
-(<a href="https://github.com/kuicksilver/kuicksilver/blob/612511494c503adf8ad86282557ae3f808ee935c/docs/stability.md#kotlin-version">Kotlin version</a>).</li>
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/stability.md#kotlin-version">Kotlin version</a>).</li>
 <li>Platforms: JVM 17 or newer, Android <code>minSdk</code> 24, iOS 15, macOS 12 (macOS 11 on the JVM), Linux, Windows
-(<a href="https://github.com/kuicksilver/kuicksilver/blob/612511494c503adf8ad86282557ae3f808ee935c/docs/stability.md#platforms">Platforms</a>).</li>
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/stability.md#platforms">Platforms</a>).</li>
 <li>A client needs the server's name and a trust configuration; a server needs a <code>TlsIdentity</code> (certificate chain and
 private key).</li>
 </ul>
@@ -61,11 +61,9 @@ runs a handshake over TCP.</p>
 <p><a id="imports"></a>
 <strong>Imports.</strong> The code blocks on this page start after their imports; these are the imports they use, and the test that
 compiles them fails when a name moves. <code>Dispatchers.IO</code> needs <code>kotlinx.coroutines.IO</code> in common and Native code.
-Experimental and delicate API needs <code>@file:OptIn(...)</code> or the module-wide opt-in (<a href="https://github.com/kuicksilver/kuicksilver/blob/612511494c503adf8ad86282557ae3f808ee935c/docs/stability.md#stability-levels">stability</a>).</p>
-<pre><code class="language-kotlin">// guide:tls:imports
-import io.ktor.network.selector.SelectorManager
+Experimental and delicate API needs <code>@file:OptIn(...)</code> or the module-wide opt-in (<a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/stability.md#stability-levels">stability</a>).</p>
+<pre><code class="language-kotlin">import io.ktor.network.selector.SelectorManager
 import io.ktor.network.sockets.aSocket
-import io.ktor.network.sockets.openReadChannel
 import io.ktor.network.sockets.openWriteChannel
 import io.ktor.utils.io.LineEnding
 import io.ktor.utils.io.readLine
@@ -89,14 +87,13 @@ import kotlinx.coroutines.withTimeout
 import kotlin.time.Duration.Companion.seconds
 </code></pre>
 <p>Kuicksilver's TLS layer (<code>io.kuicksilver:kuicksilver-tls</code>) runs TLS 1.3 (RFC 9846; the default, as RFC 9852 asks) and,
-when asked, TLS 1.2 under the RFC 9325 profile as narrowed by RFC 10015 (ECDHE and AEAD only) over OpenSSL 3.5 on every Kotlin Multiplatform target. The same configuration object drives QUIC handshakes,
+when asked, TLS 1.2 under the RFC 9325 profile as narrowed by RFC 10015 (ECDHE and AEAD only) over OpenSSL 4.1 on every Kotlin Multiplatform target. The same configuration object drives QUIC handshakes,
 TLS over TCP and the <code>ktor-network</code> socket wrapper. The code blocks below compile and run as <code>GuideSamplesTest</code>.</p>
 <h2 id="native-library-availability">Native library availability</h2>
 <p>The TLS layer runs on the native library <code>libksl</code>, shipped for the platforms listed in the README. An application that
 must also run elsewhere (another OS or CPU architecture) checks once at startup and keeps another transport, instead of
 catching <code>KslException</code> from the first connection:</p>
-<pre><code class="language-kotlin">// guide:tls:availability
-@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
 if (!KslLoader.isAvailable()) fallBackToTcp()   // never throws; the outcome is cached for the process
 </code></pre>
 <p><code>KslLoader.isAvailable()</code> and <code>KslLoader.availability()</code> are experimental (<code>@ExperimentalKuicksilverApi</code>); the latter says why: <code>NativeAvailability.Unavailable.reason</code> is
@@ -120,22 +117,20 @@ carries the <code>ksl</code> ABI version.</p>
 <h2 id="configuration">Configuration</h2>
 <p>A <code>TlsConfig</code> is immutable; build it with the <code>tlsConfig</code> DSL. A client needs a server name (its reference identifier)
 and a trust configuration; a server needs an identity or an SNI selector.</p>
-<pre><code class="language-kotlin">// guide:tls:client-config
-val client = tlsConfig(TlsRole.Client) {
+<pre><code class="language-kotlin">val client = tlsConfig(TlsRole.Client) {
     serverName = &quot;server.test&quot;          // SNI and the name the certificate must match
     alpn = listOf(&quot;h2&quot;, &quot;http/1.1&quot;)
     trust = TrustConfig.Platform        // the OS trust store (JDK, Android NSC, SecTrust, Windows)
 }
 </code></pre>
-<pre><code class="language-kotlin">// guide:tls:server-config
-val identity = TlsIdentity.fromPem(chainPem, keyPem.toCharArray())   // the key array is zeroed; the key now lives in OpenSSL only
+<pre><code class="language-kotlin">val identity = TlsIdentity.fromPem(chainPem, keyPem.toCharArray())   // the key array is zeroed; the key now lives in OpenSSL only
 val server = tlsConfig(TlsRole.Server) {
     alpn = listOf(&quot;http/1.1&quot;)
     this.identity = identity
 }
 </code></pre>
 <p>A TLS-over-TCP client that sends no ALPN extension completes the handshake without ALPN by default, as with OpenSSL and
-Go's <code>crypto/tls</code>. A server whose protocols imply one for such a client sets <code>alpnFallback</code> (experimental), e.g.
+Go's <code>crypto/tls</code>. A server whose protocols imply one for such a client sets <code>expert { alpnFallback }</code> (experimental), e.g.
 <code>http/1.1</code>: RFC 9113 section 3.3 says &quot;HTTP/2 connections over TLS MUST use protocol negotiation in TLS&quot;, so a client
 without ALPN speaks HTTP/1.1. Such a client then completes the handshake only where the protocols in effect for its
 connection (<code>alpn</code>, or the <code>sniSelector</code> answer's) name the fallback; elsewhere the handshake ends with
@@ -174,7 +169,7 @@ handshakes and resumptions with the old key; connections already established run
 lifetime of resumption keying material and taking the certificate's lifetime into account): each resumption renews the
 ticket, but a chain of renewals ends 7 days after the full handshake that authenticated it (BoringSSL's
 <code>SSL_DEFAULT_SESSION_AUTH_TIMEOUT</code>) and at the leaf's notAfter; then the client runs a full handshake.</p>
-<p>The Ktor server engine can also watch the PEM files itself; see <a href="ktor.html#certificate-rotation">Certificate rotation</a>.</p>
+<p>The Ktor server engine can also watch the PEM files itself; see <a href="engine-tls.html#certificate-rotation">Certificate rotation</a>.</p>
 <h3 id="rotating-the-client-ca">Rotating the client CA</h3>
 <p>The CA bundle a server verifies client certificates with (<code>clientAuth</code> <code>Optional</code> or <code>Required</code>) can also be replaced
 while the server runs (experimental, 0.3.0). Wrap the bundle with <code>TrustConfig.reloadable(TrustConfig.AnchoredCa(roots))</code>
@@ -208,8 +203,7 @@ CA list from the server, before and after a reload.</li>
 <li><strong>Servers only.</strong> A client configuration with a <code>ReloadableCa</code> throws <code>TlsException.Config</code>; a client trusts its server
 through <code>AnchoredCa</code>.</li>
 </ul>
-<pre><code class="language-kotlin">// guide:tls:client-ca-rotation
-@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
 val clientCa = TrustConfig.reloadable(TrustConfig.AnchoredCa(Certificate.parsePem(caBundlePem)))
 val mtlsServer = tlsConfig(TlsRole.Server) {
     alpn = listOf(&quot;h3&quot;)
@@ -220,8 +214,8 @@ val mtlsServer = tlsConfig(TlsRole.Server) {
 // later, when the bundle changes:
 clientCa.reload(TrustConfig.AnchoredCa(Certificate.parsePem(renewedBundlePem)))
 </code></pre>
-<p>The Ktor server engine can watch the CA file too: <code>EngineMain</code>'s <code>kuicksilver.tls.clientCa</code> with
-<code>kuicksilver.tls.reloadInterval</code> (<a href="ktor.html#certificate-rotation">Certificate rotation</a>).</p>
+<p>The Ktor server engine can watch the CA file too: <code>tls { clientCaFile(path); reloadInterval = ... }</code> in code, or
+<code>EngineMain</code>'s <code>kuicksilver.tls.clientCa</code> with <code>kuicksilver.tls.reloadInterval</code> (<a href="engine-tls.html#certificate-rotation">Certificate rotation</a>).</p>
 <h3 id="certificate-per-name-sni">Certificate per name (SNI)</h3>
 <p>A server's <code>sniSelector</code> chooses each handshake's identity from the ClientHello (RFC 6066 section 3), over TCP
 (<code>TlsConnection</code>) and QUIC (<code>QuicTlsSession</code>, HTTP/3) alike. It sees a <code>ClientHelloInfo</code> (the server name, null without
@@ -260,10 +254,10 @@ their contexts are counted apart from the configuration's own, so many answers n
 for proxies (<code>ExpectedName</code> wraps <code>Platform</code>, <code>AnchoredCa</code> or <code>Custom</code>; to pin as well, put it inside <code>Pinned</code> — except
 around <code>Custom</code>, which <code>Pinned</code> refuses directly and through <code>ExpectedName</code>:
 <code>Pinned(pins, base = ExpectedName(name, base))</code>). Pins are an additional check against the validated chain, never a
-replacement for it.</p>
-<pre><code class="language-kotlin">// guide:tls:trust
-val pinned = TrustConfig.Pinned(
-    pins = setOf(SpkiSha256.parse(&quot;sha256/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=&quot;)),
+replacement for it. A pin's text and how to make one: <a href="engine-tls.html#certificate-pinning">TLS in the Ktor engines: Certificate
+pinning</a>.</p>
+<pre><code class="language-kotlin">val pinned = TrustConfig.Pinned(
+    pins = setOf(SpkiSha256.parse(serverPin)),   // &quot;sha256/&lt;base64&gt;&quot; of your server's key
     scope = PinScope.Leaf,
     base = TrustConfig.AnchoredCa(listOf(rootCertificate)),   // or Platform
 )
@@ -271,10 +265,12 @@ val pinned = TrustConfig.Pinned(
 <p>Private CAs usually arrive as PEM files. <code>Certificate.parsePem</code> returns every <code>CERTIFICATE</code> block of a file in order
 (a bundle, a chain), skips other blocks such as keys, and parses each certificate on the spot, so a damaged file fails
 at startup with <code>TlsException.Config</code> rather than at the first handshake:</p>
-<pre><code class="language-kotlin">// guide:tls:pem-roots
-val roots = Certificate.parsePem(caPem)   // every CERTIFICATE block, in order; TlsException.Config if none
+<pre><code class="language-kotlin">val roots = Certificate.parsePem(caPem)   // every CERTIFICATE block, in order; TlsException.Config if none
 val trust = TrustConfig.AnchoredCa(roots)
 </code></pre>
+<p><code>TrustConfig.fromPem(caPem)</code> and <code>TrustConfig.fromPemFile(path)</code> make the same <code>AnchoredCa</code> in one step and refuse what a CA
+file must not hold: no certificate, a private key, an encrypted block, a file over 1 MiB, each with a message that says
+which (<a href="engine-tls.html#your-own-ca">Your own CA</a>).</p>
 <p>Every certificate given to <code>AnchoredCa</code> is a trust anchor, also one that is not self-signed: anchoring at an
 intermediate CA accepts the chains that reach it, without its issuers (OpenSSL <code>X509_V_FLAG_PARTIAL_CHAIN</code>, as JDK
 <code>TrustAnchor</code>s, Apple anchor certificates and Go's root pools behave).</p>
@@ -385,17 +381,30 @@ for a stapled OCSP response (<code>status_request</code>, RFC 6066 section 8) an
 name the server's certificate and the issuer the verifier trusted, be signed by that issuer or by a responder the
 issuer delegated (id-kp-OCSPSigning), and be inside its validity interval (5 minutes of clock skew). A response saying
 revoked fails with <code>VerifyReason.Revoked</code>; one that fails a check fails with <code>VerifyReason.InvalidStatusResponse</code>; both
-send <code>bad_certificate_status_response</code> (113), also with <code>genericAlerts</code> (OpenSSL chooses that alert). A delegated
+send <code>bad_certificate_status_response</code> (113), also with <code>expert { genericAlerts }</code> (OpenSSL chooses that alert). A delegated
 responder must also carry no unknown critical extension, meet the security level, and not be listed on a configured CRL
 of the issuer. A server that staples nothing, or a response saying &quot;unknown&quot;, passes under
 <code>StapledIfPresent</code> (OCSP clients &quot;typically 'soft-fail'&quot;, RFC 9325 section 7.5) and fails under <code>RequireStapled</code>
 (<code>VerifyReason.UnknownRevocationStatus</code>, alert 113); a certificate marked must-staple (RFC 7633) fails without one
-under every policy but <code>Off</code>, and so does a required staple for a leaf that is itself the trust anchor (no issuer to
-check a response against). The check runs where <code>ksl</code> verifies the chain: <code>AnchoredCa</code>, and <code>Platform</code> on Linux Native, also
-inside <code>Pinned</code> and <code>ExpectedName</code>. Elsewhere under <code>Platform</code> the OS verifier decides: Apple and Windows apply their
-own revocation policy, while on Android (its blocklist only) and the JVM (off unless the application enables it, e.g.
-<code>com.sun.net.ssl.checkRevocation</code>) nothing checks revocation; use <code>AnchoredCa</code> where that matters. A <code>Custom</code> or <code>Tofu</code>
-verifier decides alone; <code>RequireStapled</code> with them is refused (<code>TlsException.Config</code>). A
+under every policy but <code>Off</code> on every trust path (0.3.0: the platform's too), and so does a required staple for a leaf
+that is itself the trust anchor (no issuer to check a response against). Every policy but <code>Off</code> sends <code>status_request</code>
+and checks a stapled response on every trust path: where <code>ksl</code> verifies the chain (<code>AnchoredCa</code>, and <code>Platform</code> on Linux
+Native, also inside <code>Pinned</code> and <code>ExpectedName</code>) against the issuer it trusted; under <code>Platform</code> elsewhere, <code>Custom</code> and
+<code>Tofu</code>, once that verifier said yes, against the issuer of the path it accepted (the platform's own path, with an issuer
+it may have fetched itself), else the presented certificate whose key signed the leaf; a certificate that only copies the
+issuer's name never counts. A leaf with no such issuer (a self-signed one, say) has its staple left unchecked, and a
+must-staple one fails. On top of that, under <code>Platform</code> the OS
+verifier applies its own policy: Apple and Windows check revocation themselves, while on Android (its blocklist only)
+and the JVM (off unless the application enables it, e.g. <code>com.sun.net.ssl.checkRevocation</code>) a server that staples
+nothing is not checked at all; use <code>AnchoredCa</code> where that matters. <code>RequireStapled</code> needs <code>ksl</code>'s verifier and is
+refused with <code>Platform</code> off Linux, <code>Custom</code> and <code>Tofu</code> (<code>TlsException.Config</code>). <code>Off</code> is the way out for a server whose
+must-staple certificate comes without its staple. A stapled OCSPResponse that only states an error (a defined error
+status: <code>malformedRequest</code>, <code>internalError</code>, <code>tryLater</code>, <code>sigRequired</code> or <code>unauthorized</code>, no responseBytes, in DER;
+Apache's mod_ssl staples a <code>tryLater</code> it makes up while its CA's responder is down) carries no status
+of the certificate (RFC 6960 sections 2.3, 4.2.1) and counts as no staple, as in Firefox: a normal certificate goes on
+under <code>StapledIfPresent</code>, while a must-staple certificate, and any certificate under <code>RequireStapled</code>, fails as without a
+staple. A <code>successful</code> response that says revoked, does not verify, names another certificate or is stale, and any other
+staple (not DER, an undefined status, an error status with responseBytes, no OCSPResponse at all), still fail the handshake on every trust path (RFC 6066 section 8). A
 session resumes only while the response its full handshake checked is fresh.</li>
 <li><strong>CRLs (clients and servers).</strong> <code>TrustConfig.AnchoredCa(roots, crls)</code> checks every certificate on the verified path
 against its issuer's CRL when one of <code>crls</code> is from that issuer (<code>CertificateRevocationList.parsePem</code> reads
@@ -403,9 +412,13 @@ against its issuer's CRL when one of <code>crls</code> is from that issuer (<cod
 <code>VerifyReason.UnknownRevocationStatus</code> (alert 45), so replace CRLs before their nextUpdate; a CRL whose signature does
 not verify (alert 51), a configured CRL of the issuer that OpenSSL cannot use for the certificate (alert 48) or that does
 not cover it (a distribution point it does not name, alert 46) fails with <code>VerifyReason.UnknownRevocationStatus</code> as
-well. So does a configured CRL whose issuer is neither among the roots nor on the path: with
+well. So does a certificate with more than 16 relative CRL distribution points (nameRelativeToCRLIssuer) when a
+configured CRL of its issuer has an issuingDistributionPoint (alert 48): the bound of the bundled OpenSSL's fix for
+CVE-2026-121482 (OpenSSL 4.1.1, ADR-0019), which keeps a peer from making the check cost CPU per configured CRL. So does
+a configured CRL whose issuer is neither among the roots nor on the path: with
 <code>AnchoredCa(roots = [intermediate], crls = [the root's CRL, ...])</code> the intermediate's own status cannot be verified,
-and its certificates fail (fail closed; leave that CRL out, or anchor at the root). A certificate whose issuer has none
+and its certificates fail (fail closed; leave that CRL out, or anchor at the root); with the root among the roots too,
+the intermediate is checked against the root's CRL and fails when it is revoked. A certificate whose issuer has none
 of the configured CRLs is not checked. Only complete, direct CRLs are supported: delta CRLs,
 indirect CRLs and CRLs limited to some revocation reasons are refused when the trust is made (<code>TlsException.Config</code>). On a server, a
 <code>TrustConfig.ReloadableCa</code> reload to the same roots with new CRLs applies them to the next handshakes, as a CA reload
@@ -423,8 +436,7 @@ the current one's nextUpdate; <code>isUsableFor(chain)</code> says whether the c
 by <code>sniSelector</code> staples the response of its own <code>ServerTlsOverride(identity, alpn, clientAuth, trust, ocspStapling)</code>,
 and never the default identity's, over TCP and QUIC alike.</li>
 </ul>
-<pre><code class="language-kotlin">// guide:tls:revocation
-val crls = CertificateRevocationList.parsePem(crlPem)
+<pre><code class="language-kotlin">val crls = CertificateRevocationList.parsePem(crlPem)
 val client = tlsConfig(TlsRole.Client) {
     serverName = &quot;api.example.com&quot;
     trust = TrustConfig.AnchoredCa(roots, crls)
@@ -439,8 +451,7 @@ val server = tlsConfig(TlsRole.Server) {
 <p>Not offered: OCSP requests from the client itself, OCSP for intermediate certificates, fetching CRLs from their
 distribution points.</p>
 <h2 id="tls-over-a-socket">TLS over a socket</h2>
-<pre><code class="language-kotlin">// guide:tls:socket
-val selector = SelectorManager(Dispatchers.IO)
+<pre><code class="language-kotlin">val selector = SelectorManager(Dispatchers.IO)
 val socket = aSocket(selector).tcp().connect(&quot;server.test&quot;, 443).tls(client)
 val write = socket.openWriteChannel(autoFlush = true)
 val read = socket.openReadChannel()
@@ -448,6 +459,18 @@ write.writeStringUtf8(&quot;GET / HTTP/1.1\r\nHost: server.test\r\n\r\n&quot;)
 val status = withTimeout(10.seconds) { read.readLine(LineEnding.Lenient) }   // the status line
 socket.close()   // sends close_notify, then closes the TCP socket
 </code></pre>
+<p><code>openReadChannel()</code> here is <code>TlsSocket.openReadChannel()</code>, a member of the socket that hides ktor's extension of the
+same name (no <code>io.ktor.network.sockets.openReadChannel</code> import is needed). It ends cleanly only at the peer's
+<code>close_notify</code>, and that clean end stays, whatever the socket does afterwards (a <code>close()</code> or <code>abort()</code> that races the
+arrival of <code>close_notify</code> may report the end as a failure, never the reverse). A session that ends otherwise before
+<code>close_notify</code> (a record that does not authenticate, a fatal alert, a reset, or this side's <code>close()</code> or <code>abort()</code>) is
+never a clean end. The plaintext received before the failure stays readable, and every read after it throws the
+failure, whichever ktor helper reads: <code>readAvailable</code>, <code>read {}</code>, <code>peek</code>, <code>discard</code>, <code>copyTo</code>, <code>readRemaining</code>,
+<code>readLine</code> or <code>readBuffer</code>. The failure is a <code>ClosedByteChannelException</code> whose cause is the <code>TlsException</code> (RFC 9846
+section 6: only <code>close_notify</code> ends the data). <code>TlsSocket.connection()</code> hands out the same channel as its <code>input</code>.
+A socket has one read channel. ktor's own <code>openReadChannel()</code> and <code>connection()</code> extensions are refused on a
+<code>TlsSocket</code> with an <code>IllegalStateException</code>, also through a reference typed <code>Socket</code> or from Java: their channel drops
+the unread plaintext on a failure and returns -1 to a read that comes after it. Cast back to <code>TlsSocket</code> to read.</p>
 <p><code>close()</code> returns at once and finishes in the background: it sends what is queued and <code>close_notify</code>, then closes the
 TCP socket. On a client (<code>Socket.tls</code>) it drops what is left after 3 s in all (a peer that stopped reading) and closes the
 socket anyway; on a server (<code>Socket.tlsServer</code>) it waits for the client to take everything, however slowly it reads, so
@@ -502,7 +525,6 @@ channel is collected or the process exits). Kotlin/Native reopens the file witho
 repeats the checks on the new descriptor. A FIFO at the path is refused without waiting for a reader (Native opens with
 <code>O_NONBLOCK</code>; the JVM checks the path before it opens it), so a planted FIFO cannot stall <code>keylogFile</code> or the endpoint loop.</p>
 <pre><code class="language-kotlin">val path = &quot;debug/kuicksilver-keys.txt&quot;   // a directory only you can write
-// guide:tls:keylog
 val debugClient = tlsConfig(TlsRole.Client) {
     serverName = &quot;server.test&quot;
     keylog = keylogFile(path)   // @DelicateKuicksilverApi
@@ -523,8 +545,7 @@ server that took another group than its first names its list in its EncryptedExt
 answers (<code>ServerTlsOverride.keyExchangeGroups</code>). A client's <code>keyShares</code> are the groups it sends shares for in its first
 ClientHello, 1 to 4 of them; left out, the first group and the first later one of the other kind (hybrid or classical),
 as BoringSSL does:</p>
-<pre><code class="language-kotlin">// guide:tls:key-exchange-groups
-val client = tlsConfig(TlsRole.Client) {
+<pre><code class="language-kotlin">val client = tlsConfig(TlsRole.Client) {
     serverName = &quot;server.test&quot;
     keyExchangeGroups = KeyExchangeGroups(
         groups = listOf(KeyExchangeGroups.X25519MLKEM768, KeyExchangeGroups.X25519, KeyExchangeGroups.SECP256R1),
@@ -544,6 +565,77 @@ signatures apart. A HelloRetryRequest costs a round trip
 and rejects 0-RTT (RFC 9001 section 4.6.2); a session ticket resumes under other groups, its key exchange being fresh.
 <code>TlsConnection.keyExchangeGroup</code>, <code>QuicTlsSession.keyExchangeGroup</code> and <code>QuicConnection.keyExchangeGroup</code> report the
 group a handshake used; a TLS 1.2 abbreviated handshake (a resumption) uses none.</p>
+<h2 id="encrypted-client-hello">Encrypted Client Hello</h2>
+<p>Encrypted Client Hello (ECH, RFC 9849; experimental) hides the server name of a connection from the path: the ClientHello
+the network sees names the configuration's <code>public_name</code>, and the real name travels encrypted under the server's key. It
+needs the server's ECH configuration list, which a server publishes in the <code>ech</code> parameter of its HTTPS record (RFC 9848).
+Through <code>TlsConfig</code> it works over QUIC and TCP; the Ktor engines use it too, the client from the HTTPS records or
+per host (<a href="engine-tls.html#encrypted-client-hello-experimental">Encrypted Client Hello</a>) and the server with its keys
+(<a href="engine-tls.html#encrypted-client-hello-on-the-server">Encrypted Client Hello on the server</a>).</p>
+<p>A client offers a list with <code>ech { configList }</code> (experimental, like the whole <code>ech { }</code> block; <code>EchConfigList.parse</code> for its bytes, <code>EchConfigList.parseBase64</code> for the
+record's presentation form). ECHConfigs this OpenSSL cannot use (another version, an unsupported suite or mandatory
+extension, a <code>public_name</code> that is no DNS name or reads as an IPv4 address) are ignored one by one. A list with none
+usable is refused by <code>build()</code> (<code>TlsException.Config</code>, &quot;no ECHConfig of ech { configList } is usable&quot;), and so is any list in a
+build without ECH (a system OpenSSL; &quot;this build has no Encrypted Client Hello&quot;): a configured list never silently becomes a
+connection that sends the name in the clear. Without a list, <code>ech { grease }</code> (default true) sends a GREASE extension so that clients with ECH do not
+stand out. ECH is TLS 1.3 only: <code>ech { configList }</code> with <code>TlsVersions.Tls12And13</code> throws <code>TlsException.Config</code>.</p>
+<p>When the server rejects ECH (its key changed, or it no longer has one), the client checks the certificate against the
+<code>public_name</code> (also through a platform or custom verifier, which is asked for that name), ends the handshake with
+<code>ech_required</code> and throws <code>TlsException.EchRejected</code>, whose <code>retryConfigs</code> are the server's current configurations: retry
+once, on a new connection, with them. Nothing of the rejected connection is used, and a second rejection is not retried.
+Without <code>retryConfigs</code> the server has stopped supporting ECH; connecting without it reveals the name, so it is the
+caller's choice. Session tickets of connections that offered ECH are kept apart from those of connections without it
+(GREASE counts as without): a ticket is never offered on a connection of the other kind, where its PSK identity would link
+the hidden name to the visible one. <code>TlsConnection.echStatus</code> and <code>QuicTlsSession.echStatus</code> report <code>Accepted</code>, <code>Grease</code>, <code>Rejected</code> or
+<code>Offered</code>.</p>
+<p>A server takes its keys as <code>EchServerKeys</code>: each <code>EchKey</code> is the PEM <code>openssl ech -public_name &lt;name&gt; -out key.pem</code>
+writes (the private key and the <code>ECHCONFIG</code> block whose base64 goes into the HTTPS record), at least one of them marked for
+<code>retry_configs</code>. Given as a <code>ByteArray</code> or <code>CharArray</code>, the PEM is zeroed, and the key's own copy too once it was read into
+native memory (such a key is used once); a <code>String</code> cannot be wiped. <code>rotate</code> replaces the set for handshakes that start afterwards, also under contexts already in use; keep the
+previous key, <code>inRetryConfigs = false</code>, while clients may still hold its configuration (the DNS TTL). <code>EchServerKeys</code> is
+<code>AutoCloseable</code>: <code>close()</code> frees the native set (contexts already built keep theirs), after which no new context is made
+from it and <code>rotate</code> throws; an <code>EchServerKeys</code> never closed keeps its last set for the life of the process. The keys of one set
+need distinct config_ids: a set (or a <code>rotate</code>) whose keys share one is refused with <code>TlsException.Config</code> (&quot;two ECH keys
+share a config_id&quot;), because OpenSSL tries only the first key of a config_id and a client of the other would be
+rejected. Two keys made apart share one in 1 case of 256; make the new key again with <code>openssl ech</code> (before publishing it). A client whose ECH is
+rejected verifies the certificate against the <code>public_name</code>, so the server must present one valid for it then (an
+<code>sniSelector</code> sees the <code>public_name</code> as the server name of such a handshake).</p>
+<pre><code class="language-text">val keys = EchServerKeys(listOf(EchKey(pemText)))
+val server = tlsConfig(TlsRole.Server) {
+    identity = TlsIdentity.fromPem(chainPem, keyPem)   // valid for the inner names and for the public_name
+    ech { this.keys = keys }
+}
+val client = tlsConfig(TlsRole.Client) {
+    serverName = &quot;inner.example&quot;
+    ech { configList = EchConfigList.parseBase64(echParameterFromTheHttpsRecord) }
+}
+</code></pre>
+<p>When ECH is accepted, verifying the certificate must not reveal the hidden name through the network either (RFC 9849
+section 10.7: &quot;clients SHOULD take steps to minimize or protect such requests during certificate validation&quot;). Under
+<code>TrustConfig.Platform</code> (also beneath <code>Pinned</code> or <code>ExpectedName</code>) the platform verifier is then asked to stay offline, and
+a resumption's re-verification under ECH too:</p>
+<ul>
+<li><strong>Windows</strong>: chain building retrieves URLs (AIA intermediates, CRLs, OCSP) and revocation answers from the cache only
+(<code>CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL</code>, <code>CERT_CHAIN_REVOCATION_CHECK_CACHE_ONLY</code>); an uncached status is unknown, which
+is a soft fail as always, and a missing intermediate that is not cached fails the chain.</li>
+<li><strong>Apple</strong>: <code>SecTrustSetNetworkFetchAllowed(false)</code>: no OCSP, CRL or intermediate fetch.</li>
+<li><strong>JVM</strong>: the path is built from the presented certificates alone, up to one of the default trust manager's anchors,
+and checked with the JDK's PKIX <code>CertPathValidator</code> with revocation checking off: no OCSP or CRL request goes out even
+where the process set <code>com.sun.net.ssl.checkRevocation</code> (the status is then unchecked, as a cache-only check that finds
+nothing), and no missing intermediate is fetched from the AIA extension even where it set
+<code>com.sun.security.enableAIAcaIssuers</code> (a server that leaves out an intermediate fails then: <code>UnknownIssuer</code>). With
+<code>ssl.TrustManagerFactory.algorithm</code> set to <code>SunX509</code> the default manager is kept: it checks no revocation and fetches
+nothing.</li>
+<li><strong>Android</strong>: the platform trust manager makes no revocation or AIA requests during the handshake.</li>
+<li><strong>Linux Native</strong> (<code>Platform</code> is OpenSSL with the system directory) and <code>AnchoredCa</code>: <code>ksl</code> fetches nothing; revocation
+comes from stapled OCSP and configured CRLs only. A <code>TrustConfig.Custom</code> verifier is the application's code and must
+take the same care: its <code>verify</code> overload with a <code>VerificationContext</code> (experimental) is told <code>hiddenName</code> when the
+name is one an accepted ECH hid (make no network request about it then) and <code>echPublicName</code> when it checks the
+<code>public_name</code> of a rejection.</li>
+</ul>
+<p>ECH protects the name only when the configuration came from an authenticated source: over plain DNS an attacker can
+remove the <code>ech</code> parameter (the client then connects without ECH) or replace it. The destination address, and the name in
+the DNS query itself unless DNS is protected, stay visible.</p>
 <h2 id="certificate-compression">Certificate compression</h2>
 <p>Both roles compress certificate chains with TLS certificate compression (RFC 8879) by default, over QUIC and TCP alike,
 TLS 1.3 only: a client offers brotli, then zlib, and a server sends its chain compressed with the first of the client's
@@ -561,11 +653,11 @@ length above it, data that does not decompress to exactly that length, or a deco
 handshake with <code>bad_certificate</code> (42); an algorithm that was not offered with <code>illegal_parameter</code> (47).</li>
 <li><code>TlsConnection.peerCertificateCompression</code> and <code>QuicConnection.peerCertificateCompression</code> (experimental) tell which
 algorithm the peer's chain came in, null for a plain one or none (a resumption carries no certificate).</li>
-<li><code>certificateCompression = false</code> (experimental) turns it off for a configuration: no offer, and a compressed
+<li><code>certificateCompression = false</code> (stable since 0.3.0) turns it off for a configuration: no offer, and a compressed
 certificate from the peer is an <code>unexpected_message</code> (10).</li>
 </ul>
 <p>The algorithms are built into the bundled OpenSSL from pinned, verified releases of zlib and brotli
-(<a href="https://github.com/kuicksilver/kuicksilver/blob/612511494c503adf8ad86282557ae3f808ee935c/docs/adr/0025-zlib-and-brotli-in-libcrypto.md">ADR-0025</a>). On Android and iOS only brotli's decoder is built, to keep the
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/adr/0025-zlib-and-brotli-in-libcrypto.md">ADR-0025</a>). On Android and iOS only brotli's decoder is built, to keep the
 library small (about 230 KB added, against about 510 KB with the encoder elsewhere): there a server compresses its chain with
 zlib, and a client sends its own certificate uncompressed; both still take brotli and zlib from the peer.</p>
 

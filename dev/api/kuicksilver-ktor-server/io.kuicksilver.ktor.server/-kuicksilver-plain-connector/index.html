@@ -31,7 +31,7 @@
 <script type="text/javascript" src="../../../scripts/main.js" defer></script>
 <script type="text/javascript" src="../../../scripts/prism.js" async></script>
 <script type="text/javascript" src="../../../ui-kit/ui-kit.min.js" defer></script></head>
-<body><div class="snapshot" style="background:#fff8c5;color:#3b2300;padding:8px 16px;font:14px/1.5 sans-serif;border-bottom:1px solid #d4a72c" role="note"><strong>Development snapshot</strong> of <code>612511494c503adf8ad86282557ae3f808ee935c</code> (2026-11-20T09:32:18Z), not a release.</div>
+<body><div class="snapshot" style="background:#fff8c5;color:#3b2300;padding:8px 16px;font:14px/1.5 sans-serif;border-bottom:1px solid #d4a72c" role="note"><strong>Development snapshot</strong> of <code>049a0b9c352a483102ce1e6d70d8cd15d31599a1</code> (2026-12-03T18:25:36Z), not a release.</div>
 
 <div class="root">
     <header class="navigation theme-dark" id="navigation-wrapper" role="banner">
@@ -95,7 +95,7 @@
   <div class="breadcrumbs"><a href="../../index.html">kuicksilver-ktor-server</a><span class="delimiter">/</span><a href="../index.html">io.kuicksilver.ktor.server</a><span class="delimiter">/</span><span class="current">KuicksilverPlainConnector</span></div>
   <div class="cover ">
     <h1 class="cover"><span>Kuicksilver</span><wbr><span>Plain</span><wbr><span><span>Connector</span></span></h1>
-    <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-ktor-server/commonMain"><div class="symbol monospace"><span class="token keyword">class </span><a href="index.html">KuicksilverPlainConnector</a> : <a href="https://api.ktor.io/ktor-server-core/io.ktor.server.engine/-engine-connector-config/index.html">EngineConnectorConfig</a><span class="source-link-wrapper"><span class="source-link" data-element-type="source-link">(<a href="https://github.com/kuicksilver/kuicksilver/blob/612511494c503adf8ad86282557ae3f808ee935c/kuicksilver-ktor-server/src/commonMain/kotlin/io/kuicksilver/ktor/server/KuicksilverPlainConnector.kt#L18">source</a>)</span></span></div><p class="paragraph">A plain HTTP/1.1 connector, as Ktor's <code class="lang-kotlin">connector { }</code>, with <a href="trusted-gateway.html">trustedGateway</a> and, opt-in, cleartext HTTP/2 (<a href="h2c.html">h2c</a>): made by <code class="lang-kotlin">plainConnector { ... }</code> in the engine configuration. A plain connection is secured by no certificate, so a request whose target is an <code class="lang-kotlin">https</code> URI (absolute form, or <code class="lang-kotlin">:scheme https</code> over h2c) gets <code class="lang-kotlin">421 Misdirected Request</code> (RFC 9110 section 7.4) unless <a href="trusted-gateway.html">trustedGateway</a> is set.</p></div></div>
+    <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-ktor-server/commonMain"><div class="symbol monospace"><span class="token keyword">class </span><a href="index.html">KuicksilverPlainConnector</a> : <a href="https://api.ktor.io/ktor-server-core/io.ktor.server.engine/-engine-connector-config/index.html">EngineConnectorConfig</a><span class="source-link-wrapper"><span class="source-link" data-element-type="source-link">(<a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/kuicksilver-ktor-server/src/commonMain/kotlin/io/kuicksilver/ktor/server/KuicksilverPlainConnector.kt#L21">source</a>)</span></span></div><p class="paragraph">A plain HTTP/1.1 connector, as Ktor's <code class="lang-kotlin">connector { }</code>, with <a href="-builder/allow-misdirected-hosts.html">allowMisdirectedHosts</a>, the PROXY protocol and, opt-in, cleartext HTTP/2 (<a href="-builder/h2c.html">h2c</a>): made by <code class="lang-kotlin">plainConnector { ... }</code> in the engine configuration. A plain connection is secured by no certificate, so a request whose target is an <code class="lang-kotlin">https</code> URI (absolute form, or <code class="lang-kotlin">:scheme https</code> over h2c) gets <code class="lang-kotlin">421 Misdirected Request</code> (RFC 9110 section 7.4) unless <a href="-builder/allow-misdirected-hosts.html">allowMisdirectedHosts</a> is set. When the engine's <code class="lang-kotlin">tls { }</code> has an identity, the engine serves this connector with TLS instead (its PROXY protocol and <a href="-builder/allow-misdirected-hosts.html">allowMisdirectedHosts</a> kept), as it does Ktor's own connectors.</p></div></div>
   </div>
   <div class="tabbedcontent">
     <div class="tabs-section" tabs-section="tabs-section"><button class="section-tab" data-active="" data-togglable="CONSTRUCTOR,TYPE,PROPERTY,FUNCTION">Members</button></div>
@@ -136,21 +136,6 @@
               </div>
             </div>
           </div>
-<a data-name="616818920%2FProperties%2F133542148" anchor-label="h2c" id="616818920%2FProperties%2F133542148" data-filterable-set=":kuicksilver-ktor-server/commonMain"></a>
-          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-ktor-server/commonMain" data-filterable-set=":kuicksilver-ktor-server/commonMain">
-            <div class="main-subrow keyValue ">
-              <div class=""><span class="inline-flex">
-                  <div><a href="h2c.html"><span><span>h2c</span></span></a></div>
-<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="616818920%2FProperties%2F133542148"></span>
-                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
-                  </span></span></div>
-              <div>
-                <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-ktor-server/commonMain"><div class="symbol monospace"><span class="token keyword">val </span><a href="h2c.html">h2c</a><span class="token operator">: </span><a href="../-h2c-mode/index.html">H2cMode</a></div><div class="brief "><p class="paragraph">Whether this connector serves HTTP/2 over cleartext TCP; see <a href="-builder/h2c.html">Builder.h2c</a>.</p></div></div></div>
-                </div>
-              </div>
-            </div>
-          </div>
 <a data-name="-909280335%2FProperties%2F133542148" anchor-label="host" id="-909280335%2FProperties%2F133542148" data-filterable-set=":kuicksilver-ktor-server/commonMain"></a>
           <div class="table-row table-row_content" data-filterable-current=":kuicksilver-ktor-server/commonMain" data-filterable-set=":kuicksilver-ktor-server/commonMain">
             <div class="main-subrow keyValue ">
@@ -177,36 +162,6 @@
               <div>
                 <div class="title">
                   <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-ktor-server/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">override </span><span class="token keyword">val </span><a href="port.html">port</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a></div><div class="brief "><p class="paragraph">The TCP port to bind.</p></div></div></div>
-                </div>
-              </div>
-            </div>
-          </div>
-<a data-name="-1713587653%2FProperties%2F133542148" anchor-label="proxyProtocol" id="-1713587653%2FProperties%2F133542148" data-filterable-set=":kuicksilver-ktor-server/commonMain"></a>
-          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-ktor-server/commonMain" data-filterable-set=":kuicksilver-ktor-server/commonMain">
-            <div class="main-subrow keyValue ">
-              <div class=""><span class="inline-flex">
-                  <div><a href="proxy-protocol.html"><span>proxy</span><wbr><span><span>Protocol</span></span></a></div>
-<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1713587653%2FProperties%2F133542148"></span>
-                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
-                  </span></span></div>
-              <div>
-                <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-ktor-server/commonMain"><div class="symbol monospace"><span class="token keyword">val </span><a href="proxy-protocol.html">proxyProtocol</a><span class="token operator">: </span><a href="../-proxy-protocol-config/index.html">ProxyProtocolConfig</a><span class="token operator">?</span></div><div class="brief "><p class="paragraph">The PROXY protocol on this connector, or null (the default) for none; see <a href="-builder/proxy-protocol.html">Builder.proxyProtocol</a>.</p></div></div></div>
-                </div>
-              </div>
-            </div>
-          </div>
-<a data-name="263339180%2FProperties%2F133542148" anchor-label="trustedGateway" id="263339180%2FProperties%2F133542148" data-filterable-set=":kuicksilver-ktor-server/commonMain"></a>
-          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-ktor-server/commonMain" data-filterable-set=":kuicksilver-ktor-server/commonMain">
-            <div class="main-subrow keyValue ">
-              <div class=""><span class="inline-flex">
-                  <div><a href="trusted-gateway.html"><span>trusted</span><wbr><span><span>Gateway</span></span></a></div>
-<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="263339180%2FProperties%2F133542148"></span>
-                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
-                  </span></span></div>
-              <div>
-                <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-ktor-server/commonMain"><div class="symbol monospace"><span class="token keyword">val </span><a href="trusted-gateway.html">trustedGateway</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a></div><div class="brief "><p class="paragraph">Whether every client of this connector is a trusted gateway; see <a href="-builder/trusted-gateway.html">Builder.trustedGateway</a>.</p></div></div></div>
                 </div>
               </div>
             </div>
@@ -241,21 +196,6 @@
               <div>
                 <div class="title">
                   <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-ktor-server/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">override </span><span class="token keyword">fun </span><a href="to-string.html"><span class="token function">toString</span></a><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a></div><div class="brief "><p class="paragraph">For logs.</p></div></div></div>
-                </div>
-              </div>
-            </div>
-          </div>
-<a data-name="2007546096%2FFunctions%2F133542148" anchor-label="withPort" id="2007546096%2FFunctions%2F133542148" data-filterable-set=":kuicksilver-ktor-server/commonMain"></a>
-          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-ktor-server/commonMain" data-filterable-set=":kuicksilver-ktor-server/commonMain">
-            <div class="main-subrow keyValue ">
-              <div class=""><span class="inline-flex">
-                  <div><a href="with-port.html"><span>with</span><wbr><span><span>Port</span></span></a></div>
-<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="2007546096%2FFunctions%2F133542148"></span>
-                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
-                  </span></span></div>
-              <div>
-                <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-ktor-server/commonMain"><div class="symbol monospace"><span class="token keyword">fun </span><a href="with-port.html"><span class="token function">withPort</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">port<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="index.html">KuicksilverPlainConnector</a></div><div class="brief "><p class="paragraph">The same connector bound to <a href="with-port.html">port</a> (resolved connectors report the real port).</p></div></div></div>
                 </div>
               </div>
             </div>

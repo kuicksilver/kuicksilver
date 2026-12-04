@@ -31,7 +31,7 @@
 <script type="text/javascript" src="../../../scripts/main.js" defer></script>
 <script type="text/javascript" src="../../../scripts/prism.js" async></script>
 <script type="text/javascript" src="../../../ui-kit/ui-kit.min.js" defer></script></head>
-<body><div class="snapshot" style="background:#fff8c5;color:#3b2300;padding:8px 16px;font:14px/1.5 sans-serif;border-bottom:1px solid #d4a72c" role="note"><strong>Development snapshot</strong> of <code>612511494c503adf8ad86282557ae3f808ee935c</code> (2026-11-20T09:32:18Z), not a release.</div>
+<body><div class="snapshot" style="background:#fff8c5;color:#3b2300;padding:8px 16px;font:14px/1.5 sans-serif;border-bottom:1px solid #d4a72c" role="note"><strong>Development snapshot</strong> of <code>049a0b9c352a483102ce1e6d70d8cd15d31599a1</code> (2026-12-03T18:25:36Z), not a release.</div>
 
 <div class="root">
     <header class="navigation theme-dark" id="navigation-wrapper" role="banner">
@@ -95,7 +95,7 @@
   <div class="breadcrumbs"><a href="../../index.html">kuicksilver-tls</a><span class="delimiter">/</span><a href="../index.html">io.kuicksilver.tls</a><span class="delimiter">/</span><span class="current">TlsConnection</span></div>
   <div class="cover ">
     <h1 class="cover"><span>Tls</span><wbr><span><span>Connection</span></span></h1>
-    <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-tls/commonMain"><div class="symbol monospace"><span class="token keyword">class </span><a href="index.html">TlsConnection</a> : <a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-auto-closeable/index.html">AutoCloseable</a><span class="source-link-wrapper"><span class="source-link" data-element-type="source-link">(<a href="https://github.com/kuicksilver/kuicksilver/blob/612511494c503adf8ad86282557ae3f808ee935c/kuicksilver-tls/src/commonMain/kotlin/io/kuicksilver/tls/TlsConnection.kt#L53">source</a>)</span></span></div><p class="paragraph">TLS over any byte transport (docs/guide/tls.md, TLS over any channel): ciphertext moves through <code class="lang-kotlin">transportIn</code>/<code class="lang-kotlin">transportOut</code>, plaintext through <a href="input.html">input</a>/<a href="output.html">output</a>. Two pump coroutines and one mutex guard the single <code class="lang-kotlin">ksl_ssl</code>. The transport is the caller's: sockets, a QUIC stream, anything that offers channels.</p></div></div>
+    <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-tls/commonMain"><div class="symbol monospace"><span class="token keyword">class </span><a href="index.html">TlsConnection</a> : <a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-auto-closeable/index.html">AutoCloseable</a><span class="source-link-wrapper"><span class="source-link" data-element-type="source-link">(<a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/kuicksilver-tls/src/commonMain/kotlin/io/kuicksilver/tls/TlsConnection.kt#L55">source</a>)</span></span></div><p class="paragraph">TLS over any byte transport (docs/guide/tls.md, TLS over any channel): ciphertext moves through <code class="lang-kotlin">transportIn</code>/<code class="lang-kotlin">transportOut</code>, plaintext through <a href="input.html">input</a>/<a href="output.html">output</a>. Two pump coroutines and one mutex guard the single <code class="lang-kotlin">ksl_ssl</code>. The transport is the caller's: sockets, a QUIC stream, anything that offers channels.</p></div></div>
   </div>
   <div class="tabbedcontent">
     <div class="tabs-section" tabs-section="tabs-section"><button class="section-tab" data-active="" data-togglable="CONSTRUCTOR,TYPE,PROPERTY,FUNCTION">Members</button></div>
@@ -121,7 +121,22 @@
       </div>
       <div data-togglable="PROPERTY">
         <h2 class="tableheader">Properties</h2>
-        <div class="table"><a data-name="684038719%2FProperties%2F-1635407269" anchor-label="input" id="684038719%2FProperties%2F-1635407269" data-filterable-set=":kuicksilver-tls/commonMain"></a>
+        <div class="table"><a data-name="-478431187%2FProperties%2F-1635407269" anchor-label="echStatus" id="-478431187%2FProperties%2F-1635407269" data-filterable-set=":kuicksilver-tls/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-tls/commonMain" data-filterable-set=":kuicksilver-tls/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="ech-status.html"><span>ech</span><wbr><span><span>Status</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-478431187%2FProperties%2F-1635407269"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-tls/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="ech-status.html">echStatus</a><span class="token operator">: </span><a href="../-ech-status/index.html">EchStatus</a></div><div class="brief "><p class="paragraph">The Encrypted Client Hello outcome (<a href="../-ech-status/index.html">EchStatus</a>); <a href="../-ech-status/-none/index.html">EchStatus.None</a> until the handshake completed.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="684038719%2FProperties%2F-1635407269" anchor-label="input" id="684038719%2FProperties%2F-1635407269" data-filterable-set=":kuicksilver-tls/commonMain"></a>
           <div class="table-row table-row_content" data-filterable-current=":kuicksilver-tls/commonMain" data-filterable-set=":kuicksilver-tls/commonMain">
             <div class="main-subrow keyValue ">
               <div class=""><span class="inline-flex">
@@ -131,7 +146,7 @@
                   </span></span></div>
               <div>
                 <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-tls/commonMain"><div class="symbol monospace"><span class="token keyword">val </span><a href="input.html">input</a><span class="token operator">: </span><a href="https://api.ktor.io/ktor-io/io.ktor.utils.io/-byte-read-channel/index.html">ByteReadChannel</a></div><div class="brief "><p class="paragraph">Plaintext from the peer. Closed cleanly after <code class="lang-kotlin">close_notify</code>; closed with a <a href="../-tls-exception/index.html">TlsException</a> on any other end.</p></div></div></div>
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-tls/commonMain"><div class="symbol monospace"><span class="token keyword">val </span><a href="input.html">input</a><span class="token operator">: </span><a href="https://api.ktor.io/ktor-io/io.ktor.utils.io/-byte-read-channel/index.html">ByteReadChannel</a></div><div class="brief "><p class="paragraph">Plaintext from the peer. Closed cleanly after <code class="lang-kotlin">close_notify</code>; closed with a <a href="../-tls-exception/index.html">TlsException</a> on any other end, with a <a href="https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/-cancellation-exception/index.html">CancellationException</a> when the connection's job was cancelled (also before its reader pump first ran). A cancel of it without a cause ends it with an IOException, never cleanly: only <code class="lang-kotlin">close_notify</code> is a clean end.</p></div></div></div>
                 </div>
               </div>
             </div>
@@ -191,7 +206,7 @@
                   </span></span></div>
               <div>
                 <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-tls/commonMain"><div class="symbol monospace"><span class="token keyword">val </span><a href="output.html">output</a><span class="token operator">: </span><a href="https://api.ktor.io/ktor-io/io.ktor.utils.io/-byte-write-channel/index.html">ByteWriteChannel</a></div><div class="brief "><p class="paragraph">Plaintext to the peer. Closing it sends <code class="lang-kotlin">close_notify</code>.</p></div></div></div>
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-tls/commonMain"><div class="symbol monospace"><span class="token keyword">val </span><a href="output.html">output</a><span class="token operator">: </span><a href="https://api.ktor.io/ktor-io/io.ktor.utils.io/-byte-write-channel/index.html">ByteWriteChannel</a></div><div class="brief "><p class="paragraph">Plaintext to the peer. Closing it sends <code class="lang-kotlin">close_notify</code>; cancelling it with a cause fails the connection instead (no <code class="lang-kotlin">close_notify</code>; an alert where OpenSSL can send one). On Android and a JVM without -ea a job's own cancellation (a <code class="lang-kotlin">JobCancellationException</code>, as Ktor's <code class="lang-kotlin">writer {}</code> or <code class="lang-kotlin">use</code> hand it on under a cancelled job) is not kept as a cause by this ktor-io channel: cancelled with one, the output ends as if closed, with <code class="lang-kotlin">close_notify</code>. Cancel it with a plain <code class="lang-kotlin">CancellationException</code> that carries the job's (<code class="lang-kotlin">CancellationException(e.message, e)</code>), or another failure, to cut the stream.</p></div></div></div>
                 </div>
               </div>
             </div>

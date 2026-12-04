@@ -31,7 +31,7 @@
 <script type="text/javascript" src="../../../../scripts/main.js" defer></script>
 <script type="text/javascript" src="../../../../scripts/prism.js" async></script>
 <script type="text/javascript" src="../../../../ui-kit/ui-kit.min.js" defer></script></head>
-<body><div class="snapshot" style="background:#fff8c5;color:#3b2300;padding:8px 16px;font:14px/1.5 sans-serif;border-bottom:1px solid #d4a72c" role="note"><strong>Development snapshot</strong> of <code>612511494c503adf8ad86282557ae3f808ee935c</code> (2026-11-20T09:32:18Z), not a release.</div>
+<body><div class="snapshot" style="background:#fff8c5;color:#3b2300;padding:8px 16px;font:14px/1.5 sans-serif;border-bottom:1px solid #d4a72c" role="note"><strong>Development snapshot</strong> of <code>049a0b9c352a483102ce1e6d70d8cd15d31599a1</code> (2026-12-03T18:25:36Z), not a release.</div>
 
 <div class="root">
     <header class="navigation theme-dark" id="navigation-wrapper" role="banner">
@@ -95,7 +95,7 @@
   <div class="breadcrumbs"><a href="../../../index.html">kuicksilver-quic</a><span class="delimiter">/</span><a href="../../index.html">io.kuicksilver.quic</a><span class="delimiter">/</span><a href="../index.html">QuicConfig</a><span class="delimiter">/</span><span class="current">Builder</span></div>
   <div class="cover ">
     <h1 class="cover"><span><span>Builder</span></span></h1>
-    <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">class </span><a href="index.html">Builder</a><span class="source-link-wrapper"><span class="source-link" data-element-type="source-link">(<a href="https://github.com/kuicksilver/kuicksilver/blob/612511494c503adf8ad86282557ae3f808ee935c/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/QuicConfig.kt#L240">source</a>)</span></span></div><p class="paragraph">The mutable side of <a href="../index.html">QuicConfig</a> behind <a href="../../quic-config.html">quicConfig</a>; <a href="build.html">build</a> validates every value and throws IllegalArgumentException for one out of range.</p></div></div>
+    <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">class </span><a href="index.html">Builder</a><span class="source-link-wrapper"><span class="source-link" data-element-type="source-link">(<a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/QuicConfig.kt#L349">source</a>)</span></span></div><p class="paragraph">The mutable side of <a href="../index.html">QuicConfig</a> behind <a href="../../quic-config.html">quicConfig</a>, in groups: the options most applications touch at the top, <a href="flow-control.html">flowControl</a>, <a href="path-mtu.html">pathMtu</a>, <a href="datagrams.html">datagrams</a> and <a href="migration.html">migration</a> for tuning, and <a href="expert.html">expert</a> (experimental) for RFC knobs and interop. <a href="build.html">build</a> validates every value and throws IllegalArgumentException naming the first one out of range.</p><p class="paragraph">The connection ID length and the qlog sink are no options here: the endpoint sets both for all its connections (<code class="lang-kotlin">QuicEndpointConfig.Builder.connectionIdLength</code>, <code class="lang-kotlin">observability { qlog }</code>).</p></div></div>
   </div>
   <div class="tabbedcontent">
     <div class="tabs-section" tabs-section="tabs-section"><button class="section-tab" data-active="" data-togglable="CONSTRUCTOR,TYPE,PROPERTY,FUNCTION">Members</button></div>
@@ -119,69 +119,88 @@
           </div>
         </div>
       </div>
+      <div data-togglable="TYPE">
+        <h2 class="tableheader">Types</h2>
+        <div class="table"><a data-name="256530929%2FClasslikes%2F42191490" anchor-label="Datagrams" id="256530929%2FClasslikes%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-datagrams/index.html"><span><span>Datagrams</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="256530929%2FClasslikes%2F42191490"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">class </span><a href="-datagrams/index.html">Datagrams</a></div><div class="brief "><p class="paragraph">The datagram options of a <a href="index.html">Builder</a> (RFC 9221).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1053764981%2FClasslikes%2F42191490" anchor-label="Expert" id="1053764981%2FClasslikes%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-expert/index.html"><span><span>Expert</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1053764981%2FClasslikes%2F42191490"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">class </span><a href="-expert/index.html">Expert</a></div><div class="brief "><p class="paragraph">The expert options of a <a href="index.html">Builder</a>: RFC knobs and interop switches; experimental.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1618519212%2FClasslikes%2F42191490" anchor-label="FlowControl" id="-1618519212%2FClasslikes%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-flow-control/index.html"><span>Flow</span><wbr><span><span>Control</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1618519212%2FClasslikes%2F42191490"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">class </span><a href="-flow-control/index.html">FlowControl</a></div><div class="brief "><p class="paragraph">The receive windows and the send buffer of a <a href="index.html">Builder</a>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-609768139%2FClasslikes%2F42191490" anchor-label="Migration" id="-609768139%2FClasslikes%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-migration/index.html"><span><span>Migration</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-609768139%2FClasslikes%2F42191490"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">class </span><a href="-migration/index.html">Migration</a></div><div class="brief "><p class="paragraph">The connection migration options of a <a href="index.html">Builder</a> (RFC 9000 section 9).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1133015194%2FClasslikes%2F42191490" anchor-label="PathMtu" id="1133015194%2FClasslikes%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-path-mtu/index.html"><span>Path</span><wbr><span><span>Mtu</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1133015194%2FClasslikes%2F42191490"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">class </span><a href="-path-mtu/index.html">PathMtu</a></div><div class="brief "><p class="paragraph">The datagram sizes of a <a href="index.html">Builder</a> (RFC 9000 section 14, RFC 8899).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
       <div data-togglable="PROPERTY">
         <h2 class="tableheader">Properties</h2>
-        <div class="table"><a data-name="-1298216319%2FProperties%2F42191490" anchor-label="ackDelayExponent" id="-1298216319%2FProperties%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
-          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
-            <div class="main-subrow keyValue ">
-              <div class=""><span class="inline-flex">
-                  <div><a href="ack-delay-exponent.html"><span>ack</span><wbr><span>Delay</span><wbr><span><span>Exponent</span></span></a></div>
-<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1298216319%2FProperties%2F42191490"></span>
-                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
-                  </span></span></div>
-              <div>
-                <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="ack-delay-exponent.html">ackDelayExponent</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a></div><div class="brief "><p class="paragraph">Default 3 (the RFC 9000 default); see <a href="../ack-delay-exponent.html">QuicConfig.ackDelayExponent</a>.</p></div></div></div>
-                </div>
-              </div>
-            </div>
-          </div>
-<a data-name="-1120666508%2FProperties%2F42191490" anchor-label="activeConnectionIdLimit" id="-1120666508%2FProperties%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
-          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
-            <div class="main-subrow keyValue ">
-              <div class=""><span class="inline-flex">
-                  <div><a href="active-connection-id-limit.html"><span>active</span><wbr><span>Connection</span><wbr><span>Id</span><wbr><span><span>Limit</span></span></a></div>
-<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1120666508%2FProperties%2F42191490"></span>
-                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
-                  </span></span></div>
-              <div>
-                <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="active-connection-id-limit.html">activeConnectionIdLimit</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a></div><div class="brief "><p class="paragraph">Default 4; see <a href="../active-connection-id-limit.html">QuicConfig.activeConnectionIdLimit</a>.</p></div></div></div>
-                </div>
-              </div>
-            </div>
-          </div>
-<a data-name="-181539323%2FProperties%2F42191490" anchor-label="allowMigration" id="-181539323%2FProperties%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
-          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
-            <div class="main-subrow keyValue ">
-              <div class=""><span class="inline-flex">
-                  <div><a href="allow-migration.html"><span>allow</span><wbr><span><span>Migration</span></span></a></div>
-<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-181539323%2FProperties%2F42191490"></span>
-                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
-                  </span></span></div>
-              <div>
-                <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="allow-migration.html">allowMigration</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a></div><div class="brief "><p class="paragraph">Default true; see <a href="../allow-migration.html">QuicConfig.allowMigration</a>.</p></div></div></div>
-                </div>
-              </div>
-            </div>
-          </div>
-<a data-name="1123717503%2FProperties%2F42191490" anchor-label="allowMigrationToLoopback" id="1123717503%2FProperties%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
-          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
-            <div class="main-subrow keyValue ">
-              <div class=""><span class="inline-flex">
-                  <div><a href="allow-migration-to-loopback.html"><span>allow</span><wbr><span>Migration</span><wbr><span>To</span><wbr><span><span>Loopback</span></span></a></div>
-<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1123717503%2FProperties%2F42191490"></span>
-                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
-                  </span></span></div>
-              <div>
-                <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="allow-migration-to-loopback.html">allowMigrationToLoopback</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a></div><div class="brief "><p class="paragraph">Default false; see <a href="../allow-migration-to-loopback.html">QuicConfig.allowMigrationToLoopback</a>.</p></div></div></div>
-                </div>
-              </div>
-            </div>
-          </div>
-<a data-name="-1211800217%2FProperties%2F42191490" anchor-label="congestionController" id="-1211800217%2FProperties%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
+        <div class="table"><a data-name="-1211800217%2FProperties%2F42191490" anchor-label="congestionController" id="-1211800217%2FProperties%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
           <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
             <div class="main-subrow keyValue ">
               <div class=""><span class="inline-flex">
@@ -191,127 +210,52 @@
                   </span></span></div>
               <div>
                 <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="congestion-controller.html">congestionController</a><span class="token operator">: </span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token operator"> -&gt; </span><a href="../../-congestion-controller/index.html">CongestionController</a></div><div class="brief "><p class="paragraph">Default <code class="lang-kotlin">{ Cubic() }</code> (CUBIC with HyStart++, RFC 9438/9406); called once per path, so return a fresh controller each time.</p></div></div></div>
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="congestion-controller.html">congestionController</a><span class="token operator">: </span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token operator"> -&gt; </span><a href="../../-congestion-controller/index.html">CongestionController</a></div><div class="brief "><p class="paragraph">Default <code class="lang-kotlin">{ Cubic() }</code> (CUBIC with HyStart++, RFC 9438/9406); <a href="../../-new-reno/index.html">NewReno</a> or the experimental <a href="../../-bbr/index.html">Bbr</a> as alternatives. Called once per path, so return a fresh controller each time.</p></div></div></div>
                 </div>
               </div>
             </div>
           </div>
-<a data-name="-1527512469%2FProperties%2F42191490" anchor-label="connectionIdLength" id="-1527512469%2FProperties%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
+<a data-name="1242098462%2FProperties%2F42191490" anchor-label="datagrams" id="1242098462%2FProperties%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
           <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
             <div class="main-subrow keyValue ">
               <div class=""><span class="inline-flex">
-                  <div><a href="connection-id-length.html"><span>connection</span><wbr><span>Id</span><wbr><span><span>Length</span></span></a></div>
-<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1527512469%2FProperties%2F42191490"></span>
+                  <div><a href="datagrams.html"><span><span>datagrams</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1242098462%2FProperties%2F42191490"></span>
                     <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
                   </span></span></div>
               <div>
                 <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="connection-id-length.html">connectionIdLength</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a></div><div class="brief "><p class="paragraph">Default 8 bytes, the endpoint's default too; see <a href="../connection-id-length.html">QuicConfig.connectionIdLength</a>.</p></div></div></div>
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">val </span><a href="datagrams.html">datagrams</a><span class="token operator">: </span><a href="-datagrams/index.html">QuicConfig.Builder.Datagrams</a></div><div class="brief "><p class="paragraph">Unreliable datagrams (RFC 9221): whether they are offered, and the queues of the coroutine API.</p></div></div></div>
                 </div>
               </div>
             </div>
           </div>
-<a data-name="852872827%2FProperties%2F42191490" anchor-label="datagramReceiveQueue" id="852872827%2FProperties%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
+<a data-name="-1811561728%2FProperties%2F42191490" anchor-label="expert" id="-1811561728%2FProperties%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
           <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
             <div class="main-subrow keyValue ">
               <div class=""><span class="inline-flex">
-                  <div><a href="datagram-receive-queue.html"><span>datagram</span><wbr><span>Receive</span><wbr><span><span>Queue</span></span></a></div>
-<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="852872827%2FProperties%2F42191490"></span>
+                  <div><a href="expert.html"><span><span>expert</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1811561728%2FProperties%2F42191490"></span>
                     <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
                   </span></span></div>
               <div>
                 <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="datagram-receive-queue.html">datagramReceiveQueue</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a></div><div class="brief "><p class="paragraph">Default 128 received datagrams, at least 1; see <a href="../datagram-receive-queue.html">QuicConfig.datagramReceiveQueue</a>.</p></div></div></div>
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">val </span><a href="expert.html">expert</a><span class="token operator">: </span><a href="-expert/index.html">QuicConfig.Builder.Expert</a></div><div class="brief "><p class="paragraph">RFC knobs and interop switches few applications need; experimental.</p></div></div></div>
                 </div>
               </div>
             </div>
           </div>
-<a data-name="1794532872%2FProperties%2F42191490" anchor-label="datagramSendQueue" id="1794532872%2FProperties%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
+<a data-name="1795393601%2FProperties%2F42191490" anchor-label="flowControl" id="1795393601%2FProperties%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
           <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
             <div class="main-subrow keyValue ">
               <div class=""><span class="inline-flex">
-                  <div><a href="datagram-send-queue.html"><span>datagram</span><wbr><span>Send</span><wbr><span><span>Queue</span></span></a></div>
-<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1794532872%2FProperties%2F42191490"></span>
+                  <div><a href="flow-control.html"><span>flow</span><wbr><span><span>Control</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1795393601%2FProperties%2F42191490"></span>
                     <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
                   </span></span></div>
               <div>
                 <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="datagram-send-queue.html">datagramSendQueue</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a></div><div class="brief "><p class="paragraph">Default 32 datagrams, at least 1; see <a href="../datagram-send-queue.html">QuicConfig.datagramSendQueue</a>.</p></div></div></div>
-                </div>
-              </div>
-            </div>
-          </div>
-<a data-name="725099111%2FProperties%2F42191490" anchor-label="datagramSendQueueBytes" id="725099111%2FProperties%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
-          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
-            <div class="main-subrow keyValue ">
-              <div class=""><span class="inline-flex">
-                  <div><a href="datagram-send-queue-bytes.html"><span>datagram</span><wbr><span>Send</span><wbr><span>Queue</span><wbr><span><span>Bytes</span></span></a></div>
-<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="725099111%2FProperties%2F42191490"></span>
-                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
-                  </span></span></div>
-              <div>
-                <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="datagram-send-queue-bytes.html">datagramSendQueueBytes</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></div><div class="brief "><p class="paragraph">Default 1 MiB, at least 1; see <a href="../datagram-send-queue-bytes.html">QuicConfig.datagramSendQueueBytes</a>.</p></div></div></div>
-                </div>
-              </div>
-            </div>
-          </div>
-<a data-name="629147254%2FProperties%2F42191490" anchor-label="defaultStreamErrorCode" id="629147254%2FProperties%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
-          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
-            <div class="main-subrow keyValue ">
-              <div class=""><span class="inline-flex">
-                  <div><a href="default-stream-error-code.html"><span>default</span><wbr><span>Stream</span><wbr><span>Error</span><wbr><span><span>Code</span></span></a></div>
-<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="629147254%2FProperties%2F42191490"></span>
-                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
-                  </span></span></div>
-              <div>
-                <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="default-stream-error-code.html">defaultStreamErrorCode</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></div><div class="brief "><p class="paragraph">Default 0; see <a href="../default-stream-error-code.html">QuicConfig.defaultStreamErrorCode</a>. Must fit a varint (0..2^62-1).</p></div></div></div>
-                </div>
-              </div>
-            </div>
-          </div>
-<a data-name="-820404634%2FProperties%2F42191490" anchor-label="followPreferredAddress" id="-820404634%2FProperties%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
-          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
-            <div class="main-subrow keyValue ">
-              <div class=""><span class="inline-flex">
-                  <div><a href="follow-preferred-address.html"><span>follow</span><wbr><span>Preferred</span><wbr><span><span>Address</span></span></a></div>
-<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-820404634%2FProperties%2F42191490"></span>
-                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
-                  </span></span></div>
-              <div>
-                <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="follow-preferred-address.html">followPreferredAddress</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a></div><div class="brief "><p class="paragraph">Default true (RFC 9000 section 9.6: a client SHOULD). A client whose server advertises a preferred address of the family it uses validates a path there once the handshake is confirmed, with the server's sequence-1 connection ID, and moves the connection there when the server answers (<a href="../../-path-change-reason/-preferred-address/index.html">PathChangeReason.PreferredAddress</a>); the original path then closes. Until then only probes go there, and a failed validation leaves the connection where it is. A public server's preferred address on a loopback, link-local or private address, or any unspecified, multicast or broadcast one, is ignored (threat-model 3.14). The server's <code class="lang-kotlin">disable_active_migration</code> does not stop the move, and after it the client may migrate. False stays put.</p></div></div></div>
-                </div>
-              </div>
-            </div>
-          </div>
-<a data-name="-1019159684%2FProperties%2F42191490" anchor-label="glitchProtection" id="-1019159684%2FProperties%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
-          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
-            <div class="main-subrow keyValue ">
-              <div class=""><span class="inline-flex">
-                  <div><a href="glitch-protection.html"><span>glitch</span><wbr><span><span>Protection</span></span></a></div>
-<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1019159684%2FProperties%2F42191490"></span>
-                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
-                  </span></span></div>
-              <div>
-                <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="glitch-protection.html">glitchProtection</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a></div><div class="brief "><p class="paragraph">Default true; see <a href="../glitch-protection.html">QuicConfig.glitchProtection</a>.</p></div></div></div>
-                </div>
-              </div>
-            </div>
-          </div>
-<a data-name="1499195738%2FProperties%2F42191490" anchor-label="greaseQuicBit" id="1499195738%2FProperties%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
-          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
-            <div class="main-subrow keyValue ">
-              <div class=""><span class="inline-flex">
-                  <div><a href="grease-quic-bit.html"><span>grease</span><wbr><span>Quic</span><wbr><span><span>Bit</span></span></a></div>
-<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1499195738%2FProperties%2F42191490"></span>
-                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
-                  </span></span></div>
-              <div>
-                <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="grease-quic-bit.html">greaseQuicBit</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a></div><div class="brief "><p class="paragraph">Default true; see <a href="../grease-quic-bit.html">QuicConfig.greaseQuicBit</a> (RFC 9287).</p></div></div></div>
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">val </span><a href="flow-control.html">flowControl</a><span class="token operator">: </span><a href="-flow-control/index.html">QuicConfig.Builder.FlowControl</a></div><div class="brief "><p class="paragraph">Receive windows and the send buffer: how much data a connection holds unread or unacknowledged.</p></div></div></div>
                 </div>
               </div>
             </div>
@@ -326,67 +270,7 @@
                   </span></span></div>
               <div>
                 <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="handshake-timeout.html">handshakeTimeout</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.time/-duration/index.html">Duration</a></div><div class="brief "><p class="paragraph">Default 10 s, positive; see <a href="../handshake-timeout.html">QuicConfig.handshakeTimeout</a>.</p></div></div></div>
-                </div>
-              </div>
-            </div>
-          </div>
-<a data-name="-518009442%2FProperties%2F42191490" anchor-label="initialConnectionWindow" id="-518009442%2FProperties%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
-          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
-            <div class="main-subrow keyValue ">
-              <div class=""><span class="inline-flex">
-                  <div><a href="initial-connection-window.html"><span>initial</span><wbr><span>Connection</span><wbr><span><span>Window</span></span></a></div>
-<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-518009442%2FProperties%2F42191490"></span>
-                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
-                  </span></span></div>
-              <div>
-                <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="initial-connection-window.html">initialConnectionWindow</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></div><div class="brief "><p class="paragraph">Default 768 KiB; see <a href="../initial-connection-window.html">QuicConfig.initialConnectionWindow</a>.</p></div></div></div>
-                </div>
-              </div>
-            </div>
-          </div>
-<a data-name="-562063716%2FProperties%2F42191490" anchor-label="initialRtt" id="-562063716%2FProperties%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
-          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
-            <div class="main-subrow keyValue ">
-              <div class=""><span class="inline-flex">
-                  <div><a href="initial-rtt.html"><span>initial</span><wbr><span><span>Rtt</span></span></a></div>
-<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-562063716%2FProperties%2F42191490"></span>
-                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
-                  </span></span></div>
-              <div>
-                <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="initial-rtt.html">initialRtt</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.time/-duration/index.html">Duration</a></div><div class="brief "><p class="paragraph">Default 333 ms (RFC 9002 section 6.2.2), at most 10 s; see <a href="../initial-rtt.html">QuicConfig.initialRtt</a>.</p></div></div></div>
-                </div>
-              </div>
-            </div>
-          </div>
-<a data-name="1658259516%2FProperties%2F42191490" anchor-label="initialStreamWindow" id="1658259516%2FProperties%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
-          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
-            <div class="main-subrow keyValue ">
-              <div class=""><span class="inline-flex">
-                  <div><a href="initial-stream-window.html"><span>initial</span><wbr><span>Stream</span><wbr><span><span>Window</span></span></a></div>
-<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1658259516%2FProperties%2F42191490"></span>
-                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
-                  </span></span></div>
-              <div>
-                <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="initial-stream-window.html">initialStreamWindow</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></div><div class="brief "><p class="paragraph">Default 512 KiB; see <a href="../initial-stream-window.html">QuicConfig.initialStreamWindow</a>.</p></div></div></div>
-                </div>
-              </div>
-            </div>
-          </div>
-<a data-name="1902682742%2FProperties%2F42191490" anchor-label="initialVersion" id="1902682742%2FProperties%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
-          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
-            <div class="main-subrow keyValue ">
-              <div class=""><span class="inline-flex">
-                  <div><a href="initial-version.html"><span>initial</span><wbr><span><span>Version</span></span></a></div>
-<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1902682742%2FProperties%2F42191490"></span>
-                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
-                  </span></span></div>
-              <div>
-                <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="initial-version.html">initialVersion</a><span class="token operator">: </span><a href="../../-version-profile/index.html">VersionProfile</a><span class="token operator">?</span></div><div class="brief "><p class="paragraph">Default null (the first of <a href="versions.html">versions</a>); must be one of <a href="versions.html">versions</a>. See <a href="../initial-version.html">QuicConfig.initialVersion</a>.</p></div></div></div>
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="handshake-timeout.html">handshakeTimeout</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.time/-duration/index.html">Duration</a></div><div class="brief "><p class="paragraph">Default 10 s, positive: a connection whose handshake has not completed after this long closes silently with a <a href="../../-timeout-kind/-handshake/index.html">TimeoutKind.Handshake</a> timeout; <a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.time/-duration/-companion/-i-n-f-i-n-i-t-e.html">Duration.INFINITE</a> leaves only the idle timeout. The Ktor client derives it from its <code class="lang-kotlin">connectTimeout</code>.</p></div></div></div>
                 </div>
               </div>
             </div>
@@ -401,22 +285,7 @@
                   </span></span></div>
               <div>
                 <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="keep-alive.html">keepAlive</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.time/-duration/index.html">Duration</a><span class="token operator">?</span></div><div class="brief "><p class="paragraph">Default null (no keep-alive); a positive PING interval of at most 3/4 of <a href="max-idle-timeout.html">maxIdleTimeout</a> (any, when that is <a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.time/-duration/-companion/-z-e-r-o.html">Duration.ZERO</a>) keeps a quiet connection open. See <a href="../keep-alive.html">QuicConfig.keepAlive</a>.</p></div></div></div>
-                </div>
-              </div>
-            </div>
-          </div>
-<a data-name="1126204274%2FProperties%2F42191490" anchor-label="maxAckDelay" id="1126204274%2FProperties%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
-          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
-            <div class="main-subrow keyValue ">
-              <div class=""><span class="inline-flex">
-                  <div><a href="max-ack-delay.html"><span>max</span><wbr><span>Ack</span><wbr><span><span>Delay</span></span></a></div>
-<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1126204274%2FProperties%2F42191490"></span>
-                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
-                  </span></span></div>
-              <div>
-                <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="max-ack-delay.html">maxAckDelay</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.time/-duration/index.html">Duration</a></div><div class="brief "><p class="paragraph">Default 25 ms (the RFC 9000 default); see <a href="../max-ack-delay.html">QuicConfig.maxAckDelay</a>.</p></div></div></div>
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="keep-alive.html">keepAlive</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.time/-duration/index.html">Duration</a><span class="token operator">?</span></div><div class="brief "><p class="paragraph">Default null (no keep-alive): the PING interval while the application is quiet. Positive and finite, and at most 3/4 of <a href="max-idle-timeout.html">maxIdleTimeout</a> (any, when that is null: then only the peer's idle timeout applies, and keep-alive is what holds the connection). PINGs go out at least every half of the effective idle timeout, so a peer with a shorter timeout than this interval does not close the connection (as quic-go's <code class="lang-kotlin">KeepAlivePeriod</code>).</p></div></div></div>
                 </div>
               </div>
             </div>
@@ -431,37 +300,7 @@
                   </span></span></div>
               <div>
                 <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="max-bidi-streams.html">maxBidiStreams</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></div><div class="brief "><p class="paragraph">Default 100 concurrent bidirectional streams the peer may open; see <a href="../max-bidi-streams.html">QuicConfig.maxBidiStreams</a>.</p></div></div></div>
-                </div>
-              </div>
-            </div>
-          </div>
-<a data-name="648582398%2FProperties%2F42191490" anchor-label="maxConnectionWindow" id="648582398%2FProperties%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
-          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
-            <div class="main-subrow keyValue ">
-              <div class=""><span class="inline-flex">
-                  <div><a href="max-connection-window.html"><span>max</span><wbr><span>Connection</span><wbr><span><span>Window</span></span></a></div>
-<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="648582398%2FProperties%2F42191490"></span>
-                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
-                  </span></span></div>
-              <div>
-                <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="max-connection-window.html">maxConnectionWindow</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></div><div class="brief "><p class="paragraph">Default 15 MiB; must be at least <a href="initial-connection-window.html">initialConnectionWindow</a>. See <a href="../max-connection-window.html">QuicConfig.maxConnectionWindow</a>.</p></div></div></div>
-                </div>
-              </div>
-            </div>
-          </div>
-<a data-name="399768897%2FProperties%2F42191490" anchor-label="maxDatagramFrameSize" id="399768897%2FProperties%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
-          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
-            <div class="main-subrow keyValue ">
-              <div class=""><span class="inline-flex">
-                  <div><a href="max-datagram-frame-size.html"><span>max</span><wbr><span>Datagram</span><wbr><span>Frame</span><wbr><span><span>Size</span></span></a></div>
-<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="399768897%2FProperties%2F42191490"></span>
-                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
-                  </span></span></div>
-              <div>
-                <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="max-datagram-frame-size.html">maxDatagramFrameSize</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></div><div class="brief "><p class="paragraph">Default 65 535, the largest allowed; 0 turns datagrams off (RFC 9221 section 3). See <a href="../max-datagram-frame-size.html">QuicConfig.maxDatagramFrameSize</a>.</p></div></div></div>
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="max-bidi-streams.html">maxBidiStreams</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></div><div class="brief "><p class="paragraph">Default 100: bidirectional streams the peer may have open at once (<code class="lang-kotlin">initial_max_streams_bidi</code>, RFC 9000 section 4.6), at most 2^60; MAX_STREAMS raises the limit as they close. For HTTP/3, the requests a client may have in flight; a Ktor engine raises the default to fit its WebTransport sessions.</p></div></div></div>
                 </div>
               </div>
             </div>
@@ -476,127 +315,37 @@
                   </span></span></div>
               <div>
                 <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="max-idle-timeout.html">maxIdleTimeout</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.time/-duration/index.html">Duration</a></div><div class="brief "><p class="paragraph">Default 30 s; see <a href="../max-idle-timeout.html">QuicConfig.maxIdleTimeout</a>. <a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.time/-duration/-companion/-z-e-r-o.html">Duration.ZERO</a> leaves the idle timeout to the peer.</p></div></div></div>
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="max-idle-timeout.html">maxIdleTimeout</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.time/-duration/index.html">Duration</a><span class="token operator">?</span></div><div class="brief "><p class="paragraph">Default 30 s; null advertises no <code class="lang-kotlin">max_idle_timeout</code> (RFC 9000 section 10.1) and leaves the idle timeout to the peer. Positive, finite and a whole number of milliseconds otherwise (the parameter carries milliseconds): a connection idle for the smaller of both peers' values (never less than 3 x PTO) closes silently with a <a href="../../-timeout-kind/-idle/index.html">TimeoutKind.Idle</a> timeout.</p></div></div></div>
                 </div>
               </div>
             </div>
           </div>
-<a data-name="-763310076%2FProperties%2F42191490" anchor-label="maxSendBuffer" id="-763310076%2FProperties%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
+<a data-name="375799394%2FProperties%2F42191490" anchor-label="migration" id="375799394%2FProperties%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
           <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
             <div class="main-subrow keyValue ">
               <div class=""><span class="inline-flex">
-                  <div><a href="max-send-buffer.html"><span>max</span><wbr><span>Send</span><wbr><span><span>Buffer</span></span></a></div>
-<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-763310076%2FProperties%2F42191490"></span>
+                  <div><a href="migration.html"><span><span>migration</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="375799394%2FProperties%2F42191490"></span>
                     <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
                   </span></span></div>
               <div>
                 <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="max-send-buffer.html">maxSendBuffer</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></div><div class="brief "><p class="paragraph">Default 4 MiB of unacknowledged send data per connection; see <a href="../max-send-buffer.html">QuicConfig.maxSendBuffer</a>.</p></div></div></div>
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">val </span><a href="migration.html">migration</a><span class="token operator">: </span><a href="-migration/index.html">QuicConfig.Builder.Migration</a></div><div class="brief "><p class="paragraph">Connection migration (RFC 9000 section 9): what a server accepts and whether a client follows a preferred address.</p></div></div></div>
                 </div>
               </div>
             </div>
           </div>
-<a data-name="-1213562980%2FProperties%2F42191490" anchor-label="maxStreamWindow" id="-1213562980%2FProperties%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
+<a data-name="-145394169%2FProperties%2F42191490" anchor-label="pathMtu" id="-145394169%2FProperties%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
           <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
             <div class="main-subrow keyValue ">
               <div class=""><span class="inline-flex">
-                  <div><a href="max-stream-window.html"><span>max</span><wbr><span>Stream</span><wbr><span><span>Window</span></span></a></div>
-<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1213562980%2FProperties%2F42191490"></span>
+                  <div><a href="path-mtu.html"><span>path</span><wbr><span><span>Mtu</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-145394169%2FProperties%2F42191490"></span>
                     <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
                   </span></span></div>
               <div>
                 <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="max-stream-window.html">maxStreamWindow</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></div><div class="brief "><p class="paragraph">Default 6 MiB; must be at least <a href="initial-stream-window.html">initialStreamWindow</a>. See <a href="../max-stream-window.html">QuicConfig.maxStreamWindow</a>.</p></div></div></div>
-                </div>
-              </div>
-            </div>
-          </div>
-<a data-name="124728574%2FProperties%2F42191490" anchor-label="maxUdpPayloadSize" id="124728574%2FProperties%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
-          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
-            <div class="main-subrow keyValue ">
-              <div class=""><span class="inline-flex">
-                  <div><a href="max-udp-payload-size.html"><span>max</span><wbr><span>Udp</span><wbr><span>Payload</span><wbr><span><span>Size</span></span></a></div>
-<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="124728574%2FProperties%2F42191490"></span>
-                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
-                  </span></span></div>
-              <div>
-                <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="max-udp-payload-size.html">maxUdpPayloadSize</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a></div><div class="brief "><p class="paragraph">Default 1452 bytes (1200..65527); see <a href="../max-udp-payload-size.html">QuicConfig.maxUdpPayloadSize</a>. A <a href="../../-quic-endpoint/index.html">QuicEndpoint</a> refuses more than 1500.</p></div></div></div>
-                </div>
-              </div>
-            </div>
-          </div>
-<a data-name="1213412457%2FProperties%2F42191490" anchor-label="maxUniStreams" id="1213412457%2FProperties%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
-          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
-            <div class="main-subrow keyValue ">
-              <div class=""><span class="inline-flex">
-                  <div><a href="max-uni-streams.html"><span>max</span><wbr><span>Uni</span><wbr><span><span>Streams</span></span></a></div>
-<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1213412457%2FProperties%2F42191490"></span>
-                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
-                  </span></span></div>
-              <div>
-                <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="max-uni-streams.html">maxUniStreams</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></div><div class="brief "><p class="paragraph">Default 100 concurrent unidirectional streams the peer may open; see <a href="../max-uni-streams.html">QuicConfig.maxUniStreams</a>.</p></div></div></div>
-                </div>
-              </div>
-            </div>
-          </div>
-<a data-name="-2128390198%2FProperties%2F42191490" anchor-label="pmtud" id="-2128390198%2FProperties%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
-          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
-            <div class="main-subrow keyValue ">
-              <div class=""><span class="inline-flex">
-                  <div><a href="pmtud.html"><span><span>pmtud</span></span></a></div>
-<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-2128390198%2FProperties%2F42191490"></span>
-                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
-                  </span></span></div>
-              <div>
-                <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="pmtud.html">pmtud</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a></div><div class="brief "><p class="paragraph">Default true; see <a href="../pmtud.html">QuicConfig.pmtud</a> (RFC 8899).</p></div></div></div>
-                </div>
-              </div>
-            </div>
-          </div>
-<a data-name="-158157631%2FProperties%2F42191490" anchor-label="pmtudIcmpHints" id="-158157631%2FProperties%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
-          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
-            <div class="main-subrow keyValue ">
-              <div class=""><span class="inline-flex">
-                  <div><a href="pmtud-icmp-hints.html"><span>pmtud</span><wbr><span>Icmp</span><wbr><span><span>Hints</span></span></a></div>
-<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-158157631%2FProperties%2F42191490"></span>
-                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
-                  </span></span></div>
-              <div>
-                <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="pmtud-icmp-hints.html">pmtudIcmpHints</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a></div><div class="brief "><p class="paragraph">Default true. Where the socket reports them, an ICMP Packet Too Big (Linux and Android with the accelerated socket) and a send the kernel refused as too large (EMSGSIZE, every accelerated socket) speed up DPLPMTUD as hints (RFC 8899 section 4.6, RFC 9000 section 14.2.1): a Packet Too Big must quote one of this connection's packets on its active path and report at least 1200 bytes of payload, at most 64 a second per endpoint are looked at, and it only ends larger probes early or drops the MTU to 1200 provisionally: a probe of the old size that is acknowledged restores it and suspends Packet Too Big processing for 600 s. Without such a socket it changes nothing; false ignores them.</p></div></div></div>
-                </div>
-              </div>
-            </div>
-          </div>
-<a data-name="311927639%2FProperties%2F42191490" anchor-label="qlog" id="311927639%2FProperties%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
-          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
-            <div class="main-subrow keyValue ">
-              <div class=""><span class="inline-flex">
-                  <div><a href="qlog.html"><span><span>qlog</span></span></a></div>
-<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="311927639%2FProperties%2F42191490"></span>
-                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
-                  </span></span></div>
-              <div>
-                <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="qlog.html">qlog</a><span class="token operator">: </span><a href="../../-qlog-sink/index.html">QlogSink</a><span class="token operator">?</span></div><div class="brief "><p class="paragraph">Default null (no qlog); see <a href="../qlog.html">QuicConfig.qlog</a>.</p></div></div></div>
-                </div>
-              </div>
-            </div>
-          </div>
-<a data-name="1814892782%2FProperties%2F42191490" anchor-label="resetStreamAt" id="1814892782%2FProperties%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
-          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
-            <div class="main-subrow keyValue ">
-              <div class=""><span class="inline-flex">
-                  <div><a href="reset-stream-at.html"><span>reset</span><wbr><span>Stream</span><wbr><span><span>At</span></span></a></div>
-<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1814892782%2FProperties%2F42191490"></span>
-                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
-                  </span></span></div>
-              <div>
-                <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="reset-stream-at.html">resetStreamAt</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a></div><div class="brief "><p class="paragraph">Default false; see <a href="../reset-stream-at.html">QuicConfig.resetStreamAt</a>.</p></div></div></div>
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">val </span><a href="path-mtu.html">pathMtu</a><span class="token operator">: </span><a href="-path-mtu/index.html">QuicConfig.Builder.PathMtu</a></div><div class="brief "><p class="paragraph">Datagram sizes: what a connection advertises, starts with and searches for (DPLPMTUD, RFC 8899).</p></div></div></div>
                 </div>
               </div>
             </div>
@@ -611,7 +360,7 @@
                   </span></span></div>
               <div>
                 <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="versions.html">versions</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-list/index.html">List</a><span class="token operator">&lt;</span><a href="../../-version-profile/index.html">VersionProfile</a><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">Default <code class="lang-kotlin">listOf(VersionProfile.V1)</code>; <code class="lang-kotlin">listOf(VersionProfile.V2, VersionProfile.V1)</code> opts into QUIC v2 (RFC 9368/9369). Non-empty, no duplicates.</p></div></div></div>
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="versions.html">versions</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-list/index.html">List</a><span class="token operator">&lt;</span><a href="../../-version-profile/index.html">VersionProfile</a><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">Default <code class="lang-kotlin">listOf(VersionProfile.V1)</code>: versions in preference order (RFC 9368 section 3: the client's Available Versions); <code class="lang-kotlin">listOf(VersionProfile.V2, VersionProfile.V1)</code> opts into QUIC v2 (RFC 9368/9369). Non-empty, no duplicates.</p></div></div></div>
                 </div>
               </div>
             </div>
@@ -631,6 +380,81 @@
               <div>
                 <div class="title">
                   <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">fun </span><a href="build.html"><span class="token function">build</span></a><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../index.html">QuicConfig</a></div><div class="brief "><p class="paragraph">An immutable <a href="../index.html">QuicConfig</a> from the current values; IllegalArgumentException names the first value out of range.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1818008268%2FFunctions%2F42191490" anchor-label="datagrams" id="-1818008268%2FFunctions%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="datagrams.html"><span><span>datagrams</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1818008268%2FFunctions%2F42191490"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">fun </span><a href="datagrams.html"><span class="token function">datagrams</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">block<span class="token operator">: </span><a href="-datagrams/index.html">QuicConfig.Builder.Datagrams</a><span class="token punctuation">.</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token operator"> -&gt; </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-unit/index.html">Unit</a></span></span><span class="token punctuation">)</span></div><div class="brief "><p class="paragraph">Sets the <a href="datagrams.html">datagrams</a> options.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1224761272%2FFunctions%2F42191490" anchor-label="expert" id="1224761272%2FFunctions%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="expert.html"><span><span>expert</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1224761272%2FFunctions%2F42191490"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">fun </span><a href="expert.html"><span class="token function">expert</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">block<span class="token operator">: </span><a href="-expert/index.html">QuicConfig.Builder.Expert</a><span class="token punctuation">.</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token operator"> -&gt; </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-unit/index.html">Unit</a></span></span><span class="token punctuation">)</span></div><div class="brief "><p class="paragraph">Sets the <a href="expert.html">expert</a> options.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="481492052%2FFunctions%2F42191490" anchor-label="flowControl" id="481492052%2FFunctions%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="flow-control.html"><span>flow</span><wbr><span><span>Control</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="481492052%2FFunctions%2F42191490"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">fun </span><a href="flow-control.html"><span class="token function">flowControl</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">block<span class="token operator">: </span><a href="-flow-control/index.html">QuicConfig.Builder.FlowControl</a><span class="token punctuation">.</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token operator"> -&gt; </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-unit/index.html">Unit</a></span></span><span class="token punctuation">)</span></div><div class="brief "><p class="paragraph">Sets the <a href="flow-control.html">flowControl</a> options.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="617106356%2FFunctions%2F42191490" anchor-label="migration" id="617106356%2FFunctions%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="migration.html"><span><span>migration</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="617106356%2FFunctions%2F42191490"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">fun </span><a href="migration.html"><span class="token function">migration</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">block<span class="token operator">: </span><a href="-migration/index.html">QuicConfig.Builder.Migration</a><span class="token punctuation">.</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token operator"> -&gt; </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-unit/index.html">Unit</a></span></span><span class="token punctuation">)</span></div><div class="brief "><p class="paragraph">Sets the <a href="migration.html">migration</a> options.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-481086700%2FFunctions%2F42191490" anchor-label="pathMtu" id="-481086700%2FFunctions%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="path-mtu.html"><span>path</span><wbr><span><span>Mtu</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-481086700%2FFunctions%2F42191490"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">fun </span><a href="path-mtu.html"><span class="token function">pathMtu</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">block<span class="token operator">: </span><a href="-path-mtu/index.html">QuicConfig.Builder.PathMtu</a><span class="token punctuation">.</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token operator"> -&gt; </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-unit/index.html">Unit</a></span></span><span class="token punctuation">)</span></div><div class="brief "><p class="paragraph">Sets the <a href="path-mtu.html">pathMtu</a> options.</p></div></div></div>
                 </div>
               </div>
             </div>

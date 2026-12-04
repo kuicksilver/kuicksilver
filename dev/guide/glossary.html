@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glossary - Kuicksilver 0.3.0-SNAPSHOT</title>
+<meta name="robots" content="noindex">
+<style>
+:root { --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --code: #f6f8fa; --link: #0969da; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --code: #151b23; --link: #4493f8; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI",
+  "Noto Sans", Helvetica, Arial, sans-serif; }
+a { color: var(--link); }
+header { border-bottom: 1px solid var(--line); padding: 12px 16px; display: flex; gap: 16px; flex-wrap: wrap; align-items: baseline; }
+header .name { font-weight: 600; color: var(--fg); text-decoration: none; }
+header .version { color: var(--muted); }
+.layout { display: flex; max-width: 1280px; margin: 0 auto; }
+nav.pages { flex: 0 0 220px; padding: 16px; border-right: 1px solid var(--line); }
+nav.pages ul { list-style: none; padding: 0; margin: 0; }
+nav.pages li { margin: 4px 0; }
+nav.pages .current { font-weight: 600; }
+main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; }
+pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 85%; }
+pre { background: var(--code); padding: 12px 16px; overflow-x: auto; border-radius: 6px; }
+:not(pre) > code { background: var(--code); padding: 0.1em 0.3em; border-radius: 4px; }
+table { border-collapse: collapse; display: block; overflow-x: auto; }
+th, td { border: 1px solid var(--line); padding: 6px 12px; vertical-align: top; }
+blockquote { margin: 0; padding: 0 16px; color: var(--muted); border-left: 4px solid var(--line); }
+li.task { list-style: none; }
+h1, h2, h3 { line-height: 1.25; }
+.snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px 16px; }
+@media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } }
+h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
+@media (max-width: 760px) { .layout { display: block; } nav.pages { border-right: 0; border-bottom: 1px solid var(--line); }
+  main { padding: 16px; } }
+</style>
+</head>
+<body>
+<header><a class="name" href="../../index.html">Kuicksilver</a><span class="version">0.3.0-SNAPSHOT</span><a href="../../index.html">Home</a> <a href="../guide/index.html">Guide</a> <a href="../api/index.html">API reference</a></header>
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>049a0b9c352a483102ce1e6d70d8cd15d31599a1</code> (2026-12-03T18:25:36Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="layout"><nav class="pages"><ul><li><a href="index.html">Guide</a></li><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li><li><a href="server.html">Ktor server engine</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="zero-rtt.html">0-RTT</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li class="current"><a href="glossary.html">Glossary</a></li><li><a href="configuration.html">Configuration reference</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul></nav><main>
+<h1 id="glossary">Glossary</h1>
+<p><strong>What this page is for.</strong> The words the guides use for HTTP/3, QUIC and Kuicksilver's own parts, each in a few lines,
+with the page that explains it in full. Read it when a guide uses a word before it explains it.</p>
+<table>
+<thead>
+<tr>
+<th>Word</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>origin</strong></td>
+<td>The scheme, host and port of a URL (<code>https://api.example.com:443</code>): what a client's connections, <code>Alt-Svc</code> entries and trust decisions belong to (RFC 9110 section 4.3.1).</td>
+</tr>
+<tr>
+<td><strong>alternative</strong></td>
+<td>Another place where an origin is served: for HTTP/3, the UDP port (and possibly another host) a server names in an <code>Alt-Svc</code> header field or an HTTPS DNS record. The client connects there, still checking the origin's certificate (<a href="client-http3.html#discovery-and-alt-svc">Discovery and Alt-Svc</a>).</td>
+</tr>
+<tr>
+<td><strong>Alt-Svc</strong></td>
+<td>The response header field (RFC 7838) by which a server announces an alternative: <code>alt-svc: h3=&quot;:443&quot;; ma=86400</code> says &quot;HTTP/3 on UDP port 443 of this host, for a day&quot;.</td>
+</tr>
+<tr>
+<td><strong>route</strong></td>
+<td>What the client's TCP connection pool groups connections by: scheme, host, port and proxy (<a href="client.html#connection-pool">Connection pool</a>).</td>
+</tr>
+<tr>
+<td><strong>race</strong>, <strong>head start</strong></td>
+<td>Once an origin has an HTTP/3 alternative, the client sets up QUIC and, after a short head start, TCP as well, and the request goes over whichever is ready first (<a href="client-http3.html#racing-and-fallback">Racing and fallback</a>).</td>
+</tr>
+<tr>
+<td><strong>broken alternative</strong></td>
+<td>An alternative whose HTTP/3 failed while TCP worked: the client skips it for a while (5 minutes, doubling up to 2 days) and forgets the mark on a network change.</td>
+</tr>
+<tr>
+<td><strong>fallback</strong></td>
+<td>A request that HTTP/3 could have served going over TCP (HTTP/2 or HTTP/1.1) instead; <code>FallbackReason</code> says why (<a href="troubleshooting.html#the-ktor-client-never-uses-http3-or-stops-using-it">troubleshooting</a>).</td>
+</tr>
+<tr>
+<td><strong>ALPN</strong></td>
+<td>The TLS extension by which client and server agree on the protocol: <code>h3</code> over QUIC, <code>h2</code> or <code>http/1.1</code> over TCP.</td>
+</tr>
+<tr>
+<td><strong>0-RTT</strong></td>
+<td>Sending the first requests with the first packets of a resumed connection, one round trip earlier, at the price of possible replay (<a href="zero-rtt.html">0-RTT</a>).</td>
+</tr>
+<tr>
+<td><strong>connection migration</strong></td>
+<td>A QUIC connection that moves to another network path (Wi-Fi to mobile data) without starting over (<a href="client-http3.html#connection-migration">Connection migration</a>).</td>
+</tr>
+<tr>
+<td><strong>SPKI</strong>, <strong>pin</strong></td>
+<td>The SubjectPublicKeyInfo, the public key of a certificate; a pin is its SHA-256 as <code>sha256/&lt;base64&gt;</code> (<a href="engine-tls.html#certificate-pinning">Certificate pinning</a>).</td>
+</tr>
+<tr>
+<td><strong>ksl</strong></td>
+<td>Kuicksilver's C library around OpenSSL, shipped inside the <code>kuicksilver-native</code> artifact (the JNI library on the JVM and Android, linked in on Kotlin/Native): TLS, QUIC crypto and the accelerated UDP socket.</td>
+</tr>
+<tr>
+<td><strong>accelerated socket</strong>, <strong>portable socket</strong></td>
+<td>The two UDP sockets QUIC can run on. The accelerated one is <code>ksl</code>'s (batched sends, GSO and GRO on Linux, ECN, Don't Fragment); the portable one is the platform's (NIO on the JVM), used where <code>ksl</code> cannot open its socket (<a href="quic.html#binding-an-endpoint-and-connecting">QUIC: Binding an endpoint</a>).</td>
+</tr>
+<tr>
+<td><strong>loop</strong></td>
+<td>One endpoint loop: a coroutine that owns a UDP socket and the QUIC connections on it. <code>http3 { endpoint { loops } }</code> runs several on one port (<a href="quic.html#several-loops-on-one-port">QUIC: Several loops on one port</a>).</td>
+</tr>
+<tr>
+<td><strong>Initial</strong>, <strong>Retry</strong></td>
+<td>A client's first QUIC packets are Initial packets; a server under load may answer one with a Retry packet, which makes the client prove its address with a token before the server keeps any state for it (<a href="quic.html#admission-and-endpoint-limits">QUIC: Admission and endpoint limits</a>).</td>
+</tr>
+<tr>
+<td><strong>4-tuple</strong></td>
+<td>Source address and port, destination address and port of a packet: what a NAT or a load balancer usually keys a flow on. QUIC keys connections on connection IDs instead, so a connection survives a change of 4-tuple.</td>
+</tr>
+<tr>
+<td><strong>connection ID</strong></td>
+<td>The identifier QUIC packets carry for their connection, chosen by each side; a load balancer can route by it (<a href="server-proxies.html">Behind a proxy or load balancer</a>).</td>
+</tr>
+<tr>
+<td><strong>QUIC-LB</strong></td>
+<td>A scheme (an IETF draft) by which a server encodes its identity in its connection IDs, so a load balancer routes every packet of a connection to the same server (<a href="quic.html#behind-a-load-balancer">QUIC: Behind a load balancer</a>).</td>
+</tr>
+<tr>
+<td><strong>PROXY protocol</strong></td>
+<td>A header an L4 load balancer puts in front of a TCP connection to tell the server the client's real address (<a href="server-proxies.html#proxy-protocol">PROXY protocol</a>).</td>
+</tr>
+</tbody>
+</table>
+
+</main></div>
+</body>
+</html>

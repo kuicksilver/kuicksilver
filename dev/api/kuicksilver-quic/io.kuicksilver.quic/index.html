@@ -31,7 +31,7 @@
 <script type="text/javascript" src="../../scripts/main.js" defer></script>
 <script type="text/javascript" src="../../scripts/prism.js" async></script>
 <script type="text/javascript" src="../../ui-kit/ui-kit.min.js" defer></script></head>
-<body><div class="snapshot" style="background:#fff8c5;color:#3b2300;padding:8px 16px;font:14px/1.5 sans-serif;border-bottom:1px solid #d4a72c" role="note"><strong>Development snapshot</strong> of <code>612511494c503adf8ad86282557ae3f808ee935c</code> (2026-11-20T09:32:18Z), not a release.</div>
+<body><div class="snapshot" style="background:#fff8c5;color:#3b2300;padding:8px 16px;font:14px/1.5 sans-serif;border-bottom:1px solid #d4a72c" role="note"><strong>Development snapshot</strong> of <code>049a0b9c352a483102ce1e6d70d8cd15d31599a1</code> (2026-12-03T18:25:36Z), not a release.</div>
 
 <div class="root">
     <header class="navigation theme-dark" id="navigation-wrapper" role="banner">
@@ -235,7 +235,7 @@
                   </span></span></div>
               <div>
                 <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">class </span><a href="-connection-info/index.html">ConnectionInfo</a></div><div class="brief "><p class="paragraph">The connection a <a href="-connection-listener/index.html">ConnectionListener</a> callback is about. One instance per connection, so it can key a map from <a href="-connection-listener/on-opened.html">ConnectionListener.onOpened</a> to <a href="-connection-listener/on-closed.html">ConnectionListener.onClosed</a>.</p></div></div></div>
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">class </span><a href="-connection-info/index.html">ConnectionInfo</a></div><div class="brief "><p class="paragraph">The connection a <a href="-connection-listener/index.html">ConnectionListener</a> callback is about. One instance per connection, so it can key a map from <a href="-connection-listener/on-opened.html">ConnectionListener.onOpened</a> to <a href="-connection-listener/on-closed.html">ConnectionListener.onClosed</a>; <a href="-quic-connection/info.html">QuicConnection.info</a> returns the same one.</p></div></div></div>
                 </div>
               </div>
             </div>
@@ -510,6 +510,21 @@
               </div>
             </div>
           </div>
+<a data-name="-45667401%2FClasslikes%2F42191490" anchor-label="IpFamily" id="-45667401%2FClasslikes%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-ip-family/index.html"><span>Ip</span><wbr><span><span>Family</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-45667401%2FClasslikes%2F42191490"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">enum </span><a href="-ip-family/index.html">IpFamily</a> : <a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-enum/index.html">Enum</a><span class="token operator">&lt;</span><a href="-ip-family/index.html">IpFamily</a><span class="token operator">&gt; </span></div><div class="brief "><p class="paragraph">An IP address family, as <a href="-quic-exception/-dont-fragment-unavailable/index.html">QuicException.DontFragmentUnavailable</a> and <a href="-quic-endpoint/no-dont-fragment-family.html">QuicEndpoint.noDontFragmentFamily</a> name it.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
 <a data-name="134644188%2FClasslikes%2F42191490" anchor-label="KuicksilverLogger" id="134644188%2FClasslikes%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
           <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
             <div class="main-subrow keyValue ">
@@ -520,7 +535,7 @@
                   </span></span></div>
               <div>
                 <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-kuicksilver-logger/index.html">KuicksilverLogger</a></div><div class="brief "><p class="paragraph">Where the library's diagnostics go (docs/guide/quic.md, "Observability"), set per endpoint with <code class="lang-kotlin">QuicEndpointConfig.logger</code> and per Ktor engine with its <code class="lang-kotlin">logger</code> setting. No SLF4J or other dependency: bridge it to the logging framework of your application in a few lines.</p></div></div></div>
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-kuicksilver-logger/index.html">KuicksilverLogger</a></div><div class="brief "><p class="paragraph">Where the library's diagnostics go (docs/guide/quic.md, "Observability"), set per endpoint with <code class="lang-kotlin">quicEndpointConfig { observability { logger } }</code> and per Ktor engine with its <code class="lang-kotlin">observability { logger }</code>. The default, <a href="-kuicksilver-logger/-companion/-default.html">Default</a>, is the platform's logger; bridge it to any other logging framework of your application in a few lines.</p></div></div></div>
                 </div>
               </div>
             </div>
@@ -739,6 +754,21 @@
               </div>
             </div>
           </div>
+<a data-name="-1269064273%2FClasslikes%2F42191490" anchor-label="PathInfo" id="-1269064273%2FClasslikes%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-path-info/index.html"><span>Path</span><wbr><span><span>Info</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1269064273%2FClasslikes%2F42191490"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">class </span><a href="-path-info/index.html">PathInfo</a></div><div class="brief "><p class="paragraph">One path of a connection as the endpoint loop last saw it (docs/guide/quic.md, "Observability"): its addresses, its validation state and the connection IDs on it. Read <a href="-connection-info/paths.html">ConnectionInfo.paths</a> for the current list, or hear each new one in <a href="-connection-listener/on-paths-updated.html">ConnectionListener.onPathsUpdated</a>; an instance never changes.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
 <a data-name="561907668%2FClasslikes%2F42191490" anchor-label="PathState" id="561907668%2FClasslikes%2F42191490" data-filterable-set=":kuicksilver-quic/commonMain"></a>
           <div class="table-row table-row_content" data-filterable-current=":kuicksilver-quic/commonMain" data-filterable-set=":kuicksilver-quic/commonMain">
             <div class="main-subrow keyValue ">
@@ -824,7 +854,7 @@
                   </span></span></div>
               <div>
                 <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">class </span><a href="-quic-client-config/index.html">QuicClientConfig</a></div><div class="brief "><p class="paragraph">Client side of a connection: TLS plus transport settings. <a href="-quic-client-config/-builder/build.html">Builder.build</a> throws <code class="lang-kotlin">TlsException.Config</code> for a TLS config QUIC cannot use (TLS 1.2, empty ALPN, a cipher suite other than AES-GCM or ChaCha20-Poly1305; RFC 9001 section 4); build one with <code class="lang-kotlin">quicClientConfig(tls) { }</code>.</p></div></div></div>
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">class </span><a href="-quic-client-config/index.html">QuicClientConfig</a></div><div class="brief "><p class="paragraph">Client side of a connection: TLS plus transport settings. <a href="-quic-client-config/-builder/build.html">Builder.build</a> throws <code class="lang-kotlin">TlsException.Config</code> for a TLS config QUIC cannot use (TLS 1.2, empty ALPN, a cipher suite other than AES-GCM or ChaCha20-Poly1305; RFC 9001 section 4); build one with <code class="lang-kotlin">quicClientConfig(tls) { }</code> and copy one with <a href="-quic-client-config/to-builder.html">toBuilder</a>. Its readers are internal API (ADR-0026, principle 10).</p></div></div></div>
                 </div>
               </div>
             </div>
@@ -959,7 +989,7 @@
                   </span></span></div>
               <div>
                 <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">class </span><a href="-quic-server-config/index.html">QuicServerConfig</a></div><div class="brief "><p class="paragraph">Server side of an endpoint: TLS identity plus transport settings. <a href="-quic-server-config/-builder/build.html">Builder.build</a> rejects a TLS config QUIC cannot use, like <a href="-quic-client-config/index.html">QuicClientConfig</a>; build one with <code class="lang-kotlin">quicServerConfig(tls) { }</code>.</p></div></div></div>
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">class </span><a href="-quic-server-config/index.html">QuicServerConfig</a></div><div class="brief "><p class="paragraph">Server side of an endpoint: TLS identity plus transport settings. <a href="-quic-server-config/-builder/build.html">Builder.build</a> rejects a TLS config QUIC cannot use, like <a href="-quic-client-config/index.html">QuicClientConfig</a>; build one with <code class="lang-kotlin">quicServerConfig(tls) { }</code> and copy one with <a href="-quic-server-config/to-builder.html">toBuilder</a>. Its readers are internal API (ADR-0026, principle 10).</p></div></div></div>
                 </div>
               </div>
             </div>

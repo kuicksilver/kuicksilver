@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Proxies in the Ktor client - Kuicksilver 0.3.0-SNAPSHOT</title>
+<meta name="robots" content="noindex">
+<style>
+:root { --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --code: #f6f8fa; --link: #0969da; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --code: #151b23; --link: #4493f8; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI",
+  "Noto Sans", Helvetica, Arial, sans-serif; }
+a { color: var(--link); }
+header { border-bottom: 1px solid var(--line); padding: 12px 16px; display: flex; gap: 16px; flex-wrap: wrap; align-items: baseline; }
+header .name { font-weight: 600; color: var(--fg); text-decoration: none; }
+header .version { color: var(--muted); }
+.layout { display: flex; max-width: 1280px; margin: 0 auto; }
+nav.pages { flex: 0 0 220px; padding: 16px; border-right: 1px solid var(--line); }
+nav.pages ul { list-style: none; padding: 0; margin: 0; }
+nav.pages li { margin: 4px 0; }
+nav.pages .current { font-weight: 600; }
+main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; }
+pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 85%; }
+pre { background: var(--code); padding: 12px 16px; overflow-x: auto; border-radius: 6px; }
+:not(pre) > code { background: var(--code); padding: 0.1em 0.3em; border-radius: 4px; }
+table { border-collapse: collapse; display: block; overflow-x: auto; }
+th, td { border: 1px solid var(--line); padding: 6px 12px; vertical-align: top; }
+blockquote { margin: 0; padding: 0 16px; color: var(--muted); border-left: 4px solid var(--line); }
+li.task { list-style: none; }
+h1, h2, h3 { line-height: 1.25; }
+.snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px 16px; }
+@media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } }
+h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
+@media (max-width: 760px) { .layout { display: block; } nav.pages { border-right: 0; border-bottom: 1px solid var(--line); }
+  main { padding: 16px; } }
+</style>
+</head>
+<body>
+<header><a class="name" href="../../index.html">Kuicksilver</a><span class="version">0.3.0-SNAPSHOT</span><a href="../../index.html">Home</a> <a href="../guide/index.html">Guide</a> <a href="../api/index.html">API reference</a></header>
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>049a0b9c352a483102ce1e6d70d8cd15d31599a1</code> (2026-12-03T18:25:36Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="layout"><nav class="pages"><ul><li><a href="index.html">Guide</a></li><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li class="current"><a href="client-proxies.html">Proxies in the Ktor client</a></li><li><a href="server.html">Ktor server engine</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="zero-rtt.html">0-RTT</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="glossary.html">Glossary</a></li><li><a href="configuration.html">Configuration reference</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul></nav><main>
+<h1 id="proxies-in-the-ktor-client">Proxies in the Ktor client</h1>
+<p><strong>What this page is for.</strong> How the client engine goes through HTTP, HTTPS and SOCKS proxies (the system's settings,
+PAC files, an explicit proxy, credentials) and how HTTP/3 goes through a CONNECT-UDP proxy.</p>
+<p><strong>Before you start</strong></p>
+<ul>
+<li>Words such as origin, alternative, route or race: the <a href="glossary.html">glossary</a>.</li>
+<li>HTTP/3 never goes through an HTTP or SOCKS proxy: a request a proxy applies to goes over TCP.</li>
+<li>The imports of the code blocks: <a href="ktor.html#imports">Ktor engines: Imports</a>.</li>
+</ul>
+<h2 id="proxies">Proxies</h2>
+<p>The usual setups first: one proxy with credentials, a resolver of your own, an <code>https://</code> proxy. With none of
+them the system's proxy settings apply. HTTP/3 never goes through an HTTP or SOCKS proxy (below).</p>
+<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+val password = System.getenv(&quot;PROXY_PASSWORD&quot;) ?: &quot;&quot;
+// one proxy for everything, with credentials for it
+val viaProxy = HttpClient(Kuicksilver) {
+    engine {
+        proxy = ProxyBuilder.http(&quot;http://proxy.corp.test:3128&quot;)
+        proxies { credentials = ProxyCredentials(&quot;user&quot;, password) } // for `proxy` only
+    }
+}
+// a resolver of your own: its proxy carries its own credentials (ProxyResolvers.Environment takes them from https_proxy)
+val perHost = HttpClient(Kuicksilver) {
+    engine {
+        proxies {
+            resolver = ProxyResolver { url -&gt;
+                if (url.host.endsWith(&quot;.internal.test&quot;)) null // direct
+                else ResolvedProxy.http(&quot;proxy.corp.test&quot;, 3128, ProxyCredentials(&quot;user&quot;, password))
+            }
+        }
+    }
+}
+// an https:// proxy: TLS to the proxy itself, the CONNECT and the credentials inside it
+val overTls = HttpClient(Kuicksilver) {
+    engine {
+        proxies {
+            resolver = ProxyResolver { ResolvedProxy.https(&quot;proxy.corp.test&quot;, 443, ProxyCredentials(&quot;user&quot;, password)) }
+            tls { trust = TrustConfig.Platform } // the proxy's own trust (default: the origin's, without pins)
+        }
+    }
+}
+</code></pre>
+<p>Where a request's proxy comes from:</p>
+<ol>
+<li><code>engine { proxy = ... }</code> (Ktor's <code>ProxyConfig</code>) when set: it applies to every request, <code>localhost</code> and loopback
+addresses included (as <code>curl -x</code> does; <code>java.net.Proxy.NO_PROXY</code> means none).</li>
+<li>Otherwise <code>engine { proxies { resolver = ... } }</code> (<em>experimental</em>), asked per request and remembered for 30 seconds per
+scheme, host and port. The default is <strong><code>ProxyResolvers.System</code></strong>, the platform's settings:</li>
+</ol>
+<table>
+<thead>
+<tr>
+<th>Target</th>
+<th><code>ProxyResolvers.System</code></th>
+<th>PAC / WPAD</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>JVM</td>
+<td><code>java.net.ProxySelector.getDefault()</code>: <code>https.proxyHost</code>/<code>http.proxyHost</code>, <code>socksProxyHost</code>, <code>http.nonProxyHosts</code>, and with <code>-Djava.net.useSystemProxies=true</code> the OS settings; its HTTP proxies (<code>https.proxyHost</code>/<code>https.proxyPort</code> included: the <code>https</code> names the URLs it serves) are always plain HTTP proxies, as on Android, since a <code>java.net.Proxy</code> has no scheme; TLS to a proxy needs <code>proxies { resolver = ProxyResolver { ResolvedProxy.https(..) } }</code></td>
+<td>as the JDK does</td>
+</tr>
+<tr>
+<td>Android</td>
+<td>the same: the active network's proxy, PAC through the system</td>
+<td>yes (by the system)</td>
+</tr>
+<tr>
+<td>macOS, iOS</td>
+<td>the system proxy settings via <code>CFNetworkCopyProxiesForURL</code> (HTTP, HTTPS, SOCKS; the exceptions list; the settings' &quot;HTTPS&quot; proxy is the plain proxy for <code>https</code> URLs)</td>
+<td>run by the engine on JavaScriptCore: the PAC URL or script of the settings, or WPAD when they say &quot;auto discover&quot; (DHCP option 252 on macOS, <code>http</code>/<code>https</code> only; <code>wpad.&lt;domain&gt;</code> for each DNS search domain exactly, never a parent domain, though a search domain is used as given; then <code>http://wpad/wpad.dat</code> for the resolver to complete, the only candidate on iOS); scripts fetched directly (<code>http</code>, <code>https</code>, <code>file</code>, at most 1 MiB read, kept 30 min), each run limited to 2 s; a script that fails within 5 s: the next setting, else direct, and one warning; an answer entry <code>HTTPS host:port</code> (Chrome's extension) is an <code>https://</code> proxy, port 443 by default; an answer with only proxies the engine cannot use (<code>SOCKS4</code>): the next setting, else the request fails; no WPAD script found: logged once at Info</td>
+</tr>
+<tr>
+<td>Windows</td>
+<td>the user's Internet settings via <code>WinHttpGetIEProxyConfigForCurrentUser</code> (<code>host:port</code> or <code>http=…;https=…;socks=…</code>, the bypass list with <code>&lt;local&gt;</code>; an entry whose value starts with <code>https://</code> is an <code>https://</code> proxy, as Chrome reads it, while <code>https=host:port</code> is the plain proxy for <code>https</code> URLs)</td>
+<td>run by WinHTTP (<code>WinHttpGetProxyForUrl</code>, WPAD by DHCP and DNS, then the PAC URL), waited for at most 5 s; a script that fails or takes longer: the fixed proxy next to it, else direct, and one warning; no WPAD script found: the same, logged once at Info, and detection again after 5 minutes</td>
+</tr>
+<tr>
+<td>Linux</td>
+<td><code>ProxyResolvers.Environment</code> (there is no system API; desktop settings are not read)</td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
+<p>What a PAC script sees. A PAC script is code from the network: whoever answers WPAD on the local network, or serves a
+plain-<code>http</code> PAC URL, writes it, and it can send any string it is given out through
+<code>dnsResolve(&quot;&lt;data&gt;.attacker.example&quot;)</code>. So the URL the engine passes <code>FindProxyForURL</code> is built as Chrome builds it (no
+user info or fragment, the host in lower case, the default port left out; the <code>host</code> argument in lower case too), and
+for secure URLs it is the origin only, as in Chrome (since 52, CVE-2016-5134), Android (CVE-2016-3763) and Firefox
+(which strips the path of every URL by default). A plain <code>http</code> URL also gives its origin only, but for another reason:
+the engine keeps answers per scheme, host and port, so a path could not change them (Chrome and Android pass an <code>http</code>
+URL's path; Firefox strips it):</p>
+<table>
+<thead>
+<tr>
+<th>Request</th>
+<th>On Apple platforms and Windows the script gets</th>
+<th>On the JVM and Android <code>ProxySelector.select</code> gets</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>https://h/p?q</code></td>
+<td><code>https://h/</code></td>
+<td><code>https://h:443/</code></td>
+</tr>
+<tr>
+<td><code>wss://h:8443/p?q</code></td>
+<td><code>wss://h:8443/</code> (with <code>pacFullWebSocketUrl</code> and the settings' own script, inline or from an <code>https</code>/local <code>file</code> URL: <code>wss://h:8443/p?q</code>; WinHTTP: as <code>https://</code> when it refuses <code>wss</code>)</td>
+<td><code>https://h:8443/p?q</code> (Android's selector cuts it to <code>https://h:8443/</code> before its PAC runs; the JDK's passes the OS only scheme and host)</td>
+</tr>
+<tr>
+<td><code>ws://h/p?q</code></td>
+<td><code>ws://h/p?q</code> (WinHTTP: as <code>http://</code> when it refuses <code>ws</code>)</td>
+<td><code>http://h:80/p?q</code></td>
+</tr>
+<tr>
+<td><code>http://h/p?q</code></td>
+<td><code>http://h/</code></td>
+<td><code>http://h:80/</code></td>
+</tr>
+</tbody>
+</table>
+<p>RFC 6455 section 4.1 asks for a WebSocket's whole URI, resource name included; for <code>wss</code> the engine departs from that
+by default for this reason. <code>engine { proxies { pacFullWebSocketUrl = true } }</code> (<em>experimental, delicate</em>) gives the whole <code>wss</code> URI to the
+script the system settings name, given inline (Apple) or by an <code>https://</code> or local <code>file:///</code> URL (Windows: the &quot;Use setup
+script&quot; address; Apple: the PAC URL), and never to one WPAD found or one fetched over plain <code>http://</code>: whoever answers
+on the local network writes those. On Apple platforms the PAC URL CFNetwork reports must equal the settings' string
+exactly; a URL written differently (case, a trailing slash) gets the origin only. A <code>file:</code> URL with a host
+(<code>file://srv/share/p.pac</code>, <code>file:////srv/share/p.pac</code>) is fetched over SMB from that host and counts as remote: origin
+only. Turn it on only when that script is
+yours.
+On Apple platforms the engine's own runner also bounds the script: 2 s per run (creating the script's context, evaluating
+the PAC utility functions and the script, and its <code>FindProxyForURL</code> call; preparing a new script's text comes before),
+20 distinct lookups per run in total (as
+Chrome; a name looked up by both <code>dnsResolve</code> and <code>dnsResolveEx</code> counts twice; a name with a NUL resolves to nothing),
+an answer of at most 64 KiB of ASCII without a NUL, a script of at most 1 MiB; an answer entry it cannot read is skipped,
+and an answer with none left counts as a failed script. JavaScriptCore's public API has no memory limit: a script that
+allocates without end is stopped only by the time limit (its thread is given up, threat model 3.20.3).</p>
+<p><code>ProxyResolvers.Environment</code> reads the variables as curl does: <code>https_proxy</code>/<code>HTTPS_PROXY</code> for <code>https</code> and <code>wss</code>,
+<code>http_proxy</code> (lower case only) for <code>http</code> and <code>ws</code>, then <code>all_proxy</code>/<code>ALL_PROXY</code>; <code>no_proxy</code>/<code>NO_PROXY</code> exempts <code>*</code>,
+names with their subdomains (<code>example.com</code> covers <code>a.example.com</code>, not <code>badexample.com</code>), IP addresses and CIDR ranges;
+an entry with a port (<code>example.com:8080</code>, <code>[2001:db8::1]:443</code>) exempts that port only, as Go does. On Windows
+environment names are case-insensitive, so there an <code>HTTP_PROXY</code> variable is read as <code>http_proxy</code> (curl has the same
+caveat).
+A value is <code>http://host:port</code>, <code>https://host[:port]</code> (TLS to the proxy; port 443 by default, as curl (despite its manual's 1080), Chrome and Go), <code>socks5://</code>
+(names resolved by the client), <code>socks5h://</code> (by the proxy) or a bare <code>host:port</code>; user info in it becomes the
+credentials. <code>ProxyResolvers.None</code> connects directly, as 0.2 did without
+<code>proxy</code>; any <code>ProxyResolver { url -&gt; ... }</code> of your own works too. Both built-in resolvers send <code>localhost</code>,
+<code>*.localhost</code> and loopback addresses directly whatever the settings say.</p>
+<p>A proxy the engine cannot use (<code>socks4://</code>, an unknown type) fails the request with <code>UnsupportedOperationException</code>: it
+is never bypassed.</p>
+<p>How a proxy is used. An HTTP proxy gets <code>CONNECT</code> tunnels for <code>https</code> and for WebSockets, <code>ws://</code> included (RFC 6455
+section 4.1, as browsers), and absolute-form requests for plain <code>http</code>; a SOCKS proxy is SOCKS5 (RFC 1928, CONNECT only;
+no SOCKS4), every request tunneled, the proxy resolving the origin's name unless <code>socks5://</code> asked otherwise.
+Credentials authenticate to either: SOCKS5 username/password (RFC 1929), offered and sent only when the proxy picks
+that method, or <code>Proxy-Authorization: Basic</code> with the first CONNECT or absolute-form request unless the request sets
+its own. A request's own <code>Proxy-Authorization</code> goes only on a hop to a proxy, never to an origin (directly or in a
+tunnel, over HTTP/1.1, HTTP/2 and HTTP/3 alike). <code>proxies { credentials }</code> are for the explicit <code>proxy</code> only (off the JVM a proxy URL's user info,
+<code>http://user:password@proxy:3128</code>, wins); a resolver's proxy carries its own: the user info of <code>https_proxy</code> and the
+like with <code>ProxyResolvers.Environment</code>, or the <code>credentials</code> of the <code>ResolvedProxy</code> your resolver returns. Both go in
+clear to an <code>http://</code> or SOCKS5 proxy (RFC 7617 section 4, RFC 1929 section 5; anyone on the path to the proxy reads
+them, as with curl, Go and OkHttp) and only inside TLS to an <code>https://</code> proxy, never to the origin. <code>Basic</code> cannot carry a
+user name with a colon, nor control characters (0x00-0x1F, 0x7F) in either part (RFC 7617 section 2): credentials like that
+for an HTTP, <code>https://</code> or CONNECT-UDP proxy fail with <code>IllegalArgumentException</code> where the proxy is configured (the
+engine's creation for its <code>proxy</code>), before anything is sent; a SOCKS5 user name may contain a colon. Through <code>socks5://</code> (names resolved here) the engine tries the origin's
+addresses in turn while the proxy answers &quot;network unreachable&quot; or &quot;host unreachable&quot;, within the connect timeout. A
+resolver that does not answer within the engine's <code>connectTimeout</code> (not a per-request <code>HttpTimeout</code>) fails the request with
+<code>ProxyException</code>. A proxy that refuses fails the request with <code>ProxyException</code> (<em>experimental</em>):
+<code>replyCode</code> is the SOCKS5 reply or the CONNECT status (407: credentials wanted; not retried, so a proxy that keeps
+answering 407 costs one CONNECT per request, never a loop; a plain <code>http</code> request gets the proxy's 407 as its response).</p>
+<p><strong><code>https://</code> proxies</strong> (<em>experimental</em>, 0.3.0). <code>ResolvedProxy.https(host, port, credentials)</code>, an <code>https://</code> value in
+the environment, an <code>https://</code> entry of Windows' settings, a PAC answer's <code>HTTPS host:port</code>, or, off the JVM,
+<code>ProxyBuilder.http(Url(&quot;https://proxy:443&quot;))</code> (a <code>java.net.Proxy</code> has no scheme, so on the JVM name it with a resolver;
+there an HTTP <code>proxy</code> on port 443, which is what that URL becomes, fails every request with <code>UnsupportedOperationException</code>
+rather than speak plain HTTP to what may be an <code>https://</code> proxy: use <code>ResolvedProxy.https</code> for TLS to it, or
+<code>ResolvedProxy.http(host, 443)</code> from a resolver for a plain proxy on that port)
+makes the engine speak TLS to the proxy itself, as curl's HTTPS proxy and Chrome do, before anything else: the CONNECT
+or the absolute-form request, its <code>Proxy-Authorization</code> and the CONNECT's target travel inside that TLS session
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/adr/0023-https-proxy.md">ADR-0023</a>).</p>
+<ul>
+<li>The proxy's certificate is verified against the proxy's host as configured (a DNS name, or an IP address as an IP-ID;
+RFC 9525), which is also its SNI unless it is an IP address (RFC 6066 section 3); the name goes through the engine's
+<code>network { dns }</code>. A failed handshake (a certificate that does not verify, an alert, a proxy that closes) fails the request with
+<code>ProxyTlsException</code>, a <code>ProxyException</code> whose <code>cause</code> is the TLS layer's error; a failure of the origin's TLS inside
+the tunnel stays the origin's <code>TlsException</code>.</li>
+<li>Trust: <code>proxies { tls { } }</code> (the <code>ClientTlsConfig</code> of <code>engine { tls { } }</code>) configures that connection on its own. By
+default it takes the engine's <code>tls { trust }</code> without what names the origin (an <code>ExpectedName</code> gives way to its base, a <code>Pinned</code> to its base:
+the proxy has another name and another key, as curl's <code>--pinnedpubkey</code> is not applied to its proxy) and without the
+client certificate; a <code>proxies { tls { } }</code> block starts from that same trust and no identity and may set anything.
+Whatever it sets, the server name is the proxy's host and ALPN <code>http/1.1</code> alone.</li>
+<li>Inside the tunnel the origin's TLS runs as without a proxy (TLS in TLS): its own SNI, certificate check, pins, ALPN
+(<code>h2</code> included). Plain <code>http</code> goes in the absolute form inside TLS to the proxy, and that connection is pooled per proxy
+(an <code>https://</code> and an <code>http://</code> proxy at the same address are different routes).</li>
+<li>HTTP/2 to the proxy itself (CONNECT over HTTP/2, RFC 9113 section 8.5, several tunnels on one connection) is not
+offered: one TLS connection to the proxy carries one tunnel, as with curl's default and OkHttp. A new connection to the
+proxy resumes an earlier TLS session from a cache that holds proxy tickets only.</li>
+</ul>
+<p><strong>Through an HTTP, HTTPS or SOCKS5 proxy there is no HTTP/3.</strong> QUIC is UDP, which neither CONNECT (to an <code>http://</code> or an
+<code>https://</code> proxy) nor SOCKS5 CONNECT carries (SOCKS5 UDP ASSOCIATE is not supported), as with Chrome and curl. HTTP/3 goes
+through a CONNECT-UDP proxy instead: <a href="#http3-through-a-connect-udp-proxy-experimental">HTTP/3 through a CONNECT-UDP proxy</a>.
+A proxied request uses TCP (<code>ProtocolReason.Proxy</code>: HTTP/1.1, or HTTP/2 inside a tunnel),
+<code>Alt-Svc</code> is neither used nor learned and <code>http3 { hints }</code> are ignored; <code>H3Only</code> fails it with
+<code>UnsupportedOperationException</code> without contacting the proxy, and <code>HttpClient.webTransport</code> refuses the URL unless
+<code>http3 { webTransport { proxyPolicy } }</code> lets it bypass the proxy. To use HTTP/3 to a host, exempt it from the proxy
+(<code>no_proxy</code>, the OS bypass list), or connect directly everywhere with <code>proxies { resolver = ProxyResolvers.None }</code>.</p>
+<h2 id="http3-through-a-connect-udp-proxy-experimental">HTTP/3 through a CONNECT-UDP proxy (experimental)</h2>
+<p><code>proxies { connectUdp }</code> sends the engine's HTTP/3 through a CONNECT-UDP proxy (RFC 9298, MASQUE): each HTTP/3 connection to an
+origin it applies to runs inside a UDP tunnel through the proxy, with TLS end to end to the origin, so the proxy sees the
+origin's name, port and UDP, never the requests (<a href="http3.html#connect-udp-experimental">HTTP/3, CONNECT-UDP</a>). The proxy is
+reached directly over HTTP/3 (its template's authority, port 443 when it names none) with the proxy's TLS settings, as
+an <code>https://</code> proxy over TCP (<a href="#proxies">Proxies</a>): <code>proxies { tls { } }</code>, or by default the engine's trust without an
+<code>ExpectedName</code> or pins and without the client certificate (<code>tls { identity }</code> goes to the origin only); the certificate is
+verified against the proxy's host, and a failed handshake with the proxy is a <code>ProxyTlsException</code>. Each tunnelled
+connection has its own connection to the proxy, closed with it, a full handshake each time (no session resumption, and no
+ticket of the proxy's ever shared with origins). Through several addresses of the proxy, an address whose TLS failed
+makes the request's failure a <code>ProxyTlsException</code> even when a later address only timed out (the timeout is then among
+its suppressed exceptions), as long as no address of the proxy completed its handshake: once one did, the CONNECT may
+have gone out, and a timeout of the tunnel or of the origin's handshake is a <code>ConnectTimeoutException</code>. QUIC is TLS 1.3 only (RFC 9001 section 4.2), so the QUIC hop to a
+CONNECT-UDP proxy always uses TLS 1.3, whatever <code>proxies { tls { versions } }</code> allows over TCP; an ECH configuration that <code>proxies { tls { ech { } } }</code> gives the proxy is offered as given and not retried after a
+rejection (RFC 9849 section 6.1.6 applies to the origin's connection). Inside the tunnel the origin's connection has the engine's <code>tls { }</code>, as a direct one. The origin's name goes to the proxy, which
+resolves it: the engine does not look it up.</p>
+<p>What it changes, for the <code>https</code> URLs its <code>applies</code> admits (all of them by default):</p>
+<ul>
+<li>They go over HTTP/3 through the tunnel only, whatever the discovery mode (H3Only, Auto, Preferred): never over HTTP/1.1
+or HTTP/2 and never directly, since both would leave the proxy out. An origin without HTTP/3, a refused tunnel
+(<code>Http3Exception.ConnectRejected</code>, its <code>proxy-status</code> in <code>headers</code>) or a failed handshake fails the request instead of
+falling back. <code>http3 { enabled = false }</code> and an <code>http3 { allowed }</code> that says no fail it with
+UnsupportedOperationException.</li>
+<li><code>Alt-Svc</code> and HTTPS records are neither used nor learned for them: the tunnel goes to the URL's host and port.</li>
+<li><code>proxy</code> and <code>proxies { resolver }</code> (HTTP and SOCKS5 proxies, which carry TCP) keep deciding for every other request: <code>http://</code>
+URLs and the URLs <code>applies</code> turns away. A deployment that must send everything through proxies sets both.</li>
+<li>WebTransport refuses such URLs (its sessions do not go through the tunnel) unless
+<code>http3 { webTransport { proxyPolicy = WebTransportProxyPolicy.BypassConnectUdpProxy } }</code> (or <code>BypassAll</code>) connects
+them directly; <code>BypassHttpProxy</code> is about HTTP and SOCKS proxies only.</li>
+<li>Tunnelled connections keep their session tickets apart from direct connections', one cache per proxy route, so the
+origin cannot link a proxied connection to the client's own address by the ticket it resumes.</li>
+</ul>
+<p>The <code>ConnectUdpProxy</code>'s credentials go to the proxy as <code>proxy-authorization: Basic ...</code> on each tunnel's CONNECT. The connection to the proxy
+must carry the inner connection's 1200-byte datagrams in its own: the engine's sockets set Don't Fragment, so DPLPMTUD
+finds a path MTU above about 1250 bytes within a few round trips; over a path that does not carry that, the handshake
+through the tunnel times out.</p>
+<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+val client = HttpClient(Kuicksilver) {
+    engine {
+        proxies { connectUdp = ConnectUdpProxy(
+            UdpProxyTemplate.parse(&quot;https://masque.example/.well-known/masque/udp/{target_host}/{target_port}/&quot;),
+            ProxyCredentials(&quot;user&quot;, password),
+        ) { url -&gt; !url.host.endsWith(&quot;.internal.test&quot;) } }   // these go the usual way
+    }
+}
+</code></pre>
+
+</main></div>
+</body>
+</html>

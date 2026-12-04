@@ -40,25 +40,25 @@ h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
 </head>
 <body>
 <header><a class="name" href="../../index.html">Kuicksilver</a><span class="version">0.3.0-SNAPSHOT</span><a href="../../index.html">Home</a> <a href="../guide/index.html">Guide</a> <a href="../api/index.html">API reference</a></header>
-<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>612511494c503adf8ad86282557ae3f808ee935c</code> (2026-11-20T09:32:18Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
-<div class="layout"><nav class="pages"><ul><li><a href="index.html">Guide</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="ktor.html">Ktor engines</a></li><li class="current"><a href="deployment.html">Deploying the HTTP/3 server</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="configuration.html">Configuration reference</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="building.html">Building from source</a></li></ul></nav><main>
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>049a0b9c352a483102ce1e6d70d8cd15d31599a1</code> (2026-12-03T18:25:36Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="layout"><nav class="pages"><ul><li><a href="index.html">Guide</a></li><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li><li><a href="server.html">Ktor server engine</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="zero-rtt.html">0-RTT</a></li><li class="current"><a href="deployment.html">Deploying the HTTP/3 server</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="glossary.html">Glossary</a></li><li><a href="configuration.html">Configuration reference</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul></nav><main>
 <h1 id="deploying-the-http3-server">Deploying the HTTP/3 server</h1>
 <p><strong>What this page is for.</strong> It is for the person who runs <code>embeddedServer(Kuicksilver)</code> in production and needs HTTP/3 to
 work: ports, firewalls, containers, load balancers, certificates, host settings and how to check from both ends.</p>
 <p><strong>Before you start</strong></p>
 <ul>
+<li>Words such as origin, alternative, route or race: the <a href="glossary.html">glossary</a>.</li>
 <li>A server built with <code>io.kuicksilver:kuicksilver-ktor-server</code> (version <code>0.3.0</code> or newer) and Ktor 3.6.x, on JVM 17 or
-newer or as a Kotlin/Native server on Linux, macOS or Windows (<a href="https://github.com/kuicksilver/kuicksilver/blob/612511494c503adf8ad86282557ae3f808ee935c/docs/stability.md#platforms">Platforms</a>).</li>
+newer or as a Kotlin/Native server on Linux, macOS or Windows (<a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/stability.md#platforms">Platforms</a>).</li>
 <li>A certificate chain and private key (PEM) for the host name clients use. HTTP/3 uses the same certificate as TLS over TCP.</li>
 <li>Control over the network path: you can open the same port number on TCP and on UDP.</li>
 </ul>
 <p><strong>Minimal example.</strong> The server that this page deploys is the one in <a href="ktor.html#minimal-example">Ktor engines: Minimal example</a> (a
-<code>tlsConnector</code> with an identity; it serves HTTP/1.1 on TCP and HTTP/3 on UDP, same port). What has to reach it is in
+<code>tlsConnector</code> with an identity; it serves HTTP/2 and HTTP/1.1 on TCP and HTTP/3 on UDP, same port). What has to reach it is in
 <a href="#ports-and-alt-svc">Ports and Alt-Svc</a>, and <a href="#checking-a-deployment">Checking a deployment</a> shows how to test it.</p>
 <p><strong>Imports.</strong> The Kotlin blocks on this page use these imports (the rest of the server's imports are in
 <a href="ktor.html#imports">Ktor engines: Imports</a>):</p>
-<pre><code class="language-kotlin">// guide:deployment:imports
-import io.ktor.server.application.ApplicationCallPipeline
+<pre><code class="language-kotlin">import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.application.call
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.response.header
@@ -72,29 +72,35 @@ import io.kuicksilver.ktor.server.KuicksilverApplicationEngine
 </code></pre>
 <p>This guide is for running <code>embeddedServer(Kuicksilver)</code> in production with HTTP/3 working: what has to reach the server,
 what the host and the network in front of it need, and how to check from both ends why a client does or does not use
-HTTP/3. The engine's options are in <a href="ktor.html#server">Ktor: Server</a> and the
-<a href="configuration.html#ktor-server-engine">configuration reference</a>; error messages are in
+HTTP/3. The engine's options are in <a href="server.html">Server</a> and the
+<a href="configuration.html#ktor-server">configuration reference</a>; error messages are in
 <a href="troubleshooting.html">troubleshooting</a>. This page links there instead of repeating them.</p>
 <p>Statements about other products (Docker, Kubernetes, cloud load balancers, proxies) were checked against their
 documentation on 2026-11-05 and link to it. Products and details this page does not name were not checked: read their
 documentation before you rely on them.</p>
 <h2 id="how-a-client-gets-to-http3">How a client gets to HTTP/3</h2>
 <ol>
-<li>The client connects over TCP and TLS (HTTP/1.1; the TCP side's ALPN is <code>http/1.1</code>).</li>
+<li>The client connects over TCP and TLS, ALPN <code>h2</code> or <code>http/1.1</code>: HTTP/2 to a client that offers it (browsers, curl,
+OkHttp, the JDK's and Kuicksilver's clients), HTTP/1.1 to one that does not. The server's HTTP/2 is on by default
+since 0.3.0; <code>http2 { enabled = false }</code> (<code>kuicksilver.http2.enabled = false</code>) offers <code>http/1.1</code> alone.</li>
 <li>The response carries <code>Alt-Svc: h3=&quot;:&lt;port&gt;&quot;; ma=86400</code> (RFC 7838): HTTP/3 is on UDP, on that port of the same host,
 for 24 hours.</li>
 <li>The client opens QUIC to that UDP port. The TLS handshake there uses the origin's host name (SNI) and checks the
 same certificate, with ALPN <code>h3</code>.</li>
 <li>The client caches the alternative. If UDP does not get through it falls back to TCP; the Kuicksilver client then
-marks the alternative broken for a while (<a href="ktor.html#racing-and-fallback">Ktor: Racing and fallback</a>).</li>
+marks the alternative broken for a while (<a href="client-http3.html#racing-and-fallback">Racing and fallback</a>).</li>
 </ol>
 <p>So the TCP port, the UDP port, the <code>Alt-Svc</code> header and the certificate all have to work for HTTP/3. When one of them
-is missing, clients quietly stay on HTTP/1.1.</p>
+is missing, clients quietly stay on HTTP/2 or HTTP/1.1.</p>
 <h2 id="ports-and-alt-svc">Ports and Alt-Svc</h2>
-<p>Every <code>tlsConnector</code> serves HTTP/1.1 on TCP and HTTP/3 on UDP <strong>with the same port number</strong> and the same <code>host</code>
-(default <code>0.0.0.0</code>), and so does a plain connector when the configuration has an <code>identity</code> (with <code>EngineMain</code>, the
-<code>kuicksilver.tls.*</code> keys). The engine binds both as a pair: a fixed port whose UDP side is taken fails the start
-(<a href="ktor.html#http3-on-the-server">Ktor: HTTP/3 on the server</a>). Open, forward and publish <strong>both</strong> <code>&lt;port&gt;/tcp</code> and
+<p>Every <code>tlsConnector</code> serves HTTP/2 and HTTP/1.1 on TCP and HTTP/3 on UDP <strong>with the same port number</strong> and the same
+<code>host</code>, and so does a Ktor connector (<code>port = ...</code>, <code>connector { }</code>, the deployment port) when the engine's <code>tls { }</code> has an
+identity (with <code>EngineMain</code>, the <code>kuicksilver.tls.*</code> keys). A Kuicksilver connector without a <code>host</code> (the default since
+0.3.0; 0.2 bound <code>0.0.0.0</code>) binds every interface of both families: one dual-stack socket per protocol on <code>::</code>, IPv4
+clients arriving as IPv4-mapped addresses, or <code>0.0.0.0</code> on a host without IPv6, which the start logs at Info (&quot;no IPv6 on
+this host, so every interface is every IPv4 one (0.0.0.0)&quot;); <code>host = &quot;0.0.0.0&quot;</code> keeps IPv4 alone. The deployment port of
+<code>EngineMain</code> without <code>ktor.deployment.host</code> does the same; Ktor's own <code>connector { }</code> keeps Ktor's default, <code>0.0.0.0</code>. The engine binds both as a pair: a fixed port whose UDP side is taken fails the start
+(<a href="server.html#http3-on-the-server">HTTP/3 on the server</a>). Open, forward and publish <strong>both</strong> <code>&lt;port&gt;/tcp</code> and
 <code>&lt;port&gt;/udp</code> everywhere on the way.</p>
 <p>The engine's <code>Alt-Svc</code> names the port it bound, <code>h3=&quot;:&lt;bound port&gt;&quot;</code> (no host: the same host as the request).
 That is right only when clients reach the UDP port under the same number. When a NAT, a container port mapping or a
@@ -104,15 +110,18 @@ load balancer exposes another number, clients would try the wrong port. Two fixe
 <li>Or let the application send its own <code>Alt-Svc</code>. The engine never replaces an <code>Alt-Svc</code> the application set, so the
 application then also follows the run-time switch <code>engine.http3Advertising</code> (<a href="#turning-http3-off-without-a-restart">Turning HTTP/3 off without a restart</a>) itself. Use it only on
 connectors that do serve HTTP/3: not on a plain connector without TLS, and not when
-the start logged &quot;HTTP/3 is not served ...&quot; (a UDP bind failure, a platform without a QUIC server, <code>udpSocketCount</code>
-above 1 without the accelerated socket); there the header would send clients to a port where nothing answers:</li>
+the start logged &quot;HTTP/3 is not served ...&quot; (a UDP bind failure, a platform without a QUIC server,
+<code>http3 { endpoint { loops } }</code> above 1 without the accelerated socket); there the header would send clients to a port where nothing answers:</li>
 </ul>
-<pre><code class="language-kotlin">// guide:deployment:public-alt-svc
-@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+// identity: your certificate, io.kuicksilver.tls.TlsIdentity.fromPem(chainPem, keyPem.toCharArray())
 val publicPort = 443   // the UDP port clients reach (the load balancer's or the NAT's), not the one bound here
 lateinit var engine: KuicksilverApplicationEngine
 val server = embeddedServer(Kuicksilver, configure = {
-    tlsConnector(identity) { port = 8443 }
+    tlsConnector {
+        tls { this.identity = identity }
+        port = 8443
+    }
 }) {
     intercept(ApplicationCallPipeline.Plugins) {
         // an Alt-Svc the application sets is never replaced, so it follows engine.http3Advertising itself
@@ -125,23 +134,25 @@ engine = server.engine
 <p>The sample also sends its header on HTTP/3 responses, where the engine sends none under <code>On</code>; that only repeats what the
 client already uses.</p>
 <p>The client side has its own rule: the Kuicksilver client ignores an alternative on an unprivileged port (1024 and up) for
-an origin on a privileged one, as Chromium does (<a href="ktor.html#discovery-and-alt-svc">Ktor: Discovery and Alt-Svc</a>).
+an origin on a privileged one, as Chromium does (<a href="client-http3.html#discovery-and-alt-svc">Discovery and Alt-Svc</a>).
 So for an origin on <code>https://host/</code> (port 443), HTTP/3 must also be reachable on a port below 1024, in practice UDP 443.</p>
 <p><code>ma=86400</code> means clients remember the alternative for a day. To withdraw HTTP/3, use <code>Clear</code> or <code>Drain</code> (<a href="#turning-http3-off-without-a-restart">Turning HTTP/3 off without a restart</a>), which
 send <code>Alt-Svc: clear</code>, rather than closing the UDP port, and keep that mode for at least 24 hours: <code>clear</code> only reaches
 clients that come back over TCP, so a client that cached the alternative and returns within its <code>ma</code> still tries QUIC.
-Clients that find the UDP port closed wait for their QUIC attempt to time out before they fall back. <code>altSvc = false</code> (<code>kuicksilver.altSvc</code> with <code>EngineMain</code>) stops the
+Clients that find the UDP port closed wait for their QUIC attempt to time out before they fall back; that is why the start
+logs, for each advertised port, &quot;HTTP/3 advertised for udp/<port> (Alt-Svc ma=86400); make sure the port is open&quot; at Info.
+<code>http3 { altSvc = false }</code> (<code>kuicksilver.http3.altSvc = false</code> with <code>EngineMain</code>) stops the
 engine's header entirely: then only clients that try HTTP/3 without being told (the Kuicksilver client's <code>Preferred</code>
-mode or <code>quicHints</code>, <code>curl --http3</code>) use it.</p>
+mode or <code>http3 { hints }</code>, <code>curl --http3</code>) use it.</p>
 <p>The engine does not publish DNS HTTPS records (RFC 9460); publishing one in your DNS zone is up to you. A record such as
 <code>example.com. 300 IN HTTPS 1 . alpn=h3,h2</code> lets clients that look them up (browsers, and the Kuicksilver client with
-<code>http3 { httpsRecords = ... }</code>, see <a href="ktor.html#https-records-experimental">HTTPS records</a>) use HTTP/3 from the first
+<code>http3 { httpsRecords = ... }</code>, see <a href="client-http3.html#https-records-experimental">HTTPS records</a>) use HTTP/3 from the first
 request; for a port other than 443 the name is <code>_&lt;port&gt;._https.&lt;host&gt;</code>.</p>
 <h2 id="firewalls-and-security-groups">Firewalls and security groups</h2>
 <ul>
 <li>Allow inbound <strong>UDP</strong> on the port, next to TCP: in the host firewall (<code>ufw</code>, <code>firewalld</code>, <code>nftables</code>; Windows
 Defender Firewall, see <a href="troubleshooting.html#windows">troubleshooting: Windows</a>) and in the cloud's security group or
-network ACL. A rule for TCP 443 alone is the most common reason a server serves HTTP/1.1 but no client ever arrives over
+network ACL. A rule for TCP 443 alone is the most common reason a server serves HTTP/2 and HTTP/1.1 but no client ever arrives over
 QUIC.</li>
 <li>Answers leave from the same UDP port, and from the address the kernel's route picks (the address the client sent to
 only on a host with one address; see <a href="#reply-addresses">Reply addresses</a>). A stateful firewall allows them once the
@@ -149,7 +160,7 @@ inbound flow is allowed. A stateless
 network ACL needs an outbound rule for UDP from the port to the clients' ports.</li>
 <li>Many corporate and guest networks block UDP 443 on the client side. You cannot fix that from the server. Clients
 fall back to TCP: the Kuicksilver client reports <code>FallbackReason.HandshakeTimeout</code> and then <code>BrokenAlternative</code>
-(<a href="ktor.html#why-did-this-request-not-use-http3">Ktor: Why did this request not use HTTP/3?</a>).</li>
+(<a href="observability.html#why-did-this-request-not-use-http3">Why did this request not use HTTP/3?</a>).</li>
 </ul>
 <h2 id="containers">Containers</h2>
 <h3 id="docker">Docker</h3>
@@ -173,7 +184,7 @@ library does not load, <code>KslLoader.availability()</code> is <code>Unavailabl
 image built on a glibc distribution (Debian, Ubuntu, RHEL and its derivatives). A Kotlin/Native server on Linux needs
 glibc too (2.19 on x64, 2.25 on arm64), plus the system zlib (<code>libz.so.1</code>) and <code>libresolv.so.2</code>, so <code>scratch</code> and
 images without a C library do not work; a Native client that verifies with <code>TrustConfig.Platform</code> also needs a CA
-bundle (<code>ca-certificates</code>; <a href="tls.html#linux-trust-store">TLS: Linux trust store</a>). <a href="https://github.com/kuicksilver/kuicksilver/blob/612511494c503adf8ad86282557ae3f808ee935c/docs/stability.md#platforms">Platforms</a>
+bundle (<code>ca-certificates</code>; <a href="tls.html#linux-trust-store">TLS: Linux trust store</a>). <a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/stability.md#platforms">Platforms</a>
 has every floor.</li>
 <li><strong>A read-only root file system, or a <code>noexec</code> temporary directory.</strong> On the JVM the native library is extracted on
 first use into <code>&lt;java.io.tmpdir&gt;/kuicksilver-native-&lt;user&gt;</code> and loaded from there (<a href="tls.html#native-library-availability">TLS: Native library
@@ -260,13 +271,13 @@ yourself.</li>
 node's address. &quot;If you set <code>service.spec.externalTrafficPolicy</code> to the value <code>Local</code>, kube-proxy only proxies proxy
 requests to local endpoints, and does not forward traffic to other nodes. This approach preserves the original source
 IP address&quot; (<a href="https://kubernetes.io/docs/tutorials/services/source-ip/">Kubernetes: Using Source IP</a>). This matters more
-for QUIC than for TCP. The QUIC endpoint limits connections <strong>per client IP address</strong> (<code>quicMaxConnectionsPerIp</code>, 256):
+for QUIC than for TCP. The QUIC endpoint limits connections <strong>per client IP address</strong> (<code>http3 { endpoint { maxConnectionsPerIp } }</code>, 256):
 behind a source NAT raise it or turn it off (<a href="#quic-connection-limits">QUIC connection limits</a>); the TCP connectors'
-per-address limit, <code>maxTcpConnectionsPerIp</code>, is off by default and should stay off behind a source NAT. Behind a source NAT, every
+per-address limit, <code>tcp { maxConnectionsPerIp }</code>, is off by default and should stay off behind a source NAT. Behind a source NAT, every
 client counts against the node's address, and so does the stateless answer limit (8 per second per address): Retry
 packets and refusals beyond it are dropped, and those clients see a handshake timeout instead. Address validation
 tokens are also bound to the address the server sees.</li>
-<li><strong>Rolling updates.</strong> A graceful stop already does what an HTTP/3 client needs (<a href="ktor.html#graceful-stop">Ktor: Graceful stop</a>):
+<li><strong>Rolling updates.</strong> A graceful stop already does what an HTTP/3 client needs (<a href="server.html#graceful-stop">Graceful stop</a>):
 GOAWAY to every live HTTP/3 connection, and new QUIC clients refused with CONNECTION_REFUSED (under the stateless rate
 limit) instead of timing out. Stop the server with Ktor's <code>shutdownGracePeriod</code> and <code>shutdownTimeout</code>; the larger of the
 two bounds the stop (keep the timeout ≥ the grace period), so keep the <code>preStop</code> delay plus <code>shutdownTimeout</code> below
@@ -274,7 +285,7 @@ the pod's <code>terminationGracePeriodSeconds</code>.
 Clients like the Kuicksilver client recover quickly: it treats <code>CONNECTION_REFUSED</code> as transient, and a connection
 the pod closes with H3_NO_ERROR after its GOAWAY (at the end of the grace period) as an orderly end; either way the affected call falls
 back to TCP once (when it may be repeated) and the next one tries HTTP/3 again, which another pod may take. Neither
-marks the alternative broken (<a href="ktor.html#racing-and-fallback">Ktor: Racing and fallback</a>; before 0.3.0 both did, for 5
+marks the alternative broken (<a href="client-http3.html#racing-and-fallback">Racing and fallback</a>; before 0.3.0 both did, for 5
 minutes doubling up to 2 days). Switching a pod to <code>Http3Advertising.Drain</code> before it stops has a cost: its responses send
 <code>Alt-Svc: clear</code> for the whole origin, not just that pod, so clients that get one drop the alternative until another
 response announces it again. Use <code>Drain</code> to take HTTP/3 out of service, not for routine restarts.</li>
@@ -287,20 +298,23 @@ them speaks UDP, so the probes check the TCP side and the HTTP/3 side is watched
 <li><strong>Readiness and liveness</strong> go to an HTTP route over TLS: <code>httpGet</code> with <code>scheme: HTTPS</code> (&quot;the kubelet sends an HTTPS
 request skipping the certificate verification&quot;, same page), on the TLS connector's port.</li>
 <li><strong>The HTTP/3 side</strong> is checked by a canary outside the cluster (<code>curl --http3-only</code>, as in <a href="#checking-a-deployment">Checking a
-deployment</a>, or a Kuicksilver client in <code>H3Only</code> mode) and by the endpoint counters as metrics:
+deployment</a>, or a Kuicksilver client with <code>discovery = Http3Discovery.H3Only</code>) and by the endpoint counters as metrics:
 <code>datagramsReceived</code> that stops growing while TCP traffic goes on means UDP no longer reaches the pod;
-<code>connectionsRefusedLimits</code> growing means clients hit <code>quicMaxConnections</code> or <code>quicMaxConnectionsPerIp</code>
+<code>connectionsRefusedLimits</code> growing means clients hit <code>http3 { endpoint { maxConnections } }</code> or <code>maxConnectionsPerIp</code>
 (<a href="#quic-connection-limits">QUIC connection limits</a>); <code>handshakesFailedTimeout</code> growing means clients start handshakes
 that never finish (lost answers, <a href="#reply-addresses">Reply addresses</a>).</li>
 <li><strong><code>Drain</code> is not unreadiness.</strong> Under <code>Clear</code> or <code>Drain</code> the pod still serves HTTP/1.1 and HTTP/2, so keep its probes
-passing; <code>http3Advertising</code> is part of the metrics instead. A <a href="ktor.html#graceful-stop">graceful stop</a> stops accepting
+passing; <code>http3Advertising</code> is part of the metrics instead. A <a href="server.html#graceful-stop">graceful stop</a> stops accepting
 TCP connections, so the probes fail during it on their own; a <code>preStop</code> delay lets the Service drop the pod before that.</li>
 </ul>
-<pre><code class="language-kotlin">// guide:deployment:health
-@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+// identity: your certificate, io.kuicksilver.tls.TlsIdentity.fromPem(chainPem, keyPem.toCharArray())
 lateinit var engine: KuicksilverApplicationEngine
 val server = embeddedServer(Kuicksilver, configure = {
-    tlsConnector(identity) { port = 443 }
+    tlsConnector {
+        tls { this.identity = identity }
+        port = 443
+    }
 }) {
     routing {
         // for the readiness and liveness probes: the kubelet probes over TCP (httpGet with scheme HTTPS)
@@ -354,7 +368,7 @@ nothing secret, but they are not for clients.</p>
 <tr>
 <td>An L7 proxy that terminates HTTP/3 itself (CDN, nginx <code>http</code>, other reverse proxies)</td>
 <td><strong>no</strong></td>
-<td>the proxy speaks HTTP/3 to clients and HTTP/1.1 (or HTTP/2) to the server; Kuicksilver then serves only that TCP side. Set <code>altSvc = false</code> (or strip the header at the proxy): the engine's <code>h3=&quot;:&lt;bound port&gt;&quot;</code> would otherwise pass through and point clients at that port on the proxy's host</td>
+<td>the proxy speaks HTTP/3 to clients and HTTP/1.1 (or HTTP/2) to the server; Kuicksilver then serves only that TCP side. Set <code>http3 { altSvc = false }</code> (or strip the header at the proxy): the engine's <code>h3=&quot;:&lt;bound port&gt;&quot;</code> would otherwise pass through and point clients at that port on the proxy's host</td>
 </tr>
 </tbody>
 </table>
@@ -370,11 +384,11 @@ QUIC connection ID: <strong>not verified</strong> with Kuicksilver's QUIC-LB con
 <li><strong>Cloudflare</strong> (proxied hostname): HTTP/3 ends at Cloudflare's edge; &quot;HTTP/3 connection to the origin is not yet
 supported&quot; (<a href="https://developers.cloudflare.com/speed/optimization/protocol/http3/">Cloudflare: HTTP/3</a>). Cloudflare then
 reaches a Kuicksilver origin over TCP, and the origin's UDP port only serves clients that reach it directly. Set
-<code>altSvc = false</code> on the origin, so its <code>Alt-Svc</code> does not reach clients through Cloudflare.</li>
+<code>http3 { altSvc = false }</code> on the origin, so its <code>Alt-Svc</code> does not reach clients through Cloudflare.</li>
 <li><strong>nginx</strong> as an L7 proxy terminates HTTP/3 itself and talks to the upstream with <code>proxy_http_version 1.0 | 1.1 | 2</code>
 (HTTP/2 since 1.29.4, HTTP/1.1 the default since 1.29.7;
 <a href="https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_http_version">nginx: proxy_http_version</a>). A
-Kuicksilver upstream serves HTTP/1.1; set <code>altSvc = false</code> on it, or drop the header with <code>proxy_hide_header Alt-Svc</code>.
+Kuicksilver upstream serves both; set <code>http3 { altSvc = false }</code> on it, or drop the header with <code>proxy_hide_header Alt-Svc</code>.
 For UDP passthrough, the <code>stream</code> module's <code>listen ... udp</code>
 &quot;configures a listening socket for working with datagrams&quot;, with <code>reuseport</code> &quot;to handle packets from the same address
 and port in the same session&quot;
@@ -385,6 +399,26 @@ to the upstream from its own address, so every client shares nginx's address aga
 verified</strong> for this page; see their documentation.</li>
 <li><strong>HAProxy, Envoy, Caddy, other CDNs:</strong> <strong>not verified</strong>. The table above still applies: find out whether the product
 passes QUIC through at layer 4 or terminates HTTP/3.</li>
+</ul>
+<h3 id="behind-a-tls-terminating-l7-proxy">Behind a TLS-terminating L7 proxy</h3>
+<p>When a proxy or CDN terminates TLS (and HTTP/3, if it speaks it) and forwards plain HTTP to the server, Kuicksilver only
+serves the proxy's TCP side. The simplest backend is a cleartext connector:</p>
+<pre><code class="language-kotlin">embeddedServer(Kuicksilver, configure = {
+    plainConnector { port = 8080 } // cleartext HTTP/1.1 from the proxy: no TLS here, so no HTTP/3 and no Alt-Svc
+}, module = Application::module).start(wait = true)
+</code></pre>
+<ul>
+<li><strong>HTTP/2 to the backend.</strong> A proxy that speaks HTTP/2 to its upstream without TLS needs h2c on the connector:
+<code>plainConnector { h2c = H2cMode.WithHttp11 }</code> (experimental; HTTP/1.1 and h2c on one port, told apart by the
+preface: <a href="server.html#h2c-on-the-server">h2c on the server</a>). Keep the hop on a trusted network.</li>
+<li><strong>The client's address and scheme</strong> come in the proxy's headers, <code>Forwarded</code> (RFC 7239) or <code>X-Forwarded-For</code>,
+<code>-Proto</code> and <code>-Host</code>. Install Ktor's <code>ForwardedHeaders</code> or <code>XForwardedHeaders</code> plugin (<code>ktor-server-forwarded-header</code>)
+so <code>call.request.origin</code> reports them, and let the proxy overwrite the headers, never pass a client's own through.</li>
+<li><strong>No <code>Alt-Svc</code> from the backend.</strong> A cleartext connector sends none. A backend that the proxy reaches over TLS (a
+<code>tlsConnector</code>) sets <code>http3 { altSvc = false }</code>: its <code>Alt-Svc</code> would send clients to a UDP port they cannot reach. The
+proxy announces HTTP/3 itself when it speaks it to clients.</li>
+<li>A proxy that sends absolute-form <code>https://</code> targets on the cleartext port is answered <code>421</code> unless the connector
+trusts it with <code>allowMisdirectedHosts</code> (<a href="server-proxies.html#misdirected-requests">Misdirected requests</a>).</li>
 </ul>
 <h3 id="nats-and-idle-connections">NATs and idle connections</h3>
 <p>A QUIC connection with no packets for the idle timeout ends (<code>maxIdleTimeout</code>, 30 s by default, the smaller of both
@@ -399,13 +433,13 @@ instances</a>).</li>
 <li>The server sends next (a response the client waits for, a WebSocket message): its packets go to the forgotten mapping
 and are lost until the client sends something.</li>
 </ul>
-<p><code>QuicConfig.keepAlive</code> sends a PING often enough to keep the path warm, at least every half of the effective idle
+<p><code>quicConfig { keepAlive }</code> sends a PING often enough to keep the path warm, at least every half of the effective idle
 timeout, at most 3/4 of <code>maxIdleTimeout</code>. Set it on the side that keeps a quiet connection it cares about, usually the
-client: on the Ktor client <code>engine { quic = quicConfig { keepAlive = 15.seconds } }</code>, on the Ktor server
-<code>quic = quicConfig { keepAlive = 15.seconds }</code> (every connection of the listener then sends a PING that often, which a
+client: on the Ktor client <code>engine { http3 { quic { keepAlive = 15.seconds } } }</code>, on the Ktor server
+<code>http3 { quic { keepAlive = 15.seconds } }</code> (<code>kuicksilver.http3.quic.keepAlive = 15s</code>; every connection of the listener then sends a PING that often, which a
 server with many idle clients pays for). The Ktor client closes HTTP/3 connections that carry no request after its own
-<code>idleTimeout</code> (5 minutes) whatever <code>keepAlive</code> says. TCP has the same problem with longer timers (<code>ktor.deployment.connectionIdleTimeoutSeconds</code>, 45 s,
-closes idle HTTP/1.1 connections first).</p>
+<code>pool { idleTimeout }</code> (5 minutes) whatever <code>keepAlive</code> says. TCP has the same problem with longer timers (<code>tcp { idleTimeout }</code>, 45 s,
+<code>ktor.deployment.connectionIdleTimeoutSeconds</code> with <code>EngineMain</code>, closes idle HTTP/1.1 connections first).</p>
 <p>A process that was frozen (an Android app frozen in the background or in Doze, a laptop that slept, a debugger stopped
 at a breakpoint) wakes with its idle timers overdue. Before an idle timer closes a connection, the endpoint reads what
 its sockets hold, without waiting, and processes it: a packet the peer sent meanwhile keeps the connection, and only a
@@ -446,7 +480,7 @@ token (<a href="quic.html#admission-and-endpoint-limits">QUIC: Admission and end
 Retry again, at the cost of a round trip.</li>
 </ul>
 <p>QUIC-LB (draft-ietf-quic-load-balancers-21) lets a load balancer route by a server ID encoded in the connection ID. Since
-0.3.0 the engine offers it, experimentally: <code>quicLoadBalancer = QuicLbConfig(...)</code> with the values your load balancer's
+0.3.0 the engine offers it, experimentally: <code>http3 { endpoint { loadBalancer = QuicLbConfig(...) } }</code> with the values your load balancer's
 configuration agent assigned each instance, and <code>engine.updateLoadBalancer(next)</code> to roll out a new configuration
 (<a href="quic.html#behind-a-load-balancer">QUIC: Behind a load balancer</a>). Without a QUIC-LB load balancer, put one instance behind
 each address, or accept that a client that changes address while connected to a multi-instance pool reconnects. The engine does not offer a QUIC
@@ -489,7 +523,7 @@ it gets:</p>
 </tbody>
 </table>
 <p>Kuicksilver does not read the size back, does not log it, and does not use <code>SO_RCVBUFFORCE</code>. The engine has no option
-for it (&quot;UDP socket buffer sizes are not configurable yet&quot;, <a href="ktor.html#http3-on-the-server">Ktor: HTTP/3 on the server</a>).
+for it (&quot;UDP socket buffer sizes are not configurable yet&quot;, <a href="server.html#http3-on-the-server">HTTP/3 on the server</a>).
 On Linux, raise the limits so the request is granted in full (values in bytes; 8 MiB, 8 388 608, covers the 7 MiB of
 the <code>ksl</code> socket and the 8 MiB of the JVM portable socket):</p>
 <pre><code class="language-sh">sysctl net.core.rmem_max net.core.wmem_max          # what the host allows now
@@ -508,17 +542,17 @@ where the system grants them. Nothing needs to be set, but older kernels lack th
 and UDP GRO in 5.0. The engine does not log whether they were granted; <code>DatagramIo.open(...).capabilities</code>
 (<code>gsoMaxSegments</code>, <code>gro</code>) shows it for a socket you open yourself on the same host
 (<a href="quic.html#binding-an-endpoint-and-connecting">QUIC: Binding an endpoint and connecting</a>).</p>
-<p><code>udpSocketCount</code> (<code>kuicksilver.udpSocketCount</code>, default 1) runs that many endpoint loops on the port. On Linux and
+<p><code>http3 { endpoint { loops } }</code> (<code>kuicksilver.http3.endpoint.loops</code>, default 1) runs that many endpoint loops on the port. On Linux and
 Android each has its own socket on <code>SO_REUSEPORT</code>, and the kernel spreads client flows over them; a connection whose
 packets the kernel hashes onto another loop's socket (after a NAT rebinding) is forwarded inside the process. On macOS,
 iOS and Windows the loops share one socket, whose receiver hands each datagram to the loop its connection ID names, so a
 rebound client needs no forwarding at all. Either way several loops have none of the load balancer problems above, and
 one connection is no faster with more loops (<a href="quic.html#several-loops-on-one-port">QUIC: Several loops on one port</a>).
 Only a JVM that fell back to the portable socket cannot run more than one: there the start does not fail, the engine
-logs &quot;HTTP/3 is not served on port <port>: ...&quot; and serves HTTP/1.1 alone, without <code>Alt-Svc</code>
+logs &quot;HTTP/3 is not served on port <port>: ...&quot; and serves TCP alone (HTTP/2 and HTTP/1.1), without <code>Alt-Svc</code>
 (<a href="troubleshooting.html#unsupportedoperationexception-for-loops--1">troubleshooting</a>).</p>
 <p>If the accelerated socket cannot open, the JVM falls back to a portable socket without these features, with a warning
-in the log; a Kotlin/Native server then serves HTTP/1.1 only
+in the log; a Kotlin/Native server then serves TCP only (HTTP/2 and HTTP/1.1)
 (<a href="troubleshooting.html#the-accelerated-socket-is-not-used">troubleshooting: The accelerated socket is not used</a>).</p>
 <h3 id="mtu">MTU</h3>
 <p>QUIC starts at 1200-byte packets and raises them with DPLPMTUD. Tunnels with a small MTU (VPNs, some overlay networks)
@@ -529,14 +563,14 @@ are covered by black-hole detection (<a href="quic.html#path-mtu">QUIC: Path MTU
 <li>One identity serves both sides: the same chain and key over TCP and over QUIC. The certificate must cover the host
 name clients use for the origin. The alternative in <code>Alt-Svc</code> has no host of its own, so the name is the same.</li>
 <li>A <code>tlsConnector</code> with an <code>sniSelector</code> picks each name's identity on TCP and QUIC alike, so the <code>Alt-Svc</code> of a name's
-TCP responses leads to a QUIC handshake that presents that name's certificate (<a href="ktor.html#certificate-per-name-sni">Ktor: Certificate per name</a>).</li>
-<li>Renewed certificates can be put in place without a restart: a <code>TlsIdentity.Reloadable</code> and <code>reload(...)</code>, or with
-<code>EngineMain</code> the key <code>kuicksilver.tls.reloadInterval</code> that watches the PEM files of <code>kuicksilver.tls.certificateChain</code> and
-<code>kuicksilver.tls.privateKey</code> (<a href="ktor.html#certificate-rotation">Ktor: Certificate rotation</a>,
+TCP responses leads to a QUIC handshake that presents that name's certificate (<a href="engine-tls.html#certificate-per-name-sni">Certificate per name</a>).</li>
+<li>Renewed certificates can be put in place without a restart: a <code>TlsIdentity.Reloadable</code> and <code>reload(...)</code>, or <code>tls { pemFiles(chain, key); reloadInterval = 1.hours }</code>
+in code, or with <code>EngineMain</code> the key <code>kuicksilver.tls.reloadInterval</code> that watches the PEM files of <code>kuicksilver.tls.certificateChain</code> and
+<code>kuicksilver.tls.privateKey</code> (<a href="engine-tls.html#certificate-rotation">Certificate rotation</a>,
 <a href="tls.html#rotating-the-server-certificate">TLS: Rotating the server certificate</a>). Handshakes whose ClientHello arrives
 after the reload, on TCP and QUIC, take the new certificate; open connections keep theirs.</li>
-<li>The CA bundle that verifies client certificates (mTLS) rotates the same way: a <code>TrustConfig.ReloadableCa</code> as the
-connector's <code>trust</code> and <code>reload(...)</code>, or with <code>EngineMain</code> the keys <code>kuicksilver.tls.clientAuth</code> and
+<li>The CA bundle that verifies client certificates (mTLS) rotates the same way: a <code>TrustConfig.ReloadableCa</code> as
+<code>tls { clientTrust }</code> and <code>reload(...)</code>, <code>tls { clientCaFile(path) }</code> with <code>reloadInterval</code>, or with <code>EngineMain</code> the keys <code>kuicksilver.tls.clientAuth</code> and
 <code>kuicksilver.tls.clientCa</code>, whose file <code>kuicksilver.tls.reloadInterval</code> also watches (<a href="tls.html#rotating-the-client-ca">TLS: Rotating the client
 CA</a>). Once the reload returns no handshake accepts a client certificate that only a
 dropped CA vouches for (one in progress is checked again when it completes), a session ticket does not get such a client
@@ -544,7 +578,7 @@ back in, and connections it already holds go on until they close.</li>
 </ul>
 <h2 id="turning-http3-off-without-a-restart">Turning HTTP/3 off without a restart</h2>
 <p>On the server, <code>engine.http3Advertising</code> (experimental) is read per response and per new QUIC client
-(<a href="ktor.html#turning-http3-off-on-the-server">Ktor: Turning HTTP/3 off on the server</a>):</p>
+(<a href="server.html#turning-http3-off-on-the-server">Turning HTTP/3 off on the server</a>):</p>
 <table>
 <thead>
 <tr>
@@ -571,37 +605,38 @@ back in, and connections it already holds go on until they close.</li>
 in <code>Drain</code> or <code>Clear</code>, so that returning clients have dropped the cached alternative first; clients that do not come
 back within that time have let it expire. The value is per engine and starts at <code>On</code>. Behind a load balancer,
 set it on every instance.</p>
-<p>On the client, an application can switch HTTP/3 off from its remote configuration with <code>http3 { http3Allowed }</code> and take
+<p>On the client, an application can switch HTTP/3 off from its remote configuration with <code>http3 { allowed }</code> and take
 open connections out of use with <code>client.closeHttp3Connections()</code>
-(<a href="ktor.html#turning-http3-off-remotely">Ktor: Turning HTTP/3 off remotely</a>).</p>
+(<a href="client-http3.html#turning-http3-off-remotely">Turning HTTP/3 off remotely</a>).</p>
 <h2 id="security-limits">Security limits</h2>
 <p>The HTTP/3 listener runs the QUIC endpoint's protections (<a href="quic.html#admission-and-endpoint-limits">QUIC: Admission and endpoint limits</a>,
-<a href="https://github.com/kuicksilver/kuicksilver/blob/612511494c503adf8ad86282557ae3f808ee935c/docs/spec/threat-model.md#31-amplification">threat model 3.1</a> and <a href="https://github.com/kuicksilver/kuicksilver/blob/612511494c503adf8ad86282557ae3f808ee935c/docs/spec/threat-model.md#32-resource-exhaustion">3.2</a>):</p>
+<a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/spec/threat-model.md#31-amplification">threat model 3.1</a> and <a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/spec/threat-model.md#32-resource-exhaustion">3.2</a>):</p>
 <ul>
 <li><strong>Amplification.</strong> Before a client's address is validated, the server sends at most three times what it received
 (RFC 9000 section 8.1).</li>
-<li><strong>Retry.</strong> <code>quicAdmission</code> (a <code>ConnectionAdmission</code>) decides per new client. The default asks unvalidated clients for a
+<li><strong>Retry.</strong> <code>http3 { endpoint { admission } }</code> (a <code>ConnectionAdmission</code>) decides per new client. The default asks unvalidated clients for a
 Retry under handshake load; <code>ConnectionAdmission.AlwaysRetry</code> always does. Clients that bring a valid address token skip
 it.</li>
-<li><strong>Hard limits.</strong> <code>quicMaxConnections</code> 10 000, <code>quicMaxConnectionsPerIp</code> 256 and <code>quicAcceptQueue</code> 128 per listener
-(<a href="#quic-connection-limits">QUIC connection limits</a>), and stateless answers (Retry, refusals, Version Negotiation, Stateless Reset) rate-limited to 8 per second per
-address and 1000 in total, which the engine does not let you change. What goes beyond is dropped and such clients see
+<li><strong>Hard limits.</strong> <code>http3 { endpoint { maxConnections } }</code> 10 000, <code>maxConnectionsPerIp</code> 256 and <code>acceptQueue</code> 128 per
+listener (<a href="#quic-connection-limits">QUIC connection limits</a>), and stateless answers (Retry, refusals, Version Negotiation, Stateless Reset) rate-limited to 8 per second per
+address and 1000 in total (<code>http3 { endpoint { expert { statelessPerAddressPerSecond, statelessTotalPerSecond } } }</code>,
+experimental). What goes beyond is dropped and such clients see
 a handshake timeout; a full accept queue instead refuses at once with CONNECTION_REFUSED. This is why a source NAT in front
 of the server matters (<a href="#kubernetes">Kubernetes</a>): every client behind it shares both per-address limits.</li>
-<li><strong>TCP connection limits.</strong> <code>maxTcpConnections</code> (10 000 per connector: at the limit the connector stops accepting and
-the OS backlog holds new clients; keep it below <code>ulimit -n</code>) and <code>maxTcpConnectionsPerIp</code> (off by default: behind a
+<li><strong>TCP connection limits.</strong> <code>tcp { maxConnections }</code> (10 000 per connector: at the limit the connector stops accepting and
+the OS backlog holds new clients; keep it below <code>ulimit -n</code>) and <code>tcp { maxConnectionsPerIp }</code> (off by default: behind a
 proxy, load balancer, SNAT or NAT every client shares one address; enable it, e.g. 256, only when the server faces
 clients directly; one more from that address is reset at accept, which a proxy reports as 502/503), HTTP/1.1 and
-HTTP/2 alike (<a href="ktor.html#connection-limits">Connection limits</a>).</li>
-<li><strong>Transport and HTTP/3 settings.</strong> <code>quic</code> (a <code>QuicConfig</code>: idle timeout, windows, congestion control), <code>http3Settings</code>,
-and on TCP <code>requestHeaderTimeoutSeconds</code> and <code>connectionIdleTimeoutSeconds</code> against slow clients
-(<a href="ktor.html#server">Ktor: Server</a>).</li>
+HTTP/2 alike (<a href="server.html#connection-limits">Connection limits</a>).</li>
+<li><strong>Transport and HTTP/3 settings.</strong> <code>http3 { quic { } }</code> (idle timeout, windows, congestion control), <code>http3 { settings { } }</code>,
+<code>http2 { settings { } }</code>, and <code>requestHeaderTimeout</code> (every protocol) and <code>tcp { idleTimeout }</code> against slow clients
+(<a href="server.html">Server</a>).</li>
 </ul>
 <h3 id="quic-connection-limits">QUIC connection limits</h3>
-<p>Three engine options (<em>experimental</em>, 0.3.0) set the QUIC endpoint limits of every HTTP/3 listener. Each bounds the
-listener as a whole, over all its <code>udpSocketCount</code> loops, whatever loop a connection lands on
-(<a href="configuration.html#ktor-server-engine">configuration</a>; with <code>EngineMain</code> the keys <code>kuicksilver.quicMaxConnections</code>,
-<code>kuicksilver.quicMaxConnectionsPerIp</code>, <code>0</code> for off, and <code>kuicksilver.quicAcceptQueue</code>):</p>
+<p>Three options of <code>http3 { endpoint { } }</code> (stable since 0.3.0) set the QUIC endpoint limits of every HTTP/3 listener.
+Each bounds the listener as a whole, over all its <code>loops</code>, whatever loop a connection lands on
+(<a href="configuration.html#ktor-server">configuration</a>; with <code>EngineMain</code> the keys <code>kuicksilver.http3.endpoint.maxConnections</code>,
+<code>kuicksilver.http3.endpoint.maxConnectionsPerIp</code>, <code>off</code> for no limit, and <code>kuicksilver.http3.endpoint.acceptQueue</code>):</p>
 <table>
 <thead>
 <tr>
@@ -612,23 +647,23 @@ listener as a whole, over all its <code>udpSocketCount</code> loops, whatever lo
 </thead>
 <tbody>
 <tr>
-<td><code>quicMaxConnections</code></td>
+<td><code>maxConnections</code></td>
 <td>10 000</td>
 <td>a new client's Initial is dropped silently; counted in <code>connectionsRefusedLimits</code></td>
 </tr>
 <tr>
-<td><code>quicMaxConnectionsPerIp</code></td>
+<td><code>maxConnectionsPerIp</code></td>
 <td>256 (<code>null</code> is off)</td>
 <td>the same, per client IP address (ports ignored)</td>
 </tr>
 <tr>
-<td><code>quicAcceptQueue</code></td>
+<td><code>acceptQueue</code></td>
 <td>128</td>
 <td>handshaken connections the accept loop has not taken yet; a new client is refused with CONNECTION_REFUSED (<code>connectionsRefusedAcceptQueue</code>)</td>
 </tr>
 </tbody>
 </table>
-<p>The per-address limit counts the address the server sees. Raise it (up to <code>quicMaxConnections</code>) or set it to <code>null</code>
+<p>The per-address limit counts the address the server sees. Raise it (up to <code>maxConnections</code>) or set it to <code>null</code> (<code>kuicksilver.http3.endpoint.maxConnectionsPerIp = off</code>)
 when many clients reach the server from one address:</p>
 <ul>
 <li>a NAT or carrier-grade NAT in front of many users (an office, a campus, a mobile network);</li>
@@ -639,45 +674,58 @@ when many clients reach the server from one address:</p>
 pass the client's address on.</li>
 </ul>
 <p>A client over the per-address limit gets no answer and fails at its handshake timeout; a Kuicksilver client then falls
-back to TCP and marks the alternative broken. Keep <code>quicMaxConnections</code> as the overall bound, and keep the limit where
+back to TCP and marks the alternative broken. The first such refusal, and then at most one every 5 minutes per endpoint,
+logs a warning: &quot;QUIC per-IP limit (256) reached for <address>; behind NAT or kube-proxy set http3 { endpoint {
+maxConnectionsPerIp = null } }&quot;. Keep <code>maxConnections</code> as the overall bound, and keep the limit where
 the server sees real client addresses: it is what stops one address from taking every connection slot. The stateless
 answer limit (8 per second per address) still applies to everyone behind a shared address.</p>
-<pre><code class="language-kotlin">// guide:deployment:quic-limits
-@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+// identity: your certificate, io.kuicksilver.tls.TlsIdentity.fromPem(chainPem, keyPem.toCharArray())
 val server = embeddedServer(Kuicksilver, configure = {
-    tlsConnector(identity) { port = 443 }
-    quicMaxConnectionsPerIp = 4_096   // behind kube-proxy (externalTrafficPolicy: Cluster): clients share node addresses
+    tlsConnector {
+        tls { this.identity = identity }
+        port = 443
+    }
+    // behind kube-proxy (externalTrafficPolicy: Cluster): clients share node addresses
+    http3 { endpoint { maxConnectionsPerIp = 4_096 } }
 }) {
     routing { get(&quot;/&quot;) { call.respondText(&quot;ok&quot;) } }
 }
 server.start(wait = false)
-// for a metrics gauge: clients dropped by quicMaxConnections or quicMaxConnectionsPerIp since the start
+// for a metrics gauge: clients dropped by maxConnections or maxConnectionsPerIp since the start
 val refusedByLimits = server.engine.http3Stats.sumOf { it.connectionsRefusedLimits }
+</code></pre>
+<p>With <code>EngineMain</code> the same limit is a key of <code>application.conf</code> (<a href="configuration.html#hocon-keys">HOCON keys</a>), where
+<code>off</code> turns it off and <code>0</code> is refused (&quot;use off instead of 0&quot;):</p>
+<pre><code class="language-hocon">kuicksilver.http3.endpoint {
+    maxConnectionsPerIp = off      # or a number, e.g. 4096, behind kube-proxy (externalTrafficPolicy: Cluster)
+}
 </code></pre>
 <h2 id="observability">Observability</h2>
 <ul>
 <li>
-<p>The application's log gets the engine's own messages, such as &quot;HTTP/3 is not served on port ...&quot;. The <code>logger</code>
-(warnings on standard error by default) gets the QUIC endpoints' diagnostics, such as the fallback to the portable
-socket; <code>logger = KuicksilverLogger.stderr(LogLevel.Debug)</code> adds each QUIC connection's lifecycle.</p>
+<p>The application's log (<code>environment.log</code>) gets the engine's own messages, such as &quot;HTTP/3 is not served on port ...&quot;,
+and the QUIC endpoints' diagnostics, such as the fallback to the portable socket, unless <code>observability { logger }</code>
+names another logger (since 0.3.0), which then takes all of them; <code>observability { logger = KuicksilverLogger.stderr(LogLevel.Debug) }</code> adds
+each QUIC connection's lifecycle.</p>
 </li>
 <li>
-<p><code>eventListener</code> (<code>KuicksilverServerEventListener</code>) hears connections per protocol (<code>connectionOpened</code> with
-<code>HTTP/3.0</code>), failed TLS handshakes and requests, which you can count; <code>connectionListener</code> hears every QUIC connection with its close reason.</p>
+<p><code>observability { eventListener }</code> (<code>KuicksilverServerEventListener</code>, experimental) hears connections per protocol (<code>connectionOpened</code> with
+<code>HTTP/3.0</code>), failed TLS handshakes and requests, which you can count; <code>observability { connectionListener }</code> hears every QUIC connection with its close reason.</p>
 </li>
 <li>
-<p><code>qlog = AsyncQlogSink(DirectoryQlogSink(dir), sampleEvery = 100)</code> writes a trace per sampled connection, for
+<p><code>observability { qlog = AsyncQlogSink(DirectoryQlogSink(dir), sampleEvery = 100) }</code> writes a trace per sampled connection, for
 <a href="https://qvis.quictools.info/">qvis</a>.</p>
 </li>
 <li>
 <p><code>engine.http3Stats</code> (<em>experimental</em>, 0.3.0) returns the QUIC endpoint counters (<code>EndpointStats</code>) of every HTTP/3
 listener, one per connector serving HTTP/3; each read is a fresh snapshot, safe from any thread, for a metrics gauge.
 <code>datagramsReceived</code> answers &quot;does any QUIC arrive at all?&quot;; <code>connectionsRefusedLimits</code> growing means clients hit
-<code>quicMaxConnections</code> or <code>quicMaxConnectionsPerIp</code> (<a href="#quic-connection-limits">QUIC connection limits</a>),
+<code>maxConnections</code> or <code>maxConnectionsPerIp</code> (<a href="#quic-connection-limits">QUIC connection limits</a>),
 <code>connectionsRefusedAcceptQueue</code> the accept queue, <code>connectionsRefusedAdmission</code> the admission policy.</p>
 </li>
 </ul>
-<p>See <a href="ktor.html#observability-experimental">Ktor: Observability</a> for a sample of the listeners. A debug log or a packet
+<p>See <a href="observability.html">Observability</a> for a sample of the listeners. A debug log or a packet
 capture answers the same question without code.</p>
 <h2 id="checking-a-deployment">Checking a deployment</h2>
 <p>From a machine outside your network:</p>
@@ -697,10 +745,12 @@ network namespace (<code>nsenter -t &lt;pid&gt; -n tcpdump ...</code>) or on the
 chose TCP (<a href="https://curl.se/docs/http3.html">curl: HTTP/3</a>). The repository runs this block as it stands against the
 engine in a container (<code>tools/check/deployment-guide.sh</code>), so the commands stay current.</p>
 <p>From a Kuicksilver client, every response says how it was served and, if not over HTTP/3, why:
-<code>response.kuicksilverDiagnostics?.fallback</code>, or one log line per call with <code>engine { logger = KuicksilverLogger.stderr(LogLevel.Info) }</code>
-(<a href="ktor.html#why-did-this-request-not-use-http3">Ktor: Why did this request not use HTTP/3?</a>). Keep in mind that in <code>Auto</code>
-mode the first call to an origin goes over HTTP/1.1 (<code>NoAlternative</code>) unless a <code>FileAltSvcStore</code> remembers the
-alternative from an earlier run; HTTP/3 starts from the next call.</p>
+<code>response.kuicksilverDiagnostics?.fallback</code>. With <code>engine { observability { logger = KuicksilverLogger.platform(LogLevel.Info) } }</code>
+the engine also logs one line per call that HTTP/3 could have served and did not (a lost race, a fallback, a broken
+alternative, a proxy), and one line per origin whose responses advertise no HTTP/3
+(<a href="observability.html#why-did-this-request-not-use-http3">Why did this request not use HTTP/3?</a>). So: <code>&lt;origin&gt;: no usable HTTP/3 alternative, using HTTP/2.0</code> is a server that sends no <code>Alt-Svc</code> (check it with the curl lines above); a line
+with <code>fallback=HandshakeTimeout</code> or <code>marked broken</code> is a server that announces HTTP/3 that the client cannot reach. In <code>Auto</code> mode the first call to an origin goes over TCP, HTTP/2 or HTTP/1.1 (<code>NoAlternative</code>) unless a
+<code>FileAltSvcStore</code> remembers the alternative from an earlier run.</p>
 <h2 id="troubleshooting-checklist">Troubleshooting checklist</h2>
 <table>
 <thead>
@@ -712,7 +762,7 @@ alternative from an earlier run; HTTP/3 starts from the next call.</p>
 <tbody>
 <tr>
 <td>No <code>Alt-Svc</code> in responses</td>
-<td>the server log (&quot;HTTP/3 is not served ...&quot;: the UDP bind, no QUIC server on the platform, <code>udpSocketCount</code> above 1 without the accelerated socket); <code>http3</code> and <code>altSvc</code> on; a proxy in front that strips the header (<a href="troubleshooting.html#the-server-serves-http11-but-no-http3">troubleshooting</a>)</td>
+<td>the server log (&quot;HTTP/3 is not served ...&quot;: the UDP bind, no QUIC server on the platform, <code>http3 { endpoint { loops } }</code> above 1 without the accelerated socket); <code>http3 { enabled }</code> and <code>altSvc</code> on; a proxy in front that strips the header (<a href="troubleshooting.html#the-server-serves-http11-or-http2-but-no-http3">troubleshooting</a>)</td>
 </tr>
 <tr>
 <td><code>Alt-Svc: clear</code></td>
