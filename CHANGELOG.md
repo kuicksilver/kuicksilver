@@ -2512,7 +2512,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   inside it: dropped outside the coroutines debug mode, the cut read as the body's end (RFC 9112 section 8). The copies
   now keep the cause (`copyToKeepingCause`, internal), the client's body parser keeps it also when its call is cancelled
   before it runs, and a response body read to its framed end stays complete when its call ends right after (ktor's
-  `writer {}` had dropped what its reader had not taken yet). `H1CancelledBodyTest`, `H1CancelledBodyCopyTest`,
+  `writer {}` had dropped what its reader had not taken yet). The server's response content copy keeps it too, as defence
+  in depth: its HTTP/1.1 and HTTP/3 response channels already kept such a cause. What the failures look like changed with
+  it: a failed copy throws its own failure, no longer wrapped in ktor-io's `ClosedByteChannelException` (ktor's copy flushed
+  the failed output in a finally, whose throw replaced it); a read of a failed HTTP/1.1 response body throws the body's
+  cause rather than ktor-io's `ClosedReadChannelException`; and a Content-Length request body that stops mid-data is a
+  timed-out body for the HTTP/1.1 pipeline (its `RequestBodyTimeout`), as a chunked one already was, where it was taken
+  for the client's loss. A first-contact OPTIONS probe whose answer's body is cut short still sends the request on a new
+  connection (RFC 9112 section 9.3.1), now that such a body's read fails. `H1CancelledBodyTest`, `H1CancelledBodyCopyTest`,
   `KeptCopyTest` and `JobCancellationCauseTest.negative_aCancelledCallsBodyFailsInAReaderThatReadsOnAfterTheCallH1` fail
   on the previous engine with `-Dkotlinx.coroutines.debug=off`.
 - HTTP/1.1 client, a streamed upload the server stopped taking: the call could fail with

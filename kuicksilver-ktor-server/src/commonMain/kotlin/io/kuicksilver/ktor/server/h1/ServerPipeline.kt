@@ -338,6 +338,10 @@ internal var bodyReadForTest: (suspend (ByteReadChannel) -> Unit)? = null
 @kotlin.concurrent.Volatile
 internal var bodyReadStartForTest: (suspend () -> Unit)? = null
 
+/** Test hook: gets the outcome of each request body's read ([BodyOutcome]'s name), as the pipeline acts on it. */
+@kotlin.concurrent.Volatile
+internal var bodyOutcomeForTest: ((String) -> Unit)? = null
+
 /**
  * Runs in a request's handler right before the engine writes its `100 Continue` (tests: a pipeline that stops the handler
  * over a malformed body before the 100 went out).
@@ -856,6 +860,7 @@ internal fun CoroutineScope.startH1Pipeline(
                             handlerJob.onJoin { null }
                         } ?: settleUnreadBody(body, reader, requestBody)
                     input.endBody()
+                    bodyOutcomeForTest?.invoke(outcome.toString())
                     when (outcome) {
                         is BodyOutcome.ClientGone -> {
                             throw outcome.cause
@@ -1487,7 +1492,9 @@ private sealed interface BodyOutcome {
 
     class ClientGone(
         val cause: IOException,
-    ) : BodyOutcome
+    ) : BodyOutcome {
+        override fun toString(): String = "ClientGone($cause)"
+    }
 }
 
 /**

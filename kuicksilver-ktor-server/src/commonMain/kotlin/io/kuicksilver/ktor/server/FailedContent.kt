@@ -75,9 +75,10 @@ internal suspend fun ByteWriteChannel.copyContentFrom(
     val content = readChannel.failureIsNoEnd()
     val copied =
         try {
-            // kept (copyToKeepingCause): a call cancelled inside ktor's copyTo ended a response channel that is not
-            // KeptCauseWriteChannel (HTTP/1.1 content without the chunked coding, delimited by its length or the close) with
-            // the job's own cancellation, which ktor-io drops outside the coroutines debug mode: a clean end
+            // kept (copyToKeepingCause), defence in depth: ktor's copyTo ends this channel with the job's own cancellation
+            // when the call is cancelled inside it, which ktor-io drops outside the coroutines debug mode (a clean end). The
+            // engines' response channels keep such a cause themselves today (HTTP/1.1: CountedOutput, KeptCauseWriteChannel
+            // for chunked content; HTTP/3: the request stream's kept output), so this guards a raw channel handed here later
             withContext(Dispatchers.Unconfined) { content.copyToKeepingCause(this@copyContentFrom, length ?: Long.MAX_VALUE) }
         } catch (e: IOException) {
             // a channel cancelled together with this call (a writer {} of the call's scope): the call's cancellation, which a

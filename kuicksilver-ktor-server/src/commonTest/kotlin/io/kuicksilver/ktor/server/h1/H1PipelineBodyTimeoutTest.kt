@@ -91,6 +91,28 @@ class H1PipelineBodyTimeoutTest {
             assertTrue(c.job.isCompleted, "the connection is kept after a body timeout")
         }
 
+    /**
+     * The pipeline takes a Content-Length body that stopped mid-data for a timed-out body, as a chunked one: the read's
+     * failure is the deadline's own RequestBodyTimeout (the copy hands it on as it is). Before, ktor-io's copyTo flushed
+     * its output after failing it, which threw the output's cause wrapped in a ClosedByteChannelException in its place, and
+     * the pipeline took the body for the client's loss (ClientGone) and threw.
+     */
+    @Test fun negative_contentLengthBodyThatStopsIsATimedOutBodyForThePipeline() =
+        runTest {
+            val outcomes = mutableListOf<String>()
+            bodyOutcomeForTest = { outcomes += it }
+            try {
+                val seen = Seen()
+                pipeline(readingBody(seen)).send("POST / HTTP/1.1\r\nHost: s\r\nContent-Length: 10\r\n\r\nabcd")
+                advanceTimeBy(idle + 1.milliseconds)
+                runCurrent()
+                assertTrue(isBodyTimeout(seen.failure), "not the body deadline: ${seen.failure}")
+                assertEquals(listOf("TimedOut"), outcomes, "the pipeline's outcome of the body")
+            } finally {
+                bodyOutcomeForTest = null
+            }
+        }
+
     /** The same for a chunked body that stops between chunks. */
     @Test fun negative_chunkedBodyThatStopsFailsAtTheIdleTimeout() =
         runTest {

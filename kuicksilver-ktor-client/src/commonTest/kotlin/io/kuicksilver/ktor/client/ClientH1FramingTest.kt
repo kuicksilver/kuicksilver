@@ -686,6 +686,39 @@ class ClientH1FramingTest {
         }
 
     /**
+     * A probe answer whose body the server cuts short (it closes inside its Content-Length) still shows the version, and
+     * the request, never sent on that connection, goes on a new one (RFC 9112 section 9.3.1): the cut body's failed read
+     * only keeps the connection from reuse. A non-idempotent POST is sent once, never failed with the probe's body.
+     */
+    @Test fun negative_aProbeBodyCutShortSendsTheRequestOnANewConnection() =
+        clientTest {
+            val lock = Mutex()
+            val heads = ArrayList<Pair<Int, String>>()
+            rawServerPerConnection({ index, input, output ->
+                while (true) {
+                    val (head, _) = readRequest(input)
+                    if (head.isEmpty()) return@rawServerPerConnection
+                    lock.withLock { heads += index to head[0] }
+                    if (head[0].startsWith("OPTIONS ")) {
+                        // 3 of the 10 announced bytes, then the close
+                        output.writeStringUtf8("HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc")
+                        output.flush()
+                        return@rawServerPerConnection
+                    }
+                    output.writeStringUtf8("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                }
+            }) { port ->
+                testClient().use { c ->
+                    assertEquals("ok", c.post("http://127.0.0.1:$port/") { setBody(streamed("hello")) }.bodyAsText())
+                }
+            }
+            lock.withLock {
+                assertEquals(listOf("OPTIONS / HTTP/1.1", "POST / HTTP/1.1"), heads.map { it.second })
+                assertTrue(heads[0].first != heads[1].first, "the POST went on the probe's cut connection: $heads")
+            }
+        }
+
+    /**
      * An HTTP/1.0 answer is no knowledge of HTTP/1.1 (RFC 9112 section 6.1): the body is framed by Content-Length from a
      * buffer, on a new connection as the HTTP/1.0 server closed the probe's, and the route is not probed again.
      */

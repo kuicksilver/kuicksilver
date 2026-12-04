@@ -91,7 +91,9 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
@@ -2114,7 +2116,14 @@ internal class H1Pool(
         )
         val after = CompletableDeferred<AfterResponse>()
         val response = readResponse(GMTDate(), probe, input, conn.output, callContext, conn.input) { after.complete(it) }
-        (response.body as? ByteReadChannel)?.discard()
+        try {
+            (response.body as? ByteReadChannel)?.discard()
+        } catch (_: Throwable) {
+            // a probe body cut short (the server closed or reset inside it) fails its read (H1ResponseBody): the
+            // connection is not reused (its parser settled it as Close) and the request, never sent, goes on a new one
+            // (ProbeEndedConnection, RFC 9112 section 9.3.1). A cancellation of this call is the call's own
+            currentCoroutineContext().ensureActive()
+        }
         val reusable = after.await() == AfterResponse.Reuse
         if (response.version.handlesHttp11()) http11Routes.mark(key) else http11Routes.markProbed(key)
         if (!reusable) throw ProbeEndedConnection()

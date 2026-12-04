@@ -715,10 +715,11 @@ internal suspend fun readResponse(
                         val scope = CoroutineScope(callContext + CoroutineName("kuicksilver-h1-body-reader"))
                         // reusable only when the whole body went through and ended by its framing (length or chunks), not
                         // by connection close: a writer whose reader gave up (an abandoned body) can complete without an
-                        // exception, and that connection still has the rest of the body on the wire. The connection is
-                        // settled before the body's channel closes (the parser closes it after onBodyDone): the
-                        // application that sees the body's end, and sends its next request at once, finds it idle (or
-                        // knows it gone). Settled when the writer completed, the connection could be missing then and the
+                        // exception, and that connection still has the rest of the body on the wire. A body framed by
+                        // Content-Length or by the close is settled before its channel closes (the parser closes it after
+                        // onBodyDone): the application that sees the body's end, and sends its next request at once, finds
+                        // the connection idle (or knows it gone). A chunked body's channel is closed by decodeChunkedBody
+                        // itself, in its finally, just before onBodyDone runs: its reader may see the end first. Settled when the writer completed, the connection could be missing then and the
                         // next request opened another one. [settled] only once onBodyDone returned: one that threw is
                         // settled again, as Close
                         var settled = false

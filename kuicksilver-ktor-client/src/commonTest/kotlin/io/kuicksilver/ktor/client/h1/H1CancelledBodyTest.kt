@@ -38,7 +38,7 @@ import kotlin.test.assertTrue
  * coroutines debug mode: run with `-Pkuicksilver.test.jvmArgs=-Dkotlinx.coroutines.debug=off` for that; in the debug mode
  * the cause survives as a copy, which [assertKept] refuses.
  */
-@OptIn(ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class, kotlinx.coroutines.InternalCoroutinesApi::class)
 class H1CancelledBodyTest {
     /** [cause] reaches a reader on every runtime: a CancellationException ktor wraps, never re-creates through createCopy(). */
     private fun assertKept(
@@ -158,6 +158,25 @@ class H1CancelledBodyTest {
             val b = ByteArray(16)
             assertEquals(-1, body.readAvailable(b, 0, b.size), "a complete body's end")
             assertNull(body.closedCause, "a complete body's cause")
+        }
+
+    /**
+     * The application's cancel of a body with a job's own cancellation (Ktor's `use`, an SSE session closed by its
+     * cancelled scope) keeps the cause: the body fails every read with it, never ends cleanly, and the parser's next write
+     * fails (the connection is not reused).
+     */
+    @Test fun negative_aBodyCancelledWithAJobsCancellationKeepsTheCause() =
+        runTest {
+            val inner = ByteChannel()
+            inner.writeStringUtf8("hello")
+            inner.flush()
+            val body = H1ResponseBody(inner)
+            body.cancel(Job().apply { cancel() }.getCancellationException())
+            val b = ByteArray(16)
+            val read = runCatching { body.readAvailable(b, 0, b.size) }
+            assertTrue(read.isFailure, "a cancelled body read as ${read.getOrNull()}")
+            assertKept(body.closedCause, "the cancelled body")
+            assertKept(inner.closedCause, "the parser's side of the cancelled body")
         }
 
     /**

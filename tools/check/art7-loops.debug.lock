@@ -662,6 +662,7 @@ io.kuicksilver.ktor.server.h1.HeadLimitedInput.awaitContent | io.ktor.utils.io.B
 io.kuicksilver.ktor.server.h1.HeadLimitedInput.awaitContent | kotlinx.io.Source.exhausted | 1
 io.kuicksilver.ktor.server.h1.HeadLimitedInput.awaitContent | kotlinx.io.Source.readAtMostTo | 1
 io.kuicksilver.ktor.server.h1.ServerPipelineKt$startH1Pipeline$1.invokeSuspend | java.util.Collection.add | 1
+io.kuicksilver.ktor.server.h1.ServerPipelineKt$startH1Pipeline$1.invokeSuspend | kotlinx.coroutines.CompletableDeferred.await | 1
 io.kuicksilver.ktor.server.h1.ServerPipelineKt$startH1Pipeline$1.invokeSuspend | kotlinx.coroutines.Job.join | 1
 io.kuicksilver.ktor.server.h1.ServerPipelineKt.pipelineWriterLoop-QkTvx9o | io.ktor.utils.io.ByteWriteChannel.cancel | 1
 io.kuicksilver.ktor.server.h1.ServerPipelineKt.pipelineWriterLoop-QkTvx9o | java.lang.Number.intValue | 4

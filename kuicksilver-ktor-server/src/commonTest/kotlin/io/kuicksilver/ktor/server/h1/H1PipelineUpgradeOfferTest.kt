@@ -11,6 +11,7 @@ import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.readBuffer
 import io.ktor.utils.io.writeStringUtf8
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -143,6 +144,73 @@ class H1PipelineUpgradeOfferTest {
             toServer.writeStringUtf8("GET /ws HTTP/1.1\r\nHost: s\r\nConnection: Upgrade\r\nUpgrade: test\r\n\r\nnew-bytes!")
             toServer.flush()
             assertEquals(0 to "new-bytes!", withTimeout(10.seconds) { seen.await() })
+        }
+
+    /** An upgrade taken: the pipeline's copy into the upgraded input, and the input it gives the handler. */
+    private fun TestScope.upgradedPipeline(): Triple<ByteChannel, kotlinx.coroutines.Job, CompletableDeferred<ByteReadChannel>> {
+        val taken = CompletableDeferred<ByteReadChannel>()
+        val toServer = ByteChannel()
+        val fromServer = ByteChannel()
+        val job =
+            backgroundScope.startH1Pipeline(H1Connection(toServer, fromServer, null, null), 45.seconds, 30.seconds) { request ->
+                request.release()
+                output.writeStringUtf8("HTTP/1.1 101 Switching Protocols\r\nUpgrade: test\r\nConnection: Upgrade\r\n\r\n")
+                output.flush()
+                upgraded!!.complete(true)
+                taken.complete(upgradeInput!!)
+                awaitCancellation()
+            }
+        return Triple(toServer, job, taken)
+    }
+
+    /** The upgraded input carries the connection's bytes and ends cleanly where the connection does. */
+    @Test fun anUpgradedInputEndsCleanlyWithTheConnection() =
+        runTest {
+            val (toServer, _, taken) = upgradedPipeline()
+            toServer.writeStringUtf8("GET /ws HTTP/1.1\r\nHost: s\r\nConnection: Upgrade\r\nUpgrade: test\r\n\r\nframes")
+            toServer.flushAndClose()
+            val input = withTimeout(10.seconds) { taken.await() }
+            assertEquals("frames", withTimeout(10.seconds) { input.readText(100) })
+            runCurrent()
+            assertTrue(input.isClosedForRead, "the upgraded input's end")
+            assertNull(input.closedCause, "a clean end")
+        }
+
+    /** A connection that fails under an upgrade fails the upgraded input with its failure, never ends it cleanly. */
+    @Test fun negative_anUpgradedInputFailsWithTheConnection() =
+        runTest {
+            val (toServer, _, taken) = upgradedPipeline()
+            toServer.writeStringUtf8("GET /ws HTTP/1.1\r\nHost: s\r\nConnection: Upgrade\r\nUpgrade: test\r\n\r\nfr")
+            toServer.flush()
+            val input = withTimeout(10.seconds) { taken.await() }
+            assertEquals("fr", withTimeout(10.seconds) { input.readText(2) })
+            val reset = kotlinx.io.IOException("reset")
+            toServer.cancel(reset)
+            runCurrent()
+            val causes = generateSequence(input.closedCause) { it.cause }.take(8).toList()
+            assertTrue(reset in causes, "the upgraded input's cause: ${input.closedCause}")
+        }
+
+    /**
+     * A pipeline cancelled under an upgrade (the connection's job, a stopping server) fails the upgraded input with a
+     * cause every runtime keeps. Before, ktor's copyAndClose ended it with the job's own JobCancellationException, which
+     * ktor-io drops outside the coroutines debug mode: the new protocol read the connection's clean end. Run with
+     * `-Pkuicksilver.test.jvmArgs=-Dkotlinx.coroutines.debug=off` for that; in the debug mode the copy of the cause that
+     * ktor-io hands on is refused by its type.
+     */
+    @Test fun negative_anUpgradedInputFailsWithTheKeptCauseWhenThePipelineIsCancelled() =
+        runTest {
+            val (toServer, job, taken) = upgradedPipeline()
+            toServer.writeStringUtf8("GET /ws HTTP/1.1\r\nHost: s\r\nConnection: Upgrade\r\nUpgrade: test\r\n\r\nfr")
+            toServer.flush()
+            val input = withTimeout(10.seconds) { taken.await() }
+            assertEquals("fr", withTimeout(10.seconds) { input.readText(2) })
+            runCurrent() // the copy waits for more of the connection
+            job.cancel()
+            job.join()
+            val cause = input.closedCause
+            assertTrue(cause is kotlinx.coroutines.CancellationException, "the upgraded input's cause: $cause")
+            assertFalse(cause is kotlinx.coroutines.CopyableThrowable<*>, "a cause re-created through createCopy(): $cause")
         }
 
     /**

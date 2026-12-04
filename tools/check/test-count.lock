@@ -1839,6 +1839,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1Framin
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1FramingTest.http10ResponseWithTransferEncodingIsCloseDelimited
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1FramingTest.http12AnswerIsKnowledgeOfHttp11
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1FramingTest.identicalContentLengthsAreOneLength
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1FramingTest.negative_aProbeBodyCutShortSendsTheRequestOnANewConnection
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1FramingTest.negative_aServerClosingBeforeItsResponseIsAPeerClose
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1FramingTest.negative_anEmptyConnectionFieldIsAnEmptyList
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1FramingTest.negative_chunkedBodyCutBeforeLastChunkFails
@@ -2919,6 +2920,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1AfterResp
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1AfterResponseTest.negative_connectionListsFollowTheListRules
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1CancelledBodyTest.aCloseDelimitedBodyEndedByTheCloseStaysCompleteWhenItsCallEnds
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1CancelledBodyTest.aContentLengthBodyReadToItsEndStaysCompleteWhenItsCallEnds
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1CancelledBodyTest.negative_aBodyCancelledWithAJobsCancellationKeepsTheCause
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1CancelledBodyTest.negative_aBodyWhoseCallWasCancelledBeforeItsParserRanFails
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1CancelledBodyTest.negative_aChunkedBodyCutAtItsLastChunkFails
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1CancelledBodyTest.negative_aChunkedBodyCutBetweenChunksFails
@@ -4307,6 +4309,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.H1PipelineB
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.H1PipelineBodyTimeoutTest.expectContinueWithoutAReadStillEnds
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.H1PipelineBodyTimeoutTest.negative_chunkedBodyThatStopsFailsAtTheIdleTimeout
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.H1PipelineBodyTimeoutTest.negative_contentLengthBodyThatStopsFailsAtTheIdleTimeout
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.H1PipelineBodyTimeoutTest.negative_contentLengthBodyThatStopsIsATimedOutBodyForThePipeline
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.H1PipelineBodyTimeoutTest.negative_fullyReadChunkedBodyKeepsTheConnection
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.H1PipelineBodyTimeoutTest.slowButMovingBodyIsReadInFull
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.H1PipelineBodyTimeoutTest.upgradedConnectionHasNoBodyDeadline
@@ -4364,8 +4367,11 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.H1PipelineT
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.H1PipelineTimeoutTest.negative_tricklingHeadGets408AtTheHeaderDeadline
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.H1PipelineUpgradeOfferTest.anUpgradeNotTakenEndsTheUpgradedInputAndServesTheNextRequest
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.H1PipelineUpgradeOfferTest.anUpgradeTakenAfterTheBodyWasReadGetsTheBytesAfterTheHead
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.H1PipelineUpgradeOfferTest.anUpgradedInputEndsCleanlyWithTheConnection
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.H1PipelineUpgradeOfferTest.negative_anEmptyConnectionFieldIsAccepted
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.H1PipelineUpgradeOfferTest.negative_anEmptyConnectionFieldIsAcceptedWithBareLf
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.H1PipelineUpgradeOfferTest.negative_anUpgradedInputFailsWithTheConnection
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.H1PipelineUpgradeOfferTest.negative_anUpgradedInputFailsWithTheKeptCauseWhenThePipelineIsCancelled
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.H1PipelineUpgradeOfferTest.negative_everyOrderOfReadingTheBodyOfAnUpgradeOfferEnds
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.H1PipelineUpgradeOfferTest.negative_theBodyOfAnUpgradeOfferEndsAtOnce
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.H1PipelineUpgradeOfferTest.negative_upgradeOffersFollowTheListRules
