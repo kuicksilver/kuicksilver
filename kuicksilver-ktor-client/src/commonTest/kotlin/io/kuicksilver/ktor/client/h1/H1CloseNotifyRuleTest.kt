@@ -31,6 +31,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -172,6 +173,14 @@ class H1CloseNotifyRuleTest {
     /**
      * A TLS connection whose server reads nothing: the client writes until its writes stop going through, then [close]s it.
      * Then the server reads to the end of the client's stream: what ended it.
+     *
+     * macOS can drop the client's reset (CI 20: the client's connection gone from the kernel's table, the server's
+     * ESTABLISHED with nothing queued after it read all 4 MB, and one byte from the server 30 s later drew a reset at once;
+     * a FIN would have left the server's side in CLOSE_WAIT, a reset its kernel took would show it CLOSED). So the server
+     * sends one byte each time its read was quiet for a second once the client's TCP socket released its descriptor: a host
+     * answers a segment for a connection it no longer has with a reset (RFC 9293 section 3.10.7.1), which then ends the
+     * read. A FIN cannot pass for it: it arrives in order after the client's data, before the read goes quiet, and ends
+     * the read as "fin" (ktor-network's TlsCloseNotifyRuleTest checks both sides of the byte).
      */
     private suspend fun stuckThenClosed(close: suspend (TlsConnection, io.ktor.utils.io.ByteWriteChannel, Socket) -> Unit): String =
         coroutineScope {
@@ -181,6 +190,9 @@ class H1CloseNotifyRuleTest {
                 val readOn = CompletableDeferred<Unit>()
                 val sendNow = CompletableDeferred<Unit>()
                 val byteSent = CompletableDeferred<String>()
+                val probes = Channel<Unit>(Channel.CONFLATED)
+                val probed = MutableStateFlow<String?>(null) // both sides' state when the first byte was allowed
+                val clientTcp = MutableStateFlow<Socket?>(null) // set by the test, read by the server's coroutine
                 val serverRead = MutableStateFlow(0L) // the server's coroutine writes it, the failure message reads it
                 val server =
                     async {
@@ -192,24 +204,41 @@ class H1CloseNotifyRuleTest {
                             coroutineScope {
                                 launch {
                                     sendNow.await()
+                                    probes.trySend(Unit)
+                                }
+                                launch {
                                     try {
-                                        tls.output.writeFully(ByteArray(1), 0, 1)
-                                        tls.output.flush()
-                                        byteSent.complete("written")
-                                    } catch (e: Throwable) {
-                                        byteSent.complete("failed: $e")
+                                        for (request in probes) {
+                                            try {
+                                                tls.output.writeFully(ByteArray(1), 0, 1)
+                                                tls.output.flush()
+                                                byteSent.complete("written")
+                                            } catch (e: Throwable) {
+                                                if (e is CancellationException) throw e
+                                                byteSent.complete("failed: $e")
+                                            }
+                                        }
                                     } finally {
                                         byteSent.complete("the read ended before the write returned")
                                     }
                                 }
-                                endOf(tls.input) { serverRead.value = it }.also { coroutineContext.cancelChildren() }
+                                val quiet: () -> Unit = {
+                                    // the client's descriptor is released: a byte can no longer reach a client still there
+                                    clientTcp.value?.takeIf { it.socketContext.isCompleted }?.let {
+                                        if (probed.value == null) {
+                                            probed.value = "kernel[${kernelTcpStateForTest(it)}]; server read ${serverRead.value} bytes"
+                                        }
+                                        probes.trySend(Unit)
+                                    }
+                                }
+                                endOf(tls.input, quiet) { serverRead.value = it }.also { coroutineContext.cancelChildren() }
                             }
                         } finally {
                             tls.close()
                             s.close()
                         }
                     }
-                val tcp = connectTcp(selector, InetSocketAddress("127.0.0.1", port))
+                val tcp = connectTcp(selector, InetSocketAddress("127.0.0.1", port)).also { clientTcp.value = it }
                 val rawOut = tcp.openWriteChannel(autoFlush = true)
                 val tls = TlsConnection.client(tcp.openReadChannel(), rawOut, clientConfig())
                 try {
@@ -224,11 +253,17 @@ class H1CloseNotifyRuleTest {
                     }
                     close(tls, rawOut, tcp)
                     readOn.complete(Unit)
-                    withTimeoutOrNull(30.seconds) { server.await() } ?: run {
+                    val end = withTimeoutOrNull(30.seconds) { server.await() }
+                    // the server's kernel lost the client's reset: the byte drew another (the evidence, in CI's log)
+                    val probedAt = probed.value
+                    if (end != null && probedAt != null) {
+                        println("H1CloseNotifyRuleTest: the server's byte drew the end $end; before it: $probedAt")
+                    }
+                    end ?: run {
                         // the failure says what each side shows, then what one byte from the server brings
                         val before = "client tcp ${tcp.socketContext} kernel[${kernelTcpStateForTest(
                             tcp,
-                        )}]; server read ${serverRead.value} bytes"
+                        )}]; server read ${serverRead.value} bytes; the first byte allowed after ${probed.value}"
                         sendNow.complete(Unit)
                         val wrote = withTimeoutOrNull(5.seconds) { byteSent.await() } ?: "no answer from the write in 5 s"
                         val after =
@@ -252,10 +287,11 @@ class H1CloseNotifyRuleTest {
 
     /**
      * Reads [r] to its end: "close_notify" (a clean end), "reset" (the transport failed), or "fin: <failure>" (a truncation).
-     * [read] gets the count read so far (the failure message's).
+     * [quiet] runs each time nothing came for a second; [read] gets the count read so far (the failure message's).
      */
     private suspend fun endOf(
         r: ByteReadChannel,
+        quiet: () -> Unit,
         read: (Long) -> Unit,
     ): String {
         val buf = ByteArray(64 shl 10)
@@ -263,7 +299,11 @@ class H1CloseNotifyRuleTest {
         val failure =
             runCatching {
                 while (true) {
-                    val n = r.readAvailable(buf, 0, buf.size)
+                    val n = withTimeoutOrNull(1.seconds) { r.readAvailable(buf, 0, buf.size) }
+                    if (n == null) {
+                        quiet()
+                        continue
+                    }
                     if (n < 0) break
                     total += n
                     read(total)

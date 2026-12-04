@@ -21,6 +21,7 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -53,8 +54,8 @@ class TlsCloseNotifyRuleTest {
     /**
      * A model, not a proof: the same close through [ResetLosingRelay], which loses the client's reset and every segment a
      * real host would answer the server with until the server sends data. With the server's byte after a quiet second
-     * ([ServerRead] with sendAfterQuiet) the end is the reset that answers it. It shows what the byte does when a reset is
-     * lost; it does not show that CI 10 and CI 14 lost one (the failure states print the kernel's view for that).
+     * ([ServerRead]) the end is the reset that answers it. It shows what the byte does when a reset is lost.
+     * That macOS lost real ones is shown by CI 20's state (see [closeWithoutCloseNotify]).
      */
     @Test fun negative_aResetLostOnTheWayIsSeenOnceTheServerSends(): Unit =
         closeWithoutCloseNotify(bound = null, cancelScope = true, resetLost = true)
@@ -69,15 +70,17 @@ class TlsCloseNotifyRuleTest {
             val accepted = CompletableDeferred<TlsSocket>()
             val readOn = CompletableDeferred<Unit>()
             val seen = CompletableDeferred<ServerRead.End>()
-            val read = ServerRead(sendAfterQuiet = true)
+            val read = ServerRead()
             val srv =
                 LoopbackServer.start { s ->
                     accepted.complete(s)
                     readOn.await()
-                    seen.complete(read.run(s.openReadChannel()) { sendOne(s) })
+                    seen.complete(read.run(s.openReadChannel(), byteSender(s)))
                 }
             try {
                 val c = withTimeout(20.seconds) { srv.client() }
+                // the gate of the cut-stream tests, true here: the byte goes to a client that is open
+                read.mayProbe = { true }
                 try {
                     withTimeout(20.seconds) { accepted.await() }
                     // a stream that stops: the server reads it all, then nothing comes
@@ -97,6 +100,53 @@ class TlsCloseNotifyRuleTest {
             } finally {
                 readOn.complete(Unit)
                 srv.close()
+            }
+        }
+
+    /**
+     * The other check of the byte: a FIN is never taken for the reset it draws. A plain TCP client fills the connection
+     * while the server does not read, then closes gracefully (its write side drains, then a FIN). The server reads with
+     * the cut-stream tests' gate (a quiet second and the client's descriptor released): the client's data and its FIN
+     * come before any quiet second, so the read ends with -1 and no cause, the clean end, before a byte could go out.
+     */
+    @Test fun negative_aFinIsNeverTakenForTheResetTheServersByteDraws(): Unit =
+        runBlocking {
+            val selector = SelectorManager(Dispatchers.IO)
+            try {
+                val listener = bindTcp(selector, "127.0.0.1", 0)
+                try {
+                    val port = (listener.localAddress as InetSocketAddress).port
+                    val client = withTimeout(20.seconds) { connectTcp(selector, InetSocketAddress("127.0.0.1", port)) }
+                    try {
+                        val peer = withTimeout(20.seconds) { listener.accept() }
+                        try {
+                            val read = ServerRead()
+                            read.mayProbe = { client.socketContext.isCompleted }
+                            val writer = fillUntilStuck(client.openWriteChannel(autoFlush = true)) { kernelBufferBytes(client, peer) }
+                            client.close()
+                            val end =
+                                withTimeout(30.seconds) {
+                                    val w = lazy { peer.openWriteChannel(autoFlush = true) }
+                                    read.run(peer.openReadChannel()) {
+                                        w.value.writeFully(ByteArray(1))
+                                        w.value.flush()
+                                    }
+                                }
+                            withTimeout(20.seconds) { writer.await() }
+                            assertEquals("close_notify", end.verdict, "a FIN reads as the clean end (${end.path})")
+                            assertFalse(end.afterByte, "the FIN came before any byte (${end.path})")
+                            assertEquals(0, read.probes, "the server's bytes before the FIN")
+                        } finally {
+                            peer.close()
+                        }
+                    } finally {
+                        client.close()
+                    }
+                } finally {
+                    listener.close()
+                }
+            } finally {
+                selector.close()
             }
         }
 
@@ -295,10 +345,22 @@ class TlsCloseNotifyRuleTest {
     /**
      * The client fills the connection while the server does not read, then closes ([bound]): the close waits for the write
      * pump behind the full connection. [cancelScope]: the socket's scope is cancelled there; with a [bound], the server
-     * waits for it to pass. Then the server reads to the end of the client's stream, which must be a reset its read loop
-     * saw by itself (the server sends nothing). When no end comes in 30 s, the failure says what the kernel and both
-     * sockets show, then has the server send one byte and says what that brought: which side kept the end.
-     * [resetLost]: through [ResetLosingRelay], with the server's byte after a quiet second (a model, see its test).
+     * waits for it to pass. Then the server reads to the end of the client's stream, which must be a reset, never a FIN
+     * nor close_notify.
+     *
+     * macOS can drop the client's reset: in CI 20 (H1CloseNotifyRuleTest, the same shape) the client's connection was
+     * gone from the kernel's table, the server's was ESTABLISHED with nothing queued after it had read all 4 MB, and 30 s
+     * later one byte from the server drew a reset at once. A FIN would have left the server's side in CLOSE_WAIT (and
+     * the client's in FIN_WAIT_2), a reset the server's kernel took would show it CLOSED: neither came, the reset was lost
+     * between the two kernels on loopback (a zero window's sequence check or the rate limits of challenge ACKs and
+     * resets; which one is not shown). So, as a host answers a segment for a connection it no longer has with a reset
+     * (RFC 9293 section 3.10.7.1), the server sends one byte once its read has been quiet for a second and the client's
+     * socket has released its descriptor ([ServerRead.mayProbe]), and again each quiet second after: the reset that
+     * answers it is the end. A FIN cannot pass for it: the client's data and FIN arrive in order before the read goes
+     * quiet, and the read then ends with -1, a "fin" verdict ([negative_aFinIsNeverTakenForTheResetTheServersByteDraws]);
+     * a client still open answers nothing ([negative_aClientStillOpenGetsNoEndFromTheServersByte]). When no end comes in
+     * 30 s, the failure says what the kernel and both sockets show, then what one more byte brought.
+     * [resetLost]: through [ResetLosingRelay] (a model, see its test).
      */
     private fun closeWithoutCloseNotify(
         bound: Duration?,
@@ -309,12 +371,12 @@ class TlsCloseNotifyRuleTest {
             val accepted = CompletableDeferred<TlsSocket>()
             val readOn = CompletableDeferred<Unit>()
             val seen = CompletableDeferred<ServerRead.End>()
-            val read = ServerRead(sendAfterQuiet = resetLost)
+            val read = ServerRead()
             val srv =
                 LoopbackServer.start { s ->
                     accepted.complete(s)
                     readOn.await()
-                    seen.complete(read.run(s.openReadChannel()) { sendOne(s) })
+                    seen.complete(read.run(s.openReadChannel(), byteSender(s)))
                 }
             val relay = if (resetLost) ResetLosingRelay.start(srv.port) else null
             val scope = Job()
@@ -323,6 +385,7 @@ class TlsCloseNotifyRuleTest {
                 try {
                     c.closeTimeout = bound
                     val s = withTimeout(20.seconds) { accepted.await() }
+                    read.mayProbe = { clientGone(c, s, read) }
                     val writer = fillUntilStuck(c.openWriteChannel(autoFlush = true)) { kernelBufferBytes(c, s) }
                     c.close()
                     // the close took the application's channel (its writer fails now) and waits for the write pump, which
@@ -334,9 +397,17 @@ class TlsCloseNotifyRuleTest {
                     if (bound != null) withTimeout(bound + 20.seconds) { c.socketContext.join() }
                     readOn.complete(Unit)
                     val end = withTimeoutOrNull(30.seconds) { seen.await() } ?: fail(noEnd(c, s, read, seen))
-                    assertEquals("reset", end.verdict, "how the client's stream ended (${end.path}, ${end.bytes} bytes read)")
+                    assertEquals(
+                        "reset",
+                        end.verdict,
+                        "how the client's stream ended (${end.path}, ${end.bytes} bytes read, ${read.probes} bytes sent)",
+                    )
                     if (relay == null) {
-                        assertFalse(end.afterByte, "the server's read loop saw the reset by itself (${end.path})")
+                        // the server's kernel lost the client's reset: the byte drew another (the evidence, in CI's log)
+                        val probedAt = read.probedState
+                        if (end.afterByte && probedAt != null) {
+                            println("TlsCloseNotifyRuleTest: the server's byte drew the reset; before it: $probedAt")
+                        }
                     } else {
                         assertTrue(end.afterByte, "the model's reset answered the server's byte (${end.path})")
                         assertTrue(
@@ -355,9 +426,26 @@ class TlsCloseNotifyRuleTest {
         }
 
     /**
+     * The gate of the server's byte ([ServerRead.mayProbe]): the client's TCP socket has released its descriptor (its
+     * job completed), so the kernel no longer has its connection after a reset; until then a byte could reach a client
+     * that is still there. Records both sockets' state the first time it opens (the failure message and CI's log).
+     */
+    private fun clientGone(
+        c: TlsSocket,
+        s: TlsSocket,
+        read: ServerRead,
+    ): Boolean {
+        if (!c.rawSocket.socketContext.isCompleted) return false
+        if (read.probedState == null) {
+            read.probedState = "client ${rawStateForTest(c)}; server ${rawStateForTest(s)}; the server read ${read.bytes} bytes"
+        }
+        return true
+    }
+
+    /**
      * The failure for a server that saw no end in 30 s: both sockets' state (the kernel's TCP state of each descriptor
      * where the platform tells it, the JVM channel's open and registered state), what the server read; then the server
-     * sends one byte, and the message says how the write went and what end, if any, came after it, with the state again.
+     * sends one byte more, and the message says how the write went and what end, if any, came after it, with the state again.
      */
     private suspend fun noEnd(
         c: TlsSocket,
@@ -365,7 +453,9 @@ class TlsCloseNotifyRuleTest {
         read: ServerRead,
         seen: CompletableDeferred<ServerRead.End>,
     ): String {
-        val before = "client ${rawStateForTest(c)}; server ${rawStateForTest(s)}; the server read ${read.bytes} bytes"
+        val before =
+            "client ${rawStateForTest(c)}; server ${rawStateForTest(s)}; the server read ${read.bytes} bytes; " +
+                "${read.probes} bytes sent, the first after ${read.probedState}"
         read.sendNow.complete(Unit)
         val wrote = withTimeoutOrNull(5.seconds) { read.byteSent.await() } ?: "no answer from the write in 5 s"
         val after = withTimeoutOrNull(5.seconds) { seen.await() }?.toString() ?: "none in 5 s"
@@ -373,24 +463,24 @@ class TlsCloseNotifyRuleTest {
             "client ${rawStateForTest(c)}; server ${rawStateForTest(s)}"
     }
 
-    /** Writes one byte to the client ([endOf]'s byte). */
-    private suspend fun sendOne(s: TlsSocket) {
-        val w = s.openWriteChannel(autoFlush = true)
-        w.writeFully(ByteArray(1))
-        w.flush()
+    /** Writes one byte to the client on each call ([ServerRead]'s byte): the socket's write channel opens once. */
+    private fun byteSender(s: TlsSocket): suspend () -> Unit {
+        val w = lazy { s.openWriteChannel(autoFlush = true) }
+        return {
+            w.value.writeFully(ByteArray(1))
+            w.value.flush()
+        }
     }
 
     /**
      * The server's read of the client's stream to its end. [End.verdict]: "close_notify" (a clean end), "reset" (the
      * transport failed), or "fin: <failure>" (a truncation); [End.path]: how the read got there (a -1 and the channel's
-     * cause, or the exception the read threw). The server sends one byte to the client ([byteSent] says how the write went)
-     * when [sendNow] completes, or, with [sendAfterQuiet], once nothing came for a second: a host answers a segment for a
-     * connection it no longer has with a reset (RFC 9293 section 3.10.7.1). [End.afterByte] says whether the end came after
-     * the byte was asked for: a reset the read loop saw by itself comes before it.
+     * cause, or the exception the read threw). The server sends one byte to the client each time nothing came for a
+     * second and [mayProbe] says yes, and once when [sendNow] completes ([byteSent] says how the first write went):
+     * a host answers a segment for a connection it no longer has with a reset (RFC 9293 section 3.10.7.1). [End.afterByte]
+     * says whether the end came after a byte was asked for: a reset the read loop saw by itself comes before it.
      */
-    private class ServerRead(
-        private val sendAfterQuiet: Boolean,
-    ) {
+    private class ServerRead {
         data class End(
             val verdict: String,
             val path: String,
@@ -400,39 +490,62 @@ class TlsCloseNotifyRuleTest {
 
         @Volatile var bytes = 0L
             private set
+
+        /** Whether a quiet read sends its byte now; set by the test once it has the sockets. */
+        @Volatile var mayProbe: () -> Boolean = { false }
+
+        /** The bytes the server sent (each quiet second it was allowed to). */
+        @Volatile var probes = 0
+            private set
+
+        /** Both sockets' state when the first byte was allowed ([clientGone]), or null. */
+        @Volatile var probedState: String? = null
+
         val sendNow = CompletableDeferred<Unit>()
         val byteSent = CompletableDeferred<String>()
+
+        @Volatile private var asked = false
 
         suspend fun run(
             r: ByteReadChannel,
             sendOne: suspend () -> Unit,
         ): End =
             coroutineScope {
+                val requests = Channel<Unit>(Channel.CONFLATED)
                 val sender =
                     launch {
-                        sendNow.await()
                         try {
-                            sendOne()
-                            byteSent.complete("written")
-                        } catch (e: Throwable) {
-                            byteSent.complete("failed: $e")
+                            for (request in requests) {
+                                try {
+                                    sendOne()
+                                    probes++
+                                    byteSent.complete("written")
+                                } catch (e: Throwable) {
+                                    if (e is CancellationException) throw e
+                                    byteSent.complete("failed: $e")
+                                }
+                            }
                         } finally {
                             byteSent.complete("the read ended before the write returned")
                         }
+                    }
+                val asker =
+                    launch {
+                        sendNow.await()
+                        asked = true
+                        requests.trySend(Unit)
                     }
                 val buf = ByteArray(64 shl 10)
                 var minusOne = false
                 val thrown =
                     runCatching {
                         while (true) {
-                            val n =
-                                if (sendAfterQuiet && !sendNow.isCompleted) {
-                                    withTimeoutOrNull(QUIET_BEFORE_SEND) { r.readAvailable(buf, 0, buf.size) }
-                                } else {
-                                    r.readAvailable(buf, 0, buf.size)
-                                }
+                            val n = withTimeoutOrNull(QUIET_BEFORE_SEND) { r.readAvailable(buf, 0, buf.size) }
                             if (n == null) {
-                                sendNow.complete(Unit)
+                                if (mayProbe()) {
+                                    asked = true
+                                    requests.trySend(Unit)
+                                }
                             } else if (n < 0) {
                                 minusOne = true
                                 break
@@ -441,7 +554,9 @@ class TlsCloseNotifyRuleTest {
                             }
                         }
                     }.exceptionOrNull()
-                val afterByte = sendNow.isCompleted
+                val afterByte = asked
+                asker.cancel()
+                requests.close()
                 sender.cancel()
                 val failure = thrown ?: r.closedCause
                 val path = if (minusOne) "read -1, the channel's cause ${r.closedCause}" else "the read threw $thrown"
@@ -460,5 +575,5 @@ class TlsCloseNotifyRuleTest {
     }
 }
 
-/** How long the server's read waits for more before it sends its byte, with sendAfterQuiet (TlsCloseNotifyRuleTest.ServerRead). */
+/** How long the server's read waits for more before it may send its byte (TlsCloseNotifyRuleTest.ServerRead). */
 private val QUIET_BEFORE_SEND = 1.seconds
