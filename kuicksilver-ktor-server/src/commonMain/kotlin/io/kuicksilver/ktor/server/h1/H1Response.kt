@@ -43,6 +43,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.io.discardingSink
@@ -149,28 +150,34 @@ internal class H1Response(
                 } catch (e: CancellationException) {
                     e
                 }
-            if (sessionOutput?.isWebSocketFrameCut() == true) {
-                // a session whose writer ended inside a frame (the guard resets that already): never a FIN after the cut
-                // frame, which would end a truncated stream as if whole (RFC 6455 section 7.1.1); a failed response resets
-                // the connection
-                output.cancel(kotlinx.io.IOException("the WebSocket session ended inside a frame"))
-            } else if (heldEndCancelled != null || !currentCoroutineContext().isActive) {
-                // cancelled while the session ran or its end was held (the isActive check: a cancellation that ended the
-                // session itself, not the wait above): its writer (a child of the upgrade's job, which the join above did
-                // not wait for) may still be inside a write of [output], and flushAndClose moves the channel's write buffer
-                // unsynchronized against it (ktor-io's flushWriteBuffer). A cancel touches neither buffer, and a session cut
-                // by a cancellation is not a stream that ended whole
-                output.cancel(kotlinx.io.IOException("the call was cancelled while its upgraded session ran"))
-            } else {
-                output.flushAndClose()
+            try {
+                if (sessionOutput?.isWebSocketFrameCut() == true) {
+                    // a session whose writer ended inside a frame (the guard resets that already): never a FIN after the cut
+                    // frame, which would end a truncated stream as if whole (RFC 6455 section 7.1.1); a failed response resets
+                    // the connection
+                    output.cancel(kotlinx.io.IOException("the WebSocket session ended inside a frame"))
+                } else if (heldEndCancelled != null || !currentCoroutineContext().isActive) {
+                    // cancelled while the session ran or its end was held (the isActive check: a cancellation that ended the
+                    // session itself, not the wait above): its writer (a child of the upgrade's job, which the join above did
+                    // not wait for) may still be inside a write of [output], and flushAndClose moves the channel's write buffer
+                    // unsynchronized against it (ktor-io's flushWriteBuffer). A cancel touches neither buffer, and a session cut
+                    // by a cancellation is not a stream that ended whole
+                    output.cancel(kotlinx.io.IOException("the call was cancelled while its upgraded session ran"))
+                } else {
+                    output.flushAndClose()
+                }
+            } finally {
+                // then the frame guard stops and the extension's state is freed, also when the output's end failed (the guard
+                // inflates with a codec of its own, so that order is for clarity, not safety)
+                guard.cancel()
+                webSocket?.done()
+                input.cancel()
             }
-            // then the frame guard stops and the extension's state is freed (the guard inflates with a codec of its own, so
-            // that order is for clarity, not safety)
-            guard.cancel()
-            webSocket?.done()
-            input.cancel()
             // never in place of a failure the session's join was already propagating
-            if (sessionEnded) heldEndCancelled?.let { throw it }
+            if (sessionEnded) {
+                heldEndCancelled?.let { throw it }
+                currentCoroutineContext().ensureActive()
+            }
         }
     }
 

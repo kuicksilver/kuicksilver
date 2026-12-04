@@ -203,11 +203,12 @@ class ServerWebSocketCloseOrderTest {
 
     /**
      * HTTP/1.1 over TLS: a call cancelled while the server's end is held for the client's Close (the server's Close went
-     * first, RFC 6455 section 5.5.2) ends the connection at once, not after the close wait (5 s), and frees the session's
-     * permessage-deflate state. Before, the cancellation ended the engine's wait for the held end and skipped the rest of
-     * its cleanup: the frame guard was not stopped and the extension's zlib state was never freed.
+     * first, RFC 6455 section 5.5.2) stops the session's frame guard and frees its permessage-deflate state; the connection
+     * ends at once, not after the close wait (5 s). Before, the cancellation ended the engine's wait for the held end and
+     * skipped the rest of its cleanup: the frame guard was not stopped and the extension's zlib state was never freed. The
+     * connection ended at once then too (a TLS alert): the deflate check is what catches the regression.
      */
-    @Test fun negative_h1CallCancelledWhileItsEndIsHeldEndsTheConnectionAndFreesTheSession() =
+    @Test fun negative_h1CallCancelledWhileItsEndIsHeldFreesTheSession() =
         serverTest {
             val session = CompletableDeferred<Pair<kotlinx.coroutines.Job, PerMessageDeflate>>()
             val (server, port) =

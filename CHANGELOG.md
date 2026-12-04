@@ -2187,9 +2187,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   failed) now aborts both directions with `H3_REQUEST_CANCELLED` at once (RFC 9220 section 3, RFC 9114 section 4.1.1),
   as HTTP/2 resets with `CANCEL`; before, the engine took it for an orderly end.
 - Ktor server: a WebSocket over HTTP/1.1 whose call is cancelled while its end is held for the client's Close (the
-  server's Close went first) now ends its connection at once, stops its frame guard and frees the session's
-  permessage-deflate state; before, the cancellation ended the engine's wait for the held end and skipped that cleanup
-  (the connection's socket stayed open).
+  server's Close went first) now stops its frame guard and frees the session's permessage-deflate state; before, the
+  cancellation ended the engine's wait for the held end and skipped that cleanup (the connection itself still ended at
+  once).
 - Ktor server: a WebSocket over HTTP/2 whose call is cancelled while its end is held for the client's Close (the server's
   Close went first) now stops its frame guard and frees the session's permessage-deflate state; before, the cancellation
   ended the engine's wait for the held end and skipped that cleanup (the stream's release still reset it with `CANCEL`).
