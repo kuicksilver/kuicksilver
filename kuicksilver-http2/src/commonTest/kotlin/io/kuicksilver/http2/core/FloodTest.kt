@@ -133,6 +133,49 @@ class FloodTest {
         assertTrue("control frames queued" in s.goAway()!!.debug.decodeToString())
     }
 
+    /**
+     * Fuzz finding (http2.connectionServer, 2026-12-04): our own GOAWAY was queued past the control-frame bound, so a
+     * connection whose peer left the queue full held one frame more than the bound (CVE-2019-9512/9515 accounting). A GOAWAY
+     * of ours on a full queue now ends the connection with ENHANCE_YOUR_CALM instead: at once, and as the second step of a
+     * graceful one (both fail without the fix); the first graceful step only pins the outcome, its PING closed it before too.
+     */
+    @Test
+    fun negative_ourGoAwayKeepsTheControlBound() {
+        val bound = 3
+        val limits = http2Settings { floodLimits { maxControlFramesQueued = bound } }
+        val settings = FrameEncoder.settings(intArrayOf(0x3), longArrayOf(100))
+
+        fun full(): RawH2Peer =
+            server(limits).also { s ->
+                s.send(s.headers(1, endStream = false)) // a stream stays open: the connection does not finish at the GOAWAY
+                repeat(bound) { s.send(settings) } // three acknowledgements the peer never reads
+                assertEquals(bound, s.core.controlQueued)
+            }
+        // a GOAWAY at once
+        full().let { s ->
+            s.core.goAway(Http2ErrorCode.NO_ERROR, ByteArray(0), graceful = false, s.now)
+            assertTrue(s.core.controlQueued <= bound, "control frames ${s.core.controlQueued}")
+            s.assertConnectionError(Http2ErrorCode.ENHANCE_YOUR_CALM)
+        }
+        // the first step of a graceful one: the outcome only (before the fix its PING hit the bound and closed it the same way)
+        full().let { s ->
+            s.core.goAway(Http2ErrorCode.NO_ERROR, ByteArray(0), graceful = true, s.now)
+            assertTrue(s.core.controlQueued <= bound, "control frames ${s.core.controlQueued}")
+            s.assertConnectionError(Http2ErrorCode.ENHANCE_YOUR_CALM)
+        }
+        // its second step, when the PING returns and the peer filled the queue meanwhile
+        server(limits).let { s ->
+            s.send(s.headers(1, endStream = false))
+            s.core.goAway(Http2ErrorCode.NO_ERROR, ByteArray(0), graceful = true, s.now)
+            assertEquals(2, s.core.controlQueued) // GOAWAY and its PING
+            s.send(settings)
+            assertEquals(bound, s.core.controlQueued)
+            s.send(FrameEncoder.ping(true, s.core.gracefulPing))
+            assertTrue(s.core.controlQueued <= bound, "control frames ${s.core.controlQueued}")
+            s.assertConnectionError(Http2ErrorCode.ENHANCE_YOUR_CALM)
+        }
+    }
+
     @Test
     fun nothingIsReportedAfterClosed() {
         val s = server()

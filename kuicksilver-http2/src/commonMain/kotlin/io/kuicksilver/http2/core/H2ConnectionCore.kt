@@ -629,6 +629,7 @@ internal class H2ConnectionCore(
         if (graceful && goAwaySentLastId >= 0) return
         if (graceful) {
             sendGoAway(H2.MAX_STREAM_ID, code, debug)
+            if (closed) return // the control queue was full: ENHANCE_YOUR_CALM went out instead
             gracefulPing = ping(now)
             gracefulDeadline = now + settings.settingsAckTimeout.inWholeNanoseconds
         } else {

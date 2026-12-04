@@ -3562,6 +3562,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   `quic.transportParameters` fuzz target; only our own parameters are encoded, so a peer could not trigger the failure).
   `PreferredAddress` now refuses such an address as its `ipv6` on every platform: the JVM already did (it reads it as
   IPv4), while a Kotlin/Native server advertised it.
+- HTTP/2: our own GOAWAY was queued past the control-frame bound (`floodLimits { maxControlFramesQueued }`, CVE-2019-9512
+  and CVE-2019-9515), so a connection whose peer left that many frames unread held one more; on a full queue the
+  connection now ends with ENHANCE_YOUR_CALM instead, as for any other control frame (found by the `http2.connectionServer`
+  fuzz target; only our application or the graceful close queues a GOAWAY, so a peer could add at most one frame).
 QUIC loss recovery and congestion control (RFC 9002 review):
 
 - A PTO probe owed in a packet number space that was then discarded (a server's Initial probe held back by its

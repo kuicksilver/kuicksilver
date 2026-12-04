@@ -116,6 +116,7 @@ kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.FloodTest.negative_em
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.FloodTest.negative_headerBlockTakingTooLongCloses
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.FloodTest.negative_interimResponseFloodBounded
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.FloodTest.negative_madeYouResetCountsOurResets
+kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.FloodTest.negative_ourGoAwayKeepsTheControlBound
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.FloodTest.negative_pingFloodBoundedQueue
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.FloodTest.negative_priorityFloodCreatesNoState
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.FloodTest.negative_rapidResetExhaustsBudget
