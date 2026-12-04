@@ -260,6 +260,38 @@ class SelectorClosedTest {
         assertTrue(closed, "the listener of a dead selector stays open")
     }
 
+    @Test fun theProbeFindsALiveEngineSelectorOpen(): Unit =
+        runBlocking {
+            val job = Job()
+            val selector = newSelector(job)
+            try {
+                assertFalse(withTimeout(10.seconds) { selectorIsClosed(selector) }, "a live selector probed as closed")
+            } finally {
+                selector.close()
+                job.cancel()
+            }
+        }
+
+    @Test fun negative_theProbeFindsAClosedEngineSelectorClosed(): Unit =
+        runBlocking {
+            val job = Job()
+            val selector = newSelector(job)
+            try {
+                selector.close()
+                assertTrue(withTimeout(10.seconds) { selectorIsClosed(selector) }, "a closed selector probed as open")
+            } finally {
+                job.cancel()
+            }
+        }
+
+    @Test fun anIllegalArgumentFromAWaitIsNotTakenForAClosedSelector() {
+        // a dead fake: a probe would call the selector closed; an address the call refused is about the call
+        val refused = java.nio.channels.UnresolvedAddressException()
+        val (end, closed) = acceptOn(FakeSelector(dead = true) { refused })
+        assertSame(refused, end, "the accept's failure")
+        assertFalse(closed, "a listener closed for a failure of the call")
+    }
+
     @Test fun aCloseOfTheSelectorIsNoDeath() {
         val selector = FakeSelector(dead = true) { SelectorManagerSupport.ClosedSelectorCancellationException() }
         val reported = mutableListOf<Throwable>()

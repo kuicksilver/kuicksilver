@@ -562,11 +562,15 @@ internal class SelectorClosedException(
  * `ClosedSendChannelException`; one that comes after the close with `java.nio.channels.ClosedSelectorException` (both
  * IllegalStateExceptions); and a wait registered when the selection loop died by itself (the loop catches any failure,
  * closes the selector and hands that failure to the waits registered then) with that failure, whatever it is. The first
- * three always mean a closed selector. Any other end that is no IOException (an IOException passes as it is) counts as
- * the fourth when the selector is known closed: its death was recorded ([selectorDeathCause]) or a probe selection fails
- * ([selectorIsClosed]); otherwise it passes as it is. The engine's accept loop rethrew the ClosedSelectorException, and
- * nothing handled it: the thread's uncaught exception handler killed the Android process (CI 19, API 24). The waiter's own
- * cancellation always stays a cancellation, whatever the selector said, and a virtual machine error passes.
+ * three always mean a closed selector. Any other end that is no IOException counts as the fourth when the selector is
+ * known closed: its death was recorded ([selectorDeathCause]) or a probe selection fails ([selectorIsClosed]); otherwise
+ * it passes as it is. An IllegalArgumentException or a SecurityException (a connect's unresolved or unsupported address,
+ * a refused permission) is about the call, not the selector: it is not probed. An IOException passes as it is, also a
+ * death whose failure is itself an IOException: the waits registered then get that IOException (the accept loop backs
+ * off once, with a warning, and its next accept meets the closed selector and closes the listener). The engine's accept
+ * loop rethrew the ClosedSelectorException, and nothing handled it: the thread's uncaught exception handler killed the
+ * Android process (CI 19, API 24). The waiter's own cancellation always stays a cancellation, whatever ended the wait, and
+ * a virtual machine error passes.
  */
 internal suspend inline fun <T> selectorClosedAsIo(
     selector: SelectorManager,
@@ -574,11 +578,10 @@ internal suspend inline fun <T> selectorClosedAsIo(
 ): T =
     try {
         block()
-    } catch (e: IOException) {
-        throw e
     } catch (e: Throwable) {
         if (e is VirtualMachineError) throw e
         currentCoroutineContext().ensureActive() // the waiter's own cancellation, whatever ended the wait
+        if (e is IOException) throw e
         throw selectorWaitFailure(selector, e)
     }
 
@@ -592,7 +595,12 @@ internal suspend fun selectorWaitFailure(
             e is ClosedSelectorException ||
             e is ClosedSendChannelException -> SelectorClosedException(selectorDeathCause(selector), e)
 
-        selectorDeathCause(selector) != null || selectorIsClosed(selector) -> SelectorClosedException(selectorDeathCause(selector), e)
+        selectorDeathCause(selector) != null -> SelectorClosedException(selectorDeathCause(selector), e)
+
+        // about the call (a connect's address, a permission), not the selector: no probe
+        e is IllegalArgumentException || e is SecurityException -> e
+
+        selectorIsClosed(selector) -> SelectorClosedException(selectorDeathCause(selector), e)
 
         else -> e
     }

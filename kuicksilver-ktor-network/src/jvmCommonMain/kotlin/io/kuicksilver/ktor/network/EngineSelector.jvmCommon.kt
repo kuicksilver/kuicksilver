@@ -13,7 +13,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.ClosedSendChannelException
 import kotlinx.coroutines.launch
-import java.nio.channels.ClosedSelectorException
 import java.nio.channels.Pipe
 import java.nio.channels.SelectableChannel
 import java.util.concurrent.atomic.AtomicBoolean
@@ -29,8 +28,11 @@ import java.util.concurrent.atomic.AtomicBoolean
  * The wait also tells a death of the selection loop from a close. `ActorSelectorManager` (ktor-network 3.6.1) catches any
  * failure of its loop, closes the selector and resumes the waits registered then with that failure; a close resumes them
  * with `ClosedSelectorCancellationException`, a cancellation of the selector's scope with that cancellation. Anything
- * else is the death's cause: it is recorded for the selector ([selectorDeathCause]) and goes to [onDeath]. The wait is
- * resumed unconfined, so the cause is recorded during the loop's own sweep, before the other waits it resumes run.
+ * else (a `ClosedSelectorException` included) is the death's cause: it is recorded for the selector ([selectorDeathCause])
+ * and goes to [onDeath]. Not seen: a death whose failure is itself a CancellationException (taken for the scope's), and
+ * one met while this wait's interest is still queued (it ends with `ClosedSendChannelException`). The wait is resumed
+ * unconfined, so the cause is recorded inside the loop's sweep; waits it resumed earlier in that sweep may run before it.
+ * [onDeath] runs on ktor's selector thread, inside that sweep.
  */
 internal actual fun keepSelecting(
     selector: SelectorManager,
@@ -96,12 +98,12 @@ private class PipeKeeper(
 }
 
 /**
- * Whether [e], ending a wait on a selector, is its selection loop's own failure: not a close (`ClosedSelectorCancellationException`,
- * a CancellationException; `ClosedSendChannelException` for a wait still queued; `ClosedSelectorException` for one after it)
- * and not a cancellation of the selector's scope.
+ * Whether [e], ending the keeper's registered wait, is its selection loop's own failure: not a close
+ * (`ClosedSelectorCancellationException`, a CancellationException; `ClosedSendChannelException` for a wait still queued)
+ * and not a cancellation of the selector's scope. A `ClosedSelectorException` cannot end a registered wait by a close
+ * (only a wait published after it), so here it is a death.
  */
-private fun isSelectorDeath(e: Throwable): Boolean =
-    e !is CancellationException && e !is ClosedSendChannelException && e !is ClosedSelectorException
+private fun isSelectorDeath(e: Throwable): Boolean = e !is CancellationException && e !is ClosedSendChannelException
 
 /** What ended the selection loop of each selector that died ([keepSelecting]), dropped with the selector. */
 private val selectorDeaths = java.util.WeakHashMap<SelectorManager, Throwable>()

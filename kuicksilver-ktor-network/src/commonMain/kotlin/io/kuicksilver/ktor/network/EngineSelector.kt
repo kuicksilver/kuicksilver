@@ -20,7 +20,8 @@ import kotlin.coroutines.CoroutineContext
  * `ActorSelectorManager` catches any failure of its loop, closes the selector and hands the failure only to the waits
  * registered then, so without it the cause was lost and every later wait saw a bare `ClosedSelectorException`. Such a
  * selector never selects again: the sockets on it fail, and a listener on it closes. A close or a cancellation of the
- * selector's scope is no death. Whatever [onDeath] throws is dropped (a virtual machine error excepted).
+ * selector's scope is no death. [onDeath] runs on ktor's selector thread; whatever it throws is dropped (a virtual machine
+ * error excepted).
  */
 @InternalKuicksilverApi
 public fun engineSelector(
