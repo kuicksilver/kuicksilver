@@ -548,6 +548,9 @@ io.kuicksilver.ktor.network.HappyEyeballsKt$raceAddresses$5.invokeSuspend | kotl
 io.kuicksilver.ktor.network.HappyEyeballsKt$raceAddresses$5.invokeSuspend | kotlinx.coroutines.selects.SelectClause1.getOnCancellationConstructor | 1
 io.kuicksilver.ktor.network.HappyEyeballsKt$raceAddresses$5.invokeSuspend | kotlinx.coroutines.selects.SelectClause1.getProcessResFunc | 1
 io.kuicksilver.ktor.network.HappyEyeballsKt$raceAddresses$5.invokeSuspend | kotlinx.coroutines.selects.SelectClause1.getRegFunc | 1
+io.kuicksilver.ktor.network.InputGuard.copyPayload | io.ktor.utils.io.ByteWriteChannel.getWriteBuffer | 1
+io.kuicksilver.ktor.network.InputGuard.copyPayload | java.lang.Number.intValue | 1
+io.kuicksilver.ktor.network.InputGuard.copyPayload | kotlinx.io.Sink.write | 1
 io.kuicksilver.ktor.network.InputGuard.frame | java.lang.Number.byteValue | 2
 io.kuicksilver.ktor.network.InputGuard.inflateFrame | java.lang.Number.intValue | 1
 io.kuicksilver.ktor.network.InputGuard.textFrame | java.lang.Number.intValue | 1
