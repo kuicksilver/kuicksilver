@@ -7,6 +7,7 @@ package io.kuicksilver.ktor.network
 import io.ktor.network.selector.SelectInterest
 import io.ktor.network.selector.Selectable
 import io.ktor.network.selector.SelectorManager
+import io.ktor.network.selector.SelectorManagerSupport
 import io.ktor.network.sockets.ServerSocket
 import io.ktor.network.sockets.Socket
 import io.ktor.network.sockets.SocketAddress
@@ -26,12 +27,16 @@ import io.kuicksilver.io.keptCancellation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.ClosedSendChannelException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.IOException
 import java.net.StandardSocketOptions
 import java.nio.channels.ClosedChannelException
+import java.nio.channels.ClosedSelectorException
 import java.nio.channels.SelectableChannel
 import java.nio.channels.SocketChannel
 import java.util.concurrent.atomic.AtomicBoolean
@@ -213,7 +218,7 @@ internal class KslNioSocket(
                         channel.flush()
                         selectable.interestOp(SelectInterest.READ, true)
                         try {
-                            selector.select(selectable, SelectInterest.READ)
+                            selectorClosedAsIo { selector.select(selectable, SelectInterest.READ) }
                         } finally {
                             selectable.interestOp(SelectInterest.READ, false)
                         }
@@ -295,7 +300,7 @@ internal class KslNioSocket(
                     writeWaits.incrementAndGet()
                     selectable.interestOp(SelectInterest.WRITE, true)
                     try {
-                        selector.select(selectable, SelectInterest.WRITE)
+                        selectorClosedAsIo { selector.select(selectable, SelectInterest.WRITE) }
                     } finally {
                         selectable.interestOp(SelectInterest.WRITE, false) // writable again: no wake-ups until the next 0
                     }
@@ -432,8 +437,20 @@ internal class KslNioServerSocket(
     /** False once the descriptor is closed (tests). */
     internal val isOpen: Boolean get() = nio.isOpen
 
-    override suspend fun accept(): Socket =
-        KslNioSocket(delegate.accept(), selector, closeTimeout = null, accepted = true) // the engine owns the bound
+    /**
+     * The next connection. A selector that closed while this listener is open ends it: the listener is closed and the
+     * accept fails with [SelectorClosedException], as on a closed listener, since no accept could ever wait again.
+     */
+    override suspend fun accept(): Socket {
+        val accepted =
+            try {
+                selectorClosedAsIo { delegate.accept() }
+            } catch (e: SelectorClosedException) {
+                runCatching { delegate.close() }
+                throw e
+            }
+        return KslNioSocket(accepted, selector, closeTimeout = null, accepted = true) // the engine owns the bound
+    }
 
     override fun dispose(): Unit = delegate.close()
 }
@@ -518,6 +535,36 @@ private val releaseStates = java.util.WeakHashMap<SelectorManager, ReleaseState>
 
 /** Release rounds that could open no waker (no pipe and no datagram channel: descriptors exhausted). */
 internal val releaseFailures = AtomicLong()
+
+/**
+ * A wait on a socket's ktor-network selector that ended because the selector closed while the socket's owner still runs:
+ * an I/O failure of the socket, as a closed socket's.
+ */
+internal class SelectorClosedException(
+    cause: Throwable,
+) : IOException("the socket's selector is closed", cause)
+
+/**
+ * Runs [block], a wait on a ktor-network selector (or a call that waits on one: accept, connect), with the selector's
+ * closure as the I/O failure it is for the socket ([SelectorClosedException]). ktor-network 3.6.1's `ActorSelectorManager`
+ * ends such a wait in one of three ways, none an IOException: a wait registered before the close is resumed with
+ * `ClosedSelectorCancellationException`, a CancellationException that is not the waiter's own (its coroutine then ended as
+ * cancelled, silently: a listener stopped accepting with nothing said); one still queued when the selection loop ended with
+ * `ClosedSendChannelException`; and one that comes after the close with `java.nio.channels.ClosedSelectorException`, both
+ * IllegalStateExceptions. The engine's accept loop rethrew the last, and nothing handled it: the thread's uncaught
+ * exception handler killed the Android process (CI 19, API 24). The waiter's own cancellation stays a cancellation.
+ */
+internal suspend inline fun <T> selectorClosedAsIo(block: () -> T): T =
+    try {
+        block()
+    } catch (e: SelectorManagerSupport.ClosedSelectorCancellationException) {
+        currentCoroutineContext().ensureActive() // the selector closed with the waiter's scope: its cancellation
+        throw SelectorClosedException(e)
+    } catch (e: ClosedSelectorException) {
+        throw SelectorClosedException(e)
+    } catch (e: ClosedSendChannelException) {
+        throw SelectorClosedException(e)
+    }
 
 /** One selection on [selector]: WRITE on a waker channel, ready at once; bounded, for a selector that closes meanwhile. */
 private suspend fun selectOnce(

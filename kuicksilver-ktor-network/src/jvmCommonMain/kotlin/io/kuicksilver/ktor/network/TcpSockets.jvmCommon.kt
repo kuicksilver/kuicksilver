@@ -22,7 +22,10 @@ public actual suspend fun connectTcp(
     receiveBufferSize: Int,
 ): Socket {
     require(receiveBufferSize >= 0) { "receiveBufferSize $receiveBufferSize is negative" }
-    val socket = aSocket(selector).tcp().connect(remote) { if (receiveBufferSize > 0) this.receiveBufferSize = receiveBufferSize }
+    val socket =
+        selectorClosedAsIo {
+            aSocket(selector).tcp().connect(remote) { if (receiveBufferSize > 0) this.receiveBufferSize = receiveBufferSize }
+        }
     return KslNioSocket(socket, selector, CLIENT_CLOSE_TIMEOUT)
 }
 
@@ -32,7 +35,11 @@ public actual suspend fun connectTcpAddress(
     address: TcpAddress,
 ): Socket =
     // a literal: java.net.InetSocketAddress parses it without a lookup
-    KslNioSocket(aSocket(selector).tcp().connect(InetSocketAddress(address.hostText, address.port)), selector, CLIENT_CLOSE_TIMEOUT)
+    KslNioSocket(
+        selectorClosedAsIo { aSocket(selector).tcp().connect(InetSocketAddress(address.hostText, address.port)) },
+        selector,
+        CLIENT_CLOSE_TIMEOUT,
+    )
 
 internal actual fun platformResolveTcp(
     name: String,
