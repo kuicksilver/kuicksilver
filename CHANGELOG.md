@@ -3556,6 +3556,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   An Initial that does not decrypt creates a connection and removes it at once, so each forged 1200-byte Initial from any
   address cost a walk over the IDs of every connection on the loop (and over the slots a past peak left behind). A removal
   now visits only the connection's own IDs, and the table halves once at most an eighth of it is in use.
+- QUIC: a client ignores a server's preferred_address IPv6 entry that holds an IPv4-mapped address (`::ffff:0:0/96`, RFC
+  4291 section 2.5.5.2), as it does an all-zero one; before, the JVM read it as an IPv4 address (and probed it on an IPv6
+  path) while Kotlin/Native kept it as IPv6, and encoding such parameters again failed (found by the
+  `quic.transportParameters` fuzz target; only our own parameters are encoded, so a peer could not trigger the failure).
+  `PreferredAddress` now refuses such an address as its `ipv6` on every platform: the JVM already did (it reads it as
+  IPv4), while a Kotlin/Native server advertised it.
 QUIC loss recovery and congestion control (RFC 9002 review):
 
 - A PTO probe owed in a packet number space that was then discarded (a server's Initial probe held back by its

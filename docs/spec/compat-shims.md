@@ -156,7 +156,7 @@ WebTransport draft-17) keeps 0x1d and frame type 0x24.
 and picoquic announce and accept both; RFC 9000 §7.4.2 makes the extra codepoint inert for everyone else.
 
 **Where.** `kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/wire/TransportParametersCodec.kt:44` (the
-codepoint), :133 (sent), :332 (accepted).
+codepoint), :133 (sent), :338 (accepted).
 
 **On by default.** No: `quicConfig { expert { resetStreamAt } }` is false by default; WebTransport turns it on (server and client).
 

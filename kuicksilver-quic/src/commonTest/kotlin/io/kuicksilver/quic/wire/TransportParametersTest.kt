@@ -240,6 +240,30 @@ class TransportParametersTest {
         assertTrue(tp.preferredAddressToken!!.contentEquals(back.preferredAddressToken!!))
     }
 
+    /**
+     * Fuzz finding (quic.transportParameters, 2026-12-04): an IPv4-mapped address in the IPv6 field read as IPv4 on the JVM, and
+     * encoding the parameters again failed. It names no IPv6 address (RFC 4291 section 2.5.5.2), so it counts as absent, as zeros
+     * do, on every platform; the IPv4 field and the rest of the parameter are kept.
+     */
+    @Test fun negative_v4MappedInTheIpv6FieldIsAbsent() {
+        val pa = ByteArray(4 + 2 + 16 + 2 + 1 + 8 + 16).also { it[24] = 8 }
+        byteArrayOf(192.toByte(), 0, 2, 1).copyInto(pa, 0)
+        pa[5] = 0x01
+        pa[16] = 0xff.toByte()
+        pa[17] = 0xff.toByte()
+        byteArrayOf(198.toByte(), 51, 100, 7).copyInto(pa, 18)
+        pa[23] = 0x02
+        for (i in 0 until 8) pa[25 + i] = (i + 1).toByte()
+        val tp = TransportParametersCodec.decode(raw(0x0dL to pa), TlsRole.Server)
+        assertTrue(tp.preferredAddressPresent)
+        assertEquals(null, tp.preferredIpv6, "::ffff:198.51.100.7 is no IPv6 address")
+        assertEquals("192.0.2.1", tp.preferredIpv4!!.ipLiteral())
+        val back = TransportParametersCodec.decode(TransportParametersCodec.encode(tp, TlsRole.Server, 27), TlsRole.Server)
+        assertEquals(null, back.preferredIpv6)
+        assertEquals("192.0.2.1", back.preferredIpv4!!.ipLiteral())
+        assertEquals(tp.preferredAddressCid, back.preferredAddressCid)
+    }
+
     @Test fun zeroFamilyIsAbsent() {
         // RFC 9000 section 18.2: a family the server does not offer is all zeros; zero address with a port, or a port 0, is no address either
         val pa = ByteArray(4 + 2 + 16 + 2 + 1 + 8 + 16).also { it[24] = 8 }

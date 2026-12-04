@@ -5629,6 +5629,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PreferredAddressTest.ne
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PreferredAddressTest.negative_theMoveToThePreferredAddressNeverTakesTheIdUsedTowardTheOriginalOne
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PreferredAddressTest.negative_thePreferredPathFromAMigrationGetsItsSocketsDplpmtudAndEcn
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PreferredAddressTest.negative_thePreferredPathGetsTheSocketsDplpmtudAndEcn
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PreferredAddressTest.negative_v4MappedIsNoIpv6PreferredAddress
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PreferredAddressTest.negative_wrongFamilyNamesTheLiteral
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PreferredAddressTest.preferredAddressValidatedAfterTheMigrationMovesTheActivePath
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PreferredAddressTest.sameFamilyOnly
@@ -6630,6 +6631,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.wire.TransportParametersTest
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.wire.TransportParametersTest.negative_preferredAddressIgnored
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.wire.TransportParametersTest.negative_preferredAddressLengthMismatch
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.wire.TransportParametersTest.negative_preferredAddressWithZeroLengthCid
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.wire.TransportParametersTest.negative_v4MappedInTheIpv6FieldIsAbsent
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.wire.TransportParametersTest.preferredAddressRoundTrip
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.wire.TransportParametersTest.reservedParametersIgnored
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.wire.TransportParametersTest.resetStreamAtBothCodepoints

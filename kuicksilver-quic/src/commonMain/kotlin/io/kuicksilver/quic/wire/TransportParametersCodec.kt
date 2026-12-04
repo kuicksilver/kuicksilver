@@ -278,7 +278,10 @@ internal object TransportParametersCodec {
                         val v6 = ByteArray(16).also { b.copyTo(it, r.pos + 6, 0, 16) }
                         val p6 = ((b[r.pos + 22].toInt() and 0xff) shl 8) or (b[r.pos + 23].toInt() and 0xff)
                         r.skip(4 + 2 + 16 + 2)
-                        // a family the server does not offer: all zeros; an unspecified address or port 0 is no address either
+                        // a family the server does not offer: all zeros; an unspecified address or port 0 is no address either.
+                        // An IPv4-mapped address (::ffff:0:0/96, RFC 4291 section 2.5.5.2) in the IPv6 field is no IPv6 address
+                        // either: it names an IPv4 host, whose place is the IPv4 field, and the JVM reads it as IPv4 while native
+                        // keeps 16 bytes
                         tp.preferredIpv4 =
                             if (p4 == 0 || v4.all { it == 0.toByte() }) {
                                 null
@@ -287,7 +290,10 @@ internal object TransportParametersCodec {
                                     .addressOf(v4, p4)
                             }
                         tp.preferredIpv6 =
-                            if (p6 == 0 || v6.all { it == 0.toByte() }) {
+                            if (p6 == 0 || v6.all { it == 0.toByte() } ||
+                                io.kuicksilver.quic.core.AddressClass
+                                    .isV4Mapped(v6)
+                            ) {
                                 null
                             } else {
                                 io.kuicksilver.quic.core.AddressClass
