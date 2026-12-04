@@ -1,0 +1,14 @@
+diff --git a/kuicksilver-http2/src/commonMain/kotlin/io/kuicksilver/http2/core/H2ConnectionCore.close.kt b/kuicksilver-http2/src/commonMain/kotlin/io/kuicksilver/http2/core/H2ConnectionCore.close.kt
+index 3c9734e71..261157af6 100644
+--- a/kuicksilver-http2/src/commonMain/kotlin/io/kuicksilver/http2/core/H2ConnectionCore.close.kt
++++ b/kuicksilver-http2/src/commonMain/kotlin/io/kuicksilver/http2/core/H2ConnectionCore.close.kt
+@@ -115,9 +115,6 @@ internal fun H2ConnectionCore.sendGoAway(
+ ) {
+     // CVE-2019-9512/9515: our own GOAWAY counts against the bound as every other control frame does. A peer that left
+     // that many unread ends with ENHANCE_YOUR_CALM, whose GOAWAY replaces the queue (connectionError clears it first)
+-    if (code == Http2ErrorCode.NO_ERROR && controlQueued >= settings.maxControlFramesQueued) {
+-        return connectionError(Http2ErrorCode.ENHANCE_YOUR_CALM, "more than ${settings.maxControlFramesQueued} control frames queued")
+-    }
+     // section 6.8: the last stream identifier never grows from one GOAWAY to the next
+     val last = if (goAwaySentLastId >= 0) minOf(lastId, goAwaySentLastId) else lastId
+     goAwaySentLastId = last
