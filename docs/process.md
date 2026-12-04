@@ -543,8 +543,8 @@ These run by hand on the maintainer's machine; each has a computed verdict, not 
 - **Soak.** `kuicksilver-soak` runs the whole stack on real UDP for hours against a weighted mix of transfers, aborts,
   idle timeouts, stateless resets, migrations, 0-RTT, endpoint and client churn and Ktor requests, and samples memory,
   descriptors, threads, native objects and the library's own tables. A run passes when every series is flat after
-  warm-up, every countable resource returns to its idle baseline after the load stops, and unexpected failures stay
-  under 0.5% ([CONTRIBUTING.md, Tests](../CONTRIBUTING.md#tests), "Soak and churn"). Before a release: 24 to 72 hours.
+  warm-up, every countable resource returns to its idle baseline after the load stops, every native object is gone
+  once the servers stopped and their identities closed, and unexpected failures stay under 0.5% ([CONTRIBUTING.md, Tests](../CONTRIBUTING.md#tests), "Soak and churn"). Before a release: 24 to 72 hours.
   For 0.2.1 these were a 24-hour Kotlin/Native soak and a 37-hour JVM soak ([roadmap.md](roadmap.md)).
 - **Fuzzing campaigns.** [`tools/fuzz/campaign.sh`](../tools/fuzz/campaign.sh) fuzzes every Jazzer target (TLS, QUIC,
   HTTP/3, QPACK, HTTP/2, HPACK, HTTP/1.1, WebSocket, HTTPS records, and stateful fuzzers of QUIC and HTTP/2 connections; `campaign.sh list`) and the libFuzzer harness of the `ksl` C parsing

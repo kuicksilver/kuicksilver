@@ -40,12 +40,32 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.io.EOFException
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 /** The test PKI: one server identity (SANs server.test and 127.0.0.1) and the CA that clients trust. */
+@OptIn(ExperimentalAtomicApi::class)
 internal object SoakPki {
     val trust: TrustConfig by lazy { TrustConfig.AnchoredCa(listOf(Certificate(TestCerts.testCa))) }
 
-    fun identity(): TlsIdentity = TlsIdentity.fromDer(listOf(TestCerts.server), TestCerts.serverKey.copyOf())
+    /** Every identity [identity] made, in order: a soak closes those of its own servers once they stopped. */
+    private val made = AtomicReference(emptyList<TlsIdentity.InMemory>())
+
+    fun identity(): TlsIdentity.InMemory =
+        TlsIdentity.fromDer(listOf(TestCerts.server), TestCerts.serverKey.copyOf()).also { id ->
+            while (true) {
+                val was = made.load()
+                if (made.compareAndSet(was, was + id)) break
+            }
+        }
+
+    /** How many identities were made so far: a mark for [closeIdentitiesSince]. */
+    fun identitiesMade(): Int = made.load().size
+
+    /** Closes the identities made after [mark] (their keys and the native contexts their servers shared). */
+    fun closeIdentitiesSince(mark: Int) {
+        for (id in made.load().drop(mark)) runCatching { id.close() }
+    }
 
     fun serverTls(alpn: String): TlsConfig =
         tlsConfig(TlsRole.Server) {

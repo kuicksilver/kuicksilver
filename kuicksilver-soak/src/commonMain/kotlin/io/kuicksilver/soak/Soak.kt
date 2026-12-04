@@ -120,7 +120,8 @@ internal class ScenarioStats {
  * The soak: servers up, an idle baseline, N client coroutines running the weighted [Scenario] mix for the configured time
  * while a sampler records every resource, then a quiet period in which countable resources must return to the baseline.
  * The verdict ([SoakResult.passed]) needs every sampled series flat after warm-up ([Flatness]), every countable resource
- * back at its baseline, and unexpected failures below 0.5% of iterations.
+ * back at its baseline, every native object gone once the servers stopped and their identities closed ([stoppedBack]), and
+ * unexpected failures below 0.5% of iterations.
  */
 @OptIn(ExperimentalAtomicApi::class)
 internal class Soak(
@@ -132,6 +133,9 @@ internal class Soak(
         KslLoader.ensureLoaded()
         QuicResourceProbe.enabled = true
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        // the native objects before any server: what is left once the servers stopped and their identities closed
+        val bare = Sampler.native()
+        val identities = SoakPki.identitiesMade()
         val (http, httpPort) = HttpServer.start()
         val raw = RawServer.start(scope)
         val refuser = RawServer.start(scope, acceptQueue = 2, acceptEvery = 500.milliseconds)
@@ -204,8 +208,15 @@ internal class Soak(
         raw.close()
         http.stopSuspend(1000, 5000)
         scope.coroutineContext[Job]?.cancelAndJoin()
+        SoakPki.closeIdentitiesSince(identities)
+        val stopStart = clock.markNow()
+        var stopped = Sampler.native()
+        while (stopStart.elapsedNow() < STOPPED_LIMIT && stoppedBack(bare, stopped).any { !it.ok }) {
+            delay(1.seconds)
+            stopped = Sampler.native()
+        }
         QuicResourceProbe.enabled = false
-        return SoakResult(config, baseline, loadSamples, end, returned(baseline, end), quietTook, stats)
+        return SoakResult(config, baseline, loadSamples, end, returned(baseline, end), quietTook, stats, stoppedBack(bare, stopped))
     }
 
     /**
@@ -220,6 +231,7 @@ internal class Soak(
         KslLoader.ensureLoaded()
         QuicResourceProbe.enabled = true
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val identities = SoakPki.identitiesMade()
         val (http, httpPort) = HttpServer.start()
         val raw = RawServer.start(scope)
         val refuser = RawServer.start(scope, acceptQueue = 2, acceptEvery = 500.milliseconds)
@@ -249,7 +261,8 @@ internal class Soak(
             repeat(iterations) { if (runCatching { withTimeout(ITERATION_TIMEOUT) { work.run(s, r) } }.isFailure) failed++ }
             val after = quiet()
             out[s] =
-                (COUNTABLE.keys + MEMORY).filter { it in before && it in after }.associateWith {
+                // the shared contexts and the token keys too: the warm-up built the first, and a run stays far below the hourly rotation
+                (COUNTABLE.keys + NATIVE_SHARED + MEMORY).filter { it in before && it in after }.associateWith {
                     after.getValue(
                         it,
                     ) - before.getValue(it)
@@ -265,6 +278,7 @@ internal class Soak(
         raw.close()
         http.stopSuspend(1000, 5000)
         scope.coroutineContext[Job]?.cancelAndJoin()
+        SoakPki.closeIdentitiesSince(identities)
         return out
     }
 
@@ -305,15 +319,25 @@ internal class Soak(
         val ITERATION_TIMEOUT: Duration = 60.seconds
         val QUIET_LIMIT: Duration = 90.seconds
 
+        /** Native objects a running server keeps (see [COUNTABLE]); judged after the stop, and attributed per scenario. */
+        val NATIVE_SHARED: List<String> = listOf("ksl.ctx", "ksl.key")
+
+        /** How long the native objects may take to go once the servers stopped and their identities closed. */
+        val STOPPED_LIMIT: Duration = 30.seconds
+
         /** Memory series the attribution reports per scenario (informational: allocators and collectors keep some). */
         val MEMORY: List<String> = listOf("proc.rssKiB", "jvm.heapAfterGcKiB", "kn.heapAfterGcKiB", "jvm.directKiB")
 
-        /** Countable resources must be back at their idle level after the load; `tolerance` absorbs what the platform keeps by itself. */
+        /**
+         * Countable resources must be back at their idle level after the load, the servers still running; `tolerance` absorbs
+         * what the platform keeps by itself. Not `ksl.ctx` and `ksl.key`: a running server keeps one native context per
+         * configuration and identity, built at its first handshake (after the baseline) and shared by all of them, and its
+         * address-token keys rotate hourly with the generations a token may still need kept. Both are judged after the servers
+         * stopped and their identities closed ([stoppedBack]), with every other native object.
+         */
         val COUNTABLE: Map<String, Long> =
             linkedMapOf(
-                "ksl.ctx" to 0,
                 "ksl.ssl" to 0,
-                "ksl.key" to 0,
                 "ksl.pkey" to 0,
                 "ksl.session" to 0,
                 "ksl.udp" to 0,
@@ -352,6 +376,16 @@ internal class Soak(
                 val e = end[k] ?: return@mapNotNull null
                 Returned(k, b, e, tol)
             }
+
+        /** Every native object against the count before any server started: nothing may be left once they all stopped. */
+        fun stoppedBack(
+            bare: Map<String, Long>,
+            stopped: Map<String, Long>,
+        ): List<Returned> =
+            bare.mapNotNull { (k, b) ->
+                val e = stopped[k] ?: return@mapNotNull null
+                Returned(k, b, e, 0)
+            }
     }
 }
 
@@ -375,8 +409,7 @@ internal class Sampler(
     suspend fun sample(): Map<String, Long> {
         val m = LinkedHashMap<String, Long>()
         m += ProcessResources.sample()
-        val live = Ksl.liveObjects()
-        for ((i, name) in LIVE_NAMES.withIndex()) if (i < live.size) m["ksl.$name"] = live[i]
+        m += native()
         m += QuicResourceProbe.snapshot()
         val sums = LinkedHashMap<String, Long>()
         for (c in clients) for ((k, v) in KuicksilverClientProbe.snapshot(c.engine)) sums[k] = (sums[k] ?: 0) + v
@@ -392,5 +425,13 @@ internal class Sampler(
     companion object {
         val LIVE_NAMES: List<String> =
             listOf("ctx", "ssl", "key", "pkey", "session", "udp", "wake", "echKeys").also { check(it.size == KslConst.LIVE_COUNT) }
+
+        /** The native live objects (`ksl.*`). */
+        fun native(): Map<String, Long> {
+            val live = Ksl.liveObjects()
+            val m = LinkedHashMap<String, Long>()
+            for ((i, name) in LIVE_NAMES.withIndex()) if (i < live.size) m["ksl.$name"] = live[i]
+            return m
+        }
     }
 }

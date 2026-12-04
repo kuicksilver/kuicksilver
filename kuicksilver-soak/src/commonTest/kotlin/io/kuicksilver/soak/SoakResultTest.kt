@@ -6,6 +6,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
@@ -19,6 +20,33 @@ class SoakResultTest {
             header(SoakConfig(1.days, date = "2026-11-06T10:00:00Z", commit = "abc123"))[2],
         )
         assertEquals("Run: date not recorded, commit not recorded.", header(SoakConfig(1.days))[2])
+    }
+
+    /**
+     * A native context or key the servers kept while they ran is judged once they stopped and their identities closed: one
+     * left then fails the run and is named in its own section, the rest of the run being clean.
+     */
+    @Test fun negative_aNativeObjectLeftAfterTheServersStoppedFailsTheRun() {
+        val samples = List(5) { Sample(200 + it * 15.0, mapOf("proc.fds" to 100L)) } // after the 2-minute warm-up
+
+        fun run(ctxAtEnd: Long) =
+            SoakResult(
+                SoakConfig(10.minutes),
+                emptyMap(),
+                samples,
+                emptyMap(),
+                emptyList(),
+                0.seconds,
+                mapOf(Scenario.entries.first() to ScenarioStats().also { it.iterations = 10 }),
+                Soak.stoppedBack(mapOf("ksl.ctx" to 0L, "ksl.key" to 0L), mapOf("ksl.ctx" to ctxAtEnd, "ksl.key" to 0L)),
+            )
+        assertTrue(run(0).passed, run(0).summary())
+        val leak = run(4)
+        assertEquals(false, leak.passed)
+        val text = leak.summary()
+        assertTrue("## Native objects after the servers stopped and their identities closed" in text, text)
+        assertTrue("| ksl.ctx | 0 | 4 | **LEAK** |" in text, text)
+        assertTrue("| ksl.key | 0 | 0 | ok |" in text, text)
     }
 
     @Test fun aSevenDayRunIsJudgedAndWritten() {

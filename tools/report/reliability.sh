@@ -182,9 +182,9 @@ echo; echo "## Soak"; echo
 if [ ${#soaks[@]} -gt 0 ]; then
   echo "From the Markdown reports of \`SoakResult.write()\`. The run line (UTC start and commit) is the report's own; a report from before that line existed says \"not recorded\". The soak is run for a release, not in every gate, so its commit can differ from the gate's. Growth is the Theil–Sen slope over the window after warm-up; a metric is flat while its growth stays within the bound the report lists."
   echo
-  echo "| Report | Run (UTC start, commit) | Verdict | Duration | Iterations | Flat metrics | Back to idle baseline |"; echo "|---|---|---|---|---|---:|---:|"
+  echo "| Report | Run (UTC start, commit) | Verdict | Duration | Iterations | Flat metrics | Back to idle baseline | Native objects after stop |"; echo "|---|---|---|---|---|---:|---:|---:|"
   for f in "${soaks[@]}"; do
-    if [ ! -f "$f" ]; then echo "| $(basename "$f") | not available | | | | | |"; continue; fi
+    if [ ! -f "$f" ]; then echo "| $(basename "$f") | not available | | | | | | |"; continue; fi
     name=$(sed -n 's/^# Soak `\(.*\)`: .*/\1/p' "$f" | head -n 1)
     verdict=$(sed -n 's/^# Soak `.*`: \(.*\)$/\1/p' "$f" | head -n 1)
     run=$(sed -n 's/^Run: \(.*\)\.$/\1/p' "$f" | head -n 1)
@@ -192,7 +192,8 @@ if [ ${#soaks[@]} -gt 0 ]; then
     it=$(sed -n 's/^Iterations \([0-9]*\), unexpected failures \([0-9]*\).*/\1 (\2 unexpected)/p' "$f" | head -n 1)
     flat=$(awk '/^## Flatness/ { s = 1; next } /^## / { s = 0 } s && /^\| [a-z]/ { n++; if ($0 ~ /\| flat \|$/) ok++ } END { printf "%d of %d", ok, n }' "$f")
     idle=$(awk '/^## Return to the idle baseline/ { s = 1; next } /^## / { s = 0 } s && /^\| [a-z]/ && !done { n++; if ($0 ~ /\| ok \|$/) ok++ } s && n && /^$/ { done = 1 } END { if (n) printf "%d of %d", ok, n; else printf "not recorded" }' "$f")
-    echo "| ${name:-$(basename "$f" .md)} | ${run:-run date/commit: not recorded} | ${verdict:-unknown} | ${dur:-not recorded} | ${it:-not recorded} | $flat | $idle |"
+    stopped=$(awk '/^## Native objects after the servers stopped/ { s = 1; next } /^## / { s = 0 } s && /^\| ksl\./ { n++; if ($0 ~ /\| ok \|$/) ok++ } END { if (n) printf "%d of %d", ok, n; else printf "not recorded" }' "$f")
+    echo "| ${name:-$(basename "$f" .md)} | ${run:-run date/commit: not recorded} | ${verdict:-unknown} | ${dur:-not recorded} | ${it:-not recorded} | $flat | $idle | $stopped |"
   done
   echo
   echo "Resource trend after warm-up (baseline, median over the window, growth over the window, bound). The coroutine job counts are \`soak.serverJobs\`, \`quic.loopJobs\`, \`server.h3Jobs\` and \`server.tcpJobs\`; a metric the run did not sample is marked so."

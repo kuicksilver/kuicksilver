@@ -131,6 +131,13 @@ Memory at idle (informational):
 | Metric | Baseline | End | Change |
 |---|---:|---:|---:|
 | proc.rssKiB | 1 | 2 | 1 |
+
+## Native objects after the servers stopped and their identities closed
+
+| Metric | Before the servers | End | Verdict |
+|---|---:|---:|---|
+| ksl.ctx | 0 | 0 | ok |
+| ksl.key | 0 | 1 | **LEAK** |
 S
 printf 'class T {\n  @Test fun negative_one() {}\n  @Test fun `negative_two`() {}\n  @Test fun positive() {}\n}\n' > "$fx/src/kuicksilver-a/src/commonTest/T.kt"
 args=(--interop "$fx/interop.md" --fuzz "$fx/fuzz/stats.tsv" --gate "$fx/gate" --soak "$fx/soak/s.md" --src "$fx/src")
@@ -146,7 +153,7 @@ expect matrixCells "5 green, 1 red, 2 not supported" "$p"
 expect fuzzRow "| foo.bar | 2 | 2.00 | 1500 | crashed |" "$p"
 expect fuzzTotal "| **total** | 3 | 2.50 | 1507 | |" "$p"
 expect fuzzCrashes "the artifacts do not say which are open): 1." "$p"
-expect soakRow "| s | 2026-01-01T00:00:00Z, commit deadbeef | PASS | Duration 3h, 4 clients | 100 (0 unexpected) | 2 of 3 | 1 of 1 |" "$p"
+expect soakRow "| s | 2026-01-01T00:00:00Z, commit deadbeef | PASS | Duration 3h, 4 clients | 100 (0 unexpected) | 2 of 3 | 1 of 1 | 1 of 2 |" "$p"
 expect soakMetric "| s | proc.rssKiB | 10 | 20 | 2 | 30 | flat |" "$p"
 expect soakMissingMetric "| s | proc.fds | not sampled by this report |" "$p"
 expect coroutineJobs "| s | soak.serverJobs | 2 | 3 | 0 | 5 | flat |" "$p"
@@ -156,6 +163,10 @@ expect reproducers "fixed ones included" "$p"
 sed '/^Run: /,+1d' "$fx/soak/s.md" > "$fx/soak/old.md"
 bash "$script" "${args[@]}" --soak "$fx/soak/old.md" --out "$fx/page3.md" 2>/dev/null
 expect soakRunNotRecorded "run date/commit: not recorded" "$fx/page3.md"
+# a report from before the check after the servers stop
+sed '/^## Native objects after the servers stopped/,$d' "$fx/soak/s.md" > "$fx/soak/pre.md"
+bash "$script" "${args[@]}" --soak "$fx/soak/pre.md" --out "$fx/page4.md" 2>/dev/null
+expect soakStoppedNotRecorded "| 2 of 3 | 1 of 1 | not recorded |" "$fx/page4.md"
 check checkWarnsOnForeignCommit 0 "warning: the gate record is for cccc" -- bash "$script" --check "${args[@]}"
 if grep -q dddd "$p"; then echo "FAIL negative_partialStampIgnored: a partial run's record was used"; fails=$((fails + 1)); else echo "ok   negative_partialStampIgnored"; fi
 check negative_partialRecordRefused 1 "ran only some steps" -- bash "$script" --check "${args[@]}" --gate "$fx/eeee.partial"

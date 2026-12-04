@@ -17,6 +17,8 @@ internal class SoakResult(
     val returned: List<Returned>,
     val quietTook: Duration,
     val stats: Map<Scenario, ScenarioStats>,
+    /** The native objects once the servers stopped and their identities closed, against the count before any server. */
+    val stopped: List<Returned> = emptyList(),
 ) {
     val iterations: Long get() = stats.values.sumOf { it.iterations }
     val failures: Long get() = stats.values.sumOf { it.failed }
@@ -73,7 +75,9 @@ internal class SoakResult(
 
     val failureRateOk: Boolean get() = iterations > 0 && failures * 1000 <= iterations * 5
 
-    val passed: Boolean get() = window.size >= 3 && verdicts.all { it.flat } && returned.all { it.ok } && failureRateOk
+    val passed: Boolean get() =
+        window.size >= 3 && verdicts.all { it.flat } && returned.all { it.ok } && stopped.all { it.ok } &&
+            failureRateOk
 
     fun summary(): String =
         buildString {
@@ -137,6 +141,14 @@ internal class SoakResult(
                     val e = end.getValue(m)
                     appendLine("| $m | $b | $e | ${e - b} |")
                 }
+            }
+            if (stopped.isNotEmpty()) {
+                appendLine()
+                appendLine("## Native objects after the servers stopped and their identities closed")
+                appendLine()
+                appendLine("| Metric | Before the servers | End | Verdict |")
+                appendLine("|---|---:|---:|---|")
+                for (r in stopped) appendLine("| ${r.metric} | ${r.baseline} | ${r.end} | ${if (r.ok) "ok" else "**LEAK**"} |")
             }
         }
 

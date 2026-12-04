@@ -19,7 +19,12 @@ class SoakTest {
         val text = result.entries.joinToString("\n") { (s, d) -> "$s: " + d.filterValues { it != 0L } }
         println(text)
         ProcessResources.env("KSL_SOAK_DEFAULT_REPORT")?.let { dir -> writeText(dir, "attribution.txt", text) }
-        val leaking = result.filterValues { d -> d.any { (k, v) -> k in Soak.COUNTABLE && v > Soak.COUNTABLE.getValue(k) } }
+
+        fun leaks(
+            k: String,
+            v: Long,
+        ) = (k in Soak.COUNTABLE && v > Soak.COUNTABLE.getValue(k)) || (k in Soak.NATIVE_SHARED && v > 0)
+        val leaking = result.filterValues { d -> d.any { (k, v) -> leaks(k, v) } }
         assertTrue(leaking.isEmpty(), "scenarios leaving resources behind: $leaking")
     }
 

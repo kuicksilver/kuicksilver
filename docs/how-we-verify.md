@@ -271,7 +271,8 @@ branch rule requires it to be green ([process.md, stage 6](process.md#6-hosted-c
 `kuicksilver-soak` runs the whole stack on real UDP for hours under a mix of transfers, aborts, idle timeouts,
 stateless resets, migrations, 0-RTT, churn and Ktor requests, and samples memory, descriptors, threads, native objects
 and the library's own tables. A run passes when every series stays flat after warm-up, every countable resource returns
-to its idle baseline, and unexpected failures stay under 0.5 %.
+to its idle baseline, every native object is gone once the servers stopped and their identities closed, and unexpected
+failures stay under 0.5 %.
 
 | Run | Result | Source |
 |---|---|---|

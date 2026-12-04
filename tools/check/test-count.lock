@@ -6918,6 +6918,7 @@ kuicksilver-soak/src/commonTest	io.kuicksilver.soak.FlatnessTest.shrinkingIsFlat
 kuicksilver-soak/src/commonTest	io.kuicksilver.soak.FlatnessTest.slowLeakUnderNoiseIsCaught
 kuicksilver-soak/src/commonTest	io.kuicksilver.soak.FlatnessTest.tooFewSamplesAreNotJudged
 kuicksilver-soak/src/commonTest	io.kuicksilver.soak.SoakResultTest.aSevenDayRunIsJudgedAndWritten
+kuicksilver-soak/src/commonTest	io.kuicksilver.soak.SoakResultTest.negative_aNativeObjectLeftAfterTheServersStoppedFailsTheRun
 kuicksilver-soak/src/commonTest	io.kuicksilver.soak.SoakResultTest.theReportNamesTheRunDateAndCommit
 kuicksilver-soak/src/commonTest	io.kuicksilver.soak.SoakTest.attribute
 kuicksilver-soak/src/commonTest	io.kuicksilver.soak.SoakTest.soak
