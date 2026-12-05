@@ -290,7 +290,9 @@ class ClientWebSocketCloseTest {
                             val output = s.openWriteChannel(autoFlush = true)
                             output.writeStringUtf8(switchingProtocols(input.readWebSocketKey()))
                             reading.await() // nothing is read before the engine's cleanup is over
-                            readClientFrames(input)
+                            // the client resets the connection with data still unread: macOS drops a reset that meets a
+                            // zero receive window, and the reads would wait for an end that never comes ([probing])
+                            probing(output) { readClientFrames(input, it) }
                         }
                     }
                 val c = testClient(block = { install(WebSockets) })
