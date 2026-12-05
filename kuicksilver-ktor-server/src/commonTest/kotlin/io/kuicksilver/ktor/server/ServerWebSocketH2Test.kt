@@ -1018,8 +1018,17 @@ class ServerWebSocketH2Test {
                 RawH2Client.connect(port).use { raw ->
                     raw.preface()
                     raw.headers(1, extendedConnect("/fail"), endStream = false)
-                    assertNotNull(raw.await { it.stream == 1 && it.type == RawFrame.HEADERS })
-                    val end = raw.await(3.seconds) { it.stream == 1 && (it.type == RawFrame.RST_STREAM || it.endStream) }
+                    // the 200 the engine queued before the upgrade failed may be dropped by the reset that follows it (RFC 9113
+                    // section 6.4: a reset ends the stream at once; frames queued behind nothing are not owed): either comes first
+                    val first =
+                        raw.await { it.stream == 1 && (it.type == RawFrame.HEADERS || it.type == RawFrame.RST_STREAM) }
+                    val end =
+                        if (first?.type == RawFrame.RST_STREAM) {
+                            first
+                        } else {
+                            assertNotNull(first, "neither the response nor a reset within 10 s")
+                            raw.await(3.seconds) { it.stream == 1 && (it.type == RawFrame.RST_STREAM || it.endStream) }
+                        }
                     assertEquals(RawFrame.RST_STREAM, assertNotNull(end, "no end within 3 s").type, "reset, not END_STREAM")
                     assertEquals(Http2ErrorCode.CANCEL.code, end.errorCode)
                 }
