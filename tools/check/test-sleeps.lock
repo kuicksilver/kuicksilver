@@ -14,6 +14,7 @@ kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/QpackDynami
 kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/QpackStreamCancellationTest.kt	5
 kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/RemoteAddressTest.kt	1
 kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/RequestTest.kt	8
+kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/webtransport/WtAcceptLostConnectionTest.kt	7
 kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/webtransport/WtStreamRoutingTest.kt	13
 kuicksilver-http3/src/jvmTest/kotlin/io/kuicksilver/http3/webtransport/WebTransportRetentionTest.kt	1
 kuicksilver-interop/src/jvmTest/kotlin/io/kuicksilver/interop/HqInteropTest.kt	1
@@ -56,6 +57,7 @@ kuicksilver-ktor-network/src/commonTest/kotlin/io/kuicksilver/ktor/network/Engin
 kuicksilver-ktor-network/src/commonTest/kotlin/io/kuicksilver/ktor/network/HappyEyeballsResolutionTest.kt	18
 kuicksilver-ktor-network/src/commonTest/kotlin/io/kuicksilver/ktor/network/HappyEyeballsTest.kt	13
 kuicksilver-ktor-network/src/commonTest/kotlin/io/kuicksilver/ktor/network/IdleSelectorCloseTest.kt	5
+kuicksilver-ktor-network/src/commonTest/kotlin/io/kuicksilver/ktor/network/ReadSideFailureTest.kt	2
 kuicksilver-ktor-network/src/commonTest/kotlin/io/kuicksilver/ktor/network/SocketAddressAfterCloseTest.kt	3
 kuicksilver-ktor-network/src/commonTest/kotlin/io/kuicksilver/ktor/network/TlsSocketCloseTest.kt	1
 kuicksilver-ktor-network/src/jvmCommonTest/kotlin/io/kuicksilver/ktor/network/DescriptorClosed.jvmCommon.kt	1
