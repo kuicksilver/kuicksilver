@@ -40,7 +40,7 @@ h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
 </head>
 <body>
 <header><a class="name" href="../../index.html">Kuicksilver</a><span class="version">0.3.0-SNAPSHOT</span><a href="../../index.html">Home</a> <a href="../guide/index.html">Guide</a> <a href="../api/index.html">API reference</a></header>
-<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>049a0b9c352a483102ce1e6d70d8cd15d31599a1</code> (2026-12-03T18:25:36Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>822f22797d3a188bc61afd6631f50a7db5bc8be0</code> (2026-12-04T21:28:35Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
 <div class="layout"><nav class="pages"><ul><li><a href="index.html">Guide</a></li><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li><li><a href="server.html">Ktor server engine</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="zero-rtt.html">0-RTT</a></li><li class="current"><a href="deployment.html">Deploying the HTTP/3 server</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="glossary.html">Glossary</a></li><li><a href="configuration.html">Configuration reference</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul></nav><main>
 <h1 id="deploying-the-http3-server">Deploying the HTTP/3 server</h1>
 <p><strong>What this page is for.</strong> It is for the person who runs <code>embeddedServer(Kuicksilver)</code> in production and needs HTTP/3 to
@@ -49,7 +49,7 @@ work: ports, firewalls, containers, load balancers, certificates, host settings 
 <ul>
 <li>Words such as origin, alternative, route or race: the <a href="glossary.html">glossary</a>.</li>
 <li>A server built with <code>io.kuicksilver:kuicksilver-ktor-server</code> (version <code>0.3.0</code> or newer) and Ktor 3.6.x, on JVM 17 or
-newer or as a Kotlin/Native server on Linux, macOS or Windows (<a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/stability.md#platforms">Platforms</a>).</li>
+newer or as a Kotlin/Native server on Linux, macOS or Windows (<a href="https://github.com/kuicksilver/kuicksilver/blob/822f22797d3a188bc61afd6631f50a7db5bc8be0/docs/stability.md#platforms">Platforms</a>).</li>
 <li>A certificate chain and private key (PEM) for the host name clients use. HTTP/3 uses the same certificate as TLS over TCP.</li>
 <li>Control over the network path: you can open the same port number on TCP and on UDP.</li>
 </ul>
@@ -184,7 +184,7 @@ library does not load, <code>KslLoader.availability()</code> is <code>Unavailabl
 image built on a glibc distribution (Debian, Ubuntu, RHEL and its derivatives). A Kotlin/Native server on Linux needs
 glibc too (2.19 on x64, 2.25 on arm64), plus the system zlib (<code>libz.so.1</code>) and <code>libresolv.so.2</code>, so <code>scratch</code> and
 images without a C library do not work; a Native client that verifies with <code>TrustConfig.Platform</code> also needs a CA
-bundle (<code>ca-certificates</code>; <a href="tls.html#linux-trust-store">TLS: Linux trust store</a>). <a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/stability.md#platforms">Platforms</a>
+bundle (<code>ca-certificates</code>; <a href="tls.html#linux-trust-store">TLS: Linux trust store</a>). <a href="https://github.com/kuicksilver/kuicksilver/blob/822f22797d3a188bc61afd6631f50a7db5bc8be0/docs/stability.md#platforms">Platforms</a>
 has every floor.</li>
 <li><strong>A read-only root file system, or a <code>noexec</code> temporary directory.</strong> On the JVM the native library is extracted on
 first use into <code>&lt;java.io.tmpdir&gt;/kuicksilver-native-&lt;user&gt;</code> and loaded from there (<a href="tls.html#native-library-availability">TLS: Native library
@@ -610,7 +610,7 @@ open connections out of use with <code>client.closeHttp3Connections()</code>
 (<a href="client-http3.html#turning-http3-off-remotely">Turning HTTP/3 off remotely</a>).</p>
 <h2 id="security-limits">Security limits</h2>
 <p>The HTTP/3 listener runs the QUIC endpoint's protections (<a href="quic.html#admission-and-endpoint-limits">QUIC: Admission and endpoint limits</a>,
-<a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/spec/threat-model.md#31-amplification">threat model 3.1</a> and <a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/spec/threat-model.md#32-resource-exhaustion">3.2</a>):</p>
+<a href="https://github.com/kuicksilver/kuicksilver/blob/822f22797d3a188bc61afd6631f50a7db5bc8be0/docs/spec/threat-model.md#31-amplification">threat model 3.1</a> and <a href="https://github.com/kuicksilver/kuicksilver/blob/822f22797d3a188bc61afd6631f50a7db5bc8be0/docs/spec/threat-model.md#32-resource-exhaustion">3.2</a>):</p>
 <ul>
 <li><strong>Amplification.</strong> Before a client's address is validated, the server sends at most three times what it received
 (RFC 9000 section 8.1).</li>

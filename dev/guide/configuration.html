@@ -40,7 +40,7 @@ h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
 </head>
 <body>
 <header><a class="name" href="../../index.html">Kuicksilver</a><span class="version">0.3.0-SNAPSHOT</span><a href="../../index.html">Home</a> <a href="../guide/index.html">Guide</a> <a href="../api/index.html">API reference</a></header>
-<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>049a0b9c352a483102ce1e6d70d8cd15d31599a1</code> (2026-12-03T18:25:36Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>822f22797d3a188bc61afd6631f50a7db5bc8be0</code> (2026-12-04T21:28:35Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
 <div class="layout"><nav class="pages"><ul><li><a href="index.html">Guide</a></li><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li><li><a href="server.html">Ktor server engine</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="zero-rtt.html">0-RTT</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="glossary.html">Glossary</a></li><li class="current"><a href="configuration.html">Configuration reference</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul></nav><main>
 <h1 id="configuration-reference">Configuration reference</h1>
 <p><strong>What this page is for.</strong> It is the reference for every Kuicksilver option: where it is set, its type, default, the
@@ -52,7 +52,7 @@ guides explain how options work together.</p>
 <code>-ktor-server</code> (version <code>0.3.0</code> or newer; <code>io.kuicksilver:kuicksilver-bom</code> pins the modules to one version). A module
 brings along the modules it is built on, so you add the highest one you use.</li>
 <li>Built with Kotlin 2.4.20: JVM and Android need Kotlin 2.3 or newer, Kotlin/Native 2.4.x
-(<a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/stability.md#kotlin-version">Kotlin version</a>). The engine options need Ktor 3.6.x
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/822f22797d3a188bc61afd6631f50a7db5bc8be0/docs/stability.md#kotlin-version">Kotlin version</a>). The engine options need Ktor 3.6.x
 (<a href="ktor.html#supported-ktor-versions">Ktor: Supported Ktor versions</a>).</li>
 <li>Coming from 0.2.x or a 0.3.0 snapshot: <a href="#migrating-from-02x">Migrating from 0.2.x</a> maps every old name to its new place.</li>
 </ul>
@@ -64,12 +64,12 @@ and <code>settings { }</code> blocks also take. A minimal working setup is in <a
 <a href="client.html">Client</a>.</p>
 <p><strong>The columns.</strong> <em>Since</em> names the release that introduced the option under this name and in this block (<code>0.3.0</code>: the
 release in preparation; an option that moved to a block in 0.3.0 is <code>0.3.0</code>). <em>Status</em> is the option's stability
-(<a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/stability.md">stability</a>): <code>experimental</code> needs <code>@OptIn(ExperimentalKuicksilverApi::class)</code>, <code>delicate</code>
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/822f22797d3a188bc61afd6631f50a7db5bc8be0/docs/stability.md">stability</a>): <code>experimental</code> needs <code>@OptIn(ExperimentalKuicksilverApi::class)</code>, <code>delicate</code>
 <code>@OptIn(DelicateKuicksilverApi::class)</code> (an option that can only weaken a default). Experimental status goes by block: an
 experimental block makes everything in it experimental, <code>expert { }</code> is always experimental, and an experimental option
 inside a stable block is one whose type is experimental or a feature with an ADR of its own (each such exception is listed in
 <code>tools/check/config-table.spec</code>). 🔒 marks an option whose wrong value weakens security, opens a denial of service or leaks
-data (<code>@SecuritySensitive</code>, <a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/spec/threat-model.md">threat model</a>): read its description before you change it.</p>
+data (<code>@SecuritySensitive</code>, <a href="https://github.com/kuicksilver/kuicksilver/blob/822f22797d3a188bc61afd6631f50a7db5bc8be0/docs/spec/threat-model.md">threat model</a>): read its description before you change it.</p>
 <p>All configuration objects are immutable and validated when built: a builder's <code>build()</code> (or the DSL function around it),
 the creation of the client engine or the start of the server throws <code>IllegalArgumentException</code> naming the first value out
 of range by its block path, or <code>TlsException.Config</code> for a TLS setting. What an engine derives from other options
@@ -4461,7 +4461,7 @@ passes it.</p>
 <td><code>kuicksilver.ktor.versionCheck</code></td>
 <td>JVM / Android system property</td>
 <td>checked</td>
-<td><code>false</code> skips the Ktor 3.6.x check of the engines (<a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/stability.md#ktor-versions">stability</a>)</td>
+<td><code>false</code> skips the Ktor 3.6.x check of the engines (<a href="https://github.com/kuicksilver/kuicksilver/blob/822f22797d3a188bc61afd6631f50a7db5bc8be0/docs/stability.md#ktor-versions">stability</a>)</td>
 </tr>
 <tr>
 <td><code>kuicksilver.native.workdir</code></td>

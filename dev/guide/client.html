@@ -40,7 +40,7 @@ h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
 </head>
 <body>
 <header><a class="name" href="../../index.html">Kuicksilver</a><span class="version">0.3.0-SNAPSHOT</span><a href="../../index.html">Home</a> <a href="../guide/index.html">Guide</a> <a href="../api/index.html">API reference</a></header>
-<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>049a0b9c352a483102ce1e6d70d8cd15d31599a1</code> (2026-12-03T18:25:36Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>822f22797d3a188bc61afd6631f50a7db5bc8be0</code> (2026-12-04T21:28:35Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
 <div class="layout"><nav class="pages"><ul><li><a href="index.html">Guide</a></li><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li class="current"><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li><li><a href="server.html">Ktor server engine</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="zero-rtt.html">0-RTT</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="glossary.html">Glossary</a></li><li><a href="configuration.html">Configuration reference</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul></nav><main>
 <h1 id="ktor-client-engine">Ktor client engine</h1>
 <p><strong>What this page is for.</strong> What <code>HttpClient(Kuicksilver)</code> does and how to tune it: the mobile first screen,
@@ -164,7 +164,7 @@ not read the Network Security Config's anchors or pins. Keep HTTP/3 alive across
 network with <code>http3 { migration = Http3ConnectionMigration.followDefaultNetwork(connectivity) }</code>
 (<a href="client-http3.html#connection-migration">Connection migration</a>), and remember alternatives across app restarts with a
 <code>FileAltSvcStore</code>. A runnable Android and iOS app that uses the client engine is
-<a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/samples/compose-demo/README.md">compose-demo</a>: a Compose Multiplatform app (its <code>androidApp</code> and iOS targets)
+<a href="https://github.com/kuicksilver/kuicksilver/blob/822f22797d3a188bc61afd6631f50a7db5bc8be0/samples/compose-demo/README.md">compose-demo</a>: a Compose Multiplatform app (its <code>androidApp</code> and iOS targets)
 with a small server; its README says how to start the server and install the app on an emulator or a phone.</li>
 <li><strong>iOS.</strong> Through Kotlin Multiplatform (a static framework) or, without Kotlin, the Swift package: <a href="ios.html">iOS</a>. App
 Transport Security does not apply to Kuicksilver's own sockets (<a href="app-store.html">App Store</a>); <code>followDefaultNetwork()</code>
@@ -281,7 +281,7 @@ val client = HttpClient(Kuicksilver) {
 }
 </code></pre>
 <p>An <code>http://</code> request whose origin (host and port as in the URL) is in <code>http2 { priorKnowledge }</code> goes over HTTP/2 on
-cleartext TCP (RFC 9113 section 3.3, experimental; <a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/adr/0018-h2c-and-coalescing-in-030.md">ADR-0018</a>): the client
+cleartext TCP (RFC 9113 section 3.3, experimental; <a href="https://github.com/kuicksilver/kuicksilver/blob/822f22797d3a188bc61afd6631f50a7db5bc8be0/docs/adr/0018-h2c-and-coalescing-in-030.md">ADR-0018</a>): the client
 connection preface right after the TCP connect, no TLS, no ALPN, never <code>Upgrade: h2c</code> (deprecated by section 3.1). The
 list is per origin, where OkHttp's <code>Protocol.H2_PRIOR_KNOWLEDGE</code> turns a whole client to h2c: the application names the
 servers it knows, and every other <code>http://</code> request stays HTTP/1.1. Nothing is learned (section 3.3: a server that once
@@ -399,7 +399,7 @@ val client = HttpClient(Kuicksilver) {
     }
 }
 </code></pre>
-<p>With <code>pool { coalescing = true }</code> (off by default; <a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/adr/0018-h2c-and-coalescing-in-030.md">ADR-0018</a>) a request for
+<p>With <code>pool { coalescing = true }</code> (off by default; <a href="https://github.com/kuicksilver/kuicksilver/blob/822f22797d3a188bc61afd6631f50a7db5bc8be0/docs/adr/0018-h2c-and-coalescing-in-030.md">ADR-0018</a>) a request for
 one <code>https</code> origin may go on an open HTTP/2 or HTTP/3 connection of another origin, as RFC 9113 section 9.1.1 and RFC 9114
 section 3.3 allow: two names behind one wildcard certificate or one CDN certificate then share a connection, a handshake
 and a congestion window. A request goes there only when both conditions of RFC 9110 section 4.3.3 hold:</p>
@@ -454,7 +454,7 @@ coalesce by default; Go's <code>net/http</code> and curl do not.</p>
 <h2 id="happy-eyeballs">Happy Eyeballs</h2>
 <p>Every connection the engine makes to a host name, HTTP/1.1 and HTTP/2 over TCP, HTTP/3 over QUIC, to the origin, to an
 alternative and to an HTTP proxy, follows Happy Eyeballs version 2 (RFC 8305; details and the RFC text in
-<a href="https://github.com/kuicksilver/kuicksilver/blob/049a0b9c352a483102ce1e6d70d8cd15d31599a1/docs/spec/rfc/8305.md">RFC 8305</a>):</p>
+<a href="https://github.com/kuicksilver/kuicksilver/blob/822f22797d3a188bc61afd6631f50a7db5bc8be0/docs/spec/rfc/8305.md">RFC 8305</a>):</p>
 <ul>
 <li><strong>Resolution.</strong> With the system's resolver (the default; <code>network { dns }</code> sets <a href="#name-resolution-experimental">your own</a>), the
 name's IPv6 (AAAA) and IPv4 (A) addresses are asked for separately, IPv6 first: one <code>getaddrinfo</code>
