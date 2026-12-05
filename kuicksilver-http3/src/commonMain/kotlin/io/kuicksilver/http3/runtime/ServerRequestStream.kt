@@ -803,18 +803,42 @@ internal class ServerRequestImpl(
                     add(WtTokens.DRAFT02_RESPONSE_FIELD to WtTokens.DRAFT02_RESPONSE_VALUE)
                 }
             }
-        val stream = acceptConnect(Http3Headers(fields))
-        val s = WtSessionImpl(session, stream, this.headers, protocol, version!!)
-        withContext(session.dispatcher) {
-            if (finished || session.endBeforeStartForTest) {
-                s.ended()
-            } else {
-                wtSession = s
-                session.wt.register(st.id, s)
-                s.start()
+        // made where it is registered: a handler cancelled before the dispatch (its connection lost right after the 200)
+        // never runs the block, and a session made before it would be left with no one to end it ([closed] never
+        // completing)
+        var started: WtSessionImpl? = null
+        try {
+            val stream = acceptConnect(Http3Headers(fields))
+            session.beforeWtSessionForTest?.invoke()
+            return withContext(session.dispatcher) {
+                WtSessionImpl(session, stream, this@ServerRequestImpl.headers, protocol, version!!).also { s ->
+                    if (finished || session.endBeforeStartForTest) {
+                        s.ended()
+                    } else {
+                        wtSession = s
+                        session.wt.register(st.id, s)
+                        s.start()
+                        started = s
+                        session.afterWtSessionForTest?.invoke()
+                    }
+                }
             }
+        } catch (e: Throwable) {
+            // the accept is abandoned after its 200 ([tunnel]: its caller cancelled as the 200 or the session was made, or
+            // the session not made): no handler will end
+            // the exchange, and the engine's reset of an unanswered request does not apply to an answered one. A session
+            // that started is closed as the application would close it (code 0); without one, RFC 9114 section 4.1.1:
+            // "When a server abandons a response after partial processing, it SHOULD abort its response stream with the
+            // error code H3_REQUEST_CANCELLED". On a connection that is gone both send nothing, and the exchange is over
+            // already
+            val s = started
+            // before a 2xx the engine's reset of an unanswered request applies, and a 400 the accept sent stays unreset
+            when {
+                s != null -> s.abandon(e, closeConnect = true)
+                tunnel -> session.afterEnd.launch { abortInternal() }
+            }
+            throw e
         }
-        return s
     }
 
     /**

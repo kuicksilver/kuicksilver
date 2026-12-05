@@ -2608,6 +2608,15 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   only when the connection was next taken, at its eviction (`idleTimeout`, 5 minutes by default) or at the engine's
   close, and the socket stayed half-closed until then.
 
+- WebTransport (experimental) server: a session whose connection was lost between the accept's 200 and the session's
+  registration is over like every other session of the connection; before, the handler's cancellation skipped the
+  registration, and the session, made already, was never ended (`closed` never completed, and the leak sentinel counted
+  it; found on an API 24 emulator). A session's own end on a connection whose scope is gone completes `closed` all the
+  same, with the connection's reason. On a live connection an accept abandoned after its 200 no longer leaves the CONNECT
+  stream to no one (one cancelled as its 200 went out included): before its session is made, the exchange is aborted
+  with H3_REQUEST_CANCELLED (RFC 9114 section 4.1.1), and a session it made and started is closed as the application
+  would close it (code 0).
+
 - WebTransport (experimental): on a draft-02 session, which Chrome and Firefox speak, a stream the peer resets before its
   header named a session now reaches the session's application with the reset's code (draft-02 section 4.3: an
   implementation that "intentionally allows only one session over a given HTTP/3 connection [...] SHALL forward the error

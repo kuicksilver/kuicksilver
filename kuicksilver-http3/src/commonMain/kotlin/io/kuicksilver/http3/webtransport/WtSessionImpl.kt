@@ -295,17 +295,17 @@ internal class WtSessionImpl(
     }
 
     /**
-     * The client's setup failed or was cancelled after it made this session, without handing it to the caller. A session
-     * its end watcher took over ([closeConnect]) is closed as the application would close it (code 0: WT_CLOSE_SESSION, FIN,
-     * the peer's FIN awaited in the connection's scope), so the CONNECT ends both ways and the watcher counts it off; one
-     * not taken over only releases what it holds, and the setup resets its CONNECT stream.
+     * The client's setup, or the server's accept, failed or was cancelled after it made this session, without handing it to
+     * the caller. A session its end watcher took over ([closeConnect]) is closed as the application would close it (code 0:
+     * WT_CLOSE_SESSION, FIN, the peer's FIN awaited in the connection's scope), so the CONNECT ends both ways and the
+     * watcher counts it off; one not taken over only releases what it holds, and the setup resets its CONNECT stream.
      */
     internal suspend fun abandon(
         cause: Throwable,
         closeConnect: Boolean,
     ) {
         val info = WebTransportCloseInfo(0, "", cause)
-        if (closeConnect) h3.scope.launch { terminate(info, End.Locally) } else terminate(info, End.Over)
+        if (closeConnect) launchEnd(info) { terminate(info, End.Locally) } else terminate(info, End.Over)
     }
 
     /**
@@ -315,7 +315,8 @@ internal class WtSessionImpl(
      */
     internal fun flowControlError(reason: String) {
         if (closedInfo.isCompleted) return
-        h3.scope.launch { terminate(WebTransportCloseInfo(0, "", WtSessionFlow.error(reason)), End.FlowControl) }
+        val info = WebTransportCloseInfo(0, "", WtSessionFlow.error(reason))
+        launchEnd(info) { terminate(info, End.FlowControl) }
     }
 
     /** Test hook: runs before the capsule reader handles a capsule of the type it is given. */
@@ -512,9 +513,34 @@ internal class WtSessionImpl(
         h3.wt.unregister(sessionId)
         if (!closedInfo.isCompleted) {
             val reader = watchers.firstOrNull()
-            h3.scope.launch {
+            val info = WebTransportCloseInfo(0, "", WebTransportException.SessionClosed("the CONNECT stream ended"))
+            launchEnd(info) {
                 withTimeoutOrNull(closeTimeout) { reader?.join() }
-                terminate(WebTransportCloseInfo(0, "", WebTransportException.SessionClosed("the CONNECT stream ended")), End.Over)
+                terminate(info, End.Over)
+            }
+        }
+    }
+
+    /**
+     * Ends the session with [end] in the connection's scope. A scope cancelled already never runs [end], and a cancellation
+     * can stop it before [terminate]; both happen only once the connection is gone. The session is then over as at the
+     * connection's end (the connection's reason when it has one, else [info]): [closed] completes, the incoming queues
+     * close and the streams nobody accepted end, so nothing waits on a session no one ends. What [terminate] would also
+     * release (the session's streams and flow control) belongs to the connection that is gone.
+     */
+    private fun launchEnd(
+        info: WebTransportCloseInfo,
+        end: suspend () -> Unit,
+    ) {
+        h3.scope.launch { end() }.invokeOnCompletion { cause ->
+            if (cause == null) return@invokeOnCompletion
+            val lost = if (h3.closed.isCompleted && !h3.closed.isCancelled) h3.closed.getCompleted() else null
+            if (closedInfo.complete(if (lost != null) WebTransportCloseInfo(0, "", lost) else info)) {
+                connectionEnd?.dispose()
+                bidiIn.close()
+                uniIn.close()
+                datagramsIn.close()
+                h3.scope.launch(h3.dispatcher + NonCancellable) { drainIncoming() }
             }
         }
     }

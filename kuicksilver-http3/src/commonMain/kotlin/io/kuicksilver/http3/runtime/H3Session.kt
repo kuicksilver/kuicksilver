@@ -664,6 +664,15 @@ internal class H3Session(
     /** [wtFlowSessions] and the receive-window floor it asks for (a test hook; session dispatcher only). */
     internal val wtFlowSessionsForTest: Pair<Int, Long> get() = wtFlowSessions to wtShared.floor.value
 
+    /**
+     * Runs in a WebTransport accept after its 200, before the session is made and registered, on the handler's context (not
+     * the session dispatcher; tests: a lost connection).
+     */
+    @Volatile internal var beforeWtSessionForTest: (suspend () -> Unit)? = null
+
+    /** Runs in a WebTransport accept once the session is registered and started, on the session dispatcher (tests). */
+    @Volatile internal var afterWtSessionForTest: (() -> Unit)? = null
+
     /** Test hook: a server session accepted next ends before it starts, as one whose exchange ended during the accept. */
     internal var endBeforeStartForTest = false
 
