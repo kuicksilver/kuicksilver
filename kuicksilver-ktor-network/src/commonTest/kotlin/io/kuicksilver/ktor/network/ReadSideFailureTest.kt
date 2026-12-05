@@ -20,6 +20,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -56,8 +57,10 @@ class ReadSideFailureTest {
                 while (input.availableForRead < 5) yield() // received, not taken
             }
             peer.abort()
-            // a reset can be lost (macOS dropped one in CI 20, see TlsCloseNotifyRuleTest): each write after a quiet 2 s
-            // brings another, as the peer's host answers a segment for a connection it no longer has with a reset
+            // each write after a quiet 2 s brings another reset, as the peer's host answers a segment for a connection it no
+            // longer has with one. The failures of CI 20 and of 2026-12-05 here were most likely no lost reset but a FIN the peer's
+            // abort sent ahead of it (negative_anAbortSendsNoFinAheadOfItsReset); a reset at a zero window can be lost on macOS
+            // (TlsCloseNotifyRuleTest), and this connection has none
             var probes = 0
             var refused = 0
             within({ "the reset failed the read side ($probes bytes written after it, $refused refused)" }, 20.seconds, client, peer) {
@@ -73,6 +76,36 @@ class ReadSideFailureTest {
             val (read, failure) = within({ "the read to the end" }, 10.seconds, client, peer) { input.readToEnd() }
             assertEquals("hello", read, "the bytes received before the reset")
             assertNotNull(failure, "a reset connection read as an orderly end")
+            assertFalse(failure is CancellationException, "the read side failed with $failure")
+        }
+
+    /**
+     * An abort ends the application's write channel before the descriptor closes, and the write loop ends with it: that end
+     * must not shut the output down, or a FIN leaves ahead of the reset and the peer reads the cut stream as complete
+     * (RFC 9293 section 3.10.5: an abort sends a reset). The hook holds the abort until the peer's write loop has ended, so
+     * a FIN that end would send is on the wire before the reset.
+     */
+    @Test fun negative_anAbortSendsNoFinAheadOfItsReset() =
+        withPair { client, peer ->
+            val input = client.openDeliveringReadChannel()
+            val peerOut = peer.openWriteChannel()
+            peerOut.writeFully("hello".encodeToByteArray())
+            peerOut.flush()
+            within({ "the peer's 5 bytes received (${input.availableForRead} so far)" }, 10.seconds, client, peer) {
+                while (input.availableForRead < 5) yield()
+            }
+            var loopEnded: Boolean? = null
+            peer.afterAbortChannelEndForTest {
+                runBlocking {
+                    loopEnded = withTimeoutOrNull(10.seconds) { while (peer.writeLoopEndedForTest() == false) delay(10) } != null
+                    delay(300) // the loop's completion handlers run after it reads as completed
+                }
+            }
+            peer.abort()
+            assertEquals(true, loopEnded, "the peer's write loop did not end with its channel within 10 s")
+            val (read, failure) = within({ "the read to the end" }, 20.seconds, client, peer) { input.readToEnd() }
+            assertEquals("hello", read, "the bytes received before the abort")
+            assertNotNull(failure, "an aborted connection read as an orderly end: a FIN left ahead of the reset")
             assertFalse(failure is CancellationException, "the read side failed with $failure")
         }
 

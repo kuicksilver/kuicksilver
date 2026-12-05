@@ -496,13 +496,29 @@ internal class NativeTcpSocket(
     /** [abort]: the connection ends with a reset ([reset]), dropping what is unsent. */
     fun abort() {
         aborted = true
-        // the application's channel ends without the move first: what is queued is dropped anyway, and close()'s move of a
-        // channel without autoFlush would race a write the application may still be running (closeFromSocketAbort)
-        writeChannel.load()?.let { runCatching { it.closeFromSocketAbort() } }
-        reset(cancelWriteLoop = true)?.let { resetFailure = it }
+        // the application's channel ends without the move first: what is unsent at the reset's close is dropped anyway, and
+        // close()'s move of a channel without autoFlush would race a write the application may still be running
+        // (closeFromSocketAbort). The write loop the channel's end completes must not shut the output down, or a FIN leaves
+        // ahead of the reset and the peer reads a cut stream as complete: its shutdown skips an aborted socket (set above,
+        // before the channel ends; what negative_anAbortSendsNoFinAheadOfItsReset pins), and the channel ends only once the
+        // reset is set too (inside [reset], before its close). A reset or close that came first leaves the channel to end here
+        var channelEnded = false
+        val endChannel: () -> Unit = {
+            channelEnded = true
+            writeChannel.load()?.let { runCatching { it.closeFromSocketAbort() } }
+            afterAbortChannelEndForTest?.let { runCatching { it() } }
+        }
+        reset(cancelWriteLoop = true, beforeClose = endChannel)?.let { resetFailure = it }
+        if (!channelEnded) endChannel()
     }
 
-    /** Set by [abort]: the read side then fails with "The connection was aborted". */
+    /**
+     * Called by [abort] once the application's channel has ended: before this abort's close, or after a reset or close that
+     * came first (tests: no FIN first).
+     */
+    @Volatile internal var afterAbortChannelEndForTest: (() -> Unit)? = null
+
+    /** Set by [abort]: the read side then fails with "The connection was aborted", and no shutdown sends a FIN. */
     @Volatile private var aborted = false
 
     /** The close's progress, for a test that timed out waiting for the connection's end. */
@@ -522,10 +538,14 @@ internal class NativeTcpSocket(
      * already released (its number may belong to another socket by now). Returns why `SO_LINGER` 0 could not be set, if
      * it could not: the socket is closed all the same.
      */
-    private fun reset(cancelWriteLoop: Boolean): Throwable? {
+    private fun reset(
+        cancelWriteLoop: Boolean,
+        beforeClose: (() -> Unit)? = null,
+    ): Throwable? {
         if (actualCloseFlag.load()) return null
         if (!resetFlag.compareAndSet(expectedValue = false, newValue = true)) return null
         val failure = runCatching { tcpLingerZero(descriptor) }.exceptionOrNull()
+        beforeClose?.invoke()
         close()
         if (cancelWriteLoop) readerJob.load()?.cancel()
         writerJob.load()?.cancel()
@@ -683,7 +703,7 @@ internal class NativeTcpSocket(
             } finally {
                 room.cancel()
             }
-        }.apply { invokeOnCompletion { if (!resetFlag.load()) tcpShutdown(descriptor, TCP_SHUT_WR) } }
+        }.apply { invokeOnCompletion { if (!resetFlag.load() && !aborted) tcpShutdown(descriptor, TCP_SHUT_WR) } }
 
     /**
      * The read loop's wait for data: a READ select, given up after [readRecheck] (when set) so the loop tries the receive
@@ -787,7 +807,7 @@ internal class NativeTcpSocket(
 
     private fun actualClose(): Throwable? =
         try {
-            if (!resetFlag.load()) tcpShutdown(descriptor, TCP_SHUT_RDWR)
+            if (!resetFlag.load() && !aborted) tcpShutdown(descriptor, TCP_SHUT_RDWR)
             // the CLOSE select goes in before notifyClosed, which closes the descriptor; a closed selector closes it at once
             launch(start = CoroutineStart.UNDISPATCHED) {
                 try {
@@ -850,6 +870,12 @@ internal actual fun Socket.holdReadEndForTest(hook: (suspend () -> Unit)?) {
 internal actual fun Socket.tcpReadDelivery(): ReadDelivery? = (this as? NativeTcpSocket)?.readDelivery
 
 internal actual fun Socket.sendFailuresForTest(): SendFailures? = (this as? NativeTcpSocket)?.sendFailures
+
+internal actual fun Socket.afterAbortChannelEndForTest(hook: (() -> Unit)?) {
+    if (this is NativeTcpSocket) afterAbortChannelEndForTest = hook
+}
+
+internal actual fun Socket.writeLoopEndedForTest(): Boolean? = (this as? NativeTcpSocket)?.writeLoopEnded
 
 internal actual fun platformSourceAddress(destination: TcpAddress): TcpAddress? {
     tcpStartup()

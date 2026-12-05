@@ -113,3 +113,13 @@ internal expect fun Socket.holdReadEndForTest(hook: (suspend () -> Unit)?)
 
 /** The [SendFailures] of this platform TCP socket, or null for any other socket (tests). */
 internal expect fun Socket.sendFailuresForTest(): SendFailures?
+
+/**
+ * Runs [hook] in this platform TCP socket's abort once the application's write channel has ended, on the aborting thread:
+ * before the abort's close, or after a reset or close that came first. Null removes it (tests: the write loop's end, which
+ * that channel's end completes, sends no FIN ahead of the reset). No-op on other sockets.
+ */
+internal expect fun Socket.afterAbortChannelEndForTest(hook: (() -> Unit)?)
+
+/** Whether this platform TCP socket's write loop (ktor's reader job) has ended, or null for any other socket (tests). */
+internal expect fun Socket.writeLoopEndedForTest(): Boolean?

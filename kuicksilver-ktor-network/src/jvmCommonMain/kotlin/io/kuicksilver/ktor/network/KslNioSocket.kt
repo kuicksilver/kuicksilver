@@ -171,6 +171,9 @@ internal class KslNioSocket(
     /** The read loop has ended, or was never attached (tests). */
     internal val readLoopEnded: Boolean get() = reader?.job?.isCompleted ?: true
 
+    /** The write loop ([writer]) has ended (tests: an abort's order). */
+    internal val writeLoopEnded: Boolean get() = writer?.job?.isCompleted ?: true
+
     /**
      * Kuicksilver's own read loop, as ktor's (`attachForReadingDirectImpl`, CIOReader.kt) reads: into the channel's write
      * buffer, a select for READ when a read answers 0, `shutdownInput` at the end. What it adds is what an end and a failure
@@ -403,10 +406,14 @@ internal class KslNioSocket(
         aborted = true
         runCatching { nio.setOption(StandardSocketOptions.SO_LINGER, 0) }
         // before close(), which may have begun already: its drain then finds the channel ended, and moves nothing
-        writeChannel?.closeFromSocketAbort()
+        writeChannel?.let { runCatching { it.closeFromSocketAbort() } }
+        afterAbortChannelEndForTest?.let { runCatching { it() } }
         close()
         writer?.job?.cancel()
     }
+
+    /** Called by [abort] once the application's channel has ended, before its close (tests: no FIN first). */
+    @Volatile internal var afterAbortChannelEndForTest: (() -> Unit)? = null
 }
 
 /** How long a client connection's [KslNioSocket.close] waits for the writer to drain: as long as `TlsSocket.close` waits. */

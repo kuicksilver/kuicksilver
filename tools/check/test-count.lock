@@ -3280,6 +3280,7 @@ kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ReadSideFail
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ReadSideFailureTest.negative_aLocalAbortFailsKtorsReadChannelWithAnIOException
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ReadSideFailureTest.negative_aLocalCloseFailsTheReadChannelWithAnIOException
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ReadSideFailureTest.negative_aResetTheReadGetsKeepsTheBytesReceivedBefore
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ReadSideFailureTest.negative_anAbortSendsNoFinAheadOfItsReset
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ResolveTcpTest.answersAreKeptForTheirTtl
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ResolveTcpTest.ipv4LiteralsAreStrict
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ResolveTcpTest.negative_invalidIpv6LiteralIsNotLookedUp

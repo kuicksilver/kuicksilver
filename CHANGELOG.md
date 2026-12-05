@@ -4137,7 +4137,10 @@ QUIC loss recovery and congestion control (RFC 9002 review):
 
   A connection's write channel is now ended only by the coroutine that writes it, or once that coroutine has stopped;
   otherwise it is cancelled without touching its buffers. A response cut by a server's hard stop ends with a reset, never
-  with a clean end.
+  with a clean end. On Kotlin/Native an aborted socket's output is never shut down, and the abort sets the reset before
+  it ends the application's channel: before, the write loop that the channel's end completed could shut the output down
+  first, and a FIN left ahead of the reset, so that the peer read the cut stream as complete (a regression of this fix on main, never released; found by a
+  test that failed on macOS in CI).
 - TLS, CRLs (`AnchoredCa(roots, crls)`): a peer's certificate can no longer make the CRL check cost CPU in proportion to
   the configured CRLs times its distribution points (CVE-2026-121482). OpenSSL 4.1.0 built the full name of each relative
   CRL distribution point again for every CRL of the certificate's issuer that has an issuingDistributionPoint, before any
