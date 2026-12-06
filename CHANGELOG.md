@@ -2169,6 +2169,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Accelerated UDP socket (`KslUdpSocket`, all platforms): a `close()` racing a `shutdown()` or another `close()` from
+  another thread no longer frees the native socket before the first one's native shutdown has run. The shutdown was
+  counted as inside the socket only after it had set its flag, so the other call could free the object under it, and
+  the shutdown then wrote to and shut down descriptor 0, or shut down another socket that had taken the freed memory.
+  The shutting thread is now counted in with the same step.
 - Kotlin/Native TCP (Apple, Linux): closing a socket whose connect never completed (a connect timeout, a cancelled or
   undecided connect, a Happy Eyeballs loser) no longer holds every socket of its selector. ktor-network's selector
   closes descriptors one at a time on its own thread, and on macOS and iOS with a network content filter the close of

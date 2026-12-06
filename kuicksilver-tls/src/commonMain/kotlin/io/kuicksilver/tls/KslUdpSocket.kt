@@ -83,7 +83,7 @@ public class KslUdpSocket private constructor(
         }
     }
 
-    // bit 30 = shut down, bits 0..29 = receivers inside the native call
+    // bit 30 = shut down, bit 29 = closed, bits 0..28 = callers inside a native call (receivers, senders, a shutdown)
     private val state = AtomicInt(0)
     public val isClosed: Boolean get() = state.load() and SHUT != 0
 
@@ -212,17 +212,30 @@ public class KslUdpSocket private constructor(
         }
     }
 
-    /** Wakes a blocked [receive] and closes the socket; every later [send]/[receive] answers 0. Idempotent. */
+    /**
+     * Wakes a blocked [receive] and closes the socket; every later [send]/[receive] answers 0. Idempotent: a second call,
+     * also one racing the first, returns at once, possibly before the first one's native call has woken the receiver.
+     */
     public fun shutdown() {
+        // the shutting thread is counted in with the same step that shuts: a [close] racing it waits for the native shutdown
+        // to leave the object before freeing it (counted after the flag, a close could free it under `ksl_udp_shutdown`)
         while (true) {
             val s = state.load()
             if (s and SHUT != 0) return
-            if (state.compareAndSet(s, s or SHUT)) break
+            if (state.compareAndSet(s, (s or SHUT) + 1)) break
         }
-        Ksl.udpShutdown(handle)
+        try {
+            beforeNativeShutdownForTest?.invoke()
+            Ksl.udpShutdown(handle)
+        } finally {
+            leave()
+        }
     }
 
-    /** [shutdown], then frees the native object once the receiver (if any) has left it. Idempotent. */
+    /** Runs between [shutdown]'s flag and its native call when set (tests: a close that races the shutdown). */
+    @kotlin.concurrent.Volatile internal var beforeNativeShutdownForTest: (() -> Unit)? = null
+
+    /** [shutdown], then frees the native object once every caller inside (receiver, sender, a shutdown) has left it. Idempotent. */
     override fun close() {
         shutdown()
         var looks = 0
