@@ -395,6 +395,9 @@ internal actual fun tcpClose(fd: Int) {
     closesocket(fd.convert())
 }
 
+/** None: a SOCKET is no file descriptor (`WSADuplicateSocket` is for another process), and no close-wait was seen here. */
+internal actual fun tcpDupForClose(fd: Int): Int? = null
+
 internal actual fun udpSourceAddress(to: Sockaddr): Sockaddr? {
     val s = socket(to.family, SOCK_DGRAM, 0)
     if (s == INVALID_SOCKET) return null

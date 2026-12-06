@@ -2169,6 +2169,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Kotlin/Native TCP (Apple, Linux): closing a socket whose connect never completed (a connect timeout, a cancelled or
+  undecided connect, a Happy Eyeballs loser) no longer holds every socket of its selector. ktor-network's selector
+  closes descriptors one at a time on its own thread, and on macOS and iOS with a network content filter the close of
+  a pending connect waits 1 s in the kernel, so each such close stalled all I/O on that selector for a second. The
+  selector now closes a duplicate of the descriptor, and the last reference is closed on `Dispatchers.IO` once the
+  selector closed its own. Windows is unchanged (no duplicate there, and no such wait was seen).
+
 - Ktor server and Ktor client (JVM and Android): a TCP socket whose ktor-network selector closed or died under it now
   fails with an `IOException`, as a closed socket does. ktor-network ended such a wait in four ways: `ClosedSelectorException`
   or `ClosedSendChannelException` (both `IllegalStateException`s), a `CancellationException` that was not the caller's,

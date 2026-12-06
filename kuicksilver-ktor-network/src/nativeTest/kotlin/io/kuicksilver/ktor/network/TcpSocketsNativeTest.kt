@@ -544,6 +544,67 @@ class TcpSocketsNativeTest {
             }
         }
 
+    /**
+     * A socket whose connect never completed is closed through a duplicate: the selector closes one descriptor, and the
+     * last reference, whose close can wait in the kernel (on macOS with a network content filter, 1 s for a pending
+     * connect), is closed off the selector's thread. While that close is held here, the socket's close completes and the
+     * same selector still accepts and connects; the last close is that socket's, after the selector closed its own.
+     */
+    @Test fun negative_aNeverConnectedSocketsLastCloseDoesNotHoldTheSelector() =
+        runBlocking {
+            val selector = SelectorManager(Dispatchers.IO)
+            val deaf = NoConnectWakeUpSelector(selector)
+            tcpStartup()
+            val dupAvailable = tcpOpen(afInet).let { fd -> (tcpDupForClose(fd)?.also(::tcpClose) != null).also { tcpClose(fd) } }
+            val held = CompletableDeferred<Int>()
+            val release = CompletableDeferred<Unit>()
+            lastReferenceCloseForTest = { fd ->
+                // the selector closed its own descriptor first: the socket's CLOSE select had ended
+                held.complete(if (deaf.closeSelectsEnded > 0) fd else -1)
+                // a close that waits, as the kernel's does under a content filter; this blocks the closing thread only
+                runBlocking { release.await() }
+                tcpClose(fd)
+            }
+            val server = bindTcp(selector, "127.0.0.1", 0)
+            try {
+                withTimeout(30.seconds) {
+                    assertFailsWith<TimeoutCancellationException> {
+                        withTimeout(200.milliseconds) {
+                            connectTcpAddressWith(deaf, TcpAddress(byteArrayOf(127, 0, 0, 1), 9), recheck = null, start = { _, _ -> false })
+                        }
+                    }
+                    val socket = assertIs<NativeTcpSocket>(deaf.connecting, "the connect did not wait for its completion")
+                    if (!dupAvailable) {
+                        // no duplicate here (Windows): the selector closes the descriptor itself, as before
+                        socket.socketContext.join()
+                        println("SKIPPED negative_aNeverConnectedSocketsLastCloseDoesNotHoldTheSelector: no dup on this platform")
+                        return@withTimeout
+                    }
+                    val fd = withTimeoutOrNull(5.seconds) { held.await() }
+                    assertTrue(
+                        fd != null && fd != socket.descriptor,
+                        "the last reference of a socket that never connected was not closed apart: $fd",
+                    )
+                    assertTrue(fd != -1, "the last reference was closed before the selector closed the socket's own descriptor")
+                    // the selector closed its descriptor, and serves the next sockets, while the last close still waits
+                    withTimeout(2.seconds) { socket.socketContext.join() }
+                    withTimeout(2.seconds) {
+                        val port = (server.localAddress as InetSocketAddress).port
+                        val accepted = async { server.accept() }
+                        val client = connectTcpAddressWith(selector, TcpAddress(byteArrayOf(127, 0, 0, 1), port), recheck = null)
+                        accepted.await().close()
+                        client.close()
+                    }
+                    assertFalse(release.isCompleted)
+                }
+            } finally {
+                release.complete(Unit)
+                server.close()
+                selector.close()
+                lastReferenceCloseForTest = null
+            }
+        }
+
     /** [delegate], whose waits for a connect never end (as on Windows for an FD_CONNECT it lost). */
     private class NoConnectWakeUpSelector(
         private val delegate: SelectorManager,
@@ -552,6 +613,9 @@ class TcpSocketsNativeTest {
 
         /** The socket of the last connect that waited here. */
         @kotlin.concurrent.Volatile var connecting: Selectable? = null
+
+        /** The CLOSE selects that have ended (the selector closed the descriptor, or was closed). */
+        @kotlin.concurrent.Volatile var closeSelectsEnded = 0
 
         override suspend fun select(
             selectable: Selectable,
@@ -562,7 +626,12 @@ class TcpSocketsNativeTest {
                 connecting = selectable
                 awaitCancellation()
             }
-            delegate.select(selectable, interest)
+            if (interest != SelectInterest.CLOSE) return delegate.select(selectable, interest)
+            try {
+                delegate.select(selectable, interest)
+            } finally {
+                closeSelectsEnded++
+            }
         }
     }
 

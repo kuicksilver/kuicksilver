@@ -54,6 +54,7 @@ import platform.posix.addrinfo
 import platform.posix.bind
 import platform.posix.close
 import platform.posix.connect
+import platform.posix.dup
 import platform.posix.errno
 import platform.posix.fcntl
 import platform.posix.freeaddrinfo
@@ -318,6 +319,8 @@ internal actual fun tcpLingerZero(fd: Int) {
 internal actual fun tcpClose(fd: Int) {
     close(fd)
 }
+
+internal actual fun tcpDupForClose(fd: Int): Int? = dup(fd).takeIf { it >= 0 }
 
 /** Keeps a write to a closed connection from raising SIGPIPE (SO_NOSIGPIPE on Apple; Linux passes MSG_NOSIGNAL to every send). */
 internal expect fun tcpNoSigpipe(fd: Int)

@@ -161,6 +161,35 @@ internal suspend fun awaitConnectedWith(
     }
 }
 
+/** Where the last reference of a socket that never connected is closed ([NativeTcpSocket.actualClose]): off any selector. */
+private val lastReferenceCloses = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineName("tcp-last-close"))
+
+/** Closes [fd] in place of [tcpClose] when set (tests: a close that waits, as under a content filter). */
+@Volatile internal var lastReferenceCloseForTest: ((fd: Int) -> Unit)? = null
+
+/**
+ * Closes [spare], the last reference of a socket the selector closed another descriptor of, once [closeSelect] (the
+ * socket's CLOSE select) has ended: the selector has closed its descriptor then (or was closed), so the wait for the
+ * last close, if any, falls on this thread of [Dispatchers.IO], not the selector's. Ended includes cancelled: a socket
+ * context completed exceptionally cancels the select early, but a socket that never connected has no loops whose
+ * failure could do that, and its shutdown does not throw. Each such wait holds one IO thread for its length (1 s per
+ * pending connect under a content filter), where it held the selector, and every socket on it, before.
+ */
+private fun closeLastReference(
+    spare: Int,
+    closeSelect: Job,
+) {
+    // ATOMIC: the descriptor is closed even should the scope ever be cancelled before this starts
+    @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
+    lastReferenceCloses.launch(start = CoroutineStart.ATOMIC) {
+        try {
+            closeSelect.join()
+        } finally {
+            (lastReferenceCloseForTest ?: ::tcpClose)(spare)
+        }
+    }
+}
+
 /** How many times [NativeTcpSocket.readRecheck] an idle read waits at most between two receives (1 s grows to 8 s on Windows). */
 private const val MAX_READ_BACKOFF = 8
 
@@ -805,22 +834,34 @@ internal class NativeTcpSocket(
         fun cancel() = waits.cancel()
     }
 
-    private fun actualClose(): Throwable? =
-        try {
+    private fun actualClose(): Throwable? {
+        // A socket whose connect never completed (cancelled, timed out, a Happy Eyeballs loser, undecided): the close of its
+        // last reference can wait in the kernel (on macOS with a network content filter, 1 s for a pending connect), and
+        // the selector closes descriptors one at a time on its own thread, so every socket on it would wait too. The
+        // selector closes a duplicate instead, which returns at once, and the last reference is closed off its thread
+        // once the selector closed its own ([closeLastReference]).
+        val spare = if (local == null) tcpDupForClose(descriptor) else null
+        return try {
             if (!resetFlag.load() && !aborted) tcpShutdown(descriptor, TCP_SHUT_RDWR)
-            // the CLOSE select goes in before notifyClosed, which closes the descriptor; a closed selector closes it at once
-            launch(start = CoroutineStart.UNDISPATCHED) {
-                try {
-                    selector.select(this@NativeTcpSocket, SelectInterest.CLOSE)
-                } catch (_: IOException) {
-                }
-            }
             null
         } catch (cause: Throwable) {
             cause
         } finally {
-            selector.notifyClosed(this)
+            // the CLOSE select goes in before notifyClosed, which closes the descriptor; a closed selector closes it at once
+            val closeSelect =
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    try {
+                        selector.select(this@NativeTcpSocket, SelectInterest.CLOSE)
+                    } catch (_: IOException) {
+                    }
+                }
+            try {
+                selector.notifyClosed(this)
+            } finally {
+                if (spare != null) closeLastReference(spare, closeSelect)
+            }
         }
+    }
 
     private fun checkChannels() {
         if (!closeFlag.load() || !readerJob.doneOrUnused() || !writerJob.doneOrUnused()) return
