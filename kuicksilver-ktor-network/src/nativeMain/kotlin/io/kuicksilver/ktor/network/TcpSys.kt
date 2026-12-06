@@ -137,8 +137,8 @@ internal expect fun tcpLingerZero(fd: Int)
 internal expect fun tcpClose(fd: Int)
 
 /**
- * A second descriptor for the socket of [fd] (`dup`), or null where there is none (Windows) or the system has none to
- * spare: [NativeTcpSocket]'s close of a socket that never connected hands the selector [fd] and closes this one, the
+ * A second descriptor for the socket of `fd` (`dup`), or null where there is none (Windows) or the system has none to
+ * spare: [NativeTcpSocket]'s close of a socket that never connected hands the selector `fd` and closes this one, the
  * last reference, off the selector's thread.
  */
 internal expect fun tcpDupForClose(fd: Int): Int?

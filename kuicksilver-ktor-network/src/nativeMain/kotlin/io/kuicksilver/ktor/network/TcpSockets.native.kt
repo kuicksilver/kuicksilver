@@ -164,7 +164,7 @@ internal suspend fun awaitConnectedWith(
 /** Where the last reference of a socket that never connected is closed ([NativeTcpSocket.actualClose]): off any selector. */
 private val lastReferenceCloses = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineName("tcp-last-close"))
 
-/** Closes [fd] in place of [tcpClose] when set (tests: a close that waits, as under a content filter). */
+/** Closes the descriptor it is given in place of [tcpClose] when set (tests: a close that waits, as under a content filter). */
 @Volatile internal var lastReferenceCloseForTest: ((fd: Int) -> Unit)? = null
 
 /**
