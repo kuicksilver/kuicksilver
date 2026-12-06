@@ -101,6 +101,8 @@ class RealUdpConnectUdpTest {
                     val tunnel = conn.connectUdp(UdpProxyTemplate.wellKnown("server.test"), "127.0.0.1", echo.localAddress.port)
                     tunnel.send("over real UDP".encodeToByteArray())
                     assertContentEquals("echo:over real UDP".encodeToByteArray(), withTimeout(10.seconds) { tunnel.payloads.first() })
+                    // counted once the send returns, which the target (and its echo) need not wait for
+                    withTimeout(10.seconds) { proxy.impl.changes.first { proxy.stats.toTargets >= 1L } }
                     assertEquals(1, proxy.stats.toTargets)
                     // RFC 9298 section 3.1: "In IPv4, the Don't Fragment (DF) bit MUST be set, if possible": the default,
                     // accelerated socket sets it (the portable one cannot)

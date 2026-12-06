@@ -159,6 +159,8 @@ class ServerConnectUdpTest {
                     val ok = c.connectUdp(template, "127.0.0.1", 9, Http3Headers(listOf("proxy-authorization" to "Bearer ok")))
                     ok.close()
                 }
+                // counted once the tunnel is set up, after its 2xx went out (the client can be done with it first), and before it ends
+                withTimeout(5.seconds) { proxy.activeTunnels.first { it == 0 } }
                 assertEquals(1, proxy.stats.tunnelsOpened)
             } finally {
                 server.stopSuspend(100, 1000)

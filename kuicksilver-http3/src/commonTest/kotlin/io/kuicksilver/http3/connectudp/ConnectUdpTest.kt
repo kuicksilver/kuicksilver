@@ -782,8 +782,13 @@ class ConnectUdpTest {
                 t.send("next".encodeToByteArray())
                 assertContentEquals("next".encodeToByteArray(), withTimeout(5.seconds) { got.receive() })
                 assertContentEquals("echo:next".encodeToByteArray(), withTimeout(5.seconds) { t.payloads.first() })
-                assertEquals(1, rig.proxy.stats.droppedRefusedAsTooLarge)
+                // counted once the send returns, which the target (and its echo) need not wait for
+                withTimeout(5.seconds) {
+                    rig.proxy.impl.changes
+                        .first { rig.proxy.stats.toTargets >= 1L }
+                }
                 assertEquals(1, rig.proxy.stats.toTargets)
+                assertEquals(1, rig.proxy.stats.droppedRefusedAsTooLarge)
                 assertEquals(1, rig.proxy.activeTunnels.value)
                 // an instant check is sound here: "next" was echoed through the same socket after the refusal (one coroutine
                 // handles the client's datagrams in order), and nothing else ends the tunnel before t.close() but the idle
@@ -819,8 +824,13 @@ class ConnectUdpTest {
                 t.send("next".encodeToByteArray())
                 assertContentEquals("next".encodeToByteArray(), withTimeout(5.seconds) { got.receive() })
                 assertContentEquals("echo:next".encodeToByteArray(), withTimeout(5.seconds) { t.payloads.first() })
-                assertEquals(1, rig.proxy.stats.droppedRefusedAsTooLarge)
+                // counted once the send returns, which the target (and its echo) need not wait for
+                withTimeout(5.seconds) {
+                    rig.proxy.impl.changes
+                        .first { rig.proxy.stats.toTargets >= 1L }
+                }
                 assertEquals(1, rig.proxy.stats.toTargets)
+                assertEquals(1, rig.proxy.stats.droppedRefusedAsTooLarge)
                 t.close()
             }
         }

@@ -114,9 +114,9 @@ class ClientConnectUdpProxyTest {
                     assertEquals("hello over HTTP/3", c.get("https://127.0.0.1:$targetPort/").bodyAsText())
                 }
                 assertEquals(2, served.load())
-                assertEquals(1, proxy.stats.tunnelsOpened)
                 // closing the client closed the tunnelled connection, its tunnel and its connection to the proxy
                 kotlinx.coroutines.withTimeout(10.seconds) { proxy.activeTunnels.first { it == 0 } }
+                assertEquals(1, proxy.stats.tunnelsOpened)
                 assertTrue(proxy.stats.toTargets > 0 && proxy.stats.fromTargets > 0, "${proxy.stats}")
             }
         }

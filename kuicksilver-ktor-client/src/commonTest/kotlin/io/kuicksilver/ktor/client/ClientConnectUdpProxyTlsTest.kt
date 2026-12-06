@@ -39,6 +39,7 @@ import io.kuicksilver.tls.TlsRole
 import io.kuicksilver.tls.TrustConfig
 import io.kuicksilver.tls.VerifyReason
 import io.kuicksilver.tls.tlsConfig
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
@@ -496,6 +497,8 @@ class ClientConnectUdpProxyTlsTest {
                     assertIs<ConnectTimeoutException>(e, "$e")
                 }
                 assertTrue(hellos.load() > 0, "the ::1 proxy got no ClientHello")
+                // a silent target: the tunnel's count comes after its 2xx went out, before the tunnel ends
+                withTimeout(10.seconds) { proxy.activeTunnels.first { it == 0 } }
                 assertEquals(1, proxy.stats.tunnelsOpened, "the tunnel's CONNECT did not reach the proxy")
             } finally {
                 bad.closeAndJoin()
@@ -704,6 +707,8 @@ class ClientConnectUdpProxyTlsTest {
                     }).use { c ->
                         assertFailsWith<Throwable> { c.get("https://127.0.0.1:${silentTarget.localAddress.port}/").bodyAsText() }
                     }
+                    // a silent target: the tunnel's count comes after its 2xx went out, before the tunnel ends
+                    withTimeout(10.seconds) { proxy.activeTunnels.first { it == 0 } }
                     assertEquals(1, proxy.stats.tunnelsOpened)
                     val all = heard.heard.load()
                     assertTrue(all.none { it.stage == ConnectStage.NameLookup }, "a bare NameLookup report: $all")
