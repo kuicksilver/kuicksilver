@@ -31,6 +31,7 @@ import kotlinx.coroutines.channels.ChannelResult
 import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.atomics.AtomicBoolean
@@ -719,7 +720,8 @@ private class OwnCloseWatch(
  * half-close, close_notify, END_STREAM, a FIN), before the server closed its side. RFC 6455 section 7.1.1: the server
  * "SHOULD initiate a TCP Close immediately, and when a client is instructed to do the same, it SHOULD wait for a TCP Close
  * from the server". The engine ends [out] itself once the session ended ([WebSocketLifetime.invokeOnEnd]). [endRequested]
- * says the writer ended in order (its last frames flushed); [cancel] still reaches [out] at once.
+ * says the writer ended in order (its last frames flushed and, with [delivered], delivered); [cancel] still reaches [out]
+ * at once.
  */
 @OptIn(io.ktor.utils.io.InternalAPI::class)
 internal class HeldTransportEnd(
@@ -766,8 +768,9 @@ internal class HeldTransportEnd(
         out.flush()
         // once: after a held end the writer's delivery was waited for at its end already ([writerDoneHeld]); the Pongs
         // written since go with the flush above. A held end that ends while that wait is still on (the Pongs' close wait
-        // passing first, the server's Close) waits for the same delivery: the Close has not left before it returns
-        awaitDelivered()
+        // passing first, the server's Close) waits for it to end; one after the writer's wait was cancelled (the session
+        // cut) ends at once and not in order: the Close did not leave
+        if (!awaitDelivered(byWriter = false)) return
         endRequested = true
         // in order only: a transport that failed under the writer did not take its Close
         if (out.closedCause == null) lifetime?.writerEnded()
@@ -781,27 +784,39 @@ internal class HeldTransportEnd(
     override suspend fun writerDoneHeld() {
         count()
         out.flush()
-        awaitDelivered()
+        awaitDelivered(byWriter = true)
         if (out.closedCause == null) lifetime?.writerEnded()
     }
 
     /**
-     * Waits for [delivered] once: the first caller waits, a caller meanwhile waits for that same wait, and a caller after it
-     * returns at once. Delivery counts as done only once [delivered] returned: marked before it, a [flushAndClose] racing
-     * [writerDoneHeld] skipped the wait and reported a Close still queued in front of the transport as written. A wait
-     * that failed or was cancelled is waited for again by the next caller.
+     * Waits for [delivered] once, true once it returned. A caller that comes while another waits waits for the lock, then
+     * returns at once if that wait returned, or waits itself if it failed. Delivery counts as done only once [delivered]
+     * returned: marked before it, a [flushAndClose] racing [writerDoneHeld] skipped the wait and reported a Close still
+     * queued in front of the transport as written. The writer's wait cancelled (the session cut at its close wait, the
+     * engine's cleanup) is not waited for again: false, so the held end that follows does not keep a cut transport for
+     * another close wait (over HTTP/1.1 the wait is a poll that ends only when the kernel took the bytes).
      */
-    private suspend fun awaitDelivered() {
-        val wait = delivered ?: return
-        if (deliveredOnce) return
+    private suspend fun awaitDelivered(byWriter: Boolean): Boolean {
+        val wait = delivered ?: return true
+        if (deliveredOnce) return true
         deliveryLock.withLock {
-            if (deliveredOnce) return
-            wait(handed)
+            if (deliveredOnce) return true
+            if (writerWaitCancelled) return false
+            try {
+                wait(handed)
+            } catch (e: CancellationException) {
+                if (byWriter) writerWaitCancelled = true
+                throw e
+            }
             deliveredOnce = true
+            return true
         }
     }
 
-    private val deliveryLock = kotlinx.coroutines.sync.Mutex()
+    private val deliveryLock = Mutex()
+
+    /** The writer's wait for [delivered] was cancelled: the held end does not wait for it again ([awaitDelivered]). */
+    @kotlin.concurrent.Volatile private var writerWaitCancelled = false
 
     /** [delivered] returned: [flushAndClose] does not wait for it again. */
     @kotlin.concurrent.Volatile private var deliveredOnce = false

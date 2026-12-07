@@ -184,8 +184,9 @@ public fun ByteWriteChannel.abandonWebSocketOutputHold() {
 public interface WebSocketHeldOutput {
     /**
      * The writer ended its channel after its Close and the end is held: everything it wrote was flushed. Called outside
-     * the Pongs' lock. A transport that waits for what it took to be delivered waits here, once: the `flushAndClose` that
-     * ends the held end later does not wait for it again.
+     * the Pongs' lock. A transport that waits for what it took to be delivered waits here, once: a `flushAndClose` of the
+     * held end that comes while this wait is on waits for it to end, under the Pongs' lock (bounded by the hold's close
+     * wait; a transport that takes nothing more takes no Pong either), one after it returned does not wait again.
      */
     public suspend fun writerDoneHeld()
 }
@@ -311,7 +312,8 @@ private class OutputGuard(
         if (!locked { closeLocked() }) return
         // the writer is done (its Close written) and the end is held: a transport that counts on its end learns it now, not
         // when the held end goes. Outside the lock, so the Pongs are not held behind a transport that takes its time to
-        // deliver (HTTP/2: until the stream took the Close)
+        // deliver (HTTP/2: until the stream took the Close); only a held end that ends while this wait is on waits for it
+        // under the lock ([WebSocketHeldOutput.writerDoneHeld])
         try {
             (output as? WebSocketHeldOutput)?.writerDoneHeld()
         } catch (e: kotlinx.coroutines.CancellationException) {

@@ -572,4 +572,35 @@ class WebSocketLifetimeTest {
             assertTrue(held.endRequested)
             assertEquals(1, waits.load(), "the delivery is waited for once")
         }
+
+    /**
+     * The writer's delivery wait cancelled (the session cut at its close wait while the server's Close had come and the
+     * held end waited behind it): the held end ends at once and not in order. It waited for the delivery again, which over
+     * HTTP/1.1 ends only once the kernel took the bytes, and so kept the cut transport for up to one more close wait.
+     */
+    @Test fun negative_aHeldEndAfterTheWritersCancelledDeliveryDoesNotWaitAgain(): Unit =
+        runBlocking {
+            val entered = CompletableDeferred<Unit>()
+            val waits = AtomicInt(0)
+            val held =
+                HeldTransportEnd(
+                    io.ktor.utils.io
+                        .ByteChannel(),
+                    null,
+                ) { _ ->
+                    waits.addAndFetch(1)
+                    entered.complete(Unit)
+                    kotlinx.coroutines.awaitCancellation()
+                }
+            val writer = launch { held.writerDoneHeld() }
+            entered.await()
+            val end = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { held.flushAndClose() }
+            writer.cancel()
+            withTimeout(10.seconds) {
+                writer.join()
+                end.join()
+            }
+            assertFalse(held.endRequested, "a Close that never left was taken as ended in order")
+            assertEquals(1, waits.load(), "the held end waited for the delivery again")
+        }
 }
