@@ -31,6 +31,7 @@ import kotlinx.coroutines.channels.ChannelResult
 import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicReference
@@ -764,8 +765,9 @@ internal class HeldTransportEnd(
         count()
         out.flush()
         // once: after a held end the writer's delivery was waited for at its end already ([writerDoneHeld]); the Pongs
-        // written since go with the flush above
-        if (!deliveredOnce) delivered?.invoke(handed)
+        // written since go with the flush above. A held end that ends while that wait is still on (the Pongs' close wait
+        // passing first, the server's Close) waits for the same delivery: the Close has not left before it returns
+        awaitDelivered()
         endRequested = true
         // in order only: a transport that failed under the writer did not take its Close
         if (out.closedCause == null) lifetime?.writerEnded()
@@ -779,12 +781,29 @@ internal class HeldTransportEnd(
     override suspend fun writerDoneHeld() {
         count()
         out.flush()
-        deliveredOnce = true
-        delivered?.invoke(handed)
+        awaitDelivered()
         if (out.closedCause == null) lifetime?.writerEnded()
     }
 
-    /** [writerDoneHeld] ran: [delivered] is not waited for again by [flushAndClose]. */
+    /**
+     * Waits for [delivered] once: the first caller waits, a caller meanwhile waits for that same wait, and a caller after it
+     * returns at once. Delivery counts as done only once [delivered] returned: marked before it, a [flushAndClose] racing
+     * [writerDoneHeld] skipped the wait and reported a Close still queued in front of the transport as written. A wait
+     * that failed or was cancelled is waited for again by the next caller.
+     */
+    private suspend fun awaitDelivered() {
+        val wait = delivered ?: return
+        if (deliveredOnce) return
+        deliveryLock.withLock {
+            if (deliveredOnce) return
+            wait(handed)
+            deliveredOnce = true
+        }
+    }
+
+    private val deliveryLock = kotlinx.coroutines.sync.Mutex()
+
+    /** [delivered] returned: [flushAndClose] does not wait for it again. */
     @kotlin.concurrent.Volatile private var deliveredOnce = false
 
     private fun count() {

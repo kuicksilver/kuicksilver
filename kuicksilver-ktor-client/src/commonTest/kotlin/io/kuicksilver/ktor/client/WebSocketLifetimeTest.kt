@@ -536,4 +536,40 @@ class WebSocketLifetimeTest {
                 after.await()
             }
         }
+
+    /**
+     * A held end that ends while the writer's delivery wait is still on (the Pongs' close wait passed first, or the server's
+     * Close came) waits for that same delivery: it skipped it, the engine took a Close still queued in front of a kernel
+     * that took nothing as written and did not cut the session at its close wait (gate, ClientWebSocketCloseOrderTest over
+     * TLS on an emulator). Without the fix the end returns at once, before the delivery.
+     */
+    @Test fun negative_aHeldEndRacingTheWritersDeliveryWaitsForIt(): Unit =
+        runBlocking {
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val waits = AtomicInt(0)
+            val held =
+                HeldTransportEnd(
+                    io.ktor.utils.io
+                        .ByteChannel(),
+                    null,
+                ) { _ ->
+                    waits.addAndFetch(1)
+                    entered.complete(Unit)
+                    release.await()
+                }
+            val writer = launch { held.writerDoneHeld() }
+            entered.await()
+            // undispatched: without the fix the end runs to its end right here, it has nothing else to wait for
+            val end = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { held.flushAndClose() }
+            assertTrue(end.isActive, "the held end did not wait for the writer's delivery")
+            assertFalse(held.endRequested, "the end was requested before the delivery")
+            release.complete(Unit)
+            withTimeout(10.seconds) {
+                writer.join()
+                end.join()
+            }
+            assertTrue(held.endRequested)
+            assertEquals(1, waits.load(), "the delivery is waited for once")
+        }
 }

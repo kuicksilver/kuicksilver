@@ -2169,6 +2169,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client WebSockets (HTTP/1.1, HTTP/2, HTTP/3): a session whose own Close still waited in front of a transport that
+  took nothing more is now cut at its close wait when the engine is closed. When the frame guard's held end ended while
+  the writer was still waiting for its Close to leave (the close wait for Pongs passing first, or the server's Close), the
+  end skipped that wait and the engine counted the Close as written: it ended the transport as after an orderly session
+  (a second's grace, close_notify or END_STREAM/FIN) instead of resetting it at the close wait.
 - Accelerated UDP socket (`KslUdpSocket`, all platforms): a `close()` racing a `shutdown()` or another `close()` from
   another thread no longer frees the native socket before the first one's native shutdown has run. The shutdown was
   counted as inside the socket only after it had set its flag, so the other call could free the object under it, and
