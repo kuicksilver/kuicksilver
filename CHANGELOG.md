@@ -2169,6 +2169,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor engines on Android (TCP): a closed socket's release round no longer kills the engines' selector on Linux kernels
+  before 4.1 (e.g. Android 7 devices). The round's waker was the sink of a pipe, closed while still registered; NIO moves
+  a dead descriptor (`/dev/null` on Android) onto such a descriptor with `dup2`, and an old kernel can report `POLLNVAL`
+  for it to a `poll` running at that moment. The pipe sink then threw `Error("POLLNVAL detected")` from the selection, and every TCP connection of the engine
+  failed from then on. The waker is now a datagram channel, which reports the key not ready instead (a pipe only where no
+  datagram channel opens).
 - Ktor client WebSockets (HTTP/1.1, HTTP/2, HTTP/3): a session whose own Close still waited in front of a transport that
   took nothing more is now cut at its close wait when the engine is closed. When the frame guard's held end ended while
   the writer was still waiting for its Close to leave (the close wait for Pongs passing first, or the server's Close), the

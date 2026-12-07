@@ -475,10 +475,10 @@ internal class KslNioServerSocket(
  * one kept its descriptor (its peer's writes were still taken). A listener closed on an idle selector after an accept
  * was given up refused connections at once when tried (ktor's server socket), so [KslNioServerSocket] does not ask for it.
  *
- * The selection is asked for with an interest that is ready at once: WRITE on the sink of a new pipe (a datagram
- * channel where a pipe cannot be opened). Requests are coalesced per selector: one round runs at a time, and a request
+ * The selection is asked for with an interest that is ready at once: WRITE on a new datagram channel (the sink of a pipe
+ * where none can be opened, see [openWaker]). Requests are coalesced per selector: one round runs at a time, and a request
  * made while one runs gets one more round after it (a round deregisters only the keys cancelled before it starts), so
- * closing many sockets at once costs a few rounds, not one pipe each. The waker's own key is deregistered by the next
+ * closing many sockets at once costs a few rounds, not one waker each. The waker's own key is deregistered by the next
  * selection in turn: at most one waker waits per idle selector. A round that cannot open any waker is counted
  * ([releaseFailures]); the closed channels then wait for the selector's next selection, as before.
  */
@@ -540,7 +540,7 @@ internal fun SelectorManager.releaseStateForTest(): ReleaseState? = synchronized
 /** The release state of each selector, dropped with the selector. */
 private val releaseStates = java.util.WeakHashMap<SelectorManager, ReleaseState>()
 
-/** Release rounds that could open no waker (no pipe and no datagram channel: descriptors exhausted). */
+/** Release rounds that could open no waker (no datagram channel and no pipe: descriptors exhausted). */
 internal val releaseFailures = AtomicLong()
 
 /**
@@ -640,14 +640,26 @@ internal suspend fun selectorIsClosed(selector: SelectorManager): Boolean {
 /** How long [selectorIsClosed] waits for its selection. */
 private val SELECTOR_PROBE_TIMEOUT: Duration = 5.seconds
 
-/** A channel writable at once and never written: the sink of a pipe whose source is closed, or a datagram channel; null when none opens. */
-private fun openWaker(selector: SelectorManager): SelectableChannel? =
-    runCatching<SelectableChannel> {
-        val pipe = selector.provider.openPipe()
-        pipe.source().close() // never registered: closed at once
-        pipe.sink()
-    }.recoverCatching { selector.provider.openDatagramChannel() } // a datagram channel is writable at once too
-        .getOrNull()
+/**
+ * A channel writable at once and never written: a datagram channel, or the sink of a pipe whose source is closed where no
+ * datagram channel opens; null when neither does.
+ *
+ * Not a pipe first: the waker is closed while still registered, and closing a registered channel moves a dead descriptor
+ * (`/dev/null` on Android) onto its own with `dup2` (`FileDispatcherImpl.preClose0`). On a Linux kernel before 4.1 (Android
+ * 7 devices, among others) a `poll` running across that `dup2` can find the replaced file's reference count already zero
+ * and take the descriptor for closed instead of retrying (fixed by "fs/file.c: __fget() and dup2() atomicity rules"): it
+ * reports `POLLNVAL`. A pipe's sink then throws `Error("POLLNVAL detected")` from the selection
+ * (`SinkChannelImpl.translateReadyOps`), which kills the selector and every connection on it; a datagram channel reports
+ * the key not ready and the next selection goes on. Android's selector is the one exposed: it polls, where desktop Linux
+ * JVMs use epoll, which does not report `POLLNVAL`.
+ */
+internal fun openWaker(selector: SelectorManager): SelectableChannel? =
+    runCatching<SelectableChannel> { selector.provider.openDatagramChannel() }
+        .recoverCatching {
+            val pipe = selector.provider.openPipe()
+            pipe.source().close() // never registered: closed at once
+            pipe.sink()
+        }.getOrNull()
 
 /** One selection on [selector]: WRITE on a waker channel, ready at once; bounded, for a selector that closes meanwhile. */
 private suspend fun selectOnce(

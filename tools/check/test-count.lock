@@ -3534,6 +3534,8 @@ kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.KtorVersionPoli
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.ReadLoopCancellationTest.negative_aCancelledTcpReadLoopFailsTheReadSide
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.ReadLoopCancellationTest.negative_aCancelledTlsRelayFailsTheReadSide
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.ReleaseCoalescingTest.negative_manyClosesRunOneRoundAtATime
+kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.ReleaseWakerTest.negative_theWakerIsNotAPipeSink
+kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.ReleaseWakerTest.theWakerIsSelectedAtOnce
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.SelectorClosedTest.aCloseOfTheSelectorIsNoDeath
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.SelectorClosedTest.aFailedWaitOnALiveSelectorPassesAsItIs
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.SelectorClosedTest.anAcceptOnAListenerClosedBeforeItsSelectorFailsWithAnIOException
