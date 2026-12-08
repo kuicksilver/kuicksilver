@@ -10,8 +10,8 @@
 #
 # Two channels, decided by resolve:
 #   release  a published release (not a prerelease), or by hand with `version`: build checks out the tag and builds the
-#            version's guide and API reference (tools/docs/site.sh <version>) on the macOS image with the pinned Xcode,
-#            like build.yml's apple job, with the mingw OpenSSL that openssl-mingw builds in Docker as build.yml does.
+#            version's guide and API reference (tools/docs/site.sh <version>, with this workflow's site.py and
+#            site.sh) on the macOS image with the pinned Xcode, like build.yml's apple job, with the mingw OpenSSL that openssl-mingw builds in Docker as build.yml does.
 #   dev      after every successful build.yml run of a push to main in this repository (workflow_run), or by hand with
 #            `ref` (a tag or a full commit SHA on main): /dev/ is replaced with that commit's snapshot. Its guide and API
 #            reference are not rebuilt: build.yml's apple job already builds them as its documentation gate
@@ -181,6 +181,24 @@ jobs:
         with:
           name: openssl-mingw-x64
           path: build/openssl/mingw-x64
+      # the site generator of this workflow's commit, not the tag's: a version built again by hand (workflow_dispatch from
+      # main) gets the current page layout, while its guide, API reference and api-baseline stay those of the tag.
+      # site.py is standard-library Python, site.sh only its driver; a tag without docs/guide/nav.toml takes the
+      # workflow's, and site.py fails the build if that list does not match the tag's guide pages exactly
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: site-tools
+          sparse-checkout: |
+            tools/docs
+            docs/guide/nav.toml
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: 'pages: the site generator of this workflow'
+        run: |
+          cp site-tools/tools/docs/site.py site-tools/tools/docs/site.sh tools/docs/
+          [ -f docs/guide/nav.toml ] || cp site-tools/docs/guide/nav.toml docs/guide/nav.toml
+          rm -rf site-tools
       - name: 'pages: markdown-it-py (tools/docs/requirements.txt, pinned by hash)'
         run: |
           python3 -m venv "$RUNNER_TEMP/docs-venv"

@@ -262,7 +262,8 @@ Done for the project in October 2026, kept here so it can be repeated for a new 
 8. Interop images: after the tag is pushed, *Actions → interop-image → Run workflow* on the tag `v<version>` publishes
    the two QUIC Interop Runner endpoint images to GHCR ([below](#interop-images-on-ghcr)).
 9. Documentation site (from 0.3.0): publishing the GitHub release (not a prerelease) starts `.github/workflows/pages.yml`, which builds the
-   guide and the API reference of the tag (`tools/docs/site.sh <version>`), adds them to the `gh-pages` branch under
+   guide and the API reference of the tag (`tools/docs/site.sh <version>`, with the page layout of the workflow's own
+   `tools/docs/site.py`, so a version built again by hand from `main` gets the current layout), adds them to the `gh-pages` branch under
    `/<version>/` (earlier versions stay), points `/latest/` at the newest final release, rewrites what depends on the
    set of versions (the landing page with its install lines and version table, each version's `index.html` and
    search index, the version switcher in every version's page headers; `tools/docs/site.py index`) and deploys the
