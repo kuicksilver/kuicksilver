@@ -40,13 +40,13 @@ h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
 </head>
 <body>
 <header><a class="name" href="../../index.html">Kuicksilver</a><span class="version">0.3.0-SNAPSHOT</span><a href="../../index.html">Home</a> <a href="../guide/index.html">Guide</a> <a href="../api/index.html">API reference</a></header>
-<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>822f22797d3a188bc61afd6631f50a7db5bc8be0</code> (2026-12-04T21:28:35Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>28d593d998d4b7655548567804f090880b79ae95</code> (2026-12-07T20:02:30Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
 <div class="layout"><nav class="pages"><ul><li><a href="index.html">Guide</a></li><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li><li><a href="server.html">Ktor server engine</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="zero-rtt.html">0-RTT</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="glossary.html">Glossary</a></li><li><a href="configuration.html">Configuration reference</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li class="current"><a href="building.html">Building from source</a></li></ul></nav><main>
 <h1 id="building-from-source">Building from source</h1>
 <p><strong>What this page is for.</strong> It is for the person who builds Kuicksilver from a checkout instead of taking it from Maven
 Central: a snapshot of <code>main</code>, a patched copy, or a build with their own compiler and flags for the native code (for
 example to add hardening flags a distribution requires).</p>
-<p><strong>Before you start.</strong> The tools the build needs are listed in <a href="https://github.com/kuicksilver/kuicksilver/blob/822f22797d3a188bc61afd6631f50a7db5bc8be0/CONTRIBUTING.md#building">CONTRIBUTING.md, Building</a>:
+<p><strong>Before you start.</strong> The tools the build needs are listed in <a href="https://github.com/kuicksilver/kuicksilver/blob/28d593d998d4b7655548567804f090880b79ae95/CONTRIBUTING.md#building">CONTRIBUTING.md, Building</a>:
 a JDK, a C compiler, Docker for the Linux and Windows native code, the Android NDK for the AAR and, on macOS, Xcode for
 the Apple targets. The NDK's <code>llvm-ar</code> writes the Apple builds' intermediate archives (<code>build/openssl/&lt;target&gt;</code>, which the
 double build compares): Xcode's <code>ranlib</code> leaves uninitialised bytes in an archive's index. The archives a klib ships are
@@ -85,7 +85,7 @@ rewritten by the NDK's <code>llvm-objcopy</code> in any case, so this changes no
 </tbody>
 </table>
 <p>To publish a build into the local Maven repository, run <code>./gradlew --max-workers=2 publishToMavenLocal</code> (every target),
-or the JVM-only variant in <a href="https://github.com/kuicksilver/kuicksilver/blob/822f22797d3a188bc61afd6631f50a7db5bc8be0/docs/install.md#versions">Install</a>.</p>
+or the JVM-only variant in <a href="https://github.com/kuicksilver/kuicksilver/blob/28d593d998d4b7655548567804f090880b79ae95/docs/install.md#versions">Install</a>.</p>
 <h2 id="your-compiler-and-flags">Your compiler and flags</h2>
 <p>The native build scripts take the standard variables from the environment and <strong>add</strong> them to their own flags; they
 never replace the project's flags with yours:</p>
@@ -157,7 +157,7 @@ build (<code>tools/clean-build-env.sh</code> lists them: the variables above, <c
 know of; one found later is added there), and the hosted jobs that
 build the libraries a release reuses fail if one is set (the pinned NDK's LLVM tools their setup names, and an
 <code>SDKROOT</code> that is the selected Xcode's macOS SDK, give the same build and pass). A build with your own flags is therefore not byte-identical to
-a release, and comparing it with one (<a href="https://github.com/kuicksilver/kuicksilver/blob/822f22797d3a188bc61afd6631f50a7db5bc8be0/docs/verifying.md">verifying.md</a>) is expected to differ.</li>
+a release, and comparing it with one (<a href="https://github.com/kuicksilver/kuicksilver/blob/28d593d998d4b7655548567804f090880b79ae95/docs/verifying.md">verifying.md</a>) is expected to differ.</li>
 <li><strong>Tests.</strong> <code>tools/check/native-flags-test.sh</code> checks all of the above (it runs in the gate's reproducibility step).
 The C tests (<code>tools/c-test.sh</code>) are a test build with sanitizers: they honour <code>CC</code>, and take extra flags as their
 second argument instead of <code>CFLAGS</code>.</li>
