@@ -281,7 +281,7 @@ share of controlled resources; this applies both to sending data and to opening 
   by ascending id), so a session that keeps sending does not hold a newer session's data back however much lower its
   stream IDs are (`stream.StreamManagerGapsTest.negative_groupsOfOneUrgencyTakeTurnsAndKeepTheirOrderWithin`,
   `.negative_aMixedGroupTakesOneTurnPerRound`,
-  `webtransport.WebTransportServerSessionsTest.negative_aSessionJoiningAFullBufferWritesAtOnce`). **Deviation, chosen:**
+  `webtransport.WebTransportServerSessionsTest.negative_aSessionJoiningAFullBufferWritesAtOnce`). **Deviation from RFC 9218, chosen** (recorded as 🔶 in its [row](9218.md#priorities-transport-part-the-scheduler)):
   between sessions this sets aside RFC 9218 §10's "Non-incremental responses of the same urgency SHOULD be served by
   prioritizing bandwidth allocation in ascending order of the stream ID" in favour of this draft's §8 SHOULD ("a fairness
   scheme that ensures that each session that shares a transport connection gets a reasonable share of controlled

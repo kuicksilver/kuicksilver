@@ -132,7 +132,7 @@ its own `handshakeTimeout` ended (the Ktor server sets it with `http3 { quic { h
 | Heavy loss on the first flight (radio links, a peer using `X25519MLKEM768`, whose first flights span two datagrams) | the qlog shows Initial retransmissions at 1 s, 2 s, 4 s | lower `quicConfig { expert { initialRtt } }` (default 333 ms, at most 10 s), see [QUIC: Configuration](quic.md#configuration); a client endpoint that already finished a connection to the same server address starts from its last smoothed RTT on its own |
 | The client's platform verifier waits on slow OCSP or AIA fetches (`TrustConfig.Platform` on Apple and Windows) | the handshake stalls after the server's certificate arrives (qlog) | allow the verifier's network access, or verify against `AnchoredCa` |
 | The server's answers leave from another address than the one the client sent to (a host with several addresses, a floating IP, a VIP for direct server return, with the portable socket or before 0.3.0) | `tcpdump` on the server shows answers whose source differs from the destination of the client's Initials; TCP to the same address works | bind the connector's `host` to that address, or use the accelerated socket ([Deploying: Reply addresses](deployment.md#reply-addresses)) |
-| Many clients behind one source address (a source NAT, `kube-proxy` with `externalTrafficPolicy: Cluster`, a UDP proxy) hit the stateless answer limit, 8 per second per address | `statelessRateLimited` grows while Retry packets or refusals are due; only some clients fail | keep the client addresses (`externalTrafficPolicy: Local`); the Ktor server engine does not let you change that limit ([Deploying: Kubernetes](deployment.md#kubernetes)) |
+| Many clients behind one source address (a source NAT, `kube-proxy` with `externalTrafficPolicy: Cluster`, a UDP proxy) hit the stateless answer limit, 8 per second per address | `statelessRateLimited` grows while Retry packets or refusals are due; only some clients fail | keep the client addresses (`externalTrafficPolicy: Local`), or raise `http3 { endpoint { expert { statelessPerAddressPerSecond } } }` (experimental) ([Deploying: Kubernetes](deployment.md#kubernetes)) |
 | A tunnel or link on the path drops 1200-byte UDP datagrams (every client Initial datagram is at least 1200 bytes, RFC 9000 section 14.1) | small UDP gets through, `tcpdump` on the client shows Initials going out and nothing back, or the server sees none | fix the tunnel's MTU: QUIC cannot run below 1200 bytes; after the handshake a smaller path is [black-hole detection](#transfers-stall-over-a-vpn-or-tunnel-mtu-black-hole)'s case |
 | The server's UDP port is closed and the network answers with ICMP unreachable | `tcpdump` on the client shows the ICMP answer | the server's listener ([The server serves HTTP/1.1 or HTTP/2 but no HTTP/3](#the-server-serves-http11-or-http2-but-no-http3)); Kuicksilver does not report ICMP yet, so the client waits for its timeout (`fallback = UdpUnreachable` is reserved for it) |
 
@@ -492,8 +492,8 @@ loops are not held up. Use fewer loops than cores and keep blocking work off the
 
 ### Windows
 
-- The accelerated socket is Winsock with `SO_EXCLUSIVEADDRUSE`: a port another socket holds is refused, and only one
-  loop per port runs. ECN needs a Windows that accepts `IP_ECN` (probed when the socket opens, verified on Windows 11); USO/URO are used where Windows grants them
+- The accelerated socket is Winsock with `SO_EXCLUSIVEADDRUSE`: a port another socket holds is refused, and one socket serves the
+  port: `loops` above 1 share it ([Several loops on one port](quic.md#several-loops-on-one-port)). ECN needs a Windows that accepts `IP_ECN` (probed when the socket opens, verified on Windows 11); USO/URO are used where Windows grants them
   (`DatagramIo.capabilities` tells).
 - A wildcard bind (`0.0.0.0` or `::`) is dual-stack; on a host without IPv6, `0.0.0.0` falls back to an IPv4 socket.
 - `TrustConfig.Platform` verifies with CryptoAPI and the Windows root store, fetching missing intermediates through
@@ -513,7 +513,7 @@ loops are not held up. Use fewer loops than cores and keep blocking work off the
   `NSBonjourServices` for Bonjour); without it the system blocks the traffic. Loopback and Internet traffic need
   neither.
 - **App Transport Security** does not apply to Kuicksilver's own sockets.
-- One endpoint loop per port; no GSO/GRO on Darwin.
+- One socket per port (several loops share it); no GSO/GRO on Darwin.
 - See [iOS](ios.md#networking-rules-on-ios) for NAT64, backgrounding and the device checklist.
 
 ### Android
@@ -718,7 +718,7 @@ its permissions instead. The same message comes when the file holds two keys.
 Since 0.3.0 the server engine serves HTTP/2 on its TLS connectors by default: their ALPN offers `h2`, then `http/1.1`,
 so every client that offers both (browsers, curl, OkHttp, the JDK's client, Kuicksilver's) gets HTTP/2 where 0.2 gave
 it HTTP/1.1 ([HTTP/2 on the server](server.md#http2-on-the-server)). Plain connectors and h2c are unchanged. Signs
-of it: `call.request.httpVersion` is `HTTP/2.0`, access logs and metrics show `h2`
+of it: `call.request.httpVersion` is `HTTP/2`, access logs and metrics show `h2`
 (`HTTP_2_0` in `connectionOpened` of the server's event listener).
 
 - To serve HTTP/1.1 alone again, for a middlebox or a client whose HTTP/2 is broken: `http2 { enabled = false }`
@@ -800,7 +800,7 @@ listener tells the same story as it happens; check `KuicksilverEventListener.pro
 | `ExistingConnection` | an HTTP/3 connection to the origin was already open and carries the call |
 | `WebSocket` | a WebSocket goes over TCP until the origin has an HTTP/3 connection that allows Extended CONNECT (RFC 9220): over an HTTP/2 connection of the origin that is open already and whose server allows Extended CONNECT (RFC 8441; `response.version` is `HTTP_2_0`), else over HTTP/1.1 |
 | `Fallback` | HTTP/3 failed for this request and it is repeated over TCP; `fallback` says why ([the `FallbackReason` table](#the-ktor-client-never-uses-http3-or-stops-using-it)) |
-| `HttpsRecord` | an endpoint of the origin's HTTPS record (`http3 { httpsRecords }`) that offers one transport only: TCP (its ALPN set has no `h3`), or HTTP/3 without TCP (`no-default-alpn`), so nothing raced |
+| `HttpsRecord` | an endpoint of the origin's HTTPS record (`network { httpsRecords }`) that offers one transport only: TCP (its ALPN set has no `h3`), or HTTP/3 without TCP (`no-default-alpn`), so nothing raced |
 
 `response.kuicksilverDiagnostics?.fallback` (`FallbackReason`, also `fallback=` in the engine's log line) names the cause
 when a call that could have used HTTP/3 went over TCP; `null` when it went over HTTP/3. Every value:
@@ -980,7 +980,7 @@ means the option was set for a port Ktor's own `sslConnector` (`-sslPort`) serve
 ### A chunked body fails with "Whitespace before the end of a chunk size line"
 
 The peer wrote a chunk-size line with SP or HTAB right before its CRLF (`5 \r\n`). RFC 9112 section 7.1 allows
-whitespace in that line only before the `;` of a chunk extension and around its `=`; since 0.2.1 both engines refuse
+whitespace in that line only before the `;` of a chunk extension and around its `=`; since 0.3.0 both engines refuse
 any other (the server with 400, the client by failing the response), because a recipient that reads such a line
 otherwise than an intermediary is open to request smuggling. Fix the peer: it is out of the grammar, even where other
 implementations tolerate it.

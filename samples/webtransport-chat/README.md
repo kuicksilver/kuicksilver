@@ -31,7 +31,7 @@ Each member is one WebTransport session on `/chat`, and the sample uses both of 
 | File | What it shows |
 |---|---|
 | `src/commonMain/.../ChatProtocol.kt` | the lines, the datagram, the close codes, the limits |
-| `src/commonMain/.../ChatServer.kt` | `embeddedServer(Kuicksilver) { tlsConnector(...); webTransport = true }`, the `webTransport(path, protocols)` route, `acceptBidi`, `receiveDatagram`, `close(code, reason)` |
+| `src/commonMain/.../ChatServer.kt` | `embeddedServer(Kuicksilver) { tlsConnector { ... }; http3 { webTransport { enabled = true } } }`, the `webTransport(path, protocols)` route, `acceptBidi`, `receiveDatagram`, `close(code, reason)` |
 | `src/commonMain/.../ChatClient.kt` | `HttpClient.webTransport(url, protocols)`, `openBidi`, `trySendDatagram`, `drainRequested`, `closed` |
 | `src/commonMain/.../ChatTls.kt`, `SampleCa.kt` | the client's trust: the sample CA from PEM text, and nothing secret |
 | `src/jvmMain/.../ServerIdentity.kt`, `SampleServerPem.kt` | the server's identity from PEM files, the public test identity as the loopback fallback |

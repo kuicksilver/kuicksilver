@@ -184,7 +184,8 @@ therefore sets `ITSAppUsesNonExemptEncryption` to `true`:
   triggers the iOS local network prompt. Declare `NSLocalNetworkUsageDescription`, and `NSBonjourServices` for every
   service type you browse or advertise (`_kuicksilver._udp` in the sample). Loopback and Internet traffic need neither.
 - **Servers are foreground only.** A QUIC server on iOS works (bind `::` for dual-stack), but the system suspends the
-  app, and with it the socket, shortly after it leaves the screen. Use `loops = 1`.
+  app, and with it the socket, shortly after it leaves the screen. One endpoint loop (`loops = 1`, the default) is
+  enough for an app's server.
 - **IPv6-only networks.** App Review tests on a NAT64 network. Bind `::` and connect by host name: the endpoint
   resolves the name once, and on NAT64 the system resolver synthesises an IPv6 address for an IPv4-only host. Do not
   hard-code IPv4 literals.

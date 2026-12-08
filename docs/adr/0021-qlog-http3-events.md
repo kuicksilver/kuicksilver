@@ -33,6 +33,8 @@ a trace the endpoint loop owns, and what a trace may contain, since HTTP fields 
   `initiator` for `owner`, `frame_type_bytes` for `frame_type_value`, `header_fields` for `headers`); mixing the two in
   one file would give a trace no tool reads whole. qvis, the viewer these traces are for, reads 0.3 (quic-go and Go's
   x/net write `qlog_version` 0.3 for that reason). The move to the current drafts is one change for both layers, later.
+  *Amended in 0.3.0:* capsules, for which -04 has no event, are written as h3-events-14's `http:capsule_created` and
+  `http:capsule_parsed` (section 6; type and lengths only, never the value), the one exception to the -04 set.
 - **Names as the draft's CDDL gives them.** `stream_type_set` has `stream_type` and, for an unknown type,
   `stream_type_value` (h3-events-04 section 4.3); an unknown frame has `frame_type_value` (section 5.2.9); a reserved
   (GREASE) frame has its `length` only (section 5.2.8); `qpack:state_updated` counts `current_insert_count` (section

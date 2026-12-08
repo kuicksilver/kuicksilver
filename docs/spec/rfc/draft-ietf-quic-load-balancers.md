@@ -9,7 +9,7 @@ Details of the rows of the [RFC compliance summary](../rfc-compliance.md) for th
 
 ## <a id="quic-lb"></a>QUIC-LB
 
-Status: ✅ since 0.3.0 (experimental) · [summary](../rfc-compliance.md#quic)
+Status: 🔶 since 0.3.0 (experimental); the section 9.6 MUST NOT on nonce reuse is not enforced for an encrypted configuration without a nonce reservation, to be fixed in 0.3.0 final · [summary](../rfc-compliance.md#quic)
 
 Original row: draft-ietf-quic-load-balancers.
 
@@ -152,9 +152,10 @@ output, round trips of lengths 4..19, `nonceCounterNeverRepeats`, `noncesArePerm
   the process runs, so "the combination of connection ID and static key MUST NOT be used for another connection"
   (section 10.3.2) holds; the endpoint's ID length is fixed, as that section requires of a stateless token design.
 - 9.6 across processes: with a `QuicLbNonceReservation` the endpoint keeps it itself, keyed or in clear; a plaintext
-  configuration must have one (`QuicLbConfig` throws IllegalArgumentException otherwise). Without one, an encrypted
-  configuration leaves it to the operator, as `QuicLbConfig.key` and the guide state: every process start needs a key no
-  earlier process used.
+  configuration must have one (`QuicLbConfig` throws IllegalArgumentException otherwise). An encrypted configuration can
+  run without one (`QuicLbConfig.kt:56` requires only a key or a reservation); then the MUST NOT holds only if every
+  process start uses a key no earlier process used, as `QuicLbConfig.key` and the guide state. Nothing enforces that,
+  hence 🔶 (open items).
 - When the configuration goes away (`updateLoadBalancer(null)`), live connections keep the IDs they have: section 3.1's
   "update the client with CIDs [...] using the new configuration" names a configuration, and the IDs of the last one keep
   routing wherever the load balancer still has it.
@@ -162,4 +163,7 @@ output, round trips of lengths 4..19, `nonceCounterNeverRepeats`, `noncesArePerm
 - Owner by hash costs one copy between loops for about 1 in 32 new connections (a random 8-byte first Initial DCID whose
   first octet encodes our length is taken for one of ours and forwarded, consistently, to the loop it hashes to).
 
-**Open items.** None.
+**Open items.**
+
+- Section 9.6 (🔶): an encrypted configuration without a `QuicLbNonceReservation` can reuse nonces after a restart with
+  the same key (the random start makes it unlikely, nothing prevents it). To be fixed in 0.3.0 final.

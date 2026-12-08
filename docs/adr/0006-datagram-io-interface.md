@@ -479,8 +479,8 @@ Android the server also worked on NIO; `AndroidServerTest.serverOnDeviceServesLo
   < 100 ms, shutdown, `udp_win_send_while_recv_blocks`), kuicksilver-quic native 628/628 (with `WinsockReadyTest` and
   `NativeServerLoopbackTest.nativeServerServes10MiB`, a real Winsock server and client), kuicksilver-ktor-server native
   146/146, kuicksilver-ktor-client `ClientH3Test` 15/15 on Native and on the JVM against the JNI `.dll`. Early CI runs
-  found the Winsock start defect fixed above; the GitHub Actions workflows are now disabled, and the Windows suites run
-  in the VM through `tools/ci/local-matrix.sh --with-windows`.
+  found the Winsock start defect fixed above. The Windows suites run in hosted CI (`build.yml`, jobs `windows` and
+  `windows-jvm`) and, for the release gate, in the VM through `tools/ci/local-matrix.sh --with-windows`.
 
 ## History
 

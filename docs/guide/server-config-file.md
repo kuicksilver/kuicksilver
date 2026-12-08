@@ -32,8 +32,8 @@ connector, which has no DSL block) and Ktor's own `ktor.deployment.connectionIdl
   (the old and new keys: [configuration reference](configuration.md#migrating-from-02x)). HOCON keeps the last of two
   definitions of one path, so a file with both `kuicksilver.http3 = true` and a `kuicksilver.http3 { }` block is read
   as whichever comes last: write the block only.
-- **Values.** A switch is `true` or `false`, nothing else; a duration is what `kotlin.time.Duration.parse` reads (`30s`,
-  `1h`, `PT30S`); an enumeration's name in any case (`required`, `tls12And13`, `withHttp11`). "None" or "no limit" is
+- **Values.** A switch is `true` or `false`, nothing else; a duration is what `kotlin.time.Duration.parse` reads, in whole
+  milliseconds (`30s`, `1h`, `PT30S`, `250ms`; `1.5ms` is refused); an enumeration's name in any case (`required`, `tls12And13`, `withHttp11`). "None" or "no limit" is
   `off` for the keys that have one, where `0` is refused with "use off instead of 0". A value the option refuses fails
   the start with the key in front of the option's message.
 

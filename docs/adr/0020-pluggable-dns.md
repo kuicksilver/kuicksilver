@@ -24,9 +24,9 @@ server. The reference stacks offer it:
 
 ## Decision
 
-- **`KuicksilverEngineConfig.dns: Dns`, experimental.** `Dns` is a `fun interface` with one suspending method,
-  `lookup(host): List<IpAddress>`; `Dns.System` is the default and is the engine's existing system path, unchanged
-  (the same shared, bounded lookups, cache, NAT64 handling and order). Suspending, as Ktor's CIO and Netty's are, because
+- **`network { dns }` (`ClientNetworkConfig.dns: Dns`; `KuicksilverEngineConfig.dns` before ADR-0026), experimental.**
+  `Dns` is a `fun interface` with one suspending method, `lookup(host): List<IpAddress>`; `Dns.System` is the default
+  and is the engine's existing system path, unchanged (the same shared, bounded lookups, cache, NAT64 handling and order). Suspending, as Ktor's CIO and Netty's are, because
   the engine is coroutine-based and must not lose a thread per stalled lookup; `Dns.blocking { }` adapts a blocking
   resolver (OkHttp's shape) by running it on a pool of its own (8 threads by default, shared by every such resolver of the
   process) that a caller stops waiting for when it is cancelled or times out, taking its lookup off the queue when it has
@@ -63,8 +63,8 @@ server. The reference stacks offer it:
   so Happy Eyeballs, NAT64 synthesis, the RFC 6724 sort, the per-request sharing and every caller (TCP, QUIC, WebSocket
   keys, SOCKS5 targets, WebTransport, HTTPS-record endpoints) behave the same whichever resolver answers.
 - The engine caches nothing across requests for an application resolver: TTLs are its business, as in OkHttp.
-- New public API: `Dns`, `FamilyDns`, `IpAddress`, `KuicksilverEngineConfig.dns`, `IpAddress.Companion.of(InetAddress)`;
-  all experimental.
+- New public API: `Dns`, `FamilyDns`, `IpAddress`, `ClientNetworkConfig.dns` (`KuicksilverEngineConfig.dns` before
+  ADR-0026), `IpAddress.Companion.of(InetAddress)`; all experimental.
 
 ## Alternatives rejected
 

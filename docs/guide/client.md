@@ -175,7 +175,7 @@ switch does not turn HTTP/2 off. `http2 { enabled = false }` offers only `http/1
   is no silent repeat over HTTP/1.1.
 - **Never-indexed fields** (RFC 7541 sections 6.2.3 and 7.1.3, experimental): `neverIndex("x-api-key")` in the request
   builder sends the named fields as literals never indexed (the engine does so on its own for every `authorization`
-  and `proxy-authorization` value, and for `cookie` values under 20 bytes), and `response.neverIndexedHeaders` lists the response fields
+  and `proxy-authorization` value, and for `cookie` values under 20 bytes; over HTTP/3 for every `cookie` value), and `response.neverIndexedHeaders` lists the response fields
   the server sent so. A proxy built on both engines keeps the representation by passing those names to `neverIndex` on
   the message it forwards. Over HTTP/3 the same API carries QPACK's 'N' bit (RFC 9204 section 4.5.4); over HTTP/1.1 the
   list is empty and `neverIndex` changes nothing.
@@ -215,7 +215,8 @@ switch does not turn HTTP/2 off. `http2 { enabled = false }` offers only `http/1
   = 1, section 3): an Extended CONNECT with `:protocol = websocket` on a new stream, without `Sec-WebSocket-Key`,
   `Connection` and `Upgrade` (section 5); the session's `call.response.version` is `HTTP_2_0`. A connection whose
   server's SETTINGS have not arrived yet is waited for, at most 1 s (within the connect timeout), before the WebSocket
-  decides (section 3: the client "MUST NOT" use `:protocol` before the setting arrives); without them by then it goes
+  decides (section 3: a client "MAY use the Extended CONNECT" only "upon receipt of SETTINGS_ENABLE_CONNECT_PROTOCOL with a
+  value of 1"); without them by then it goes
   over HTTP/1.1. Otherwise (no HTTP/2 connection, a server without
   the setting, a connection without a free stream, HTTP_1_1_REQUIRED) the WebSocket opens a connection of its own that
   offers `http/1.1` only and upgrades as in 0.2; a WebSocket never opens an HTTP/2 connection. A 2xx answer opens the
@@ -539,13 +540,13 @@ How the engine behaves in detail, for when a guide above is not enough.
   chunked bodies, `Expect: 100-continue`, keep-alive with at most `pool { maxIdleConnectionsPerRoute }` idle connections per route
   (a pooled connection the server already closed is replaced once, transparently, for idempotent requests; a POST
   that failed on one is reported, never sent again). Requests on one connection are
-  sequential; `pipelining` is not used. Limits and idle cleanup: see "Connection pool" below. A response head (status
+  sequential; `pipelining` is not used. Limits and idle cleanup: see [Connection pool](#connection-pool). A response head (status
   line and header fields) is limited to 64 KiB, the same as the HTTP/3 field section, and the interim (1xx) responses
   skipped before the final one to 64 KiB in all, however many they are (RFC 9110 section 15.2); beyond either the
   request fails with Ktor's `ParserException` and the connection is closed. A chunked response body must follow RFC
   9112 section 7.1 exactly, as on the server: a chunk-size line with whitespace right before its CRLF (`5 \r\n`, which
   Go's net/http and nginx tolerate) fails the response with "Whitespace before the end of a chunk size line" since
-  0.2.1. A proxy's response to `CONNECT` has the same
+  0.3.0. A proxy's response to `CONNECT` has the same
   limits.
 - Requests go through a proxy when one applies (by default the platform's proxy settings): TCP only (HTTP/1.1, or HTTP/2
   inside the tunnel), see [Proxies](client-proxies.md#proxies).

@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # ADR-0024. CONNECT-UDP (RFC 9298) over HTTP/3 only, in `kuicksilver-http3`, with proxied QUIC through `DatagramIo`
 
-Date: 2026-11-18. Status: proposed (0.3.0 feature-parity item 4).
+Date: 2026-11-18. Status: accepted; implemented in 0.3.0 (experimental). Proposed as 0.3.0 feature-parity item 4.
 
 ## Context
 
@@ -37,9 +37,10 @@ its targets (section 7). A client that wants QUIC through the tunnel needs the t
 
 ## Consequences
 
-- MASQUE-style HTTP/3 through a proxy works at the HTTP/3 level and in the Ktor engines: the client's `connectUdpProxy`
-  (HTTP/3 only through the tunnel for the URLs it applies to, no fallback to TCP or a direct connection, which would leave
-  the proxy out; no Alt-Svc) and the server's `connectUdp(proxy)` route, opt-in with `connectUdp = true`, through the
+- MASQUE-style HTTP/3 through a proxy works at the HTTP/3 level and in the Ktor engines: the client's `proxies { connectUdp }`
+  (named `connectUdpProxy` before ADR-0026; HTTP/3 only through the tunnel for the URLs it applies to, no fallback to TCP
+  or a direct connection, which would leave the proxy out; no Alt-Svc) and the server's `connectUdp(proxy)` route, opt-in
+  with `http3 { connectUdp = true }`, through the
   pipeline so authentication runs first. No configuration-file key: a filter and a resolver are code.
 - The connection to the proxy must carry 1200-byte inner datagrams plus framing: a path MTU above about 1250, found by
   DPLPMTUD on sockets that set Don't Fragment; over a 1200-byte path proxied QUIC cannot work (RFC 9000 section 14).

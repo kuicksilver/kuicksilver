@@ -11,7 +11,7 @@ transport features (0-RTT, migration, congestion control, load balancing, datagr
 
 **Before you start**
 
-- Dependency: `io.kuicksilver:kuicksilver-quic:0.3.0` or newer (it brings `kuicksilver-tls`).
+- Dependency: `io.kuicksilver:kuicksilver-quic:0.3.0-rc1` or newer (it brings `kuicksilver-tls`).
   Built with Kotlin 2.4.20: JVM and Android need Kotlin 2.3 or newer, Kotlin/Native 2.4.x
   ([Kotlin version](../stability.md#kotlin-version)).
 - Platforms: JVM 17 or newer, Android `minSdk` 24, iOS 15, macOS 12 (macOS 11 on the JVM), Linux, Windows
@@ -1205,7 +1205,9 @@ its JVM and macOS tests over real UDP.
 
 A connection ends exactly once, and `closed` completes with the reason: `ApplicationClosed` (ours or the peer's
 `close(code)`), `TransportClosed` (a protocol error, a TLS alert as `0x0100 + alert`), `Timeout`, `StatelessReset`,
-`NoViablePath`, `VersionNegotiation` or `Internal`. From then on everything that waits on the connection fails with that
+`NoViablePath`, `VersionNegotiation`, `ZeroRttRejected`, `ServerConnectionIdChanged` (experimental; an msquic server's
+provisional connection ID, [troubleshooting](troubleshooting.md#msquic-servers-and-a-large-clienthello)) or `Internal`.
+From then on everything that waits on the connection fails with that
 same reason (on the JVM a copy may carry the receiving stack): `openBidi`, `acceptStream`, `sendDatagram`, `keyUpdate`, `addPath`, `exportKeyingMaterial`, the stream
 channels (a writer waiting for send-buffer room gets `ClosedWriteChannelException` with it as the cause) and the
 `datagrams` flow, which throws it even after a local `close`; `incomingStreams()` completes instead. `trySendDatagram`

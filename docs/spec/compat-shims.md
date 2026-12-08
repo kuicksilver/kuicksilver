@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # Kuicksilver — compatibility shims
 
-Date: 2026-11-24; as of 0.3.0 (unreleased). Status: living document, updated with each change it describes.
+Date: 2026-11-24; as of 0.3.0-rc1 (2026-12-08). Status: living document, updated with each change it describes.
 
 Every place where Kuicksilver departs from, or goes beyond, the standard it implements only so that a specific peer that
 lags behind or breaks the standard still works with it. The [RFC compliance summary](rfc-compliance.md) and its details

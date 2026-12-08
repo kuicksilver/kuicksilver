@@ -77,7 +77,7 @@ caveats. In short (one Apple Silicon host; the quiche and msquic interop images 
 All peer numbers are of the peers' interop endpoints, not their tuned servers, so they flatter no one: quinn and msquic
 handshake at twice Kuicksilver's rate and msquic uses less CPU per GB even under emulation, while quinn and quiche use
 more CPU per GB. The handshake gap is on the
-[roadmap](roadmap.md#030--client-and-server-completeness-feature-parity-planned).
+[roadmap](roadmap.md#030--client-and-server-completeness-feature-parity-release-candidate-030-rc1-2026-12-08).
 
 - Planned for 0.4.0 ([roadmap](roadmap.md#040-planned)): HTTP/3 client benchmarks against Cronet and URLSession on a
   phone (requests per second, time to first byte, CPU and battery). No tool in the repository measures these yet.
@@ -108,7 +108,7 @@ not been measured yet.
 
 | | Who uses it, by its own account |
 |---|---|
-| **Kuicksilver** | No production users we know of. 0.2.0 was the first public release (2026-10-18); 0.2.0 and 0.2.1 are withdrawn and 0.3.0 is in preparation. One maintainer, no second reviewer ([GOVERNANCE.md](../GOVERNANCE.md)). |
+| **Kuicksilver** | No production users we know of. 0.2.0 was the first public release (2026-10-18); 0.2.0 and 0.2.1 are withdrawn; 0.3.0-rc1 (2026-12-08) is the current release candidate. One maintainer, no second reviewer ([GOVERNANCE.md](../GOVERNANCE.md)). |
 | **Cronet** | YouTube, the Google app, Google Photos and Maps ([Android docs][cronet-android]). |
 | **URLSession** | Apple's networking API on its OSes; HTTP/3 since iOS 15 ([TN3102][tn3102]). |
 | **quiche** | Cloudflare's edge network for HTTP/3, Android's DNS resolver for DNS over HTTP/3, and curl as an HTTP/3 backend ([README][quiche-readme]). |
@@ -138,8 +138,8 @@ details:
   ([rfc-compliance.md](spec/rfc-compliance.md));
 - the QUIC Interop Runner against six QUIC stacks in both roles, h2spec, and the Ktor engines against Netty, CIO,
   OkHttp, the JDK's client and Netty's HTTP/3 codec;
-- 34 fuzz targets, weekly in CI, with planted-bug checks of the reproducers;
-- a 71-step local release gate on every target (76 for a release: interop and the Windows VM), and hosted CI;
+- 36 fuzz targets, weekly in CI, with planted-bug checks of the reproducers;
+- an 83-step local release gate on every target (88 for a release: interop and the Windows VM), and hosted CI;
 - signed releases with an SBOM and provenance, and native libraries that rebuild byte for byte on a Mac.
 
 Where it stops: no independent review (one maintainer), no physical iPhone run yet, SLSA Build Level 1, and the Linux

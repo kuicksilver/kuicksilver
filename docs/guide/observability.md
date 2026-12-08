@@ -113,7 +113,7 @@ never fails a call.
 Every response of the client engine carries a `ProtocolDiagnostics` (experimental): `response.kuicksilverDiagnostics`
 (the call attribute `KuicksilverDiagnosticsKey`) says which `protocol` served the call, the `reason` that
 `protocolSelected` heard last, and, when the call did not go over HTTP/3, why (`fallback`, a `FallbackReason`), with
-the HTTP/3 `alternative` (`host:port`) and its `alternativeSource` (`AltSvc`, `QuicHint`, `Preferred`, `H3Only`),
+the HTTP/3 `alternative` (`host:port`) and its `alternativeSource` (`AltSvc`, `QuicHint`, `Preferred`, `H3Only`, `HttpsRecord`),
 whether the setups `raced` and HTTP/3's `headStart`, the HTTP/3 failure itself (`h3Failure`) when there was one, and
 the number of `attempts`: the first, plus one per repeat by the engine (a request the server did not process after
 GOAWAY or `H3_REQUEST_REJECTED`, or that `closeHttp3Connections()` stopped before it went out; a stale pooled HTTP/1.1
@@ -211,7 +211,7 @@ call over HTTP/3 and a `TcpConnectionSnapshot` for HTTP/2 and HTTP/1.1, both wit
 before it. `transport` on the diagnostics themselves says `Quic` or `Tcp`.
 
 - `QuicConnectionSnapshot` names the connection by its `connectionId`, the `ConnectionInfo.id` the
-  `http3 { connectionListener }` hears (the connection's name for its whole life, and of its qlog trace); the active
+  `observability { connectionListener }` hears (the connection's name for its whole life, and of its qlog trace); the active
   `path` and all `paths` with the connection IDs on each ([QUIC: Observability](quic.md#observability)); `smoothedRtt`,
   `minRtt` and `rttVariation`; and `pathChanges`, the moves to another path (migrations, NAT rebindings, the server's
   preferred address) between the moment this call took the connection and the snapshot; and the QUIC `version` the
@@ -303,7 +303,6 @@ diagnostics on that instance. A call that fails with it in the engine throws its
 carrying its diagnostics, and `callFailed` gets that copy; a call that meets it later, reading its response body, gets the instance itself, which carries
 none (the body's failure comes after the call's end), as does the `ConnectionLost` that `onClosed` hears.
 
-<a id="who-ended-the-connection"></a>
 <a id="who-ended-the-connection"></a>
 **Who ended the connection** (experimental, 0.3.0). When the TCP connection under an HTTP/1.1 or HTTP/2 call ended, a
 `ConnectionEndedException` (package `io.kuicksilver.io`) among the exception's causes says who ended it, so a test

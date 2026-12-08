@@ -65,7 +65,7 @@ Done for the project in October 2026, kept here so it can be repeated for a new 
    Environments → github-pages → Deployment branches and tags → Add deployment branch or tag rule*, type Tag, pattern
    `v*`. The workflow creates the `gh-pages` branch on its first run; it is only the store of the published versions,
    never served as a branch.
-8. **Swift package repository** `kuicksilver/kuicksilver-swift` (created 2026-11-12, public, empty until 0.3.0): the
+8. **Swift package repository** `kuicksilver/kuicksilver-swift` (created 2026-11-12, public, empty until 0.3.0-rc1): the
    package Swift apps depend on ([below](#swiftpm-the-kuicksilver-swift-repository)). Only the maintainer pushes to it,
    the commit `local-release.sh` prepares, signed and tagged with the release key (step 6); its default branch is
    `main`. Its rulesets (*Settings → Rules → Rulesets*, applied 2026-11-12) keep what SwiftPM users have resolved from
@@ -114,15 +114,16 @@ Done for the project in October 2026, kept here so it can be repeated for a new 
    line was started, and for a final version the README ("X.Y.Z is on Maven Central", the BOM version of its "Add it"
    block), `docs/install.md` (the BOM version of its blocks, the Swift package line), `docs/guide/ios.md` (the dependency line, the Swift package line, the xcframework
    URL) and `docs/guide/quickstart.md` (the BOM version of its dependency block) name the version itself (a prerelease such as
-   0.3.0-rc1 leaves the status line at the last final version and needs only the `0.3.0-SNAPSHOT` fallbacks).
+   0.3.0-rc1 changes in them only the pointer to the prerelease, see [Prereleases on Maven
+   Central](#prereleases-on-maven-central), and needs only the `0.3.0-SNAPSHOT` fallbacks).
    While a
    minor version is in preparation on `main`, the README's "Add it" block and `docs/install.md` already name it, and the
    README's status line and the "Versions" section of `docs/install.md` say it is not published yet; the release commit of that version turns them into "X.Y.Z is on
    Maven Central" and drops the build-it-yourself note (in the README and in `docs/install.md`), and `docs/guide/ios.md`
    (its dependency line and xcframework URL) and `docs/install.md` are bumped in the same commit as the README. The script refuses the release while the status line still names
    the previous version, and while the README, `docs/install.md` or the quickstart still says "release in preparation" or "Until X.Y.Z is on Maven Central". For a final version of
-   the newest line, the supported-versions table of `SECURITY.md` names it too ("0.2.1 today"; the script does not check
-   this). The same commit carries the regenerated reliability page [reliability.md](reliability.md): its numbers are
+   the newest line, the supported-versions table of `SECURITY.md` names it too (today "0.3.0-rc1 until 0.3.0 is out; 0.2.0 and 0.2.1 are withdrawn"; the
+   script does not check this). The same commit carries the regenerated reliability page [reliability.md](reliability.md): its numbers are
    never typed by hand. Generate it before the commit, from the artifacts that exist then: the gate record of the last
    commit before this one (the gate that already passed on the branch), the fuzz campaign statistics and the soak reports
    (which name their own run date and commit). Run `tools/report/reliability.sh --check` (it names every missing
@@ -223,7 +224,7 @@ Done for the project in October 2026, kept here so it can be repeated for a new 
    branch it was released from (`main` or `release/<X.Y>.x`; the script's last lines name it) and the tag, and the
    GitHub release from the tag, with release notes that summarise the changelog section and link to it at the tag
    (`https://github.com/kuicksilver/kuicksilver/blob/v<version>/CHANGELOG.md#<anchor>`). The section itself does not
-   fit: GitHub refuses a release body above 125,000 characters, and 0.3.0's section is about 385,000 (0.2.0's was about
+   fit: GitHub refuses a release body above 125,000 characters, and 0.3.0-rc1's section is about 483,000 (0.2.0's was about
    94,800). Attach the six files of
    step 3, under exactly these names: `kuicksilver-<version>-sbom.zip`, `kuicksilver-<version>.intoto.jsonl`,
    `Kuicksilver.xcframework.zip` and their `.asc`. Attach as well the source tarballs the release build verified, from

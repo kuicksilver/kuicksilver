@@ -12,7 +12,7 @@ guides explain how options work together.
 **Before you start**
 
 - Options belong to the modules `io.kuicksilver:kuicksilver-quic`, `-tls`, `-http3`, `-http2`, `-ktor-client` and
-  `-ktor-server` (version `0.3.0` or newer; `io.kuicksilver:kuicksilver-bom` pins the modules to one version). A module
+  `-ktor-server` (version `0.3.0-rc1` or newer; `io.kuicksilver:kuicksilver-bom` pins the modules to one version). A module
   brings along the modules it is built on, so you add the highest one you use.
 - Built with Kotlin 2.4.20: JVM and Android need Kotlin 2.3 or newer, Kotlin/Native 2.4.x
   ([Kotlin version](../stability.md#kotlin-version)). The engine options need Ktor 3.6.x
@@ -26,8 +26,8 @@ stable. Every other option sits in a block, and the heading of its section is th
 and `settings { }` blocks also take. A minimal working setup is in [Server](server.md) and
 [Client](client.md).
 
-**The columns.** *Since* names the release that introduced the option under this name and in this block (`0.3.0`: the
-release in preparation; an option that moved to a block in 0.3.0 is `0.3.0`). *Status* is the option's stability
+**The columns.** *Since* names the release that introduced the option under this name and in this block (`0.3.0`: first
+published in 0.3.0-rc1; an option that moved to a block in 0.3.0 is `0.3.0`). *Status* is the option's stability
 ([stability](../stability.md)): `experimental` needs `@OptIn(ExperimentalKuicksilverApi::class)`, `delicate`
 `@OptIn(DelicateKuicksilverApi::class)` (an option that can only weaken a default). Experimental status goes by block: an
 experimental block makes everything in it experimental, `expert { }` is always experimental, and an experimental option
@@ -105,7 +105,7 @@ Some goals have several settings that look alike. Each does one thing:
 | Goal | Setting | What it does |
 |---|---|---|
 | HTTP/3 off on the client | `engine { http3 { enabled = false } }` | TCP only, fixed when the client is created |
-| | `engine { http3 { allowed } }` | asked before each request: a remote kill switch; `client.closeHttp3Connections()` drops the open ones ([Turning HTTP/3 off remotely](client-http3.md#turning-http3-off-remotely)) |
+| | `engine { http3 { allowed } }` | asked before each request: a remote kill switch; `client.closeHttp3Connections()` (experimental) drops the open ones ([Turning HTTP/3 off remotely](client-http3.md#turning-http3-off-remotely)) |
 | | `engine { http3 { discovery } }` | when HTTP/3 is tried: after `Alt-Svc` (`Auto`), first (`Preferred`), only (`H3Only`) |
 | HTTP/3 off on the server | `http3 { enabled = false }` | no UDP listener at all |
 | | `http3 { altSvc = false }` | HTTP/3 is served but not announced (a load balancer announces it, or nobody) |
@@ -1166,7 +1166,7 @@ above under the new name only. Behaviour that changed with the defaults is in th
 | `http3Settings { qpackMaxTableCapacity; qpackBlockedStreams; encoderMaxTableCapacity }` | `http3Settings { qpack { maxTableCapacity; blockedStreams; encoderMaxTableCapacity } }` | |
 | `http3Settings { enableQpackDynamicTable() }` | `http3Settings { qpack { enableDynamicTable() } }` | |
 | `http3Settings { grease; maxEarlyPriorityUpdates; glitchProtection }` | `http3Settings { expert { … } }` | experimental; `glitchProtection` delicate |
-| `http3Settings { maxInformationalResponses }` | removed | ignored since 0.2.1: interim responses are bounded by `maxFieldSectionSize` |
+| `http3Settings { maxInformationalResponses }` | removed | removed in 0.3.0: interim responses are bounded by `maxFieldSectionSize` |
 | `config.maxIdleTimeout` (reading a `QuicConfig`, `QuicEndpointConfig`, `QuicClientConfig`, `QuicServerConfig`, `Http3Settings`) | `config.toBuilder()` | the readers are internal |
 
 ### `application.conf` keys

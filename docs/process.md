@@ -351,9 +351,9 @@ with a change to the library, not only to the decoder: it fails as a changed dec
 programs trace only what the input decides (the HTTP/2 server target states all its pieces, also those after the core
 closed). Targets listed in
 `untraced.txt` are not covered (most read the input as the bytes of what they parse; `tls.zeroRttHello`,
-`ktor-network.inflate`, `ktor-network.wsGuard`, `client.h1Response`, `server.h1Request` and `quic.rememberedTicket` have
-small decoders not traced yet; `server.proxyHeader` reads only a mode byte before the header's own bytes), and neither is a Jazzer target that is not in the campaign's table
-(`BbrInvariantFuzzTest`). The reason rule needs the history: the hosted lint job checks out all of it and compares a push to `main` or `release/**` with the commit before it, anything else with its merge base with `origin/main` (`KSL_FUZZ_FORMATS_BASE`); without a base it skips the rule and says so.
+`ktor-network.inflate`, `ktor-network.wsGuard`, `client.h1Response`, `server.h1Request`, `quic.rememberedTicket`, `quic.bbrInvariants` and
+`http3.h3Connection` have decoders not traced yet; `server.proxyHeader` reads only a mode byte before the header's own
+bytes); every Jazzer target is in the campaign's table. The reason rule needs the history: the hosted lint job checks out all of it and compares a push to `main` or `release/**` with the commit before it, anything else with its merge base with `origin/main` (`KSL_FUZZ_FORMATS_BASE`); without a base it skips the rule and says so.
 
 `select-races.py` follows a clause's subject only to a `val` or `var` of the same function declared as started with
 `launch` or `async` (also through `this@f.` or `CoroutineScope(ctx).`): work started in another function (a Job in a
@@ -602,8 +602,9 @@ tags are made in UTC, and the checks refuse any other time zone. The clone of th
 every push of it, so the immutable tag does not depend on running them by hand: a tag is pushed only as the signed,
 annotated tag of the release identity, never as a bare commit, and the clone's own git config carries that identity
 (`user.name`, `user.email`, and `kuicksilver.swift.author`, which the checks read): the release key's identity
-`Kuicksilver <hello@kuicksilver.io>` for its commit and its tag, whatever the Mac's global one is. The documentation site is not built
-for a prerelease.
+`Kuicksilver <hello@kuicksilver.io>` for its commit and its tag, whatever the Mac's global one is. A published prerelease does not start `pages.yml`;
+its documentation site is built by hand (`gh workflow run pages -f version=<version>`), and `/latest/` stays the newest
+final release.
 
 ### Privacy pre-push hook
 

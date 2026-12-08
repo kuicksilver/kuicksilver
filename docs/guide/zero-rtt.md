@@ -159,8 +159,8 @@ A replay can only repeat requests the policy runs early, and the server also lim
 
 **Several processes.** The register is per process. Session ticket keys are generated per process by default, so a
 ticket issued by one instance resumes nothing on another (the client just runs a full handshake there), and a replay
-sent to another instance gets no 0-RTT. With ticket keys shared between processes (`SessionTicketConfig.keys` in a
-`TlsConfig` of the QUIC API; the Ktor server engine always uses the keys its process generated), or a server restarted
+sent to another instance gets no 0-RTT. With ticket keys shared between processes (`SessionTicketConfig(keys = …)`, as
+`tls { sessionTickets }` of the Ktor server engine or in a `TlsConfig` of the QUIC API), or a server restarted
 within the 10-second window with the same keys, a replayed flight can be accepted once per process: a replayable
 request may then run once more on each. Keep that in mind before calling a request replayable on a multi-instance
 deployment ([threat model 3.8](../spec/threat-model.md#38-0-rtt-and-replay)).

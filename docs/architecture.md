@@ -8,8 +8,8 @@ it first. Decisions and their reasons live in the ADRs (`docs/adr/`, one decisio
 
 Kuicksilver is a Kotlin Multiplatform network stack: QUIC v1 and v2 (RFC 9000/9001/9002/9369, datagrams of RFC 9221,
 path MTU discovery of RFC 8899), HTTP/3 with QPACK (RFC 9114/9204, priorities of RFC 9218, Extended CONNECT of
-RFC 9220, HTTP datagrams of RFC 9297), Ktor client and server engines over it, and TLS 1.3 over OpenSSL 4.1, on the
-JVM, Android and Kotlin/Native (Linux, Apple, Windows).
+RFC 9220, HTTP datagrams of RFC 9297), Ktor client and server engines over it, and TLS 1.3 (TLS 1.2 as an opt-in for TCP peers) over OpenSSL 4.1,
+on the JVM, Android and Kotlin/Native (Linux, Apple, Windows).
 
 On input, the stack gets UDP datagrams (QUIC) or TCP bytes (TLS) and calls from the application; on output, it sends
 datagrams or bytes and hands the application streams, datagrams and events. Everything that can be Kotlin is Kotlin:
@@ -43,7 +43,7 @@ Two properties shape the code more than anything else:
   on the client, `acceptRequest` on the server, Extended CONNECT streams, HTTP datagrams.
 - `HttpClient(Kuicksilver)` (`kuicksilver-ktor-client`, `KuicksilverEngine.kt`) and `embeddedServer(Kuicksilver)`
   (`kuicksilver-ktor-server`, `KuicksilverApplicationEngine.kt`, with `TcpListener.kt` and `Http3Listener.kt`) — the
-  Ktor engines: HTTP/1.1 over TLS and HTTP/3 on one port, Alt-Svc discovery, racing and fallback on the client.
+  Ktor engines: HTTP/1.1 and HTTP/2 over TLS and HTTP/3 on one port, Alt-Svc discovery, racing and fallback on the client.
 - `ksl.h` (`kuicksilver-native/src/c`) — the whole native surface, with `KSL_ABI_VERSION`.
 
 ## Code Map
@@ -70,7 +70,7 @@ move between OS threads.
 
 ### `kuicksilver-tls`
 
-TLS 1.3 configuration and sessions (`io.kuicksilver.tls`): `TlsConfig`, `TlsIdentity`, `Certificate`, `TrustConfig`
+TLS configuration and sessions (`io.kuicksilver.tls`; TLS 1.3, TLS 1.2 as an opt-in on TCP): `TlsConfig`, `TlsIdentity`, `Certificate`, `TrustConfig`
 and verification (`Verification.kt`, `PlatformVerifier.*.kt` per platform), `TlsConnection` (TLS over TCP), `KslCrypto`,
 keylog sinks; and the interfaces QUIC needs: `QuicCrypto`, `QuicTlsSession`, `PacketProtector`, with the OpenSSL
 implementation `KslQuicCrypto`.
@@ -187,7 +187,7 @@ over the `kuicksilver-http2` runtime) and HTTP/3 over `Http3Endpoint` (`h3`: `H3
 `Http3Discovery` (`Auto` learns `Alt-Svc`, `Preferred`, `H3Only`; `http3 { enabled = false }` turns HTTP/3 off), a connection race (`ProtocolRace`), a
 broken-alternative memory (`BrokenAltSvc`), stall detection on HTTP/3 connections (`H3StallMonitor`) and fallback
 rules that never replay a consumed body. The server serves
-HTTP/1.1 over TLS on TCP and HTTP/3 on UDP on the same port (`KuicksilverApplicationEngine` starts and stops the
+HTTP/1.1 and HTTP/2 over TLS (and, opt-in, h2c) on TCP and HTTP/3 on UDP on the same port (`KuicksilverApplicationEngine` starts and stops the
 listeners, `TcpListener.kt` (`TcpServer`, started by `startTcp`) holds the TCP/TLS accept loop, `Http3Listener.kt` the HTTP/3 one; `H3Call` maps requests into Ktor's model, `WebSocketOverH3`
 implements RFC 9220), advertises `Alt-Svc`, and stops gracefully with GOAWAY. Neither engine sees `kuicksilver-quic`
 directly (ADR-0014).

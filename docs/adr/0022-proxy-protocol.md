@@ -46,14 +46,14 @@ rate limits and access rules, so who may send it, and what happens otherwise, is
   their header fields are present, and behind an L4 proxy those fields come from the client: install them only when an
   HTTP proxy in front of the server sets or strips them. The header itself is `call.request.proxyHeader` (TLVs, LOCAL, UNIX paths). LOCAL, UNSPEC, `UNKNOWN` and UNIX
   headers leave the origin as the connection's (no client IP address to report).
-- **Per-client defences follow the header where they can.** `http2RepeatOffenderPenalty` strikes and refuses the client
+- **Per-client defences follow the header where they can.** `http2 { repeatOffenderPenalty }` strikes and refuses the client
   the header names, and on such a connector never the TCP peer: struck by the proxy's address (a flood behind a LOCAL or
   `UNKNOWN` header, which names no client), one flooder would shut every client of the proxy out. Nobody is struck then,
   and the accept-time check of the peer's address is skipped.
-  `maxTcpConnectionsPerIp` stays per TCP peer: it bounds descriptors at accept, before any byte (and so any header) is
+  `tcp { maxConnectionsPerIp }` stays per TCP peer: it bounds descriptors at accept, before any byte (and so any header) is
   read, and on such a connector counts the proxy.
 - **TCP only.** HTTP/3 on a TLS connector's UDP port takes no header (the protocol defines none in front of a QUIC
-  packet; proxies that forward QUIC do not add one). Its requests report their UDP peer; set `altSvc = false` unless the
+  packet; proxies that forward QUIC do not add one). Its requests report their UDP peer; set `http3 { altSvc = false }` unless the
   proxy forwards UDP on the same port number, so clients do not try HTTP/3 where nothing answers.
 
 ## Consequences

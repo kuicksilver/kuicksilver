@@ -11,7 +11,7 @@ work: ports, firewalls, containers, load balancers, certificates, host settings 
 **Before you start**
 
 - Words such as origin, alternative, route or race: the [glossary](glossary.md).
-- A server built with `io.kuicksilver:kuicksilver-ktor-server` (version `0.3.0` or newer) and Ktor 3.6.x, on JVM 17 or
+- A server built with `io.kuicksilver:kuicksilver-ktor-server` (version `0.3.0-rc1` or newer) and Ktor 3.6.x, on JVM 17 or
   newer or as a Kotlin/Native server on Linux, macOS or Windows ([Platforms](../stability.md#platforms)).
 - A certificate chain and private key (PEM) for the host name clients use. HTTP/3 uses the same certificate as TLS over TCP.
 - Control over the network path: you can open the same port number on TCP and on UDP.
@@ -125,7 +125,7 @@ mode or `http3 { hints }`, `curl --http3`) use it.
 
 The engine does not publish DNS HTTPS records (RFC 9460); publishing one in your DNS zone is up to you. A record such as
 `example.com. 300 IN HTTPS 1 . alpn=h3,h2` lets clients that look them up (browsers, and the Kuicksilver client with
-`http3 { httpsRecords = ... }`, see [HTTPS records](client-http3.md#https-records-experimental)) use HTTP/3 from the first
+`network { httpsRecords = ... }`, see [HTTPS records](client-http3.md#https-records-experimental)) use HTTP/3 from the first
 request; for a port other than 443 the name is `_<port>._https.<host>`.
 
 ## Firewalls and security groups
@@ -442,7 +442,7 @@ still decides whether a quiet connection survives.
 ### Reply addresses
 
 A client drops QUIC packets from an address it did not send to (RFC 9000 section 9), so every answer must leave from the
-address the client used. With the default `host = "0.0.0.0"` (or `::`) the engine's accelerated UDP socket (Linux,
+address the client used. With a wildcard host (the default, no `host`, which binds `::`; or `host = "0.0.0.0"`) the engine's accelerated UDP socket (Linux,
 Android, macOS, iOS, Windows; 0.3.0) learns the destination of every datagram (`IP_PKTINFO` / `IPV6_PKTINFO`) and
 sends that connection's packets, and any stateless answer to it, from that address. This covers a host with several
 addresses, a secondary IP, a floating or virtual IP (keepalived) and a VIP on `lo` for IPVS direct routing or similar

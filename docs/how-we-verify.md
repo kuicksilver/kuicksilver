@@ -15,7 +15,7 @@ every rule and every known blind spot of the checks, is in [process.md](process.
 | [RFC conformance tables](#rfc-conformance-tables) | one row per requirement, with the tests that pin it | [rfc-compliance.md](spec/rfc-compliance.md), [spec/rfc/](spec/rfc/) | every change; format and test names checked by scripts |
 | [Interop](#interop) | six QUIC stacks, h2spec, h3spec, the Autobahn\|Testsuite, other HTTP engines, browsers | [interop.md](spec/interop.md), `tools/interop/` | release gate (QUIC Interop Runner); weekly in CI |
 | [Public HTTP/3 servers](#public-http3-servers) | the client against six public deployments, each a different QUIC implementation | [`public-h3.yml`](../.github/workflows/public-h3.yml), `PublicH3Main` | weekly in CI, by hand |
-| [Fuzzing](#fuzzing) | 34 targets: every parser and the QUIC, HTTP/3 and HTTP/2 connection state machines | `tools/fuzz/` | weekly in CI; the corpus in every gate |
+| [Fuzzing](#fuzzing) | 36 targets: every parser and the QUIC, HTTP/3 and HTTP/2 connection state machines | `tools/fuzz/` | weekly in CI; the corpus in every gate |
 | [Planted bugs](#planted-bugs-instead-of-mutation-testing) | the fuzz reproducers and HTTP/1.1 and HTTP/3 targets still catch the bugs they found | `tools/fuzz/plants/`, `tools/fuzz/reproducers.txt` | weekly in CI, by hand |
 | [The release gate](#the-release-gate) | every module on every target, sanitizers, emulator, Windows VM, Docker Linux | `tools/ci/local-matrix.sh` | every integration, every release |
 | [Hosted CI](#hosted-ci) | the same steps on GitHub's runners, CodeQL, Scorecard | `.github/workflows/` | every push and pull request to `main` and `release/**` |
@@ -29,10 +29,10 @@ every rule and every known blind spot of the checks, is in [process.md](process.
 [rfc-compliance.md](spec/rfc-compliance.md) has one row per requirement or topic of every RFC and draft Kuicksilver
 implements: QUIC (RFC 9000, 9001, 9002, 9369, 9221, 8899), TLS, HTTP/3 and QPACK, HTTP/2 and HPACK, WebTransport, and
 the HTTP semantics the Ktor engines need. Each row has a status (✅ met, 🔶 subset or accepted deviation, ⬜ planned,
-❌ not planned), the release it holds from, and a link to its section in one of the 55 details files under
+❌ not planned), the release it holds from, and a link to its section in one of the 57 details files under
 [spec/rfc/](spec/rfc/): the requirement, the files that implement it, the tests that pin it, its history, what other
-stacks do, and what is open. At this commit the summary has 244 rows: 230 met, 4 subset or deviation, 6 planned and
-4 not planned. A 🔶 row says what is missing; nothing is called "partial" without saying what part.
+stacks do, and what is open. At this commit the summary has 265 rows: 253 met, 5 subset or deviation, 2 planned and
+5 not planned. A 🔶 row says what is missing; nothing is called "partial" without saying what part.
 
 Behaviour is checked against the RFC text, section by section, quoted rather than remembered; where the RFC leaves a
 choice, the choice is compared with the sources of quic-go, quiche, ngtcp2, msquic, picoquic and quinn (QUIC), nghttp2
@@ -60,8 +60,8 @@ Every red cell of the runner matrices is analysed, cell by cell, in [interop.md]
 `tools/interop/required.json`); the runner is pinned in `tools/interop/runner.lock`, and `tools/interop/peer-images.sh`
 makes sure every peer image is really present, so a peer that cannot run fails the run instead of turning its cells
 red without a cause. The release gate runs both images against all six peers (`--with-interop`), and hosted CI runs the
-runner weekly. The engine interop bench, `kuicksilver-engine-interop`, runs in every gate and in CI. The server engine
-also runs Ktor's own engine contract suites (adapted from Ktor 3.6.0) in its common tests, so on every target.
+runner weekly. The engine interop bench, `kuicksilver-engine-interop`, runs in every gate and in CI. Both engines
+also run Ktor's own engine contract suites (adapted from Ktor 3.6.0) in their common tests, so on every target.
 h3spec (`tools/interop/h3spec.sh`) and the Autobahn|Testsuite (`tools/interop/autobahn.sh`) run in every gate and in
 hosted CI, as h2spec does (the JVM WebSocket server only in hosted CI, on Linux): each fails on a case that does not pass, except the cases it lists with the RFC text that
 allows them, and on a change in the number of cases. Their durations in hosted CI are to be recorded after the first run there
@@ -185,25 +185,25 @@ the artifacts keep them 14 days.
 
 ## Fuzzing
 
-`tools/fuzz/campaign.sh list` names 34 targets: 33 Jazzer targets over the QUIC frame, packet, transport parameter
-and reassembly code, two stateful fuzzers of whole QUIC connections (with real TLS and with null crypto) and of 0-RTT,
-TLS ClientHello scanning, HTTP/3 frames, capsules and QPACK, an HTTP/3 connection, HTTP/2 frames and HPACK and both
-sides of an HTTP/2 connection, HTTP/1.1 requests and responses, WebSocket inflate and limits, HTTPS records, the PROXY
+`tools/fuzz/campaign.sh list` names 36 targets: 35 Jazzer targets over the QUIC frame, packet, transport parameter
+and reassembly code, the BBR invariants, two stateful fuzzers of whole QUIC connections (with real TLS and with null
+crypto) and of 0-RTT, TLS ClientHello scanning, HTTP/3 frames, capsules and QPACK, an HTTP/3 connection, CONNECT-UDP
+templates and datagrams, HTTP/2 frames and HPACK and both sides of an HTTP/2 connection, HTTP/1.1 requests and responses, WebSocket inflate and limits, HTTPS records, the PROXY
 protocol header; and a libFuzzer harness of the C parsing code in `ksl` (`tools/fuzz/ksl/`).
 
 - **Campaigns.** [`fuzz.yml`](../.github/workflows/fuzz.yml) fuzzes every target on its own runner, 2 hours per target,
   every week. A finding fails the job and stays private until it is fixed: no reproducer or log is uploaded, since the
   artifacts of a public repository are public. Locally, `tools/fuzz/campaign.sh` runs resumable slices.
-- **Corpus.** The grown corpora are minimized into `tools/fuzz/corpus/` (26 targets, 11,878 inputs at this commit), and
+- **Corpus.** The grown corpora are minimized into `tools/fuzz/corpus/` (26 targets, 11,887 inputs at this commit), and
   the release gate replays them, with each target's regression inputs, as tests.
-- **Findings.** A crash becomes a committed input, a unit test and a fix. 20 inputs, for 17 bugs, are recorded in
+- **Findings.** A crash becomes a committed input, a unit test and a fix. 24 inputs, for 21 bugs, are recorded in
   `tools/fuzz/reproducers.txt`.
 
 - Planned for 0.4.0 ([roadmap](roadmap.md#040-planned)): differential fuzzing of the QUIC code against quiche and
   quic-go.
-- TODO(measure): fuzzing hours per target for 0.3.0: `tools/fuzz/campaign.sh status` after the campaign, read by
+- TODO(measure): a full campaign for 0.3.0: `tools/fuzz/campaign.sh status` after the campaign, read by
   `tools/report/reliability.sh` from `build/fuzz-campaign/stats.tsv` (the current [reliability.md](reliability.md)
-  says "not measured in this gate").
+  has a short one: 9.14 hours over 36 targets).
 
 ## Planted bugs instead of mutation testing
 
@@ -227,9 +227,9 @@ refuses anything else ([release.md](release.md)). `tools/ci/local-matrix.sh --dr
 
 | Steps | Count |
 |---|---|
-| default | 79 |
-| for a release, with `--with-interop --with-windows` | 84 |
-| with `--with-browser` too (Chrome WebTransport) | 85 |
+| default | 83 |
+| for a release, with `--with-interop --with-windows` | 88 |
+| with `--with-browser` too (Chrome WebTransport) | 89 |
 
 | Platform or area | What runs |
 |---|---|
@@ -276,8 +276,7 @@ failures stay under 0.5 %.
 
 | Run | Result | Source |
 |---|---|---|
-| JVM, 2 h, 8 clients | PASS: 186,186 iterations, 0 unexpected; 43 of 43 metrics flat | [reliability.md](reliability.md#soak), read by the gate of 2026-11-06 (run date not recorded) |
-| Kotlin/Native `linux-arm64`, 2 h, 8 clients | PASS: 201,095 iterations, 0 unexpected; 40 of 40 metrics flat | same |
+| JVM, 0.3.0 code (commit `822f22797`), 2 h, 8 clients | PASS: 200,159 iterations, 0 unexpected; 53 of 53 metrics flat | [reliability.md](reliability.md#soak), run 2026-12-04 |
 | 0.2.1 release: Kotlin/Native 24 h, JVM 37 h | passed | [process.md, stage 7](process.md#7-before-a-release-soak-fuzzing-benchmarks) |
 
 - TODO(measure): the 24–72 hour soak of the 0.3.0 release candidate, regenerated into [reliability.md](reliability.md)
@@ -298,7 +297,7 @@ Benchmarks are measurements on one host, not promises; read the caveats of each 
 | Time to first byte, 100 ms RTT | HTTP/3 225 ms, 0-RTT 114 ms, Kuicksilver HTTP/2 321 ms, OkHttp HTTP/2 469 ms | [why-quic.md](why-quic.md#connection-setup), 2026-11-09 |
 | iOS app size added (Release arm64, linked) | 5.60 MB (about 3.4 MB if the app already ships Kotlin) | [ios.md, Size](guide/ios.md#size), 2026-10-14, 0.2.0 code |
 | Android AAR of `kuicksilver-native`, three ABIs | about 3.6 MB | [release.md](release.md#every-release), 2026-10-09 |
-| `negative_*` tests | 782 | [reliability.md](reliability.md#negative-tests), 2026-11-06 |
+| `negative_*` tests | 3060 | [reliability.md](reliability.md#negative-tests), 2026-12-08 |
 
 Still to measure (the tool that produces each):
 
@@ -325,7 +324,7 @@ and, for releases, native libraries with the wrong OpenSSL, exports or a home-di
 
 ## Threat model
 
-[threat-model.md](spec/threat-model.md) lists the assets, the attackers and 28 groups of threats with their
+[threat-model.md](spec/threat-model.md) lists the assets, the attackers and 32 groups of threats with their
 mitigations, from amplification and resource exhaustion to 0-RTT replay, parsing errors and the supply chain. Every
 control has a `negative_*` test that fails when the control is removed;
 [section 5](spec/threat-model.md#5-negative-controls--release-gate-checklist) is the checklist the release gate runs,
@@ -359,6 +358,7 @@ Central (2026-10-22). [verifying.md](verifying.md) shows how to check a release 
 - **Connection migration between real networks against public servers.** The weekly public HTTP/3 check moves a
   connection to a new local port only; a move between networks is tested on the Android emulator against our own server.
 - **Safari.** WebTransport with Safari has not been run.
-- **The 0.3.0 code** has not yet been through the QUIC Interop Runner, a 24–72 h soak, the benchmarks or a measured
-  fuzz campaign: the figures above are from 0.2.0 and 0.2.1 or from early-November gates (see the TODOs).
+- **The 0.3.0 code** has passed the release gate's interop run (required cells), a 2 h soak and a short fuzz campaign
+  ([reliability.md](reliability.md)), but not yet a regenerated interop matrix, a 24–72 h soak, the benchmarks or a full
+  campaign: the other figures above are from 0.2.0 and 0.2.1 or from early-November gates (see the TODOs).
 - **No mutation score** ([Planted bugs](#planted-bugs-instead-of-mutation-testing)).

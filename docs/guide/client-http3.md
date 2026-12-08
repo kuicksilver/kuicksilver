@@ -145,8 +145,9 @@ for an `Alt-Svc` header, as browsers do. Off by default. The rules:
   port, both offering the engine's usual ALPN lists. An endpoint that cannot be connected to is followed by the next one,
   and after the last by the origin as without records. TLS and the request still name the origin, and the certificate is
   checked against the origin's name whatever the record says; a QUIC endpoint that fails is marked broken like an
-  alternative (`httpsRecordUsed` and `altSvcMarkedBroken` report both). The address hints are not used, `ech` is not (a
-  record that requires it is skipped), and a malformed record makes the whole answer unusable (section 2.2);
+  alternative (`httpsRecordUsed` and `altSvcMarkedBroken` report both). The address hints are not used; the `ech` parameter is
+  offered with `tls { ech { fromHttpsRecords } }` (on by default; without it a record that requires `ech` is skipped,
+  [Encrypted Client Hello](engine-tls.md#encrypted-client-hello-experimental)), and a malformed record makes the whole answer unusable (section 2.2);
 - a cached `Alt-Svc` alternative is tried first, its TCP side going to the origin's first TCP endpoint; the
   alternative's own HTTPS records are looked up too (RFC 9460 section 9.3), and when it has some, HTTP/3 goes to their
   targets and ports that offer `h3`, and not to the alternative at all when none does (`Alt-Used` still names the
@@ -317,7 +318,7 @@ What it does while it returns false:
 - `Alt-Svc` is still learned in `Auto` mode, so when the switch returns true again the next request goes to the known
   alternative without a warm-up.
 
-`HttpClient.closeHttp3Connections()` takes HTTP/3 out of use at once, whatever the switch says: every established
+`HttpClient.closeHttp3Connections()` (experimental) takes HTTP/3 out of use at once, whatever the switch says: every established
 pooled connection gets a GOAWAY and no further request (a request that had just been handed one, before its stream
 opened, goes again on a new connection or, switched off, the next call goes over TCP), calls running on them
 finish, and each closes when its last call is done; a connection still being set up serves the requests already

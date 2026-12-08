@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # API stability and support
 
-What Kuicksilver 0.2.x promises: which API you can build on, what may still change, how the promise is checked, and
+What Kuicksilver 0.3.x promises: which API you can build on, what may still change, how the promise is checked, and
 which platforms, Ktor versions and OpenSSL releases are covered. Kuicksilver is pre-1.0 ([README](../README.md),
 [CHANGELOG](../CHANGELOG.md): Semantic Versioning, "before 1.0, any 0.x release may contain breaking changes"); this
 page says how far below that ceiling each part of the API stays. From 1.0, Semantic Versioning holds in full: no
@@ -21,13 +21,13 @@ Every public declaration of a published module is at exactly one of these levels
 the opt-in annotations live in `io.kuicksilver.annotations` (module `kuicksilver-native`, available to every module
 above it).
 
-| Level | How you recognise it | Patch release (0.2.x) | Minor release (0.3.0, …) |
+| Level | How you recognise it | Patch release (0.3.x) | Minor release (0.4.0, …) |
 |---|---|---|---|
 | **Stable** | public, no opt-in annotation | binary and source compatible; behaviour changes only as bug fixes | may change before 1.0, but a removal goes through the deprecation cycle below where the change allows it, and every incompatible change is listed in the CHANGELOG |
 | **Experimental** | `@ExperimentalKuicksilverApi` (opt-in, warning: "This API is experimental and may change.") | kept compatible unless a defect needs a change, which the CHANGELOG then lists | may change or be removed without a deprecation cycle |
 | **Delicate** | `@DelicateKuicksilverApi` (opt-in, warning: "This API is delicate; read its documentation before use.") | as its stability level | as its stability level |
 | **Internal** | `@InternalKuicksilverApi` (opt-in, **error**: "This API is internal to Kuicksilver.") | no promise | no promise |
-| **Unpublished** | modules `kuicksilver-testing`, `kuicksilver-interop`, `kuicksilver-bench`, `kuicksilver-soak`; `samples/` | not released | not released |
+| **Unpublished** | modules `kuicksilver-testing`, `kuicksilver-interop`, `kuicksilver-bench`, `kuicksilver-soak`, `kuicksilver-engine-interop`, `kuicksilver-dokka`; `samples/` | not released | not released |
 
 - **Stable** is the default for public API. `explicitApi()` is on in every module, so nothing becomes public by
   accident, and every public declaration carries KDoc that states its contract.
@@ -35,8 +35,8 @@ above it).
   used, in a later minor release"). Opt in per use site with `@OptIn(ExperimentalKuicksilverApi::class)` or for a
   module with `languageSettings.optIn("io.kuicksilver.annotations.ExperimentalKuicksilverApi")`. Some interfaces are
   stable to *use* but experimental to *implement* (`@SubclassOptInRequired`): `DatagramIo`, `CongestionController`,
-  `DatagramSender`, and the crypto provider interfaces `QuicCrypto`, `QuicTlsSession`, `PacketProtector`, `TokenKey` and
-  `ResetKey`; the values an implementation returns (the `TlsEvent` and `DriveResult` classes, `IoCapabilities`) have
+  `DatagramSender`, and the crypto provider interfaces `QuicCrypto`, `QuicTlsSession`, `PacketProtector`, `TokenKey`,
+  `ResetKey` and `LoadBalancerKey`; the values an implementation returns (the `TlsEvent` and `DriveResult` classes, `IoCapabilities`) have
   experimental constructors for the same reason.
 - **Delicate** is not a stability level of its own: it marks API that can weaken security when misused (a custom
   verifier, key logging, a live internal array). It combines with the others: `keylogFile` and `TrustConfig.Custom` are
@@ -132,7 +132,7 @@ minor release may raise this with the Kotlin it is built with, and says so in th
 
 ## Ktor versions
 
-Kuicksilver 0.2.x supports **Ktor 3.6.x** (built and tested against 3.6.1). This holds for every module, not only the
+Kuicksilver 0.3.x supports **Ktor 3.6.x** (built and tested against 3.6.1). This holds for every module, not only the
 engines: `kuicksilver-quic`, `kuicksilver-tls`, `kuicksilver-http3` and `kuicksilver-ktor-network` expose Ktor types in
 their public API (`io.ktor.network.sockets.InetSocketAddress`, the `ByteReadChannel` / `ByteWriteChannel` of ktor-io;
 the address type by design, ADR-0004) and depend on `ktor-network` and `ktor-io` 3.6 as `api`. Only the engines check the version at
@@ -219,7 +219,7 @@ Apple targets are built and tested with Xcode 27.0 (`gradle/toolchains.toml`). K
 every Apple suite, the simulator runs and the iOS sample passed on 27.0, and the pin follows the Kotlin compatibility
 table once it lists Xcode 27. Apps that use Kotlin 2.4.20 may build with either.
 
-| Platform | Requirements | How 0.2.0 was verified |
+| Platform | Requirements | How 0.3.0-rc1 was verified |
 |---|---|---|
 | JVM | JVM 17 or newer (bytecode 17; built with JDK 21). JNI libraries for Linux x86_64 and aarch64 (glibc 2.17+, manylinux2014; not musl), macOS arm64 and x86_64 (macOS 11+), Windows x86_64 | the JVM suites on macOS, on Linux in Docker, and on Windows in a local Windows 11 VM (Parallels) |
 | Android | `minSdk` 24, `compileSdk` 35; arm64-v8a, armeabi-v7a, x86_64; libraries aligned for 16 KiB pages | device tests on the emulator (`androidConnectedCheck`), the AAR's size and 16 KiB page checks, its consumer keep rules (an R8 run over its classes) |
@@ -248,10 +248,10 @@ work on every target above. What differs:
 | Kotlin/Native Apple | `macosArm64`, `iosArm64`, `iosSimulatorArm64` (no `macosX64`: deprecated by Kotlin; the JVM on Intel Macs is served by the JNI library) | macOS 12 or newer, iOS 15 or newer. The server runs on the accelerated `ksl` socket (ADR-0006): ECN and DF, no GSO/GRO (Darwin has none), `loops > 1` shares one socket in process (Darwin has no `SO_REUSEPORT` flow hashing). The test suites of every module run on the iOS simulator (`iosSimulatorArm64Test`), and `:kuicksilver-ktor-client:iosHostInteropTest` runs the simulator against a peer on the host (Ktor HTTP/3 and HTTP/1.1, raw QUIC in both directions, IPv4 and IPv6); network following through `NWPathMonitor` (`followDefaultNetwork`) is in `appleMain`. Not yet verified on a physical device. |
 | Kotlin/Native Windows | `mingwX64` | The server runs on the accelerated Winsock socket (`WSASendMsg`/`WSARecvMsg`; ECN where Windows accepts `IP_ECN`, probed when the socket opens and verified on Windows 11, USO/URO where granted), `loops > 1` shares one socket in process (exclusive bind, no `SO_REUSEPORT`). A `0.0.0.0` bind opens a dual-stack socket, as on Linux and Apple. `TrustConfig.Platform` verifies with CryptoAPI (the Windows root store, AIA, soft-fail revocation of the leaf). Cross-built on macOS/Linux and verified in a local Windows 11 VM (Parallels); the hosted CI's `windows` job runs the test executables on GitHub's Windows runners, and the release gate runs locally (`tools/ci/local-matrix.sh`). |
 
-Not in 0.2.x: HTTP/2 (ADR-0009, by decision; in 0.3.0 the client speaks it and the server serves it, both on by default,
-ADR-0017 and ADR-0026),
-HTTP/3 server push (not planned), WebTransport (0.3.0, experimental), multipath (planned for 0.4.0, see the
-[roadmap](roadmap.md#040-planned)), OpenSSL 4.x. 0-RTT is available as an opt-in, experimental API and is off by default (ADR-0015).
+Not in 0.3.x: HTTP/3 server push (not planned), multipath (planned for 0.4.0, see the
+[roadmap](roadmap.md#040-planned)). New in 0.3.0 (0.2.x had none of them): HTTP/2 (left out of 0.2.x by decision,
+ADR-0009; in 0.3.0 the client speaks it and the server serves it, both on by default, ADR-0017 and ADR-0026),
+WebTransport (experimental) and OpenSSL 4.x. 0-RTT is available as an opt-in, experimental API and is off by default (ADR-0015).
 
 ## What is experimental
 
@@ -283,13 +283,18 @@ Stabilized in 0.3.0 with the configuration: `KuicksilverLogger` (`Default`, the 
 `QuicConfig`, `QuicEndpointConfig`, `QuicClientConfig`, `QuicServerConfig`, `Http3Settings` and `Http2Settings` (their
 properties) are internal: build a configuration with its DSL and change a copy with `toBuilder()`. `TlsConfig`
 keeps public readers, which `TrustConfig.Custom` implementations use. `RateLimit`, `RaceHeadStart`, `KnownServers` and
-`WebTransportProxyPolicy` are only used in experimental blocks and are experimental.
+`WebTransportProxyPolicy` are only used in experimental blocks and are experimental, and so are the types of experimental
+options: `KeyExchangeGroups`, `CertificateCompression`, `RevocationPolicy`, `CertificateRevocationList`, `OcspStapling`,
+`QuicLbConfig`, `QuicLbNonceReservation`, `FamilyDns`, `HttpsRecordSource` (and, on Android,
+`HttpsRecordSource.followingPrivateDns`), `ProxyResolvers`, `ResolvedProxy`, `ProxyCredentials`, `ConnectUdpProxy` and
+`H2cMode`.
 
 ### `kuicksilver-native`
 
 | API | Feature |
 |---|---|
 | `KslLoader.availability()`, `KslLoader.isAvailable()`, `NativeAvailability`, `NativeUnavailableReason` | checking for the native library without catching exceptions |
+| `ConnectionEndedException` (`PeerClosed`, `PeerUnresponsive`, `LocalClose`) | who ended a TCP connection under an HTTP/1.1 or HTTP/2 exchange |
 
 ### `kuicksilver-tls`
 
@@ -299,6 +304,10 @@ keeps public readers, which `TrustConfig.Custom` implementations use. `RateLimit
 | `EarlyDataState`, `QuicSessionTicket`, `EarlyDataAdmission`, `TlsEvent.SessionTicket`, `QuicTlsSession.earlyDataAccepted`, `resume`, `enableEarlyData`, `QuicCrypto.newSession(config, earlyData)` | 0-RTT: the client's mode and the plumbing between TLS and QUIC (ADR-0015) |
 | `EchConfigList`, `EchKey`, `EchServerKeys` (`AutoCloseable`), `EchStatus`, `TlsException.EchRejected`, `TlsConfig.echConfigList`, `echGrease`, `echKeys` (the builder's `ech { configList, grease, keys }`), `TlsConnection.echStatus`, `QuicTlsSession.echStatus` | Encrypted Client Hello (RFC 9849) |
 | `CertificateVerifier.verify(chain, serverName, role, context)`, `VerificationContext` (`hiddenName`, `echPublicName`) | what a custom verifier is told about the name it checks (RFC 9849 sections 6.1.7 and 10.7) |
+| `VerifyReason.InvalidStatusResponse`, `WeakKey`, `WeakSignature`, `TlsConfig.revocation`, `ocspStapling` | revocation checks and OCSP stapling, and why a chain was refused |
+| `TlsConnection.localCertificates`, `peerCertificateCompression`, `QuicTlsSession.localCertificates`, `peerCertificateCompression`, `Certificate.matchesHost` | the chain this side presented, the peer's certificate compression (RFC 8879), and host matching as the verifier does it |
+| `QuicTlsSession.trustCommitPending`, `commitTrust`, `pendingCryptoBytes`, `SessionCache.takeQuic` / `putQuic` / `dropQuic`, `TlsConfig.alpnFallback` | driving a session from a transport of your own (`TrustConfig.Tofu` commits, CRYPTO data held, QUIC tickets in the cache) |
+| `LoadBalancerKey` (to implement), `QuicCrypto.newLoadBalancerKey` | the block key of QUIC-LB connection IDs (draft-ietf-quic-load-balancers) |
 
 ### `kuicksilver-quic`
 
@@ -314,11 +323,18 @@ keeps public readers, which `TrustConfig.Custom` implementations use. `RateLimit
 | Android: `QuicConnection.followDefaultNetwork(connectivityManager, scope)`, `ConnectivityManager.defaultNetworks()`, `DatagramIo.open(local, network, prefer)` | following the default network on Android |
 | Android: `qlogDirectory(context, name)` | a qlog directory in the app's cache directory |
 | Apple: `QuicConnection.followDefaultNetwork(scope)`, `nwPathUpdates()`, `NwPathKey`, `NwInterfaceType`, `DatagramIo.open(local, interfaceIndex, prefer)` | following the default network on iOS and macOS |
-| `PathFailureReason`, `PathValidationException`, the `reason` of `PathEvent.Failed` and `ConnectionEvent.PathFailed` | why a path failed (`NoSpareConnectionId`, …) |
+| `PathFailureReason`, `PathValidationException`, the `reason` of `PathEvent.Failed` and `ConnectionEvent.PathFailed`, `MigrationRefusal`, `MigrationRefusedException` | why a path failed (`NoSpareConnectionId`, …) or was refused before anything was sent on it |
 | `PathEvent.SocketLost`, `SocketDefunctException` | sockets the system took away (suspended iOS apps) |
 | `DatagramIo` (to implement), `DatagramSender`, `DatagramPacketWriter`, `ConnectionStats.datagramsDroppedSocket` | custom socket and datagram plumbing |
 | `QuicConnection.peerSupportsDatagrams` | whether the peer advertised `max_datagram_frame_size` above 0 (RFC 9221 section 3) |
-| 24 `EndpointStats` counters from `connectionsActive` to `listenerFailures`, `ConnectionListener`, `ConnectionInfo`, `quicEndpointConfig { observability { connectionListener } }`, `AsyncQlogSink` | observability (`KuicksilverLogger`, `LogLevel`, `QlogSink`, `DirectoryQlogSink`, `observability { logger; qlog }`, `QuicConnection.stats`, `QuicEndpoint.stats` and the first `EndpointStats` counters, `initialsDropped` to `connectionsCreated`, are stable) |
+| `QuicConnection.sendDatagram(data, policy, priority)`, `trySendDatagram(data, policy, priority)` | datagrams scheduled by RFC 9218 urgency |
+| `QuicConnection.version`, `QuicConnection.ping()` | the QUIC version the connection negotiated (RFC 9368, RFC 9369), a PING that tests the path for liveness (RFC 9000 section 10.1.2) |
+| `QuicStream.resetAt`, `QuicConnection.resetStreamAtEnabled` | RESET_STREAM_AT (draft-ietf-quic-reliable-stream-reset) |
+| `QuicConnection.localCertificates`, `peerCertificateCompression` | the chain this side presented, the peer's certificate compression (RFC 8879) |
+| `QuicException.ConnectionLost.ServerConnectionIdChanged` | a server that changed its Source Connection ID during the handshake (msquic's provisional one) |
+| `QuicException.DontFragmentUnavailable`, `IpFamily`, `QuicEndpoint.noDontFragmentFamily`, `PacketBatch.localAddress` / `setLocalAddress` | sockets without the Don't Fragment bit (RFC 9000 section 14) and the local address of each datagram |
+| `QuicEndpoint.updateLoadBalancer`, `quicEndpointConfig { loadBalancer }` (`QuicLbConfig`) | QUIC-LB connection IDs (draft-ietf-quic-load-balancers) |
+| 24 `EndpointStats` counters from `connectionsActive` to `listenerFailures` and every counter after them (`newTokensIssued` to `datagramsSkippedNoDf`), `ConnectionListener` (with `onPathsUpdated`), `ConnectionInfo`, `PathInfo`, `ConnectionStats.idleTimeout`, `quicEndpointConfig { observability { connectionListener } }`, `AsyncQlogSink`, `QlogSink.logHeaderValues` | observability (`KuicksilverLogger`, `LogLevel`, `QlogSink`, `DirectoryQlogSink`, `observability { logger; qlog }`, `QuicConnection.stats`, `QuicEndpoint.stats` and the first `EndpointStats` counters, `initialsDropped` to `connectionsCreated`, are stable) |
 | `QuicEndpoint.shutdown(grace, code, reason)` | graceful shutdown |
 | `ConnectionCore.glitchByFrameType` (delicate) | glitch accounting per frame type |
 | `QuicStream.sentFinalSize` / `receivedFinalSize`, `ConnectionEvent.StreamFinalSize`, `QuicStream.receivedOffset`, `QuicStream.sendReleased`, `ConnectionCore.maxSendBuffer` | the final size of each stream half, the highest offset received and the bytes the send buffer released (RFC 9000 sections 4.1, 4.5) |
@@ -329,6 +345,13 @@ keeps public readers, which `TrustConfig.Custom` implementations use. `RateLimit
 |---|---|
 | `Http3Endpoint.connectEarly`, `Http3Request.allowEarlyData`, `http3Settings { earlyData }`, `Http3EarlyDataPolicy`, `Http3ServerRequest.receivedEarly` | 0-RTT |
 | `Http3Endpoint.shutdown` | graceful shutdown (`Http3Endpoint.stats` is stable, its counters as in `kuicksilver-quic`) |
+| `WebTransportSession`, `WebTransportBidiStream`, `WebTransportSendStream`, `WebTransportReceiveStream`, `WebTransportCloseInfo`, `WebTransportException`, `Http3ServerRequest.acceptWebTransport`, `isWebTransport`, `availableProtocols` | WebTransport over HTTP/3 (draft-ietf-webtrans-http3) |
+| `ConnectUdp`, `Http3Connection.connectUdp`, `UdpTunnel`, `UdpProxy`, `UdpProxyConfig`, `UdpProxyTemplate`, `UdpTargetFilter`, `UdpProxyResolver`, `UdpProxyStats`, `PacketTooBigStatus` | CONNECT-UDP, proxying UDP in HTTP (RFC 9298) |
+| `Capsule`, `CapsuleProtocol`, `CapsuleConfig`, `capsuleConfig { }`, `CapsuleStream`, `Http3Stream.useCapsuleProtocol` | the Capsule Protocol (RFC 9297) |
+| `Http3Response.bodyReceived` | when the whole response body has arrived |
+| `Http3Headers.neverIndexed`, `neverIndexNames`, `withNeverIndexed` | QPACK never-indexed field lines (RFC 9204 section 7.1.3) |
+| `Http3Exception.RequestNotProcessed.neverSent` | whether a refused request can be sent again whatever its body |
+| `Http3Endpoint.closeAndJoin`, `noDontFragmentFamily`, `updateLoadBalancer` | closing until the port is free, sockets without Don't Fragment, QUIC-LB keys at run time |
 
 ### `kuicksilver-http2`
 
@@ -342,9 +365,15 @@ the connection core are internal.
 | API | Feature |
 |---|---|
 | the blocks `http3 { earlyData { } stall { } webTransport { } expert { } }`, `http1 { }`, `proxies { }`, `tls { ech { } }` and the exceptions of the stable blocks (Status column of the [configuration reference](guide/configuration.md#ktor-client)) | 0-RTT, stall detection, WebTransport, HTTP/1.1 known servers, proxies, Encrypted Client Hello |
-| `HttpClient.clearAlternativeServices`, `AltSvcStore.clear`, `AltSvcStore.networkId`, `Http3ConnectionMigration.networks` | removing Alt-Svc information with origin data (RFC 7838 section 9.4) and the network it was learned on (section 2.2) |
+| `HttpClient.clearAlternativeServices`, `AltSvcStore.clear`, `AltSvcStore.networkId`, `AltSvcStore.originOf`, `Http3ConnectionMigration.networks` | removing Alt-Svc information with origin data (RFC 7838 section 9.4) and the network it was learned on (section 2.2) |
 | `KuicksilverEventListener`, `ProtocolReason`, `observability { eventListener; connectionListener }` | observability (`observability { logger; qlog; protocolChoiceLogLevel }` is stable) |
 | `http2 { priorKnowledge; settings { } }`, `FallbackReason.H2Refused` | h2c and HTTP/2 tuning (`http2 { enabled; pingInterval }` is stable) |
+| `ProtocolDiagnostics`, `HttpResponse.kuicksilverDiagnostics`, `Throwable.kuicksilverDiagnostics`, `KuicksilverDiagnosticsKey`, `AlternativeSource`, `ConnectionSnapshot`, `QuicConnectionSnapshot`, `TcpConnectionSnapshot`, `QuicHandshakeProgress`, `ConnectFailure`, `ConnectStage` | which protocol and connection served a call and why, and where a connection setup failed |
+| `HttpRequestBuilder.priority(urgency, incremental)`, `HttpRequestBuilder.priority`, `HttpResponse.updatePriority` | request priorities (RFC 9218) |
+| `HttpRequestBuilder.neverIndex`, `HttpResponse.neverIndexedHeaders` | never-indexed field lines (RFC 7541 and RFC 9204 section 7.1.3) |
+| `HttpClient.webTransport` | WebTransport sessions from the client |
+| `HttpClient.closeHttp3Connections()` | taking every HTTP/3 connection of a client out of use at once |
+| `ProxyException`, `ProxyTlsException` | what a call through a proxy fails with |
 
 ### `kuicksilver-ktor-server`
 
@@ -355,11 +384,16 @@ the connection core are internal.
 | `KuicksilverServerEventListener`, `observability { connectionListener; eventListener }` | observability (`observability { logger; qlog }` is stable) |
 | `http2 { settings { }; repeatOffenderPenalty }` | HTTP/2 tuning (HTTP/2 itself, `http2 { enabled }`, is stable and on by default) |
 | `tls { echKeys }`; `EngineMain`'s `kuicksilver.tls.echKeys` | Encrypted Client Hello keys of a server (RFC 9849) |
-| `engine.http3Advertising`, `http3Stats`, `http3Status`, `updateLoadBalancer` | run-time control of HTTP/3 |
+| `engine.http3Advertising`, `http3Stats`, `http3Status` (`Http3Status`), `updateLoadBalancer` | run-time control of HTTP/3 |
+| `Route.webTransport`, `sameHostOrigin`, `WEB_TRANSPORT_HANDLER_FAILED` | WebTransport sessions in routing |
+| `ApplicationRequest.priority`, `priorityUpdates`, `ApplicationResponse.priority` | response priorities (RFC 9218) |
+| `ApplicationRequest.neverIndexedHeaders`, `ApplicationResponse.neverIndex` | never-indexed field lines (RFC 7541 and RFC 9204 section 7.1.3) |
+| `ApplicationRequest.proxyHeader`, `ProxyHeader`, `ProxyCommand`, `ProxyFamily`, `ProxyTransport`, `ProxyTlv`, `ProxySsl` | the PROXY protocol header of a connection (its TLVs, a LOCAL command) |
 
 ### `kuicksilver-ktor-network`
 
-No experimental API. `TlsSocket`, `Socket.tls()` and `Socket.tlsServer()` are stable; `bindTcp`, `connectTcp` and
+`TlsSocket.localCertificates` (the chain this side presented) is experimental. `TlsSocket`, `Socket.tls()` and
+`Socket.tlsServer()` are stable; `bindTcp`, `connectTcp` and
 `KtorVersionPolicy` are internal.
 
 ### Stable API with a stated limit

@@ -23,10 +23,10 @@ answer against the repository when updating the entry; this file is not kept in 
 | `license_location` | MUST | Met | `LICENSE` at the repository root |
 | `documentation_basics` | MUST | Met | README, the guides in `docs/guide/` ([QUIC](guide/quic.md), [TLS](guide/tls.md), [HTTP/3](guide/http3.md), [Ktor](guide/ktor.md), [iOS](guide/ios.md)), [architecture.md](architecture.md) |
 | `documentation_interface` | MUST | Met | KDoc on public declarations, required by CONTRIBUTING (Style: "Explicit API") and checked in review; `explicitApi()` enforces visibility modifiers, not KDoc. Javadoc jars on Maven Central (Dokka), the [configuration reference](guide/configuration.md), [stability.md](stability.md) |
-| `sites_https` | MUST | Met | The project site is the GitHub repository (HTTPS); artifacts come from Maven Central over HTTPS. Owner: if `kuicksilver.io` serves pages, they must be HTTPS only |
+| `sites_https` | MUST | Met | The project site is the GitHub repository and, from 0.3.0-rc1, the documentation site on GitHub Pages (both HTTPS); artifacts come from Maven Central over HTTPS. Owner: if `kuicksilver.io` serves pages, they must be HTTPS only |
 | `discussion` | MUST | Met | GitHub issues: searchable, addressable by URL, open to new participants, no proprietary client needed (GitHub Discussions are not enabled) |
 | `english` | SHOULD | Met | Documentation, code, issues and commits are in English (the repository itself; CONTRIBUTING, Style) |
-| `maintained` | MUST | Met | Releases 0.2.0 (2026-10-18) and 0.2.1 (2026-11-04); active `main` ([CHANGELOG.md](../CHANGELOG.md)) |
+| `maintained` | MUST | Met | Releases 0.2.0 (2026-10-18) and 0.2.1 (2026-11-04), both withdrawn for a build path, and 0.3.0-rc1 (2026-12-08); active `main` ([CHANGELOG.md](../CHANGELOG.md)) |
 
 ## Change control
 
@@ -83,7 +83,7 @@ answer against the repository when updating the entry; this file is not kept in 
 | `crypto_call` | SHOULD | Met | Cryptography is called from OpenSSL through the `ksl` shim; nothing is reimplemented |
 | `crypto_floss` | MUST | Met | OpenSSL (Apache-2.0) |
 | `crypto_keylength` | MUST | Met | What Kuicksilver chooses meets the NIST minimums: key exchange groups X25519MLKEM768, X25519, P-256, X448, P-384, P-521 (`kuicksilver-native/src/c/ksl_ctx.c`); AEADs with 128- or 256-bit keys; no finite-field DH or DSA (`no-dh`, `no-dsa` in [`tools/openssl/configure-flags.txt`](../tools/openssl/configure-flags.txt)); OpenSSL's default security level 2 (112 bits: RSA keys of 2048 bits or more; `ksl` does not lower it) applies to the endpoint's own certificate and to chains OpenSSL verifies. The peer's chain is held to the same 112 bits under every trust configuration although the JDK, Android and Windows verifiers accept 1024-bit RSA: under `TrustConfig.Platform` on the path the platform verifier built, under `Custom` and `Tofu` on the presented chain ([RFC 9846 §4.5.1.3](spec/rfc/9846.md#s4-5-1-3-weak-certificate-signatures-and-keys)) |
-| `crypto_working` | MUST | Met | Broken algorithms are compiled out of the bundled OpenSSL: SSL 3, TLS 1.0 and 1.1, RC4, DES, MD4, legacy provider (`configure-flags.txt`) |
+| `crypto_working` | MUST | Met | Broken algorithms are absent from the bundled OpenSSL: SSL 3 (no longer in OpenSSL 4 itself), and compiled out by `configure-flags.txt`: TLS 1.0 and 1.1, RC4, DES, MD4, the legacy provider |
 | `crypto_weaknesses` | SHOULD | Met | The default TLS 1.2 list is ECDHE with AES-GCM or ChaCha20-Poly1305 only (`ksl_ctx.c`, `TLS12_PROFILE_CLIENT`, `TLS12_PROFILE_SERVER`); no CBC or SHA-1 suites by default |
 | `crypto_pfs` | SHOULD | Met | TLS 1.3 and QUIC always use (EC)DHE; the default TLS 1.2 suites are ECDHE only. An application can pass its own TLS 1.2 list |
 | `crypto_password_storage` | MUST | N/A | Kuicksilver stores no passwords |

@@ -108,7 +108,7 @@ does before the session reads. HTTP/1.1 was not affected, and HTTP/2, new in 0.3
 `PerMessageDeflate` (`kuicksilver-ktor-network`, `@ExperimentalKuicksilverApi`) is permessage-deflate (RFC 7692) for
 Ktor's `WebSockets` plugins on every target: java.util.zip on the JVM and Android, the platform's zlib on Kotlin/Native.
 Install it in the client plugin, the server plugin, or both; it works on any Ktor engine, and on Kuicksilver's engines
-over HTTP/1.1 and HTTP/3 (RFC 9220) alike.
+over HTTP/1.1, HTTP/2 (RFC 8441) and HTTP/3 (RFC 9220) alike.
 
 ```kotlin
 @file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
@@ -384,8 +384,8 @@ application brings with its own specification defines its payload: with one agre
 answers every Ping itself as soon as it reads it (RFC 6455 section 5.5.2: "as soon as is practical"), with a Pong
 carrying its data, between the frames the session is sending; it drops the Pong the session then writes for that
 Ping, so the peer gets one. Pings are answered after this side's Close too, until the peer's: the engine keeps its
-side of the transport open after its Close until the peer's Close arrives (or the close wait passes, 5 s; on the
-client `webSocketCloseWaitMillis`), and closes it then, at once when the peer answers the Close promptly; a closed
+side of the transport open after its Close until the peer's Close arrives (or the close wait passes, 5 s, not
+configurable), and closes it then, at once when the peer answers the Close promptly; a closed
 client or a stopping server closes it sooner (below). After this side's Close a Ping is the engine's alone: answered,
 and not handed to the session, whose outgoing channel is closed by then. This holds for a raw `webSocketRaw` session too:
 before its own Close it still sees the Ping in `incoming` but no longer needs to answer it (its own Pong with the

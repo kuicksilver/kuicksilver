@@ -3,6 +3,11 @@
 Date: 2026-10-13. Status: accepted. Supersedes ADR-0008 for 0.2.0; implements ADR-0013 together with its
 ["Review 2026-10, implemented in 0.2.0"](0013-0rtt-anti-replay-design.md#review-2026-10-implemented-in-020) section (the owner moved 0-RTT from the next minor into 0.2.0 on 2026-10-12).
 
+*Names since 0.3.0 (ADR-0026):* `QuicServerConfig.earlyData` is `acceptEarlyData` (message "acceptEarlyData cannot be
+combined with client certificates"), the Ktor server's `quicEarlyData` is `http3 { earlyData { enabled } }`, the Ktor
+client's `earlyData` is `http3 { earlyData { } }`, and the explicit ticket keys are `SessionTicketConfig(keys = …)`, a
+constructor parameter with no public `keys` property.
+
 ## Context
 
 ADR-0013 designed anti-replay for 0-RTT in three layers: freshness, single use within a window, and idempotency

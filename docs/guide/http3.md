@@ -10,7 +10,7 @@ SPDX-License-Identifier: Apache-2.0
 
 **Before you start**
 
-- Dependency: `io.kuicksilver:kuicksilver-http3:0.3.0` or newer (it brings `kuicksilver-quic` and `kuicksilver-tls`).
+- Dependency: `io.kuicksilver:kuicksilver-http3:0.3.0-rc1` or newer (it brings `kuicksilver-quic` and `kuicksilver-tls`).
   Built with Kotlin 2.4.20: JVM and Android need Kotlin 2.3 or newer, Kotlin/Native 2.4.x
   ([Kotlin version](../stability.md#kotlin-version)).
 - Platforms: JVM 17 or newer, Android `minSdk` 24, iOS 15, macOS 12 (macOS 11 on the JVM), Linux, Windows
@@ -644,7 +644,7 @@ to that offset, then the reset, which can wait for the peer's flow-control credi
 `reset(code)` or the session's end is the way to take over; an offset beyond them is cut to them; on a draft-02 session, which has no
 RESET_STREAM_AT, an offset above 0 throws IllegalStateException and resets nothing). A receiving stream reads the bytes
 its peer's reset kept before it fails with `WebTransportException.StreamReset`. A session's streams are sent at the priority of its CONNECT stream (the request's
-`priority`, else its `priority` field, else urgency 3 incremental) and follow the client's PRIORITY_UPDATE for it
+`priority`, else its `priority` field, else urgency 3, not incremental) and follow the client's PRIORITY_UPDATE for it
 (section 3.4); its datagrams, like every HTTP datagram, go with the urgency of their request stream, strictly in both
 directions: more urgent streams' data goes first, so a bulk download at a more urgent level holds the datagrams back
 (a request is urgency 3 by default, a WebTransport session too unless its CONNECT carries a `priority`), and a datagram

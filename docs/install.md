@@ -12,7 +12,7 @@ and which Ktor versions it works with. The [README](../README.md) has the three-
 
 0.2.0 and 0.2.1 are withdrawn (their Kotlin/Native artifacts contain a local build path; their removal from Maven
 Central has been requested): use 0.3.0. The guides, the API reference and the snippets here describe **0.3.0**, the
-release in preparation: every guide says "version `0.3.0` or newer", and features the guides mark as 0.3.0 (the HTTP/3
+release in preparation: every guide says "version `0.3.0-rc1` or newer", and features the guides mark as 0.3.0 (the HTTP/3
 kill switch and `Http3Advertising`, certificate reload, the QUIC connection limits of the server engine, HTTP/2,
 WebTransport, among others; see the [CHANGELOG](../CHANGELOG.md)) are not in 0.2.1.
 
@@ -133,8 +133,8 @@ An app with no Kotlin of its own uses the Swift package
 | `kuicksilver-ktor-server` | `embeddedServer(Kuicksilver)`: HTTP/1.1 and HTTP/2 over TLS on TCP and HTTP/3 on UDP, same port | [ktor.md](guide/ktor.md) |
 
 Each module depends only on the layer directly below it (ADR-0005). `kuicksilver-testing` (network simulator and
-in-memory UDP), `kuicksilver-bench`, `kuicksilver-interop` and `kuicksilver-engine-interop` live in this repository but
-are not published.
+in-memory UDP), `kuicksilver-bench`, `kuicksilver-interop`, `kuicksilver-soak`, `kuicksilver-engine-interop` and the
+Dokka plugin `kuicksilver-dokka` live in this repository but are not published.
 
 ## Supported Ktor versions
 

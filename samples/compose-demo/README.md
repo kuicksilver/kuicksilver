@@ -12,7 +12,7 @@ It is not published. The guide behind it is [docs/guide/client-http3.md, "Connec
 
 | Screen | What it does |
 |---|---|
-| Migration | Downloads 20 or 50 MiB at once over Kuicksilver HTTP/3 (`connectionMigration = followDefaultNetwork(...)`) and over a TCP engine: OkHttp on Android; CIO and Darwin (URLSession) in two columns on iOS. Progress per engine, the current network, the response's `kuicksilverDiagnostics`, and a log of network changes and `connectionMigrated` events. "Resume TCP" makes a broken TCP download go on with `Range`, to show what that workaround costs. |
+| Migration | Downloads 20 or 50 MiB at once over Kuicksilver HTTP/3 (`http3 { migration = Http3ConnectionMigration.followDefaultNetwork(...) }`) and over a TCP engine: OkHttp on Android; CIO and Darwin (URLSession) in two columns on iOS. Progress per engine, the current network, the response's `kuicksilverDiagnostics`, and a log of network changes and `connectionMigrated` events. "Resume TCP" makes a broken TCP download go on with `Range`, to show what that workaround costs. |
 | Lossy network | Lab mode: 20 downloads of 1 or 10 MiB per engine from the demo server running behind `tc netem`; median and p90 of the time to the last byte and to the response head. Links to [Why QUIC](../../docs/why-quic.md) for measured numbers. |
 | Diagnostics | Any URL with Kuicksilver in `Auto` discovery: the protocol, the reason, the `FallbackReason` with what to check, and a switch for the `http3 { allowed }` kill switch. |
 

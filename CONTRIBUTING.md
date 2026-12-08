@@ -227,7 +227,7 @@ again) does the same on GitHub-hosted runners; the release gate is `tools/ci/loc
   sans-IO (ADR-0004): no sockets, clocks, coroutines or default randomness in those packages. The checks above fail
   otherwise.
 - **Commits.** `<type>(<scope>): <what>` on the first line (`feat`, `fix`, `test`, `docs`, `build`, `ci`, `refactor`,
-  `chore`; scope is the module or area, for example `quic`, `tls`, `http3`, `ksl`), then a body that says why.
+  `perf`, `bench`, `chore`, `revert`; scope is the module or area, for example `quic`, `tls`, `http3`, `ksl`), then a body that says why.
 - **Documentation.** The code blocks of `docs/guide/tls.md`, `docs/guide/quic.md`, `docs/guide/http3.md` and
   `docs/guide/ktor.md` are compiled and run by `GuideSamplesTest` (marked `// guide:<module>:<name>`); change both
   together. Behaviour that touches an RFC or a

@@ -13,7 +13,8 @@ what the result decides for the RFC 6455 §4.1 row (docs/spec/rfc/6455.md, Open 
 1. On a Windows host, in a checkout of the repository, serve the echo script over plain HTTP:
    `cd tools\check && python -m http.server 8999`
    (`win-pac-echo.pac` answers `PROXY <url with non-alphanumerics as '-'>.<host>:1`).
-2. Build and run the mingwX64 test binary with the variable set (any shell):
+2. Build and run the mingwX64 test binary with the variable set (cmd.exe; in PowerShell
+   `$env:KSL_WIN_PAC_URL = "http://127.0.0.1:8999/win-pac-echo.pac"`):
    `set KSL_WIN_PAC_URL=http://127.0.0.1:8999/win-pac-echo.pac`
    `gradlew --offline -Pkuicksilver.openssl.prebuilt=true :kuicksilver-ktor-client:mingwX64Test --tests "*WinPacUrlCheckTest*"`
    (or build `linkDebugTestMingwX64` on macOS and run `test.exe --ktest_filter=*WinPacUrlCheckTest*` on the VM).

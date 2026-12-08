@@ -12,6 +12,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.3.0-rc1] - 2026-12-08
+
 ### Added
 
 - Ktor client: certificate pins per host, `engine { tls { pins { add("api.example.com", pin, backupPin) } } }`
@@ -58,7 +60,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   image by digest, both checked by `tools/check/pins.sh`), records the number of cases, and fails on any case that
   does not pass except the ones it lists with the RFC text that allows them; the verification pages show their counts.
   Their server and client are one executable of `kuicksilver-soak` (`conformanceMain`). Results in
-  `docs/spec/interop.md`. The local gate has two more steps (83 by default, 88 for a release).
+  `docs/spec/interop.md`. The local gate has two more steps for them.
 - Ktor client (experimental): `TcpConnectionSnapshot.tlsVersion`, the TLS version a call's TCP connection negotiated
   (`TlsVersion.Tls12` or `Tls13`; null without TLS or after a failed handshake), also in its `toString()`.
 - WebTransport (experimental): `WebTransportSession.maxStreamErrorCode`, the highest application code of the session's
@@ -545,18 +547,19 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   304, cancellation, timeouts, graceful stop, TLS trust and ALPN, and WebSockets (fragments, Ping, close codes,
   permessage-deflate). It runs as the step `jvm: engine interop (Ktor engines, OkHttp, JDK, Netty)` of the gate and
   of CI.
-- SwiftPM: Kuicksilver is a Swift package, [kuicksilver/kuicksilver-swift](https://github.com/kuicksilver/kuicksilver-swift),
-  a repository without source code whose binary target is `Kuicksilver.xcframework.zip`, attached to every GitHub
-  release from 0.3.0 and signed with the release key. A Swift-only app adds
-  `.package(url: "https://github.com/kuicksilver/kuicksilver-swift", .upToNextMinor(from: "0.3.0"))` instead of building
-  the xcframework from a checkout (docs/guide/ios.md, "Swift only"). `tools/release/xcframework.sh` builds the zip
-  reproducibly (the same checksum from any checkout directory); `local-release.sh` builds it, signs it, lists it in the
-  provenance and prepares the package repository's next commit with its checksum (`tools/release/swift-package.sh`,
-  from `tools/release/swift-package/`), which the maintainer signs, tags `<version>` with the release key and pushes
-  after the GitHub release;
-  `verify-release.sh` checks that the package's `Package.swift` names the signed release asset. Each framework of the
-  xcframework carries Kuicksilver's `LICENSE` and `NOTICE` and OpenSSL's licence. `KuicksilverInfo.VERSION`
-  in the xcframework is now the version it was built as, not the `-SNAPSHOT` fallback.
+- SwiftPM: Kuicksilver is a Swift package,
+  [kuicksilver/kuicksilver-swift](https://github.com/kuicksilver/kuicksilver-swift), a repository without source code
+  whose binary target is `Kuicksilver.xcframework.zip`, attached to every GitHub release from 0.3.0 and signed with the
+  release key. A Swift-only app adds `.package(url: "https://github.com/kuicksilver/kuicksilver-swift",
+  .upToNextMinor(from: "0.3.0"))` instead of building the xcframework from a checkout (docs/guide/ios.md, "Swift only");
+  a prerelease is named exactly (`exact: "0.3.0-rc1"`), since SwiftPM never picks one for a version range.
+  `tools/release/xcframework.sh` builds the zip reproducibly (the same checksum from any checkout directory);
+  `local-release.sh` builds it, signs it, lists it in the provenance and prepares the package repository's next commit
+  with its checksum (`tools/release/swift-package.sh`, from `tools/release/swift-package/`), which the maintainer signs,
+  tags `<version>` with the release key and pushes after the GitHub release; `verify-release.sh` checks that the
+  package's `Package.swift` names the signed release asset. Each framework of the xcframework carries Kuicksilver's
+  `LICENSE` and `NOTICE` and OpenSSL's licence. `KuicksilverInfo.VERSION` in the xcframework is now the version it was
+  built as, not the `-SNAPSHOT` fallback.
 - CI: `.github/workflows/public-h3.yml` (weekly and by hand) runs the Ktor client against public HTTP/3 servers, each a
   different QUIC implementation: Cloudflare, Google, Meta, Fastly, LiteSpeed and nginx. Per target: HTTP/3 with `H3Only`
   (ALPN `h3`, the negotiated QUIC version), `Alt-Svc` discovery from an HTTP/2 first contact, 0-RTT resumption, a
@@ -627,14 +630,16 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   download, plus when QUIC does not help. `tools/bench/why-quic.sh` runs it in one container with `tc netem` on the
   loopback and generates the page's tables from `docs/benchmarks/why-quic.csv`; OkHttp is a dependency of the
   unpublished `kuicksilver-soak` module only.
-- CI: the non-blocking job `openssl-next` (weekly, or `only=openssl-next` by hand) builds the newest OpenSSL 4.x release
-  (4.1.0, pinned by version, SHA-256 and signing key in `gradle/openssl-next.toml`) on linux-x64 and macos-arm64 and runs
-  the `ksl` C tests and a JVM smoke test against it. It is never required and produces no release artifact; 0.3.0 stays on
-  OpenSSL 3.5 LTS. `KSL_OPENSSL_PIN` (`tools/openssl/fetch.sh`, `build.sh`) and `-Pkuicksilver.openssl.pin` select the pin
-  profile; `KSL_OPENSSL_OUT` (`tools/c-test.sh`) only names the directory of the OpenSSL builds.
-- System OpenSSL builds (Linux): the accepted version range has one switch, `KSL_SYSTEM_OPENSSL_MAX_MAJOR` (default 3), and
-  `tools/ci/system-openssl.sh` follows it. OpenSSL 4.x is prepared but still refused by default (`KSL_INIT_VERSION`); a C
-  test keeps it so. Not supported in 0.3.0 ([stability](docs/stability.md#openssl)).
+- CI: the non-blocking job `openssl-next` (weekly, or `only=openssl-next` by hand) builds the OpenSSL release pinned by
+  version, SHA-256 and signing key in `gradle/openssl-next.toml` (the next 4.x release, tried there before the bundled
+  pin moves to it; 4.1.1, the bundled release, until a newer one is pinned) on linux-x64 and macos-arm64 and runs the
+  `ksl` C tests and a JVM smoke test against it. It is never required and produces no release artifact.
+  `KSL_OPENSSL_PIN` (`tools/openssl/fetch.sh`, `build.sh`) and `-Pkuicksilver.openssl.pin` select the pin profile;
+  `KSL_OPENSSL_OUT` (`tools/c-test.sh`) only names the directory of the OpenSSL builds.
+- System OpenSSL builds (Linux): the accepted version range has one switch, `KSL_SYSTEM_OPENSSL_MAX_MAJOR` (default 3),
+  and `tools/ci/system-openssl.sh` follows it. A system OpenSSL 4.x is prepared but still refused by default
+  (`KSL_INIT_VERSION`); a C test keeps it so. Not supported in 0.3.0 for system builds; the bundled OpenSSL is 4.1.1
+  ([stability](docs/stability.md#openssl)).
 - QUIC: `loops > 1` on macOS, iOS and Windows, and with a caller-supplied `DatagramIo`. Where the kernel does not balance
   a port over `SO_REUSEPORT` sockets (Darwin hands every datagram to one socket, Windows binds exclusively), the loops
   share one socket: one receiver thread hands each datagram to the loop its connection ID names (a new client's Initial
@@ -758,27 +763,26 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   refused for a key or a certificate signature below 112 security bits (see "Changed").
 - Ktor server: HTTP/2 over TLS (RFC 9113; `docs/guide/ktor.md`, "HTTP/2 on the server"): `http2 { enabled }`
   (`EngineMain` key `kuicksilver.http2.enabled`; on by default, see "Changed") makes every TLS connector offer `h2`
-  before `http/1.1` in ALPN, and `http2 { settings { } }` (experimental) takes the windows and limits. Each stream is a Ktor call (`httpVersion`
-  "HTTP/2"); requests are checked against RFC 9113 section 8 (a malformed one is reset with PROTOCOL_ERROR before any
-  handler runs, a field section above the limit gets 431), responses go out without connection-specific fields, the
-  engine's `Alt-Svc` goes on every response as the field ("Alt-Svc header fields remain valid in responses delivered over
-  HTTP/2", RFC 7838 section 3) and as an ALTSVC frame ("servers SHOULD instead send an ALTSVC frame") ahead of the
-  response, once per origin and value on a connection and again 12 hours after the last one,
-  content within the client's flow-control windows and never past or short of its
-  `Content-Length` (the stream is reset instead). One stream's failure (a client's reset, a handler's exception) ends
-  that stream only, and the server never answers a client's RST_STREAM with one. The client's preface and field blocks are
-  bounded by `requestHeaderTimeout`, request content and idle connections by `tcp { idleTimeout }`; a
-  client's RST_STREAM cancels its handler, and a stop sends the two-step GOAWAY (RFC 9113 section 6.8). TLS 1.3 only, no
-  h2c, no server push; WebSockets over HTTP/2 (RFC 8441), below. The event listener reports `HTTP_2_0`, and the soak probe
-  counts `server.h2Connections` and `server.h2Streams`. Flood defences in the engine on top of the per-connection limits
-  of `Http2Settings`: a reset stream's handler is cancelled and counts toward SETTINGS_MAX_CONCURRENT_STREAMS until it
-  returns (Rapid Reset, MadeYouReset); a connection that is over gets the send-stall deadline for what it still has to
-  write, for as long as the client takes it; experimental `http2 { repeatOffenderPenalty }` (`EngineMain` key
+  before `http/1.1` in ALPN, and `http2 { settings { } }` (experimental) takes the windows and limits. Each stream is a
+  Ktor call (`httpVersion` "HTTP/2"); requests are checked against RFC 9113 section 8 (a malformed one is reset with
+  PROTOCOL_ERROR before any handler runs, a field section above the limit gets 431), responses go out without
+  connection-specific fields, the engine's `Alt-Svc` goes on every response as the field ("Alt-Svc header fields remain
+  valid in responses delivered over HTTP/2", RFC 7838 section 3) and as an ALTSVC frame ("servers SHOULD instead send an
+  ALTSVC frame") ahead of the response, once per origin and value on a connection and again 12 hours after the last one,
+  content within the client's flow-control windows and never past or short of its `Content-Length` (the stream is reset
+  instead). One stream's failure (a client's reset, a handler's exception) ends that stream only, and the server never
+  answers a client's RST_STREAM with one. The client's preface and field blocks are bounded by `requestHeaderTimeout`,
+  request content and idle connections by `tcp { idleTimeout }`; a client's RST_STREAM cancels its handler, and a stop
+  sends the two-step GOAWAY (RFC 9113 section 6.8). TLS 1.3 by default (TLS 1.2 on request and h2c on request, both
+  below), no server push; WebSockets over HTTP/2 (RFC 8441), below. The event listener reports `HTTP_2_0`, and the soak
+  probe counts `server.h2Connections` and `server.h2Streams`. Flood defences in the engine on top of the per-connection
+  limits of `Http2Settings`: a reset stream's handler is cancelled and counts toward SETTINGS_MAX_CONCURRENT_STREAMS
+  until it returns (Rapid Reset, MadeYouReset); a connection that is over gets the send-stall deadline for what it still
+  has to write, for as long as the client takes it; experimental `http2 { repeatOffenderPenalty }` (`EngineMain` key
   `kuicksilver.http2.repeatOffenderPenalty`; off by default) closes at accept, for that long, the TCP connections of an
   address whose HTTP/2 connections ended in a flood limit three times within a minute (IPv6 by its /56): only for a
   server that sees real client addresses, never behind a NAT or a source-rewriting load balancer. The server passes
-  h2spec 2.6.0, all 146 cases
-  (`tools/interop/h2spec.sh`).
+  h2spec 2.6.0, all 146 cases (`tools/interop/h2spec.sh`).
 - Ktor client: HTTP/2 over TLS (RFC 9113; `docs/guide/ktor.md`, "HTTP/2 on the client"). Every `https://` connection
   over TCP offers `h2` and `http/1.1` in ALPN (also through HTTP CONNECT and SOCKS5 proxies; never for `http://`, no h2c,
   and never on a WebSocket's own connection; WebSockets over HTTP/2, RFC 8441, below); a server that picks `h2` gets one multiplexed connection per
@@ -912,24 +916,24 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor client: proxy resolution (experimental `proxies { resolver }`, `docs/guide/ktor.md`, "Proxies"):
   `ProxyResolvers.System` (the platform's settings: `ProxySelector` on the JVM and Android, CFNetwork on Apple
   platforms, WinHTTP's Internet settings on Windows, the environment on Linux), `ProxyResolvers.Environment` (curl's
-  `https_proxy`, `http_proxy`, `all_proxy` and `no_proxy`, with `socks5://` and `socks5h://`), `ProxyResolvers.None`,
-  or any `ProxyResolver` returning a `ResolvedProxy`. Answers are kept 30 seconds per route; `localhost` and loopback
-  addresses always connect directly; a PAC or WPAD configuration on Apple platforms and Windows is not run (direct,
-  one warning); a proxy the engine cannot use fails the request. `HttpClient.webTransport` refuses exactly the URLs a
-  resolver sends through a proxy.
+  `https_proxy`, `http_proxy`, `all_proxy` and `no_proxy`, with `socks5://` and `socks5h://`), `ProxyResolvers.None`, or
+  any `ProxyResolver` returning a `ResolvedProxy`. Answers are kept 30 seconds per route; `localhost` and loopback
+  addresses always connect directly; a PAC or WPAD configuration on Apple platforms and Windows is run (see the proxy
+  auto-configuration entry); a proxy the engine cannot use fails the request. `HttpClient.webTransport` refuses exactly
+  the URLs a resolver sends through a proxy.
 - Ktor client: SOCKS5 proxies (RFC 1928, CONNECT only) with username/password authentication (RFC 1929): a
   `ProxyBuilder.socks(host, port)` proxy now tunnels every request instead of being refused, the proxy resolving the
-  origin's name. New experimental `proxies { credentials }` for the explicit `proxy` (SOCKS5 username/password, sent only
-  when the proxy picks that method; `Proxy-Authorization: Basic` with the first CONNECT or absolute-form request to an
-  HTTP proxy) and `ProxyException` (a SOCKS5 reply or CONNECT status other than success, as `replyCode`). Off the JVM
-  a proxy URL's user info is used as its credentials, and an `https://` proxy URL is refused instead of being spoken
-  to in clear. A SOCKS5 password has 1 to 255 bytes (RFC 1929 section 2: PASSWD is 1 to 255 octets): a SOCKS5 proxy
-  configured with an empty one, also a URL with a user name only (`socks5h://user@host`), fails with
-  `IllegalArgumentException` at once, the engine's creation for its `proxy`, `ResolvedProxy.socks5` or the request
-  for a resolver's (curl and Go send PLEN 0 anyway; there is no user-only form, so give a one-byte password). An HTTP
-  proxy takes an empty password (RFC 7617). The proxy's replies are read strictly, as Go's x/net/internal/socks does:
-  the authentication reply's VER must be X'01' (RFC 1929 section 2) and the CONNECT reply's RSV X'00' (RFC 1928 section
-  6), else `ProxyException` before the CONNECT or before any TLS.
+  origin's name. New experimental `proxies { credentials }` for the explicit `proxy` (SOCKS5 username/password, sent
+  only when the proxy picks that method; `Proxy-Authorization: Basic` with the first CONNECT or absolute-form request to
+  an HTTP proxy) and `ProxyException` (a SOCKS5 reply or CONNECT status other than success, as `replyCode`). Off the JVM
+  a proxy URL's user info is used as its credentials, and an `https://` proxy URL means TLS to the proxy (see the
+  `https://` proxies entry), never the proxy spoken to in clear. A SOCKS5 password has 1 to 255 bytes (RFC 1929 section
+  2: PASSWD is 1 to 255 octets): a SOCKS5 proxy configured with an empty one, also a URL with a user name only
+  (`socks5h://user@host`), fails with `IllegalArgumentException` at once, the engine's creation for its `proxy`,
+  `ResolvedProxy.socks5` or the request for a resolver's (curl and Go send PLEN 0 anyway; there is no user-only form, so
+  give a one-byte password). An HTTP proxy takes an empty password (RFC 7617). The proxy's replies are read strictly, as
+  Go's x/net/internal/socks does: the authentication reply's VER must be X'01' (RFC 1929 section 2) and the CONNECT
+  reply's RSV X'00' (RFC 1928 section 6), else `ProxyException` before the CONNECT or before any TLS.
 - QUIC: ICMP Packet Too Big (Linux, Android) and EMSGSIZE (every accelerated socket) speed up path MTU discovery as
   hints (`quicConfig { pathMtu { icmpHints } }`, on by default; RFC 8899 section 4.6, RFC 9000 section 14.2.1). A
   Packet Too Big must quote one of the connection's packets on its active path and leave at least 1200 bytes of payload,
@@ -1079,7 +1083,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   `kuicksilver.http3.endpoint.maxConnections`, `kuicksilver.http3.endpoint.maxConnectionsPerIp` (`off` turns it off) and
   `kuicksilver.http3.endpoint.acceptQueue`. Behind a NAT, Kubernetes
   `kube-proxy` with `externalTrafficPolicy: Cluster` or a UDP proxy that sends from its own address every client shares
-  one address and hit the fixed 256 per address; raise or turn off the limit there (docs/guide/deployment.md, "QUIC
+  one address and hit the default 256 per address; raise or turn off the limit there (docs/guide/deployment.md, "QUIC
   connection limits").
 - Ktor server: `engine.http3Stats` (experimental) returns the QUIC endpoint counters (`EndpointStats`) of every HTTP/3
   listener: datagrams, drops, refusals by admission, the connection limits and the accept queue, handshakes. The engine
@@ -1134,16 +1138,16 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   `build/ci/gate/<commit>.partial` (the selection, `result=partial-pass` or `partial-fail`), never the stamp, and
   `local-release.sh` now also requires `selection=all` in the stamp. A selection that leaves out a step whose output a
   selected step reads is refused before anything runs; `tools/ci/local-matrix-test.sh` checks these refusals through
-  `--dry-run`, a new gate step (48, after the local-release refusals: the later steps move up by one; the gate has 71
-  steps by default and 76 for a release) and a step of the CI `lint` job. The JNI exports and OpenSSL prefix checks now build what they
-  check instead of reading what earlier steps or builds left (the iOS archives were checked before the steps that build
-  them), the Windows step rebuilds the mingw dll unless this run's mingw step built it, and the JVM interop image
-  rebuilds its Linux libraries unless this run's Docker JVM steps built them. Behaviour changes of a full run: a step
-  whose input step failed in the same run (the AAR, the link step, an interop image) now fails without running instead
-  of checking what an earlier build left; with `--skip-docker`, `--with-windows` now builds the mingw-x64 OpenSSL in the
-  preflight and the mingw dll in Docker on every run (before, only when it was older than the C sources), so Docker
-  must be running, and `--with-interop` builds the Linux
-  OpenSSL of the host's architecture; a dry run's last line now says how many steps it listed, not that they passed.
+  `--dry-run`, a new gate step (after the local-release refusals: the later steps move up by one) and a step of the CI
+  `lint` job. The JNI exports and OpenSSL prefix checks now build what they check instead of reading what earlier steps
+  or builds left (the iOS archives were checked before the steps that build them), the Windows step rebuilds the mingw
+  dll unless this run's mingw step built it, and the JVM interop image rebuilds its Linux libraries unless this run's
+  Docker JVM steps built them. Behaviour changes of a full run: a step whose input step failed in the same run (the AAR,
+  the link step, an interop image) now fails without running instead of checking what an earlier build left; with
+  `--skip-docker`, `--with-windows` now builds the mingw-x64 OpenSSL in the preflight and the mingw dll in Docker on
+  every run (before, only when it was older than the C sources), so Docker must be running, and `--with-interop` builds
+  the Linux OpenSSL of the host's architecture; a dry run's last line now says how many steps it listed, not that they
+  passed.
 - HTTP/2, never-indexed fields (RFC 7541 sections 6.2.3 and 7.1.3; experimental): the Ktor engines report the fields a
   peer sent as literals never indexed (`ApplicationRequest.neverIndexedHeaders` on the server,
   `HttpResponse.neverIndexedHeaders` on the client) and send the fields an application names as such
@@ -1197,12 +1201,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
-- The bundled OpenSSL moves from 4.1.0 to **4.1.1** (released 2026-12-01; pin, SHA-256 and signing subkey in
-  `gradle/openssl.toml` and `gradle/openssl-next.toml`; ADR-0019). 4.1.1 contains the fixes of four patches carried on
-  4.1.0, which are dropped: ECH after a HelloRetryRequest with a client's own custom extension
-  (`openssl-4.1.0-ech-hrr-custom-ext.patch`, openssl/openssl@981f976bb0) and an ECH rejection after a HelloRetryRequest
-  (`openssl-4.1.0-ech-hrr-rejection.patch`, pull request #33233), the SIGILL while libcrypto loaded on AArch64 Linux that
-  reports SVE2 without SVE (`openssl-4.1.0-armcap-sve2-without-sve.patch`) and CVE-2026-121482
+- The bundled OpenSSL is **4.1.1** (released 2026-12-01; pin, SHA-256 and signing subkey in `gradle/openssl.toml` and
+  `gradle/openssl-next.toml`; ADR-0019), after 4.1.0 during development (the move from 3.5.9 is below). 4.1.1 contains
+  the fixes of four patches carried on 4.1.0, which are dropped: ECH after a HelloRetryRequest with a client's own
+  custom extension (`openssl-4.1.0-ech-hrr-custom-ext.patch`, openssl/openssl@981f976bb0) and an ECH rejection after a
+  HelloRetryRequest (`openssl-4.1.0-ech-hrr-rejection.patch`, pull request #33233), the SIGILL while libcrypto loaded on
+  AArch64 Linux that reports SVE2 without SVE (`openssl-4.1.0-armcap-sve2-without-sve.patch`) and CVE-2026-121482
   (`openssl-4.1.0-crl-dp-dos.patch`, see Security). The other eight are rebased onto 4.1.1 unchanged but for their line
   numbers, renamed `openssl-4.1.1-*.patch` and renumbered `patch` to `patch_8`, so every bundled OpenSSL build changes.
   `Ksl.version()` names OpenSSL 4.1.1.
@@ -1250,8 +1254,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   SHOULD specify just the minimum version they want"; OpenSSL's highest, TLS 1.3 in 4.1); server contexts stay TLS 1.3 at
   most, QUIC sessions TLS 1.3 only.
 - TLS 1.2 AES-GCM records carry their 64-bit sequence number as nonce_explicit (RFC 9325 section 7.2.1, RECOMMENDED;
-  OpenSSL 4.1.0 started it at a random value). OpenSSL carries a twelfth patch (`patch_12`,
-  `openssl-4.1.0-tls12-gcm-nonce-sequence.patch`; ADR-0019), so every bundled OpenSSL build changes; ChaCha20-Poly1305
+  OpenSSL 4.1 starts it at a random value). OpenSSL carries a patch for it (`patch_8`,
+  `openssl-4.1.1-tls12-gcm-nonce-sequence.patch`; ADR-0019), so every bundled OpenSSL build changes; ChaCha20-Poly1305
   was sequence-based already (RFC 7905).
 - Configuration in blocks (breaking; ADR-0026, `docs/guide/configuration.md`). Every builder and both Ktor engines group
   their options in blocks with one name per concept: the client keeps `connectTimeout` at the top and puts the rest in
@@ -1389,8 +1393,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor client: the first alternative marked broken on a network logs one warning, `HTTP/3 to <origin> failed (<reason>);
   using TCP for <backoff>. See response.kuicksilverDiagnostics`; a network change arms it again. The line per call that
   HTTP/3 did not serve stays at `observability { protocolChoiceLogLevel }` (Info), which the default logger leaves out.
-- HTTP/3: `Http3Settings.maxInformationalResponses`, ignored since 0.2.1, is removed (breaking). Interim responses are
-  bounded by `maxFieldSectionSize` (RFC 9110 section 15.2).
+- HTTP/3: `Http3Settings.maxInformationalResponses` (5 in 0.2.1) is removed (breaking). Interim responses are
+  bounded by `maxFieldSectionSize` (RFC 9110 section 15.2; see Fixed).
 - HTTP/3: RFC 9114 section 6's SHOULDs are refused (breaking strictness): an HTTP/3 server (`Http3Endpoint.bind`, the
   Ktor server's `http3 { quic { maxBidiStreams } }`) needs at least 100 request streams (section 6.1), and both roles
   (`Http3Endpoint.bind`, `connect`, `connectEarly`, both engines' `http3 { quic { flowControl { initialStreamWindow } } }`)
@@ -1429,11 +1433,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   origins of an older file into the canonical key, merging two spellings of one origin.
 - Ktor client: `client.engine.coroutineContext.job.join()` after `HttpClient.close()` now returns once the engine closed
   its pools, its UDP endpoints and its selector. That includes every QUIC connection's qlog trace, so an app that exits
-  after the join keeps complete traces (`docs/guide/ktor.md`, "Closing the client"). The join first waits for every call
-  in flight (bodies until read or cancelled, WebSocket and SSE sessions until closed) and has no bound of its own. Before,
-  the cleanup ran outside the engine's job, and the join returned as soon as the calls had finished. The endpoints of
-  CONNECT-UDP tunnels are now also closed by `close()` instead of waiting for their connections to end, and each cleanup
-  step runs even when one before it failed.
+  after the join keeps complete traces (`docs/guide/client.md`, "Closing the client"). The join first waits for every
+  call in flight (bodies until read or cancelled, WebSocket and SSE sessions until closed) and has no bound of its own.
+  Before, the cleanup ran outside the engine's job, and the join returned as soon as the calls had finished. The
+  endpoints of CONNECT-UDP tunnels are now also closed by `close()` instead of waiting for their connections to end, and
+  each cleanup step runs even when one before it failed.
 - Ktor client, `Alt-Svc`, and Ktor server, the application's own `Connection` field over HTTP/1.1 (breaking strictness,
   RFC 9110 section 5.6.3, RFC 7838 section 3): only SP and HTAB are OWS around a protocol, an authority, a parameter or a
   connection option, no longer any Unicode space: `<U+00A0>h3=":443"` is no `h3` alternative, `<U+00A0>ma=1` is an
@@ -1544,7 +1548,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   Capsule types, error codes, stream types and the other settings are the same in draft-17. The reset's reliable size
   (the header, section 4.4) and the first WT_MAX_* floor (the initial SETTINGS value, sections 5.6.2 and 5.6.4) already
   met draft-17's wording. RESET_STREAM_AT follows draft-ietf-quic-reliable-stream-reset-11, which keeps 0x1d and frame
-  0x24. `docs/spec/compat-shims.md` §1 to §4 have the hardening audit's verdicts:
+  0x24. `docs/spec/compat-shims.md` §1, §2, §4 and "Removed" have the hardening audit's verdicts:
   - draft-02 and draft-14 kept;
   - the draft-02 response field kept and narrowed;
   - the draft-02 fallback without `reset_stream_at` removed (below);
@@ -1558,52 +1562,54 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   buffered until a connection is released, are complete (they were often empty files). The server, which the runner stops
   with SIGTERM, closes and joins its endpoints first (at most 3 s; a JVM shutdown hook, a signal handler on Native), so its
   traces are complete too.
-- The bundled OpenSSL moves from 3.5.9 (the 3.5 LTS branch) to **4.1.0**, and to the 4.2 LTS branch once it is released
-  (ADR-0019): Encrypted Client Hello needs OpenSSL 4. The pin keeps its form (version, tarball SHA-256 and signing key,
-  verified before every build); `configure-flags.txt` drops the four options 4.0 removed (`no-engine`, `no-atexit`,
-  `no-ssl3`, `no-ssl3-method`), and `tools/openssl/build.sh` rewrites the read-only `crypto/buildinf.h` that 4.x makes.
-  The native libraries grow by about 10 % (the macOS arm64 JNI library: 2,544,072 to 2,809,416 bytes). `Ksl.version()`
-  names OpenSSL 4.1.0. Building `ksl` against a system OpenSSL (Linux, `KSL_SYSTEM_OPENSSL`) still takes 3.5 to 3.x.
+- The bundled OpenSSL moves from 3.5.9 (the 3.5 LTS branch) to **4.1.1** (4.1.0 during development, see the 4.1.1 entry
+  above), and to the 4.2 LTS branch once it is released (ADR-0019): Encrypted Client Hello needs OpenSSL 4. The pin
+  keeps its form (version, tarball SHA-256 and signing key, verified before every build); `configure-flags.txt` drops
+  the four options 4.0 removed (`no-engine`, `no-atexit`, `no-ssl3`, `no-ssl3-method`), and `tools/openssl/build.sh`
+  rewrites the read-only `crypto/buildinf.h` that 4.x makes. The native libraries grow by about 10 % (measured with
+  4.1.0; the macOS arm64 JNI library: 2,544,072 to 2,809,416 bytes). `Ksl.version()` names OpenSSL 4.1.1. Building `ksl`
+  against a system OpenSSL (Linux, `KSL_SYSTEM_OPENSSL`) still takes 3.5 to 3.x.
 - The Android size gate (`tools/check/size.sh`) fails above 3,550,000 bytes and warns above 3,500,000 (was 3,200,000 and
-  2,900,000): OpenSSL 4.1.0 with Encrypted Client Hello grows the arm64-v8a `libksl.so` from 3,136,784 to 3,473,712 bytes
-  (armeabi-v7a 2,452,436 to 2,637,372, x86_64 3,991,440 to 4,205,360). `configure-flags.txt` turns off the three KDFs 4.x
-  adds that nothing uses (`no-ikev2kdf`, `no-snmpkdf`, `no-srtpkdf`; about 14,000 bytes per ABI).
-- The bundled OpenSSL carries two patches on the 4.1.0 tarball, as an exception to "the upstream tarball only"
-  (ADR-0019): OpenSSL 4.1.0 fails Encrypted Client Hello with internal_error after a HelloRetryRequest whenever the
-  client has a custom extension of its own, which every QUIC client has (its transport parameters), and ends an ECH
-  rejection after a HelloRetryRequest with illegal_parameter instead of `ech_required` and the retry configurations. The
-  patches (`tools/openssl/patches/`) are pinned by their SHA-256 in `gradle/openssl.toml` (`patch`, `patch_2`), applied in
-  that order and exactly by `tools/openssl/build.sh` (`apply-patch.pl`: no fuzz, no offset, both or neither), part of the
-  build cache key, the target line and `provenance.txt`, listed in the release provenance and in the SBOM
+  2,900,000): OpenSSL 4.1 with Encrypted Client Hello (measured with 4.1.0) grows the arm64-v8a `libksl.so` from
+  3,136,784 to 3,473,712 bytes (armeabi-v7a 2,452,436 to 2,637,372, x86_64 3,991,440 to 4,205,360).
+  `configure-flags.txt` turns off the three KDFs 4.x adds that nothing uses (`no-ikev2kdf`, `no-snmpkdf`, `no-srtpkdf`;
+  about 14,000 bytes per ABI).
+- The bundled OpenSSL carried two patches on the 4.1.0 tarball during development, as an exception to "the upstream
+  tarball only" (ADR-0019; superseded: both are dropped with 4.1.1, which contains their fixes, see the 4.1.1 entry
+  above): OpenSSL 4.1.0 fails Encrypted Client Hello with internal_error after a HelloRetryRequest whenever the client
+  has a custom extension of its own, which every QUIC client has (its transport parameters), and ends an ECH rejection
+  after a HelloRetryRequest with illegal_parameter instead of `ech_required` and the retry configurations. Carried
+  patches (`tools/openssl/patches/`) are pinned by their SHA-256 in `gradle/openssl.toml` (`patch`, `patch_2`, ...),
+  applied in that order and exactly by `tools/openssl/build.sh` (`apply-patch.pl`: no fuzz, no offset, both or neither),
+  part of the build cache key, the target line and `provenance.txt`, listed in the release provenance and in the SBOM
   (`kuicksilver:openssl:patch`), and each dropped with the first OpenSSL release that fixes its bug. Both patches are
-  upstream code: the first is the `ssl/statem/extensions.c` hunk of OpenSSL commit openssl/openssl@981f976bb0 (on the openssl-4.1 branch,
-  so it goes with 4.1.1), the second the `ssl/statem/statem_clnt.c` hunk of OpenSSL pull request #33233 (in review; it
-  goes with the first release that merges it). The second also aborts with illegal_parameter when a HelloRetryRequest
-  rejected ECH and the ServerHello then confirms it (RFC 9849 section 6.1.4: acceptance is decided by the server's first
-  message).
-- The bundled OpenSSL carries two more ECH patches of Kuicksilver's own (`patch_3`, `patch_4`; the pin profile now takes
-  up to `patch_9`, each after all the ones before it). `openssl-4.1.0-ech-retry-configs-raw.patch` makes
+  upstream code: the first is the `ssl/statem/extensions.c` hunk of OpenSSL commit openssl/openssl@981f976bb0 (on the
+  openssl-4.1 branch, so it goes with 4.1.1), the second the `ssl/statem/statem_clnt.c` hunk of OpenSSL pull request
+  #33233 (whose fix 4.1.1 contains). The second also aborts with illegal_parameter when a HelloRetryRequest rejected ECH
+  and the ServerHello then confirms it (RFC 9849 section 6.1.4: acceptance is decided by the server's first message).
+- The bundled OpenSSL carries two more ECH patches of Kuicksilver's own (`patch`, `patch_2` on 4.1.1; the pin profile
+  now takes up to `patch_12`, each after all the ones before it). `openssl-4.1.1-ech-retry-configs-raw.patch` makes
   `SSL_ech_get1_retry_config` hand over the server's `retry_configs` once their framing holds. Before, one ECHConfig
   OpenSSL could not use dropped the whole list, as did a first entry of another version and a list past 1500 bytes.
-  `openssl-4.1.0-ech-sni-padding.patch` pads the inner server name by max(0, M − D) (RFC 9849 section 6.1.3; 4.1.0
-  padded 9 bytes less). Upstream issues are to be filed.
-- The bundled OpenSSL carries three more ECH patches of Kuicksilver's own (`patch_5` to `patch_7`):
-  - `openssl-4.1.0-ech-ee-checks.patch`: the client checks the `encrypted_client_hello` of EncryptedExtensions:
+  `openssl-4.1.1-ech-sni-padding.patch` pads the inner server name by max(0, M − D) (RFC 9849 section 6.1.3; OpenSSL
+  4.1 pads 9 bytes less; upstream issue #32170, pull request #32930).
+- The bundled OpenSSL carries three more ECH patches of Kuicksilver's own (`patch_3` to `patch_5` on 4.1.1):
+  - `openssl-4.1.1-ech-ee-checks.patch`: the client checks the `encrypted_client_hello` of EncryptedExtensions:
     `unsupported_extension` after an acceptance; `decode_error` for `retry_configs` that do not parse or have bytes
     after the list, also after GREASE; nothing handed out after GREASE (RFC 9849 sections 5, 6.1.6, 6.2.1).
-  - `openssl-4.1.0-ech-psk-after-rejection.patch`: `illegal_parameter` for a pre_shared_key in the ServerHello after a
+  - `openssl-4.1.1-ech-psk-after-rejection.patch`: `illegal_parameter` for a pre_shared_key in the ServerHello after a
     rejection (section 6.1.2).
-  - `openssl-4.1.0-ech-grease-length.patch`: a GREASE payload has the length a real offer of the same ClientHello would
+  - `openssl-4.1.1-ech-grease-length.patch`: a GREASE payload has the length a real offer of the same ClientHello would
     have (section 6.2.1), not a random one.
   - These alerts now go out over TCP too, before any `ech_required`.
-  - `tools/openssl/build.sh` refuses a pin key it does not read, such as `patch_10`.
-- The bundled OpenSSL carries an eighth ECH patch (`patch_8`, `openssl-4.1.0-ech-reject-client-flight.patch`, the fix
-  posted with upstream issue openssl/openssl#33831). On a rejection the client sent `ech_required` while it processed the
-  server's Finished, before its own flight. Now it answers a CertificateRequest with an empty Certificate and no
-  CertificateVerify (RFC 9849 section 6.1.7), sends its Finished, and then `ech_required` under the application keys
-  (section 6.1.6), as BoringSSL does. Over QUIC the transport sends that flight in the packets of the CONNECTION_CLOSE
-  (before, a failed TLS session's last CRYPTO was dropped). With middlebox compatibility mode the alert no longer leaves
-  in a plaintext record over TCP.
+  - `tools/openssl/build.sh` refuses a pin key it does not read, such as `patch_13`.
+- The bundled OpenSSL carries another ECH patch (`patch_6` on 4.1.1, `openssl-4.1.1-ech-reject-client-flight.patch`, the
+  fix posted with upstream issue openssl/openssl#33831). On a rejection the client sent `ech_required` while it
+  processed the server's Finished, before its own flight. Now it answers a CertificateRequest with an empty Certificate
+  and no CertificateVerify (RFC 9849 section 6.1.7), sends its Finished, and then `ech_required` under the application
+  keys (section 6.1.6), as BoringSSL does. Over QUIC the transport sends that flight in the packets of the
+  CONNECTION_CLOSE (before, a failed TLS session's last CRYPTO was dropped). With middlebox compatibility mode the alert
+  no longer leaves in a plaintext record over TCP.
 - TLS, Encrypted Client Hello: a server key set whose keys share a config_id is refused (`TlsException.Config` from
   `EchServerKeys`). OpenSSL tries only the first key of a config_id, so a client of the other would have been rejected.
   Make one of the keys again.
@@ -1624,9 +1630,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
     The HTTP/3 connection inside a CONNECT-UDP tunnel offers the origin's ECH, with its one retry through the tunnel.
   - `EchServerKeys` is `AutoCloseable`: `close()` frees its native set, which otherwise stayed for the life of the
     process.
-- The bundled OpenSSL carries a ninth ECH patch (`patch_9`, `openssl-4.1.0-ech-alpn-padding.patch`), with
+- The bundled OpenSSL carries another ECH patch (`patch_7` on 4.1.1, `openssl-4.1.1-ech-alpn-padding.patch`), with
   `KSL_OPT_ECH_ALPN_PAD` (16, ABI 7, additive) in `ksl`. RFC 9849 section 6.1.3 has a client pad its inner ALPN
-  extension "to the total size of the longest ALPN extension across all application profiles"; OpenSSL 4.1.0 padded the
+  extension "to the total size of the longest ALPN extension across all application profiles"; OpenSSL 4.1 pads the
   server name only. Now every client context pads it to the longest of Kuicksilver's profiles (`h2` with `http/1.1`,
   18 octets) or to its own list when that is longer, and a GREASE payload is sized alike. A connection offering `h3`
   and one offering `h2` and `http/1.1` give one ECH payload length for every server name.
@@ -1650,7 +1656,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   - A rejection where the server resumed a session (section 6.1.2), or whose `retry_configs` do not parse (section
     6.1.6), fails the handshake instead of reporting a rejection: no retry configurations, never "securely disabled".
   - `retry_configs` on an accepted ECH (section 5), and malformed ones after GREASE (section 6.2.1), fail the session.
-  - These failures close with the alert the RFC names, over TCP and QUIC (patches 5 and 6 below).
+  - These failures close with the alert the RFC names, over TCP and QUIC (the ee-checks and psk-after-rejection patches
+    above, `patch_3` and `patch_4`).
   - A server refuses an accepted inner ClientHello that offers TLS 1.2 or below, with `illegal_parameter` (section 7.1).
   - GREASE takes a cipher suite at random per handshake.
   - A server context's ECH key lock is made with the context. A first key set from several threads raced, and
@@ -1926,7 +1933,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   over a paced 200 Mbit/s, 100 ms path took 0.44 s of client CPU instead of 0.57 s (median of 20); HTTP/2 about the same.
 - Ktor server: `http3 { endpoint { loops } }` above 1 serves HTTP/3 on every platform with a QUIC server (macOS, iOS and Windows
   included, the loops sharing one socket there); before, those platforms logged "HTTP/3 is not served" and answered over
-  HTTP/1.1 without `Alt-Svc`. See docs/guide/ktor.md.
+  HTTP/1.1 without `Alt-Svc`. See docs/guide/server.md.
 - QUIC: `QuicEndpoint.bind` with `loops > 1` no longer throws `UnsupportedOperationException` on macOS, iOS and Windows
   or with `quicEndpointConfig { runtime { io } }`: the loops share one socket there (see Added). It still throws without the
   accelerated socket and no `io`.
@@ -2017,16 +2024,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   only `H3_DATAGRAM` was checked, and the 400 came without the stream error). Draft-02 sessions, which Chrome and
   Firefox open, need no `reset_stream_at`, as that draft predates it. The draft is the highest both sides announce
   (section 7.1; before, a client took the server's highest, draft-14 included, which it never announced). A peer that
-  announces a newer draft without `reset_stream_at` but also draft-02 gets a draft-02 session when its CONNECT is a
-  draft-02 request (`:protocol webtransport` with `sec-webtransport-http3-draft02: 1`; our client then sends one), our
-  reading of section 7.1 ("the highest version supported by both endpoints" taken as the highest both can actually
-  run; the draft does not say this); its draft-16 or draft-14 CONNECT, and a peer that announces only the newer draft,
-  are refused. Safari speaks draft-14 (see `docs/spec/interop.md`). `Http3Endpoint` turns `quicConfig { expert { resetStreamAt } }`
-  on with `http3Settings { webTransport { enabled } }`, as the Ktor engines already did, and every reset of a WebTransport stream is a
-  RESET_STREAM_AT keeping the header we wrote (0 bytes on a stream the peer opened; section 4.4; before, a plain
-  RESET_STREAM without the parameter and for rejected or abandoned peer streams). With
-  `webTransport`, `SETTINGS_ENABLE_WEBTRANSPORT` other than 0 or 1 closes the connection with `H3_SETTINGS_ERROR`
-  (draft-02 section 3.1).
+  announces a newer draft without `reset_stream_at` gets no session, also with a draft-02 CONNECT when it announces
+  draft-02 too (a draft-02 fallback for such a peer was added during development and removed again, see the draft-17
+  entry above and `docs/spec/compat-shims.md`, "Removed"). Safari speaks draft-14 (see `docs/spec/interop.md`).
+  `Http3Endpoint` turns `quicConfig { expert { resetStreamAt } }` on with `http3Settings { webTransport { enabled } }`,
+  as the Ktor engines already did, and every reset of a WebTransport stream is a RESET_STREAM_AT keeping the header we
+  wrote (0 bytes on a stream the peer opened; section 4.4; before, a plain RESET_STREAM without the parameter and for
+  rejected or abandoned peer streams). With `webTransport`, `SETTINGS_ENABLE_WEBTRANSPORT` other than 0 or 1 closes the
+  connection with `H3_SETTINGS_ERROR` (draft-02 section 3.1).
 - WebTransport: a session's streams are sent at the RFC 9218 priority of its CONNECT stream and follow the client's
   PRIORITY_UPDATE for it (draft-ietf-webtrans-http3-16 section 3.4); before, they had the default priority. Its
   datagrams, like every HTTP/3 datagram, go with their request stream's urgency (strict, both ways): never ahead of
@@ -2165,7 +2170,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   the first address only.
 - Ktor client: name lookups run at most 8 of each address family at a time on their own share of `Dispatchers.IO`, one
   per name and address family however many requests wait for it; an IP address literal is never looked up, and a dotted-decimal string with an octet above 255
-  is a name, not an address (one with a leading-zero octet, octal to `inet_aton`, goes to the platform as before).
+  is a name, not an address (one with a leading-zero octet, octal to `inet_aton`, fails without a lookup; see above).
 
 ### Fixed
 
@@ -2367,8 +2372,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   is otherwise unchanged. `tools/check/art7-loops.sh` finds every such loop in the dex an app gets (R8 and D8, release
   and debug, built with an app that installs a listener, a logger and a qlog sink) and fails on one that is not judged
   (`tools/check/art7-loops.allow`: no release site is left open) or, for the debug dex, not listed
-  (`tools/check/art7-loops.debug.lock`); `docs/spec/art7-deopt-loops.md`. The local gate has one more step (83 by
-  default, 88 for a release).
+  (`tools/check/art7-loops.debug.lock`); `docs/spec/art7-deopt-loops.md`. The local gate has one more step; with the
+  other steps this release adds it has 83 by default and 88 for a release.
 
 - Ktor client: server-sent events over HTTP/3. A `client.sse {}` or `serverSentEventsSession()` session over HTTP/3 got
   no events (at most those that had arrived with the response) and ended without an error (0.2.x; HTTP/1.1 worked). Ktor's
@@ -2423,31 +2428,32 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   descriptor through `KSL_UDP_GET_FD2` and adds `ksl_udp_fd_v6only` (all additive in ABI 7).
 
 - WebSocket (both Ktor engines): the engine answers a Ping itself, as soon as it reads it, with a Pong carrying the
-  Ping's data (RFC 6455 sections 5.5.2 and 5.5.3). The Pong goes out at once when nothing else is being sent,
-  otherwise right after the frame on the wire, so also between the fragments of a message. Ktor's session's own Pong
-  for that Ping is dropped, so the peer still gets one Pong per Ping; under a raw session (`webSocketRaw`), which
-  never answered a Ping and now gets it answered, the application's Pong with that Ping's data is dropped as its
-  answer (an unsolicited Pong with other data goes out). Pings are answered after this side's Close too, until the
-  peer's: the engine keeps its side of the transport open after its own Close (Ktor's writer ends its channel right
-  after it) until the peer's Close is read, the input ends or the close wait passes (5 s; the client's
-  `webSocketCloseWaitMillis`), and closes it then (RFC 6455 section 5.5.1: the transport is closed "after both sending
-  and receiving a Close message"); a peer that answers the Close at once sees no delay. A closed client lets that end
-  go within the bound of its waits after its own end, and a stopping server at once (see the next entries). After this
-  side's Close a Ping is the engine's alone: answered, and not handed to the session, whose outgoing channel is closed
-  by then (Ktor's default session failed answering on it and ended the session about 200 ms into a server's Pings).
-  The transport's delivery of the writer's last frame is waited for once, without holding the Pongs back. Before, a
-  server that closed first ended the transport (FIN, END_STREAM) right after its Close, and a Ping sent before the
-  client's Close went unanswered on both engines. At most 16 Pings wait; past that only the newest is answered and the session answers the
-  others (section 5.5.3). A Pong whose write fails (a reset transport) is not an uncaught exception. Before, the Pong
-  was left to Ktor's session, whose pong coroutine could run after the application had echoed the whole message the
-  Ping came in the middle of (Autobahn|Testsuite 5.6 to 5.8, 5.19 and 5.20 failed in some runs).
+  Ping's data (RFC 6455 sections 5.5.2 and 5.5.3). The Pong goes out at once when nothing else is being sent, otherwise
+  right after the frame on the wire, so also between the fragments of a message. Ktor's session's own Pong for that Ping
+  is dropped, so the peer still gets one Pong per Ping; under a raw session (`webSocketRaw`), which never answered a
+  Ping and now gets it answered, the application's Pong with that Ping's data is dropped as its answer (an unsolicited
+  Pong with other data goes out). Pings are answered after this side's Close too, until the peer's: the engine keeps its
+  side of the transport open after its own Close (Ktor's writer ends its channel right after it) until the peer's Close
+  is read, the input ends or the close wait passes (5 s, fixed), and closes it then (RFC 6455 section 5.5.1: the
+  transport is closed "after both sending and receiving a Close message"); a peer that answers the Close at once sees no
+  delay. A closed client lets that end go within the bound of its waits after its own end, and a stopping server at once
+  (see the next entries). After this side's Close a Ping is the engine's alone: answered, and not handed to the session,
+  whose outgoing channel is closed by then (Ktor's default session failed answering on it and ended the session about
+  200 ms into a server's Pings). The transport's delivery of the writer's last frame is waited for once, without holding
+  the Pongs back. Before, a server that closed first ended the transport (FIN, END_STREAM) right after its Close, and a
+  Ping sent before the client's Close went unanswered on both engines. At most 16 Pings wait; past that only the newest
+  is answered and the session answers the others (section 5.5.3). A Pong whose write fails (a reset transport) is not an
+  uncaught exception. Before, the Pong was left to Ktor's session, whose pong coroutine could run after the application
+  had echoed the whole message the Ping came in the middle of (Autobahn|Testsuite 5.6 to 5.8, 5.19 and 5.20 failed in
+  some runs).
 - WebSocket (both Ktor engines): a text frame whose bytes are not UTF-8 fails the connection with 1007 as soon as those
   bytes arrive (RFC 6455 section 8.1), compressed or not. Before, the check waited for the rest of the frame, up to 16 KiB,
   so a peer that sent the bad bytes and then nothing kept the connection open (Autobahn|Testsuite 6.4.3 and 6.4.4).
-- Ktor client: with `tls { versions = TlsVersions.Tls12And13 }` every HTTP/3 connection failed before it started (the TLS
-  layer refuses TLS 1.2 for QUIC, RFC 9001 section 4.2), so such a client fell back to TCP with `FallbackReason.TlsFailure`
-  and the QUIC hop to a CONNECT-UDP proxy whose TLS allowed TLS 1.2 failed likewise. The engine now gives its
-  QUIC connections TLS 1.3 only, whatever `tls { versions }` says, as the server engine did.
+- Ktor client: with `tls { versions = TlsVersions.Tls12And13 }` (the new default, see Changed) every HTTP/3 connection
+  failed before it started (the TLS layer refuses TLS 1.2 for QUIC, RFC 9001 section 4.2), so such a client fell back to
+  TCP with `FallbackReason.TlsFailure` and the QUIC hop to a CONNECT-UDP proxy whose TLS allowed TLS 1.2 failed
+  likewise. The engine now gives its QUIC connections TLS 1.3 only, whatever `tls { versions }` says, as the server
+  engine did.
 
 - QUIC: when a handshake's active address came back to where the client is, the resend of what had gone to the other
   address owed a PTO probe in each space, so its first datagram went out above the congestion window although no
@@ -2716,10 +2722,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Android and Linux on AArch64: `libksl` died with SIGILL while it loaded (and the app's process with it) on a kernel
   that reports SVE2 without SVE, as an Android emulator on Apple M4 does (SME, no SVE; kernels without Linux's fix
   "arm64: Filter out SVE hwcaps when FEAT_SVE isn't implemented"): OpenSSL's CPU detection, run as the library loads,
-  executed an SVE instruction to probe the vector length. The bundled OpenSSL carries a tenth patch (`patch_10`,
-  `openssl-4.1.0-armcap-sve2-without-sve.patch`; owner decision 2026-11-21, ADR-0019), upstream's fix carried verbatim
-  (openssl/openssl@cb5f5d00e4, pull request #33481; openssl-4.1 658a1c947b) and dropped with 4.1.1: the probe runs
-  only when SVE is reported too. Seen as every device test crashing on the local gate's API 34 emulator.
+  executed an SVE instruction to probe the vector length. The bundled OpenSSL 4.1.1 contains upstream's fix
+  (openssl/openssl@cb5f5d00e4, pull request #33481; openssl-4.1 658a1c947b; carried verbatim on 4.1.0 as a patch under
+  ADR-0019 until the move to 4.1.1, see Changed): the probe runs only when SVE is reported too. Seen as every device
+  test crashing on the local gate's API 34 emulator.
 - CONNECT-UDP proxy: a payload the tunnel's socket refused as too large for the path or link (EMSGSIZE or WSAEMSGSIZE:
   an interface or route toward the target with a smaller MTU, or, on a socket in DO mode only, an ICMP Packet Too Big,
   genuine or forged, that lowered the kernel's cached path MTU) ended the whole tunnel as a failed socket (reset and
@@ -2816,7 +2822,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   for the next request head raced the stop, and when the stop won, the connection closed over the head without reading
   or answering it (and a close over unread input may reset the connection). The stop's side now ends the wait and looks
   at the input again: a head that has started to arrive is read and answered with `Connection: close`, as the stop
-  promised ([Ktor guide](docs/guide/ktor.md)); only a connection with nothing to read closes at once.
+  promised ([graceful stop](docs/guide/server.md#graceful-stop)); only a connection with nothing to read closes at once.
 - Ktor server, HTTP/1.1: a request the engine had already read from the socket when the stop had completed before the
   pipeline's first wait for a head (a connection accepted as the server stopped, or one an h2c `WithHttp11` preface check
   handed to HTTP/1.1 as the stop won it) was closed unanswered: that wait looked only at the pipeline's own, still empty,
@@ -2849,15 +2855,15 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   `ZeroRttApiTest.acceptedEarlyStreamsResetAndNeverAcknowledgedLetTheirWrappersGo`,
   `ZeroRttTest.earlyStreamRetiredBeforeTheAnswerIsOfferedAgainAtTheAcceptance` and
   `StreamStateTest.cancelledEarlyRequestWhoseResponseEndedBeforeTheAnswerIsOfferedAgainAtTheAcceptance`.
-- QUIC client: a 0-RTT attempt answered with a HelloRetryRequest (a server whose key-exchange groups did not include
-  any the client sent a key share for) never completed. The second ClientHello was handed to the transport at the 0-RTT
+- QUIC client: a 0-RTT attempt answered with a HelloRetryRequest (a server whose key-exchange groups did not include any
+  the client sent a key share for) never completed. The second ClientHello was handed to the transport at the 0-RTT
   level, where a server reads no CRYPTO frame (RFC 9000 section 12.4; RFC 9001 section 4.1.4 puts every ClientHello in
   Initial packets), and it offered `early_data` again, which RFC 9846 section 4.2.2 removes and the server answered with
   `illegal_parameter`; the client also got a second 0-RTT key from it. `ksl` now gives a ClientHello the Initial level,
   hands out no 0-RTT key after a HelloRetryRequest, and has each 0-RTT connection offer a copy of its session, whose
-  0-RTT allowance a HelloRetryRequest clears (OpenSSL 3.5's QUIC client otherwise keeps offering it). The handshake
-  completes with 0-RTT rejected (RFC 9001 section 4.6.2: "A server will always reject 0-RTT if it sends a TLS
-  HelloRetryRequest") and the session resumed.
+  0-RTT allowance a HelloRetryRequest clears (OpenSSL 3.5's QUIC client, the bundled one when this was fixed, otherwise
+  kept offering it). The handshake completes with 0-RTT rejected (RFC 9001 section 4.6.2: "A server will always reject
+  0-RTT if it sends a TLS HelloRetryRequest") and the session resumed.
 - HTTP/2 server: a stop waited for a client that had sent part of its connection preface, up to the stop's grace period:
   the preface wait did not watch the stop. A stopping server now ends such a connection at once with GOAWAY, over TLS
   and over h2c; its last stream is the last one the core took (0 when none), and requests taken before it (a preface and
@@ -2872,12 +2878,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   every other destination keeps the shared wildcard endpoint; all of them share the client's session tickets, so a name
   that resolves to both families (`localhost`) still resumes in 0-RTT over either. The sockets that connection migration
   and `rebind` open for a loopback peer bind the loopback address too.
-- QUIC client: a ticket renewed without the `early_data` extension (a resumption on a server that no longer accepts 0-RTT)
-  carried the 0-RTT allowance of the ticket it renewed, so the next connection offered 0-RTT the server had withdrawn.
-  OpenSSL's client copies the old session for each NewSessionTicket and only overwrites `max_early_data` from an
-  extension present; `ksl` now clears it for a ticket without one (RFC 9846 section 4.6.1: the client may send early data
-  "when using this ticket" up to its `max_early_data_size`; RFC 9001 section 4.6.1). A value other than 0xffffffff is
-  still a PROTOCOL_VIOLATION.
+- QUIC client: a ticket renewed without the `early_data` extension (a resumption on a server that no longer accepts
+  0-RTT) carried the 0-RTT allowance of the ticket it renewed, so the next connection offered 0-RTT the server had
+  withdrawn. OpenSSL's client copies the old session for each NewSessionTicket and only overwrites `max_early_data` from
+  an extension present; `ksl` now clears it for a ticket without one (RFC 9846 section 4.7.1: the client may send early
+  data "when using this ticket" up to its `max_early_data_size`; RFC 9001 section 4.6.1). A value other than 0xffffffff
+  is still a PROTOCOL_VIOLATION.
 - TLS and QUIC clients no longer resume a session issued under another server name (RFC 9846 section 4.7.1: clients
   "SHOULD only resume if the SNI value matches the one used in the original session"; DNS names compare
   case-insensitively): `QuicTlsSession.resume` returns false and the handshake is a full one. The session cache never
@@ -3070,12 +3076,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   after the close wait (5 s) counted from both Closes; an HTTP/2 or HTTP/3 stream is reset (CANCEL,
   H3_REQUEST_CANCELLED) only another close wait later, and a peer's STOP_SENDING while the FIN is held is answered with
   RESET_STREAM.
-- Ktor client, WebSockets over HTTP/1.1 and HTTP/3: a session that sent its Close to a server that never answers with its
-  own no longer hangs. Ktor's session waited for that Close for good, and with it the call and `client.close()`; now, as
-  over HTTP/2 already, the session is cancelled 5 s after its own Close (the close wait, RFC 6455 section 7.1.1: the client
-  may close "if it has not received a TCP Close from the server in a reasonable time period") and the connection closed
-  (HTTP/1.1) or the stream reset with H3_REQUEST_CANCELLED (HTTP/3). For a silent server `client.close()` waits at most
-  three close waits (15 s) after the session's Close (docs/guide/ktor.md).
+- Ktor client, WebSockets over HTTP/1.1 and HTTP/3: a session that sent its Close to a server that never answers with
+  its own no longer hangs. Ktor's session waited for that Close for good, and with it the call and `client.close()`;
+  now, as over HTTP/2 already, the session is cancelled 5 s after its own Close (the close wait, RFC 6455 section 5.5.1:
+  the client may close "if it has not received a TCP Close from the server in a reasonable time period") and the
+  connection closed (HTTP/1.1) or the stream reset with H3_REQUEST_CANCELLED (HTTP/3). For a silent server
+  `client.close()` waits at most three close waits (15 s) after the session's Close (docs/guide/realtime.md).
 - Ktor server, WebSockets: the server closes first: an upgraded HTTP/1.1 connection closes as soon as the
   WebSocket ends (before, it stayed open until the client closed it), its FIN follows close_notify at once (before, it
   waited up to 3 s for the client's close_notify; this applies to every TLS connection the server engine closes,
@@ -3836,7 +3842,8 @@ QUIC loss recovery and congestion control (RFC 9002 review):
 - QUIC server: the Retry token key is freed when making the NEW_TOKEN key fails while a server endpoint is set up,
   instead of leaking.
 - HTTP/3: a peer that sends `H3_DATAGRAM=1` with a transport `max_datagram_frame_size` of 1 or 2 is no longer refused
-  with `H3_SETTINGS_ERROR`: only an absent or 0 parameter is (RFC 9221 section 3 makes any value above 0 support). An
+  with `H3_SETTINGS_ERROR` (RFC 9221 section 3 makes any value above 0 support); an absent or 0 parameter is no error
+  either (see Changed), and no HTTP/3 datagram is sent to such a peer. An
   HTTP/3 datagram that such a limit does not fit is reported too large.
 - QUIC datagrams: a peer whose `max_datagram_frame_size` is small (2 to 34 bytes) is no longer reported as not
   supporting datagrams. The 32 bytes kept free for an ACK beside a packet-sized datagram were taken from the peer's limit
@@ -3910,7 +3917,7 @@ QUIC loss recovery and congestion control (RFC 9002 review):
   requires ("A client MUST be able to parse one or more 1xx responses"); a request failed at the sixth. Endless 1xx
   still end: the decoded fields of all of a request's interim responses together are bounded by `maxFieldSectionSize`
   (64 KiB by default), past which the request fails with `H3_EXCESSIVE_LOAD` and its stream is reset, as the HTTP/1.1
-  client's 64 KiB budget. `Http3Settings.maxInformationalResponses` was ignored from then on (removed in 0.3.0, see "Changed").
+  client's 64 KiB budget. `Http3Settings.maxInformationalResponses` is removed (see "Changed").
 - QUIC with BBR (`QuicConfig.congestionController`): persistent congestion is BBR's retransmission timeout
   (draft-ietf-ccwg-bbr-06 section 5.6.4.4): the window still drops to max(bytes in flight + 1 datagram, 4 datagrams)
   (`OnEnterRTO`), and now the window from before comes back once a packet sent after it is acknowledged (`RestoreCwnd`,
@@ -4143,20 +4150,22 @@ QUIC loss recovery and congestion control (RFC 9002 review):
 
 ### Security
 
-- The bundled OpenSSL moves from 4.1.0 to **4.1.1** (2026-12-01; ADR-0019). CVE-2026-121482 (a peer's certificate made the
-  CRL check cost CPU in proportion to the configured CRLs times its distribution points) is now fixed by the release
-  itself, so the carried patch `openssl-4.1.0-crl-dp-dos.patch` is gone; the behaviour is the same (a certificate with
-  more than 16 relative CRL distribution points fails verification when a CRL of its issuer with an
-  issuingDistributionPoint is configured). 4.1.1 also fixes, among the paths Kuicksilver uses, a server keeping every
-  repeated ClientHello of a connection for ECH, ECH or not (CVE-2026-123780, a memory denial of service), and contains the
-  ECH HelloRetryRequest fix Kuicksilver already carried (pull request #33233; probably CVE-2026-120665 of its CHANGES.md, inferred). Its QUIC fixes
-  are in OpenSSL's own QUIC stack, which Kuicksilver does not use.
+- The bundled OpenSSL is **4.1.1** (2026-12-01; ADR-0019; 4.1.0 during development). CVE-2026-121482 (a peer's
+  certificate made the CRL check cost CPU in proportion to the configured CRLs times its distribution points) is fixed
+  by the release itself, so the patch `openssl-4.1.0-crl-dp-dos.patch` carried on 4.1.0 is gone; the behaviour is the
+  same (a certificate with more than 16 relative CRL distribution points fails verification when a CRL of its issuer
+  with an issuingDistributionPoint is configured). 4.1.1 also fixes, among the paths Kuicksilver uses, a server keeping
+  every repeated ClientHello of a connection for ECH, ECH or not (CVE-2026-123780, a memory denial of service), and
+  contains the ECH HelloRetryRequest fix Kuicksilver already carried (pull request #33233). Its QUIC fixes are in
+  OpenSSL's own QUIC stack, which Kuicksilver does not use.
 - Client and server engines, TLS sockets: a connection's write channel could be ended from one coroutine while another
-  was still writing to it ([[GHSA-…]]). **Impact: on the JVM and Android, possible cross-connection data exposure:**
-  bytes meant for one connection could be sent on another, or overwrite what another connection was sending or had
-  received. On Kotlin/Native the corruption stays within the connection: a cut, reordered or corrupted stream.
-  Affected: 0.2.0–0.2.1 (and earlier development builds); fixed in 0.3.0. A symptom was a NullPointerException from
-  kotlinx-io's `Buffer.write` as a connection closed, the stream then cut or left waiting. The affected paths:
+  was still writing to it
+  ([GHSA-82vg-96hv-3xrj](https://github.com/kuicksilver/kuicksilver/security/advisories/GHSA-82vg-96hv-3xrj)). **Impact:
+  on the JVM and Android, possible cross-connection data exposure:** bytes meant for one connection could be sent on
+  another, or overwrite what another connection was sending or had received. On Kotlin/Native the corruption stays
+  within the connection: a cut, reordered or corrupted stream. Affected: 0.2.0–0.2.1 (and earlier development builds);
+  fixed in 0.3.0 (first in 0.3.0-rc1). A symptom was a NullPointerException from kotlinx-io's `Buffer.write` as a
+  connection closed, the stream then cut or left waiting. The affected paths:
   - Client engine, HTTP/1.1 over TCP or TLS: closing a connection while a request body or a WebSocket session was still
     being written, and a socket timeout that expired while a request was being sent.
   - Server engine, HTTP/2: a connection closed because its transport was lost or aborted (including the engine's
@@ -4174,18 +4183,18 @@ QUIC loss recovery and congestion control (RFC 9002 review):
   first, and a FIN left ahead of the reset, so that the peer read the cut stream as complete (a regression of this fix on main, never released; found by a
   test that failed on macOS in CI).
 - TLS, CRLs (`AnchoredCa(roots, crls)`): a peer's certificate can no longer make the CRL check cost CPU in proportion to
-  the configured CRLs times its distribution points (CVE-2026-121482). OpenSSL 4.1.0 built the full name of each relative
-  CRL distribution point again for every CRL of the certificate's issuer that has an issuingDistributionPoint, before any
-  signature on the path is checked, so an unsigned leaf under a configured issuer's name with about 4,400 of them (within
-  the 100 KiB certificate list bound) took 27 ms of CPU per such CRL, 0.83 s against 32 (macos-arm64). The bundled
-  OpenSSL carries an eleventh patch (`patch_11`, `openssl-4.1.0-crl-dp-dos.patch`; ADR-0019, owner decision
-  2026-11-25), upstream's fix verbatim (openssl/openssl@54e14955ef, on openssl-4.1 as openssl/openssl@14a9f9ad6e; dropped
-  when the pin moves to the first 4.1.x release that contains it, as soon as that ships): the names are built once per
-  certificate, and a certificate with more than 16 relative distribution points fails verification when such a CRL of its
-  issuer is configured (fail closed; no change without CRLs), with
-  `VerifyReason.UnknownRevocationStatus` and the alert unknown_ca (48), as any configured CRL that cannot be used for the
-  certificate: `ksl` reports OpenSSL's `X509_V_ERR_UNSPECIFIED` for that refusal, which would have been internal_error (80)
-  and `VerifyReason.Custom`, as `X509_V_ERR_UNABLE_TO_GET_CRL` (`docs/guide/tls.md`, "Certificate revocation").
+  the configured CRLs times its distribution points (CVE-2026-121482). OpenSSL 4.1.0 built the full name of each
+  relative CRL distribution point again for every CRL of the certificate's issuer that has an issuingDistributionPoint,
+  before any signature on the path is checked, so an unsigned leaf under a configured issuer's name with about 4,400 of
+  them (within the 100 KiB certificate list bound) took 27 ms of CPU per such CRL, 0.83 s against 32 (macos-arm64).
+  OpenSSL 4.1.1, the bundled release, contains upstream's fix (openssl/openssl@54e14955ef, on openssl-4.1 as
+  openssl/openssl@14a9f9ad6e; carried verbatim on 4.1.0 as a patch under ADR-0019 until the move to 4.1.1): the names
+  are built once per certificate, and a certificate with more than 16 relative distribution points fails verification
+  when such a CRL of its issuer is configured (fail closed; no change without CRLs), with
+  `VerifyReason.UnknownRevocationStatus` and the alert unknown_ca (48), as any configured CRL that cannot be used for
+  the certificate: `ksl` reports OpenSSL's `X509_V_ERR_UNSPECIFIED` for that refusal, which would have been
+  internal_error (80) and `VerifyReason.Custom`, as `X509_V_ERR_UNABLE_TO_GET_CRL` (`docs/guide/tls.md`, "Certificate
+  revocation").
 - HTTP/3, `content-length` as a framing value (RFC 9110 section 8.6, `Content-Length = 1*DIGIT`): the length the request
   and response streams frame by was read with Kotlin's `toLongOrNull` after a Unicode `trim()`, which takes `+5` as 5, `-5`
   as -5 and a value wrapped in no-break spaces as its digits, the parser differential of the request-smuggling class.
@@ -6456,6 +6465,7 @@ Fixes from a full five-reviewer pass over the code before the first release, amo
   only resumes under the configuration that issued it.
 - Bounds checks on every buffer copy in the JNI and cinterop bindings.
 
-[Unreleased]: https://github.com/kuicksilver/kuicksilver/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/kuicksilver/kuicksilver/compare/v0.3.0-rc1...HEAD
+[0.3.0-rc1]: https://github.com/kuicksilver/kuicksilver/releases/tag/v0.3.0-rc1
 [0.2.1]: https://github.com/kuicksilver/kuicksilver/releases/tag/v0.2.1
 [0.2.0]: https://github.com/kuicksilver/kuicksilver/releases/tag/v0.2.0

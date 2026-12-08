@@ -15,11 +15,11 @@ the negative tests. Every number below is read from an artifact by `tools/report
 
 | | |
 |---|---|
-| Commit | `b3e621916d6e8f9a887c9b7bac1a3ddf7733f439` |
-| Result | pass, 0 of 63 steps failed |
-| Finished (UTC) | 2026-11-06T07:53:13Z |
+| Commit | `28d593d998d4b7655548567804f090880b79ae95` |
+| Result | pass, 0 of 88 steps failed |
+| Finished (UTC) | 2026-12-08T07:24:49Z |
 | Host | Darwin arm64 |
-| Interop images | not run in this gate (see the matrix below) |
+| Interop images | run in this gate |
 | Windows VM | run |
 
 This is the gate record the page was generated from. The commit that carries the page is a later one, whose own gate runs after the page is written.
@@ -35,37 +35,70 @@ First table (JVM image), cells counted from the table: 227 green, 10 red, 15 not
 
 ## Fuzzing
 
-Fuzz campaign statistics: not available. Fuzzing hours: not measured in this gate.
+From `build/fuzz-campaign/stats.tsv` (`tools/fuzz/campaign.sh status`): one row per target, hours and executions summed over all slices. Findings are slices that ended with anything but `ok` or `load-timeout`.
+
+| Target | Slices | Hours | Executions | Findings |
+|---|---:|---:|---:|---|
+| client.h1Response | 1 | 0.30 | 2241 | none |
+| client.svcb | 1 | 0.38 | 762529 | none |
+| http2.connectionClient | 1 | 0.26 | 1855 | none |
+| http2.connectionServer | 1 | 0.07 | 154319 | crash-21c6f5c8652d61097fdf042a2ec8243aebebe663 |
+| http2.frames | 1 | 0.22 | 12748 | none |
+| http2.hpackDecode | 1 | 0.33 | 841464 | none |
+| http2.hpackRoundTrip | 1 | 0.37 | 73309 | none |
+| http3.capsules | 1 | 0.28 | 625174 | none |
+| http3.h3Connection | 1 | 0.30 | 130 | none |
+| http3.h3Frames | 1 | 0.35 | 154070 | none |
+| http3.qpackDecode | 1 | 0.31 | 594274 | none |
+| http3.udpDatagrams | 1 | 0.57 | 68945 | none |
+| http3.udpTemplate | 1 | 0.29 | 46649 | none |
+| ksl.parsers | 1 | 0.11 | 449415 | none |
+| ktor-network.inflate | 1 | 0.29 | 41353 | none |
+| ktor-network.wsGuard | 1 | 0.38 | 157011 | none |
+| quic.bbrInvariants | 1 | 0.52 | 413 | none |
+| quic.connectionNull | 1 | 0.10 | 6051 | none |
+| quic.connectionTls | 1 | 0.32 | 2551 | none |
+| quic.endpointRoute | 1 | 0.10 | 95532 | none |
+| quic.frameDecode | 1 | 0.10 | 6556100 | none |
+| quic.multiPacket | 1 | 0.10 | 193500 | none |
+| quic.packetHeader | 1 | 0.10 | 20821258 | none |
+| quic.packetRecvClient | 1 | 0.10 | 612366 | none |
+| quic.packetRecvServer | 1 | 0.10 | 1557926 | none |
+| quic.postHandshake | 1 | 0.10 | 99153 | none |
+| quic.rememberedTicket | 1 | 0.30 | 779287 | none |
+| quic.replayRegister | 1 | 0.31 | 4629 | none |
+| quic.retryPacket | 1 | 0.10 | 626771 | none |
+| quic.streamReassembler | 1 | 0.10 | 175502 | none |
+| quic.transportParameters | 1 | 0.01 | 534047 | crash-66e0981f0999fd0289bda536323030b6362fe851 |
+| quic.zeroRttConnection | 1 | 0.57 | 205 | none |
+| server.h1Request | 1 | 0.29 | 53 | none |
+| server.proxyHeader | 1 | 0.11 | 652988 | none |
+| tls.clientHelloScan | 1 | 0.60 | 5049589 | none |
+| tls.zeroRttHello | 1 | 0.28 | 5214 | none |
+| **total** | 36 | 9.14 | 41758621 | |
+
+Reproducer files saved in the campaign's crashes directory, fixed ones included (the artifacts do not say which are open): 0.
 
 ## Soak
 
 From the Markdown reports of `SoakResult.write()`. The run line (UTC start and commit) is the report's own; a report from before that line existed says "not recorded". The soak is run for a release, not in every gate, so its commit can differ from the gate's. Growth is the Theil–Sen slope over the window after warm-up; a metric is flat while its growth stays within the bound the report lists.
 
-| Report | Run (UTC start, commit) | Verdict | Duration | Iterations | Flat metrics | Back to idle baseline |
-|---|---|---|---|---|---:|---:|
-| soak | run date/commit: not recorded | PASS | Duration 2h, 8 clients | 186186 (0 unexpected) | 43 of 43 | 26 of 26 |
-| linux-arm64 | run date/commit: not recorded | PASS | Duration 2h, 8 clients | 201095 (0 unexpected) | 40 of 40 | 25 of 25 |
+| Report | Run (UTC start, commit) | Verdict | Duration | Iterations | Flat metrics | Back to idle baseline | Native objects after stop |
+|---|---|---|---|---|---:|---:|---:|
+| soak | 2026-12-04T21:30:05Z, commit 822f22797d3a188bc61afd6631f50a7db5bc8be0 | PASS | Duration 2h, 8 clients | 200159 (0 unexpected) | 53 of 53 | 28 of 28 | 8 of 8 |
 
 Resource trend after warm-up (baseline, median over the window, growth over the window, bound). The coroutine job counts are `soak.serverJobs`, `quic.loopJobs`, `server.h3Jobs` and `server.tcpJobs`; a metric the run did not sample is marked so.
 
 | Report | Metric | Baseline | Median | Growth | Bound | Verdict |
 |---|---|---:|---:|---:|---:|---|
-| soak | proc.rssKiB | 187520 | 377264 | 9780.27 | 37726.4 | flat |
-| soak | proc.fds | 101 | 127 | 0 | 12.7 | flat |
-| soak | jvm.heapAfterGcKiB | 8609 | 22426.5 | -1395.47 | 16384 | flat |
-| soak | jvm.threads | 24 | 49 | 0 | 8 | flat |
-| soak | soak.serverJobs | 2 | 26 | 0 | 6.5 | flat |
-| soak | quic.loopJobs | 12 | 44 | 0 | 11 | flat |
+| soak | proc.rssKiB | 176416 | 648496 | -53661.64 | 64849.6 | flat |
+| soak | proc.fds | 106 | 132 | 0 | 13.2 | flat |
+| soak | jvm.heapAfterGcKiB | 9403 | 16696 | 364.18 | 16384 | flat |
+| soak | jvm.threads | 22 | 54 | 0 | 8 | flat |
+| soak | soak.serverJobs | 2 | 21 | 0 | 5.25 | flat |
+| soak | quic.loopJobs | 12 | 28 | 0 | 7 | flat |
 | soak | server.h3Jobs | 0 | 1 | 0 | 5 | flat |
-| soak | server.tcpJobs | 0 | 4 | 0 | 5 | flat |
-| linux-arm64 | proc.rssKiB | 38092 | 148424 | 15656.23 | 32768 | flat |
-| linux-arm64 | proc.fds | 15 | 35 | 0 | 8 | flat |
-| linux-arm64 | jvm.heapAfterGcKiB | not sampled by this report | | | | |
-| linux-arm64 | jvm.threads | not sampled by this report | | | | |
-| linux-arm64 | soak.serverJobs | 2 | 20 | 0 | 5 | flat |
-| linux-arm64 | quic.loopJobs | 12 | 42 | 0 | 10.5 | flat |
-| linux-arm64 | server.h3Jobs | 0 | 1 | 0 | 5 | flat |
-| linux-arm64 | server.tcpJobs | 0 | 4 | 0 | 5 | flat |
+| soak | server.tcpJobs | 0 | 9 | 0 | 5 | flat |
 
 ## Benchmarks
 
@@ -77,12 +110,16 @@ Tests named `negative_*` (a control that must refuse, not accept), counted in th
 
 | Module | `negative_*` tests |
 |---|---:|
-| kuicksilver-http2 | 67 |
-| kuicksilver-http3 | 79 |
-| kuicksilver-ktor-client | 118 |
-| kuicksilver-ktor-network | 55 |
-| kuicksilver-ktor-server | 156 |
-| kuicksilver-native | 10 |
-| kuicksilver-quic | 180 |
-| kuicksilver-tls | 117 |
-| **total** | 782 |
+| kuicksilver-engine-interop | 4 |
+| kuicksilver-http2 | 177 |
+| kuicksilver-http3 | 425 |
+| kuicksilver-interop | 3 |
+| kuicksilver-ktor-client | 733 |
+| kuicksilver-ktor-network | 227 |
+| kuicksilver-ktor-server | 460 |
+| kuicksilver-native | 39 |
+| kuicksilver-quic | 738 |
+| kuicksilver-soak | 1 |
+| kuicksilver-testing | 1 |
+| kuicksilver-tls | 252 |
+| **total** | 3060 |

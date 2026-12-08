@@ -138,32 +138,38 @@ Decided on 2026-11-26:
 Moved to 0.3.0: a run of the iOS device checklist on a physical iPhone
 ([Device checklist](guide/ios.md#device-checklist)), and the server CPU work below.
 
-### 0.3.0 — client and server completeness, feature parity (planned)
+### 0.3.0 — client and server completeness, feature parity (release candidate 0.3.0-rc1, 2026-12-08)
 
-- WebTransport over HTTP/3 (draft-ietf-webtrans-http3), experimental.
+0.3.0-rc1 (2026-12-08) is its release candidate; 0.3.0 follows. Items marked done are in 0.3.0-rc1
+([CHANGELOG](../CHANGELOG.md)); the others are still open.
+
+
+- WebTransport over HTTP/3 (draft-ietf-webtrans-http3), experimental (done).
 - HTTP/2 (RFC 9113, HPACK RFC 7541) in a new module `kuicksilver-http2` (ADR-0017): the client offers `h2` next to
   `http/1.1` over TLS, the server serves it (on by default), WebSocket over HTTP/2 (RFC 8441, done in both engines); no
-  server push, h2c under [Feature parity](#feature-parity-decided-2026-11-16).
+  server push, h2c under [Feature parity](#feature-parity-decided-2026-11-16) (done).
 - RFC 9460 HTTPS records as a source of h3, off by default (done: `network { httpsRecords }`).
 - QUIC server, rebind during the handshake: keep both candidate addresses as separate paths and challenge both, so that
   a client that really rebinds while an observer races copies of its packets from the old address is not held on the
   dead one until the handshake timeout (the known limit in
   [RFC 9000 §9, rebind during the handshake](spec/rfc/9000.md#s9-rebind-during-the-handshake); the reference
-  implementations lose that handshake as well).
-- The client follows a server's preferred address (RFC 9000 §9.6).
-- NEW_TOKEN: the server issues tokens, the client stores and returns them (RFC 9000 §8.1.3).
-- The Capsule Protocol on CONNECT streams (RFC 9297 §3).
+  implementations lose that handshake as well) (done).
+- The client follows a server's preferred address (RFC 9000 §9.6) (done).
+- NEW_TOKEN: the server issues tokens, the client stores and returns them (RFC 9000 §8.1.3) (done, experimental).
+- The Capsule Protocol on CONNECT streams (RFC 9297 §3) (done, experimental).
 - HTTP/3 priorities exposed in the Ktor engines (RFC 9218) (done; the HTTP/2 server schedules its responses by them too).
-- PMTUD from ICMP Packet Too Big as a hint (RFC 8899 §4.6).
+- PMTUD from ICMP Packet Too Big as a hint (RFC 8899 §4.6) (done).
 - Clients: SOCKS5 (CONNECT; the GSSAPI method comes in 0.4.0, see [RFC 1928 §3](spec/rfc/1928-1929.md#s3-gssapi)) and system proxy
-  settings, Happy Eyeballs on TCP (RFC 8305), WebSocket permessage-deflate (RFC 7692). The Ktor client gets a proxy resolver setting (`proxies { resolver }` since 0.3.0) whose default is the system proxy (HTTP/3 is not used through a proxy).
-- Server: certificate hot reload and a limit on TCP connections.
+  settings, Happy Eyeballs on TCP (RFC 8305), WebSocket permessage-deflate (RFC 7692). The Ktor client gets a proxy resolver setting (`proxies { resolver }` since 0.3.0) whose default is the system proxy (HTTP/3 is not used through a proxy) (done, apart from GSSAPI).
+- Server: certificate hot reload and a limit on TCP connections (done: `TlsIdentity.Reloadable`, experimental, and
+  `tcp { maxConnections; maxConnectionsPerIp }`).
 - `loops > 1` on macOS, iOS and Windows: one socket routed in process by connection ID (done; the benchmark of what it buys is still to come).
-- A run of the iOS device checklist on a physical iPhone ([Device checklist](guide/ios.md#device-checklist)).
+- A run of the iOS device checklist on a physical iPhone ([Device checklist](guide/ios.md#device-checklist)) (still open).
 - Server CPU ([Where the time went](benchmarks.md#where-the-time-went)), each measured with `tools/bench` before and after:
   - one `SSL_CTX` per server configuration, shared by its QUIC sessions, instead of one per session: 53 µs of the
     server's ~180 µs of OpenSSL work per handshake (the context is frozen after configuration; what needs care is the
-    per-context state `ksl` keeps: the last error, the SNI override, the ticket-key reference);
+    per-context state `ksl` keeps: the last error, the SNI override, the ticket-key reference) (done in 0.3.0; the
+    handshake benchmark has not been rerun);
   - stream writes: every write through `QuicStream.output` is a flush that ends in a packet of its own, so a server
     writing a file in 8 KiB pieces costs two to four times the CPU per GB of one large write, on both ends (a short
     packet per write, about 2.8 times the ACKs). Coalesce: hand writes to the core without sending while more is queued
@@ -182,8 +188,8 @@ Moved to 0.3.0: a run of the iOS device checklist on a physical iPhone
 Each item starts with a check of the RFC or draft it implements (every MUST and SHOULD, prerequisites included) and of
 what the peers really do, and is delivered whole or not at all.
 
-- Certificate selection by SNI for QUIC and HTTP/3 (today `sniSelector` works on TCP only, and HTTP/3 does not start with
-  it).
+- Certificate selection by SNI for QUIC and HTTP/3 (in 0.2.x `sniSelector` worked on TCP only, and HTTP/3 did not start
+  with it). Done: `sniSelector` works over QUIC as over TCP.
 - h2c (HTTP/2 with prior knowledge over cleartext TCP), opt-in on the client and the server, for deployments behind
   TLS-terminating proxies, service meshes and gRPC; it supersedes ADR-0017's "no h2c" ([ADR-0018](adr/0018-h2c-and-coalescing-in-030.md))
   ([RFC 9113 §3.1, §3.3](spec/rfc/9113.md#s3-1-h2c)). Done (2026-11-18).
@@ -195,7 +201,8 @@ what the peers really do, and is delivered whole or not at all.
   server's `connectUdp(proxy)` route).
 - PROXY protocol v1 and v2 on the TCP connectors, with a list of trusted sources: implemented, experimental
   ([ADR-0022](adr/0022-proxy-protocol.md), [details](spec/rfc/spec-haproxy-proxy-protocol.md#receiver)).
-- A pluggable DNS resolver in the Ktor client, used by TCP, QUIC and Happy Eyeballs alike.
+- A pluggable DNS resolver in the Ktor client, used by TCP, QUIC and Happy Eyeballs alike (done: `network { dns }`,
+  experimental).
 - HTTPS proxies (TLS to the proxy): implemented, experimental ([ADR-0023](adr/0023-https-proxy.md),
   [details](spec/rfc/9110.md#https-proxy)).
 - TLS certificate compression (RFC 8879) through OpenSSL, which keeps a server's first flight within QUIC's
@@ -227,9 +234,14 @@ what the peers really do, and is delivered whole or not at all.
 - The GSSAPI method of SOCKS5, a MUST of [RFC 1928 §3](spec/rfc/1928-1929.md#s3-gssapi): where the platform has a GSS-API
   (JGSS on the JVM, GSS.framework on Apple, SSPI on Windows, libgssapi on Linux); Android has none, so there it stays
   unavailable, documented.
+- ML-DSA (FIPS 204) signatures in TLS 1.3 for both roles, from OpenSSL 4.x, as an opt-in next to the classical
+  schemes; the key exchange is already post-quantum by default (X25519MLKEM768). Added to 0.4.0 on 2026-12-04.
 - An OkHttp and Retrofit bridge, `kuicksilver-okhttp`: an `OkHttpClient`'s calls, and so Retrofit's, served through
   Kuicksilver, for apps that cannot move their calls to the Ktor client yet; its shape is not final
   ([Migrating from OkHttp and Retrofit](guide/migrating-from-okhttp.md#retrofit)).
+- mTLS client keys that never leave the Android Keystore or the Apple Keychain: non-exportable keys, with the TLS
+  signature made through the platform's key handle.
+- A client certificate per host: an identity chosen per origin, the proxy included.
 - Optional: permessage-deflate on the JVM with a window below 15 bits. java.util.zip's Deflater has a fixed 15-bit
   window, so the JVM server declines an offer of `server_max_window_bits` below 15 (RFC 7692 section 7.1.2.1 allows it to)
   and the client never offers `client_max_window_bits` (a MAY of section 7.1.2.2). Compressing such a message Huffman-only
@@ -274,7 +286,7 @@ Decided against, with the reason; a change of mind needs a new decision (an ADR,
   HTTP/2) is the fallback a client already has, and a second WebTransport transport would double the surface for a
   rare case.
 - **SOCKS4.** It has no IPv6, no host names (only the SOCKS4a extension) and no authentication. (The GSSAPI method of
-  SOCKS5 is no longer here: it is planned for 0.4.0, see below.)
+  SOCKS5 is no longer here: it is planned for 0.4.0, see above.)
 - **TLS early data over TCP.** 0-RTT exists for QUIC and HTTP/3, where the replay protections of ADR-0015 apply
   (single-use tickets, a replay register, safe-method gating with 425); over TCP the gain is smaller and the same
   protections would have to be built a second time.

@@ -31,10 +31,10 @@ What it shows:
   the reason, the HTTP/3 alternative and where it came from, the fallback reason, the race, connect failures; for a failed
   call the same from its exception;
 - the **QUIC connection** behind a response: `QuicConnectionSnapshot` (RTT, reuse, address) joined by connection ID with
-  what `http3 { connectionListener }` heard (handshake time, ALPN, the 0-RTT outcome);
+  what `observability { connectionListener }` heard (handshake time, ALPN, the 0-RTT outcome);
 - the **`Alt-Svc` fields received** (an alternative, `clear`); `--alt-svc <file>` keeps what the engine learned in a
   `FileAltSvcStore`, so the next run can start on HTTP/3;
-- **0-RTT** (`--0rtt`, `http3 { earlyData = true }`): with `--repeat` each repeat closes the HTTP/3 connections first
+- **0-RTT** (`--0rtt`, `http3 { earlyData { enabled = true } }`): with `--repeat` each repeat closes the HTTP/3 connections first
   (`closeHttp3Connections()`), so the next one resumes the session and sends the GET in 0-RTT if the server allows it;
 - **qlog** (`--qlog <dir>`): `AsyncQlogSink(DirectoryQlogSink(dir))`, one `.sqlog` file per QUIC connection, complete
   when kq exits: a counting `QlogSink` in front of it sees the endpoints close every trace, then kq flushes the sink
@@ -81,8 +81,9 @@ start.
 
 ## Limits worth knowing
 
-- The QUIC version shown is the one kq offers (`KuicksilverEngineConfig.quic.versions`, QUIC v1 by default): the version
-  a connection negotiated is not in the public API. With more than one offered, kq says so instead of guessing.
+- The QUIC version shown is the one kq offers (`http3 { quic { versions } }`, QUIC v1 by default): the version a
+  connection negotiated is `QuicConnectionSnapshot.version` (experimental), which kq does not print yet. With more than
+  one offered, kq says so instead of guessing.
 - In `Auto` mode a request right after the one that learned `Alt-Svc` usually still goes over the open HTTP/2
   connection (`not HTTP/3: H3NotReady`): the QUIC setup races in the background and serves later requests once it is up
   ([Racing and fallback](../../docs/guide/client-http3.md#racing-and-fallback)).

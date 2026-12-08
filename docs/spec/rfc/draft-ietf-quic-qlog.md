@@ -9,7 +9,7 @@ Details of the rows of the [RFC compliance summary](../rfc-compliance.md) for th
 
 ## <a id="qlog"></a>qlog
 
-Status: ✅ since 0.2.0 · [summary](../rfc-compliance.md#quic)
+Status: ✅ since 0.3.0 · [summary](../rfc-compliance.md#quic)
 
 Original row: draft-ietf-quic-qlog-*.
 
@@ -130,14 +130,14 @@ decoded, values included, with no redaction (`mod.rs:3156-3183`). Both write `ql
 `qlogwriter/trace.go:115-121`); Go's x/net writes main-schema-04 and quic-events-03 with 0.3 because "qvis only
 supports up to 0.3" (`net/quic/qlog/qlog.go:192-196`).
 
-**Deviations** ([ADR-0021](../../adr/0021-qlog-http3-events.md)).
+**Extensions beyond the schema** ([ADR-0021](../../adr/0021-qlog-http3-events.md)).
 
 - an application error code above 2^32 - 1 (WebTransport's), which `$ApplicationError / uint32` cannot hold
   (quic-events-04 sections 8.11.4, 8.11.5, 4.3), is written as `application_error_0x<hex>`, our extension of the
   `$ApplicationError` socket (section 8.11.23); in a CONNECTION_CLOSE frame it is left to `error_code_value`.
 - a peer's NEW_CONNECTION_ID or RETIRE_CONNECTION_ID `sequence_number` or `retire_prior_to` above 2^32 - 1 (uint32 in
   section 8.11.15, 62 bits in RFC 9000) is written as it came, not clamped.
-- not a deviation, but a reading: a CONNECTION_CLOSE frame's CRYPTO_ERROR goes in `error_code_value` alone, since section
+- not an extension, but a reading: a CONNECTION_CLOSE frame's CRYPTO_ERROR goes in `error_code_value` alone, since section
   8.11.19 does not list the CryptoError that section 8.11.22 points to.
 
 **Open items.**
@@ -149,4 +149,4 @@ supports up to 0.3" (`net/quic/qlog/qlog.go:192-196`).
   `qpack:headers_decoded`, `qpack:instruction_created` and `qpack:instruction_parsed` (the QPACK codecs do not expose
   single instructions; the field sections are in `http:frame_*`). HTTP/3 datagrams (RFC 9297) have events only in the
   later drafts (`http3:datagram_created`/`datagram_parsed`); the QUIC DATAGRAM frames that carry them are in the
-  transport's events. Capsules travel in DATA frames and are logged as such; no draft defines capsule events.
+  transport's events.

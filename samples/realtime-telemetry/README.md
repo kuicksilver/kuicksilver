@@ -43,6 +43,5 @@ Run it by hand (two terminals):
 ## Limits worth knowing
 
 - A QUIC server on Kotlin/Native (macOS, iOS, Linux, Windows) runs on the accelerated `ksl` socket, which
-  `QuicEndpoint.bind` picks by default; on Apple with one endpoint loop per port (`loops = 1`). The macOS test runs the
-  server that way. Clients work on every platform.
+  `QuicEndpoint.bind` picks by default. The macOS test runs the server that way. Clients work on every platform.
 - The certificates in `SampleCerts.kt` are public test material; never ship them.

@@ -11,7 +11,7 @@ use the same configuration object.
 
 **Before you start**
 
-- Dependency: `io.kuicksilver:kuicksilver-tls:0.3.0` or newer (the socket wrapper is `io.kuicksilver:kuicksilver-ktor-network`).
+- Dependency: `io.kuicksilver:kuicksilver-tls:0.3.0-rc1` or newer (the socket wrapper is `io.kuicksilver:kuicksilver-ktor-network`).
   Built with Kotlin 2.4.20: JVM and Android need Kotlin 2.3 or newer, Kotlin/Native 2.4.x
   ([Kotlin version](../stability.md#kotlin-version)).
 - Platforms: JVM 17 or newer, Android `minSdk` 24, iOS 15, macOS 12 (macOS 11 on the JVM), Linux, Windows

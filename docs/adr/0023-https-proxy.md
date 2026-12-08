@@ -7,6 +7,10 @@ SPDX-License-Identifier: Apache-2.0
 
 Date: 2026-11-18. Status: accepted; implemented in 0.3.0 (experimental).
 
+*Names since 0.3.0 (ADR-0026):* `proxyTls` is `proxies { tls { } }`, `proxyCredentials` is `proxies { credentials }`
+and `connectUdpProxy` is `proxies { connectUdp }`; the internal `proxyTlsConfigFor` named below is no longer a name in
+the code.
+
 ## Context
 
 An `https://` proxy is one the client speaks TLS to before anything else: the CONNECT (or, for plain `http`, the

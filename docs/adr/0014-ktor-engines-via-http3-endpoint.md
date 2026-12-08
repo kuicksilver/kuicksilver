@@ -15,7 +15,7 @@ H3_DATAGRAM settings from the transport, closing connections with a foreign ALPN
   checks ALPN `h3`, sets `SETTINGS_H3_DATAGRAM` from `QuicConfig.maxDatagramFrameSize` and hands out ready
   `Http3Connection`s.
 - `kuicksilver-ktor-server` and `kuicksilver-ktor-client` declare dependencies only on `kuicksilver-http3` and
-  `kuicksilver-ktor-network` (checked by `checkLayerDependencies`; test configurations are not checked); the QUIC/TLS
+  `kuicksilver-ktor-network` (and, since ADR-0017, `kuicksilver-http2`; ADR-0005, clarification 2026-11-04) (checked by `checkLayerDependencies`; test configurations are not checked); the QUIC/TLS
   configuration types arrive transitively through `api`.
 
 ## Consequences

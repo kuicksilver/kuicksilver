@@ -19,7 +19,7 @@ the tagged sources and the pinned OpenSSL.
 From a clone of this repository (any commit; the script rebuilds from the tag, not from your checkout):
 
 ```
-tools/verify/verify-release.sh 0.2.0
+tools/verify/verify-release.sh 0.3.0-rc1
 ```
 
 The script and the release key file it checks against (`tools/release/kuicksilver-release-key.asc`) come from your
@@ -75,7 +75,7 @@ The release key is RSA 4096, `Kuicksilver <hello@kuicksilver.io>`, fingerprint
 It is in this repository as `tools/release/kuicksilver-release-key.asc` and on `keys.openpgp.org` and
 `keyserver.ubuntu.com`. Compare the fingerprint from at least two of these sources (and this page as rendered on
 GitHub) before trusting it; a check that takes the key from the same place as the artifacts proves little. Release tags
-(`git tag -s`) are signed with the same key: `git verify-tag v0.2.0` after importing it.
+(`git tag -s`) are signed with the same key: `git verify-tag v0.3.0-rc1` after importing it.
 
 The key expires on 2029-10-07. GnuPG reports a signature by an expired or revoked key as not good, and the script then
 says `FAIL` for every file, also for releases signed while the key was valid. Before it expires the project will extend
@@ -88,7 +88,7 @@ One file by hand, with the GnuPG you have:
 
 ```
 gpg --import tools/release/kuicksilver-release-key.asc
-gpg --verify kuicksilver-native-jvm-0.2.0.jar.asc kuicksilver-native-jvm-0.2.0.jar   # "Good signature", primary key fingerprint 22C1...EC68
+gpg --verify kuicksilver-native-jvm-0.3.0-rc1.jar.asc kuicksilver-native-jvm-0.3.0-rc1.jar   # "Good signature", primary key fingerprint 22C1...EC68
 ```
 
 `tools/release/verify-signature.sh <file>...` does the same in a throwaway keyring and accepts only a good signature

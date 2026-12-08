@@ -44,9 +44,9 @@ input and the stack trace are not published.
 We keep you informed while we work on the fix, agree the disclosure date with you, and credit you in the advisory
 unless you prefer otherwise. A vulnerability in Kuicksilver's own code is published as a GitHub Security Advisory of
 this repository, with a CVE requested through GitHub, once the fixed version is on Maven Central; the advisory names the
-affected and the fixed versions of the `io.kuicksilver` packages. A few days before a security release we announce that
-a release with a security fix is coming, without details, and the release's `CHANGELOG.md` entry lists the fix under
-**Security**. There is no bug bounty.
+affected and the fixed versions of the `io.kuicksilver` packages. When an affected version has users, we announce a few
+days before the security release that a release with a security fix is coming, without details; either way the
+release's `CHANGELOG.md` entry lists the fix under **Security**. There is no bug bounty.
 
 ## Where to see the status
 
@@ -62,7 +62,7 @@ a release with a security fix is coming, without details, and the release's `CHA
 
 | Version | Supported |
 |---|---|
-| the latest 0.x release (0.3.0 once published; 0.2.0 and 0.2.1 are withdrawn, see the [CHANGELOG](CHANGELOG.md)) | yes: security fixes and OpenSSL updates |
+| the latest 0.x release (0.3.0-rc1 until 0.3.0 is out; 0.2.0 and 0.2.1 are withdrawn, see the [CHANGELOG](CHANGELOG.md)) | yes: security fixes and OpenSSL updates |
 | older 0.x releases | no — upgrade to the latest |
 | unreleased code on `main` | fixes land there first; not a supported release |
 
@@ -175,7 +175,7 @@ Out of scope:
   system or a root user on the host;
 - bugs in OpenSSL that Kuicksilver does not make reachable (report them to OpenSSL);
 - anything in `samples/`, test certificates and test keys, or the unpublished modules (`kuicksilver-testing`,
-  `kuicksilver-bench`, `kuicksilver-interop`, `kuicksilver-engine-interop`), unless it shows a flaw in a published module.
+  `kuicksilver-bench`, `kuicksilver-interop`, `kuicksilver-soak`, `kuicksilver-engine-interop`, `kuicksilver-dokka`), unless it shows a flaw in a published module.
 
 ## Safe harbor
 
