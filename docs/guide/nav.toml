@@ -1,0 +1,30 @@
+# Copyright 2026 The Kuicksilver Authors
+# SPDX-License-Identifier: Apache-2.0
+# The guide's sidebar on the documentation site (tools/docs/site.py): its groups in reading order, each page by its file
+# name without .md. It is also the order of the guide's index page and of the previous / next links at the bottom of
+# every page. Every page of docs/guide must be in exactly one group and every name here must be a page, or the site
+# build fails (tools/docs/site-test.sh checks both).
+
+[[group]]
+title = "Getting started"
+pages = ["quickstart", "ktor", "migrating-ktor-engines", "migrating-from-okhttp"]
+
+[[group]]
+title = "Ktor client"
+pages = ["client", "client-http3", "client-proxies"]
+
+[[group]]
+title = "Ktor server"
+pages = ["server", "server-config-file", "server-proxies", "deployment"]
+
+[[group]]
+title = "Protocols"
+pages = ["realtime", "quic", "http3", "tls", "engine-tls", "zero-rtt"]
+
+[[group]]
+title = "Operations and platforms"
+pages = ["observability", "troubleshooting", "ios", "app-store", "building"]
+
+[[group]]
+title = "Reference"
+pages = ["configuration", "glossary"]

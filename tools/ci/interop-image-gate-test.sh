@@ -32,7 +32,9 @@ check "  but forced from main it is built"                   0 '^latest=true$'  
 check "final from another branch, even forced"               1 'not refs/heads/feature' -- 0.2.1 refs/heads/feature true
 check "final from another version's tag"                     1 'not refs/tags/v0.2.0' -- 0.2.1 refs/tags/v0.2.0 false
 check "prerelease from main, no :latest"                     0 '^latest=false$' -- 0.2.1-rc1 refs/heads/main false
-check "prerelease from its tag, no :latest"                  0 '^latest=false$' -- 0.2.1-rc.2 refs/tags/v0.2.1-rc.2 false
+check "prerelease from its tag, no :latest"                  0 '^latest=false$' -- 0.2.1-rc2 refs/tags/v0.2.1-rc2 false
+check "negative: a dotted prerelease (rc.2) is not the form"    1 'is not X.Y.Z' -- 0.2.1-rc.2 refs/tags/v0.2.1-rc.2 false
+check "negative: a leading zero (rc01) is not the form"         1 'is not X.Y.Z' -- 0.2.1-rc01 refs/tags/v0.2.1-rc01 false
 check "not a version"                                        1 'is not X.Y.Z' -- 0.2 refs/tags/v0.2 false
 check "force is true or false"                               2 'force must be' -- 0.2.1 refs/tags/v0.2.1 yes
 registry "0.2.0 0.2.1 latest" "0.2.0 latest"

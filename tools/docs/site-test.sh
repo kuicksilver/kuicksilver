@@ -9,7 +9,7 @@ cd "$(dirname "$0")/../.." || exit 2
 py="${DOCS_PYTHON:-$HOME/.kuicksilver-tools/markdown-it/bin/python}"
 [ -x "$py" ] || { echo "site-test.sh: $py not found (tools/docs/site.sh says how to install it)" >&2; exit 2; }
 site=(env "$py" -I tools/docs/site.py)
-tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+tmp="$(mktemp -d)"; [ -n "${SITE_TEST_KEEP:-}" ] && echo "site-test.sh: keeping $tmp" || trap 'rm -rf "$tmp"' EXIT
 fails=0
 pass() { echo "ok   $1"; }
 fail() { echo "FAIL $1${2:+: $2}"; fails=$((fails + 1)); }
@@ -30,6 +30,8 @@ See [TLS](tls.md#trust-on-first-use), [the readme](../../README.md), [the sample
 
 ## Limits and pipes
 
+## Content
+
 | Option | Value |
 |---|---|
 | `a \| b` | 1 |
@@ -44,6 +46,18 @@ val shownToo = 1
 ```
 
 Prose that mentions // guide:quic:prose-marker stays.
+
+## Markup <b>in</b> a `heading` & more
+
+### A third level
+
+```
+<b>no language</b> = plain text
+```
+
+```sh
+export A="x" # a comment
+```
 EOF
 cat > "$repo/docs/guide/tls.md" <<'EOF'
 # TLS
@@ -52,10 +66,23 @@ cat > "$repo/docs/guide/tls.md" <<'EOF'
 
 Back to [QUIC](quic.md).
 EOF
+# a page without h2 and with a very long title
+long="$(printf 'A very long title %.0s' 1 2 3 4 5 6 7 8 9 10 11 12)"; long="${long% }"
+printf '# %s\n\nNo second-level heading here.\n' "$long" > "$repo/docs/guide/notes.md"
+cat > "$repo/docs/guide/nav.toml" <<'EOF'
+# the sidebar groups
+[[group]]
+title = "Protocols"
+pages = ["quic", "tls"]
+
+[[group]]
+title = "Reference & <more>"
+pages = ["notes"]
+EOF
 printf '<html><body><a href="mod/index.html">mod</a></body></html>\n' > "$tmp/api/index.html"
 printf '<html><body><a href="missing--root--.html">param</a></body></html>\n' > "$tmp/api/mod/index.html"
 
-build() { "${site[@]}" build --version "$1" --ref "$2" --api "$tmp/api" --guide "$repo/docs/guide" --out "$3" 2>/dev/null; }
+build() { "${site[@]}" build --version "$1" --ref "$2" --api "$tmp/api" --guide "$repo/docs/guide" --out "$3" --date 2026-01-02T03:04:05Z 2>/dev/null; }
 
 # guide rendering
 out="$tmp/out"
@@ -67,7 +94,7 @@ grep -q 'href="https://github.com/kuicksilver/kuicksilver/tree/v0.3.0/samples/de
 grep -q '<h2 id="limits-and-pipes">' "$q" && pass "GitHub heading anchors" || fail "heading anchors"
 grep -q '<code>a | b</code>' "$q" && pass "escaped pipe in a table cell" || fail "table pipe"
 grep -q 'guide:quic:sample-marker\|guide:quic:nested-marker' "$q" && fail "guide-sync marker lines left in a code block" || pass "guide-sync marker lines are not rendered"
-grep -q 'val shownToo = 1' "$q" && pass "the code around a marker stays" || fail "code around a marker"
+grep -q '<span class="tok-k">val</span> shownToo = <span class="tok-n">1</span>' "$q" && pass "the code around a marker stays (highlighted)" || fail "code around a marker"
 grep -q 'guide:quic:prose-marker' "$q" && pass "negative control: a marker-like text in prose stays" || fail "prose marker text dropped"
 grep -q '<input type="checkbox" disabled checked> done' "$q" && grep -q '<input type="checkbox" disabled> not done' "$q" \
   && pass "task list items" || fail "task list"
@@ -76,31 +103,134 @@ grep -q '<title>QUIC with Kuicksilver - Kuicksilver 0.3.0</title>' "$q" && pass 
 [ -f "$out/0.3.0/api/mod/index.html" ] && pass "API copied under <version>/api" || fail "API copy"
 if "${site[@]}" check "$out" >/dev/null 2>&1; then pass "check passes (broken link inside the API is not counted)"; else fail "check of a good site"; fi
 
+# page structure: grouped sidebar from nav.toml, table of contents, previous / next, heading links, highlighting
+g="$out/0.3.0/guide"
+nav_of() { sed -n 's/.*\(<nav class="pages".*<\/nav>\)<main.*/\1/p' "$1"; }
+nq="$(nav_of "$q")"
+case "$nq" in *'<span class="group" id="navgroup-1">Protocols</span><ul aria-labelledby="navgroup-1"><li><a href="quic.html" aria-current="page">QUIC with Kuicksilver</a></li><li><a href="tls.html">TLS</a></li></ul><span class="group" id="navgroup-2">Reference &amp; &lt;more&gt;</span>'*)
+  pass "sidebar: the groups and order of nav.toml, the current page marked, titles escaped" ;; *) fail "sidebar groups" "$nq" ;; esac
+grep -q '<aside class="toc"><nav aria-labelledby="toc-title">.*<li class="h2"><a href="#limits-and-pipes">Limits and pipes</a></li>.*<li class="h3"><a href="#a-third-level">A third level</a></li>' "$q" \
+  && pass "table of contents from h2 and h3" || fail "table of contents"
+grep -q '<li class="h2"><a href="#markup-in-a-heading--more">Markup in a heading &amp; more</a></li>' "$q" \
+  && ! grep -q '<aside class="toc">.*<b>in</b>' "$q" && pass "attack: HTML in a heading stays out of the table of contents (text, escaped)" \
+  || fail "attack: HTML in a heading" "$(grep -o '<aside class="toc">.*</aside>' "$q")"
+! grep -q '<aside class="toc"' "$g/tls.html" && ! grep -q '<aside class="toc"' "$g/notes.html" \
+  && pass "attack: no table of contents on a page with fewer than two headings (none at all on notes)" || fail "toc on a short page"
+grep -q '<a rel="prev" href="index.html"><span>Previous</span>Overview</a><a rel="next" href="tls.html"><span>Next</span>TLS</a>' "$q" \
+  && grep -q "<a rel=\"prev\" href=\"tls.html\"><span>Previous</span>TLS</a></nav>" "$g/notes.html" && ! grep -q 'rel="next"' "$g/notes.html" \
+  && grep -q '<a rel="next" href="quic.html">' "$g/index.html" && ! grep -q 'rel="prev"' "$g/index.html" \
+  && pass "previous / next links follow nav.toml across groups, none past either end" || fail "previous / next"
+grep -q '<h2 id="limits-and-pipes">Limits and pipes <a class="anchor" href="#limits-and-pipes" aria-label="Link to this section">#</a></h2>' "$q" \
+  && pass "a # link on every heading" || fail "heading links"
+grep -q "<title>$long - Kuicksilver 0.3.0</title>" "$g/notes.html" && grep -q "<h1 id=\"[a-z-]*\">$long</h1>" "$g/notes.html" \
+  && pass "attack: a very long title is kept whole (title, h1, sidebar)" || fail "long title"
+grep -q '<pre><code>&lt;b&gt;no language&lt;/b&gt; = plain text' "$q" && pass "attack: a code block without a language is plain escaped text" \
+  || fail "code block without a language"
+grep -q '<span class="tok-k">export</span> A=<span class="tok-s">&quot;x&quot;</span> <span class="tok-c"># a comment</span>\|<span class="tok-k">export</span> A=<span class="tok-s">"x"</span> <span class="tok-c"># a comment</span>' "$q" \
+  && pass "sh highlighting: keyword, string, comment" || fail "sh highlighting" "$(grep -A1 'language-sh' "$q")"
+grep -q '<h2 id="protocols">Protocols</h2>' "$g/index.html" && grep -q '<h2 id="reference-">Reference &amp; &lt;more&gt;</h2>' "$g/index.html" \
+  && pass "the guide index lists the pages by group" || fail "guide index groups"
+
 # versions: earlier ones are kept, latest/ is the newest final release
 mkdir -p "$out/0.2.1/guide" "$out/0.2.1/api"
 printf '<html><body>0.2.1</body></html>\n' | tee "$out/0.2.1/guide/index.html" > "$out/0.2.1/api/index.html"
 build 0.4.0-rc1 v0.4.0-rc1 "$out"
 build 0.5.0-SNAPSHOT main "$out"
 [ -f "$out/0.2.1/guide/index.html" ] && [ -f "$out/0.3.0/guide/quic.html" ] && pass "earlier versions kept" || fail "earlier versions kept"
-grep -q 'Kuicksilver 0.3.0 guide' "$out/latest/guide/index.html" && pass "latest is the newest final release (not rc, not snapshot)" \
+grep -q 'Kuicksilver 0.3.0 guide' "$out/latest/guide/index.html" && pass "latest is the newest final release (not a newer rc, not a snapshot)" \
   || fail "latest choice" "$(grep -o 'Kuicksilver [^ ]* guide' "$out/latest/guide/index.html")"
 grep -q 'href="0.2.1/api/index.html"' "$out/index.html" && grep -q 'href="0.5.0-SNAPSHOT/guide/index.html"' "$out/index.html" \
   && pass "landing lists every version" || fail "landing versions"
 grep -q 'href="https://github.com/kuicksilver/kuicksilver/blob/main/README.md"' "$out/0.5.0-SNAPSHOT/guide/quic.html" \
   && pass "a snapshot links to main" || fail "snapshot ref"
-mkdir -p "$tmp/only"; cp -R "$out/0.4.0-rc1" "$tmp/only/"
-"${site[@]}" index "$tmp/only" 2>/dev/null
-[ ! -e "$tmp/only/latest" ] && ! grep -q 'href="latest/' "$tmp/only/index.html" && grep -q 'No final release yet' "$tmp/only/index.html" \
-  && pass "negative_prereleaseNeverLatest: no latest/ without a final release" || fail "negative_prereleaseNeverLatest: a pre-release became latest"
-[ "$(sed -n 's/.*<h2>Latest release: \([^<]*\)<.*/\1/p' "$out/index.html")" = "0.3.0" ] && pass "landing names latest" || fail "landing latest"
-
+# every version directory and latest/ has an index page that leads to its guide (an old version too)
+ok=1; for d in 0.2.1 0.3.0 0.4.0-rc1 0.5.0-SNAPSHOT latest; do
+  grep -q '<meta http-equiv="refresh" content="0; url=guide/index.html">' "$out/$d/index.html" 2>/dev/null || ok=0; done
+[ $ok = 1 ] && pass "every version directory and latest/ has an index.html leading to its guide" || fail "version index pages"
+# the landing page: install lines of latest, buttons, a version table with labelled columns and badges
+l="$out/index.html"
+grep -q 'kuicksilver-bom:0.3.0&quot;\|kuicksilver-bom:0.3.0"' "$l" && grep -q '<a class="button primary" href="latest/guide/index.html">Guide</a>' "$l" \
+  && grep -q '<th scope="col">Version</th><th scope="col">Status</th><th scope="col">Date</th><th scope="col">Documentation</th>' "$l" \
+  && grep -q '<th scope="row"><a href="0.3.0/index.html">0.3.0</a></th><td><span class="badge final">final</span> <span class="badge latest">latest</span></td><td>2026-01-02</td>' "$l" \
+  && grep -q '<a href="0.4.0-rc1/index.html">0.4.0-rc1</a></th><td><span class="badge prerelease">prerelease</span></td>' "$l" \
+  && grep -q '<a href="0.5.0-SNAPSHOT/index.html">0.5.0-SNAPSHOT</a></th><td><span class="badge snapshot">snapshot</span></td>' "$l" \
+  && grep -q 'A newer prerelease, <a href="0.4.0-rc1/index.html">0.4.0-rc1</a>' "$l" \
+  && pass "landing: BOM of the newest final release, buttons, labelled version table with badges and dates, the newer rc named" \
+  || fail "landing page content"
+# the version switcher: every version, the same page where it has one, else its index; the current one marked
+sw="$(sed -n 's/.*<!--ksl:versions-->\(.*\)<!--\/ksl:versions-->.*/\1/p' "$q")"
+case "$sw" in *'<li><a href="../../0.5.0-SNAPSHOT/guide/quic.html"><span>0.5.0-SNAPSHOT</span>'*'<li><a href="../../0.4.0-rc1/guide/quic.html"><span>0.4.0-rc1</span>'*'<li><a href="../../0.3.0/guide/quic.html" aria-current="true"><span>0.3.0</span>'*'<li><a href="../../0.2.1/index.html"><span>0.2.1</span>'*'<li class="all"><a href="../../index.html">All versions</a></li>'*)
+  pass "switcher: newest first, the same page where it exists, else the version's index, current marked" ;; *) fail "switcher" "$sw" ;; esac
+grep -q '<!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>0.4.0-rc1</summary>' "$out/0.4.0-rc1/guide/tls.html" \
+  && pass "switcher: an older build's pages learn of a newer version" || fail "switcher in another version"
+grep -q '<details class="versions"><summary>Versions</summary><ul><li><a href="0.5.0-SNAPSHOT/index.html">' "$l" \
+  && pass "switcher on the landing page links each version's index" || fail "landing switcher"
+grep -q '<summary><span class="sr">Version </span>0.3.0</summary>' "$out/latest/guide/quic.html" && grep -q 'href="../../0.4.0-rc1/guide/quic.html"' "$out/latest/guide/quic.html" \
+  && pass "latest/ pages switch versions like the version they copy" || fail "latest switcher"
+# the shared header: one layout on every page
+for f in "$q" "$out/0.3.0/guide/index.html" "$l"; do
+  grep -q '<a class="skip" href="#content">Skip to content</a>' "$f" && grep -q '<main id="content"' "$f" \
+    && grep -q '<nav class="site" aria-label="Site">' "$f" && grep -q '>GitHub</a></nav>' "$f" \
+    && grep -q '<div class="search" id="ksl-search" role="search"' "$f" || { fail "shared header on $f"; continue; }
+done
+pass "shared header (skip link, site nav with GitHub, search box) on guide, guide index and landing"
+[ "$(grep -c '<script' "$q")" = 1 ] && [ "$(grep -c '</script>' "$q")" = 1 ] && ! grep -q '<script src' "$q" \
+  && "$py" -I -B -c '
+import importlib.util
+spec = importlib.util.spec_from_file_location("s", "tools/docs/site.py"); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+assert "</script" not in m.SCRIPT.lower() and "<!--" not in m.SCRIPT and "http" not in m.SCRIPT
+' && pass "one inline script per page, nothing loaded by URL, no end tag, comment or URL inside it" || fail "page script"
+"$py" -I -B -c '
+import importlib.util, re
+spec = importlib.util.spec_from_file_location("s", "tools/docs/site.py"); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+# the sidebar closed on a phone opens again when the window grows (its summary is hidden there)
+assert re.search(r"narrow\.addEventListener\(\"change\", follow\)", m.SCRIPT) and "side.open = !e.matches" in m.SCRIPT
+assert "details:not([open]) > summary { display: list-item" in m.STYLE
+assert not re.search(r"font:(?!\s*inherit\s*;)[^;]*\binherit\b", m.STYLE), "a font shorthand with inherit is invalid CSS"
+' && pass "sidebar reopens above 760px (listener, and its summary shown while closed); no invalid font shorthand" || fail "sidebar resize or CSS"
+grep -q '<input id="ksl-q" type="search" [^>]*role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false">' "$q" \
+  && pass "search input is a combobox (aria-expanded is valid on it)" || fail "search combobox"
+grep -q 'Python 3.11' tools/docs/site.sh && pass "site.sh names the Python it needs (tomllib)" || fail "site.sh Python note"
+# the search index: one per version, guide pages with title, headings and first paragraph
+idx() { python3 -I -c 'import json,sys; t=open(sys.argv[1],encoding="utf-8").read(); p="window.kslSearchIndex = "; assert t.startswith(p) and t.endswith(";\n"); print(json.dumps({e["u"]: e for e in json.loads(t[len(p):-2])}))' "$1"; }
+if si="$(idx "$out/0.3.0/search-index.js")" && python3 -I -c '
+import json, sys
+d = json.loads(sys.argv[1]); q = d["guide/quic.html"]
+assert q["t"] == "QUIC with Kuicksilver" and q["s"] == "guide", q
+assert ["limits-and-pipes", "Limits and pipes"] in q["h"] and ["markup-in-a-heading--more", "Markup in a heading & more"] in q["h"], q["h"]
+assert ["a-third-level", "A third level"] in q["h"] and q["x"].startswith("See TLS, the readme"), q
+assert d["guide/notes.html"]["h"] == [] and "guide/index.html" not in d, sorted(d)
+assert not any("#" == h[1][-1:] for e in d.values() for h in e["h"]), "heading link text in the index"
+' "$si"; then pass "search index: title, h2/h3 with ids, first paragraph; no index page, no heading-link text"; else fail "search index"; fi
 # a version with the verification pages of tools/docs/verify.py gets their link on the landing page; one without does not
-mkdir -p "$out/0.3.0/verify"; printf '<html><body>verify</body></html>\n' > "$out/0.3.0/verify/index.html"
+mkdir -p "$out/0.3.0/verify"
+printf '<html><body><main><h1>How we verify</h1><h2 id="tests">Tests</h2></main></body></html>\n' > "$out/0.3.0/verify/index.html"
 "${site[@]}" index "$out" 2>/dev/null
 grep -q 'href="latest/verify/index.html"' "$out/index.html" && grep -q 'href="0.3.0/verify/index.html"' "$out/index.html" \
   && ! grep -q 'href="0.2.1/verify/index.html"' "$out/index.html" && [ -f "$out/latest/verify/index.html" ] \
   && "${site[@]}" check "$out" >/dev/null 2>&1 \
   && pass "landing links the verification pages of a version that has them" || fail "landing verification link"
+grep -q '<!--ksl:verify--><a href="../verify/index.html">How we verify</a><!--/ksl:verify-->' "$q" \
+  && grep -q '<!--ksl:verify--><!--/ksl:verify-->' "$out/0.4.0-rc1/guide/quic.html" \
+  && pass "guide header: How we verify where the version has the pages, nothing where it has none" || fail "guide header verify link"
+# a translated page's switcher and verify link speak its language (tools/docs/messages)
+cp -R "$out" "$tmp/ru"; mkdir -p "$tmp/ru/0.3.0/ru/verify"
+printf '<!DOCTYPE html>\n<html lang="ru">\n<body><!--ksl:versions--><!--/ksl:versions--><!--ksl:verify--><!--/ksl:verify--></body></html>\n' > "$tmp/ru/0.3.0/ru/verify/index.html"
+"${site[@]}" index "$tmp/ru" 2>/dev/null; r="$tmp/ru/0.3.0/ru/verify/index.html"
+grep -q '<span class="sr">Версия </span>0.3.0' "$r" && grep -q '>Все версии</a>' "$r" && grep -q '<span class="badge final">релиз</span> <span class="badge latest">последняя</span>' "$r" \
+  && grep -q '<!--ksl:verify--><a href="../../verify/index.html">Как мы проверяем</a>' "$r" && grep -q '>All versions</a>' "$q" \
+  && pass "switcher labels, badges and the verify link in the page's language" || fail "translated switcher" "$(cat "$r")"
+python3 -I -c '
+import json, sys
+t = open(sys.argv[1], encoding="utf-8").read(); d = {e["u"]: e for e in json.loads(t[len("window.kslSearchIndex = "):-2])}
+v = d["verify/index.html"]
+assert v["s"] == "verify" and v["t"] == "How we verify" and v["h"] == [["tests", "Tests"]], v
+' "$out/0.3.0/search-index.js" && pass "search index: the How we verify pages too" || fail "search index of the verify pages"
+# index is idempotent and the build deterministic
+cp -R "$out" "$tmp/again"; "${site[@]}" index "$tmp/again" 2>/dev/null
+diff -r "$out" "$tmp/again" > /dev/null && pass "index twice changes nothing" || fail "index is not idempotent" "$(diff -r "$out" "$tmp/again" | head -5)"
+build 0.3.0 v0.3.0 "$tmp/det1"; build 0.3.0 v0.3.0 "$tmp/det2"
+diff -r "$tmp/det1" "$tmp/det2" > /dev/null && pass "deterministic output" || fail "two builds differ"
 
 # the development snapshot: built into dev/ with a banner on every guide and API page, listed on the landing page
 # beside the releases, never latest/; a site with only the snapshot has a landing page too
@@ -110,7 +240,7 @@ SHA=0123456789abcdef0123456789abcdef01234567
 grep -q "Development snapshot</strong> of <code>$SHA</code> (2026-11-18T09:00:00Z), not a release" "$out/dev/guide/quic.html" \
   && grep -q "of <code>$SHA</code>" "$out/dev/api/mod/index.html" && grep -q "/blob/$SHA/README.md" "$out/dev/guide/quic.html" \
   && ! grep -q 'class="snapshot"' "$out/0.3.0/guide/quic.html" && [ -f "$out/dev/snapshot.json" ] \
-  && grep -q 'href="dev/guide/index.html"' "$out/index.html" && grep -q "<td>dev</td>" "$out/index.html" \
+  && grep -q 'href="dev/guide/index.html"' "$out/index.html" && grep -q '<span class="badge dev">dev</span></td><td>2026-11-18</td>' "$out/index.html" \
   && grep -q 'Kuicksilver 0.3.0 guide' "$out/latest/guide/index.html" && "${site[@]}" check "$out" >/dev/null 2>&1 \
   && pass "dev: banner on guide and API pages, links at the commit, listed on the landing page, never latest" \
   || fail "dev: banner on guide and API pages, links at the commit, listed on the landing page, never latest"
@@ -132,9 +262,42 @@ if guard auto abc "$SHA" - - || guard sometimes "$SHA" "$SHA" - -; then fail "ne
 else pass "negative_devGuardArguments: a short SHA or an unknown mode is refused"; fi
 mkdir -p "$tmp/devonly"
 if "${site[@]}" build --version 0.4.0-SNAPSHOT --ref "$SHA" --api "$tmp/api" --guide "$repo/docs/guide" --out "$tmp/devonly" \
-     --dir dev --snapshot "$SHA" 2>/dev/null && grep -q 'No final release yet' "$tmp/devonly/index.html" \
-     && grep -q 'href="dev/api/index.html"' "$tmp/devonly/index.html" && [ ! -e "$tmp/devonly/latest" ]; then
-  pass "dev: a site with only the snapshot has a landing page and no latest"; else fail "dev: a site with only the snapshot"; fi
+     --dir dev --snapshot "$SHA" 2>/dev/null && grep -q 'No release has its pages here yet' "$tmp/devonly/index.html" \
+     && grep -q 'kuicksilver-bom:0.4.0-SNAPSHOT' "$tmp/devonly/index.html" \
+     && grep -q 'href="dev/api/index.html"' "$tmp/devonly/index.html" && grep -q "of <code>$SHA</code>" "$tmp/devonly/latest/guide/quic.html" \
+     && grep -q '<meta name="robots" content="noindex">' "$tmp/devonly/latest/index.html" "$tmp/devonly/dev/index.html"; then
+  pass "dev: a site with only the snapshot: latest/ is dev (noindex), the landing says to build from source"; else fail "dev: a site with only the snapshot"; fi
+# latest/ without a final release: the newest prerelease (rc10 after rc9), else dev, else the newest -SNAPSHOT build
+latest_of() { sed -n 's/.*<h1[^>]*>Kuicksilver \([^ ]*\) guide<\/h1>.*/\1/p' "$1/latest/guide/index.html"; }
+mkdir -p "$tmp/pre"; build 0.4.0-rc9 v0.4.0-rc9 "$tmp/pre"; build 0.4.0-rc10 v0.4.0-rc10 "$tmp/pre"; build 0.3.9-rc2 v0.3.9-rc2 "$tmp/pre"
+"${site[@]}" build --version 0.5.0-SNAPSHOT --ref "$SHA" --api "$tmp/api" --guide "$repo/docs/guide" --out "$tmp/pre" --dir dev --snapshot "$SHA" 2>/dev/null
+order="$(sed -n 's/.*<summary>Versions<\/summary><ul>\(.*\)<\/ul><\/details>.*/\1/p' "$tmp/pre/index.html" | grep -o '<span>[^<]*</span>' | tr -d '\n')"
+[ "$(latest_of "$tmp/pre")" = 0.4.0-rc10 ] && grep -q 'Kuicksilver 0.4.0-rc10 is a prerelease (no final release yet); where it is published, Maven Central or GitHub only, is on <a href="https://github.com/kuicksilver/kuicksilver/releases/tag/v0.4.0-rc10">its release page</a>' "$tmp/pre/index.html" \
+  && ! grep -q 'rc10[^<]*is on Maven Central' "$tmp/pre/index.html" \
+  && grep -q 'kuicksilver-bom:0.4.0-rc10' "$tmp/pre/index.html" \
+  && [ "$order" = '<span>dev</span><span>0.4.0-rc10</span><span>0.4.0-rc9</span><span>0.3.9-rc2</span>' ] \
+  && pass "attack: prereleases only: latest/ is the newest (rc10 after rc9, not before), the switcher in that order" \
+  || fail "prerelease latest" "latest $(latest_of "$tmp/pre"), order $order"
+build 0.4.0 v0.4.0 "$tmp/pre"
+[ "$(latest_of "$tmp/pre")" = 0.4.0 ] && pass "a final release replaces the prerelease as latest" || fail "final after rc" "$(latest_of "$tmp/pre")"
+mkdir -p "$tmp/snaponly"; build 0.6.0-SNAPSHOT main "$tmp/snaponly"; build 0.5.0-SNAPSHOT main "$tmp/snaponly"
+[ "$(latest_of "$tmp/snaponly")" = 0.6.0-SNAPSHOT ] && "${site[@]}" check "$tmp/snaponly" >/dev/null 2>&1 \
+  && pass "only -SNAPSHOT builds (a local build): latest/ is the newest" || fail "snapshot-only latest" "$(latest_of "$tmp/snaponly")"
+# one prerelease form, X.Y.Z-alphaN/-betaN/-rcN (N from 1), in the site and in every release tool
+bad=0; for v in 0.4.0-rc.1 0.4.0-rc01 0.4.0-rc0 0.4.0-RC1 0.4.0-preview1 01.4.0; do build "$v" "v$v" "$tmp/badver" && bad=1; done
+mkdir -p "$tmp/pre/0.4.0-rc.11/guide"; "${site[@]}" index "$tmp/pre" 2>/dev/null
+[ $bad = 0 ] && ! grep -q '0.4.0-rc.11' "$tmp/pre/index.html" \
+  && pass "negative_versionForm: rc.1, rc01, rc0, RC1, preview1 and a leading zero are refused; such a directory is not listed" \
+  || fail "negative_versionForm"
+forms="$(grep -rhoE '\(alpha\|beta\|rc\)[^ )$"|'"'"']*' tools .github --include='*.sh' --include='*.py' --include='*.yml' | sort -u)"
+[ "$forms" = '(alpha|beta|rc)[1-9][0-9]*' ] && grep -q '(?:alpha|beta|rc)\[1-9\]\\d\*|SNAPSHOT' tools/docs/site.py \
+  && pass "every release tool and workflow takes the same prerelease form (alpha|beta|rc)[1-9][0-9]*" || fail "prerelease forms differ" "$forms"
+# the landing search box only when latest/ has a search index (a directory of an older generator has none)
+mkdir -p "$tmp/oldonly/0.2.1/guide" "$tmp/oldonly/0.2.1/api"
+printf '<html><body>0.2.1</body></html>\n' | tee "$tmp/oldonly/0.2.1/guide/index.html" > "$tmp/oldonly/0.2.1/api/index.html"
+"${site[@]}" index "$tmp/oldonly" 2>/dev/null
+! grep -q 'id="ksl-search"' "$tmp/oldonly/index.html" && grep -q 'id="ksl-search"' "$out/index.html" \
+  && pass "landing: no search box when latest/ has no search index, one when it has" || fail "landing search box"
 if "${site[@]}" build --version 0.4.0-SNAPSHOT --ref main --api "$tmp/api" --guide "$repo/docs/guide" --out "$tmp/devbad" --dir dev >/dev/null 2>&1 \
   || "${site[@]}" build --version 0.4.0-SNAPSHOT --ref main --api "$tmp/api" --guide "$repo/docs/guide" --out "$tmp/devbad" --snapshot "$SHA" >/dev/null 2>&1 \
   || "${site[@]}" build --version 0.4.0-SNAPSHOT --ref main --api "$tmp/api" --guide "$repo/docs/guide" --out "$tmp/devbad" --dir dev --snapshot abc123 >/dev/null 2>&1 \
@@ -149,6 +312,81 @@ if "${site[@]}" check "$neg" >/dev/null 2>&1; then fail "negative_brokenGuideLin
 cp -R "$out" "$tmp/neg2"
 printf '<html><body><a href="quic.html#no-such-heading">x</a></body></html>\n' > "$tmp/neg2/0.3.0/guide/extra.html"
 if "${site[@]}" check "$tmp/neg2" >/dev/null 2>&1; then fail "negative_missingAnchor: check passed"; else pass "negative_missingAnchor fails the check"; fi
+# nav.toml is the one list of the guide's pages: a page missing from it, a name that is no page, a page twice, no file,
+# a page named index (it would replace the guide's index) all fail the build, naming the problem
+navneg() { # <name> <expected message> <nav.toml content or - for none> [extra page]
+  local r="$tmp/nav-$1"; mkdir -p "$r/docs/guide"; cp "$repo/docs/guide/"*.md "$r/docs/guide/"
+  [ "$3" = - ] || printf '%s\n' "$3" > "$r/docs/guide/nav.toml"
+  [ -z "${4:-}" ] || printf '# Extra\n' > "$r/docs/guide/$4.md"
+  local msg; msg="$("${site[@]}" build --version 0.3.0 --ref v0.3.0 --api "$tmp/api" --guide "$r/docs/guide" --out "$tmp/nav-out-$1" 2>&1)" \
+    && { fail "negative_nav_$1: the build passed"; return; }
+  case "$msg" in *"$2"*) pass "negative_nav_$1 fails the build: $2" ;; *) fail "negative_nav_$1" "$msg" ;; esac
+}
+both='[[group]]
+title = "All"
+pages = ["quic", "tls", "notes"]'
+navneg missingPage "extra.md is in no group" "$both" extra
+navneg unknownPage "'gone' (group 'All') is not a page of the guide" "${both/\"notes\"]/\"notes\", \"gone\"]}"
+navneg twice "'tls' is in two groups" "$both
+[[group]]
+title = \"Again\"
+pages = [\"tls\"]"
+navneg noFile "no nav.toml" -
+navneg noTitle "group 1 has no title" '[[group]]
+pages = ["quic", "tls", "notes"]'
+navneg indexPage "index.md would replace" "$both" index
+navneg badToml "nav.toml:" '[[group]] title = '
+navneg notTable "group 1 is not a table" 'group = ["quic", "tls", "notes"]'
+navneg sameTitle "have the same anchor #all" '[[group]]
+title = "All"
+pages = ["quic"]
+[[group]]
+title = "all"
+pages = ["tls", "notes"]'
+navneg fixedId "would take the page's own id #content" '[[group]]
+title = "Content"
+pages = ["quic", "tls", "notes"]'
+grep -q '<h2 id="content-1">Content <a class="anchor" href="#content-1"' "$q" && [ "$(grep -o ' id="content"' "$q" | wc -l | tr -d ' ')" = 1 ] \
+  && pass "attack: a heading named Content gets #content-1, the page's own #content stays unique" || fail "fixed id collision" "$(grep -o '<h2 id="content[^"]*"' "$q")"
+
+# no page of the site loads anything from another site (a link to one is fine; the API reference is Dokka's)
+third() { # <name> <html>
+  local d="$tmp/third-$1"; cp -R "$out" "$d"; printf '%s\n' "$2" > "$d/0.3.0/guide/extra.html"
+  local msg; msg="$("${site[@]}" check "$d" 2>/dev/null)" && { fail "negative_thirdParty_$1: check passed"; return; }
+  case "$msg" in *"extra.html: <"*"from another site"*|*"extra.html: <base>"*) pass "negative_thirdParty_$1 fails the check" ;;
+    *) fail "negative_thirdParty_$1: failed for another reason" "$msg" ;; esac
+}
+third script '<html><body><script src="https://cdn.example/x.js"></script></body></html>'
+third style '<html><head><link rel="stylesheet" href="//fonts.example/a.css"></head></html>'
+third image '<html><body><img src="https://img.example/a.png" alt=""></body></html>'
+third srcset '<html><body><img src="a.png" srcset="a.png 1x, https://img.example/b.png 2x" alt=""></body></html>'
+third sourceSrcset '<html><body><picture><source srcset="//img.example/b.webp"><img src="a.png" alt=""></picture></body></html>'
+third base '<html><head><base href="./"></head><body></body></html>'
+third svgUse '<html><body><svg><use href="https://x.example/s.svg#i"/></svg></body></html>'
+third svgXlink '<html><body><svg><image xlink:href="https://x.example/a.png"/></svg></body></html>'
+third poster '<html><body><video src="v.mp4" poster="https://x.example/p.png"></video></body></html>'
+third inputImage '<html><body><input type="image" src="https://x.example/b.png" alt="go"></body></html>'
+third track '<html><body><video src="v.mp4"><track src="//x.example/t.vtt"></video></body></html>'
+third ping '<html><body><a href="a.html" ping="https://x.example/p">a</a></body></html>'
+third styleAttr '<html><body><p style="background: url(https://x.example/a.png)">a</p></body></html>'
+third styleEscaped '<html><body><p style="background: url(\68 ttps://x.example/a.png)">a</p></body></html>'
+third styleImport '<html><head><style>@import "https://x.example/a.css";</style></head></html>'
+third styleUrl "<html><head><style>body { background: url('//x.example/a.png') }</style></head></html>"
+third leadingSpace '<html><body><img src=" //x.example/a.png" alt=""></body></html>'
+third backslash '<html><body><img src="\\x.example/a.png" alt=""></body></html>'
+third tabInScheme '<html><body><img src="ht&#9;tps://x.example/a.png" alt=""></body></html>'
+cp -R "$out" "$tmp/third-landing"; printf '<html><body><iframe src="https://x.example/"></iframe></body></html>\n' > "$tmp/third-landing/index.html"
+if "${site[@]}" check "$tmp/third-landing" >/dev/null 2>&1; then fail "negative_thirdParty_landingFrame: check passed"; else pass "negative_thirdParty_landingFrame fails the check"; fi
+cp -R "$out" "$tmp/third-ok"
+printf '<html><head><link rel="alternate" hreflang="en" href="https://kuicksilver.github.io/kuicksilver/0.3.0/x.html"><link rel="canonical" href="https://kuicksilver.github.io/x"></head><body><a href="https://example.com/">out</a></body></html>\n' > "$tmp/third-ok/0.3.0/guide/extra.html"
+printf '<html><body><script src="https://cdn.example/dokka.js"></script></body></html>\n' > "$tmp/third-ok/0.3.0/api/mod/dokka.html"
+printf '<html><body><img src="data:image/png;base64,AA==" srcset="a.png 1x, b.png 2x" alt=""><p style="background: url(a.png)">x</p></body></html>\n' > "$tmp/third-ok/0.3.0/guide/extra2.html"
+: > "$tmp/third-ok/0.3.0/guide/a.png"; : > "$tmp/third-ok/0.3.0/guide/b.png"
+if "${site[@]}" check "$tmp/third-ok" >/dev/null 2>&1; then pass "negative control: links, alternate and canonical addresses, data: and relative srcset/url(), the API reference's own scripts pass"
+else fail "negative control: links, alternate and canonical addresses, the API reference" "$("${site[@]}" check "$tmp/third-ok" 2>&1 | head -3)"; fi
+ok=1; while IFS= read -r f; do grep -Eq '<(script|img|iframe)[^>]* src="(https?:)?//' "$f" && ok=0; done < <(find "$out" -name '*.html' -not -path '*/api/*')
+[ $ok = 1 ] && pass "no generated page loads a script, image or frame by an absolute URL" || fail "absolute resource URL in a generated page"
+
 if build v0.3.0 v0.3.0 "$tmp/neg3"; then fail "negative_badVersion: a 'v' prefix was accepted"; else pass "negative_badVersion is refused"; fi
 mkdir -p "$tmp/neg4/notaversion"
 if "${site[@]}" index "$tmp/neg4" >/dev/null 2>&1; then fail "negative_noVersion: index passed"; else pass "negative_noVersion: index refuses a site without versions"; fi

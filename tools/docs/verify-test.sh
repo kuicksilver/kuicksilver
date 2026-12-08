@@ -129,6 +129,11 @@ for f in "$v/verify/rfc.html" "$v/ru/verify/rfc.html" "$v/zh/verify/rfc.html"; d
 done
 has "$v/zh/verify/rfc.html" '<a hreflang="ru" lang="ru" href="../../ru/verify/rfc.html">' || ok=0
 [ $ok = 1 ] && pass "languages: hreflang alternates and the switch on every language" || fail "languages: hreflang alternates and the switch on every language"
+has "$v/ru/verify/rfc.html" 'data-anchor="Ссылка на этот раздел"' && has "$v/ru/verify/rfc.html" '<a class="skip" href="#content">Перейти к содержимому</a>' \
+  && has "$v/zh/verify/rfc.html" 'data-copy="复制"' && has "$v/verify/rfc.html" '<nav class="site" aria-label="Site">' \
+  && has "$v/ru/verify/rfc.html" '<!--ksl:versions--><span class="version">0.3.0</span><!--/ksl:versions-->' \
+  && pass "languages: the site's shared header and the script's labels in the page's language" \
+  || fail "languages: the site's shared header and the script's labels in the page's language"
 has "$v/zh/verify/index.html" '本译文未经母语者审校' && has "$v/zh/verify/index.html" 'href="../../verify/index.html" hreflang="en"' \
   && has "$v/ru/verify/index.html" 'не вычитан' && ! has "$v/verify/index.html" 'native speaker' \
   && pass "languages: ru and zh say the English page is authoritative, en does not" \
@@ -409,7 +414,7 @@ sizes = open(f"{v}/verify/sizes.html", encoding="utf-8").read()
 assert "Kuicksilver.xcframework.zip" in sizes and "6.8 KiB" in sizes and "built no Kuicksilver.xcframework" not in sizes
 for l in ("", "ru/", "zh/"):
     t = open(f"{v}/{l}verify/interop.html", encoding="utf-8").read()
-    assert "<script>" not in t and "x&lt;script&gt;alert(1)&lt;/script&gt;" in t, l
+    assert "<script>alert" not in t and "x&lt;script&gt;alert(1)&lt;/script&gt;" in t, l   # the page's own script aside
     r = open(f"{v}/{l}verify/rfc.html", encoding="utf-8").read()
     assert '"onmouseover' not in r and "&quot;onmouseover" in r, l
 PY

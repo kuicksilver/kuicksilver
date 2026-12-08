@@ -1,8 +1,9 @@
 # Copyright 2026 The Kuicksilver Authors
 # SPDX-License-Identifier: Apache-2.0
 # Documentation site on GitHub Pages (https://kuicksilver.github.io/kuicksilver/, docs/release.md "Every release"): the
-# guide, the API reference and the "How we verify" pages of each release under /<version>/, /latest/ (the newest final
-# release), the development snapshot of main's tip under /dev/, and a landing page that lists them (tools/docs/site.py).
+# guide, the API reference and the "How we verify" pages of each release under /<version>/, the development snapshot of
+# main's tip under /dev/, /latest/ (a copy of the newest final release; until there is one, of the newest prerelease
+# built here by hand, else of /dev/), and a landing page that lists them (tools/docs/site.py).
 #
 #   resolve ─┬─ openssl-mingw ── build (xcode-27; releases only) ─┬─ publish ── deploy (actions/deploy-pages)
 #            └─ verify (actions: read; both channels) ─────────────┘
@@ -26,8 +27,9 @@
 # successful build.yml run of exactly that commit (for dev from a workflow_run: the triggering run), its verify-*
 # artifacts (kept 30 days), the newest fuzz.yml campaign on main and a perf.yml run of the commit if there is one; a
 # section without a result says "no data", and data of another commit or run fails the job. publish adds the
-# directory to the gh-pages branch (the store of every published version and the snapshot), recomputes /latest/ and the
-# landing page, and pushes, retrying on a concurrent update; deploy publishes gh-pages as it is at that moment, so
+# directory to the gh-pages branch (the store of every published version and the snapshot), recomputes what depends on
+# all the versions (tools/docs/site.py index: /latest/, the landing page, each version's index page and search index,
+# and the version switcher in the header of every version's pages), and pushes, retrying on a concurrent update; deploy publishes gh-pages as it is at that moment, so
 # deployments in any order leave the newest state online.
 name: pages
 on:
@@ -95,7 +97,7 @@ jobs:
         run: |
           out() { echo "$1=$2" >> "$GITHUB_OUTPUT"; }
           release() { # <version>
-            [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.?[0-9]+)?$ ]] || { echo "::error::version '$1' is not X.Y.Z[-alpha|beta|rcN]"; exit 1; }
+            [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)[1-9][0-9]*)?$ ]] || { echo "::error::version '$1' is not X.Y.Z[-alpha|beta|rcN]"; exit 1; }
             sha=$(git rev-parse --verify "refs/tags/v$1^{commit}") || { echo "::error::no tag v$1"; exit 1; }
             out channel release; out version "$1"; out dir "$1"; out sha "$sha"; out date "$(git log -1 --format=%cI "$sha")"; out run ""
           }

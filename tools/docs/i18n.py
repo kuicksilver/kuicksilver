@@ -8,6 +8,7 @@ en.json, with the same {placeholders}, or loading fails (no page ever shows a bl
 
   load(messages_dir)            -> {code: Messages}, checked as above
   shell(lang, rel, title, body, langs, base_url)  one HTML page: lang attribute, hreflang alternates, language switch
+                                (frame: the caller's page layout, given those parts, e.g. the site's shared header)
 """
 import html
 import json
@@ -83,9 +84,11 @@ def up(rel):
     return "../" * rel.count("/")
 
 
-def shell(m, rel, title, body, langs, base_url, style, nav="", banner=""):
+def shell(m, rel, title, body, langs, base_url, style, nav="", banner="", frame=None):
     """A page of language m at <prefix><rel> under the version directory. Links to the other languages are relative (the
-    site's link check follows them); the hreflang alternates are absolute under base_url, as search engines want them."""
+    site's link check follows them); the hreflang alternates are absolute under base_url, as search engines want them.
+    frame(m, root, title, head, lang_nav, banner, body, nav), if given, lays the page out from those parts (root: the
+    relative path to the version directory; head: the canonical, alternate and robots lines)."""
     here = m.prefix + rel
     root = up(here)
     switch = " ".join(
@@ -99,6 +102,10 @@ def shell(m, rel, title, body, langs, base_url, style, nav="", banner=""):
     )
     alternates += f'<link rel="alternate" hreflang="x-default" href="{html.escape(base_url + rel)}">\n'
     canonical = f'<link rel="canonical" href="{html.escape(base_url + here)}">\n'
+    if frame:
+        lang_nav = f'<nav class="lang" aria-label="{html.escape(m("nav.language"))}">{switch}</nav>'
+        head = canonical + alternates + ('<meta name="robots" content="noindex">\n' if banner else "")
+        return frame(m, root, title, head, lang_nav, banner, body, nav)
     return (
         f'<!DOCTYPE html>\n<html lang="{m.code}">\n<head>\n<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'

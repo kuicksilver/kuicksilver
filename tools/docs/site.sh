@@ -3,10 +3,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Builds the documentation site (https://kuicksilver.github.io/kuicksilver/, .github/workflows/pages.yml) for one version:
 #   <outdir>/<version>/api/     the aggregated Dokka HTML of the published modules (./gradlew :dokkaGenerate)
-#   <outdir>/<version>/guide/   docs/guide/*.md as HTML
-#   <outdir>/index.html         the landing page: the latest release's guide and API, and every version in <outdir>
-#   <outdir>/latest/            a copy of the newest final release in <outdir> (none without one: never a pre-release)
-# Versions already in <outdir> are kept. Every relative link of the guide and landing pages is checked at the end, and the
+#   <outdir>/<version>/guide/   docs/guide/*.md as HTML, grouped and ordered by docs/guide/nav.toml
+#   <outdir>/<version>/index.html, search-index.js   a redirect to the guide; the guide's search index
+#   <outdir>/index.html         the landing page: install lines, the latest version's guide and API, and every version in <outdir>
+#   <outdir>/latest/            a copy of the newest final release in <outdir>; until there is one, of the newest
+#                               prerelease, then of dev, then of the newest -SNAPSHOT build (tools/docs/site.py)
+# Versions already in <outdir> are kept, and the version switcher in the header of each one's pages is rewritten to list
+# them all. Every relative link of the guide and landing pages is checked at the end, and the
 # API reference against the ratchet in tools/docs/api-baseline.properties (tools/docs/site.py check).
 #   Usage: bash tools/docs/site.sh <version> <outdir> [--dev <commit sha> <commit date>]
 #          e.g. bash tools/docs/site.sh 0.3.0-SNAPSHOT build/site
@@ -14,6 +17,7 @@
 # --dev builds the development snapshot of that commit instead: <outdir>/dev/ (not <outdir>/<version>/), a banner
 # "development snapshot of <sha>, not a release" on every page, links at the commit (build.yml's apple job builds it on
 # every run as the documentation gate; pages.yml publishes the one of main's tip as /dev/).
+# Needs Python 3.11 or newer (tomllib reads docs/guide/nav.toml).
 # The guide is rendered by markdown-it-py, pinned by hash in tools/docs/requirements.txt; install it once with
 #   python3 -m venv ~/.kuicksilver-tools/markdown-it
 #   ~/.kuicksilver-tools/markdown-it/bin/pip install --require-hashes -r tools/docs/requirements.txt
@@ -28,7 +32,8 @@ if [ $# -eq 5 ]; then
   dev_sha="$4"; dev_date="$5"
   [[ "$dev_sha" =~ ^[0-9a-f]{40}$ ]] || { echo "site.sh: --dev '$dev_sha' is not a full commit SHA" >&2; exit 2; }
 fi
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "site.sh: '$version' is not X.Y.Z[-suffix]" >&2; exit 2; }
+[[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((alpha|beta|rc)[1-9][0-9]*|SNAPSHOT))?$ ]] \
+  || { echo "site.sh: '$version' is not X.Y.Z[-alphaN|-betaN|-rcN|-SNAPSHOT]" >&2; exit 2; }
 mkdir -p "$out"; out="$(cd "$out" && pwd)"
 cd "$(dirname "$0")/../.."
 py="${DOCS_PYTHON:-$HOME/.kuicksilver-tools/markdown-it/bin/python}"
@@ -52,8 +57,10 @@ api=build/dokka/html
 # for several source sets (common, jvmCommon, native, ...) counts once
 sed -n 's/^w: \[\(:[^]:]*\):[^]]*\] Undocumented: \(.*\) ([A-Za-z0-9]*)$/\1 \2/p' build/dokka/gradle.log | sort -u > build/dokka/undocumented.txt
 
+# a release's date on the landing page: its commit's (the tag's, in pages.yml)
+date_args=(); [ -n "$dev_sha" ] || date_args=(--date "$(git log -1 --format=%cI HEAD 2>/dev/null || true)")
 "$py" -I tools/docs/site.py build --version "$version" --ref "$ref" --api "$api" --guide docs/guide --out "$out" \
-  ${dev_args[@]+"${dev_args[@]}"}
+  ${dev_args[@]+"${dev_args[@]}"} ${date_args[@]+"${date_args[@]}"}
 # the guide and landing links must all resolve; the API reference's broken KDoc links and undocumented declarations must
 # equal tools/docs/api-baseline.properties (lowered with every fix), no top-level @InternalKuicksilverApi declaration of
 # the sources may have a page, and no type may be left unresolved (ERROR CLASS)

@@ -86,7 +86,7 @@ i18n = _load("ksl_i18n", "i18n.py")
 site = _load("ksl_site", "site.py")
 
 STYLE = site.STYLE + """
-header nav.lang { margin-left: auto; display: flex; gap: 12px; }
+header nav.lang { display: flex; gap: 12px; font-size: 14px; }
 header nav.lang a[aria-current] { font-weight: 600; color: var(--fg); text-decoration: none; }
 .prov { color: var(--muted); font-size: 90%; }
 .note { border-left: 4px solid var(--line); padding: 4px 12px; color: var(--muted); }
@@ -961,17 +961,29 @@ def page_how(m, model):
             f'<p class="note">{esc(m("how.source"))} <a href="{gh(model, "docs/process.md")}">docs/process.md</a></p>')
 
 
+def frame(model):
+    """The site's page layout (tools/docs/site.py): its shared header, with the version switcher written by site.py index,
+    and the language switch."""
+    def lay(m, root, title, head, lang_nav, banner, body, nav):
+        labels = {k: m(k) for k in site.LABELS}
+        top = site.header(root + "../", root, "verify", model.get("dir") or model["version"], labels=labels, verify=True,
+                          extra=lang_nav)
+        return site.document(title, top, body, lang=m.code, head=head, style=STYLE, banner=banner, nav=nav, labels=labels)
+    return lay
+
+
 def render(model, langs, out, base_url):
     renderers = {"platforms": page_platforms, "interop": page_interop, "conformance": page_conformance,
                  "fuzzing": page_fuzzing, "sizes": page_sizes, "benchmarks": page_benchmarks, "rfc": page_rfc, "how": page_how}
-    written = []
+    written, lay = [], frame(model)
     for code, m in langs.items():
         root = i18n.up(m.prefix + "verify/x.html")
         rel_badges = root + "verify/badges/"
         for p in PAGES:
             rel = f"verify/{p}.html" if p != "index" else "verify/index.html"
-            nav = '<nav class="pages"><ul>' + "".join(
-                f'<li{" class=current" if q == p else ""}><a href="{q}.html">{esc(m("page." + q))}</a></li>' for q in PAGES) + "</ul></nav>"
+            nav = f'<nav class="pages" aria-label="{esc(m("nav.verify"))}"><ul>' + "".join(
+                f'<li{" class=current" if q == p else ""}><a href="{q}.html"{" aria-current=page" if q == p else ""}>'
+                f'{esc(m("page." + q))}</a></li>' for q in PAGES) + "</ul></nav>"
             if p == "index":
                 body = page_index(m, model, rel_badges)
             else:
@@ -986,7 +998,7 @@ def render(model, langs, out, base_url):
                 sn = model["snapshot"]
                 banner = (f'<div class="snapshot" role="note">{esc(m("dev.banner", sha=sn["sha"], date=sn["date"]))} '
                           f'<a href="{root}../index.html">{esc(m("dev.releases"))}</a></div>\n')
-            site.write(path, i18n.shell(m, rel, title, body, langs, base_url, STYLE, nav, banner))
+            site.write(path, i18n.shell(m, rel, title, body, langs, base_url, STYLE, nav, banner, frame=lay))
             written.append(path)
     for name, svg in badges(model).items():
         site.write(os.path.join(out, "verify", "badges", name + ".svg"), svg)

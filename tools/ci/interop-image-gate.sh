@@ -27,7 +27,7 @@ images=(kuicksilver-interop kuicksilver-interop-native)
 refuse() { echo "::error::interop-image: $*"; exit 1; }
 case "$force" in true|false) ;; *) echo "force must be true or false, not '$force'" >&2; exit 2 ;; esac
 
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.?[0-9]+)?$ ]] || refuse "version '$version' is not X.Y.Z[-alpha|beta|rcN]"
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)[1-9][0-9]*)?$ ]] || refuse "version '$version' is not X.Y.Z[-alpha|beta|rcN]"
 base=${version%%-*}; final=false; [ "$base" = "$version" ] && final=true
 case "$ref" in
   "refs/tags/v$version") ;;

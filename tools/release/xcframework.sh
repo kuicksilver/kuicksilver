@@ -22,7 +22,7 @@ while [ $# -gt 0 ]; do case "$1" in
   -*) echo "unknown option $1" >&2; exit 2 ;;
   *) [ -z "$version" ] || { echo "one version only" >&2; exit 2; }; version="$1" ;;
 esac; shift; done
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.?[0-9]+)?$ ]] || { echo "usage: $0 <X.Y.Z[-rcN]> (not '$version')" >&2; exit 2; }
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)[1-9][0-9]*)?$ ]] || { echo "usage: $0 <X.Y.Z[-rcN]> (not '$version')" >&2; exit 2; }
 if [ -n "${KSL_GRADLE:-}" ]; then read -r -a G <<< "$KSL_GRADLE"; else G=(./gradlew --max-workers=2); fi
 
 built=samples/ios/kuicksilver-swift/build/spm/Kuicksilver.xcframework.zip

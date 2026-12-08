@@ -46,7 +46,7 @@ while [ $# -gt 0 ]; do case "$1" in
   *) if [ -z "$version" ]; then version="$1"; elif [ "$cmd" = finish ] && [ -z "$sum" ]; then sum="$1"
      else echo "too many arguments" >&2; exit 2; fi ;;
 esac; shift; done
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.?[0-9]+)?$ ]] || { echo "REFUSED: version '$version' is not X.Y.Z[-alpha|beta|rcN]" >&2; exit 1; }
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)[1-9][0-9]*)?$ ]] || { echo "REFUSED: version '$version' is not X.Y.Z[-alpha|beta|rcN]" >&2; exit 1; }
 if [ "$cmd" = finish ]; then
   if ! [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || [[ "$sum" =~ ^0+$ ]]; then
     echo "REFUSED: '$sum' is not the SHA-256 of an xcframework zip" >&2; exit 1

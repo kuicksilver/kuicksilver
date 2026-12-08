@@ -28,7 +28,7 @@ import zipfile
 GROUP = "io.kuicksilver"
 REPO = "https://github.com/kuicksilver/kuicksilver"
 KEY = "22C1F2E4FCE94B28EB2C7DB0492ABD95C8D0EC68"
-PRERELEASE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+-(alpha|beta|rc)\.?[0-9]+$")
+PRERELEASE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+-(alpha|beta|rc)[1-9][0-9]*$")
 CHECKSUMS = ("md5", "sha1", "sha256", "sha512")
 
 

@@ -263,8 +263,12 @@ Done for the project in October 2026, kept here so it can be repeated for a new 
    the two QUIC Interop Runner endpoint images to GHCR ([below](#interop-images-on-ghcr)).
 9. Documentation site (from 0.3.0): publishing the GitHub release (not a prerelease) starts `.github/workflows/pages.yml`, which builds the
    guide and the API reference of the tag (`tools/docs/site.sh <version>`), adds them to the `gh-pages` branch under
-   `/<version>/` (earlier versions stay), points `/latest/` at the newest final release and deploys the branch to
-   <https://kuicksilver.github.io/kuicksilver/> with `actions/deploy-pages` (Pages enabled once: [step 7](#once-accounts-keys-dns) above).
+   `/<version>/` (earlier versions stay), points `/latest/` at the newest final release, rewrites what depends on the
+   set of versions (the landing page with its install lines and version table, each version's `index.html` and
+   search index, the version switcher in every version's page headers; `tools/docs/site.py index`) and deploys the
+   branch to <https://kuicksilver.github.io/kuicksilver/> with `actions/deploy-pages` (Pages enabled once: [step 7](#once-accounts-keys-dns) above).
+   The guide's sidebar groups and page order come from `docs/guide/nav.toml`: a new guide page goes into one of its
+   groups, or the site build (and `tools/docs/site-test.sh`) fails.
    Check the version's pages once the run is green; *Actions → pages → Run workflow* with the version rebuilds one. A
    release update of `gh-pages` waits for another release update (a later one can replace one still waiting: re-run a
    cancelled `pages` run); one that races a development-snapshot update is redone on the new `gh-pages`, and each
@@ -284,8 +288,10 @@ Done for the project in October 2026, kept here so it can be repeated for a new 
    from the same run; by hand, *Run workflow* with `ref` (a tag or a full commit SHA on `main`, whose push run is at most
    7 days old) publishes that commit instead. An automatic update goes out only while its commit is still `main`'s tip
    and the published snapshot is not newer (`tools/docs/dev-guard.sh`, right before the push), so a slow run never rolls
-   `/dev/` back; every snapshot page is `noindex`, so search engines show the release pages. The landing page lists `dev` beside the releases; `/latest/` is never a
-   snapshot. Only `/dev/` is kept, not one directory per snapshot: each would add about 30 MB to `gh-pages`.
+   `/dev/` back; every snapshot page is `noindex`, so search engines show the release pages. The landing page lists `dev` beside the releases.
+   `/latest/` is a copy of the newest final release; until there is one, of the newest prerelease whose pages were
+   built (step 10 of [Prereleases on Maven Central](#prereleases-on-maven-central)), and until there is one, of `/dev/`
+   (its pages stay `noindex`). Once a final release is published it is never a prerelease or the snapshot again. Only `/dev/` is kept, not one directory per snapshot: each would add about 30 MB to `gh-pages`.
    After the first publication (0.3.0), once <https://kuicksilver.github.io/kuicksilver/latest/verify/index.html> loads,
    add the site link and three badges to the README's badge block, in a commit of their own (they would be broken
    images before):
@@ -365,7 +371,8 @@ In this order (the script prints the steps after the upload, with the commands f
 10. **Checks and pages.** `tools/verify/verify-release.sh <version>` applies to a Central prerelease as to a final
     release. Its documentation site is built by hand, since a published prerelease does not start `pages.yml`:
     `gh workflow run pages -f version=<version>` (the workflow takes `X.Y.Z-rcN`); it lands under `/<version>/`, and
-    `/latest/` stays the newest final release.
+    `/latest/` stays the newest final release, or becomes this prerelease while there is none (the landing page then
+    shows its BOM lines, with a link to its GitHub release for where it is published).
 
 The documentation around it:
 
@@ -388,7 +395,8 @@ pointer commit then names the new prerelease.
 
 ## Prereleases on GitHub only
 
-A prerelease (`X.Y.Z-alphaN`, `-betaN`, `-rcN`) may be published as a GitHub prerelease only, not on Maven Central:
+A prerelease (`X.Y.Z-alphaN`, `-betaN`, `-rcN`; N from 1, with no dot and no leading zero, so `rc10` sorts after `rc9`:
+the release tools, `release.yml` and `pages.yml` refuse `rc.1` or `rc01`) may be published as a GitHub prerelease only, not on Maven Central:
 Central grants this namespace a limited number of releases, bytes and files per month, and a version on Central can
 never be replaced or removed. 0.3.0-rc1 is not published this way but on Maven Central
 ([Prereleases on Maven Central](#prereleases-on-maven-central)); the final 0.3.0 goes to Central as in
@@ -475,8 +483,9 @@ draft (not public, and `pages.yml` does not run) until its zip is checked. Every
    repository).
 
 `pages.yml` does not run for a published prerelease (a GitHub-only one has no Maven Central coordinates its pages could
-name); *Run workflow* with the version still builds them, and `/latest/` is only ever a final release
-(`tools/docs/site.py`: without one there is no `/latest/`). `tools/verify/verify-release.sh` reads Maven Central and does not
+name); *Run workflow* with the version still builds them, but not while no final release exists: `/latest/` would
+then be that prerelease and the landing page would offer its BOM lines as the version to try
+(`tools/docs/site.py`: `/latest/` is the newest final release, else the newest prerelease, else `/dev/`). `tools/verify/verify-release.sh` reads Maven Central and does not
 apply to a GitHub-only prerelease (it does to a [Central one](#prereleases-on-maven-central)): check it with `shasum -a 256 -c kuicksilver-<version>-SHA256SUMS` and
 `tools/release/verify-signature.sh` on the assets. `tools/release/local-release-test.sh` runs the mode's refusals, its
 credential check, the end of a run on a fixture publication with Gradle and the signature check stubbed, which must
