@@ -193,9 +193,17 @@ if [ -n "${AR:-}" ]; then
   esac
 fi
 flags=$(grep -v '^#' "$here/configure-flags.txt" | tr '\n' ' ')
+# The Apple SDK the objects are built against: each Mach-O object records its version (LC_BUILD_VERSION sdk), so the same
+# clang with another SDK (a runner image's Xcode update that keeps clang) builds different objects. Part of the cache key, or
+# a cached build from the earlier SDK differs from a fresh one (tools/check/double-build.sh, one byte per object).
+sdk_id=""
+case "$target" in
+  macos-*) sdk=macosx ;; ios-arm64) sdk=iphoneos ;; ios-sim-*) sdk=iphonesimulator ;; *) sdk="" ;;
+esac
+[ -z "$sdk" ] || sdk_id="$sdk $(xcrun --sdk "$sdk" --show-sdk-version 2>/dev/null || echo unknown) $(xcrun --sdk "$sdk" --show-sdk-build-version 2>/dev/null || echo unknown)"
 # Cache key: the compiler that will actually run (Configure resolves it per target), this script, the flags, the source.
 case "$cfg" in android-*) realcc=$(command -v clang) ;; ios*) realcc=$(xcrun -f clang 2>/dev/null || echo clang) ;; mingw64) realcc=$(command -v x86_64-w64-mingw32-gcc || echo unknown) ;; *) realcc=${CC:-cc} ;; esac
-ccid="$realcc|$("$realcc" --version 2>/dev/null | head -1 || echo unknown)|$(shasum -a 256 < "$0" | cut -c1-16)|$(shasum -a 256 < "$here/compression.mk" | cut -c1-16)|$(cat "$here"/brotli/*.c | shasum -a 256 | cut -c1-16)|$zlib_sha|$brotli_sha|$brotli_encoder${ar_id:+|$ar_id}"
+ccid="$realcc|$("$realcc" --version 2>/dev/null | head -1 || echo unknown)|$(shasum -a 256 < "$0" | cut -c1-16)|$(shasum -a 256 < "$here/compression.mk" | cut -c1-16)|$(cat "$here"/brotli/*.c | shasum -a 256 | cut -c1-16)|$zlib_sha|$brotli_sha|$brotli_encoder${ar_id:+|$ar_id}${sdk_id:+|$sdk_id}"
 key=$(printf '%s|%s|%s|%s|%s|%s%s' "$(sed -n 's/^sha256 = "\(.*\)"/\1/p' "$toml")" "$(shasum -a 256 < "$here/configure-flags.txt" | cut -c1-16)" "$target" "$ccid" "$OPT" "$extra" "${user_id:+|$user_id}${patch_id:+|$patch_id}" | shasum -a 256 | cut -c1-16)
 cache="$out/cache/$key"
 dest="${KSL_OPENSSL_OUT:-$root/build/openssl}/$target"
