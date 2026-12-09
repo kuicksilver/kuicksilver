@@ -46,6 +46,7 @@ import io.kuicksilver.quic.QlogSink
 import io.kuicksilver.quic.QlogTrace
 import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicServerConfig
+import io.kuicksilver.quic.awaitSendStopped
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.tls.TlsRole
 import io.kuicksilver.tls.tlsConfig
@@ -352,9 +353,18 @@ class ClientSseTest {
         val frames = MutableStateFlow<List<String>>(emptyList())
 
         /**
-         * The client's recovery in the order it happened: "sent <frame> @ <packet>" for each frame of [frames], "lost
-         * <packet>" for each `recovery:packet_lost`, "pto" for each `recovery:metrics_updated` with a probe timeout running,
-         * "close resend" for each resend of the engine's close ([watchClose]).
+         * The server's STOP_SENDING frames for the client's request streams, as the client received them: "stream code". A
+         * server whose response is complete before the request's FIN reached it may stop the rest of the request so, with
+         * H3_NO_ERROR (RFC 9114 section 4.1), and the client answers each with a RESET_STREAM that carries the same code
+         * (RFC 9000 section 3.5): that reset is the transport's answer, not the client abandoning a request.
+         */
+        val stopped = MutableStateFlow<List<String>>(emptyList())
+
+        /**
+         * The client's recovery in the order it happened: "sent <frame> @ <packet>" for each frame of [frames], "received
+         * stop_sending <stream> <code>" for each of [stopped], "lost <packet>" for each `recovery:packet_lost`, "pto" for
+         * each `recovery:metrics_updated` with a probe timeout running, "close resend" for each resend of the engine's
+         * close ([watchClose]).
          */
         private val log = MutableStateFlow<List<String>>(emptyList())
 
@@ -398,6 +408,21 @@ class ClientSseTest {
         /** [log], for a failure message. */
         val recovery: List<String> get() = log.value
 
+        /**
+         * Whether every RESET_STREAM of a stream other than [own] answers the server's STOP_SENDING for that stream: it
+         * carries the code of a STOP_SENDING the client had received before it sent the reset (RFC 9000 section 3.5: "An
+         * endpoint SHOULD copy the error code from the STOP_SENDING frame to the RESET_STREAM frame it sends"). A reset the
+         * server did not ask for, one with a code of the client's own, and any STOP_SENDING there fail it.
+         */
+        fun othersOnlyAnswerTheServer(own: Int): Boolean {
+            val entries = log.value
+            return entries.withIndex().all { (i, e) ->
+                if (!e.startsWith("sent ")) return@all true
+                val (type, stream, code) = e.removePrefix("sent ").substringBefore(" @ ").split(' ')
+                stream == "$own" || (type == "reset_stream" && "received stop_sending $stream $code" in entries.subList(0, i))
+            }
+        }
+
         override fun open(
             odcidHex: String,
             role: TlsRole,
@@ -409,6 +434,14 @@ class ClientSseTest {
                         log.update { it + "lost $packet" }
                     } else if ("recovery:metrics_updated" in record && PTO.containsMatchIn(record)) {
                         log.update { it + "pto" }
+                    } else if ("packet_received" in record) {
+                        for (m in STOP_OR_RESET.findAll(record)) {
+                            val (type, stream, code) = m.destructured
+                            if (type == "stop_sending" && stream.toLong() % 4 == 0L) {
+                                stopped.update { it + "$stream $code" }
+                                log.update { it + "received stop_sending $stream $code" }
+                            }
+                        }
                     } else if ("packet_sent" in record) {
                         for (m in STOP_OR_RESET.findAll(record)) {
                             val (type, stream, code) = m.destructured
@@ -493,10 +526,19 @@ class ClientSseTest {
      * free; the server sends no second event and holds the acknowledgement of a lone packet back for its `max_ack_delay`
      * (10 s here). The engine's close then sends the RESET_STREAM again, its acknowledgement being held back the same way
      * ([StopsSent.watchClose]).
+     *
+     * The request that sets the connection up for it (`/warm`) has the same packetization, and its response is complete
+     * as soon as the server read its head: a server that finished before the request's FIN reached it stops the rest of
+     * the request with STOP_SENDING H3_NO_ERROR (RFC 9114 section 4.1; `ServerRequestImpl.responseComplete`), and the client
+     * answers with RESET_STREAM H3_NO_ERROR on that stream (RFC 9000 section 3.5; seen on the API 24 emulator). That
+     * exchange belongs to a request that was answered in full, not to the cancelled one, and whether it happens is the
+     * same race between the FIN and the server; [warmStopped] makes it happen every time with one more such request,
+     * whose client is held between head and FIN until the server's STOP_SENDING has arrived.
      */
     private fun h3StopSendingCancelled(
         cancelCaller: Boolean,
         finUnacknowledged: Boolean = false,
+        warmStopped: Boolean = false,
     ) = h3Test {
         // no second event: its packet would acknowledge the FIN
         h3EventServer(maxAckDelay = if (finUnacknowledged) 10.seconds else null, oneEvent = finUnacknowledged) { port ->
@@ -508,8 +550,18 @@ class ClientSseTest {
                 if (finUnacknowledged) {
                     // the hook is the connection's: a first request sets the connection up, the events' request is the second
                     assertEquals("ok", c.get("https://127.0.0.1:$port/warm").bodyAsText())
+                    val conn = (c.engine as KuicksilverEngine).h3.connectionsForTest().single()
+                    stream = 4
+                    if (warmStopped) {
+                        // the server answers the head, finds the request unfinished and stops it; the FIN then meets
+                        // the stop ("Send": the client MUST answer with RESET_STREAM), and the response still counts
+                        // (RFC 9114 section 4.1: a complete response is not discarded for it)
+                        conn.afterRequestHeadersForTest { st -> assertEquals(0x100L, withTimeout(10.seconds) { st.awaitSendStopped() }) }
+                        assertEquals("ok", c.get("https://127.0.0.1:$port/warm").bodyAsText())
+                        stream = 8
+                    }
                     val event = "data: e0\n\n".encodeToByteArray()
-                    (c.engine as KuicksilverEngine).h3.connectionsForTest().single().afterRequestHeadersForTest { st ->
+                    conn.afterRequestHeadersForTest { st ->
                         // the response so far ends with the first event: every packet the server sends has arrived. What
                         // arrived is looked at, not read: the exchange reads it after the hook
                         withTimeout(10.seconds) {
@@ -529,7 +581,6 @@ class ClientSseTest {
                             }
                         }
                     }
-                    stream = 4
                 }
                 val url = "https://127.0.0.1:$port/"
                 if (cancelCaller) {
@@ -563,8 +614,16 @@ class ClientSseTest {
             val stop = "stop_sending $stream 268"
             val reset = "reset_stream $stream 268"
             val frames = sent.frames.value
-            assertEquals(setOf(stop), frames.toSet() - reset, "$frames, recovery: ${sent.recovery}")
+            val events = frames.filter { it.split(' ')[1] == "$stream" }
+            assertEquals(setOf(stop), events.toSet() - reset, "$frames, recovery: ${sent.recovery}")
             if (finUnacknowledged) assertTrue(reset in frames, "$frames, recovery: ${sent.recovery}")
+            // the requests before it were answered in full and are not abandoned: nothing is sent for their streams but
+            // the RESET_STREAM that answers a STOP_SENDING of the server, with the server's code
+            assertTrue(sent.othersOnlyAnswerTheServer(stream), "$frames, recovery: ${sent.recovery}")
+            if (warmStopped) {
+                assertEquals(listOf("4 256"), sent.stopped.value, "recovery: ${sent.recovery}")
+                assertTrue("reset_stream 4 256" in frames, "$frames, recovery: ${sent.recovery}")
+            }
             // a frame sent again is loss recovery (a lost packet, a probe) or the close's resend of what the server has
             // not acknowledged yet, never a second abandon
             assertTrue(sent.repeatsOnlyAfterLoss(), "once: ${sent.recovery}")
@@ -581,6 +640,14 @@ class ClientSseTest {
      */
     @Test fun h3CancelledCallerBeforeTheFinIsAcknowledgedAlsoResetsTheStream() =
         h3StopSendingCancelled(cancelCaller = true, finUnacknowledged = true)
+
+    /**
+     * A request answered in full before its FIN reached the server is stopped by the server with H3_NO_ERROR (RFC 9114
+     * section 4.1), and the client answers that with RESET_STREAM H3_NO_ERROR on that stream (RFC 9000 section 3.5), keeps
+     * the response, and abandons nothing of its own there; the cancelled request after it is abandoned as ever.
+     */
+    @Test fun h3AnsweredRequestStoppedByTheServerIsResetWithItsCode() =
+        h3StopSendingCancelled(cancelCaller = true, finUnacknowledged = true, warmStopped = true)
 
     /**
      * An alternative's 421 is dropped by the engine, which sends the request again over TCP. Its HTTP/3 stream is abandoned

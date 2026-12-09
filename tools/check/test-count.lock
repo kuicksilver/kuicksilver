@@ -2318,6 +2318,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSseTest.
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSseTest.h2SessionEndResetsTheStreamWithCancel
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSseTest.h2SessionsInARowGiveTheirStreamsBack
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSseTest.h3AlternativesMisdirectedResponseIsAbandonedAtOnce
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSseTest.h3AnsweredRequestStoppedByTheServerIsResetWithItsCode
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSseTest.h3CancelledCallerBeforeTheFinIsAcknowledgedAlsoResetsTheStream
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSseTest.h3CancelledCallerStopsTheStreamWithRequestCancelled
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSseTest.h3SessionEndStopsTheStreamWithRequestCancelled
