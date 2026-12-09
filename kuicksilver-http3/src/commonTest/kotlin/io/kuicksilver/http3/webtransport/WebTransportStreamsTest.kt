@@ -31,13 +31,17 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
@@ -207,6 +211,66 @@ class WebTransportStreamsTest {
                 }
             }
         }
+
+    /**
+     * The peer's STOP_SENDING does two things to our stream on the transport's thread: it ends the transport's output with
+     * the peer's code, and it fixes the final size, which takes the stream out of the session's credit and so wakes the
+     * pump with none. The pump then asks the output why. The test holds the transport's thread inside the completion of
+     * the final size until the writer failed, so the pump runs with everything that thread did before the completion and
+     * nothing it does after: the writer still gets [WebTransportException.StreamStopped] with the peer's code. (The size
+     * used to complete first: the pump found the output open, took the end for the application's own, reported "sending
+     * ended" and the code was lost; linux-x64, 2026-12-09.) With [blocked] the session's credit is used up and the pump
+     * waits for more when the stop comes, so the size's completion itself resumes it; otherwise it waits for bytes.
+     */
+    private fun stoppedInTheSizesCompletion(blocked: Boolean) =
+        h3Test {
+            val serverSettings = if (blocked) wtLimits(data = 1000) else wtOn
+            H3Pair.open(clientSettings = wtOn, serverSettings = serverSettings).useScoped { p ->
+                val (client, server) = sessions(p)
+                for (bidi in if (blocked) listOf(false) else listOf(true, false)) {
+                    val st = if (bidi) client.openBidi() else client.openUni()
+                    // more than the session's credit: the pump hands over 1000 bytes and waits for credit for the rest
+                    st.output.writeFully(ByteArray(if (blocked) 5000 else 1))
+                    st.output.flush()
+                    val peer = withTimeout(5.seconds) { if (bidi) server.acceptBidi() else server.acceptUni() }
+                    if (blocked) p.client.awaitFlow(client) { (it.sentForTest[WtFlow.DATA_BLOCKED] ?: 0) >= 1 }
+                    withContext(p.client.session.dispatcher) {} // the pump handed over what it could and waits
+                    val size = assertNotNull((st as WtStreamImpl).st.sentFinalSize)
+                    val entered = CompletableDeferred<Unit>()
+                    val release = CompletableDeferred<Unit>()
+                    size.invokeOnCompletion {
+                        // on the transport's thread, inside the completion: the thread is blocked here, so nothing else
+                        // runs on it. Bounded below the writer's own limit, so a writer that needed this thread still
+                        // gets its answer, and the test tells which
+                        entered.complete(Unit)
+                        runBlocking { withTimeoutOrNull(2.seconds) { release.await() } }
+                    }
+                    try {
+                        peer.stopSending(9)
+                        withTimeout(5.seconds) { entered.await() }
+                        // the stream's own watcher of the size was resumed before the handler above ran (it awaited first):
+                        // behind it on the session's one thread, the credit is closed
+                        withContext(p.client.session.dispatcher) {}
+                        val stopped =
+                            causeOf<WebTransportException.StreamStopped> {
+                                withTimeout(5.seconds) {
+                                    while (true) {
+                                        st.output.writeFully(ByteArray(1024))
+                                        st.output.flush()
+                                    }
+                                }
+                            }
+                        assertEquals(9L, stopped.code, "bidi=$bidi")
+                    } finally {
+                        release.complete(Unit)
+                    }
+                }
+            }
+        }
+
+    @Test fun negative_aPumpWokenByTheStoppedStreamsFinalSizeStillTellsThePeersCode() = stoppedInTheSizesCompletion(blocked = false)
+
+    @Test fun negative_aPumpWaitingForCreditWhenTheStreamIsStoppedStillTellsThePeersCode() = stoppedInTheSizesCompletion(blocked = true)
 
     @Test fun negative_codesAbove32BitsRefused() =
         h3Test {

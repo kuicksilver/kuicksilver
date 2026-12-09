@@ -9,6 +9,7 @@ import io.ktor.utils.io.readBuffer
 import io.ktor.utils.io.readByteArray
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.quicConfig
 import kotlinx.coroutines.CompletableDeferred
@@ -22,7 +23,9 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -84,6 +87,67 @@ class FinalSizeTest {
                     ss.stopSending(3)
                     assertEquals(5000L, assertNotNull(ss.receivedFinalSize).await())
                     assertEquals(5000L, assertNotNull(st.sentFinalSize).await())
+                    c.close()
+                    s.close()
+                }
+            }
+        }
+
+    /**
+     * The peer's STOP_SENDING fixes our half's final size (its answering RESET_STREAM is queued) and ends our output with
+     * [QuicException.StreamError.Stopped]. An observer woken by [io.kuicksilver.quic.QuicStream.sentFinalSize] finds the
+     * output already ended, with the peer's code: the handler below runs inside the completion, on the runtime's thread,
+     * so it sees the output exactly as the first observer could. (WebTransport's stream pump is woken by this Deferred and
+     * then reads the output's cause; while the size completed first it found none, and the writer lost the peer's code.)
+     */
+    @Test fun negative_aStoppedOutputTellsWhyBeforeItsFinalSizeCompletes() =
+        runBlocking {
+            ApiPair.open().use { p ->
+                withTimeout(20.seconds) {
+                    val (c, s) = p.connect()
+                    for (bytes in listOf(0, 5000)) {
+                        val st = c.openBidi()
+                        // one byte at least, so the peer sees the stream
+                        st.output.writeFully(ByteArray(bytes + 1), 0, bytes + 1)
+                        st.output.flush()
+                        val ss = s.acceptStream()
+                        val atCompletion = CompletableDeferred<Pair<Boolean, Throwable?>>()
+                        assertNotNull(st.sentFinalSize).invokeOnCompletion {
+                            atCompletion.complete(st.output.isClosedForWrite to st.output.closedCause)
+                        }
+                        ss.stopSending(3)
+                        val (closed, cause) = atCompletion.await()
+                        val stopped = assertIs<QuicException.StreamError.Stopped>(cause, "bytes=$bytes: $cause")
+                        assertEquals(3L, stopped.code)
+                        assertEquals(Initiator.Peer, stopped.initiator)
+                        assertTrue(closed, "bytes=$bytes: closed for write")
+                        assertEquals(bytes + 1L, assertNotNull(st.sentFinalSize).await())
+                    }
+                    c.close()
+                    s.close()
+                }
+            }
+        }
+
+    /** Our own reset ends the output before anything else: its final size finds the local reset as the cause. */
+    @Test fun negative_aResetOutputTellsWhyBeforeItsFinalSizeCompletes() =
+        runBlocking {
+            val on = quicConfig { expert { resetStreamAt = true } }
+            ApiPair.open(serverQuic = on).use { p ->
+                withTimeout(20.seconds) {
+                    val (c, s) = p.connect(on)
+                    for (at in listOf(false, true)) {
+                        val st = c.openBidi()
+                        st.output.writeFully(ByteArray(100), 0, 100)
+                        st.output.flush()
+                        s.acceptStream()
+                        val atCompletion = CompletableDeferred<Throwable?>()
+                        assertNotNull(st.sentFinalSize).invokeOnCompletion { atCompletion.complete(st.output.closedCause) }
+                        if (at) st.resetAt(9, 10) else st.reset(9)
+                        val reset = assertIs<QuicException.StreamError.Reset>(atCompletion.await(), "resetAt=$at")
+                        assertEquals(9L, reset.code)
+                        assertEquals(Initiator.Local, reset.initiator)
+                    }
                     c.close()
                     s.close()
                 }

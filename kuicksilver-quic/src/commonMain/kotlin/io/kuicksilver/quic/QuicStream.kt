@@ -82,7 +82,10 @@ public interface QuicStream {
      * Completes once the size can no longer change: once the RESET_STREAM of [reset] or of the answer to the peer's
      * STOP_SENDING is queued, or the RESET_STREAM_AT of [resetAt] (which waits for its reliable bytes to go out once), with
      * the size that frame carries; after FIN, once the FIN was first sent, with every byte written (a later reset carries
-     * the same size). A stream opened in 0-RTT completes only once the server accepted it. Fails with the connection's
+     * the same size). When a reset or the peer's STOP_SENDING fixed the size, [output] has ended by then and its
+     * `closedCause` tells which ([QuicException.StreamError.Reset] or [QuicException.StreamError.Stopped] with the peer's
+     * code): an observer woken by the size may read it at once. A stream opened in 0-RTT completes only once the server
+     * accepted it. Fails with the connection's
      * [QuicException.ConnectionLost] when the connection ends first, with [QuicException.StreamError.EarlyDataRejected]
      * when a rejected 0-RTT dropped the stream, and at once with IllegalStateException on the peer's unidirectional stream.
      * The same Deferred is handed to every caller: await it, never cancel it, or the others see the cancellation too. Null

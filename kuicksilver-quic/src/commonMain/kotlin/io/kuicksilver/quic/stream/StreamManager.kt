@@ -871,9 +871,12 @@ internal class StreamManager(
         val resetCode = codeAfterResetAt(s, code)
         abandonSend(id, s)
         queueControl(ControlKind.ResetStream, id, resetCode, finalSize)
+        // the stop before the final size it fixes: whoever follows the events ends the stream's output with the peer's code
+        // first, so an observer woken by the size never finds the output still open and no cause to tell (the runtime's
+        // sentFinalSize woke WebTransport's stream pump, which then read the output's cause from another thread)
+        events += ConnectionEvent.StopSendingReceived(id, code)
         reportSentFinal(s, finalSize)
         resetUnacked(id)
-        events += ConnectionEvent.StopSendingReceived(id, code)
         maybeClose(id)
     }
 

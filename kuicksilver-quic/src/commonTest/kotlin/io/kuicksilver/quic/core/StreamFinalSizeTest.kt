@@ -114,6 +114,28 @@ class StreamFinalSizeTest {
         }
     }
 
+    /**
+     * The peer's STOP_SENDING is reported before the final size its answer fixes: a consumer that ends the stream's output
+     * at the first event and wakes the size's observers at the second (the runtime) never wakes one that finds the output
+     * still open, with no cause to tell.
+     */
+    @Test fun negative_stopSendingIsReportedBeforeTheFinalSizeItFixes() {
+        val p = pair()
+        try {
+            val id = p.client.openStream(bidi = true, StreamPriority.Default)
+            p.client.writeStream(id, ByteArray(400), 0, 400, fin = false)
+            assertTrue(p.runUntil { p.serverEvents.any { it is ConnectionEvent.StreamOpened && it.id == id } })
+            p.server!!.stopSending(id, 2)
+            assertTrue(p.runUntil { p.clientEvents.finals(id, sending = true).isNotEmpty() })
+            val stop = p.clientEvents.indexOfFirst { it is ConnectionEvent.StopSendingReceived && it.id == id }
+            val size = p.clientEvents.indexOfFirst { it is ConnectionEvent.StreamFinalSize && it.id == id && it.sending }
+            assertTrue(stop in 0 until size, "STOP_SENDING at $stop, its final size at $size: ${p.clientEvents}")
+            assertEquals(listOf(400L), p.clientEvents.finals(id, sending = true))
+        } finally {
+            p.close()
+        }
+    }
+
     /** The peer's FIN on a half we already stopped still tells its size, once. */
     @Test fun finOnAStoppedHalfIsReported() {
         val p = pair()
