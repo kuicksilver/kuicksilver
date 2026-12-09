@@ -635,7 +635,7 @@ public class ConnectionCore internal constructor(
     /**
      * The code of the peer's STOP_SENDING for stream [id] whose [ConnectionEvent.StopSendingReceived] is raised and not yet
      * taken with [nextEvent], or -1: the stream already refuses writes then, and whoever follows the events has not been
-     * told why yet.
+     * told why yet. Loop dispatcher only.
      */
     internal fun pendingStopSending(id: Long): Long {
         for (e in events) if (e is ConnectionEvent.StopSendingReceived && e.id == id) return e.code
