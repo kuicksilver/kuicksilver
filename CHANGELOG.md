@@ -35,6 +35,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   all of them, and no socket of the process read or wrote for that second. These closes now wait on up to 64 threads
   of their own. The descriptor they close is on the leak sentinel's record (`tcp.last-close`) until the system's close
   returned; it was on none between the socket's end and that close.
+- Ktor engines (TLS 1.2, HTTP/2): the `GOAWAY` that answers a renegotiation attempt (RFC 9113 section 9.2.1, a connection
+  error of type `PROTOCOL_ERROR`) is no longer lost to a connection reset. The TLS session stops reading at the attempt,
+  so what the peer sent after it (a client's own alert, the rest of its handshake) stayed unread, and the socket closed
+  over it right after `close_notify`: the kernel answers such a close with a reset, which can erase the `GOAWAY` before
+  the peer read it (Windows discards received data on a reset). The close is now staged as RFC 9112 section 9.6
+  describes: `close_notify` and the FIN, then the peer's rest is read and dropped until it closes (2 s and 256 KiB at
+  most), then the socket closes.
 
 ## [0.3.0-rc1] - 2026-12-08
 

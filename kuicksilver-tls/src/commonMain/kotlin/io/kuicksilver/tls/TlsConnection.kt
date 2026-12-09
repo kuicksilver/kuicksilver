@@ -206,6 +206,20 @@ public class TlsConnection private constructor(
     @Volatile private var renegotiation = false
 
     /**
+     * The session ended [input] itself and reads the transport no more, while the peer is still there and may send: a
+     * renegotiation attempt on `h2` ([renegotiationAttempted]), where [output] stays open for the HTTP/2 layer's GOAWAY and
+     * this side's close_notify. What the peer sent after the attempt (the rest of its handshake, an alert of its own) stays
+     * unread in the transport, and a close over unread input makes the kernel reset the connection, which can erase the
+     * GOAWAY before the peer read it (RFC 9112 section 9.6). The owner of the transport therefore reads and drops its input
+     * after the write side's end, until the peer closes, before it closes the transport. False when the input ended any
+     * other way: the peer's close_notify or alert, the transport's end, [cancelInput] (the pump then reads on and drops).
+     */
+    @InternalKuicksilverApi
+    @Volatile
+    public var inputEndedUnread: Boolean = false
+        private set
+
+    /**
      * Whether this TLS 1.3 connection failed because the peer sent a handshake message TLS 1.3 does not allow after the
      * handshake here and OpenSSL refused it with unexpected_message: a server's CertificateRequest, since ksl never offers
      * post_handshake_auth (RFC 9846 section 4.7.2), and any other. RFC 9113 section 9.2.3: "HTTP/2 clients MUST treat a TLS
@@ -804,6 +818,7 @@ public class TlsConnection private constructor(
         renegotiation = true
         drainRequests.trySend(Unit)
         if (negotiatedAlpn == HTTP2_ALPN) {
+            inputEndedUnread = true // before the failure reaches the application, whose close reads it
             throw TlsException.Protocol(
                 null,
                 "the peer attempted a TLS renegotiation, which HTTP/2 forbids (RFC 9113 section 9.2.1: a connection error of type PROTOCOL_ERROR)",

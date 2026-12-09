@@ -732,11 +732,16 @@ public class TlsSocket private constructor(
             // move its buffer under each other); pumps that do not stop within the bound leave a reset instead
             // whether the pumps stopped is read from the session, not from the bounded wait's result: a bound that fires just
             // as they stopped must not reset a connection whose alert went out
+            // the same after a renegotiation attempt on h2 (RFC 9113 section 9.2.1), where the session stopped reading at the
+            // attempt and the HTTP/2 layer's GOAWAY and close_notify have left since: what the peer sent after its attempt
+            // is unread, and the reset would erase the GOAWAY (section 5.4.1: "An endpoint that encounters a connection
+            // error SHOULD first send a GOAWAY frame")
             val afterAlert = tls.alertSent && !tls.closeNotifySent
-            if (afterAlert) withContext(NonCancellable) { withTimeoutOrNull(ALERT_CLOSE_TIMEOUT) { tls.closeAndAwaitPumps() } }
-            val stopped = !afterAlert || tls.pumpsEnded
+            val unread = afterAlert || tls.inputEndedUnread
+            if (unread) withContext(NonCancellable) { withTimeoutOrNull(ALERT_CLOSE_TIMEOUT) { tls.closeAndAwaitPumps() } }
+            val stopped = !unread || tls.pumpsEnded
             if (stopped) {
-                if (afterAlert) runCatching { lingerOnce() }
+                if (unread) runCatching { lingerOnce() }
                 raw.close()
             } else {
                 abortTls()
@@ -766,8 +771,9 @@ public class TlsSocket private constructor(
     @Volatile internal var lingerStartForTest: ((pumpsEnded: Boolean) -> Unit)? = null
 
     /**
-     * Reads and drops what the peer still sends after this side's alert ([lingerAfterAlert]), at most once per socket: a
-     * second linger would read the transport's input beside the first. The caller has stopped the session's pumps.
+     * Reads and drops what the peer still sends after this side's alert, or after the session stopped reading at a
+     * renegotiation attempt on `h2` ([lingerAfterAlert]), at most once per socket: a second linger would read the transport's
+     * input beside the first. The caller has stopped the session's pumps.
      */
     @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
     private suspend fun lingerOnce() {
