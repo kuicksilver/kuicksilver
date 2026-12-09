@@ -12,6 +12,17 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Fixed
+
+- HTTP/3: a copy of an `Http3Exception` (`createCopy()`) now has the exception it was made from as its `cause`. A closed
+  channel throws a copy of its reason for each failed read, write or flush, and coroutines re-create a failure for the
+  stack of the coroutine that receives it (the JVM's debug mode), so the exception an application catches is seldom the
+  one created where the failure was found: its stack trace had the receiving side only ("H3_NO_ERROR from Peer" and two
+  frames), and now ends with "Caused by" and the place the connection's or the stream's end was found. Type, fields,
+  message and suppressed exceptions of a copy are as before. Ktor client: a call that fails with such a copy throws its
+  own copy of it, so `kuicksilverDiagnostics` still reaches the application through the coroutines' re-creation, and
+  nothing is attached to the connection's shared failure.
+
 ## [0.3.0-rc1] - 2026-12-08
 
 ### Added

@@ -371,15 +371,27 @@ internal fun settleFailure(
     }
     attachDiagnostics(carrier, d)
     // coroutines' stack-trace recovery (debug builds) hands the engine a copy whose cause is the original exception of
-    // the same type, and copies that original again on the way to the application, dropping the first copy: the
-    // original carries them too, unless it is a connection's shared failure
+    // the same type, and copies that original again on the way to the application, dropping the first copy
     var original: Throwable = carrier
-    while (true) {
+    var depth = 0
+    while (depth++ < 16) {
         val c = original.cause ?: break
-        if (c::class != original::class || c === original) break
+        if (c::class != original::class || c === original || c === carrier) break
         original = c
     }
-    if (original !== carrier && !d.isConnectionWide(original)) attachDiagnostics(original, d)
+    if (original === carrier) return e
+    // an exception whose copy names what it was made from (an HTTP/3 one; a closed channel throws such a copy of its
+    // reason too): what it was made from may be the connection's one instance, recorded or not, so nothing goes onto
+    // the chain. The call throws its own copy of the carrier instead: recovery then goes back to the carrier itself
+    if (carrier === e) {
+        val own = (carrier as? kotlinx.coroutines.CopyableThrowable<*>)?.createCopy()
+        if (own != null && own.cause === carrier) {
+            attachDiagnostics(own, d)
+            return own
+        }
+    }
+    // any other: the original carries them too, unless it is a connection's shared failure
+    if (!d.isConnectionWide(original)) attachDiagnostics(original, d)
     return e
 }
 

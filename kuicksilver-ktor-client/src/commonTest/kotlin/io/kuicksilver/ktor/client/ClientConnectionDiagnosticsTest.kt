@@ -854,6 +854,83 @@ class ClientConnectionDiagnosticsTest {
     }
 
     /**
+     * A call that fails with a copy of the connection's end still tells its diagnostics after coroutines re-created the
+     * failure. A stream's closed channel throws a copy of its reason (ktor-io, createCopy()), and an HTTP/3 copy names
+     * what it was made from as its cause; coroutines' stack-trace recovery (the JVM's debug mode) re-creates a failure
+     * that carries a recovered stack from its cause of the same type, dropping the copy the engine put the diagnostics
+     * on. So the call throws its own copy of the failure it settled, whose cause is that failure, carrying them; nothing
+     * goes onto what the failure was made from, the connection's own instance or a copy of it, recorded as the
+     * connection's or not. With copies that name their origin and the diagnostics on the settled failure alone, a
+     * waiting call's failure reached the application without them (aRequestRejectedCloseCarriesNoOtherCallsDiagnostics).
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun negative_aCopiedConnectionFailureKeepsACallsDiagnosticsThroughRecovery() =
+        clientTest {
+            val ends =
+                listOf<Throwable>(
+                    io.kuicksilver.http3.Http3Exception
+                        .Protocol(0x100, io.kuicksilver.quic.Initiator.Peer, null),
+                    QuicException.ConnectionLost.ApplicationClosed(0x100, "", io.kuicksilver.quic.Initiator.Peer),
+                )
+            for (x in ends) {
+                // the chain by hand: the channel's copy, then recovery's copy of that one
+                val d = ProtocolDiagnostics().also { it.transport = Transport.Quic }
+                d.connectionWide(x)
+                val fromChannel = assertNotNull((x as kotlinx.coroutines.CopyableThrowable<*>).createCopy())
+                val recovered = assertNotNull((fromChannel as kotlinx.coroutines.CopyableThrowable<*>).createCopy())
+                val thrown = settleFailure(d, recovered)
+                assertSame(d, thrown.kuicksilverDiagnostics, "the thrown failure: $x")
+                // where a copy names what it was made from (HTTP/3's), recovery goes back to the thrown failure's cause:
+                // the settled failure, which carries them; what that one was made from carries nothing
+                if (recovered.cause === fromChannel) {
+                    assertSame(recovered, thrown.cause, "this call's own copy of the failure it settled: $x")
+                    val again = assertNotNull((thrown.cause as kotlinx.coroutines.CopyableThrowable<*>).createCopy())
+                    assertSame(d, again.kuicksilverDiagnostics, "recovery's next copy: $x")
+                    assertNull(fromChannel.kuicksilverDiagnostics, "the channel's copy: $x")
+                    assertTrue(fromChannel.suppressedExceptions.isEmpty(), "nothing on the channel's copy: $x")
+                }
+                // the same with the connection's instance not recorded as such
+                val unrecorded = ProtocolDiagnostics().also { it.transport = Transport.Quic }
+                val late = settleFailure(unrecorded, assertNotNull(fromChannel.createCopy()))
+                assertSame(unrecorded, late.kuicksilverDiagnostics, "$x")
+                assertTrue(x.suppressedExceptions.isEmpty(), "nothing on the unrecorded instance: $x")
+                assertNull(x.kuicksilverDiagnostics, "the connection's own instance: $x")
+                assertTrue(x.suppressedExceptions.isEmpty(), "nothing on the connection's own instance: $x")
+                assertNull(x.createCopy()?.kuicksilverDiagnostics, "a later copy of the connection's instance: $x")
+
+                // and with the coroutines themselves: a channel closed with the connection's end fails a read in another
+                // context, the engine settles the failure, and the application gets it through two more contexts
+                val real = ProtocolDiagnostics().also { it.transport = Transport.Quic }
+                real.connectionWide(x)
+                val channel =
+                    io.ktor.utils.io
+                        .ByteChannel()
+                channel.cancel(x)
+                val caught =
+                    runCatching {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Unconfined) {
+                                kotlinx.coroutines.yield()
+                                val failure = assertNotNull(runCatching { channel.flush() }.exceptionOrNull())
+                                val inEngine =
+                                    runCatching {
+                                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                                            kotlinx.coroutines.yield()
+                                            throw failure
+                                        }
+                                    }.exceptionOrNull()
+                                throw settleFailure(real, assertNotNull(inEngine))
+                            }
+                        }
+                    }.exceptionOrNull()
+                assertEquals(x::class, assertNotNull(caught)::class)
+                assertSame(real, caught.kuicksilverDiagnostics, "through the coroutines' own copies: $x")
+                assertTrue(x.suppressedExceptions.isEmpty(), "nothing on the connection's own instance: $x")
+            }
+        }
+
+    /**
      * What a TCP connect timeout reports, by what the setup was doing: the addresses being connected to, the step on the
      * connected socket, the lookup; nothing once the connection is set up (a plain connection, after TLS: an HTTP/2
      * preface or a health PING are no step of the setup).

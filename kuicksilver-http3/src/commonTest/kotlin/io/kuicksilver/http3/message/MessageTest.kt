@@ -681,6 +681,106 @@ class Http3ExceptionTest {
         assertEquals(e.message, c.message)
         assertIs<kotlinx.io.IOException>(Http3Exception.Settings("x"))
     }
+
+    /**
+     * A copy names the exception it was made from as its cause, with every field, the message and what was attached as
+     * suppressed kept. Before, a copy had no cause, and since a closed channel throws a copy of its reason and coroutines
+     * re-create a failure for the stack of the receiver, the trace of a failed test ("H3_NO_ERROR from Peer", two frames)
+     * no longer said where the connection's end was found.
+     */
+    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+    @Test
+    fun aCopyHasTheExceptionItWasMadeFromAsItsCause() {
+        val attached = IllegalStateException("attached above")
+        val all =
+            listOf<Http3Exception>(
+                Http3Exception.Protocol(Http3ErrorCode.NO_ERROR, Initiator.Peer, null),
+                Http3Exception.Protocol(Http3ErrorCode.FRAME_ERROR, Initiator.Local, 8, "its own text"),
+                Http3Exception.Qpack(Http3ErrorCode.QPACK_DECOMPRESSION_FAILED),
+                Http3Exception.Qpack(Http3ErrorCode.QPACK_ENCODER_STREAM_ERROR, "its own text"),
+                Http3Exception.RequestNotProcessed(),
+                Http3Exception.RequestNotProcessed(retrySafe = false),
+                Http3Exception.RequestNotProcessed.ownGoAway(),
+                Http3Exception.Settings("no extended CONNECT"),
+                Http3Exception.MessageError(4, "a bad field name"),
+                Http3Exception.FieldSectionTooLarge(4, 65_536),
+                Http3Exception.ConnectRejected(501, Http3Headers(listOf("x" to "y"))),
+            )
+        for (e in all) {
+            assertNull(e.cause, "an exception that is no copy has no cause: $e")
+            e.addSuppressed(attached)
+            val c = assertNotNull(e.createCopy(), "$e")
+            assertEquals(e::class, c::class)
+            assertTrue(c !== e, "a new instance: $e")
+            assertTrue(c.cause === e, "the copy's cause is the exception it was made from: $e")
+            assertEquals(e.message, c.message)
+            assertTrue(c.suppressedExceptions.single() === attached, "what was attached is kept: $e")
+            // a copy of a copy names the copy: the chain ends at the first exception, and never returns to itself
+            val cc = assertNotNull(c.createCopy())
+            assertEquals(listOf<Throwable>(cc, c, e), generateSequence<Throwable>(cc) { it.cause }.take(8).toList())
+            assertEquals(e.message, cc.message)
+            when (e) {
+                is Http3Exception.Protocol -> {
+                    c as Http3Exception.Protocol
+                    assertEquals(listOf(e.h3Code, e.initiator, e.streamId), listOf(c.h3Code, c.initiator, c.streamId))
+                }
+
+                is Http3Exception.Qpack -> {
+                    assertEquals(e.code, (c as Http3Exception.Qpack).code)
+                }
+
+                is Http3Exception.RequestNotProcessed -> {
+                    c as Http3Exception.RequestNotProcessed
+                    assertEquals(e.retrySafe to e.neverSent, c.retrySafe to c.neverSent)
+                }
+
+                is Http3Exception.Settings -> {}
+
+                is Http3Exception.MessageError -> {
+                    c as Http3Exception.MessageError
+                    assertEquals(e.streamId to e.reason, c.streamId to c.reason)
+                }
+
+                is Http3Exception.FieldSectionTooLarge -> {
+                    c as Http3Exception.FieldSectionTooLarge
+                    assertEquals(e.streamId to e.limit, c.streamId to c.limit)
+                }
+
+                is Http3Exception.ConnectRejected -> {
+                    c as Http3Exception.ConnectRejected
+                    assertEquals(e.status, c.status)
+                    assertTrue(e.headers === c.headers)
+                }
+            }
+        }
+        assertTrue(
+            Http3Exception.RequestNotProcessed
+                .ownGoAway()
+                .createCopy()
+                .neverSent,
+        )
+        assertFalse(Http3Exception.RequestNotProcessed().createCopy().neverSent)
+    }
+
+    /**
+     * What the raw server of ClientCoalescingTest met: a channel closed with the connection's end throws a copy of it
+     * (ktor-io calls createCopy() of a CopyableThrowable reason for each failed write or flush). The copy names the
+     * reason, so the trace of whoever it fails still has the place the end was found.
+     */
+    @Test fun aChannelClosedWithAnHttp3ExceptionThrowsACopyThatNamesIt() =
+        kotlinx.coroutines.test.runTest {
+            val end = Http3Exception.Protocol(Http3ErrorCode.NO_ERROR, Initiator.Peer, null)
+            val channel =
+                io.ktor.utils.io
+                    .ByteChannel()
+            channel.cancel(end)
+            val thrown = assertFailsWith<Http3Exception.Protocol> { channel.flush() }
+            assertTrue(
+                generateSequence<Throwable>(thrown) { it.cause }.take(8).any { it === end },
+                "the reason itself, or a copy that names it: $thrown caused by ${thrown.cause}",
+            )
+            assertEquals(end.message, thrown.message)
+        }
 }
 
 class Http3SettingsTest {

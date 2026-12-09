@@ -13,6 +13,10 @@ import kotlinx.io.IOException
 /**
  * Errors of the HTTP/3 layer (RFC 9114 section 8). Transport failures stay [QuicException]; [fromQuic] reads an HTTP/3 meaning out
  * of an application close or a stream reset. Cancellation is never wrapped.
+ *
+ * A copy ([createCopy]) has the exception it was made from as its [cause]: coroutines re-create a failure to keep the
+ * stack of the coroutine that receives it, and a closed channel throws a copy of its reason per failed operation, so the
+ * exception an application catches is seldom the one that was created where the failure was found.
  */
 public sealed class Http3Exception(
     message: String,
@@ -26,14 +30,26 @@ public sealed class Http3Exception(
      * @property initiator [Initiator.Peer] when the other side sent the code, [Initiator.Local] when this endpoint closed or reset.
      * @property streamId the stream that was reset or stopped; null when the whole connection was closed.
      */
-    public class Protocol(
+    public class Protocol private constructor(
         public val h3Code: Long,
         public val initiator: Initiator,
         public val streamId: Long?,
-        message: String? = null,
-    ) : Http3Exception(message ?: "${Http3ErrorCode.name(h3Code)} from $initiator${streamId?.let { " on stream $it" } ?: ""}") {
-        /** A copy of this exception, for the coroutines stack-trace recovery. */
-        override fun createCopy(): Protocol = Protocol(h3Code, initiator, streamId, message).withSuppressedOf(this)
+        message: String?,
+        copied: Protocol?,
+    ) : Http3Exception(message ?: "${Http3ErrorCode.name(h3Code)} from $initiator${streamId?.let { " on stream $it" } ?: ""}", copied) {
+        /** [h3Code] from [initiator], on [streamId] or on the connection; [message] replaces the text made of them. */
+        public constructor(
+            h3Code: Long,
+            initiator: Initiator,
+            streamId: Long?,
+            message: String? = null,
+        ) : this(h3Code, initiator, streamId, message, null)
+
+        /**
+         * A copy of this exception, for the coroutines stack-trace recovery and for a closed channel, which throws a copy
+         * per failed operation: this exception is the copy's cause, so the stack it was created with is still told.
+         */
+        override fun createCopy(): Protocol = Protocol(h3Code, initiator, streamId, message, this).withSuppressedOf(this)
     }
 
     /**
@@ -42,12 +58,19 @@ public sealed class Http3Exception(
      * @property code one of [Http3ErrorCode.QPACK_DECOMPRESSION_FAILED], [Http3ErrorCode.QPACK_ENCODER_STREAM_ERROR],
      * [Http3ErrorCode.QPACK_DECODER_STREAM_ERROR]; QPACK errors close the whole connection.
      */
-    public class Qpack(
+    public class Qpack private constructor(
         public val code: Long,
-        message: String? = null,
-    ) : Http3Exception(message ?: Http3ErrorCode.name(code)) {
-        /** A copy of this exception, for the coroutines stack-trace recovery. */
-        override fun createCopy(): Qpack = Qpack(code, message).withSuppressedOf(this)
+        message: String?,
+        copied: Qpack?,
+    ) : Http3Exception(message ?: Http3ErrorCode.name(code), copied) {
+        /** The QPACK error [code]; [message] replaces the code's name. */
+        public constructor(code: Long, message: String? = null) : this(code, message, null)
+
+        /**
+         * A copy of this exception, for the coroutines stack-trace recovery and for a closed channel, which throws a copy
+         * per failed operation: this exception is the copy's cause, so the stack it was created with is still told.
+         */
+        override fun createCopy(): Qpack = Qpack(code, message, this).withSuppressedOf(this)
     }
 
     /**
@@ -57,9 +80,16 @@ public sealed class Http3Exception(
      * @property retrySafe true when the request certainly had no effect on the server, so even a non-idempotent request may be
      * sent again; every case this library raises today is retry-safe.
      */
-    public class RequestNotProcessed(
-        public val retrySafe: Boolean = true,
-    ) : Http3Exception("request not processed by the server") {
+    public class RequestNotProcessed private constructor(
+        public val retrySafe: Boolean,
+        copied: RequestNotProcessed?,
+    ) : Http3Exception("request not processed by the server", copied) {
+        /** A request the server did not process, [retrySafe] or not. */
+        public constructor(retrySafe: Boolean = true) : this(retrySafe, null)
+
+        /** A request the server did not process, safe to retry. */
+        public constructor() : this(true, null)
+
         private var detail: String? = null
 
         /**
@@ -72,7 +102,7 @@ public sealed class Http3Exception(
 
         private var sentNothing = false
 
-        internal constructor(retrySafe: Boolean, neverSent: Boolean, message: String) : this(retrySafe) {
+        internal constructor(retrySafe: Boolean, neverSent: Boolean, message: String) : this(retrySafe, null) {
             sentNothing = neverSent
             detail = message
         }
@@ -80,9 +110,16 @@ public sealed class Http3Exception(
         /** "request not processed by the server", or why the request was not sent at all. */
         override val message: String? get() = detail ?: super.message
 
-        /** A copy of this exception, for the coroutines stack-trace recovery. */
-        @OptIn(ExperimentalKuicksilverApi::class)
-        override fun createCopy(): RequestNotProcessed = RequestNotProcessed(retrySafe, neverSent, message ?: "").withSuppressedOf(this)
+        /**
+         * A copy of this exception, for the coroutines stack-trace recovery and for a closed channel, which throws a copy
+         * per failed operation: this exception is the copy's cause, so the stack it was created with is still told.
+         */
+        override fun createCopy(): RequestNotProcessed =
+            RequestNotProcessed(retrySafe, this)
+                .also {
+                    it.sentNothing = sentNothing
+                    it.detail = detail
+                }.withSuppressedOf(this)
 
         internal companion object {
             /** This client sent GOAWAY: it issues no new requests (RFC 9114 section 5.2). */
@@ -94,11 +131,18 @@ public sealed class Http3Exception(
     }
 
     /** A setting the operation needs is missing or contradicts another (Extended CONNECT without the peer's consent, ...). */
-    public class Settings(
+    public class Settings private constructor(
         message: String,
-    ) : Http3Exception(message) {
-        /** A copy of this exception, for the coroutines stack-trace recovery. */
-        override fun createCopy(): Settings = Settings(message ?: "").withSuppressedOf(this)
+        copied: Settings?,
+    ) : Http3Exception(message, copied) {
+        /** The setting that is missing or contradicts another, as [message]. */
+        public constructor(message: String) : this(message, null)
+
+        /**
+         * A copy of this exception, for the coroutines stack-trace recovery and for a closed channel, which throws a copy
+         * per failed operation: this exception is the copy's cause, so the stack it was created with is still told.
+         */
+        override fun createCopy(): Settings = Settings(message ?: "", this).withSuppressedOf(this)
     }
 
     /**
@@ -107,12 +151,19 @@ public sealed class Http3Exception(
      * @property streamId the request stream that carried the malformed message.
      * @property reason which rule the message broke (a bad field name, a missing pseudo-header, ...), for logs only.
      */
-    public class MessageError(
+    public class MessageError private constructor(
         public val streamId: Long,
         public val reason: String,
-    ) : Http3Exception("malformed message on stream $streamId: $reason") {
-        /** A copy of this exception, for the coroutines stack-trace recovery. */
-        override fun createCopy(): MessageError = MessageError(streamId, reason).withSuppressedOf(this)
+        copied: MessageError?,
+    ) : Http3Exception("malformed message on stream $streamId: $reason", copied) {
+        /** A malformed message on [streamId], for [reason]. */
+        public constructor(streamId: Long, reason: String) : this(streamId, reason, null)
+
+        /**
+         * A copy of this exception, for the coroutines stack-trace recovery and for a closed channel, which throws a copy
+         * per failed operation: this exception is the copy's cause, so the stack it was created with is still told.
+         */
+        override fun createCopy(): MessageError = MessageError(streamId, reason, this).withSuppressedOf(this)
     }
 
     /**
@@ -127,12 +178,19 @@ public sealed class Http3Exception(
      * @property limit our [Http3Settings.Builder.maxFieldSectionSize], or the peer's limit when sending, in bytes, counted as
      *   name + value + 32 per field (RFC 9114 section 4.2.2).
      */
-    public class FieldSectionTooLarge(
+    public class FieldSectionTooLarge private constructor(
         public val streamId: Long,
         public val limit: Long,
-    ) : Http3Exception("field section on stream $streamId exceeds $limit bytes") {
-        /** A copy of this exception, for the coroutines stack-trace recovery. */
-        override fun createCopy(): FieldSectionTooLarge = FieldSectionTooLarge(streamId, limit).withSuppressedOf(this)
+        copied: FieldSectionTooLarge?,
+    ) : Http3Exception("field section on stream $streamId exceeds $limit bytes", copied) {
+        /** A field section on [streamId] above [limit] bytes. */
+        public constructor(streamId: Long, limit: Long) : this(streamId, limit, null)
+
+        /**
+         * A copy of this exception, for the coroutines stack-trace recovery and for a closed channel, which throws a copy
+         * per failed operation: this exception is the copy's cause, so the stack it was created with is still told.
+         */
+        override fun createCopy(): FieldSectionTooLarge = FieldSectionTooLarge(streamId, limit, this).withSuppressedOf(this)
     }
 
     /**
@@ -141,12 +199,19 @@ public sealed class Http3Exception(
      * @property status the final `:status` the server sent, such as 501 for an unknown protocol.
      * @property headers the response fields that came with [status][Http3Exception.ConnectRejected.status].
      */
-    public class ConnectRejected(
+    public class ConnectRejected private constructor(
         public val status: Int,
         public val headers: Http3Headers,
-    ) : Http3Exception("CONNECT rejected with status $status") {
-        /** A copy of this exception, for the coroutines stack-trace recovery. */
-        override fun createCopy(): ConnectRejected = ConnectRejected(status, headers).withSuppressedOf(this)
+        copied: ConnectRejected?,
+    ) : Http3Exception("CONNECT rejected with status $status", copied) {
+        /** Extended CONNECT answered with [status] and [headers]. */
+        public constructor(status: Int, headers: Http3Headers) : this(status, headers, null)
+
+        /**
+         * A copy of this exception, for the coroutines stack-trace recovery and for a closed channel, which throws a copy
+         * per failed operation: this exception is the copy's cause, so the stack it was created with is still told.
+         */
+        override fun createCopy(): ConnectRejected = ConnectRejected(status, headers, this).withSuppressedOf(this)
     }
 
     /** Conversion of transport errors into their HTTP/3 meaning. */

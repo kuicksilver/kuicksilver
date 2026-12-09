@@ -741,6 +741,7 @@ sealed class io.kuicksilver.http3/Http3Exception : kotlinx.coroutines/CopyableTh
     }
 
     final class RequestNotProcessed : io.kuicksilver.http3/Http3Exception { // io.kuicksilver.http3/Http3Exception.RequestNotProcessed|null[0]
+        constructor <init>() // io.kuicksilver.http3/Http3Exception.RequestNotProcessed.<init>|<init>(){}[0]
         constructor <init>(kotlin/Boolean = ...) // io.kuicksilver.http3/Http3Exception.RequestNotProcessed.<init>|<init>(kotlin.Boolean){}[0]
 
         final val message // io.kuicksilver.http3/Http3Exception.RequestNotProcessed.message|{}message[0]
