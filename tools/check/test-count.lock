@@ -2846,6 +2846,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.DnsMessage
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.DnsMessageTest.targetOnAnotherTargetsCnamePathIsFiledToo
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.DnsMessageTest.ttlWithTopBitIsZero
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecordCacheTest.exchangeSourceBuildsRfc8484Query
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecordCacheTest.negative_aLocalhostNameIsAnsweredWithNoRecordsAndNeverAsked
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecordCacheTest.negative_cacheBytesAreBounded
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecordCacheTest.negative_exchangeThatFailsOrAnswersAnotherQuestionIsAFailedLookup
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecordCacheTest.negative_hangingLookupIsBoundedByTheQueryTimeout

@@ -29,6 +29,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   named, and a refused one failed only once the answer was in, with `ConnectTimeoutException` when it took longer than
   the connect timeout. On the JVM, a resolver the application installed in the JDK (`InetAddressResolverProvider`,
   `jdk.net.hosts.file`) is no longer asked for these names either; a resolver of your own (`network { dns }`) still is.
+- Ktor client (`network { httpsRecords }`, RFC 9460): the HTTPS records of `localhost` and the names under it
+  (`_8443._https.localhost`) are answered "no records" without a query, by `HttpsRecordSource.System`,
+  `ProtectedSystem` and `Exchange` alike (RFC 6761 section 6.3: negative responses for query types other than addresses,
+  and no queries for localhost names to the configured DNS servers). They went to the system's resolver or the
+  application's exchange.
 - Kotlin/Native TCP (Apple, Linux): the last close of a socket whose connect never completed, which 0.3.0-rc1 moved
   off the selector's thread, no longer runs on `Dispatchers.IO`. On macOS and iOS with a network content filter each
   such close waits 1 s in the kernel, and the read and write loops of every socket run on the 64 threads of

@@ -15,6 +15,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
@@ -153,6 +154,33 @@ class HttpsRecordCacheTest {
             assertEquals(listOf("h3"), lookup("a.example")?.records?.single()?.alpn)
             // ID 0, RD, one question for a.example HTTPS IN (RFC 8484 section 4.1)
             assertContentEquals(hex("0000 0100 0001 0000 0000 0000 0161 076578616d706c65 00 0041 0001"), query)
+        }
+
+    /**
+     * RFC 6761 section 6.3: a localhost name gets a negative answer for an HTTPS query, and no query is sent for it, by
+     * any source; a name that only looks like one is still asked.
+     */
+    @Test fun negative_aLocalhostNameIsAnsweredWithNoRecordsAndNeverAsked() =
+        runTest {
+            val asked = ArrayList<String>()
+            val exchange =
+                HttpsRecordSource
+                    .Exchange(secure = true) {
+                        asked += "query"
+                        SvcbTestEncoder.response("localhost.example", emptyList())
+                    }.lookup(1.seconds)!!
+            for (name in listOf("localhost", "LocalHost.", "app.localhost", "_8443._https.localhost")) {
+                assertEquals(emptyList(), assertNotNull(exchange(name), name).records, name)
+            }
+            assertEquals(emptyList<String>(), asked, "no query for a localhost name")
+            assertNotNull(exchange("localhost.example"))
+            assertEquals(listOf("query"), asked, "an ordinary name is asked")
+            val system = HttpsRecordSource.System.lookup(1.seconds)!!
+            val protected = HttpsRecordSource.ProtectedSystem { true }.lookup(1.seconds)!!
+            for (name in listOf("localhost", "app.localhost.")) {
+                assertEquals(emptyList(), assertNotNull(system(name), name).records, name)
+                assertEquals(emptyList(), assertNotNull(protected(name), name).records, name)
+            }
         }
 
     @Test fun protectedSystemIsSecureWhenItsCheckSaysSo() { // RFC 9460 section 3.1, per request

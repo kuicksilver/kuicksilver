@@ -3,11 +3,13 @@
 package io.kuicksilver.ktor.client
 
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
+import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.ktor.client.dns.DnsAnswer
 import io.kuicksilver.ktor.client.dns.DnsException
 import io.kuicksilver.ktor.client.dns.DnsMessage
 import io.kuicksilver.ktor.client.dns.SvcbMalformedException
 import io.kuicksilver.ktor.client.dns.SvcbRecord
+import io.kuicksilver.ktor.network.isLocalhostName
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -117,8 +119,16 @@ internal fun HttpsRecordSource.isSecure(): Boolean =
         }
     }
 
-/** The lookup function of this source, or null for [HttpsRecordSource.Off]: null from it is a failed lookup. */
-@OptIn(ExperimentalKuicksilverApi::class)
+/**
+ * The lookup function of this source, or null for [HttpsRecordSource.Off]: null from it is a failed lookup.
+ *
+ * A localhost name (`localhost`, a name under it, `_8443._https.localhost`) is answered "no records" here and never sent
+ * to the system's resolver or the exchange. RFC 6761 section 6.3: name resolution APIs and libraries "SHOULD always
+ * return the IP loopback address for address queries and negative responses for all other query types", and "SHOULD NOT
+ * send queries for localhost names to their configured caching DNS server(s)"; the engine's address lookups do the same
+ * (`resolveFamily`).
+ */
+@OptIn(ExperimentalKuicksilverApi::class, InternalKuicksilverApi::class)
 internal fun HttpsRecordSource.lookup(timeout: Duration): (suspend (String) -> DnsAnswer?)? =
     when (this) {
         HttpsRecordSource.Off -> {
@@ -126,24 +136,28 @@ internal fun HttpsRecordSource.lookup(timeout: Duration): (suspend (String) -> D
         }
 
         HttpsRecordSource.System, is HttpsRecordSource.ProtectedSystem -> {
-            { platformHttpsQuery(it, timeout) }
+            { name -> if (isLocalhostName(name)) DnsAnswer(emptyList()) else platformHttpsQuery(name, timeout) }
         }
 
         is HttpsRecordSource.Exchange -> {
             { name ->
-                try {
-                    val response = exchange(DnsMessage.query(name))
-                    // the read checks the coroutine: the lookup's timeout stops it, however long the answer
-                    val context = currentCoroutineContext()
-                    DnsMessage.read(response, name) { context.ensureActive() }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: SvcbMalformedException) {
-                    DnsAnswer(emptyList()) // RFC 9460 section 2.2: the RRset is rejected, the connection goes on without SVCB
-                } catch (_: DnsException) {
-                    null
-                } catch (_: Exception) {
-                    null // the application's exchange failed: a failed lookup, as a resolver error would be
+                if (isLocalhostName(name)) {
+                    DnsAnswer(emptyList())
+                } else {
+                    try {
+                        val response = exchange(DnsMessage.query(name))
+                        // the read checks the coroutine: the lookup's timeout stops it, however long the answer
+                        val context = currentCoroutineContext()
+                        DnsMessage.read(response, name) { context.ensureActive() }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: SvcbMalformedException) {
+                        DnsAnswer(emptyList()) // RFC 9460 section 2.2: the RRset is rejected, the connection goes on without SVCB
+                    } catch (_: DnsException) {
+                        null
+                    } catch (_: Exception) {
+                        null // the application's exchange failed: a failed lookup, as a resolver error would be
+                    }
                 }
             }
         }

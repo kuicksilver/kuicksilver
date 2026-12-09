@@ -1281,7 +1281,8 @@ to connect, so the first request to an origin that publishes one with `alpn=h3` 
 for an `Alt-Svc` header, as browsers do. Off by default. The rules:
 
 - for an `https://` request to a host name; never for `Preferred`, `H3Only`, `http3 { hints }`, IP addresses, requests
-  through a proxy, or while `http3 { allowed }` says no;
+  through a proxy, or while `http3 { allowed }` says no; `localhost` and the names under it are answered "no records"
+  without a query to the system's resolver or the exchange (RFC 6761 section 6.3);
 - the name asked is the host for port 443, `_<port>._https.<host>` otherwise (section 9.1); AliasMode records are
   followed (one at random among several; at most 8 steps; a loop or a longer chain is treated as no record; an AliasMode
   "." is ignored); the ServiceMode records of the final name, by ascending priority and shuffled within a priority, are

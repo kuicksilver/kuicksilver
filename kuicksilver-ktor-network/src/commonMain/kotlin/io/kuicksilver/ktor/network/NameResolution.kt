@@ -169,7 +169,8 @@ public suspend fun resolveFamily(
  * these, the long s U+017F in place of the `s`, makes another name). `localhost.example.com` and `ip6-localhost` are
  * ordinary names.
  */
-internal fun isLocalhostName(name: String): Boolean {
+@InternalKuicksilverApi
+public fun isLocalhostName(name: String): Boolean {
     val n = name.removeSuffix(".")
     val start = n.length - LOCALHOST.length
     if (start < 0) return false
