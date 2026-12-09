@@ -15,6 +15,7 @@ import io.kuicksilver.quic.MemoryDatagramIo
 import io.kuicksilver.quic.MemoryNetwork
 import io.kuicksilver.quic.NullCryptoProvider
 import io.kuicksilver.quic.QuicClientConfig
+import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicEndpoint
 import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicException
@@ -87,8 +88,10 @@ class DispatchedGroupTest {
         net: MemoryNetwork,
         n: Int,
         crypto: QuicCrypto = NullCryptoProvider,
+        first: Int = 0,
     ): List<QuicEndpoint> =
-        List(n) { i ->
+        List(n) { k ->
+            val i = first + k
             val io = net.open(InetSocketAddress("10.0.${1 + i / 200}.${1 + i % 200}", 1000 + i))
             QuicEndpoint.bind(io.localAddress, clientEndpointConfig(io, crypto))
         }
@@ -531,6 +534,12 @@ class DispatchedGroupTest {
      * Loop 1 stops taking datagrams (a loop that fell behind) while a peer floods short headers whose routing byte names loop 1:
      * its ring fills and the rest is dropped and counted; the receiver never waits for it, and new clients still complete their
      * handshakes on loops 0, 2 and 3.
+     *
+     * Which loop a new client reaches is `SipHash(key, DCID) mod 4`, with the key and the DCIDs drawn anew in every run: 32
+     * clients leave one of the three loops without any once in about 3500 runs (`3 * (3/4)^32`; CI run 47865781062 ended with
+     * `[0, 0, 8, 15]`), and a loop nobody was sent to completes no handshake however well the receiver runs. So clients come
+     * in waves of 32 until each of the three loops created a connection, 128 at most (one of them left out: once in 10^15
+     * runs). A loop the receiver does not reach creates none either, and fails the test after the last wave.
      */
     @Test fun negative_slowLoopDropsNotBlocksReceiver() =
         runBlocking {
@@ -548,20 +557,31 @@ class DispatchedGroupTest {
                         it[1] = 0x01 // our format
                         it[2] = 0x01 // loop 1
                     }
-                val cs = clients(net, 32)
+                val others = listOf(0, 2, 3)
+                val cs = ArrayList(clients(net, 32))
                 try {
                     var sent = 0
                     while (g.stats.datagramsDispatchDropped == 0L || sent < 10_000) {
                         if (server.inbox.trySend(flood to attacker).isSuccess) sent++ else yield()
                     }
                     // the receiver still runs: new clients on the other loops complete their handshakes meanwhile
-                    val outcomes =
-                        cs.map { ep -> async { withTimeoutOrNull(5.seconds) { ep.connect(serverAddr, clientConfig) } } }.awaitAll()
+                    val outcomes = ArrayList<QuicConnection?>()
+                    var wave: List<QuicEndpoint> = cs
+                    while (true) {
+                        outcomes +=
+                            wave.map { ep -> async { withTimeoutOrNull(5.seconds) { ep.connect(serverAddr, clientConfig) } } }.awaitAll()
+                        val created = g.statsForTest().map { it.connectionsCreated }
+                        if (others.all { created[it] > 0 } || cs.size >= 128) break
+                        wave = clients(net, 32, first = cs.size) // the hash sent nobody to one of the loops: more clients
+                        cs += wave
+                    }
+                    val created = g.statsForTest().map { it.connectionsCreated }
                     val perLoop = (0 until 4).map { g.loopForTest(it).stats.handshakesCompleted }
+                    val seen = "completed $perLoop of created $created, ${cs.size} clients"
                     assertTrue(g.stats.datagramsDispatchDropped > 0, "the held loop's surplus was dropped")
                     assertEquals(0L, perLoop[1], "the held loop took nothing")
-                    for (l in listOf(0, 2, 3)) assertTrue(perLoop[l] > 0, "loop $l completed handshakes: $perLoop")
-                    for (l in listOf(0, 2, 3)) {
+                    for (l in others) assertTrue(perLoop[l] > 0, "loop $l completed handshakes: $seen")
+                    for (l in others) {
                         assertEquals(0L, g.loopForTest(l).stats.statelessResets, "loop $l answered loop 1's IDs with a reset")
                     }
                     assertTrue(outcomes.any { it != null }, "clients connected while loop 1 was held")
