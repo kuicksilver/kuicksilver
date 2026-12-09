@@ -69,6 +69,7 @@ import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.readByteArray
+import kotlin.concurrent.Volatile
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -471,6 +472,9 @@ class ClientSseTest {
         private val stream: Long,
         private val released: suspend () -> Unit,
     ) : QlogSink {
+        /** Whether the FIN was seen and the server held: false means the qlog no longer matches [FIN] and nothing was held. */
+        @Volatile var engaged = false
+
         override fun open(
             odcidHex: String,
             role: TlsRole,
@@ -478,6 +482,7 @@ class ClientSseTest {
             object : QlogTrace {
                 override fun write(record: String) {
                     if ("packet_received" in record && FIN.findAll(record).any { it.groupValues[1].toLong() == stream }) {
+                        engaged = true
                         runBlocking { withTimeoutOrNull(5.seconds) { released() } }
                     }
                 }
@@ -646,6 +651,8 @@ class ClientSseTest {
                         f.any { it.startsWith("stop_sending ") } && (!finUnacknowledged || reset in f)
                     }
                 }
+                // a qlog format change would leave the race open again, silently
+                held?.let { assertTrue(it.engaged, "the server's qlog never showed the FIN of stream $stream") }
             } finally {
                 c.close()
             }
