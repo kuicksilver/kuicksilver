@@ -382,13 +382,13 @@ internal fun settleFailure(
     if (original === carrier) return e
     // an exception whose copy names what it was made from (an HTTP/3 one; a closed channel throws such a copy of its
     // reason too): what it was made from may be the connection's one instance, recorded or not, so nothing goes onto
-    // the chain. The call throws its own copy of the carrier instead: recovery then goes back to the carrier itself
-    if (carrier === e) {
-        val own = (carrier as? kotlinx.coroutines.CopyableThrowable<*>)?.createCopy()
-        if (own != null && own.cause === carrier) {
-            attachDiagnostics(own, d)
-            return own
-        }
+    // the chain, whether the call failed with the carrier itself or with a cancellation caused by it. A call that failed
+    // with the carrier throws its own copy of it instead: recovery then goes back to the carrier itself
+    val own = (carrier as? kotlinx.coroutines.CopyableThrowable<*>)?.createCopy()
+    if (own != null && own.cause === carrier) {
+        if (carrier !== e) return e
+        attachDiagnostics(own, d)
+        return own
     }
     // any other: the original carries them too, unless it is a connection's shared failure
     if (!d.isConnectionWide(original)) attachDiagnostics(original, d)

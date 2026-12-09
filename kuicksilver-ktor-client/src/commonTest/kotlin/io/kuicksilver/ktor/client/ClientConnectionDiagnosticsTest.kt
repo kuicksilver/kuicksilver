@@ -894,6 +894,13 @@ class ClientConnectionDiagnosticsTest {
                 val unrecorded = ProtocolDiagnostics().also { it.transport = Transport.Quic }
                 val late = settleFailure(unrecorded, assertNotNull(fromChannel.createCopy()))
                 assertSame(unrecorded, late.kuicksilverDiagnostics, "$x")
+                // a call cancelled with such a copy as the cause: the copy carries them, what it was made from does not
+                val viaCancel = assertNotNull(x.createCopy())
+                val cancel = kotlinx.coroutines.CancellationException("cancelled", viaCancel)
+                val cancelled = ProtocolDiagnostics().also { it.transport = Transport.Quic }
+                assertSame(cancel, settleFailure(cancelled, cancel), "a cancellation is thrown as it is: $x")
+                assertSame(cancelled, viaCancel.kuicksilverDiagnostics, "the cancellation's cause: $x")
+                assertNull(x.kuicksilverDiagnostics, "nothing on what the cancellation's cause was made from: $x")
                 assertTrue(x.suppressedExceptions.isEmpty(), "nothing on the unrecorded instance: $x")
                 assertNull(x.kuicksilverDiagnostics, "the connection's own instance: $x")
                 assertTrue(x.suppressedExceptions.isEmpty(), "nothing on the connection's own instance: $x")
