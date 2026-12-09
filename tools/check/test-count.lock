@@ -432,6 +432,7 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.MemoryNetTest.negative_aDe
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.MemoryNetTest.negative_aShrinkingDelayDoesNotReorder
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.MemoryNetTest.withoutADelayTheDatagramIsThereAtOnce
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.aNameIsServedThroughTheFamilyWithDontFragment
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.aPayloadIsCountedAsSentWhenItsSendReturnsNotWhenTheTargetHasIt
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.anIpv4SocketReportingIpv6DoesNotRefuseIpv6Targets
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.capsuleProtocolFieldNotRequiredWhenConfigured
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.clientKeys

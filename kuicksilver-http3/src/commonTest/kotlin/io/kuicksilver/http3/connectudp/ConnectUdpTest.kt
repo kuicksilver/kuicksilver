@@ -267,6 +267,23 @@ internal class EmsgsizeReportingIo(
     override fun takeEmsgsize(): Int = last.also { last = 0 }
 }
 
+/**
+ * A socket whose first send hands its payload to the network and then does not return until [release] is completed: the
+ * target can answer, and the client can have the answer, while the proxy is still inside that send.
+ */
+@OptIn(ExperimentalKuicksilverApi::class)
+internal class HeldAfterSendIo(
+    private val io: io.kuicksilver.quic.DatagramIo,
+) : io.kuicksilver.quic.DatagramIo by io {
+    val release = CompletableDeferred<Unit>()
+
+    override suspend fun send(batch: io.kuicksilver.quic.PacketBatch): Int {
+        val n = io.send(batch)
+        release.await()
+        return n
+    }
+}
+
 private fun allowAll(f: suspend (InetSocketAddress) -> io.kuicksilver.quic.DatagramIo) =
     UdpProxyConfig(targetFilter = UdpTargetFilter.AllowAll, socketFactory = f)
 
@@ -831,6 +848,37 @@ class ConnectUdpTest {
                 }
                 assertEquals(1, rig.proxy.stats.toTargets)
                 assertEquals(1, rig.proxy.stats.droppedRefusedAsTooLarge)
+                t.close()
+            }
+        }
+
+    /**
+     * [io.kuicksilver.http3.UdpProxyStats.toTargets] counts a payload once its send has returned (only then is it known
+     * not to have been refused), which is after the target can have it: the target's answer can reach the client first. So
+     * a test that has seen the answer still has to wait for the count, as the two tests above do; read at once, it was 0
+     * for 1 on a slow Android 7 emulator.
+     */
+    @Test fun aPayloadIsCountedAsSentWhenItsSendReturnsNotWhenTheTargetHasIt() =
+        h3Test {
+            val held = OpenedIos<HeldAfterSendIo>()
+            val rig = rig { f -> allowAll { a -> HeldAfterSendIo(f(a)).also { held.add(it) } } }
+            rig.use { r ->
+                val got = rig.echo(echoAt)
+                val t = r.pair.client.connectUdp(template, "192.0.2.50", 5000)
+                t.send("ping".encodeToByteArray())
+                assertContentEquals("ping".encodeToByteArray(), withTimeout(5.seconds) { got.receive() })
+                assertContentEquals("echo:ping".encodeToByteArray(), withTimeout(5.seconds) { t.payloads.first() })
+                // the proxy is still inside the send: nothing else counts this payload
+                assertEquals(0, rig.proxy.stats.toTargets)
+                held.list
+                    .single()
+                    .release
+                    .complete(Unit)
+                withTimeout(5.seconds) {
+                    rig.proxy.impl.changes
+                        .first { rig.proxy.stats.toTargets >= 1L }
+                }
+                assertEquals(1, rig.proxy.stats.toTargets)
                 t.close()
             }
         }
