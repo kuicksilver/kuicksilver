@@ -270,7 +270,11 @@ internal class StreamOutput(
         }
     }
 
-    /** Sends what is buffered and the FIN together: the last data and the FIN share one STREAM frame when they fit one packet. */
+    /**
+     * Sends what is buffered and the FIN together: the two share one STREAM frame when they fit one packet. Only what was
+     * written through [writeBuffer] and not flushed is buffered: a write of Ktor's `write…` functions flushes itself
+     * ([autoFlush]) and left in a packet of its own, so after such writes the FIN goes alone, in an empty STREAM frame.
+     */
     override suspend fun flushAndClose() {
         closedCause?.let {
             throw ClosedWriteChannelException(it)

@@ -3,6 +3,7 @@
 @file:OptIn(
     io.kuicksilver.annotations.InternalKuicksilverApi::class,
     io.kuicksilver.annotations.ExperimentalKuicksilverApi::class,
+    io.ktor.utils.io.InternalAPI::class,
 )
 
 package io.kuicksilver.ktor.client
@@ -39,17 +40,20 @@ import io.kuicksilver.http2.http2Settings
 import io.kuicksilver.http2.runtime.Http2Exception
 import io.kuicksilver.http3.Http3Endpoint
 import io.kuicksilver.http3.Http3Headers
+import io.kuicksilver.http3.afterRequestHeadersForTest
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.QlogSink
 import io.kuicksilver.quic.QlogTrace
 import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicServerConfig
+import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.tls.TlsRole
 import io.kuicksilver.tls.tlsConfig
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -61,10 +65,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeout
+import kotlinx.io.readByteArray
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 import io.ktor.server.sse.SSE as ServerSSE
@@ -347,21 +353,33 @@ class ClientSseTest {
 
         /**
          * The client's recovery in the order it happened: "sent <frame> @ <packet>" for each frame of [frames], "lost
-         * <packet>" for each `recovery:packet_lost`, "pto" for each `recovery:metrics_updated` with a probe timeout running.
+         * <packet>" for each `recovery:packet_lost`, "pto" for each `recovery:metrics_updated` with a probe timeout running,
+         * "close resend" for each resend of the engine's close ([watchClose]).
          */
         private val log = MutableStateFlow<List<String>>(emptyList())
+
+        /**
+         * Notes the resends of [client]'s close in the recovery log: the engine's close waits a probe timeout (at most half
+         * its bound) for the acknowledgements still owed and then sends the unacknowledged frames again (`H3Pool.closeOrderly`),
+         * with no probe timeout of the connection and no loss in the qlog. A peer that holds an acknowledgement back for
+         * longer (its `max_ack_delay`, or a slow host) gets such a copy.
+         */
+        fun watchClose(client: HttpClient) {
+            (client.engine as KuicksilverEngine).h3.probedForTest = { _, _ -> log.update { it + "close resend" } }
+        }
 
         /**
          * Whether every frame sent more than once was sent again only by loss recovery (RFC 9002 section 6): for each copy
          * after the first, the packet that carried the copy before it was declared lost, or a probe timeout ran between that
          * copy and the one after this (a probe packet carries the frames of the oldest unacknowledged packets, section
-         * 6.2.4, and the client logs the probe timeout's metrics after it sent the probe). A second abandon of the stream by
-         * the client, with no recovery around it, fails it.
+         * 6.2.4, and the client logs the probe timeout's metrics after it sent the probe), or the engine's close sent the
+         * unacknowledged frames again there ([watchClose]). A second abandon of the stream by the client, with no recovery
+         * around it, fails it.
          */
         fun repeatsOnlyAfterLoss(): Boolean {
             val entries = log.value
             val lostPackets = entries.filter { it.startsWith("lost ") }.map { it.removePrefix("lost ") }.toSet()
-            val ptos = entries.indices.filter { entries[it] == "pto" }
+            val ptos = entries.indices.filter { entries[it] == "pto" || entries[it] == "close resend" }
             val copies = HashMap<String, MutableList<Pair<Int, String>>>() // frame -> (index in the log, packet) of each copy
             for ((i, e) in entries.withIndex()) {
                 if (!e.startsWith("sent ")) continue
@@ -407,88 +425,162 @@ class ClientSseTest {
             }
     }
 
-    /** An endless event stream on a raw HTTP/3 server; ends when [block] returns. */
-    private suspend fun h3EventServer(block: suspend (port: Int) -> Unit) =
-        coroutineScope {
-            val ep =
-                Http3Endpoint.bind(
-                    InetSocketAddress("127.0.0.1", 0),
-                    QuicEndpointConfig
-                        .Builder()
-                        .apply {
-                            server =
-                                QuicServerConfig
-                                    .Builder(
-                                        tlsConfig(TlsRole.Server) {
-                                            alpn = listOf(Http3Endpoint.H3)
-                                            identity = ClientFixtures.identity()
-                                        },
-                                    ).build()
-                        }.build(),
-                )
-            val serving =
-                launch {
-                    val conn = ep.accept()
-                    while (true) {
-                        val r = runCatching { conn.acceptRequest() }.getOrNull() ?: break
-                        launch {
-                            runCatching {
-                                val w = r.respond(200, Http3Headers.of("content-type" to "text/event-stream"))
-                                var i = 0
-                                while (true) {
-                                    w.output.writeStringUtf8("data: e${i++}\n\n")
-                                    w.output.flush()
-                                    delay(100)
+    /**
+     * An endless event stream on a raw HTTP/3 server (a plain "ok" for `/warm`); ends when [block] returns. [maxAckDelay] is
+     * the server's `max_ack_delay` (null: the default), the longest it holds back the acknowledgement of a lone packet;
+     * with [oneEvent] a stream carries its first event and then nothing more (it stays open).
+     */
+    private suspend fun h3EventServer(
+        maxAckDelay: Duration? = null,
+        oneEvent: Boolean = false,
+        block: suspend (port: Int) -> Unit,
+    ) = coroutineScope {
+        val ep =
+            Http3Endpoint.bind(
+                InetSocketAddress("127.0.0.1", 0),
+                QuicEndpointConfig
+                    .Builder()
+                    .apply {
+                        server =
+                            QuicServerConfig
+                                .Builder(
+                                    tlsConfig(TlsRole.Server) {
+                                        alpn = listOf(Http3Endpoint.H3)
+                                        identity = ClientFixtures.identity()
+                                    },
+                                ).apply { maxAckDelay?.let { d -> quic = quicConfig { expert { this.maxAckDelay = d } } } }
+                                .build()
+                    }.build(),
+            )
+        val serving =
+            launch {
+                val conn = ep.accept()
+                while (true) {
+                    val r = runCatching { conn.acceptRequest() }.getOrNull() ?: break
+                    launch {
+                        runCatching {
+                            if (r.path == "/warm") {
+                                r.respond(200).apply {
+                                    output.writeStringUtf8("ok")
+                                    finish()
                                 }
+                                return@runCatching
+                            }
+                            val w = r.respond(200, Http3Headers.of("content-type" to "text/event-stream"))
+                            var i = 0
+                            while (true) {
+                                w.output.writeStringUtf8("data: e${i++}\n\n")
+                                w.output.flush()
+                                if (oneEvent) awaitCancellation()
+                                delay(100)
                             }
                         }
                     }
                 }
-            try {
-                block(ep.localAddress.port)
-            } finally {
-                serving.cancel()
-                ep.close()
             }
+        try {
+            block(ep.localAddress.port)
+        } finally {
+            serving.cancel()
+            ep.close()
         }
+    }
 
-    private fun h3StopSendingCancelled(cancelCaller: Boolean) =
-        h3Test {
-            h3EventServer { port ->
-                val sent = StopsSent()
-                val c = testClient(Http3Discovery.H3Only, engine = { observability { qlog = sent } }, block = { install(SSE) })
-                try {
-                    val url = "https://127.0.0.1:$port/"
-                    if (cancelCaller) {
-                        coroutineScope {
-                            val first = CompletableDeferred<Unit>()
-                            val job = launch { c.sse(url) { incoming.collect { first.complete(Unit) } } }
-                            withTimeout(10.seconds) { first.await() }
-                            job.cancelAndJoin()
+    /**
+     * [finUnacknowledged] makes the cancel meet the request's send half in "Data Sent", every time: the client is held
+     * between the request's head and its FIN ([afterRequestHeadersForTest]) until the whole first event has arrived (the
+     * server answers the head alone), so the FIN's packet reaches the server after everything that could acknowledge it for
+     * free; the server sends no second event and holds the acknowledgement of a lone packet back for its `max_ack_delay`
+     * (10 s here). The engine's close then sends the RESET_STREAM again, its acknowledgement being held back the same way
+     * ([StopsSent.watchClose]).
+     */
+    private fun h3StopSendingCancelled(
+        cancelCaller: Boolean,
+        finUnacknowledged: Boolean = false,
+    ) = h3Test {
+        // no second event: its packet would acknowledge the FIN
+        h3EventServer(maxAckDelay = if (finUnacknowledged) 10.seconds else null, oneEvent = finUnacknowledged) { port ->
+            val sent = StopsSent()
+            val c = testClient(Http3Discovery.H3Only, engine = { observability { qlog = sent } }, block = { install(SSE) })
+            sent.watchClose(c)
+            var stream = 0
+            try {
+                if (finUnacknowledged) {
+                    // the hook is the connection's: a first request sets the connection up, the events' request is the second
+                    assertEquals("ok", c.get("https://127.0.0.1:$port/warm").bodyAsText())
+                    val event = "data: e0\n\n".encodeToByteArray()
+                    (c.engine as KuicksilverEngine).h3.connectionsForTest().single().afterRequestHeadersForTest { st ->
+                        // the response so far ends with the first event: every packet the server sends has arrived. What
+                        // arrived is looked at, not read: the exchange reads it after the hook
+                        withTimeout(10.seconds) {
+                            var have = 0
+                            while (true) {
+                                st.input.awaitContent(have + 1)
+                                val bytes =
+                                    st.input.readBuffer
+                                        .peek()
+                                        .readByteArray()
+                                if (bytes.size >= event.size &&
+                                    bytes.copyOfRange(bytes.size - event.size, bytes.size).contentEquals(event)
+                                ) {
+                                    break
+                                }
+                                have = bytes.size
+                            }
                         }
-                    } else {
-                        val got = ArrayList<String>()
-                        c.sse(url) { incoming.take(2).collect { got += it.data!! } }
-                        assertEquals(listOf("e0", "e1"), got)
                     }
-                    // H3_REQUEST_CANCELLED is 0x010c (RFC 9114 section 8.1): sent when the session ended, not at the close
-                    withTimeout(10.seconds) { sent.frames.first { f -> f.any { it.startsWith("stop_sending ") } } }
-                } finally {
-                    c.close()
+                    stream = 4
                 }
-                withTimeout(10.seconds) { (c.engine as KuicksilverEngine).cleanup.join() }
-                // once: the session's end and the call's end abandon the stream together, and the close adds nothing (the
-                // GET's FIN went out with its head, so there is no send half to reset)
-                val frames = sent.frames.value
-                assertEquals(setOf("stop_sending 0 268"), frames.toSet(), "$frames")
-                // a frame sent again is loss recovery (a lost packet, a probe), never a second abandon
-                assertTrue(sent.repeatsOnlyAfterLoss(), "once: ${sent.recovery}")
+                val url = "https://127.0.0.1:$port/"
+                if (cancelCaller) {
+                    coroutineScope {
+                        val first = CompletableDeferred<Unit>()
+                        val job = launch { c.sse(url) { incoming.collect { first.complete(Unit) } } }
+                        withTimeout(10.seconds) { first.await() }
+                        job.cancelAndJoin()
+                    }
+                } else {
+                    val got = ArrayList<String>()
+                    c.sse(url) { incoming.take(2).collect { got += it.data!! } }
+                    assertEquals(listOf("e0", "e1"), got)
+                }
+                // H3_REQUEST_CANCELLED is 0x010c (RFC 9114 section 8.1): sent when the session ended, not at the close
+                withTimeout(10.seconds) {
+                    sent.frames.first { f ->
+                        f.any { it.startsWith("stop_sending ") } && (!finUnacknowledged || f.any { it.startsWith("reset_stream ") })
+                    }
+                }
+            } finally {
+                c.close()
             }
+            withTimeout(10.seconds) { (c.engine as KuicksilverEngine).cleanup.join() }
+            // once: the session's end and the call's end abandon the stream together, and the close adds nothing. The
+            // abandon is STOP_SENDING for the response and, only while the GET's FIN is unacknowledged, RESET_STREAM for the
+            // request: the FIN leaves in a packet of its own after the head, and until its acknowledgement the send half is in
+            // "Data Sent", where abandoning it sends RESET_STREAM (RFC 9000 section 3.1; RFC 9114 section 4.1.1 has the
+            // client reset what is still open). Once the FIN is acknowledged ("Data Recvd") there is no send half to reset.
+            // Which of the two the cancel meets is a race the client does not control
+            val stop = "stop_sending $stream 268"
+            val reset = "reset_stream $stream 268"
+            val frames = sent.frames.value
+            assertEquals(setOf(stop), frames.toSet() - reset, "$frames, recovery: ${sent.recovery}")
+            if (finUnacknowledged) assertTrue(reset in frames, "$frames, recovery: ${sent.recovery}")
+            // a frame sent again is loss recovery (a lost packet, a probe) or the close's resend of what the server has
+            // not acknowledged yet, never a second abandon
+            assertTrue(sent.repeatsOnlyAfterLoss(), "once: ${sent.recovery}")
         }
+    }
 
     @Test fun h3SessionEndStopsTheStreamWithRequestCancelled() = h3StopSendingCancelled(cancelCaller = false)
 
     @Test fun h3CancelledCallerStopsTheStreamWithRequestCancelled() = h3StopSendingCancelled(cancelCaller = true)
+
+    /**
+     * A caller cancelled before the request's FIN was acknowledged: the client also resets the request's send half, once,
+     * with H3_REQUEST_CANCELLED (RFC 9000 section 3.1, "Data Sent"; RFC 9114 section 4.1.1).
+     */
+    @Test fun h3CancelledCallerBeforeTheFinIsAcknowledgedAlsoResetsTheStream() =
+        h3StopSendingCancelled(cancelCaller = true, finUnacknowledged = true)
 
     /**
      * An alternative's 421 is dropped by the engine, which sends the request again over TCP. Its HTTP/3 stream is abandoned
@@ -522,6 +614,7 @@ class ClientSseTest {
             try {
                 val sent = StopsSent()
                 val c = testClient(Http3Discovery.Auto, engine = { observability { qlog = sent } })
+                sent.watchClose(c)
                 try {
                     // the first request learns Alt-Svc over HTTP/1.1; requests go on until one reaches the alternative
                     // (as ClientPriorityTest.updatePriorityAfter421FallbackIsFalse). The upload (bytes: it can go again)
@@ -551,7 +644,7 @@ class ClientSseTest {
                 val id = streams.single()
                 assertEquals(setOf("stop_sending $id 268", "reset_stream $id 268"), frames.toSet(), "$frames")
                 // once each: a frame sent again is loss recovery (the macOS loopback drops datagrams under the upload: a
-                // lost packet, a probe), never a second abandon
+                // lost packet, a probe) or the close's resend, never a second abandon
                 assertTrue(sent.repeatsOnlyAfterLoss(), "once each: ${sent.recovery}")
             } finally {
                 release.complete(Unit)

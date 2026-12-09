@@ -278,7 +278,12 @@ internal class H3Session(
     /** Test hook: runs on a client's request stream once the transport opened it, before it is handed to the request. */
     internal var requestStreamOpenedForTest: (suspend (QuicStream) -> Unit)? = null
 
-    /** Test hook: runs on a client's request stream once its HEADERS frame was written, before the flush (or FIN) after it. */
+    /**
+     * Test hook: runs on a client's request stream once its HEADERS frame was written, before the FIN (a request without a
+     * body) or the body after it. The frame is not held for that: the stream's output flushes every write, and a frame is
+     * two writes (its header, its payload), so the head was handed to the transport and normally left already, in two
+     * packets; the flush after the hook finds nothing buffered, and a FIN there goes in a packet of its own.
+     */
     internal var afterRequestHeadersForTest: (suspend (QuicStream) -> Unit)? = null
 
     /** Test hook: runs on a server's request stream once the response HEADERS frame was written, before the flush after it. */
