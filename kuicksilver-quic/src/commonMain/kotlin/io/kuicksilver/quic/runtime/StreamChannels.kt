@@ -299,7 +299,7 @@ internal class StreamOutput(
      * The core refuses writes to a stream it reset or retired: a stream error, never an IllegalStateException. The core
      * answers the peer's STOP_SENDING at once and the runtime learns of it when it next takes the core's events, which a
      * flush waiting for its lock or in a socket's send puts off: a write in between is refused for that stop, so the output
-     * ends with it and the peer's code ([ConnectionCore.pendingStopSending]), as the event would end it, not with a reset
+     * ends with it and the peer's code (`ConnectionCore.pendingStopSending`), as the event would end it, not with a reset
      * of our own that nobody asked for.
      */
     private fun writeToCore(
