@@ -519,18 +519,18 @@ internal class StreamRuntime(
     internal fun earlyDataRejected() {
         dropped = true
         val e = QuicException.StreamError.EarlyDataRejected(id)
-        finalSizesLost(e)
         if (inChannel != null) settleReceiveAbort(e)
         inChannel?.closeWith(e)
         outChannel?.closeWith(e)
+        finalSizesLost(e) // after the output's end, as in [connectionLost]
         settleStop(e)
         finished()
     }
 
     internal fun connectionLost(reason: QuicException.ConnectionLost) {
-        finalSizesLost(reason)
         inChannel?.connectionLost(reason) // what the peer sent before is still read
         outChannel?.closeWith(reason)
+        finalSizesLost(reason) // after the output's end, as a final size: an observer it wakes finds the output's cause
         settleStop(reason)
         noteSendReleased(sentToCore) // the buffer went with the connection
         creditTick()

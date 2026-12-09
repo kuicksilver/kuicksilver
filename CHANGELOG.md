@@ -14,7 +14,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
-- WebTransport: a writer whose stream the peer stopped (STOP_SENDING) always fails with
+- WebTransport: a writer whose stream the peer stopped (STOP_SENDING) fails with
   `WebTransportException.StreamStopped` and the peer's code. On a session with flow control the failure could be a plain
   `IOException` "WebTransport stream N: sending ended" instead, the code lost: the transport reported the final size of
   the stopped half (which takes the stream out of the session's credit and wakes its writer) before the stop itself, and
@@ -22,6 +22,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   stop first (`ConnectionEvent.StopSendingReceived` precedes the `StreamFinalSize` it fixes), so when
   `QuicStream.sentFinalSize` completes for a reset or stopped half, `output.closedCause` already tells why. Nothing
   changes on the wire: the RESET_STREAM that answers the STOP_SENDING carried the peer's code before as well.
+- QUIC: a write on a stream the peer has just stopped fails with `QuicException.StreamError.Stopped` and the peer's code
+  also when it reaches the transport before the stop's event did (a flush waiting for a socket that takes no more, on
+  sockets whose send can wait: the portable `DatagramIo`, a CONNECT-UDP tunnel). It failed with
+  `StreamError.Reset(Initiator.Local)` and the connection's default code, a reset nobody had asked for, and the output
+  kept that cause: over HTTP/3 and WebTransport the writer saw a reset in place of the peer's code.
 - HTTP/3: a copy of an `Http3Exception` (`createCopy()`) now has the exception it was made from as its `cause`. A closed
   channel throws a copy of its reason for each failed read, write or flush, and coroutines re-create a failure for the
   stack of the coroutine that receives it (the JVM's debug mode), so the exception an application catches is seldom the

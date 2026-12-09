@@ -295,7 +295,13 @@ internal class StreamOutput(
         }
     }
 
-    /** The core refuses writes to a stream it reset or retired; between the peer's STOP_SENDING and the runtime's event that is a stream error, never an IllegalStateException. */
+    /**
+     * The core refuses writes to a stream it reset or retired: a stream error, never an IllegalStateException. The core
+     * answers the peer's STOP_SENDING at once and the runtime learns of it when it next takes the core's events, which a
+     * flush waiting for its lock or in a socket's send puts off: a write in between is refused for that stop, so the output
+     * ends with it and the peer's code ([ConnectionCore.pendingStopSending]), as the event would end it, not with a reset
+     * of our own that nobody asked for.
+     */
     private fun writeToCore(
         data: ByteArray,
         off: Int,
@@ -309,16 +315,17 @@ internal class StreamOutput(
                 .writeStream(stream.id, data, off, len, fin)
                 .also { stream.sentToCore += it }
         } catch (e: IllegalStateException) {
-            throw ClosedWriteChannelException(
-                closedCause ?: QuicException.StreamError
-                    .Reset(
-                        stream.id,
-                        stream.conn.defaultCode(),
-                        Initiator.Local,
-                    ).also {
-                        closeWith(it)
-                    },
-            )
+            throw ClosedWriteChannelException(closedCause ?: refusal().also { closeWith(it) })
+        }
+    }
+
+    /** On the loop: why the core refused a write the runtime knows no reason for yet. */
+    private fun refusal(): QuicException.StreamError {
+        val stopped = stream.conn.core.pendingStopSending(stream.id)
+        return if (stopped >= 0) {
+            QuicException.StreamError.Stopped(stream.id, stopped, Initiator.Peer)
+        } else {
+            QuicException.StreamError.Reset(stream.id, stream.conn.defaultCode(), Initiator.Local)
         }
     }
 

@@ -4874,6 +4874,9 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.FinalSizeTest.negative_a
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.FinalSizeTest.negative_aMissingHalfHasNoFinalSize
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.FinalSizeTest.negative_aResetOutputTellsWhyBeforeItsFinalSizeCompletes
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.FinalSizeTest.negative_aStoppedOutputTellsWhyBeforeItsFinalSizeCompletes
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.FinalSizeTest.negative_aWriteRefusedBeforeTheStopsEventStillTellsThePeersCode
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.FinalSizeTest.negative_aWriteRefusedForAStopInTheConnectionsQueueStillTellsThePeersCode
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.FinalSizeTest.negative_noStopIsPendingWithoutOneOrAfterItsEvent
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.FinalSizeTest.negative_streamOpenedForACancelledCallerIsReset
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.FinalSizeTest.receivedOffsetFollowsUnreadData
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.FinalSizeTest.resetAtGivesBothSidesTheSameFinalSize

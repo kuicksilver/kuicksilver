@@ -11,7 +11,9 @@ import io.ktor.utils.io.writeFully
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicException
+import io.kuicksilver.quic.core.drainStreamEvents
 import io.kuicksilver.quic.quicConfig
+import io.kuicksilver.quic.runtime.flush
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
@@ -25,6 +27,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
@@ -111,6 +114,7 @@ class FinalSizeTest {
                         st.output.writeFully(ByteArray(bytes + 1), 0, bytes + 1)
                         st.output.flush()
                         val ss = s.acceptStream()
+                        ss.input.readFully(bytes + 1) // every byte went out: the answering reset's final size is all of them
                         val atCompletion = CompletableDeferred<Pair<Boolean, Throwable?>>()
                         assertNotNull(st.sentFinalSize).invokeOnCompletion {
                             atCompletion.complete(st.output.isClosedForWrite to st.output.closedCause)
@@ -123,6 +127,90 @@ class FinalSizeTest {
                         assertTrue(closed, "bytes=$bytes: closed for write")
                         assertEquals(bytes + 1L, assertNotNull(st.sentFinalSize).await())
                     }
+                    c.close()
+                    s.close()
+                }
+            }
+        }
+
+    /**
+     * The core answers the peer's STOP_SENDING when the frame arrives; the runtime ends the stream's output when it takes
+     * the core's events, in a flush, which waits while another flush is in a socket's send. A write that reaches the core in
+     * between is refused: it fails with [QuicException.StreamError.Stopped] and the peer's code, and the output keeps that
+     * cause. (It failed with a reset of our own, `Reset(Local)` with the connection's default code, which the event could
+     * no longer replace.) The frame is handed to the core on the loop's thread and the write follows in the same turn of
+     * it, so no flush comes between them; [moved] also brings the event from the streams' queue to the connection's, where
+     * a received packet leaves it.
+     */
+    private fun writeRefusedBeforeTheStopsEvent(moved: Boolean) =
+        runBlocking {
+            ApiPair.open().use { p ->
+                withTimeout(20.seconds) {
+                    val (c, s) = p.connect()
+                    val st = c.openBidi() as io.kuicksilver.quic.runtime.StreamRuntime
+                    st.output.writeFully(ByteArray(10), 0, 10)
+                    st.output.flush()
+                    val ss = s.acceptStream()
+                    ss.input.readFully(10)
+                    val core = st.conn.core
+                    val failure =
+                        withContext(st.loop.dispatcher) {
+                            core.streams.onStopSending(st.id, 3)
+                            if (moved) core.drainStreamEvents()
+                            assertEquals(3L, core.pendingStopSending(st.id))
+                            assertNull(st.output.closedCause, "the runtime has not been told")
+                            // on the loop already: the write and its flush go to the core without leaving this turn
+                            assertFailsWith<Throwable> {
+                                st.output.writeFully(ByteArray(10), 0, 10)
+                                st.output.flush()
+                            }
+                        }
+                    val stopped =
+                        generateSequence(failure) { it.cause }.filterIsInstance<QuicException.StreamError.Stopped>().firstOrNull()
+                            ?: throw AssertionError("no Stopped in $failure", failure)
+                    assertEquals(3L, stopped.code)
+                    assertEquals(Initiator.Peer, stopped.initiator)
+                    // the event, taken in the next flush, changes nothing of it and settles the rest
+                    withContext(st.loop.dispatcher) { st.loop.flush(core) }
+                    assertEquals(3L, st.awaitSendStopped())
+                    assertEquals(10L, st.sentFinalSize.await())
+                    assertEquals(3L, assertIs<QuicException.StreamError.Stopped>(st.output.closedCause).code)
+                    assertEquals(-1L, withContext(st.loop.dispatcher) { core.pendingStopSending(st.id) })
+                    // and the peer gets the answer the core queued, with its own code (RFC 9000 section 3.5)
+                    assertEquals(10L, assertNotNull(ss.receivedFinalSize).await())
+                    c.close()
+                    s.close()
+                }
+            }
+        }
+
+    @Test fun negative_aWriteRefusedBeforeTheStopsEventStillTellsThePeersCode() = writeRefusedBeforeTheStopsEvent(moved = false)
+
+    @Test fun negative_aWriteRefusedForAStopInTheConnectionsQueueStillTellsThePeersCode() = writeRefusedBeforeTheStopsEvent(moved = true)
+
+    /** No STOP_SENDING is pending for a stream the peer did not stop, or once its event was taken. */
+    @Test fun negative_noStopIsPendingWithoutOneOrAfterItsEvent() =
+        runBlocking {
+            ApiPair.open().use { p ->
+                withTimeout(20.seconds) {
+                    val (c, s) = p.connect()
+                    val st = c.openBidi() as io.kuicksilver.quic.runtime.StreamRuntime
+                    val other = c.openBidi() as io.kuicksilver.quic.runtime.StreamRuntime
+                    for (o in listOf(st, other)) {
+                        o.output.writeFully(ByteArray(1), 0, 1)
+                        o.output.flush()
+                    }
+                    val first = s.acceptStream()
+                    val ss = if (first.id == st.id) first else s.acceptStream()
+
+                    suspend fun pending(of: io.kuicksilver.quic.runtime.StreamRuntime) =
+                        withContext(of.loop.dispatcher) { of.conn.core.pendingStopSending(of.id) }
+                    assertEquals(-1L, pending(st))
+                    ss.stopSending(3)
+                    assertEquals(3L, st.awaitSendStopped())
+                    assertEquals(-1L, pending(st), "taken")
+                    assertEquals(-1L, pending(other), "another stream")
+                    assertNull(other.output.closedCause)
                     c.close()
                     s.close()
                 }

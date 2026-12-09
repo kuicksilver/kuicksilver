@@ -632,6 +632,17 @@ public class ConnectionCore internal constructor(
     /** [StreamManager.sendCredit] of [id]. */
     internal fun streamSendCredit(id: Long): Long = streams.sendCredit(id)
 
+    /**
+     * The code of the peer's STOP_SENDING for stream [id] whose [ConnectionEvent.StopSendingReceived] is raised and not yet
+     * taken with [nextEvent], or -1: the stream already refuses writes then, and whoever follows the events has not been
+     * told why yet.
+     */
+    internal fun pendingStopSending(id: Long): Long {
+        for (e in events) if (e is ConnectionEvent.StopSendingReceived && e.id == id) return e.code
+        for (e in streams.events) if (e is ConnectionEvent.StopSendingReceived && e.id == id) return e.code
+        return -1
+    }
+
     /** [StreamManager.writerGone] of [id]. */
     internal fun streamWriterGone(id: Long) = streams.writerGone(id)
 
