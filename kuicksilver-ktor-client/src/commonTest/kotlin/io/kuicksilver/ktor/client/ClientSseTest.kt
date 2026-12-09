@@ -64,8 +64,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.readByteArray
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -459,13 +461,40 @@ class ClientSseTest {
     }
 
     /**
+     * A server's qlog that holds the server where the FIN of request stream [stream] arrives until [released] returns (five
+     * seconds at most): the record of a received packet is written on the endpoint's loop before the packet is answered, so
+     * the server acknowledges nothing, that FIN least of all, while it is held. Its `max_ack_delay` alone does not keep a
+     * FIN unacknowledged: an endpoint acknowledges at once the second ack-eliciting packet it has received (RFC 9000
+     * section 13.2.2), and the client's next one after the FIN is that packet, whatever it carries.
+     */
+    private class FinHeld(
+        private val stream: Long,
+        private val released: suspend () -> Unit,
+    ) : QlogSink {
+        override fun open(
+            odcidHex: String,
+            role: TlsRole,
+        ): QlogTrace =
+            object : QlogTrace {
+                override fun write(record: String) {
+                    if ("packet_received" in record && FIN.findAll(record).any { it.groupValues[1].toLong() == stream }) {
+                        runBlocking { withTimeoutOrNull(5.seconds) { released() } }
+                    }
+                }
+
+                override fun close() {}
+            }
+    }
+
+    /**
      * An endless event stream on a raw HTTP/3 server (a plain "ok" for `/warm`); ends when [block] returns. [maxAckDelay] is
      * the server's `max_ack_delay` (null: the default), the longest it holds back the acknowledgement of a lone packet;
-     * with [oneEvent] a stream carries its first event and then nothing more (it stays open).
+     * with [oneEvent] a stream carries its first event and then nothing more (it stays open). [qlog] is the server's.
      */
     private suspend fun h3EventServer(
         maxAckDelay: Duration? = null,
         oneEvent: Boolean = false,
+        qlog: QlogSink? = null,
         block: suspend (port: Int) -> Unit,
     ) = coroutineScope {
         val ep =
@@ -483,6 +512,7 @@ class ClientSseTest {
                                     },
                                 ).apply { maxAckDelay?.let { d -> quic = quicConfig { expert { this.maxAckDelay = d } } } }
                                 .build()
+                        observability { this.qlog = qlog }
                     }.build(),
             )
         val serving =
@@ -527,6 +557,15 @@ class ClientSseTest {
      * (10 s here). The engine's close then sends the RESET_STREAM again, its acknowledgement being held back the same way
      * ([StopsSent.watchClose]).
      *
+     * That delay ends with the client's next ack-eliciting packet, the second one the server has not acknowledged (RFC 9000
+     * section 13.2.2), and a cancelled caller abandons the stream in two steps: Ktor's session cancels the response body
+     * (STOP_SENDING, `ResponseImpl.body`), and the call's end, a few coroutine hops later, cancels the exchange
+     * (RESET_STREAM, `ResponseImpl.cancel`). The STOP_SENDING's packet is that second packet: its acknowledgement covers
+     * the FIN and is back within a fraction of a millisecond, and a RESET_STREAM issued after it finds "Data Recvd" and is
+     * not sent, rightly (linux-arm64 lost that race once, and the test waited ten seconds for a RESET_STREAM that was not
+     * due). So the server is held from the FIN's arrival until the client has sent the RESET_STREAM ([FinHeld]); the
+     * client needs nothing from it in between, the first event has arrived.
+     *
      * The request that sets the connection up for it (`/warm`) has the same packetization, and its response is complete
      * as soon as the server read its head: a server that finished before the request's FIN reached it stops the rest of
      * the request with STOP_SENDING H3_NO_ERROR (RFC 9114 section 4.1; `ServerRequestImpl.responseComplete`), and the client
@@ -540,25 +579,31 @@ class ClientSseTest {
         finUnacknowledged: Boolean = false,
         warmStopped: Boolean = false,
     ) = h3Test {
+        val sent = StopsSent()
+        // the cancelled request's stream: the third request with two set-up requests before it, the second with one
+        val stream =
+            when {
+                !finUnacknowledged -> 0
+                warmStopped -> 8
+                else -> 4
+            }
+        val reset = "reset_stream $stream 268"
+        val held = FinHeld(stream.toLong()) { sent.frames.first { reset in it } }.takeIf { finUnacknowledged }
         // no second event: its packet would acknowledge the FIN
-        h3EventServer(maxAckDelay = if (finUnacknowledged) 10.seconds else null, oneEvent = finUnacknowledged) { port ->
-            val sent = StopsSent()
+        h3EventServer(maxAckDelay = if (finUnacknowledged) 10.seconds else null, oneEvent = finUnacknowledged, qlog = held) { port ->
             val c = testClient(Http3Discovery.H3Only, engine = { observability { qlog = sent } }, block = { install(SSE) })
             sent.watchClose(c)
-            var stream = 0
             try {
                 if (finUnacknowledged) {
                     // the hook is the connection's: a first request sets the connection up, the events' request is the second
                     assertEquals("ok", c.get("https://127.0.0.1:$port/warm").bodyAsText())
                     val conn = (c.engine as KuicksilverEngine).h3.connectionsForTest().single()
-                    stream = 4
                     if (warmStopped) {
                         // the server answers the head, finds the request unfinished and stops it; the FIN then meets
                         // the stop ("Send": the client MUST answer with RESET_STREAM), and the response still counts
                         // (RFC 9114 section 4.1: a complete response is not discarded for it)
                         conn.afterRequestHeadersForTest { st -> assertEquals(0x100L, withTimeout(10.seconds) { st.awaitSendStopped() }) }
                         assertEquals("ok", c.get("https://127.0.0.1:$port/warm").bodyAsText())
-                        stream = 8
                     }
                     val event = "data: e0\n\n".encodeToByteArray()
                     conn.afterRequestHeadersForTest { st ->
@@ -598,7 +643,7 @@ class ClientSseTest {
                 // H3_REQUEST_CANCELLED is 0x010c (RFC 9114 section 8.1): sent when the session ended, not at the close
                 withTimeout(10.seconds) {
                     sent.frames.first { f ->
-                        f.any { it.startsWith("stop_sending ") } && (!finUnacknowledged || f.any { it.startsWith("reset_stream ") })
+                        f.any { it.startsWith("stop_sending ") } && (!finUnacknowledged || reset in f)
                     }
                 }
             } finally {
@@ -610,9 +655,8 @@ class ClientSseTest {
             // request: the FIN leaves in a packet of its own after the head, and until its acknowledgement the send half is in
             // "Data Sent", where abandoning it sends RESET_STREAM (RFC 9000 section 3.1; RFC 9114 section 4.1.1 has the
             // client reset what is still open). Once the FIN is acknowledged ("Data Recvd") there is no send half to reset.
-            // Which of the two the cancel meets is a race the client does not control
+            // Which of the two the cancel meets is a race the client does not control; with the server held it is the first
             val stop = "stop_sending $stream 268"
-            val reset = "reset_stream $stream 268"
             val frames = sent.frames.value
             val events = frames.filter { it.split(' ')[1] == "$stream" }
             assertEquals(setOf(stop), events.toSet() - reset, "$frames, recovery: ${sent.recovery}")
@@ -964,5 +1008,6 @@ class ClientSseTest {
         val PACKET = Regex("\"packet_type\":\"([^\"]+)\",\"packet_number\":(\\d+)")
         val STOP_OR_RESET =
             Regex("\"frame_type\":\"(reset_stream|reset_stream_at|stop_sending)\",\"stream_id\":(\\d+),\"error_code\":(\\d+)")
+        val FIN = Regex("\"frame_type\":\"stream\",\"stream_id\":(\\d+),\"offset\":\\d+,\"length\":\\d+,\"fin\":true")
     }
 }
