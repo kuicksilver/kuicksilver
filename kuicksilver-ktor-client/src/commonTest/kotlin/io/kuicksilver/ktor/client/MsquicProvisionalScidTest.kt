@@ -350,7 +350,7 @@ class MsquicProvisionalScidTest {
                         engine.h3.beforeSetupForTest = { setups.addAndFetch(1) }
                         engine.h3.beforeServerCidMarkForTest = {
                             ended.complete(Unit)
-                            if (spinUntil(30.seconds) { setups.load() >= 2 }) {
+                            if (spinUntil(5.seconds) { setups.load() >= 2 }) {
                                 heldUntilTheSecondSetup.complete(Unit)
                                 spinUntil(500.milliseconds) { engine.h3.noResumption.avoids("127.0.0.1") }
                             }

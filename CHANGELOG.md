@@ -14,6 +14,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client, the resumption backoff after `ServerConnectionIdChanged`: a call that found the resumed connection ended
+  before the pool had marked its host could set up a resumable connection, whose full handshake then stored a session
+  ticket during the backoff. A connection setup now takes a resumed connection that ended so for the mark itself.
 - WebTransport: a writer whose stream the peer stopped (STOP_SENDING) fails with
   `WebTransportException.StreamStopped` and the peer's code. On a session with flow control the failure could be a plain
   `IOException` "WebTransport stream N: sending ended" instead, the code lost: the transport reported the final size of

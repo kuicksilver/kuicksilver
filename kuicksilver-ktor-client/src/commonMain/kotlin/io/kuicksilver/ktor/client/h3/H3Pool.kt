@@ -2310,7 +2310,8 @@ internal class H3Pool(
 
     /**
      * The `closed` of every resumed connection whose handshake is not done and whose completion handler ([noteServerCidChange])
-     * has not run, with its origin host: empty but for the moments a resumed handshake takes.
+     * has not run, with its origin host: usually empty but for the moments a resumed handshake takes (an entry whose
+     * handshake watch was cancelled with its scope stays until the connection ends, bounded by the live connections).
      */
     private val resuming =
         kotlin.concurrent.atomics.AtomicReference<Map<kotlinx.coroutines.Deferred<Throwable>, String>>(emptyMap())
@@ -2383,6 +2384,7 @@ internal class H3Pool(
     private val settleLock = Mutex()
 
     /** Test hook: the asynchronous part of [noteServerCidChange] (the ticket drop) waits for it; the mark does not. */
+    @kotlin.concurrent.Volatile
     internal var dropGateForTest: kotlinx.coroutines.Deferred<Unit>? = null
 
     /**
@@ -2393,6 +2395,7 @@ internal class H3Pool(
     internal var beforeServerCidMarkForTest: (() -> Unit)? = null
 
     /** Test hook: runs once [noteServerCidChange] marked a host and dropped its tickets. */
+    @kotlin.concurrent.Volatile
     internal var noResumptionMarkedForTest: ((String) -> Unit)? = null
 
     /** Tests: [block] under the pool's lock (a request that needs the lock waits for it). */
