@@ -14,7 +14,7 @@ import kotlinx.io.IOException
  * Errors of the HTTP/3 layer (RFC 9114 section 8). Transport failures stay [QuicException]; [fromQuic] reads an HTTP/3 meaning out
  * of an application close or a stream reset. Cancellation is never wrapped.
  *
- * A copy ([createCopy]) has the exception it was made from as its [cause]: coroutines re-create a failure to keep the
+ * A copy (`createCopy()`) has the exception it was made from as its `cause`: coroutines re-create a failure to keep the
  * stack of the coroutine that receives it, and a closed channel throws a copy of its reason per failed operation, so the
  * exception an application catches is seldom the one that was created where the failure was found.
  */
@@ -37,7 +37,7 @@ public sealed class Http3Exception(
         message: String?,
         copied: Protocol?,
     ) : Http3Exception(message ?: "${Http3ErrorCode.name(h3Code)} from $initiator${streamId?.let { " on stream $it" } ?: ""}", copied) {
-        /** [h3Code] from [initiator], on [streamId] or on the connection; [message] replaces the text made of them. */
+        /** `h3Code` from `initiator`, on `streamId` or on the connection; `message` replaces the text made of them. */
         public constructor(
             h3Code: Long,
             initiator: Initiator,
@@ -63,7 +63,7 @@ public sealed class Http3Exception(
         message: String?,
         copied: Qpack?,
     ) : Http3Exception(message ?: Http3ErrorCode.name(code), copied) {
-        /** The QPACK error [code]; [message] replaces the code's name. */
+        /** The QPACK error `code`; `message` replaces the code's name. */
         public constructor(code: Long, message: String? = null) : this(code, message, null)
 
         /**
@@ -84,7 +84,7 @@ public sealed class Http3Exception(
         public val retrySafe: Boolean,
         copied: RequestNotProcessed?,
     ) : Http3Exception("request not processed by the server", copied) {
-        /** A request the server did not process, [retrySafe] or not. */
+        /** A request the server did not process, `retrySafe` or not. */
         public constructor(retrySafe: Boolean = true) : this(retrySafe, null)
 
         /** A request the server did not process, safe to retry. */
@@ -135,7 +135,7 @@ public sealed class Http3Exception(
         message: String,
         copied: Settings?,
     ) : Http3Exception(message, copied) {
-        /** The setting that is missing or contradicts another, as [message]. */
+        /** The setting that is missing or contradicts another, as `message`. */
         public constructor(message: String) : this(message, null)
 
         /**
@@ -156,7 +156,7 @@ public sealed class Http3Exception(
         public val reason: String,
         copied: MessageError?,
     ) : Http3Exception("malformed message on stream $streamId: $reason", copied) {
-        /** A malformed message on [streamId], for [reason]. */
+        /** A malformed message on `streamId`, for `reason`. */
         public constructor(streamId: Long, reason: String) : this(streamId, reason, null)
 
         /**
@@ -183,7 +183,7 @@ public sealed class Http3Exception(
         public val limit: Long,
         copied: FieldSectionTooLarge?,
     ) : Http3Exception("field section on stream $streamId exceeds $limit bytes", copied) {
-        /** A field section on [streamId] above [limit] bytes. */
+        /** A field section on `streamId` above `limit` bytes. */
         public constructor(streamId: Long, limit: Long) : this(streamId, limit, null)
 
         /**
@@ -204,7 +204,7 @@ public sealed class Http3Exception(
         public val headers: Http3Headers,
         copied: ConnectRejected?,
     ) : Http3Exception("CONNECT rejected with status $status", copied) {
-        /** Extended CONNECT answered with [status] and [headers]. */
+        /** Extended CONNECT answered with `status` and `headers`. */
         public constructor(status: Int, headers: Http3Headers) : this(status, headers, null)
 
         /**
