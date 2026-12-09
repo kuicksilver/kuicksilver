@@ -27,7 +27,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   file has `localhost` for 127.0.0.1 only, so the IPv6 query the engine makes on its own (RFC 8305 section 3) went to the
   network's DNS server: a connection to `localhost` waited up to 50 ms for that answer and would have tried an address it
   named, and a refused one failed only once the answer was in, with `ConnectTimeoutException` when it took longer than
-  the connect timeout. A resolver of your own (`network { dns }`) is still asked for these names.
+  the connect timeout. On the JVM, a resolver the application installed in the JDK (`InetAddressResolverProvider`,
+  `jdk.net.hosts.file`) is no longer asked for these names either; a resolver of your own (`network { dns }`) still is.
 - Kotlin/Native TCP (Apple, Linux): the last close of a socket whose connect never completed, which 0.3.0-rc1 moved
   off the selector's thread, no longer runs on `Dispatchers.IO`. On macOS and iOS with a network content filter each
   such close waits 1 s in the kernel, and the read and write loops of every socket run on the 64 threads of
