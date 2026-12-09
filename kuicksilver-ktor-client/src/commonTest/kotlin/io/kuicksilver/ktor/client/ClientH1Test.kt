@@ -63,6 +63,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.concurrent.atomics.AtomicInt
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -76,6 +79,7 @@ import io.ktor.server.sse.sse as serverSse
 import io.ktor.server.websocket.WebSockets as ServerWebSockets
 import io.ktor.server.websocket.webSocket as serverWebSocket
 
+@OptIn(ExperimentalAtomicApi::class)
 class ClientH1Test {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
@@ -105,8 +109,17 @@ class ClientH1Test {
      */
     @Test fun cleartextThePolicyIsAskedAboutTheAddressANumericHostNames() =
         clientTest {
-            var served = 0
-            val (server, port) = testServer(plain = true) { routing { get("/") { call.respondText("ok").also { served++ } } } }
+            val served = AtomicInt(0)
+            val (server, port) =
+                testServer(plain = true) {
+                    routing {
+                        get("/") {
+                            // counted before the response: the client reads the body while this handler still runs
+                            served.incrementAndFetch()
+                            call.respondText("ok")
+                        }
+                    }
+                }
             try {
                 testClient(engine = { proxies { resolver = ProxyResolvers.None } }).use { client ->
                     val engine = client.engine as KuicksilverEngine
@@ -121,7 +134,7 @@ class ClientH1Test {
                     engine.h1.cleartextPermitted = { host -> host != "127.0.0.1" }
                     val e = assertFailsWith<kotlinx.io.IOException> { client.get("http://127.1:$port/") }
                     assertEquals("CLEARTEXT communication to 127.0.0.1 not permitted by network security policy", e.message)
-                    assertEquals(2, served)
+                    assertEquals(2, served.load())
                 }
             } finally {
                 server.stop(100, 500)
