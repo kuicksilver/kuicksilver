@@ -1008,13 +1008,15 @@ class ClientCoalescingTest {
      * server's FIN went out, so the server's finish() fails with that code. Forced here: the server finishes only once the
      * client dropped the 421 ([dropped], completed by the client's hook after it stopped the stream), and that finish may
      * fail. Before, finish() ran at once and its failure, when the client won the race, failed the whole test.
+     *
+     * Nothing between the head and that finish may throw (see [h3MisdirectingServer]): respond() has sent the head when
+     * it returns, so the writer's channel is not flushed here either.
      */
     private suspend fun answer421AfterTheClientDroppedIt(
         r: io.kuicksilver.http3.Http3ServerRequest,
         dropped: kotlinx.coroutines.CompletableDeferred<Unit>,
     ) {
         val w = r.respond(421)
-        w.output.flush()
         withTimeout(20.seconds) { dropped.await() }
         runCatching { w.finish() }
     }
@@ -1359,6 +1361,55 @@ class ClientCoalescingTest {
         }
 
     /**
+     * The order behind "H3_NO_ERROR from Peer" in [negative_h3ABodyWrittenAsThe421IsHandledIsRepeatedWholeOrNotAtAll] (two
+     * Windows CI runs; their traces name no origin, and forcing this order gives the same failure): the client took the
+     * 421's head, found its body consumed and failed the call, and the test closed it, all before the raw server's handler
+     * went on after respond(); the client's close (H3_NO_ERROR, RFC 9114 section 5.2) had ended the response's channel by
+     * then. Forced here: the handler waits after the head until the server saw the client's close and the response's
+     * channel ended with it. The handler still runs to its end, and the test passes: the call failed with H3BodyConsumed,
+     * which is all the client is asked for. Before, the handler's flush of the response's channel threw the connection's
+     * end into the test.
+     */
+    @Test fun h3AClientGoneAfterThe421sHeadDoesNotFailTheRawServer() {
+        val seen = kotlinx.coroutines.CompletableDeferred<Throwable>()
+        val ended = kotlinx.coroutines.CompletableDeferred<Unit>()
+        h3MisdirectingServer(
+            afterThe421sHead = { conn, w ->
+                withTimeout(20.seconds) {
+                    seen.complete(conn.closed.await())
+                    // the connection's end cancels the response's pump, which ends the writer's channel with the connection's
+                    // reason (no event marks that): from then on a write or flush of it throws that reason
+                    while (!w.output.isClosedForWrite) kotlinx.coroutines.yield()
+                }
+            },
+            the421Ended = { ended.complete(Unit) },
+        ) { port ->
+            client(discovery = Http3Discovery.H3Only).use { c ->
+                c.h3("https://a.wild.test:$port/")
+                val body =
+                    io.ktor.utils.io
+                        .ByteChannel()
+                engine(c).h3.misdirectedForTest = { mark ->
+                    body.writeStringUtf8("a streamed body")
+                    body.flushAndClose()
+                    // the sender takes a byte before the decision: the body is consumed, and the call fails without a repeat
+                    withTimeout(10.seconds) { assertNotNull(assertNotNull(mark).touchedForTest).await() }
+                }
+                assertFailsWith<H3BodyConsumed> { c.post("https://b.wild.test:$port/echo") { setBody(body) } }
+            }
+            val end = withTimeout(20.seconds) { seen.await() }
+            assertTrue(
+                end is io.kuicksilver.http3.Http3Exception.Protocol &&
+                    end.initiator == io.kuicksilver.quic.Initiator.Peer &&
+                    end.streamId == null &&
+                    end.h3Code == io.kuicksilver.http3.Http3ErrorCode.NO_ERROR,
+                "the server saw the client's H3_NO_ERROR close of the connection: $end",
+            )
+            withTimeout(20.seconds) { ended.await() }
+        }
+    }
+
+    /**
      * The order a loaded runner met: the engine's 421 and its STOP_SENDING (H3_NO_ERROR) come while the client flushes b's head on
      * a's connection ([h3StopOnAnotherOriginsConnection] holds the flush until the stop closed the stream's output), so no
      * sender is started; the application then writes its whole body while the 421 is handled. Not a byte was taken (no
@@ -1404,61 +1455,75 @@ class ClientCoalescingTest {
      * STOP_SENDING comes before the client drops the 421, so the request's head never meets one and its sender always
      * starts. Any other POST (the repeat on b's own connection) is echoed as "host|body", any GET answered "ok". Runs
      * [test] with the server's port.
+     *
+     * respond() has sent the 421's head when it returns, and from the head on the client may be gone: it drops the answer,
+     * fails or repeats the call, and the test closes it, which closes the connection with H3_NO_ERROR (RFC 9114 section
+     * 5.2). That close ends the response's channel with the connection's reason, and whatever the handler does with the
+     * response after the head then reports it: rightly so, and never a failure of the test, so nothing after the head may
+     * throw here. Before, the handler flushed the writer's (empty) channel after respond(), and when the client's close
+     * came first, that flush failed the whole test with "H3_NO_ERROR from Peer". [afterThe421sHead] runs between the head
+     * and the rest ([h3AClientGoneAfterThe421sHeadDoesNotFailTheRawServer] holds the handler there until the client is
+     * gone), [the421Ended] once the handler is through.
      */
-    private fun h3MisdirectingServer(test: suspend (Int) -> Unit) =
-        h3Test {
-            val tls =
-                io.kuicksilver.tls.tlsConfig(io.kuicksilver.tls.TlsRole.Server) {
-                    alpn = listOf("h3")
-                    identity = ClientFixtures.identity()
-                }
-            val ep =
-                io.kuicksilver.http3.Http3Endpoint.bind(
-                    io.ktor.network.sockets
-                        .InetSocketAddress("127.0.0.1", 0),
-                    io.kuicksilver.quic.QuicEndpointConfig
-                        .Builder()
-                        .apply {
-                            server =
-                                io.kuicksilver.quic.QuicServerConfig
-                                    .Builder(tls)
-                                    .build()
-                        }.build(),
-                )
-            kotlinx.coroutines.coroutineScope {
-                val serving =
-                    launch {
-                        while (true) {
-                            val conn = ep.accept()
-                            launch {
-                                var firstHost: String? = null
-                                while (true) {
-                                    val r = runCatching { conn.acceptRequest() }.getOrNull() ?: break
-                                    val host = r.authority.orEmpty().substringBefore(':')
-                                    if (firstHost == null) firstHost = host
-                                    val misdirected = firstHost == "a.wild.test" && host == "b.wild.test"
-                                    launch {
-                                        when {
-                                            misdirected -> {
-                                                val w = r.respond(421)
-                                                w.output.flush()
-                                                runCatching { r.body.readBuffer() }
-                                                runCatching { w.finish() }
-                                            }
+    private fun h3MisdirectingServer(
+        afterThe421sHead: suspend (io.kuicksilver.http3.Http3Connection, io.kuicksilver.http3.Http3ResponseWriter) -> Unit = { _, _ -> },
+        the421Ended: () -> Unit = {},
+        test: suspend (Int) -> Unit,
+    ) = h3Test {
+        val tls =
+            io.kuicksilver.tls.tlsConfig(io.kuicksilver.tls.TlsRole.Server) {
+                alpn = listOf("h3")
+                identity = ClientFixtures.identity()
+            }
+        val ep =
+            io.kuicksilver.http3.Http3Endpoint.bind(
+                io.ktor.network.sockets
+                    .InetSocketAddress("127.0.0.1", 0),
+                io.kuicksilver.quic.QuicEndpointConfig
+                    .Builder()
+                    .apply {
+                        server =
+                            io.kuicksilver.quic.QuicServerConfig
+                                .Builder(tls)
+                                .build()
+                    }.build(),
+            )
+        kotlinx.coroutines.coroutineScope {
+            val serving =
+                launch {
+                    while (true) {
+                        val conn = ep.accept()
+                        launch {
+                            var firstHost: String? = null
+                            while (true) {
+                                val r = runCatching { conn.acceptRequest() }.getOrNull() ?: break
+                                val host = r.authority.orEmpty().substringBefore(':')
+                                if (firstHost == null) firstHost = host
+                                val misdirected = firstHost == "a.wild.test" && host == "b.wild.test"
+                                launch {
+                                    when {
+                                        misdirected -> {
+                                            // the head is out once respond() returned: no flush of the writer's
+                                            // channel, which fails once the client closed the connection
+                                            val w = r.respond(421)
+                                            afterThe421sHead(conn, w)
+                                            runCatching { r.body.readBuffer() }
+                                            runCatching { w.finish() }
+                                            the421Ended()
+                                        }
 
-                                            r.method == "POST" -> {
-                                                val text = r.body.readBuffer().readString()
-                                                r.respond(200).apply {
-                                                    output.writeFully("$host|$text".encodeToByteArray())
-                                                    finish()
-                                                }
+                                        r.method == "POST" -> {
+                                            val text = r.body.readBuffer().readString()
+                                            r.respond(200).apply {
+                                                output.writeFully("$host|$text".encodeToByteArray())
+                                                finish()
                                             }
+                                        }
 
-                                            else -> {
-                                                r.respond(200).apply {
-                                                    output.writeFully("ok".encodeToByteArray())
-                                                    finish()
-                                                }
+                                        else -> {
+                                            r.respond(200).apply {
+                                                output.writeFully("ok".encodeToByteArray())
+                                                finish()
                                             }
                                         }
                                     }
@@ -1466,14 +1531,15 @@ class ClientCoalescingTest {
                             }
                         }
                     }
-                try {
-                    test(ep.localAddress.port)
-                } finally {
-                    serving.cancel()
-                    ep.close()
                 }
+            try {
+                test(ep.localAddress.port)
+            } finally {
+                serving.cancel()
+                ep.close()
             }
         }
+    }
 
     /** A content that opens a new channel per readFrom() (as a file's does): the channels it opened. */
     private class FreshChannels : io.ktor.http.content.OutgoingContent.ReadChannelContent() {
