@@ -6,42 +6,112 @@
 <title>Ktor server engine - Kuicksilver 0.3.0-SNAPSHOT</title>
 <meta name="robots" content="noindex">
 <style>
-:root { --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --code: #f6f8fa; --link: #0969da; }
+:root { --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --code: #f6f8fa; --link: #0969da; --hi: #ddf4ff;
+  --k: #cf222e; --s: #0a3069; --c: #6e7781; --n: #0550ae; --a: #8250df; --p: #953800; --v: #116329; --t: #116329; }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --code: #151b23; --link: #4493f8; }
+  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --code: #151b23; --link: #4493f8; --hi: #12263f;
+    --k: #ff7b72; --s: #a5d6ff; --c: #9198a1; --n: #79c0ff; --a: #d2a8ff; --p: #ffa657; --v: #7ee787; --t: #7ee787; }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI",
   "Noto Sans", Helvetica, Arial, sans-serif; }
 a { color: var(--link); }
-header { border-bottom: 1px solid var(--line); padding: 12px 16px; display: flex; gap: 16px; flex-wrap: wrap; align-items: baseline; }
-header .name { font-weight: 600; color: var(--fg); text-decoration: none; }
-header .version { color: var(--muted); }
-.layout { display: flex; max-width: 1280px; margin: 0 auto; }
-nav.pages { flex: 0 0 220px; padding: 16px; border-right: 1px solid var(--line); }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.skip { position: absolute; left: -9999px; top: 8px; z-index: 30; background: var(--bg); padding: 8px 12px; border: 2px solid var(--link); }
+.skip:focus { left: 16px; }
+header { border-bottom: 1px solid var(--line); padding: 10px 16px; display: flex; gap: 8px 16px; flex-wrap: wrap; align-items: center; }
+header .name { font-weight: 600; font-size: 18px; color: var(--fg); text-decoration: none; }
+header .version, details.versions summary { color: var(--muted); font-size: 14px; border: 1px solid var(--line);
+  border-radius: 6px; padding: 1px 8px; }
+header nav.site { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+header nav.site a { text-decoration: none; }
+header nav.site a[aria-current] { color: var(--fg); font-weight: 600; }
+details.versions { position: relative; }
+details.versions summary { cursor: pointer; }
+details.versions ul { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 240px; max-height: 70vh;
+  overflow: auto; margin: 0; padding: 4px 0; list-style: none; background: var(--bg); border: 1px solid var(--line);
+  border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+details.versions li a { display: flex; gap: 8px; align-items: center; padding: 4px 12px; text-decoration: none; }
+details.versions li a[aria-current] { background: var(--hi); font-weight: 600; }
+details.versions li.all { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
+.badge { font-size: 12px; line-height: 1.5; border: 1px solid currentColor; border-radius: 999px; padding: 0 8px; white-space: nowrap; }
+.badge.final { color: #1a7f37; } .badge.prerelease { color: #9a6700; } .badge.dev { color: #8250df; }
+.badge.snapshot { color: var(--muted); } .badge.latest { color: var(--link); }
+@media (prefers-color-scheme: dark) { .badge.final { color: #3fb950; } .badge.prerelease { color: #d29922; } .badge.dev { color: #bc8cff; } }
+.search { position: relative; margin-left: auto; }
+.search input { font: inherit; font-size: 14px; width: 240px; max-width: 100%; padding: 4px 8px; color: var(--fg);
+  background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.results { position: absolute; z-index: 20; right: 0; top: calc(100% + 4px); width: min(480px, 92vw); max-height: 70vh;
+  overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+.results ul { list-style: none; margin: 0; padding: 4px 0; }
+.results a { display: block; padding: 6px 12px; color: var(--fg); text-decoration: none; }
+.results a:hover, .results a:focus { background: var(--hi); }
+.results .sub { display: block; color: var(--muted); font-size: 90%; }
+.results p { margin: 0; padding: 8px 12px; color: var(--muted); }
+.layout { display: flex; max-width: 1440px; margin: 0 auto; }
+nav.pages { flex: 0 0 250px; padding: 16px; border-right: 1px solid var(--line); position: sticky; top: 0; align-self: flex-start;
+  max-height: 100vh; overflow: auto; font-size: 15px; }
+nav.pages summary { display: none; }
+nav.pages details:not([open]) > summary { display: list-item; cursor: pointer; font-weight: 600; }
 nav.pages ul { list-style: none; padding: 0; margin: 0; }
-nav.pages li { margin: 4px 0; }
-nav.pages .current { font-weight: 600; }
-main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; }
+nav.pages li { margin: 2px 0; }
+nav.pages a { display: block; padding: 2px 8px; border-radius: 4px; text-decoration: none; overflow-wrap: anywhere; }
+nav.pages a[aria-current], nav.pages .current a { background: var(--hi); color: var(--fg); font-weight: 600; }
+nav.pages .group { display: block; margin: 16px 0 4px; padding: 0 8px; font-size: 12px; font-weight: 600; letter-spacing: .04em;
+  text-transform: uppercase; color: var(--muted); }
+main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; overflow-wrap: break-word; }
+main.landing { max-width: 960px; margin: 0 auto; }
+aside.toc { flex: 0 0 230px; padding: 24px 16px; position: sticky; top: 0; align-self: flex-start; max-height: 100vh;
+  overflow: auto; font-size: 14px; }
+aside.toc .title { font-weight: 600; margin: 0 0 8px; }
+aside.toc ul { list-style: none; padding: 0; margin: 0; }
+aside.toc li.h3 { padding-left: 12px; }
+aside.toc a { display: block; padding: 2px 0; color: var(--muted); text-decoration: none; overflow-wrap: anywhere; }
+aside.toc a:hover { color: var(--link); }
 pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 85%; }
 pre { background: var(--code); padding: 12px 16px; overflow-x: auto; border-radius: 6px; }
+pre code { font-size: inherit; }
 :not(pre) > code { background: var(--code); padding: 0.1em 0.3em; border-radius: 4px; }
+.codeblock { position: relative; }
+.copy { position: absolute; top: 6px; right: 6px; font-family: inherit; font-size: 12px; line-height: 1.5; padding: 2px 8px; color: var(--muted); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 4px; cursor: pointer; opacity: 0; }
+.codeblock:hover .copy, .copy:focus { opacity: 1; }
+@media (hover: none) { .copy { opacity: 1; } }
+.tok-k { color: var(--k); } .tok-s { color: var(--s); } .tok-c { color: var(--c); font-style: italic; } .tok-n { color: var(--n); }
+.tok-a { color: var(--a); } .tok-p { color: var(--p); } .tok-v { color: var(--v); } .tok-t { color: var(--t); }
 table { border-collapse: collapse; display: block; overflow-x: auto; }
 th, td { border: 1px solid var(--line); padding: 6px 12px; vertical-align: top; }
+th { text-align: left; }
 blockquote { margin: 0; padding: 0 16px; color: var(--muted); border-left: 4px solid var(--line); }
 li.task { list-style: none; }
 h1, h2, h3 { line-height: 1.25; }
+h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
+.anchor { margin-left: 6px; color: var(--muted); text-decoration: none; opacity: 0; }
+h2:hover .anchor, h3:hover .anchor, h4:hover .anchor, .anchor:focus { opacity: 1; }
+nav.pager { display: flex; gap: 16px; margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line); }
+nav.pager a { flex: 1 1 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; text-decoration: none; overflow-wrap: anywhere; }
+nav.pager a span { display: block; font-size: 12px; color: var(--muted); }
+nav.pager a[rel=next] { text-align: right; margin-left: auto; }
+.pitch { font-size: 20px; color: var(--muted); }
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 24px; }
+.button { display: inline-block; padding: 8px 16px; border: 1px solid var(--line); border-radius: 6px; font-weight: 600; text-decoration: none; }
+.button.primary { background: var(--link); border-color: var(--link); color: var(--bg); }
 .snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px 16px; }
 @media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } }
-h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
-@media (max-width: 760px) { .layout { display: block; } nav.pages { border-right: 0; border-bottom: 1px solid var(--line); }
-  main { padding: 16px; } }
+@media (max-width: 1100px) { aside.toc { display: none; } }
+@media (max-width: 760px) { .layout { display: block; }
+  nav.pages { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--line); }
+  nav.pages summary { display: list-item; cursor: pointer; font-weight: 600; }
+  main { padding: 16px; } .search { margin-left: 0; width: 100%; } .search input { width: 100%; } }
 </style>
 </head>
-<body>
-<header><a class="name" href="../../index.html">Kuicksilver</a><span class="version">0.3.0-SNAPSHOT</span><a href="../../index.html">Home</a> <a href="../guide/index.html">Guide</a> <a href="../api/index.html">API reference</a></header>
-<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>a55ac80097566a84fe18df128b08ea02cb0b46fc</code> (2026-12-08T13:41:06Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
-<div class="layout"><nav class="pages"><ul><li><a href="index.html">Guide</a></li><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li><li class="current"><a href="server.html">Ktor server engine</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="zero-rtt.html">0-RTT</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="glossary.html">Glossary</a></li><li><a href="configuration.html">Configuration reference</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul></nav><main>
+<body data-copy="Copy" data-copied="Copied" data-noresults="No results" data-anchor="Link to this section">
+<a class="skip" href="#content">Skip to content</a>
+<header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>dev</summary><ul><li><a href="../../dev/guide/server.html" aria-current="true"><span>dev</span><span class="badge dev">dev</span></a></li><li><a href="../../0.3.0-rc1/guide/server.html"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><a href="../guide/index.html" aria-current="true">Guide</a><a href="../api/index.html">API reference</a><!--ksl:verify--><a href="../verify/index.html">How we verify</a><!--/ksl:verify--><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div></header>
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>fddae3c01c893a5048822eed800614a520ca2938</code> (2026-12-09T10:47:42Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html" aria-current="page">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html">Configuration reference</a></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
 <h1 id="ktor-server-engine">Ktor server engine</h1>
 <p><strong>What this page is for.</strong> What <code>embeddedServer(Kuicksilver)</code> serves and how: the TLS connector, connection
 limits, HTTP/3 and HTTP/2 on the server, h2c, turning HTTP/3 off, the CONNECT-UDP proxy and a graceful stop.</p>
@@ -60,24 +130,24 @@ server</a>; WebSockets and WebTransport in <a href="realtime.html">WebSockets, s
 <code>tlsConnector { port = 443 }</code>. The recipes for common deployments, all stable: pick the lines that fit yours, not all
 of them (the two per-IP limits answer opposite situations):</p>
 <pre><code class="language-kotlin">embeddedServer(Kuicksilver, configure = {
-    http3 { endpoint { maxConnectionsPerIp = null } } // behind a NAT or kube-proxy
-    tcp { maxConnectionsPerIp = 256 } // facing the internet directly
-    tlsConnector { proxyProtocol { trust(&quot;10.0.0.0/8&quot;) } } // behind an L4 load balancer
-    tls { versions = TlsVersions.Tls12And13 } // old clients without TLS 1.3
+    http3 { endpoint { maxConnectionsPerIp = <span class="tok-k">null</span> } } <span class="tok-c">// behind a NAT or kube-proxy</span>
+    tcp { maxConnectionsPerIp = <span class="tok-n">256</span> } <span class="tok-c">// facing the internet directly</span>
+    tlsConnector { proxyProtocol { trust(<span class="tok-s">"10.0.0.0/8"</span>) } } <span class="tok-c">// behind an L4 load balancer</span>
+    tls { versions = TlsVersions.Tls12And13 } <span class="tok-c">// old clients without TLS 1.3</span>
 }, module = Application::module)
 </code></pre>
 <p>With the certificate in memory and a route of its own:</p>
-<pre><code class="language-kotlin">val server = embeddedServer(Kuicksilver, configure = {
-    tls { identity = TlsIdentity.fromPem(chainPem, keyPem.toCharArray()) }   // the key array is zeroed after import
+<pre><code class="language-kotlin"><span class="tok-k">val</span> server = embeddedServer(Kuicksilver, configure = {
+    tls { identity = TlsIdentity.fromPem(chainPem, keyPem.toCharArray()) }   <span class="tok-c">// the key array is zeroed after import</span>
     tlsConnector {
-        port = 443   // no host: every interface, IPv6 and IPv4
+        port = <span class="tok-n">443</span>   <span class="tok-c">// no host: every interface, IPv6 and IPv4</span>
     }
 }) {
     routing {
-        get(&quot;/&quot;) { call.respondText(&quot;hello&quot;) }
+        get(<span class="tok-s">"/"</span>) { call.respondText(<span class="tok-s">"hello"</span>) }
     }
 }
-server.start(wait = true)
+server.start(wait = <span class="tok-k">true</span>)
 </code></pre>
 <ul>
 <li>A <code>tlsConnector</code> serves HTTP/2 and HTTP/1.1 over TLS on TCP; for HTTP/1.1 Ktor's HTTP/1.1 parser (<code>ktor-http-cio</code>) and a copy of the CIO
@@ -155,7 +225,7 @@ and waits for running calls (HTTP/1.1, HTTP/2 and HTTP/3) until the grace period
 <li>Optional whitespace around a response header value is trimmed before the value goes out over HTTP/3 (field values
 carry none); a value HTTP/3 cannot carry (a character above U+00FF, or a control character other than tab) fails the call and resets its stream.</li>
 </ul>
-<h2 id="connection-limits">Connection limits</h2>
+<h2 id="connection-limits">Connection limits <a class="anchor" href="#connection-limits" aria-label="Link to this section">#</a></h2>
 <p>Each TCP connector holds at most <code>tcp { maxConnections }</code> (10,000) connections at once, and, when it is set, at most
 <code>tcp { maxConnectionsPerIp }</code> (null, off, by default) from one client address, HTTP/1.1 and HTTP/2 alike. A
 connection counts from <code>accept</code> (its TLS handshake included) until its socket is released (a socket whose release hangs
@@ -193,7 +263,7 @@ NAT or <code>kube-proxy</code> turn the per-address one off (<code>maxConnection
 warning that says so, then one at most every 5 minutes (<a href="deployment.html#quic-connection-limits">deployment guide</a>);
 <code>engine.http3Stats</code> counts the clients they refused.</li>
 </ul>
-<h2 id="http3-on-the-server">HTTP/3 on the server</h2>
+<h2 id="http3-on-the-server">HTTP/3 on the server <a class="anchor" href="#http3-on-the-server" aria-label="Link to this section">#</a></h2>
 <p>Every TLS connector also serves HTTP/3 on UDP on the same port number; the two sockets are bound as a pair, so with
 <code>port = 0</code> both share the resolved port (<code>resolvedConnectors()</code> lists the TCP connectors). The OS
 picks the TCP port first, so its UDP twin may be taken: the pair is then bound again on a new port, up to 16 times,
@@ -228,7 +298,7 @@ HTTP/1.1 only, without <code>Alt-Svc</code>. A <code>tlsConnector</code> with an
 identity of each QUIC handshake (<a href="engine-tls.html#certificate-per-name-sni">Certificate per name</a>).</p>
 <p>Running it in production (UDP in firewalls, Docker and Kubernetes, load balancers, kernel buffers, checking that clients
 arrive over HTTP/3): <a href="deployment.html">Deploying the HTTP/3 server</a>.</p>
-<h2 id="http2-on-the-server">HTTP/2 on the server</h2>
+<h2 id="http2-on-the-server">HTTP/2 on the server <a class="anchor" href="#http2-on-the-server" aria-label="Link to this section">#</a></h2>
 <p>On by default; turn it off with <code>http2 { enabled = false }</code> for a middlebox that breaks it (<code>EngineMain</code> key
 <code>kuicksilver.http2.enabled = false</code>). Every TLS connector offers <code>h2</code> before <code>http/1.1</code> in ALPN, so a client that offers
 both (browsers, OkHttp, the JDK's client, curl, the Kuicksilver client) gets HTTP/2 (RFC 9113), where 0.2 gave it
@@ -238,14 +308,14 @@ their own opt-in (<a href="#h2c-on-the-server">h2c on the server</a>); without i
 <code>505 HTTP Version Not Supported</code>. HTTP/2 runs over
 TLS 1.3, and over TLS 1.2 on a connector that allows it (<a href="engine-tls.html#tls-12-on-the-server">TLS 1.2 on the server</a>; RFC 9113
 section 9.2).</p>
-<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
-val server = embeddedServer(Kuicksilver, configure = {
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-k">val</span> server = embeddedServer(Kuicksilver, configure = {
     tlsConnector {
-        tls { this.identity = identity }
-        port = 443
+        tls { <span class="tok-k">this</span>.identity = identity }
+        port = <span class="tok-n">443</span>
     }
     http2 {
-        settings { maxConcurrentStreams = 50 }  // windows and flood limits are Http2Settings.Builder's
+        settings { maxConcurrentStreams = <span class="tok-n">50</span> }  <span class="tok-c">// windows and flood limits are Http2Settings.Builder's</span>
     }
 }, module = Application::module)
 </code></pre>
@@ -305,16 +375,16 @@ addresses (<code>externalTrafficPolicy: Cluster</code>) or a TCP proxy such as H
 address, and one flooder would lock them all out.</p>
 <p>The server passes h2spec 2.6.0 (all 146 cases, <code>tools/interop/h2spec.sh</code>, over TLS and over h2c), with its default
 configuration. HTTP/2 is on by default since 0.3.0; its tuning API is experimental.</p>
-<h2 id="h2c-on-the-server">h2c on the server</h2>
-<p>HTTP/2 over cleartext TCP with prior knowledge (h2c, RFC 9113 section 3.3; experimental, off by default; <a href="https://github.com/kuicksilver/kuicksilver/blob/a55ac80097566a84fe18df128b08ea02cb0b46fc/docs/adr/0018-h2c-and-coalescing-in-030.md">ADR-0018</a>)
+<h2 id="h2c-on-the-server">h2c on the server <a class="anchor" href="#h2c-on-the-server" aria-label="Link to this section">#</a></h2>
+<p>HTTP/2 over cleartext TCP with prior knowledge (h2c, RFC 9113 section 3.3; experimental, off by default; <a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/docs/adr/0018-h2c-and-coalescing-in-030.md">ADR-0018</a>)
 is for a server behind a TLS-terminating proxy or load balancer, inside a service mesh whose sidecar does the TLS, and
 for gRPC between services: the hop from the proxy to the server keeps HTTP/2's multiplexing instead of falling back to
 HTTP/1.1. It is turned on per plain connector:</p>
-<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
-val server = embeddedServer(Kuicksilver, configure = {
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-k">val</span> server = embeddedServer(Kuicksilver, configure = {
     plainConnector {
-        port = 8080
-        h2c = H2cMode.WithHttp11      // HTTP/1.1 and h2c (prior knowledge) on this cleartext port; H2cMode.Only: h2c alone
+        port = <span class="tok-n">8080</span>
+        h2c = H2cMode.WithHttp11      <span class="tok-c">// HTTP/1.1 and h2c (prior knowledge) on this cleartext port; H2cMode.Only: h2c alone</span>
     }
 }, module = Application::module)
 </code></pre>
@@ -343,21 +413,21 @@ on a plain connection (RFC 9110 section 7.4): 421, unless the connector's client
 <p><strong>Cleartext.</strong> Nothing authenticates the client or protects the bytes (CWE-319): serve h2c only behind a trusted network
 or proxy (a loopback hop, a private network, a sidecar that does mTLS), never on a port the internet reaches. When the
 front is an HTTP/1.1 proxy that turns requests into h2c, the server's HTTP/2 message checks (connection-specific fields,
-<code>content-length</code> against the content) reject what would smuggle a second request (<a href="https://github.com/kuicksilver/kuicksilver/blob/a55ac80097566a84fe18df128b08ea02cb0b46fc/docs/spec/threat-model.md#3-23-1-h2c">threat model 3.23.1</a>).</p>
-<h2 id="turning-http3-off-on-the-server">Turning HTTP/3 off on the server</h2>
+<code>content-length</code> against the content) reject what would smuggle a second request (<a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/docs/spec/threat-model.md#3-23-1-h2c">threat model 3.23.1</a>).</p>
+<h2 id="turning-http3-off-on-the-server">Turning HTTP/3 off on the server <a class="anchor" href="#turning-http3-off-on-the-server" aria-label="Link to this section">#</a></h2>
 <p>A running server can stop advertising HTTP/3, or take it out of service, without a restart: set
 <code>engine.http3Advertising</code> (experimental) from wherever your remote configuration arrives — a config poll, an admin
 endpoint, a feature flag.</p>
-<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
-val server = embeddedServer(Kuicksilver, configure = {
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-k">val</span> server = embeddedServer(Kuicksilver, configure = {
     tlsConnector {
-        tls { this.identity = identity }
-        port = 443
+        tls { <span class="tok-k">this</span>.identity = identity }
+        port = <span class="tok-n">443</span>
     }
 }, module = Application::module)
-// later, when the remote configuration says so: clients fall back to HTTP/2 or HTTP/1.1 over TLS
+<span class="tok-c">// later, when the remote configuration says so: clients fall back to HTTP/2 or HTTP/1.1 over TLS</span>
 server.engine.http3Advertising = Http3Advertising.Drain
-// and when the incident is over
+<span class="tok-c">// and when the incident is over</span>
 server.engine.http3Advertising = Http3Advertising.On
 </code></pre>
 <table>
@@ -436,18 +506,18 @@ every instance.</li>
 <p>Before maintenance, wait for the drained connections to go before you stop the server or block UDP. <code>engine.http3Stats</code>
 counts them (<code>connectionsActive</code>, every HTTP/3 connection the listeners still hold, closing ones included); since <code>Drain</code>
 has no deadline of its own, give the wait one:</p>
-<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
 server.engine.http3Advertising = Http3Advertising.Drain
-// wait until the HTTP/3 connections are gone, or for 10 minutes at most (Drain has no deadline of its own)
-withTimeoutOrNull(10.minutes) {
-    while (server.engine.http3Stats.sumOf { it.connectionsActive } &gt; 0) delay(1.seconds)
+<span class="tok-c">// wait until the HTTP/3 connections are gone, or for 10 minutes at most (Drain has no deadline of its own)</span>
+withTimeoutOrNull(<span class="tok-n">10</span>.minutes) {
+    <span class="tok-k">while</span> (server.engine.http3Stats.sumOf { it.connectionsActive } &gt; <span class="tok-n">0</span>) delay(<span class="tok-n">1</span>.seconds)
 }
-// now the maintenance; afterwards:
+<span class="tok-c">// now the maintenance; afterwards:</span>
 server.engine.http3Advertising = Http3Advertising.On
 </code></pre>
 <p>What is left when the deadline passes is a long-lived stream (a WebSocket or WebTransport session over HTTP/3): end it
 in the application, or let the server's <a href="#graceful-stop">graceful stop</a> cut it.</p>
-<h2 id="connect-udp-over-http3-experimental">CONNECT-UDP over HTTP/3 (experimental)</h2>
+<h2 id="connect-udp-over-http3-experimental">CONNECT-UDP over HTTP/3 (experimental) <a class="anchor" href="#connect-udp-over-http3-experimental" aria-label="Link to this section">#</a></h2>
 <p>With <code>http3 { connectUdp = true }</code> the HTTP/3 listener takes CONNECT-UDP requests (RFC 9298, MASQUE: an Extended CONNECT with
 <code>:protocol</code> <code>connect-udp</code>) into Ktor's pipeline, and a <code>connectUdp(proxy)</code> route serves them with a <code>UdpProxy</code> of
 <code>kuicksilver-http3</code> (<a href="http3.html#connect-udp-experimental">HTTP/3, CONNECT-UDP</a>): the proxy reads the target from the path
@@ -459,20 +529,20 @@ takes gets Ktor's 404, and one another route answers with a 2xx gets 501, since 
 <code>UdpProxy</code> (its limits count the tunnels of every request) and put it behind authentication: &quot;HTTP servers that support
 UDP proxying ought to restrict its use to authenticated users&quot; (RFC 9298 section 7); a 401 or 407 from a check in front
 of it goes out as it is. The proxy's configuration is code (a filter, a resolver), so it has no configuration-file key.</p>
-<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
-val proxyServer = embeddedServer(Kuicksilver, configure = {
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-k">val</span> proxyServer = embeddedServer(Kuicksilver, configure = {
     tlsConnector {
-        tls { this.identity = identity }
-        port = 443
+        tls { <span class="tok-k">this</span>.identity = identity }
+        port = <span class="tok-n">443</span>
     }
-    http3 { connectUdp = true }
+    http3 { connectUdp = <span class="tok-k">true</span> }
 }) {
     routing {
-        connectUdp(UdpProxy())                     // behind your authentication; public targets only by default
+        connectUdp(UdpProxy())                     <span class="tok-c">// behind your authentication; public targets only by default</span>
     }
 }
 </code></pre>
-<h2 id="graceful-stop">Graceful stop</h2>
+<h2 id="graceful-stop">Graceful stop <a class="anchor" href="#graceful-stop" aria-label="Link to this section">#</a></h2>
 <p><code>stop(gracePeriodMillis, timeoutMillis)</code> stops accepting TCP connections, sends GOAWAY on every live HTTP/3 connection at
 once (RFC 9114 section 5.2) and shuts each HTTP/3 endpoint down with the same grace period
 (<a href="quic.html#graceful-shutdown">QUIC: Graceful shutdown</a>): a new QUIC client is refused at its first Initial with
@@ -499,6 +569,114 @@ after it began at most. As in Ktor's CIO engine, <code>stop(500, 500)</code> lea
 while the sockets cut at the grace deadline are still closing, so pass a <code>timeoutMillis</code> above the grace period where a
 restart binds the same port at once.</p>
 
-</main></div>
+<nav class="pager" aria-label="Previous and next page"><a rel="prev" href="client-proxies.html"><span>Previous</span>Proxies in the Ktor client</a><a rel="next" href="server-config-file.html"><span>Next</span>Configuration file (EngineMain)</a></nav>
+</main><aside class="toc"><nav aria-labelledby="toc-title"><p class="title" id="toc-title">On this page</p><ul><li class="h2"><a href="#connection-limits">Connection limits</a></li><li class="h2"><a href="#http3-on-the-server">HTTP/3 on the server</a></li><li class="h2"><a href="#http2-on-the-server">HTTP/2 on the server</a></li><li class="h2"><a href="#h2c-on-the-server">h2c on the server</a></li><li class="h2"><a href="#turning-http3-off-on-the-server">Turning HTTP/3 off on the server</a></li><li class="h2"><a href="#connect-udp-over-http3-experimental">CONNECT-UDP over HTTP/3 (experimental)</a></li><li class="h2"><a href="#graceful-stop">Graceful stop</a></li></ul></nav></aside></div>
+<script>
+(function () {
+  "use strict";
+  var d = document, b = d.body, each = function (s, f) { Array.prototype.forEach.call(d.querySelectorAll(s), f); };
+  var say = function (k, f) { return b.getAttribute("data-" + k) || f; };
+  if (navigator.clipboard) each("main pre", function (pre) {
+    var wrap = d.createElement("div"), btn = d.createElement("button");
+    wrap.className = "codeblock"; pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
+    btn.type = "button"; btn.className = "copy"; btn.setAttribute("aria-live", "polite"); btn.textContent = say("copy", "Copy");
+    btn.addEventListener("click", function () {
+      navigator.clipboard.writeText((pre.querySelector("code") || pre).textContent.replace(/\n$/, "")).then(function () {
+        btn.textContent = say("copied", "Copied");
+        setTimeout(function () { btn.textContent = say("copy", "Copy"); }, 1500);
+      });
+    });
+    wrap.appendChild(btn);
+  });
+  each("main h2[id], main h3[id]", function (h) {
+    if (h.querySelector(".anchor")) return;
+    var a = d.createElement("a");
+    a.className = "anchor"; a.href = "#" + h.id; a.setAttribute("aria-label", say("anchor", "Link to this section")); a.textContent = "#";
+    h.appendChild(d.createTextNode(" ")); h.appendChild(a);
+  });
+  var side = d.querySelector("details.sidebar");
+  if (side && window.matchMedia) {
+    // closed on a phone; opened again when the window grows past it (its summary is hidden there)
+    var narrow = window.matchMedia("(max-width: 760px)");
+    side.open = !narrow.matches;
+    var follow = function (e) { side.open = !e.matches; };
+    if (narrow.addEventListener) narrow.addEventListener("change", follow); else if (narrow.addListener) narrow.addListener(follow);
+  }
+  d.addEventListener("click", function (e) {
+    each("details.versions[open]", function (v) { if (!v.contains(e.target)) v.open = false; });
+  });
+  d.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") each("details.versions[open]", function (v) { v.open = false; v.querySelector("summary").focus(); });
+  });
+  var box = d.getElementById("ksl-search");
+  if (!box) return;
+  var input = d.getElementById("ksl-q"), out = d.getElementById("ksl-results"), root = box.getAttribute("data-root");
+  var index = null, loading = false;
+  box.hidden = false;
+  function show(on) { out.hidden = !on; input.setAttribute("aria-expanded", on ? "true" : "false"); }
+  function load() {
+    if (index || loading) return;
+    loading = true;
+    var s = d.createElement("script");
+    s.src = box.getAttribute("data-index");
+    s.onload = function () { index = window.kslSearchIndex || []; run(); };
+    s.onerror = function () { index = []; run(); };
+    d.head.appendChild(s);
+  }
+  function score(terms, strong, weak, extra) {
+    var s = 0;
+    for (var i = 0; i < terms.length; i++) {
+      var w = terms[i];
+      if (strong.indexOf(w) >= 0) s += 10; else if (extra && extra(w)) s += 3; else if (weak.indexOf(w) >= 0) s += 1; else return 0;
+    }
+    return s;
+  }
+  function run() {
+    var terms = input.value.toLowerCase().split(/\s+/).filter(Boolean), hits = [];
+    out.textContent = "";
+    if (!terms.length) return show(false);
+    index.forEach(function (p) {
+      var t = p.t.toLowerCase(), hs = p.h.map(function (h) { return h[1].toLowerCase(); });
+      var s = score(terms, t, (p.x || "").toLowerCase(), function (w) { return hs.some(function (h) { return h.indexOf(w) >= 0; }); });
+      if (s) hits.push({ s: s + 0.5, u: p.u, t: p.t, sub: "" });
+      p.h.forEach(function (h, j) {
+        var hsc = score(terms, hs[j], t);
+        if (hsc > terms.length) hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] });
+      });
+    });
+    hits.sort(function (a, c) { return c.s - a.s || (a.t + a.sub < c.t + c.sub ? -1 : a.t + a.sub > c.t + c.sub ? 1 : 0); });
+    if (!hits.length) {
+      var none = d.createElement("p"); none.textContent = say("noresults", "No results"); out.appendChild(none); return show(true);
+    }
+    var ul = d.createElement("ul");
+    hits.slice(0, 12).forEach(function (h) {
+      var li = d.createElement("li"), a = d.createElement("a"), st = d.createElement("strong");
+      a.href = root + h.u; st.textContent = h.t; a.appendChild(st);
+      if (h.sub) { var sub = d.createElement("span"); sub.className = "sub"; sub.textContent = h.sub; a.appendChild(sub); }
+      li.appendChild(a); ul.appendChild(li);
+    });
+    out.appendChild(ul); show(true);
+  }
+  input.addEventListener("focus", load);
+  input.addEventListener("input", function () { if (index) run(); else load(); });
+  input.addEventListener("keydown", function (e) {
+    var first = out.hidden ? null : out.querySelector("a");
+    if (e.key === "ArrowDown" && first) { e.preventDefault(); first.focus(); }
+    else if (e.key === "Enter" && first) { e.preventDefault(); location.href = first.href; }
+    else if (e.key === "Escape") { input.value = ""; show(false); }
+  });
+  out.addEventListener("keydown", function (e) {
+    var links = Array.prototype.slice.call(out.querySelectorAll("a")), i = links.indexOf(d.activeElement);
+    if (e.key === "ArrowDown" && i < links.length - 1) { e.preventDefault(); links[i + 1].focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); (i > 0 ? links[i - 1] : input).focus(); }
+    else if (e.key === "Escape") { show(false); input.focus(); }
+  });
+  d.addEventListener("click", function (e) { if (!box.contains(e.target)) show(false); });
+  d.addEventListener("keydown", function (e) {
+    var t = e.target.tagName;
+    if (e.key === "/" && t !== "INPUT" && t !== "TEXTAREA" && !e.target.isContentEditable) { e.preventDefault(); input.focus(); }
+  });
+})();
+</script>
 </body>
 </html>

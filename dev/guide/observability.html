@@ -6,42 +6,112 @@
 <title>Observability and diagnostics - Kuicksilver 0.3.0-SNAPSHOT</title>
 <meta name="robots" content="noindex">
 <style>
-:root { --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --code: #f6f8fa; --link: #0969da; }
+:root { --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --code: #f6f8fa; --link: #0969da; --hi: #ddf4ff;
+  --k: #cf222e; --s: #0a3069; --c: #6e7781; --n: #0550ae; --a: #8250df; --p: #953800; --v: #116329; --t: #116329; }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --code: #151b23; --link: #4493f8; }
+  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --code: #151b23; --link: #4493f8; --hi: #12263f;
+    --k: #ff7b72; --s: #a5d6ff; --c: #9198a1; --n: #79c0ff; --a: #d2a8ff; --p: #ffa657; --v: #7ee787; --t: #7ee787; }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI",
   "Noto Sans", Helvetica, Arial, sans-serif; }
 a { color: var(--link); }
-header { border-bottom: 1px solid var(--line); padding: 12px 16px; display: flex; gap: 16px; flex-wrap: wrap; align-items: baseline; }
-header .name { font-weight: 600; color: var(--fg); text-decoration: none; }
-header .version { color: var(--muted); }
-.layout { display: flex; max-width: 1280px; margin: 0 auto; }
-nav.pages { flex: 0 0 220px; padding: 16px; border-right: 1px solid var(--line); }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.skip { position: absolute; left: -9999px; top: 8px; z-index: 30; background: var(--bg); padding: 8px 12px; border: 2px solid var(--link); }
+.skip:focus { left: 16px; }
+header { border-bottom: 1px solid var(--line); padding: 10px 16px; display: flex; gap: 8px 16px; flex-wrap: wrap; align-items: center; }
+header .name { font-weight: 600; font-size: 18px; color: var(--fg); text-decoration: none; }
+header .version, details.versions summary { color: var(--muted); font-size: 14px; border: 1px solid var(--line);
+  border-radius: 6px; padding: 1px 8px; }
+header nav.site { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+header nav.site a { text-decoration: none; }
+header nav.site a[aria-current] { color: var(--fg); font-weight: 600; }
+details.versions { position: relative; }
+details.versions summary { cursor: pointer; }
+details.versions ul { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 240px; max-height: 70vh;
+  overflow: auto; margin: 0; padding: 4px 0; list-style: none; background: var(--bg); border: 1px solid var(--line);
+  border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+details.versions li a { display: flex; gap: 8px; align-items: center; padding: 4px 12px; text-decoration: none; }
+details.versions li a[aria-current] { background: var(--hi); font-weight: 600; }
+details.versions li.all { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
+.badge { font-size: 12px; line-height: 1.5; border: 1px solid currentColor; border-radius: 999px; padding: 0 8px; white-space: nowrap; }
+.badge.final { color: #1a7f37; } .badge.prerelease { color: #9a6700; } .badge.dev { color: #8250df; }
+.badge.snapshot { color: var(--muted); } .badge.latest { color: var(--link); }
+@media (prefers-color-scheme: dark) { .badge.final { color: #3fb950; } .badge.prerelease { color: #d29922; } .badge.dev { color: #bc8cff; } }
+.search { position: relative; margin-left: auto; }
+.search input { font: inherit; font-size: 14px; width: 240px; max-width: 100%; padding: 4px 8px; color: var(--fg);
+  background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.results { position: absolute; z-index: 20; right: 0; top: calc(100% + 4px); width: min(480px, 92vw); max-height: 70vh;
+  overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+.results ul { list-style: none; margin: 0; padding: 4px 0; }
+.results a { display: block; padding: 6px 12px; color: var(--fg); text-decoration: none; }
+.results a:hover, .results a:focus { background: var(--hi); }
+.results .sub { display: block; color: var(--muted); font-size: 90%; }
+.results p { margin: 0; padding: 8px 12px; color: var(--muted); }
+.layout { display: flex; max-width: 1440px; margin: 0 auto; }
+nav.pages { flex: 0 0 250px; padding: 16px; border-right: 1px solid var(--line); position: sticky; top: 0; align-self: flex-start;
+  max-height: 100vh; overflow: auto; font-size: 15px; }
+nav.pages summary { display: none; }
+nav.pages details:not([open]) > summary { display: list-item; cursor: pointer; font-weight: 600; }
 nav.pages ul { list-style: none; padding: 0; margin: 0; }
-nav.pages li { margin: 4px 0; }
-nav.pages .current { font-weight: 600; }
-main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; }
+nav.pages li { margin: 2px 0; }
+nav.pages a { display: block; padding: 2px 8px; border-radius: 4px; text-decoration: none; overflow-wrap: anywhere; }
+nav.pages a[aria-current], nav.pages .current a { background: var(--hi); color: var(--fg); font-weight: 600; }
+nav.pages .group { display: block; margin: 16px 0 4px; padding: 0 8px; font-size: 12px; font-weight: 600; letter-spacing: .04em;
+  text-transform: uppercase; color: var(--muted); }
+main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; overflow-wrap: break-word; }
+main.landing { max-width: 960px; margin: 0 auto; }
+aside.toc { flex: 0 0 230px; padding: 24px 16px; position: sticky; top: 0; align-self: flex-start; max-height: 100vh;
+  overflow: auto; font-size: 14px; }
+aside.toc .title { font-weight: 600; margin: 0 0 8px; }
+aside.toc ul { list-style: none; padding: 0; margin: 0; }
+aside.toc li.h3 { padding-left: 12px; }
+aside.toc a { display: block; padding: 2px 0; color: var(--muted); text-decoration: none; overflow-wrap: anywhere; }
+aside.toc a:hover { color: var(--link); }
 pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 85%; }
 pre { background: var(--code); padding: 12px 16px; overflow-x: auto; border-radius: 6px; }
+pre code { font-size: inherit; }
 :not(pre) > code { background: var(--code); padding: 0.1em 0.3em; border-radius: 4px; }
+.codeblock { position: relative; }
+.copy { position: absolute; top: 6px; right: 6px; font-family: inherit; font-size: 12px; line-height: 1.5; padding: 2px 8px; color: var(--muted); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 4px; cursor: pointer; opacity: 0; }
+.codeblock:hover .copy, .copy:focus { opacity: 1; }
+@media (hover: none) { .copy { opacity: 1; } }
+.tok-k { color: var(--k); } .tok-s { color: var(--s); } .tok-c { color: var(--c); font-style: italic; } .tok-n { color: var(--n); }
+.tok-a { color: var(--a); } .tok-p { color: var(--p); } .tok-v { color: var(--v); } .tok-t { color: var(--t); }
 table { border-collapse: collapse; display: block; overflow-x: auto; }
 th, td { border: 1px solid var(--line); padding: 6px 12px; vertical-align: top; }
+th { text-align: left; }
 blockquote { margin: 0; padding: 0 16px; color: var(--muted); border-left: 4px solid var(--line); }
 li.task { list-style: none; }
 h1, h2, h3 { line-height: 1.25; }
+h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
+.anchor { margin-left: 6px; color: var(--muted); text-decoration: none; opacity: 0; }
+h2:hover .anchor, h3:hover .anchor, h4:hover .anchor, .anchor:focus { opacity: 1; }
+nav.pager { display: flex; gap: 16px; margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line); }
+nav.pager a { flex: 1 1 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; text-decoration: none; overflow-wrap: anywhere; }
+nav.pager a span { display: block; font-size: 12px; color: var(--muted); }
+nav.pager a[rel=next] { text-align: right; margin-left: auto; }
+.pitch { font-size: 20px; color: var(--muted); }
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 24px; }
+.button { display: inline-block; padding: 8px 16px; border: 1px solid var(--line); border-radius: 6px; font-weight: 600; text-decoration: none; }
+.button.primary { background: var(--link); border-color: var(--link); color: var(--bg); }
 .snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px 16px; }
 @media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } }
-h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
-@media (max-width: 760px) { .layout { display: block; } nav.pages { border-right: 0; border-bottom: 1px solid var(--line); }
-  main { padding: 16px; } }
+@media (max-width: 1100px) { aside.toc { display: none; } }
+@media (max-width: 760px) { .layout { display: block; }
+  nav.pages { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--line); }
+  nav.pages summary { display: list-item; cursor: pointer; font-weight: 600; }
+  main { padding: 16px; } .search { margin-left: 0; width: 100%; } .search input { width: 100%; } }
 </style>
 </head>
-<body>
-<header><a class="name" href="../../index.html">Kuicksilver</a><span class="version">0.3.0-SNAPSHOT</span><a href="../../index.html">Home</a> <a href="../guide/index.html">Guide</a> <a href="../api/index.html">API reference</a></header>
-<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>a55ac80097566a84fe18df128b08ea02cb0b46fc</code> (2026-12-08T13:41:06Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
-<div class="layout"><nav class="pages"><ul><li><a href="index.html">Guide</a></li><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li><li><a href="server.html">Ktor server engine</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li class="current"><a href="observability.html">Observability and diagnostics</a></li><li><a href="zero-rtt.html">0-RTT</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="glossary.html">Glossary</a></li><li><a href="configuration.html">Configuration reference</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul></nav><main>
+<body data-copy="Copy" data-copied="Copied" data-noresults="No results" data-anchor="Link to this section">
+<a class="skip" href="#content">Skip to content</a>
+<header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>dev</summary><ul><li><a href="../../dev/guide/observability.html" aria-current="true"><span>dev</span><span class="badge dev">dev</span></a></li><li><a href="../../0.3.0-rc1/guide/observability.html"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><a href="../guide/index.html" aria-current="true">Guide</a><a href="../api/index.html">API reference</a><!--ksl:verify--><a href="../verify/index.html">How we verify</a><!--/ksl:verify--><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div></header>
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>fddae3c01c893a5048822eed800614a520ca2938</code> (2026-12-09T10:47:42Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html" aria-current="page">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html">Configuration reference</a></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
 <h1 id="observability-and-diagnostics">Observability and diagnostics</h1>
 <p><strong>What this page is for.</strong> Logging, event listeners, metrics and qlog of both engines, and per call: why a
 request did not use HTTP/3, which connection served it, and why a call failed.</p>
@@ -56,21 +126,21 @@ application log on the server.</li>
 are stable, the listeners (<code>eventListener</code>, <code>connectionListener</code>) experimental. The QUIC side
 is the one described in <a href="quic.html#observability">QUIC: Observability</a>: counters, a <code>KuicksilverLogger</code>, a
 <code>ConnectionListener</code> and qlog.
-<a href="https://github.com/kuicksilver/kuicksilver/blob/a55ac80097566a84fe18df128b08ea02cb0b46fc/samples/kq-cli/README.md"><code>samples/kq-cli</code></a> puts the client side together in a command line, <code>kq get -v &lt;url&gt;</code>:
+<a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/samples/kq-cli/README.md"><code>samples/kq-cli</code></a> puts the client side together in a command line, <code>kq get -v &lt;url&gt;</code>:
 the protocol of each response and why, the QUIC connection (handshake time, RTT, ALPN, 0-RTT), the <code>Alt-Svc</code> learned
 and a qlog trace per connection, built for macOS, Linux and Windows.</p>
 <p><strong>Server.</strong> A logger, a qlog sink and an event listener on the server engine:</p>
-<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
 embeddedServer(Kuicksilver, configure = {
     tlsConnector {
-        tls { this.identity = identity }
-        port = 443
+        tls { <span class="tok-k">this</span>.identity = identity }
+        port = <span class="tok-n">443</span>
     }
     observability {
         logger = KuicksilverLogger.stderr(LogLevel.Info)
-        qlog = AsyncQlogSink(DirectoryQlogSink(&quot;/var/log/qlog&quot;), sampleEvery = 100)
-        eventListener = object : KuicksilverServerEventListener() {
-            override fun requestEnded(protocol: HttpProtocolVersion, call: ApplicationCall, cause: Throwable?) {
+        qlog = AsyncQlogSink(DirectoryQlogSink(<span class="tok-s">"/var/log/qlog"</span>), sampleEvery = <span class="tok-n">100</span>)
+        eventListener = <span class="tok-k">object</span> : KuicksilverServerEventListener() {
+            <span class="tok-k">override</span> <span class="tok-k">fun</span> requestEnded(protocol: HttpProtocolVersion, call: ApplicationCall, cause: Throwable?) {
                 metrics.record(protocol, call.response.status()?.value)
             }
         }
@@ -112,16 +182,16 @@ handshake, with its address; <a href="#why-did-this-call-fail">Why did this call
 (<code>KuicksilverLogger.Default</code>, the platform's logger at warnings and up) receives the engine's and its QUIC endpoints'
 diagnostics and the listener's own failures, and <code>observability { qlog; connectionListener }</code> reach the engine's QUIC
 endpoints.</p>
-<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
 HttpClient(Kuicksilver) {
     engine {
         observability {
-            eventListener = object : KuicksilverEventListener() {
-                override fun protocolSelected(request: HttpRequestData, protocol: HttpProtocolVersion, reason: ProtocolReason) {
-                    println(&quot;${request.url}: $protocol ($reason)&quot;)
+            eventListener = <span class="tok-k">object</span> : KuicksilverEventListener() {
+                <span class="tok-k">override</span> <span class="tok-k">fun</span> protocolSelected(request: HttpRequestData, protocol: HttpProtocolVersion, reason: ProtocolReason) {
+                    println(<span class="tok-s">"${request.url}: $protocol ($reason)"</span>)
                 }
             }
-            qlog = AsyncQlogSink(DirectoryQlogSink(&quot;qlog&quot;))
+            qlog = AsyncQlogSink(DirectoryQlogSink(<span class="tok-s">"qlog"</span>))
         }
     }
 }
@@ -132,7 +202,7 @@ cache directory, created owner-only (API 26 and up; <a href="quic.html#qlog">QUI
 <p>Closing the client and waiting for its qlog traces to be complete: <a href="client.html#closing-the-client">Closing the client</a>.</p>
 <p>Callbacks of both listeners run on the engines' coroutines and must return quickly; an exception out of one is logged and
 never fails a call.</p>
-<h2 id="why-did-this-request-not-use-http3">Why did this request not use HTTP/3?</h2>
+<h2 id="why-did-this-request-not-use-http3">Why did this request not use HTTP/3? <a class="anchor" href="#why-did-this-request-not-use-http3" aria-label="Link to this section">#</a></h2>
 <p>Every response of the client engine carries a <code>ProtocolDiagnostics</code> (experimental): <code>response.kuicksilverDiagnostics</code>
 (the call attribute <code>KuicksilverDiagnosticsKey</code>) says which <code>protocol</code> served the call, the <code>reason</code> that
 <code>protocolSelected</code> heard last, and, when the call did not go over HTTP/3, why (<code>fallback</code>, a <code>FallbackReason</code>), with
@@ -143,14 +213,14 @@ GOAWAY or <code>H3_REQUEST_REJECTED</code>, or that <code>closeHttp3Connections(
 connection; a 417 to <code>Expect: 100-continue</code>; a 421 from the alternative), plus one for the fallback to TCP when
 HTTP/3 had tried the request. The HTTP/3 layer's own repeats of a 0-RTT request on the same connection (early data
 rejected, 425 Too Early) are not counted.</p>
-<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
-val url = &quot;https://example.com/&quot;
-val response = client.get(url)
-val d = response.kuicksilverDiagnostics
-if (d == null) {
-    println(&quot;not served by Kuicksilver: create the client with HttpClient(Kuicksilver)&quot;)
-} else if (d.protocol != HttpProtocolVersion.HTTP_3_0) {
-    println(&quot;HTTP/3 not used: ${d.fallback} (alternative ${d.alternative} via ${d.alternativeSource})&quot;)
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-k">val</span> url = <span class="tok-s">"https://example.com/"</span>
+<span class="tok-k">val</span> response = client.get(url)
+<span class="tok-k">val</span> d = response.kuicksilverDiagnostics
+<span class="tok-k">if</span> (d == <span class="tok-k">null</span>) {
+    println(<span class="tok-s">"not served by Kuicksilver: create the client with HttpClient(Kuicksilver)"</span>)
+} <span class="tok-k">else</span> <span class="tok-k">if</span> (d.protocol != HttpProtocolVersion.HTTP_3_0) {
+    println(<span class="tok-s">"HTTP/3 not used: ${d.fallback} (alternative ${d.alternative} via ${d.alternativeSource})"</span>)
 }
 </code></pre>
 <p>What each <code>fallback</code> means and what to check for it is in one table, in troubleshooting: <a href="troubleshooting.html#the-ktor-client-never-uses-http3-or-stops-using-it">every
@@ -176,25 +246,25 @@ one log: the response's diagnostics (protocol, <code>reason</code>, <code>fallba
 the event listener's <code>fallback</code> for the HTTP/3 failure as it happens (it has the exception, not the <code>FallbackReason</code>),
 and the engine's own line through a <code>KuicksilverLogger</code> (an interface of two methods; here into the application's log,
 on Android <code>android.util.Log</code> is the usual target):</p>
-<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
-fun logLine(line: String) = println(line)   // your logging library
-val client = HttpClient(Kuicksilver) {
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-k">fun</span> logLine(line: String) = println(line)   <span class="tok-c">// your logging library</span>
+<span class="tok-k">val</span> client = HttpClient(Kuicksilver) {
     engine {
-        // the engine's own line per call that HTTP/3 could have served, into your logging
-        observability { logger = object : KuicksilverLogger {
-            override fun isEnabled(level: LogLevel) = level &gt;= LogLevel.Info
-            override fun log(level: LogLevel, message: String, cause: Throwable?) = logLine(&quot;$level $message&quot;)
+        <span class="tok-c">// the engine's own line per call that HTTP/3 could have served, into your logging</span>
+        observability { logger = <span class="tok-k">object</span> : KuicksilverLogger {
+            <span class="tok-k">override</span> <span class="tok-k">fun</span> isEnabled(level: LogLevel) = level &gt;= LogLevel.Info
+            <span class="tok-k">override</span> <span class="tok-k">fun</span> log(level: LogLevel, message: String, cause: Throwable?) = logLine(<span class="tok-s">"$level $message"</span>)
         } }
-        // the HTTP/3 failure itself, when it happens; why the call did not use HTTP/3 is on the response
-        observability { eventListener = object : KuicksilverEventListener() {
-            override fun fallback(request: HttpRequestData, cause: Throwable) = logLine(&quot;HTTP/3 failed for ${request.url.host}: $cause&quot;)
+        <span class="tok-c">// the HTTP/3 failure itself, when it happens; why the call did not use HTTP/3 is on the response</span>
+        observability { eventListener = <span class="tok-k">object</span> : KuicksilverEventListener() {
+            <span class="tok-k">override</span> <span class="tok-k">fun</span> fallback(request: HttpRequestData, cause: Throwable) = logLine(<span class="tok-s">"HTTP/3 failed for ${request.url.host}: $cause"</span>)
         } }
     }
-    // one line per response: the protocol and why
-    install(createClientPlugin(&quot;ProtocolLog&quot;) {
+    <span class="tok-c">// one line per response: the protocol and why</span>
+    install(createClientPlugin(<span class="tok-s">"ProtocolLog"</span>) {
         onResponse { response -&gt;
-            val d = response.kuicksilverDiagnostics ?: return@onResponse
-            logLine(&quot;${response.call.request.url} -&gt; ${d.protocol} (${d.reason}, fallback=${d.fallback}, h3Failure=${d.h3Failure})&quot;)
+            <span class="tok-k">val</span> d = response.kuicksilverDiagnostics ?: <span class="tok-k">return</span><span class="tok-a">@onResponse</span>
+            logLine(<span class="tok-s">"${response.call.request.url} -&gt; ${d.protocol} (${d.reason}, fallback=${d.fallback}, h3Failure=${d.h3Failure})"</span>)
         }
     })
 }
@@ -209,7 +279,7 @@ them from the response: the engine puts a new object into the request's attribut
 as the call goes, so code that looks at the request earlier (a listener during the call, a plugin running after a
 redirect copied the previous request's attributes) sees incomplete or stale ones; when an interceptor sends one request
 builder through the engine twice, each engine call gets its own object.</p>
-<h2 id="which-connection-served-this-call">Which connection served this call?</h2>
+<h2 id="which-connection-served-this-call">Which connection served this call? <a class="anchor" href="#which-connection-served-this-call" aria-label="Link to this section">#</a></h2>
 <p>Since 0.3.0 the diagnostics also name the connection (experimental): <code>connection</code> is a <code>QuicConnectionSnapshot</code> for a
 call over HTTP/3 and a <code>TcpConnectionSnapshot</code> for HTTP/2 and HTTP/1.1, both with the <code>transport</code>, the <code>protocol</code>, the
 <code>localAddress</code> and <code>remoteAddress</code> (the proxy's through one) and whether the call <code>reused</code> a connection that was open
@@ -230,17 +300,17 @@ read afterwards shows the RTT of its end and every move during its download. Cal
 moves: one during two calls counts for both.</li>
 <li><code>TcpConnectionSnapshot</code> has the <code>alpn</code> the server chose, whether the connection is <code>secure</code> and goes <code>viaProxy</code>.</li>
 </ul>
-<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
-val d =
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-k">val</span> d =
     client.prepareGet(url).execute { response -&gt;
         response.bodyAsChannel().discard()
         response.kuicksilverDiagnostics
     }
-val c = d?.connection
-if (c is QuicConnectionSnapshot) {
-    println(&quot;HTTP/3 ${c.connectionId}: path #${c.path?.id?.value} ${c.localAddress}, srtt ${c.smoothedRtt}, ${c.pathChanges} moves&quot;)
-} else if (c is TcpConnectionSnapshot) {
-    println(&quot;${c.protocol} to ${c.remoteAddress} (${c.alpn}), reused=${c.reused}&quot;)
+<span class="tok-k">val</span> c = d?.connection
+<span class="tok-k">if</span> (c <span class="tok-k">is</span> QuicConnectionSnapshot) {
+    println(<span class="tok-s">"HTTP/3 ${c.connectionId}: path #${c.path?.id?.value} ${c.localAddress}, srtt ${c.smoothedRtt}, ${c.pathChanges} moves"</span>)
+} <span class="tok-k">else</span> <span class="tok-k">if</span> (c <span class="tok-k">is</span> TcpConnectionSnapshot) {
+    println(<span class="tok-s">"${c.protocol} to ${c.remoteAddress} (${c.alpn}), reused=${c.reused}"</span>)
 }
 </code></pre>
 <p>What it costs per call, nothing per packet: an HTTP/3 call keeps one small handle while it runs and makes one snapshot
@@ -248,7 +318,7 @@ at its end (a statistics read and two objects), plus one per read of <code>conne
 snapshot per connection it is sent on; a TCP setup that dials tracks its progress in one more object. The
 connection IDs in <code>path</code> are linkable identifiers: show them in your own app's diagnostic screens, but do not send them
 elsewhere (see <code>PathInfo</code>); the snapshots' <code>toString()</code> leaves them out, and the engine never logs them.</p>
-<h2 id="why-did-this-call-fail">Why did this call fail?</h2>
+<h2 id="why-did-this-call-fail">Why did this call fail? <a class="anchor" href="#why-did-this-call-fail" aria-label="Link to this section">#</a></h2>
 <p>The exception of a failed call carries its diagnostics (experimental, since 0.3.0): <code>e.kuicksilverDiagnostics</code> (on the
 exception or one of its causes) is the call's <code>ProtocolDiagnostics</code>, which the request's attributes held while it ran.</p>
 <ul>
@@ -271,19 +341,19 @@ the time went to before any address was tried: <code>NameLookup</code>, <code>Po
 address race, the HTTP/3 and TCP race) are not failures. With <code>earlyData</code>, a handshake that fails after the request
 went out in 0-RTT is reported when it fails, which may be after the call ended.</li>
 </ul>
-<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
-try {
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-k">try</span> {
     client.get(url)
-} catch (e: Exception) {
-    val d = e.kuicksilverDiagnostics
-    val over =
-        when (d?.transport) {
-            Transport.Quic -&gt; &quot;QUIC&quot;
-            Transport.Tcp -&gt; &quot;TCP&quot;
-            null -&gt; &quot;no transport&quot;
+} <span class="tok-k">catch</span> (e: Exception) {
+    <span class="tok-k">val</span> d = e.kuicksilverDiagnostics
+    <span class="tok-k">val</span> over =
+        <span class="tok-k">when</span> (d?.transport) {
+            Transport.Quic -&gt; <span class="tok-s">"QUIC"</span>
+            Transport.Tcp -&gt; <span class="tok-s">"TCP"</span>
+            <span class="tok-k">null</span> -&gt; <span class="tok-s">"no transport"</span>
         }
-    println(&quot;failed over $over: $e; HTTP/3 before it: ${d?.h3Failure}&quot;)
-    d?.connectFailures?.forEach { f: ConnectFailure -&gt; println(&quot;  ${f.stage} to ${f.address}: ${f.cause}&quot;) }
+    println(<span class="tok-s">"failed over $over: $e; HTTP/3 before it: ${d?.h3Failure}"</span>)
+    d?.connectFailures?.forEach { f: ConnectFailure -&gt; println(<span class="tok-s">"  ${f.stage} to ${f.address}: ${f.cause}"</span>) }
 }
 </code></pre>
 <p>The event listener hears the same as it happens: <code>connectFailed(request, failure)</code> once per failed setup (also for a
@@ -324,6 +394,114 @@ with the messages they always had, so existing <code>catch</code> blocks and log
 <code>QuicException.ConnectionLost</code> with its <code>initiator</code> instead, a TLS failure a <code>TlsException</code>, a timeout the call sees
 Ktor's <code>ConnectTimeoutException</code> or <code>SocketTimeoutException</code>.</p>
 
-</main></div>
+<nav class="pager" aria-label="Previous and next page"><a rel="prev" href="zero-rtt.html"><span>Previous</span>0-RTT</a><a rel="next" href="troubleshooting.html"><span>Next</span>Troubleshooting</a></nav>
+</main><aside class="toc"><nav aria-labelledby="toc-title"><p class="title" id="toc-title">On this page</p><ul><li class="h2"><a href="#why-did-this-request-not-use-http3">Why did this request not use HTTP/3?</a></li><li class="h2"><a href="#which-connection-served-this-call">Which connection served this call?</a></li><li class="h2"><a href="#why-did-this-call-fail">Why did this call fail?</a></li></ul></nav></aside></div>
+<script>
+(function () {
+  "use strict";
+  var d = document, b = d.body, each = function (s, f) { Array.prototype.forEach.call(d.querySelectorAll(s), f); };
+  var say = function (k, f) { return b.getAttribute("data-" + k) || f; };
+  if (navigator.clipboard) each("main pre", function (pre) {
+    var wrap = d.createElement("div"), btn = d.createElement("button");
+    wrap.className = "codeblock"; pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
+    btn.type = "button"; btn.className = "copy"; btn.setAttribute("aria-live", "polite"); btn.textContent = say("copy", "Copy");
+    btn.addEventListener("click", function () {
+      navigator.clipboard.writeText((pre.querySelector("code") || pre).textContent.replace(/\n$/, "")).then(function () {
+        btn.textContent = say("copied", "Copied");
+        setTimeout(function () { btn.textContent = say("copy", "Copy"); }, 1500);
+      });
+    });
+    wrap.appendChild(btn);
+  });
+  each("main h2[id], main h3[id]", function (h) {
+    if (h.querySelector(".anchor")) return;
+    var a = d.createElement("a");
+    a.className = "anchor"; a.href = "#" + h.id; a.setAttribute("aria-label", say("anchor", "Link to this section")); a.textContent = "#";
+    h.appendChild(d.createTextNode(" ")); h.appendChild(a);
+  });
+  var side = d.querySelector("details.sidebar");
+  if (side && window.matchMedia) {
+    // closed on a phone; opened again when the window grows past it (its summary is hidden there)
+    var narrow = window.matchMedia("(max-width: 760px)");
+    side.open = !narrow.matches;
+    var follow = function (e) { side.open = !e.matches; };
+    if (narrow.addEventListener) narrow.addEventListener("change", follow); else if (narrow.addListener) narrow.addListener(follow);
+  }
+  d.addEventListener("click", function (e) {
+    each("details.versions[open]", function (v) { if (!v.contains(e.target)) v.open = false; });
+  });
+  d.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") each("details.versions[open]", function (v) { v.open = false; v.querySelector("summary").focus(); });
+  });
+  var box = d.getElementById("ksl-search");
+  if (!box) return;
+  var input = d.getElementById("ksl-q"), out = d.getElementById("ksl-results"), root = box.getAttribute("data-root");
+  var index = null, loading = false;
+  box.hidden = false;
+  function show(on) { out.hidden = !on; input.setAttribute("aria-expanded", on ? "true" : "false"); }
+  function load() {
+    if (index || loading) return;
+    loading = true;
+    var s = d.createElement("script");
+    s.src = box.getAttribute("data-index");
+    s.onload = function () { index = window.kslSearchIndex || []; run(); };
+    s.onerror = function () { index = []; run(); };
+    d.head.appendChild(s);
+  }
+  function score(terms, strong, weak, extra) {
+    var s = 0;
+    for (var i = 0; i < terms.length; i++) {
+      var w = terms[i];
+      if (strong.indexOf(w) >= 0) s += 10; else if (extra && extra(w)) s += 3; else if (weak.indexOf(w) >= 0) s += 1; else return 0;
+    }
+    return s;
+  }
+  function run() {
+    var terms = input.value.toLowerCase().split(/\s+/).filter(Boolean), hits = [];
+    out.textContent = "";
+    if (!terms.length) return show(false);
+    index.forEach(function (p) {
+      var t = p.t.toLowerCase(), hs = p.h.map(function (h) { return h[1].toLowerCase(); });
+      var s = score(terms, t, (p.x || "").toLowerCase(), function (w) { return hs.some(function (h) { return h.indexOf(w) >= 0; }); });
+      if (s) hits.push({ s: s + 0.5, u: p.u, t: p.t, sub: "" });
+      p.h.forEach(function (h, j) {
+        var hsc = score(terms, hs[j], t);
+        if (hsc > terms.length) hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] });
+      });
+    });
+    hits.sort(function (a, c) { return c.s - a.s || (a.t + a.sub < c.t + c.sub ? -1 : a.t + a.sub > c.t + c.sub ? 1 : 0); });
+    if (!hits.length) {
+      var none = d.createElement("p"); none.textContent = say("noresults", "No results"); out.appendChild(none); return show(true);
+    }
+    var ul = d.createElement("ul");
+    hits.slice(0, 12).forEach(function (h) {
+      var li = d.createElement("li"), a = d.createElement("a"), st = d.createElement("strong");
+      a.href = root + h.u; st.textContent = h.t; a.appendChild(st);
+      if (h.sub) { var sub = d.createElement("span"); sub.className = "sub"; sub.textContent = h.sub; a.appendChild(sub); }
+      li.appendChild(a); ul.appendChild(li);
+    });
+    out.appendChild(ul); show(true);
+  }
+  input.addEventListener("focus", load);
+  input.addEventListener("input", function () { if (index) run(); else load(); });
+  input.addEventListener("keydown", function (e) {
+    var first = out.hidden ? null : out.querySelector("a");
+    if (e.key === "ArrowDown" && first) { e.preventDefault(); first.focus(); }
+    else if (e.key === "Enter" && first) { e.preventDefault(); location.href = first.href; }
+    else if (e.key === "Escape") { input.value = ""; show(false); }
+  });
+  out.addEventListener("keydown", function (e) {
+    var links = Array.prototype.slice.call(out.querySelectorAll("a")), i = links.indexOf(d.activeElement);
+    if (e.key === "ArrowDown" && i < links.length - 1) { e.preventDefault(); links[i + 1].focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); (i > 0 ? links[i - 1] : input).focus(); }
+    else if (e.key === "Escape") { show(false); input.focus(); }
+  });
+  d.addEventListener("click", function (e) { if (!box.contains(e.target)) show(false); });
+  d.addEventListener("keydown", function (e) {
+    var t = e.target.tagName;
+    if (e.key === "/" && t !== "INPUT" && t !== "TEXTAREA" && !e.target.isContentEditable) { e.preventDefault(); input.focus(); }
+  });
+})();
+</script>
 </body>
 </html>

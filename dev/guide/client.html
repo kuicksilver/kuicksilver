@@ -6,42 +6,112 @@
 <title>Ktor client engine - Kuicksilver 0.3.0-SNAPSHOT</title>
 <meta name="robots" content="noindex">
 <style>
-:root { --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --code: #f6f8fa; --link: #0969da; }
+:root { --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --code: #f6f8fa; --link: #0969da; --hi: #ddf4ff;
+  --k: #cf222e; --s: #0a3069; --c: #6e7781; --n: #0550ae; --a: #8250df; --p: #953800; --v: #116329; --t: #116329; }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --code: #151b23; --link: #4493f8; }
+  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --code: #151b23; --link: #4493f8; --hi: #12263f;
+    --k: #ff7b72; --s: #a5d6ff; --c: #9198a1; --n: #79c0ff; --a: #d2a8ff; --p: #ffa657; --v: #7ee787; --t: #7ee787; }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI",
   "Noto Sans", Helvetica, Arial, sans-serif; }
 a { color: var(--link); }
-header { border-bottom: 1px solid var(--line); padding: 12px 16px; display: flex; gap: 16px; flex-wrap: wrap; align-items: baseline; }
-header .name { font-weight: 600; color: var(--fg); text-decoration: none; }
-header .version { color: var(--muted); }
-.layout { display: flex; max-width: 1280px; margin: 0 auto; }
-nav.pages { flex: 0 0 220px; padding: 16px; border-right: 1px solid var(--line); }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.skip { position: absolute; left: -9999px; top: 8px; z-index: 30; background: var(--bg); padding: 8px 12px; border: 2px solid var(--link); }
+.skip:focus { left: 16px; }
+header { border-bottom: 1px solid var(--line); padding: 10px 16px; display: flex; gap: 8px 16px; flex-wrap: wrap; align-items: center; }
+header .name { font-weight: 600; font-size: 18px; color: var(--fg); text-decoration: none; }
+header .version, details.versions summary { color: var(--muted); font-size: 14px; border: 1px solid var(--line);
+  border-radius: 6px; padding: 1px 8px; }
+header nav.site { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+header nav.site a { text-decoration: none; }
+header nav.site a[aria-current] { color: var(--fg); font-weight: 600; }
+details.versions { position: relative; }
+details.versions summary { cursor: pointer; }
+details.versions ul { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 240px; max-height: 70vh;
+  overflow: auto; margin: 0; padding: 4px 0; list-style: none; background: var(--bg); border: 1px solid var(--line);
+  border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+details.versions li a { display: flex; gap: 8px; align-items: center; padding: 4px 12px; text-decoration: none; }
+details.versions li a[aria-current] { background: var(--hi); font-weight: 600; }
+details.versions li.all { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
+.badge { font-size: 12px; line-height: 1.5; border: 1px solid currentColor; border-radius: 999px; padding: 0 8px; white-space: nowrap; }
+.badge.final { color: #1a7f37; } .badge.prerelease { color: #9a6700; } .badge.dev { color: #8250df; }
+.badge.snapshot { color: var(--muted); } .badge.latest { color: var(--link); }
+@media (prefers-color-scheme: dark) { .badge.final { color: #3fb950; } .badge.prerelease { color: #d29922; } .badge.dev { color: #bc8cff; } }
+.search { position: relative; margin-left: auto; }
+.search input { font: inherit; font-size: 14px; width: 240px; max-width: 100%; padding: 4px 8px; color: var(--fg);
+  background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.results { position: absolute; z-index: 20; right: 0; top: calc(100% + 4px); width: min(480px, 92vw); max-height: 70vh;
+  overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+.results ul { list-style: none; margin: 0; padding: 4px 0; }
+.results a { display: block; padding: 6px 12px; color: var(--fg); text-decoration: none; }
+.results a:hover, .results a:focus { background: var(--hi); }
+.results .sub { display: block; color: var(--muted); font-size: 90%; }
+.results p { margin: 0; padding: 8px 12px; color: var(--muted); }
+.layout { display: flex; max-width: 1440px; margin: 0 auto; }
+nav.pages { flex: 0 0 250px; padding: 16px; border-right: 1px solid var(--line); position: sticky; top: 0; align-self: flex-start;
+  max-height: 100vh; overflow: auto; font-size: 15px; }
+nav.pages summary { display: none; }
+nav.pages details:not([open]) > summary { display: list-item; cursor: pointer; font-weight: 600; }
 nav.pages ul { list-style: none; padding: 0; margin: 0; }
-nav.pages li { margin: 4px 0; }
-nav.pages .current { font-weight: 600; }
-main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; }
+nav.pages li { margin: 2px 0; }
+nav.pages a { display: block; padding: 2px 8px; border-radius: 4px; text-decoration: none; overflow-wrap: anywhere; }
+nav.pages a[aria-current], nav.pages .current a { background: var(--hi); color: var(--fg); font-weight: 600; }
+nav.pages .group { display: block; margin: 16px 0 4px; padding: 0 8px; font-size: 12px; font-weight: 600; letter-spacing: .04em;
+  text-transform: uppercase; color: var(--muted); }
+main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; overflow-wrap: break-word; }
+main.landing { max-width: 960px; margin: 0 auto; }
+aside.toc { flex: 0 0 230px; padding: 24px 16px; position: sticky; top: 0; align-self: flex-start; max-height: 100vh;
+  overflow: auto; font-size: 14px; }
+aside.toc .title { font-weight: 600; margin: 0 0 8px; }
+aside.toc ul { list-style: none; padding: 0; margin: 0; }
+aside.toc li.h3 { padding-left: 12px; }
+aside.toc a { display: block; padding: 2px 0; color: var(--muted); text-decoration: none; overflow-wrap: anywhere; }
+aside.toc a:hover { color: var(--link); }
 pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 85%; }
 pre { background: var(--code); padding: 12px 16px; overflow-x: auto; border-radius: 6px; }
+pre code { font-size: inherit; }
 :not(pre) > code { background: var(--code); padding: 0.1em 0.3em; border-radius: 4px; }
+.codeblock { position: relative; }
+.copy { position: absolute; top: 6px; right: 6px; font-family: inherit; font-size: 12px; line-height: 1.5; padding: 2px 8px; color: var(--muted); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 4px; cursor: pointer; opacity: 0; }
+.codeblock:hover .copy, .copy:focus { opacity: 1; }
+@media (hover: none) { .copy { opacity: 1; } }
+.tok-k { color: var(--k); } .tok-s { color: var(--s); } .tok-c { color: var(--c); font-style: italic; } .tok-n { color: var(--n); }
+.tok-a { color: var(--a); } .tok-p { color: var(--p); } .tok-v { color: var(--v); } .tok-t { color: var(--t); }
 table { border-collapse: collapse; display: block; overflow-x: auto; }
 th, td { border: 1px solid var(--line); padding: 6px 12px; vertical-align: top; }
+th { text-align: left; }
 blockquote { margin: 0; padding: 0 16px; color: var(--muted); border-left: 4px solid var(--line); }
 li.task { list-style: none; }
 h1, h2, h3 { line-height: 1.25; }
+h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
+.anchor { margin-left: 6px; color: var(--muted); text-decoration: none; opacity: 0; }
+h2:hover .anchor, h3:hover .anchor, h4:hover .anchor, .anchor:focus { opacity: 1; }
+nav.pager { display: flex; gap: 16px; margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line); }
+nav.pager a { flex: 1 1 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; text-decoration: none; overflow-wrap: anywhere; }
+nav.pager a span { display: block; font-size: 12px; color: var(--muted); }
+nav.pager a[rel=next] { text-align: right; margin-left: auto; }
+.pitch { font-size: 20px; color: var(--muted); }
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 24px; }
+.button { display: inline-block; padding: 8px 16px; border: 1px solid var(--line); border-radius: 6px; font-weight: 600; text-decoration: none; }
+.button.primary { background: var(--link); border-color: var(--link); color: var(--bg); }
 .snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px 16px; }
 @media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } }
-h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
-@media (max-width: 760px) { .layout { display: block; } nav.pages { border-right: 0; border-bottom: 1px solid var(--line); }
-  main { padding: 16px; } }
+@media (max-width: 1100px) { aside.toc { display: none; } }
+@media (max-width: 760px) { .layout { display: block; }
+  nav.pages { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--line); }
+  nav.pages summary { display: list-item; cursor: pointer; font-weight: 600; }
+  main { padding: 16px; } .search { margin-left: 0; width: 100%; } .search input { width: 100%; } }
 </style>
 </head>
-<body>
-<header><a class="name" href="../../index.html">Kuicksilver</a><span class="version">0.3.0-SNAPSHOT</span><a href="../../index.html">Home</a> <a href="../guide/index.html">Guide</a> <a href="../api/index.html">API reference</a></header>
-<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>a55ac80097566a84fe18df128b08ea02cb0b46fc</code> (2026-12-08T13:41:06Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
-<div class="layout"><nav class="pages"><ul><li><a href="index.html">Guide</a></li><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li class="current"><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li><li><a href="server.html">Ktor server engine</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="zero-rtt.html">0-RTT</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="glossary.html">Glossary</a></li><li><a href="configuration.html">Configuration reference</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul></nav><main>
+<body data-copy="Copy" data-copied="Copied" data-noresults="No results" data-anchor="Link to this section">
+<a class="skip" href="#content">Skip to content</a>
+<header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>dev</summary><ul><li><a href="../../dev/guide/client.html" aria-current="true"><span>dev</span><span class="badge dev">dev</span></a></li><li><a href="../../0.3.0-rc1/guide/client.html"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><a href="../guide/index.html" aria-current="true">Guide</a><a href="../api/index.html">API reference</a><!--ksl:verify--><a href="../verify/index.html">How we verify</a><!--/ksl:verify--><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div></header>
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>fddae3c01c893a5048822eed800614a520ca2938</code> (2026-12-09T10:47:42Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html" aria-current="page">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html">Configuration reference</a></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
 <h1 id="ktor-client-engine">Ktor client engine</h1>
 <p><strong>What this page is for.</strong> What <code>HttpClient(Kuicksilver)</code> does and how to tune it: the mobile first screen,
 timeouts, HTTP/2, h2c, the connection pool and coalescing, Happy Eyeballs and name resolution.</p>
@@ -55,36 +125,36 @@ timeouts, HTTP/2, h2c, the connection pool and coalescing, Happy Eyeballs and na
 certificates in <a href="engine-tls.html">TLS in the Ktor engines</a>; <a href="client-proxies.html">proxies</a>; why a request did not use HTTP/3
 in <a href="observability.html">Observability and diagnostics</a>.</li>
 </ul>
-<h2 id="first-screen">First screen</h2>
+<h2 id="first-screen">First screen <a class="anchor" href="#first-screen" aria-label="Link to this section">#</a></h2>
 <p>The most common client configures nothing: <code>HttpClient(Kuicksilver)</code> (<a href="ktor.html#minimal-example">Minimal example</a>). Its
 timeouts are OkHttp's: 10 s to connect (<code>engine { connectTimeout }</code>) and 10 s without progress on a call
 (<code>engine { socketTimeout }</code>, <a href="#timeouts">Timeouts</a>), and no limit on a whole call. Ktor's <code>HttpTimeout</code> sets its own
 values, which win:</p>
-<pre><code class="language-kotlin">val client = HttpClient(Kuicksilver) {
+<pre><code class="language-kotlin"><span class="tok-k">val</span> client = HttpClient(Kuicksilver) {
     engine {
-        http3 { discovery = Http3Discovery.Auto }    // the default: TCP first, HTTP/3 after Alt-Svc
+        http3 { discovery = Http3Discovery.Auto }    <span class="tok-c">// the default: TCP first, HTTP/3 after Alt-Svc</span>
     }
-    install(HttpTimeout) { connectTimeoutMillis = 5_000; socketTimeoutMillis = 15_000 }
+    install(HttpTimeout) { connectTimeoutMillis = <span class="tok-n">5_000</span>; socketTimeoutMillis = <span class="tok-n">15_000</span> }
 }
 </code></pre>
 <p>A mobile app talking to its own API adds a handful of options, all stable but <code>migration</code>. <code>context</code> is the app's
 Android <code>Context</code>, <code>connectivity</code> the system's <code>ConnectivityManager</code> and <code>remoteConfig</code> your own remote configuration;
 <code>followDefaultNetwork</code> is an Android-only extension (the iOS and macOS one takes no argument):</p>
-<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // only for http3 { migration }
-import io.kuicksilver.ktor.client.followDefaultNetwork
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// only for http3 { migration }</span>
+<span class="tok-k">import</span> io.kuicksilver.ktor.client.followDefaultNetwork
 
-val connectivity = context.getSystemService(ConnectivityManager::class.java)
-val client = HttpClient(Kuicksilver) {
+<span class="tok-k">val</span> connectivity = context.getSystemService(ConnectivityManager::<span class="tok-k">class</span>.java)
+<span class="tok-k">val</span> client = HttpClient(Kuicksilver) {
     engine {
-        connectTimeout = 10.seconds
-        socketTimeout = 10.seconds                                                   // no progress this long fails the call
+        connectTimeout = <span class="tok-n">10</span>.seconds
+        socketTimeout = <span class="tok-n">10</span>.seconds                                                   <span class="tok-c">// no progress this long fails the call</span>
         http3 {
-            hints = setOf(HostPort(&quot;api.example.com&quot;, 443))                         // HTTP/3 from the first request
-            altSvcStore = FileAltSvcStore(File(context.cacheDir, &quot;alt-svc&quot;))        // remember HTTP/3 across restarts
-            allowed = { remoteConfig.http3Enabled }                                  // remote kill switch
-            migration = Http3ConnectionMigration.followDefaultNetwork(connectivity)  // Wi-Fi &lt;-&gt; LTE without a reset
+            hints = setOf(HostPort(<span class="tok-s">"api.example.com"</span>, <span class="tok-n">443</span>))                         <span class="tok-c">// HTTP/3 from the first request</span>
+            altSvcStore = FileAltSvcStore(File(context.cacheDir, <span class="tok-s">"alt-svc"</span>))        <span class="tok-c">// remember HTTP/3 across restarts</span>
+            allowed = { remoteConfig.http3Enabled }                                  <span class="tok-c">// remote kill switch</span>
+            migration = Http3ConnectionMigration.followDefaultNetwork(connectivity)  <span class="tok-c">// Wi-Fi &lt;-&gt; LTE without a reset</span>
         }
-        observability { logger = KuicksilverLogger.platform(LogLevel.Info) }         // while you debug &quot;why not HTTP/3&quot;
+        observability { logger = KuicksilverLogger.platform(LogLevel.Info) }         <span class="tok-c">// while you debug "why not HTTP/3"</span>
     }
 }
 </code></pre>
@@ -95,11 +165,11 @@ logger while you debug. On the JVM without an SLF4J binding on the class path, t
 reference</a>.</p>
 <p><strong>A private CA is a separate client.</strong> A trust other than the platform's holds for every host the client talks to: a
 client that trusts only your CA fails on every public host (<code>UnknownIssuer</code>). Give your internal API a client of its own:</p>
-<pre><code class="language-kotlin">val internal = HttpClient(Kuicksilver) {
-    engine { tls { trust = TrustConfig.fromPem(caPem) } }   // caPem: your CA's PEM text; TrustConfig.fromPemFile(path) for a file
+<pre><code class="language-kotlin"><span class="tok-k">val</span> <span class="tok-k">internal</span> = HttpClient(Kuicksilver) {
+    engine { tls { trust = TrustConfig.fromPem(caPem) } }   <span class="tok-c">// caPem: your CA's PEM text; TrustConfig.fromPemFile(path) for a file</span>
 }
 </code></pre>
-<h2 id="timeouts">Timeouts</h2>
+<h2 id="timeouts">Timeouts <a class="anchor" href="#timeouts" aria-label="Link to this section">#</a></h2>
 <table>
 <thead>
 <tr>
@@ -154,7 +224,7 @@ goes over TCP at once, any other work waits for the path up to <code>stall { aba
 <code>QuicStalledException</code>; when the path comes back the socket timeout starts over. A socket timeout that runs out as a
 stall is being declared has the <code>QuicStalledException</code> as its <code>cause</code>.</li>
 </ul>
-<h2 id="android-and-ios">Android and iOS</h2>
+<h2 id="android-and-ios">Android and iOS <a class="anchor" href="#android-and-ios" aria-label="Link to this section">#</a></h2>
 <ul>
 <li><strong>Android.</strong> <code>minSdk</code> 24; the AAR carries the native library for arm64-v8a, armeabi-v7a and x86_64, the <code>INTERNET</code>
 and <code>ACCESS_NETWORK_STATE</code> permissions (merged into your manifest) and its R8 rules (applied by R8 as consumer rules,
@@ -164,13 +234,13 @@ not read the Network Security Config's anchors or pins. Keep HTTP/3 alive across
 network with <code>http3 { migration = Http3ConnectionMigration.followDefaultNetwork(connectivity) }</code>
 (<a href="client-http3.html#connection-migration">Connection migration</a>), and remember alternatives across app restarts with a
 <code>FileAltSvcStore</code>. A runnable Android and iOS app that uses the client engine is
-<a href="https://github.com/kuicksilver/kuicksilver/blob/a55ac80097566a84fe18df128b08ea02cb0b46fc/samples/compose-demo/README.md">compose-demo</a>: a Compose Multiplatform app (its <code>androidApp</code> and iOS targets)
+<a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/samples/compose-demo/README.md">compose-demo</a>: a Compose Multiplatform app (its <code>androidApp</code> and iOS targets)
 with a small server; its README says how to start the server and install the app on an emulator or a phone.</li>
 <li><strong>iOS.</strong> Through Kotlin Multiplatform (a static framework) or, without Kotlin, the Swift package: <a href="ios.html">iOS</a>. App
 Transport Security does not apply to Kuicksilver's own sockets (<a href="app-store.html">App Store</a>); <code>followDefaultNetwork()</code>
 follows the default path as on Android.</li>
 </ul>
-<h2 id="closing-the-client">Closing the client</h2>
+<h2 id="closing-the-client">Closing the client <a class="anchor" href="#closing-the-client" aria-label="Link to this section">#</a></h2>
 <p><code>client.close()</code> returns at once: the calls in flight finish, then the engine closes its pools, its UDP endpoints (every
 QUIC connection on them, with its CONNECTION_CLOSE) and its selector in the background. An app that exits right after,
 and wants its qlog traces complete, waits for that with the usual Ktor engine idiom,
@@ -180,13 +250,13 @@ join returns once every one of them finished closing, which includes <code>close
 An <code>AsyncQlogSink</code> writes on its own coroutine, so <code>flush()</code> it after the join to have the files written. The join has no
 bound of its own: a body nobody reads or a session nobody closes holds it for as long as it stays open, so wrap the join
 in <code>withTimeout</code> where the exit must not wait for them.</p>
-<h2 id="http2-on-the-client">HTTP/2 on the client</h2>
-<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
-val client = HttpClient(Kuicksilver) {
+<h2 id="http2-on-the-client">HTTP/2 on the client <a class="anchor" href="#http2-on-the-client" aria-label="Link to this section">#</a></h2>
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-k">val</span> client = HttpClient(Kuicksilver) {
     engine {
         http2 {
-            pingInterval = 30.seconds                           // a keep-alive PING; null (the default): none
-            settings { initialStreamWindow = 1 shl 20 }  // our windows and limits (threat model 3.23)
+            pingInterval = <span class="tok-n">30</span>.seconds                           <span class="tok-c">// a keep-alive PING; null (the default): none</span>
+            settings { initialStreamWindow = <span class="tok-n">1</span> shl <span class="tok-n">20</span> }  <span class="tok-c">// our windows and limits (threat model 3.23)</span>
         }
     }
 }
@@ -270,19 +340,19 @@ was cancelled once the session was open closes it with a Close (1001 Going Away,
 cancelled after its Close does (see <a href="client-http3.html#http3-on-the-client">HTTP/3 on the client</a>). As over HTTP/1.1, one WebSocket per remote host
 is in its handshake at a time (RFC 6455 section 4.1).</li>
 </ul>
-<h2 id="h2c-on-the-client">h2c on the client</h2>
-<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
-val client = HttpClient(Kuicksilver) {
+<h2 id="h2c-on-the-client">h2c on the client <a class="anchor" href="#h2c-on-the-client" aria-label="Link to this section">#</a></h2>
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-k">val</span> client = HttpClient(Kuicksilver) {
     engine {
         http2 {
-            // these http:// origins speak HTTP/2 over cleartext TCP (h2c, prior knowledge); every other stays HTTP/1.1
-            priorKnowledge = setOf(HostPort(&quot;backend.internal&quot;, 8080))
+            <span class="tok-c">// these http:// origins speak HTTP/2 over cleartext TCP (h2c, prior knowledge); every other stays HTTP/1.1</span>
+            priorKnowledge = setOf(HostPort(<span class="tok-s">"backend.internal"</span>, <span class="tok-n">8080</span>))
         }
     }
 }
 </code></pre>
 <p>An <code>http://</code> request whose origin (host and port as in the URL) is in <code>http2 { priorKnowledge }</code> goes over HTTP/2 on
-cleartext TCP (RFC 9113 section 3.3, experimental; <a href="https://github.com/kuicksilver/kuicksilver/blob/a55ac80097566a84fe18df128b08ea02cb0b46fc/docs/adr/0018-h2c-and-coalescing-in-030.md">ADR-0018</a>): the client
+cleartext TCP (RFC 9113 section 3.3, experimental; <a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/docs/adr/0018-h2c-and-coalescing-in-030.md">ADR-0018</a>): the client
 connection preface right after the TCP connect, no TLS, no ALPN, never <code>Upgrade: h2c</code> (deprecated by section 3.1). The
 list is per origin, where OkHttp's <code>Protocol.H2_PRIOR_KNOWLEDGE</code> turns a whole client to h2c: the application names the
 servers it knows, and every other <code>http://</code> request stays HTTP/1.1. Nothing is learned (section 3.3: a server that once
@@ -308,15 +378,15 @@ allow Extended CONNECT (section 3) gets the HTTP/1.1 Upgrade on a connection of 
 <li><strong>Cleartext</strong> (CWE-319): list only servers on a trusted network or behind a sidecar that protects the hop. On Android
 the app's cleartext policy applies as to any <code>http://</code> request.</li>
 </ul>
-<h2 id="connection-pool">Connection pool</h2>
-<pre><code class="language-kotlin">val client = HttpClient(Kuicksilver) {
+<h2 id="connection-pool">Connection pool <a class="anchor" href="#connection-pool" aria-label="Link to this section">#</a></h2>
+<pre><code class="language-kotlin"><span class="tok-k">val</span> client = HttpClient(Kuicksilver) {
     engine {
         pool {
-            maxConnections = 1000              // TCP connections (HTTP/1.1, HTTP/2) of the engine, idle ones included
-            maxConnectionsPerRoute = 100       // ... to one route (scheme, host, port, proxy)
-            maxIdleConnectionsPerRoute = 4     // idle keep-alive connections kept per route
-            idleTimeout = 5.minutes            // idle HTTP/1.1, HTTP/2 and HTTP/3 connections are closed after this
-            maxConnectionLifetime = null       // age after which a connection takes no new requests; null: none
+            maxConnections = <span class="tok-n">1000</span>              <span class="tok-c">// TCP connections (HTTP/1.1, HTTP/2) of the engine, idle ones included</span>
+            maxConnectionsPerRoute = <span class="tok-n">100</span>       <span class="tok-c">// ... to one route (scheme, host, port, proxy)</span>
+            maxIdleConnectionsPerRoute = <span class="tok-n">4</span>     <span class="tok-c">// idle keep-alive connections kept per route</span>
+            idleTimeout = <span class="tok-n">5</span>.minutes            <span class="tok-c">// idle HTTP/1.1, HTTP/2 and HTTP/3 connections are closed after this</span>
+            maxConnectionLifetime = <span class="tok-k">null</span>       <span class="tok-c">// age after which a connection takes no new requests; null: none</span>
         }
     }
 }
@@ -390,17 +460,17 @@ no new requests and closes once its requests are done.</li>
 <code>idleTimeout</code> and at most a minute, and stops when the client closes. Per-origin bookkeeping lives only while an
 origin has connections or waiting requests, so a client that talks to many origins does not grow without bound.</li>
 </ul>
-<h2 id="connection-coalescing-experimental">Connection coalescing (experimental)</h2>
-<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
-val client = HttpClient(Kuicksilver) {
+<h2 id="connection-coalescing-experimental">Connection coalescing (experimental) <a class="anchor" href="#connection-coalescing-experimental" aria-label="Link to this section">#</a></h2>
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-k">val</span> client = HttpClient(Kuicksilver) {
     engine {
-        // another origin's HTTP/2 or HTTP/3 connection may carry a request when its certificate passes every check
-        // for the request's host and that host resolves to its address (off by default)
-        pool { coalescing = true }
+        <span class="tok-c">// another origin's HTTP/2 or HTTP/3 connection may carry a request when its certificate passes every check</span>
+        <span class="tok-c">// for the request's host and that host resolves to its address (off by default)</span>
+        pool { coalescing = <span class="tok-k">true</span> }
     }
 }
 </code></pre>
-<p>With <code>pool { coalescing = true }</code> (off by default; <a href="https://github.com/kuicksilver/kuicksilver/blob/a55ac80097566a84fe18df128b08ea02cb0b46fc/docs/adr/0018-h2c-and-coalescing-in-030.md">ADR-0018</a>) a request for
+<p>With <code>pool { coalescing = true }</code> (off by default; <a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/docs/adr/0018-h2c-and-coalescing-in-030.md">ADR-0018</a>) a request for
 one <code>https</code> origin may go on an open HTTP/2 or HTTP/3 connection of another origin, as RFC 9113 section 9.1.1 and RFC 9114
 section 3.3 allow: two names behind one wildcard certificate or one CDN certificate then share a connection, a handshake
 and a congestion window. A request goes there only when both conditions of RFC 9110 section 4.3.3 hold:</p>
@@ -452,10 +522,10 @@ connection.</p>
 serve: a TLS-terminating middlebox that picks the back end by SNI and does neither sends the request to the wrong back
 end (RFC 9113 section 9.1.1), and a trust mistake then reaches every origin the connection carries. OkHttp and browsers
 coalesce by default; Go's <code>net/http</code> and curl do not.</p>
-<h2 id="happy-eyeballs">Happy Eyeballs</h2>
+<h2 id="happy-eyeballs">Happy Eyeballs <a class="anchor" href="#happy-eyeballs" aria-label="Link to this section">#</a></h2>
 <p>Every connection the engine makes to a host name, HTTP/1.1 and HTTP/2 over TCP, HTTP/3 over QUIC, to the origin, to an
 alternative and to an HTTP proxy, follows Happy Eyeballs version 2 (RFC 8305; details and the RFC text in
-<a href="https://github.com/kuicksilver/kuicksilver/blob/a55ac80097566a84fe18df128b08ea02cb0b46fc/docs/spec/rfc/8305.md">RFC 8305</a>):</p>
+<a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/docs/spec/rfc/8305.md">RFC 8305</a>):</p>
 <ul>
 <li><strong>Resolution.</strong> With the system's resolver (the default; <code>network { dns }</code> sets <a href="#name-resolution-experimental">your own</a>), the
 name's IPv6 (AAAA) and IPv4 (A) addresses are asked for separately, IPv6 first: one <code>getaddrinfo</code>
@@ -502,21 +572,21 @@ otherwise, where it runs no 464XLAT, the <code>ipv4only.arpa</code> query goes t
 <code>networkaddress.cache.negative.ttl</code>, 10 s by default; 2 s on Android), at most 1000 names and families; on
 Kotlin/Native the system resolver's cache does it.</li>
 </ul>
-<h2 id="name-resolution-experimental">Name resolution (experimental)</h2>
+<h2 id="name-resolution-experimental">Name resolution (experimental) <a class="anchor" href="#name-resolution-experimental" aria-label="Link to this section">#</a></h2>
 <p>The engine resolves host names with the system's resolver (<code>Dns.System</code>, the default, described under
 <a href="#happy-eyeballs">Happy Eyeballs</a>). <code>network { dns }</code> replaces it with a resolver of your own, as OkHttp's <code>Dns</code> does: another DNS
 server (DNS over HTTPS through a client you trust), fixed addresses for some names, or a policy of your own. Whatever it
 answers, the engine connects to with Happy Eyeballs over TCP (HTTP/1.1, HTTP/2) and QUIC (HTTP/3).</p>
-<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
-// fixed addresses for some names, the system's resolver for the rest
-val fixed = mapOf(&quot;api.example.test&quot; to listOf(IpAddress.parse(&quot;192.0.2.10&quot;), IpAddress.parse(&quot;2001:db8::10&quot;)))
-val client = HttpClient(Kuicksilver) {
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-c">// fixed addresses for some names, the system's resolver for the rest</span>
+<span class="tok-k">val</span> fixed = mapOf(<span class="tok-s">"api.example.test"</span> to listOf(IpAddress.parse(<span class="tok-s">"192.0.2.10"</span>), IpAddress.parse(<span class="tok-s">"2001:db8::10"</span>)))
+<span class="tok-k">val</span> client = HttpClient(Kuicksilver) {
     engine {
         network { dns = Dns { name -&gt; fixed[name] ?: Dns.System.lookup(name) } }
     }
 }
-// a blocking resolver (here the JDK's; an OkHttp Dns alike) runs on threads of its own
-val blocking = HttpClient(Kuicksilver) {
+<span class="tok-c">// a blocking resolver (here the JDK's; an OkHttp Dns alike) runs on threads of its own</span>
+<span class="tok-k">val</span> blocking = HttpClient(Kuicksilver) {
     engine {
         network { dns = Dns.blocking { name -&gt; java.net.InetAddress.getAllByName(name).map { IpAddress.of(it) } } }
     }
@@ -563,7 +633,7 @@ the system.</li>
 name as SNI and verifies the certificate and the pins against that name over TCP and QUIC, whatever address your
 resolver gave. Connections are pooled per origin, never per address, and no connection is shared across origins.</li>
 </ul>
-<h2 id="behaviour-reference">Behaviour reference</h2>
+<h2 id="behaviour-reference">Behaviour reference <a class="anchor" href="#behaviour-reference" aria-label="Link to this section">#</a></h2>
 <p>How the engine behaves in detail, for when a guide above is not enough.</p>
 <ul>
 <li><code>https://</code> and <code>wss://</code> go over TLS (1.3, or 1.2 over TCP with a server without 1.3) with the same <code>tls { }</code> (trust, client certificate, versions, suites) whatever
@@ -604,6 +674,114 @@ reference</a>.</li>
 and the platform engines at 1.0, above CIO at 0.0) and through Ktor's engine list on Kotlin/Native.</li>
 </ul>
 
-</main></div>
+<nav class="pager" aria-label="Previous and next page"><a rel="prev" href="migrating-from-okhttp.html"><span>Previous</span>Migrating from OkHttp and Retrofit</a><a rel="next" href="client-http3.html"><span>Next</span>HTTP/3 in the Ktor client</a></nav>
+</main><aside class="toc"><nav aria-labelledby="toc-title"><p class="title" id="toc-title">On this page</p><ul><li class="h2"><a href="#first-screen">First screen</a></li><li class="h2"><a href="#timeouts">Timeouts</a></li><li class="h2"><a href="#android-and-ios">Android and iOS</a></li><li class="h2"><a href="#closing-the-client">Closing the client</a></li><li class="h2"><a href="#http2-on-the-client">HTTP/2 on the client</a></li><li class="h2"><a href="#h2c-on-the-client">h2c on the client</a></li><li class="h2"><a href="#connection-pool">Connection pool</a></li><li class="h2"><a href="#connection-coalescing-experimental">Connection coalescing (experimental)</a></li><li class="h2"><a href="#happy-eyeballs">Happy Eyeballs</a></li><li class="h2"><a href="#name-resolution-experimental">Name resolution (experimental)</a></li><li class="h2"><a href="#behaviour-reference">Behaviour reference</a></li></ul></nav></aside></div>
+<script>
+(function () {
+  "use strict";
+  var d = document, b = d.body, each = function (s, f) { Array.prototype.forEach.call(d.querySelectorAll(s), f); };
+  var say = function (k, f) { return b.getAttribute("data-" + k) || f; };
+  if (navigator.clipboard) each("main pre", function (pre) {
+    var wrap = d.createElement("div"), btn = d.createElement("button");
+    wrap.className = "codeblock"; pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
+    btn.type = "button"; btn.className = "copy"; btn.setAttribute("aria-live", "polite"); btn.textContent = say("copy", "Copy");
+    btn.addEventListener("click", function () {
+      navigator.clipboard.writeText((pre.querySelector("code") || pre).textContent.replace(/\n$/, "")).then(function () {
+        btn.textContent = say("copied", "Copied");
+        setTimeout(function () { btn.textContent = say("copy", "Copy"); }, 1500);
+      });
+    });
+    wrap.appendChild(btn);
+  });
+  each("main h2[id], main h3[id]", function (h) {
+    if (h.querySelector(".anchor")) return;
+    var a = d.createElement("a");
+    a.className = "anchor"; a.href = "#" + h.id; a.setAttribute("aria-label", say("anchor", "Link to this section")); a.textContent = "#";
+    h.appendChild(d.createTextNode(" ")); h.appendChild(a);
+  });
+  var side = d.querySelector("details.sidebar");
+  if (side && window.matchMedia) {
+    // closed on a phone; opened again when the window grows past it (its summary is hidden there)
+    var narrow = window.matchMedia("(max-width: 760px)");
+    side.open = !narrow.matches;
+    var follow = function (e) { side.open = !e.matches; };
+    if (narrow.addEventListener) narrow.addEventListener("change", follow); else if (narrow.addListener) narrow.addListener(follow);
+  }
+  d.addEventListener("click", function (e) {
+    each("details.versions[open]", function (v) { if (!v.contains(e.target)) v.open = false; });
+  });
+  d.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") each("details.versions[open]", function (v) { v.open = false; v.querySelector("summary").focus(); });
+  });
+  var box = d.getElementById("ksl-search");
+  if (!box) return;
+  var input = d.getElementById("ksl-q"), out = d.getElementById("ksl-results"), root = box.getAttribute("data-root");
+  var index = null, loading = false;
+  box.hidden = false;
+  function show(on) { out.hidden = !on; input.setAttribute("aria-expanded", on ? "true" : "false"); }
+  function load() {
+    if (index || loading) return;
+    loading = true;
+    var s = d.createElement("script");
+    s.src = box.getAttribute("data-index");
+    s.onload = function () { index = window.kslSearchIndex || []; run(); };
+    s.onerror = function () { index = []; run(); };
+    d.head.appendChild(s);
+  }
+  function score(terms, strong, weak, extra) {
+    var s = 0;
+    for (var i = 0; i < terms.length; i++) {
+      var w = terms[i];
+      if (strong.indexOf(w) >= 0) s += 10; else if (extra && extra(w)) s += 3; else if (weak.indexOf(w) >= 0) s += 1; else return 0;
+    }
+    return s;
+  }
+  function run() {
+    var terms = input.value.toLowerCase().split(/\s+/).filter(Boolean), hits = [];
+    out.textContent = "";
+    if (!terms.length) return show(false);
+    index.forEach(function (p) {
+      var t = p.t.toLowerCase(), hs = p.h.map(function (h) { return h[1].toLowerCase(); });
+      var s = score(terms, t, (p.x || "").toLowerCase(), function (w) { return hs.some(function (h) { return h.indexOf(w) >= 0; }); });
+      if (s) hits.push({ s: s + 0.5, u: p.u, t: p.t, sub: "" });
+      p.h.forEach(function (h, j) {
+        var hsc = score(terms, hs[j], t);
+        if (hsc > terms.length) hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] });
+      });
+    });
+    hits.sort(function (a, c) { return c.s - a.s || (a.t + a.sub < c.t + c.sub ? -1 : a.t + a.sub > c.t + c.sub ? 1 : 0); });
+    if (!hits.length) {
+      var none = d.createElement("p"); none.textContent = say("noresults", "No results"); out.appendChild(none); return show(true);
+    }
+    var ul = d.createElement("ul");
+    hits.slice(0, 12).forEach(function (h) {
+      var li = d.createElement("li"), a = d.createElement("a"), st = d.createElement("strong");
+      a.href = root + h.u; st.textContent = h.t; a.appendChild(st);
+      if (h.sub) { var sub = d.createElement("span"); sub.className = "sub"; sub.textContent = h.sub; a.appendChild(sub); }
+      li.appendChild(a); ul.appendChild(li);
+    });
+    out.appendChild(ul); show(true);
+  }
+  input.addEventListener("focus", load);
+  input.addEventListener("input", function () { if (index) run(); else load(); });
+  input.addEventListener("keydown", function (e) {
+    var first = out.hidden ? null : out.querySelector("a");
+    if (e.key === "ArrowDown" && first) { e.preventDefault(); first.focus(); }
+    else if (e.key === "Enter" && first) { e.preventDefault(); location.href = first.href; }
+    else if (e.key === "Escape") { input.value = ""; show(false); }
+  });
+  out.addEventListener("keydown", function (e) {
+    var links = Array.prototype.slice.call(out.querySelectorAll("a")), i = links.indexOf(d.activeElement);
+    if (e.key === "ArrowDown" && i < links.length - 1) { e.preventDefault(); links[i + 1].focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); (i > 0 ? links[i - 1] : input).focus(); }
+    else if (e.key === "Escape") { show(false); input.focus(); }
+  });
+  d.addEventListener("click", function (e) { if (!box.contains(e.target)) show(false); });
+  d.addEventListener("keydown", function (e) {
+    var t = e.target.tagName;
+    if (e.key === "/" && t !== "INPUT" && t !== "TEXTAREA" && !e.target.isContentEditable) { e.preventDefault(); input.focus(); }
+  });
+})();
+</script>
 </body>
 </html>

@@ -272,10 +272,10 @@
    "variant": "server"
   },
   {
-   "failed": 1,
+   "failed": 2,
    "host": "Linux x64 (manylinux2014 container) (linux-x64)",
-   "passed": 516,
-   "recorded": 1,
+   "passed": 515,
+   "recorded": 2,
    "skipped": 0,
    "status": "pass",
    "suite": "Autobahn",
@@ -294,10 +294,10 @@
    "variant": "client"
   },
   {
-   "failed": 44,
+   "failed": 45,
    "host": "Linux x64 (jvm)",
-   "passed": 473,
-   "recorded": 44,
+   "passed": 472,
+   "recorded": 45,
    "skipped": 0,
    "status": "pass",
    "suite": "Autobahn",
@@ -1272,7 +1272,7 @@
   "#7-before-a-release-soak-fuzzing-benchmarks",
   "#8-the-release"
  ],
- "ref": "a55ac80097566a84fe18df128b08ea02cb0b46fc",
+ "ref": "fddae3c01c893a5048822eed800614a520ca2938",
  "rfc": {
   "open": [
    {
@@ -1394,14 +1394,14 @@
   }
  },
  "run": {
-  "date": "2026-12-09T03:32:57Z",
+  "date": "2026-12-09T10:53:14Z",
   "event": "push",
-  "id": 48221719849,
-  "url": "https://github.com/kuicksilver/kuicksilver/actions/runs/48221719849"
+  "id": 48285718775,
+  "url": "https://github.com/kuicksilver/kuicksilver/actions/runs/48285718775"
  },
  "runner": [],
  "schema": 2,
- "sha": "a55ac80097566a84fe18df128b08ea02cb0b46fc",
+ "sha": "fddae3c01c893a5048822eed800614a520ca2938",
  "sizes": [
   {
    "bytes": 4427274,
@@ -1638,7 +1638,7 @@
    "target": "windows_x86_64"
   },
   {
-   "bytes": 8512438,
+   "bytes": 8512439,
    "kind": "jar",
    "name": "kuicksilver-native-jvm-0.3.0-SNAPSHOT.jar",
    "target": ""
@@ -1813,8 +1813,8 @@
   }
  ],
  "snapshot": {
-  "date": "2026-12-08T13:41:06Z",
-  "sha": "a55ac80097566a84fe18df128b08ea02cb0b46fc"
+  "date": "2026-12-09T10:47:42Z",
+  "sha": "fddae3c01c893a5048822eed800614a520ca2938"
  },
  "unmapped": [
   {

@@ -6,42 +6,112 @@
 <title>WebSockets, server-sent events, WebTransport and priorities - Kuicksilver 0.3.0-SNAPSHOT</title>
 <meta name="robots" content="noindex">
 <style>
-:root { --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --code: #f6f8fa; --link: #0969da; }
+:root { --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --code: #f6f8fa; --link: #0969da; --hi: #ddf4ff;
+  --k: #cf222e; --s: #0a3069; --c: #6e7781; --n: #0550ae; --a: #8250df; --p: #953800; --v: #116329; --t: #116329; }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --code: #151b23; --link: #4493f8; }
+  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --code: #151b23; --link: #4493f8; --hi: #12263f;
+    --k: #ff7b72; --s: #a5d6ff; --c: #9198a1; --n: #79c0ff; --a: #d2a8ff; --p: #ffa657; --v: #7ee787; --t: #7ee787; }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI",
   "Noto Sans", Helvetica, Arial, sans-serif; }
 a { color: var(--link); }
-header { border-bottom: 1px solid var(--line); padding: 12px 16px; display: flex; gap: 16px; flex-wrap: wrap; align-items: baseline; }
-header .name { font-weight: 600; color: var(--fg); text-decoration: none; }
-header .version { color: var(--muted); }
-.layout { display: flex; max-width: 1280px; margin: 0 auto; }
-nav.pages { flex: 0 0 220px; padding: 16px; border-right: 1px solid var(--line); }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.skip { position: absolute; left: -9999px; top: 8px; z-index: 30; background: var(--bg); padding: 8px 12px; border: 2px solid var(--link); }
+.skip:focus { left: 16px; }
+header { border-bottom: 1px solid var(--line); padding: 10px 16px; display: flex; gap: 8px 16px; flex-wrap: wrap; align-items: center; }
+header .name { font-weight: 600; font-size: 18px; color: var(--fg); text-decoration: none; }
+header .version, details.versions summary { color: var(--muted); font-size: 14px; border: 1px solid var(--line);
+  border-radius: 6px; padding: 1px 8px; }
+header nav.site { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+header nav.site a { text-decoration: none; }
+header nav.site a[aria-current] { color: var(--fg); font-weight: 600; }
+details.versions { position: relative; }
+details.versions summary { cursor: pointer; }
+details.versions ul { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 240px; max-height: 70vh;
+  overflow: auto; margin: 0; padding: 4px 0; list-style: none; background: var(--bg); border: 1px solid var(--line);
+  border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+details.versions li a { display: flex; gap: 8px; align-items: center; padding: 4px 12px; text-decoration: none; }
+details.versions li a[aria-current] { background: var(--hi); font-weight: 600; }
+details.versions li.all { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
+.badge { font-size: 12px; line-height: 1.5; border: 1px solid currentColor; border-radius: 999px; padding: 0 8px; white-space: nowrap; }
+.badge.final { color: #1a7f37; } .badge.prerelease { color: #9a6700; } .badge.dev { color: #8250df; }
+.badge.snapshot { color: var(--muted); } .badge.latest { color: var(--link); }
+@media (prefers-color-scheme: dark) { .badge.final { color: #3fb950; } .badge.prerelease { color: #d29922; } .badge.dev { color: #bc8cff; } }
+.search { position: relative; margin-left: auto; }
+.search input { font: inherit; font-size: 14px; width: 240px; max-width: 100%; padding: 4px 8px; color: var(--fg);
+  background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.results { position: absolute; z-index: 20; right: 0; top: calc(100% + 4px); width: min(480px, 92vw); max-height: 70vh;
+  overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+.results ul { list-style: none; margin: 0; padding: 4px 0; }
+.results a { display: block; padding: 6px 12px; color: var(--fg); text-decoration: none; }
+.results a:hover, .results a:focus { background: var(--hi); }
+.results .sub { display: block; color: var(--muted); font-size: 90%; }
+.results p { margin: 0; padding: 8px 12px; color: var(--muted); }
+.layout { display: flex; max-width: 1440px; margin: 0 auto; }
+nav.pages { flex: 0 0 250px; padding: 16px; border-right: 1px solid var(--line); position: sticky; top: 0; align-self: flex-start;
+  max-height: 100vh; overflow: auto; font-size: 15px; }
+nav.pages summary { display: none; }
+nav.pages details:not([open]) > summary { display: list-item; cursor: pointer; font-weight: 600; }
 nav.pages ul { list-style: none; padding: 0; margin: 0; }
-nav.pages li { margin: 4px 0; }
-nav.pages .current { font-weight: 600; }
-main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; }
+nav.pages li { margin: 2px 0; }
+nav.pages a { display: block; padding: 2px 8px; border-radius: 4px; text-decoration: none; overflow-wrap: anywhere; }
+nav.pages a[aria-current], nav.pages .current a { background: var(--hi); color: var(--fg); font-weight: 600; }
+nav.pages .group { display: block; margin: 16px 0 4px; padding: 0 8px; font-size: 12px; font-weight: 600; letter-spacing: .04em;
+  text-transform: uppercase; color: var(--muted); }
+main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; overflow-wrap: break-word; }
+main.landing { max-width: 960px; margin: 0 auto; }
+aside.toc { flex: 0 0 230px; padding: 24px 16px; position: sticky; top: 0; align-self: flex-start; max-height: 100vh;
+  overflow: auto; font-size: 14px; }
+aside.toc .title { font-weight: 600; margin: 0 0 8px; }
+aside.toc ul { list-style: none; padding: 0; margin: 0; }
+aside.toc li.h3 { padding-left: 12px; }
+aside.toc a { display: block; padding: 2px 0; color: var(--muted); text-decoration: none; overflow-wrap: anywhere; }
+aside.toc a:hover { color: var(--link); }
 pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 85%; }
 pre { background: var(--code); padding: 12px 16px; overflow-x: auto; border-radius: 6px; }
+pre code { font-size: inherit; }
 :not(pre) > code { background: var(--code); padding: 0.1em 0.3em; border-radius: 4px; }
+.codeblock { position: relative; }
+.copy { position: absolute; top: 6px; right: 6px; font-family: inherit; font-size: 12px; line-height: 1.5; padding: 2px 8px; color: var(--muted); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 4px; cursor: pointer; opacity: 0; }
+.codeblock:hover .copy, .copy:focus { opacity: 1; }
+@media (hover: none) { .copy { opacity: 1; } }
+.tok-k { color: var(--k); } .tok-s { color: var(--s); } .tok-c { color: var(--c); font-style: italic; } .tok-n { color: var(--n); }
+.tok-a { color: var(--a); } .tok-p { color: var(--p); } .tok-v { color: var(--v); } .tok-t { color: var(--t); }
 table { border-collapse: collapse; display: block; overflow-x: auto; }
 th, td { border: 1px solid var(--line); padding: 6px 12px; vertical-align: top; }
+th { text-align: left; }
 blockquote { margin: 0; padding: 0 16px; color: var(--muted); border-left: 4px solid var(--line); }
 li.task { list-style: none; }
 h1, h2, h3 { line-height: 1.25; }
+h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
+.anchor { margin-left: 6px; color: var(--muted); text-decoration: none; opacity: 0; }
+h2:hover .anchor, h3:hover .anchor, h4:hover .anchor, .anchor:focus { opacity: 1; }
+nav.pager { display: flex; gap: 16px; margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line); }
+nav.pager a { flex: 1 1 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; text-decoration: none; overflow-wrap: anywhere; }
+nav.pager a span { display: block; font-size: 12px; color: var(--muted); }
+nav.pager a[rel=next] { text-align: right; margin-left: auto; }
+.pitch { font-size: 20px; color: var(--muted); }
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 24px; }
+.button { display: inline-block; padding: 8px 16px; border: 1px solid var(--line); border-radius: 6px; font-weight: 600; text-decoration: none; }
+.button.primary { background: var(--link); border-color: var(--link); color: var(--bg); }
 .snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px 16px; }
 @media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } }
-h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
-@media (max-width: 760px) { .layout { display: block; } nav.pages { border-right: 0; border-bottom: 1px solid var(--line); }
-  main { padding: 16px; } }
+@media (max-width: 1100px) { aside.toc { display: none; } }
+@media (max-width: 760px) { .layout { display: block; }
+  nav.pages { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--line); }
+  nav.pages summary { display: list-item; cursor: pointer; font-weight: 600; }
+  main { padding: 16px; } .search { margin-left: 0; width: 100%; } .search input { width: 100%; } }
 </style>
 </head>
-<body>
-<header><a class="name" href="../../index.html">Kuicksilver</a><span class="version">0.3.0-SNAPSHOT</span><a href="../../index.html">Home</a> <a href="../guide/index.html">Guide</a> <a href="../api/index.html">API reference</a></header>
-<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>a55ac80097566a84fe18df128b08ea02cb0b46fc</code> (2026-12-08T13:41:06Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
-<div class="layout"><nav class="pages"><ul><li><a href="index.html">Guide</a></li><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li><li><a href="server.html">Ktor server engine</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li class="current"><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="zero-rtt.html">0-RTT</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="glossary.html">Glossary</a></li><li><a href="configuration.html">Configuration reference</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul></nav><main>
+<body data-copy="Copy" data-copied="Copied" data-noresults="No results" data-anchor="Link to this section">
+<a class="skip" href="#content">Skip to content</a>
+<header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>dev</summary><ul><li><a href="../../dev/guide/realtime.html" aria-current="true"><span>dev</span><span class="badge dev">dev</span></a></li><li><a href="../../0.3.0-rc1/guide/realtime.html"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><a href="../guide/index.html" aria-current="true">Guide</a><a href="../api/index.html">API reference</a><!--ksl:verify--><a href="../verify/index.html">How we verify</a><!--/ksl:verify--><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div></header>
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>fddae3c01c893a5048822eed800614a520ca2938</code> (2026-12-09T10:47:42Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html" aria-current="page">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html">Configuration reference</a></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
 <h1 id="websockets-server-sent-events-webtransport-and-priorities">WebSockets, server-sent events, WebTransport and priorities</h1>
 <p><strong>What this page is for.</strong> WebSockets on both engines over HTTP/1.1, HTTP/2 and HTTP/3, their compression,
 server-sent events, WebTransport sessions on the server and the client, and request priorities.</p>
@@ -51,7 +121,7 @@ server-sent events, WebTransport sessions on the server and the client, and requ
 <li>The imports of the code blocks: <a href="ktor.html#imports">Ktor engines: Imports</a>. WebTransport below the engines: <a href="http3.html#webtransport-experimental">HTTP/3:
 WebTransport</a>.</li>
 </ul>
-<h2 id="websockets-on-the-server">WebSockets on the server</h2>
+<h2 id="websockets-on-the-server">WebSockets on the server <a class="anchor" href="#websockets-on-the-server" aria-label="Link to this section">#</a></h2>
 <p>Ktor's <code>WebSockets</code> plugin and <code>webSocket(&quot;/path&quot;) {}</code> routes work as on Ktor's own engines, over HTTP/1.1, HTTP/2
 (RFC 8441) and HTTP/3, with the checks RFC 6455 asks of a server that Ktor leaves out:</p>
 <ul>
@@ -75,7 +145,7 @@ for the client's, reading what still comes, and only then stops a client that di
 NO_ERROR, STOP_SENDING H3_NO_ERROR).</li>
 </ul>
 <p>The client engine applies the same rules to what servers send (<a href="client.html">Client</a>).</p>
-<h2 id="websockets-over-http2">WebSockets over HTTP/2</h2>
+<h2 id="websockets-over-http2">WebSockets over HTTP/2 <a class="anchor" href="#websockets-over-http2" aria-label="Link to this section">#</a></h2>
 <p>With HTTP/2 on (the default), <code>webSockets { overHttp2 = true }</code> (the default too) has the HTTP/2 connections advertise
 <code>SETTINGS_ENABLE_CONNECT_PROTOCOL</code> and accept Extended CONNECT with <code>:protocol = websocket</code> (RFC 8441), as over HTTP/3:
 the request reaches Ktor's pipeline as the HTTP/1.1 upgrade request the <code>WebSockets</code> plugin knows, ordinary
@@ -92,7 +162,7 @@ a HEADERS frame on the stream after its request (RFC 9113 section 8.5) a stream 
 counts toward <code>http2 { settings { maxConcurrentStreams } }</code> while it is open, and keeps its connection from being idle.
 With <code>webSockets { overHttp2 = false }</code> the parameter is not sent and a <code>:protocol</code> request is malformed: clients keep opening their
 WebSockets over HTTP/1.1 on the same port.</p>
-<h2 id="websockets-over-http3">WebSockets over HTTP/3</h2>
+<h2 id="websockets-over-http3">WebSockets over HTTP/3 <a class="anchor" href="#websockets-over-http3" aria-label="Link to this section">#</a></h2>
 <p>With <code>webSockets { overHttp3 = true }</code> (the default) the HTTP/3 listener advertises <code>SETTINGS_ENABLE_CONNECT_PROTOCOL</code> and
 accepts Extended CONNECT with <code>:protocol = websocket</code> (RFC 9220). Such a request reaches Ktor's pipeline as the HTTP/1.1
 upgrade request the <code>WebSockets</code> plugin knows — <code>GET</code> with <code>Connection: Upgrade</code>, <code>Upgrade: websocket</code> and a
@@ -104,7 +174,7 @@ with <code>overHttp3 = false</code>, also when <code>http3 { webTransport { enab
 tunnel nobody accepted (RFC 9110 section 9.3.6), and <code>call.response.status()</code> reports the 501. An accepted upgrade
 reports 101, as on HTTP/1.1, while <code>:status 200</code> goes out. A plain HTTP/1.1 <code>Upgrade</code> on an HTTP/3 request is meaningless (RFC 9114
 section 4.5) and gets 501 too.</p>
-<h2 id="server-sent-events">Server-sent events</h2>
+<h2 id="server-sent-events">Server-sent events <a class="anchor" href="#server-sent-events" aria-label="Link to this section">#</a></h2>
 <p>Ktor's <code>SSE</code> plugins work on both engines over HTTP/1.1, HTTP/2 and HTTP/3: <code>sse(&quot;/path&quot;) {}</code> routes on the server,
 <code>client.sse(url) {}</code> and <code>client.serverSentEventsSession(url)</code> on the client, with <code>SSECapability</code> declared by the client
 engine. A client session holds its response's stream (or, over HTTP/1.1, its connection) for as long as the session is
@@ -130,20 +200,20 @@ call, which ends it.</li>
 <p>Before 0.3.0 a client session over HTTP/3 got no events, or only those that had arrived before Ktor handed it the
 response, and ended without an error: the engine released the stream once Ktor completed the call, which the <code>SSE</code> plugin
 does before the session reads. HTTP/1.1 was not affected, and HTTP/2, new in 0.3.0, works too.</p>
-<h2 id="websocket-compression-experimental">WebSocket compression (experimental)</h2>
+<h2 id="websocket-compression-experimental">WebSocket compression (experimental) <a class="anchor" href="#websocket-compression-experimental" aria-label="Link to this section">#</a></h2>
 <p><code>PerMessageDeflate</code> (<code>kuicksilver-ktor-network</code>, <code>@ExperimentalKuicksilverApi</code>) is permessage-deflate (RFC 7692) for
 Ktor's <code>WebSockets</code> plugins on every target: java.util.zip on the JVM and Android, the platform's zlib on Kotlin/Native.
 Install it in the client plugin, the server plugin, or both; it works on any Ktor engine, and on Kuicksilver's engines
 over HTTP/1.1, HTTP/2 (RFC 8441) and HTTP/3 (RFC 9220) alike.</p>
-<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
-val client =
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-k">val</span> client =
     HttpClient(Kuicksilver) {
         install(WebSockets) { extensions { install(PerMessageDeflate) } }
     }
 </code></pre>
-<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
 install(WebSockets) {
-    extensions { install(PerMessageDeflate) { maxInflatedMessageSize = 1024 * 1024 } }
+    extensions { install(PerMessageDeflate) { maxInflatedMessageSize = <span class="tok-n">1024</span> * <span class="tok-n">1024</span> } }
 }
 </code></pre>
 <table>
@@ -226,7 +296,7 @@ short sessions can hold some 300 KiB each until it runs.</p>
 <p>Linux Kotlin/Native binaries that use <code>kuicksilver-ktor-network</code> link the system's zlib dynamically (<code>libz.so.1</code>, in
 every glibc distribution, though a distroless or scratch image may need it added); on Windows zlib is linked statically,
 on Apple platforms it is the system's.</p>
-<h2 id="webtransport-over-http3-experimental">WebTransport over HTTP/3 (experimental)</h2>
+<h2 id="webtransport-over-http3-experimental">WebTransport over HTTP/3 (experimental) <a class="anchor" href="#webtransport-over-http3-experimental" aria-label="Link to this section">#</a></h2>
 <p>With <code>http3 { webTransport { enabled = true } }</code> the HTTP/3 listener speaks WebTransport (draft-ietf-webtrans-http3-17, plus the SETTINGS of
 draft-16, which other libraries send, and of draft-02 and draft-14, which browsers send; see the <a href="http3.html#webtransport-experimental">HTTP/3 guide</a>), and a
 <code>webTransport(&quot;/path&quot;) { session -&gt; }</code> route serves the sessions. It matches only a WebTransport Extended CONNECT over
@@ -243,30 +313,30 @@ connection takes new sessions at (a burst of 32, then 8 a second), is refused be
 connection's receive window to <code>maxSessionsPerConnection x initialMaxData</code> (15 MiB with the defaults), so the server's
 worst case of unread stream data is that times <code>http3 { endpoint { maxConnections } }</code>: size the three together. A draft-14 client that leaves a session without flow-control credit for ten seconds is logged once, as a warning,
 through the application's log.</p>
-<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
-val server = embeddedServer(Kuicksilver, configure = {
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-k">val</span> server = embeddedServer(Kuicksilver, configure = {
     tlsConnector {
-        tls { this.identity = identity }
-        port = 443
+        tls { <span class="tok-k">this</span>.identity = identity }
+        port = <span class="tok-n">443</span>
     }
-    http3 { webTransport { enabled = true } }
+    http3 { webTransport { enabled = <span class="tok-k">true</span> } }
 }) {
     routing {
-        webTransport(&quot;/echo&quot;, protocols = listOf(&quot;echo-v1&quot;)) { session -&gt;
-            val stream = session.acceptBidi()
+        webTransport(<span class="tok-s">"/echo"</span>, protocols = listOf(<span class="tok-s">"echo-v1"</span>)) { session -&gt;
+            <span class="tok-k">val</span> stream = session.acceptBidi()
             stream.input.copyTo(stream.output)
             stream.output.flushAndClose()
-        }                                          // returning closes the session with code 0
+        }                                          <span class="tok-c">// returning closes the session with code 0</span>
     }
 }
 </code></pre>
 <p>A whole application on this route and on the client's <code>webTransport</code> is
-<a href="https://github.com/kuicksilver/kuicksilver/blob/a55ac80097566a84fe18df128b08ea02cb0b46fc/samples/webtransport-chat/README.md">samples/webtransport-chat</a>: a chat room with a bidirectional stream per
+<a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/samples/webtransport-chat/README.md">samples/webtransport-chat</a>: a chat room with a bidirectional stream per
 member for the messages and datagrams for the typing indicators, its refusals as session close codes, and a test that
 runs the server and its clients in one JVM.</p>
 <p>A real browser is checked by <code>ChromeWebTransportTest</code> (<code>kuicksilver-ktor-server</code> jvmTest), which runs only on request
 and only with an installed Chrome or Chromium:</p>
-<pre><code class="language-sh">./gradlew :kuicksilver-ktor-server:jvmTest --tests '*ChromeWebTransportTest*' -Pkuicksilver.browserTests=true
+<pre><code class="language-sh">./gradlew :kuicksilver-ktor-server:jvmTest <span class="tok-a">--tests</span> <span class="tok-s">'*ChromeWebTransportTest*'</span> <span class="tok-a">-Pkuicksilver</span>.browserTests=true
 </code></pre>
 <p>It starts Chrome headless with a throw-away profile, QUIC forced for the test origin and the test certificate admitted
 by its SPKI hash, and the page <code>wt/index.html</code> from the test resources posts its results back. Firefox is checked by
@@ -285,7 +355,7 @@ by hand, start the same server with a certificate such as <code>openssl req -x50
 <code>https://localhost:&lt;port&gt;/wt/index.html?hash=&lt;b64&gt;</code> with <code>&lt;b64&gt;</code> from <code>openssl x509 -in wt.pem -outform der | openssl dgst -sha256 -binary | base64</code> (percent-encoded in the URL) and accept the certificate warning for the page; each step
 prints <code>ok</code> on the page and the Gradle run passes once the page has posted its result. Record the result in
 <code>docs/spec/interop.md</code>, &quot;Interop WebTransport&quot;.</p>
-<h2 id="webtransport-on-the-client-experimental">WebTransport on the client (experimental)</h2>
+<h2 id="webtransport-on-the-client-experimental">WebTransport on the client (experimental) <a class="anchor" href="#webtransport-on-the-client-experimental" aria-label="Link to this section">#</a></h2>
 <p><code>HttpClient.webTransport(url)</code> opens a WebTransport session (draft-ietf-webtrans-http3-17) to an <code>https</code> URL and
 returns the <code>WebTransportSession</code> of <code>kuicksilver-http3</code> (streams, datagrams, close; see the
 <a href="http3.html#webtransport-experimental">HTTP/3 guide</a>). Sessions share the engine's pooled HTTP/3 connection to the URL's
@@ -315,17 +385,17 @@ session goes straight to the URL's host and port: Alt-Svc is not consulted and t
 in order within <code>connectTimeout</code>, so one whose handshake fails or stalls gives way to the next. Closing the client ends
 the sessions still open with their connections, without a close capsule, and a call after <code>close()</code> fails with
 <code>IllegalStateException</code>. Only the Kuicksilver engine supports it.</p>
-<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
-val client = HttpClient(Kuicksilver)
-val url = &quot;https://example.com/echo&quot;
-val session = client.webTransport(url, protocols = listOf(&quot;echo-v1&quot;))
-val stream = session.openBidi()
-stream.output.writeFully(&quot;ping&quot;.encodeToByteArray())
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-k">val</span> client = HttpClient(Kuicksilver)
+<span class="tok-k">val</span> url = <span class="tok-s">"https://example.com/echo"</span>
+<span class="tok-k">val</span> session = client.webTransport(url, protocols = listOf(<span class="tok-s">"echo-v1"</span>))
+<span class="tok-k">val</span> stream = session.openBidi()
+stream.output.writeFully(<span class="tok-s">"ping"</span>.encodeToByteArray())
 stream.output.flushAndClose()
 println(stream.input.readBuffer().readString())
-session.close(0, &quot;done&quot;)                           // the session's own connection closes with it
+session.close(<span class="tok-n">0</span>, <span class="tok-s">"done"</span>)                           <span class="tok-c">// the session's own connection closes with it</span>
 </code></pre>
-<h2 id="priorities-experimental">Priorities (experimental)</h2>
+<h2 id="priorities-experimental">Priorities (experimental) <a class="anchor" href="#priorities-experimental" aria-label="Link to this section">#</a></h2>
 <p>Both engines read and write RFC 9218 extensible priorities (the API is <code>@ExperimentalKuicksilverApi</code>). Over HTTP/3, and
 over HTTP/2 on the server, the priority decides the order in which the responses of one connection are sent: lower
 urgency first, responses of the same urgency one after another, or interleaved when incremental; within one urgency the
@@ -338,9 +408,9 @@ malformed parameter reads as its default), and <code>call.request.priorityUpdate
 the client's PRIORITY_UPDATE frames over HTTP/3 and HTTP/2 (over HTTP/1.1 it never changes). <code>call.response.priority(urgency, incremental)</code> sets the response's <code>Priority</code> field with only the parameters given: over HTTP/3 and HTTP/2 the engine
 merges them into the client's signal (a parameter left out keeps the client's value, RFC 9218 section 8) and schedules
 the response with the result, and later updates from the client no longer change it.</p>
-<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
-get(&quot;/report&quot;) {
-    if (call.request.priority.urgency &lt; 4) call.response.priority(urgency = 4) // bulk: never ahead of the pages
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+get(<span class="tok-s">"/report"</span>) {
+    <span class="tok-k">if</span> (call.request.priority.urgency &lt; <span class="tok-n">4</span>) call.response.priority(urgency = <span class="tok-n">4</span>) <span class="tok-c">// bulk: never ahead of the pages</span>
     call.respondText(buildReport())
 }
 </code></pre>
@@ -355,16 +425,16 @@ section 7), reschedules the request's own stream, and returns true; over HTTP/2 
 1). It returns false over HTTP/1.1, which has no such signal (also when a 421 or a failure sent the request again over
 HTTP/1.1), once the call is over or the body was read to the end, and when the connection is gone. The server reschedules
 the rest of the response unless it set a priority of its own.</p>
-<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
-val page = client.get(&quot;$origin/index.html&quot;) { priority(urgency = 1) }
-client.prepareGet(&quot;$origin/video.mp4&quot;) { priority(urgency = 5, incremental = true) }.execute { response -&gt;
-    response.updatePriority(urgency = 2, incremental = true) // now in view: more urgent
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-k">val</span> page = client.get(<span class="tok-s">"$origin/index.html"</span>) { priority(urgency = <span class="tok-n">1</span>) }
+client.prepareGet(<span class="tok-s">"$origin/video.mp4"</span>) { priority(urgency = <span class="tok-n">5</span>, incremental = <span class="tok-k">true</span>) }.execute { response -&gt;
+    response.updatePriority(urgency = <span class="tok-n">2</span>, incremental = <span class="tok-k">true</span>) <span class="tok-c">// now in view: more urgent</span>
     response.bodyAsChannel().discard()
 }
 </code></pre>
-<h2 id="behaviour-reference">Behaviour reference</h2>
+<h2 id="behaviour-reference">Behaviour reference <a class="anchor" href="#behaviour-reference" aria-label="Link to this section">#</a></h2>
 <p>How the client engine handles WebSocket handshakes, frames and closes, for when the sections above are not enough.</p>
-<h3 id="the-clients-websocket-checks">The client's WebSocket checks</h3>
+<h3 id="the-clients-websocket-checks">The client's WebSocket checks <a class="anchor" href="#the-clients-websocket-checks" aria-label="Link to this section">#</a></h3>
 <p>With <code>WebSocketExtensionsCapability</code> Ktor's <code>WebSockets</code> plugin offers the extensions installed with
 <code>extensions { install(...) }</code> in <code>Sec-WebSocket-Extensions</code> and negotiates them, over HTTP/1.1, HTTP/2 (RFC 8441) and HTTP/3 (RFC 9220).
 permessage-deflate on every target is <code>PerMessageDeflate</code> (<a href="realtime.html#websocket-compression-experimental">WebSocket compression</a>);
@@ -400,7 +470,7 @@ and not handed to the session, whose outgoing channel is closed by then. This ho
 before its own Close it still sees the Ping in <code>incoming</code> but no longer needs to answer it (its own Pong with the
 Ping's data is taken for that answer and dropped; an unsolicited Pong with other data goes out), and after its own
 Close the engine answers the Ping inline and the session does not see it.</p>
-<h3 id="which-protocol-a-client-websocket-takes-and-how-it-closes">Which protocol a client WebSocket takes, and how it closes</h3>
+<h3 id="which-protocol-a-client-websocket-takes-and-how-it-closes">Which protocol a client WebSocket takes, and how it closes <a class="anchor" href="#which-protocol-a-client-websocket-takes-and-how-it-closes" aria-label="Link to this section">#</a></h3>
 <p>WebSockets use HTTP/1.1 <code>Upgrade</code> unless an HTTP/3 connection to the origin already allows Extended CONNECT and has
 not received GOAWAY (or the mode is <code>H3Only</code>), or an HTTP/2 one does (<a href="client.html#http2-on-the-client">HTTP/2 on the client</a>); over HTTP/3 the handshake is RFC
 9220, over HTTP/2 RFC 8441, and the plugin sees the usual 101. Over HTTP/1.1 at most one
@@ -459,6 +529,114 @@ full. The server engine's stop likewise lets go at once the end it holds for Pon
 within 1 s; over HTTP/1.1, HTTP/2 and HTTP/3), ends a session that still waits for the client's Close, and stops waiting for a client's END_STREAM or FIN after a WebSocket
 that ended in order, so its grace period goes to the requests still running.</p>
 
-</main></div>
+<nav class="pager" aria-label="Previous and next page"><a rel="prev" href="deployment.html"><span>Previous</span>Deploying the HTTP/3 server</a><a rel="next" href="quic.html"><span>Next</span>QUIC with Kuicksilver</a></nav>
+</main><aside class="toc"><nav aria-labelledby="toc-title"><p class="title" id="toc-title">On this page</p><ul><li class="h2"><a href="#websockets-on-the-server">WebSockets on the server</a></li><li class="h2"><a href="#websockets-over-http2">WebSockets over HTTP/2</a></li><li class="h2"><a href="#websockets-over-http3">WebSockets over HTTP/3</a></li><li class="h2"><a href="#server-sent-events">Server-sent events</a></li><li class="h2"><a href="#websocket-compression-experimental">WebSocket compression (experimental)</a></li><li class="h2"><a href="#webtransport-over-http3-experimental">WebTransport over HTTP/3 (experimental)</a></li><li class="h2"><a href="#webtransport-on-the-client-experimental">WebTransport on the client (experimental)</a></li><li class="h2"><a href="#priorities-experimental">Priorities (experimental)</a></li><li class="h2"><a href="#behaviour-reference">Behaviour reference</a></li><li class="h3"><a href="#the-clients-websocket-checks">The client&#x27;s WebSocket checks</a></li><li class="h3"><a href="#which-protocol-a-client-websocket-takes-and-how-it-closes">Which protocol a client WebSocket takes, and how it closes</a></li></ul></nav></aside></div>
+<script>
+(function () {
+  "use strict";
+  var d = document, b = d.body, each = function (s, f) { Array.prototype.forEach.call(d.querySelectorAll(s), f); };
+  var say = function (k, f) { return b.getAttribute("data-" + k) || f; };
+  if (navigator.clipboard) each("main pre", function (pre) {
+    var wrap = d.createElement("div"), btn = d.createElement("button");
+    wrap.className = "codeblock"; pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
+    btn.type = "button"; btn.className = "copy"; btn.setAttribute("aria-live", "polite"); btn.textContent = say("copy", "Copy");
+    btn.addEventListener("click", function () {
+      navigator.clipboard.writeText((pre.querySelector("code") || pre).textContent.replace(/\n$/, "")).then(function () {
+        btn.textContent = say("copied", "Copied");
+        setTimeout(function () { btn.textContent = say("copy", "Copy"); }, 1500);
+      });
+    });
+    wrap.appendChild(btn);
+  });
+  each("main h2[id], main h3[id]", function (h) {
+    if (h.querySelector(".anchor")) return;
+    var a = d.createElement("a");
+    a.className = "anchor"; a.href = "#" + h.id; a.setAttribute("aria-label", say("anchor", "Link to this section")); a.textContent = "#";
+    h.appendChild(d.createTextNode(" ")); h.appendChild(a);
+  });
+  var side = d.querySelector("details.sidebar");
+  if (side && window.matchMedia) {
+    // closed on a phone; opened again when the window grows past it (its summary is hidden there)
+    var narrow = window.matchMedia("(max-width: 760px)");
+    side.open = !narrow.matches;
+    var follow = function (e) { side.open = !e.matches; };
+    if (narrow.addEventListener) narrow.addEventListener("change", follow); else if (narrow.addListener) narrow.addListener(follow);
+  }
+  d.addEventListener("click", function (e) {
+    each("details.versions[open]", function (v) { if (!v.contains(e.target)) v.open = false; });
+  });
+  d.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") each("details.versions[open]", function (v) { v.open = false; v.querySelector("summary").focus(); });
+  });
+  var box = d.getElementById("ksl-search");
+  if (!box) return;
+  var input = d.getElementById("ksl-q"), out = d.getElementById("ksl-results"), root = box.getAttribute("data-root");
+  var index = null, loading = false;
+  box.hidden = false;
+  function show(on) { out.hidden = !on; input.setAttribute("aria-expanded", on ? "true" : "false"); }
+  function load() {
+    if (index || loading) return;
+    loading = true;
+    var s = d.createElement("script");
+    s.src = box.getAttribute("data-index");
+    s.onload = function () { index = window.kslSearchIndex || []; run(); };
+    s.onerror = function () { index = []; run(); };
+    d.head.appendChild(s);
+  }
+  function score(terms, strong, weak, extra) {
+    var s = 0;
+    for (var i = 0; i < terms.length; i++) {
+      var w = terms[i];
+      if (strong.indexOf(w) >= 0) s += 10; else if (extra && extra(w)) s += 3; else if (weak.indexOf(w) >= 0) s += 1; else return 0;
+    }
+    return s;
+  }
+  function run() {
+    var terms = input.value.toLowerCase().split(/\s+/).filter(Boolean), hits = [];
+    out.textContent = "";
+    if (!terms.length) return show(false);
+    index.forEach(function (p) {
+      var t = p.t.toLowerCase(), hs = p.h.map(function (h) { return h[1].toLowerCase(); });
+      var s = score(terms, t, (p.x || "").toLowerCase(), function (w) { return hs.some(function (h) { return h.indexOf(w) >= 0; }); });
+      if (s) hits.push({ s: s + 0.5, u: p.u, t: p.t, sub: "" });
+      p.h.forEach(function (h, j) {
+        var hsc = score(terms, hs[j], t);
+        if (hsc > terms.length) hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] });
+      });
+    });
+    hits.sort(function (a, c) { return c.s - a.s || (a.t + a.sub < c.t + c.sub ? -1 : a.t + a.sub > c.t + c.sub ? 1 : 0); });
+    if (!hits.length) {
+      var none = d.createElement("p"); none.textContent = say("noresults", "No results"); out.appendChild(none); return show(true);
+    }
+    var ul = d.createElement("ul");
+    hits.slice(0, 12).forEach(function (h) {
+      var li = d.createElement("li"), a = d.createElement("a"), st = d.createElement("strong");
+      a.href = root + h.u; st.textContent = h.t; a.appendChild(st);
+      if (h.sub) { var sub = d.createElement("span"); sub.className = "sub"; sub.textContent = h.sub; a.appendChild(sub); }
+      li.appendChild(a); ul.appendChild(li);
+    });
+    out.appendChild(ul); show(true);
+  }
+  input.addEventListener("focus", load);
+  input.addEventListener("input", function () { if (index) run(); else load(); });
+  input.addEventListener("keydown", function (e) {
+    var first = out.hidden ? null : out.querySelector("a");
+    if (e.key === "ArrowDown" && first) { e.preventDefault(); first.focus(); }
+    else if (e.key === "Enter" && first) { e.preventDefault(); location.href = first.href; }
+    else if (e.key === "Escape") { input.value = ""; show(false); }
+  });
+  out.addEventListener("keydown", function (e) {
+    var links = Array.prototype.slice.call(out.querySelectorAll("a")), i = links.indexOf(d.activeElement);
+    if (e.key === "ArrowDown" && i < links.length - 1) { e.preventDefault(); links[i + 1].focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); (i > 0 ? links[i - 1] : input).focus(); }
+    else if (e.key === "Escape") { show(false); input.focus(); }
+  });
+  d.addEventListener("click", function (e) { if (!box.contains(e.target)) show(false); });
+  d.addEventListener("keydown", function (e) {
+    var t = e.target.tagName;
+    if (e.key === "/" && t !== "INPUT" && t !== "TEXTAREA" && !e.target.isContentEditable) { e.preventDefault(); input.focus(); }
+  });
+})();
+</script>
 </body>
 </html>

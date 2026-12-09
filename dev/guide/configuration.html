@@ -6,42 +6,112 @@
 <title>Configuration reference - Kuicksilver 0.3.0-SNAPSHOT</title>
 <meta name="robots" content="noindex">
 <style>
-:root { --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --code: #f6f8fa; --link: #0969da; }
+:root { --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --code: #f6f8fa; --link: #0969da; --hi: #ddf4ff;
+  --k: #cf222e; --s: #0a3069; --c: #6e7781; --n: #0550ae; --a: #8250df; --p: #953800; --v: #116329; --t: #116329; }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --code: #151b23; --link: #4493f8; }
+  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --code: #151b23; --link: #4493f8; --hi: #12263f;
+    --k: #ff7b72; --s: #a5d6ff; --c: #9198a1; --n: #79c0ff; --a: #d2a8ff; --p: #ffa657; --v: #7ee787; --t: #7ee787; }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI",
   "Noto Sans", Helvetica, Arial, sans-serif; }
 a { color: var(--link); }
-header { border-bottom: 1px solid var(--line); padding: 12px 16px; display: flex; gap: 16px; flex-wrap: wrap; align-items: baseline; }
-header .name { font-weight: 600; color: var(--fg); text-decoration: none; }
-header .version { color: var(--muted); }
-.layout { display: flex; max-width: 1280px; margin: 0 auto; }
-nav.pages { flex: 0 0 220px; padding: 16px; border-right: 1px solid var(--line); }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.skip { position: absolute; left: -9999px; top: 8px; z-index: 30; background: var(--bg); padding: 8px 12px; border: 2px solid var(--link); }
+.skip:focus { left: 16px; }
+header { border-bottom: 1px solid var(--line); padding: 10px 16px; display: flex; gap: 8px 16px; flex-wrap: wrap; align-items: center; }
+header .name { font-weight: 600; font-size: 18px; color: var(--fg); text-decoration: none; }
+header .version, details.versions summary { color: var(--muted); font-size: 14px; border: 1px solid var(--line);
+  border-radius: 6px; padding: 1px 8px; }
+header nav.site { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+header nav.site a { text-decoration: none; }
+header nav.site a[aria-current] { color: var(--fg); font-weight: 600; }
+details.versions { position: relative; }
+details.versions summary { cursor: pointer; }
+details.versions ul { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 240px; max-height: 70vh;
+  overflow: auto; margin: 0; padding: 4px 0; list-style: none; background: var(--bg); border: 1px solid var(--line);
+  border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+details.versions li a { display: flex; gap: 8px; align-items: center; padding: 4px 12px; text-decoration: none; }
+details.versions li a[aria-current] { background: var(--hi); font-weight: 600; }
+details.versions li.all { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
+.badge { font-size: 12px; line-height: 1.5; border: 1px solid currentColor; border-radius: 999px; padding: 0 8px; white-space: nowrap; }
+.badge.final { color: #1a7f37; } .badge.prerelease { color: #9a6700; } .badge.dev { color: #8250df; }
+.badge.snapshot { color: var(--muted); } .badge.latest { color: var(--link); }
+@media (prefers-color-scheme: dark) { .badge.final { color: #3fb950; } .badge.prerelease { color: #d29922; } .badge.dev { color: #bc8cff; } }
+.search { position: relative; margin-left: auto; }
+.search input { font: inherit; font-size: 14px; width: 240px; max-width: 100%; padding: 4px 8px; color: var(--fg);
+  background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.results { position: absolute; z-index: 20; right: 0; top: calc(100% + 4px); width: min(480px, 92vw); max-height: 70vh;
+  overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+.results ul { list-style: none; margin: 0; padding: 4px 0; }
+.results a { display: block; padding: 6px 12px; color: var(--fg); text-decoration: none; }
+.results a:hover, .results a:focus { background: var(--hi); }
+.results .sub { display: block; color: var(--muted); font-size: 90%; }
+.results p { margin: 0; padding: 8px 12px; color: var(--muted); }
+.layout { display: flex; max-width: 1440px; margin: 0 auto; }
+nav.pages { flex: 0 0 250px; padding: 16px; border-right: 1px solid var(--line); position: sticky; top: 0; align-self: flex-start;
+  max-height: 100vh; overflow: auto; font-size: 15px; }
+nav.pages summary { display: none; }
+nav.pages details:not([open]) > summary { display: list-item; cursor: pointer; font-weight: 600; }
 nav.pages ul { list-style: none; padding: 0; margin: 0; }
-nav.pages li { margin: 4px 0; }
-nav.pages .current { font-weight: 600; }
-main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; }
+nav.pages li { margin: 2px 0; }
+nav.pages a { display: block; padding: 2px 8px; border-radius: 4px; text-decoration: none; overflow-wrap: anywhere; }
+nav.pages a[aria-current], nav.pages .current a { background: var(--hi); color: var(--fg); font-weight: 600; }
+nav.pages .group { display: block; margin: 16px 0 4px; padding: 0 8px; font-size: 12px; font-weight: 600; letter-spacing: .04em;
+  text-transform: uppercase; color: var(--muted); }
+main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; overflow-wrap: break-word; }
+main.landing { max-width: 960px; margin: 0 auto; }
+aside.toc { flex: 0 0 230px; padding: 24px 16px; position: sticky; top: 0; align-self: flex-start; max-height: 100vh;
+  overflow: auto; font-size: 14px; }
+aside.toc .title { font-weight: 600; margin: 0 0 8px; }
+aside.toc ul { list-style: none; padding: 0; margin: 0; }
+aside.toc li.h3 { padding-left: 12px; }
+aside.toc a { display: block; padding: 2px 0; color: var(--muted); text-decoration: none; overflow-wrap: anywhere; }
+aside.toc a:hover { color: var(--link); }
 pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 85%; }
 pre { background: var(--code); padding: 12px 16px; overflow-x: auto; border-radius: 6px; }
+pre code { font-size: inherit; }
 :not(pre) > code { background: var(--code); padding: 0.1em 0.3em; border-radius: 4px; }
+.codeblock { position: relative; }
+.copy { position: absolute; top: 6px; right: 6px; font-family: inherit; font-size: 12px; line-height: 1.5; padding: 2px 8px; color: var(--muted); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 4px; cursor: pointer; opacity: 0; }
+.codeblock:hover .copy, .copy:focus { opacity: 1; }
+@media (hover: none) { .copy { opacity: 1; } }
+.tok-k { color: var(--k); } .tok-s { color: var(--s); } .tok-c { color: var(--c); font-style: italic; } .tok-n { color: var(--n); }
+.tok-a { color: var(--a); } .tok-p { color: var(--p); } .tok-v { color: var(--v); } .tok-t { color: var(--t); }
 table { border-collapse: collapse; display: block; overflow-x: auto; }
 th, td { border: 1px solid var(--line); padding: 6px 12px; vertical-align: top; }
+th { text-align: left; }
 blockquote { margin: 0; padding: 0 16px; color: var(--muted); border-left: 4px solid var(--line); }
 li.task { list-style: none; }
 h1, h2, h3 { line-height: 1.25; }
+h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
+.anchor { margin-left: 6px; color: var(--muted); text-decoration: none; opacity: 0; }
+h2:hover .anchor, h3:hover .anchor, h4:hover .anchor, .anchor:focus { opacity: 1; }
+nav.pager { display: flex; gap: 16px; margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line); }
+nav.pager a { flex: 1 1 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; text-decoration: none; overflow-wrap: anywhere; }
+nav.pager a span { display: block; font-size: 12px; color: var(--muted); }
+nav.pager a[rel=next] { text-align: right; margin-left: auto; }
+.pitch { font-size: 20px; color: var(--muted); }
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 24px; }
+.button { display: inline-block; padding: 8px 16px; border: 1px solid var(--line); border-radius: 6px; font-weight: 600; text-decoration: none; }
+.button.primary { background: var(--link); border-color: var(--link); color: var(--bg); }
 .snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px 16px; }
 @media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } }
-h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
-@media (max-width: 760px) { .layout { display: block; } nav.pages { border-right: 0; border-bottom: 1px solid var(--line); }
-  main { padding: 16px; } }
+@media (max-width: 1100px) { aside.toc { display: none; } }
+@media (max-width: 760px) { .layout { display: block; }
+  nav.pages { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--line); }
+  nav.pages summary { display: list-item; cursor: pointer; font-weight: 600; }
+  main { padding: 16px; } .search { margin-left: 0; width: 100%; } .search input { width: 100%; } }
 </style>
 </head>
-<body>
-<header><a class="name" href="../../index.html">Kuicksilver</a><span class="version">0.3.0-SNAPSHOT</span><a href="../../index.html">Home</a> <a href="../guide/index.html">Guide</a> <a href="../api/index.html">API reference</a></header>
-<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>a55ac80097566a84fe18df128b08ea02cb0b46fc</code> (2026-12-08T13:41:06Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
-<div class="layout"><nav class="pages"><ul><li><a href="index.html">Guide</a></li><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li><li><a href="server.html">Ktor server engine</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="zero-rtt.html">0-RTT</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="glossary.html">Glossary</a></li><li class="current"><a href="configuration.html">Configuration reference</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul></nav><main>
+<body data-copy="Copy" data-copied="Copied" data-noresults="No results" data-anchor="Link to this section">
+<a class="skip" href="#content">Skip to content</a>
+<header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>dev</summary><ul><li><a href="../../dev/guide/configuration.html" aria-current="true"><span>dev</span><span class="badge dev">dev</span></a></li><li><a href="../../0.3.0-rc1/guide/configuration.html"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><a href="../guide/index.html" aria-current="true">Guide</a><a href="../api/index.html">API reference</a><!--ksl:verify--><a href="../verify/index.html">How we verify</a><!--/ksl:verify--><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div></header>
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>fddae3c01c893a5048822eed800614a520ca2938</code> (2026-12-09T10:47:42Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html" aria-current="page">Configuration reference</a></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
 <h1 id="configuration-reference">Configuration reference</h1>
 <p><strong>What this page is for.</strong> It is the reference for every Kuicksilver option: where it is set, its type, default, the
 release that introduced it, its stability and whether a wrong value weakens security. Use it to look up one option; the
@@ -52,7 +122,7 @@ guides explain how options work together.</p>
 <code>-ktor-server</code> (version <code>0.3.0-rc1</code> or newer; <code>io.kuicksilver:kuicksilver-bom</code> pins the modules to one version). A module
 brings along the modules it is built on, so you add the highest one you use.</li>
 <li>Built with Kotlin 2.4.20: JVM and Android need Kotlin 2.3 or newer, Kotlin/Native 2.4.x
-(<a href="https://github.com/kuicksilver/kuicksilver/blob/a55ac80097566a84fe18df128b08ea02cb0b46fc/docs/stability.md#kotlin-version">Kotlin version</a>). The engine options need Ktor 3.6.x
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/docs/stability.md#kotlin-version">Kotlin version</a>). The engine options need Ktor 3.6.x
 (<a href="ktor.html#supported-ktor-versions">Ktor: Supported Ktor versions</a>).</li>
 <li>Coming from 0.2.x or a 0.3.0 snapshot: <a href="#migrating-from-02x">Migrating from 0.2.x</a> maps every old name to its new place.</li>
 </ul>
@@ -64,12 +134,12 @@ and <code>settings { }</code> blocks also take. A minimal working setup is in <a
 <a href="client.html">Client</a>.</p>
 <p><strong>The columns.</strong> <em>Since</em> names the release that introduced the option under this name and in this block (<code>0.3.0</code>: first
 published in 0.3.0-rc1; an option that moved to a block in 0.3.0 is <code>0.3.0</code>). <em>Status</em> is the option's stability
-(<a href="https://github.com/kuicksilver/kuicksilver/blob/a55ac80097566a84fe18df128b08ea02cb0b46fc/docs/stability.md">stability</a>): <code>experimental</code> needs <code>@OptIn(ExperimentalKuicksilverApi::class)</code>, <code>delicate</code>
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/docs/stability.md">stability</a>): <code>experimental</code> needs <code>@OptIn(ExperimentalKuicksilverApi::class)</code>, <code>delicate</code>
 <code>@OptIn(DelicateKuicksilverApi::class)</code> (an option that can only weaken a default). Experimental status goes by block: an
 experimental block makes everything in it experimental, <code>expert { }</code> is always experimental, and an experimental option
 inside a stable block is one whose type is experimental or a feature with an ADR of its own (each such exception is listed in
 <code>tools/check/config-table.spec</code>). 🔒 marks an option whose wrong value weakens security, opens a denial of service or leaks
-data (<code>@SecuritySensitive</code>, <a href="https://github.com/kuicksilver/kuicksilver/blob/a55ac80097566a84fe18df128b08ea02cb0b46fc/docs/spec/threat-model.md">threat model</a>): read its description before you change it.</p>
+data (<code>@SecuritySensitive</code>, <a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/docs/spec/threat-model.md">threat model</a>): read its description before you change it.</p>
 <p>All configuration objects are immutable and validated when built: a builder's <code>build()</code> (or the DSL function around it),
 the creation of the client engine or the start of the server throws <code>IllegalArgumentException</code> naming the first value out
 of range by its block path, or <code>TlsException.Config</code> for a TLS setting. What an engine derives from other options
@@ -81,10 +151,10 @@ classes against these tables: defaults, releases, status and 🔒 included.</p>
 <a href="#ktor-server">Ktor server</a> · <a href="#hocon-keys">HOCON keys</a> · <a href="#low-level">low level</a> (QUIC, TLS, HTTP/3, HTTP/2) ·
 <a href="#system-properties-and-environment-variables">system properties and environment variables</a> · <a href="#fixed-limits">fixed limits</a> ·
 <a href="#migrating-from-02x">migrating from 0.2.x</a></p>
-<h2 id="first-screen">First screen</h2>
+<h2 id="first-screen">First screen <a class="anchor" href="#first-screen" aria-label="Link to this section">#</a></h2>
 <p>The options most applications set, one table per engine. All of them are stable: none needs an opt-in. Everything else
 keeps a sound default.</p>
-<h3 id="first-screen-ktor-client">First screen: Ktor client</h3>
+<h3 id="first-screen-ktor-client">First screen: Ktor client <a class="anchor" href="#first-screen-ktor-client" aria-label="Link to this section">#</a></h3>
 <p><code>HttpClient(Kuicksilver) { engine { … } }</code>; with no options at all the first request to a host goes over TCP (HTTP/2 or
 HTTP/1.1) and HTTP/3 follows once the server announced it with <code>Alt-Svc</code>.</p>
 <table>
@@ -175,7 +245,7 @@ across a switch between Wi-Fi and the mobile network; it is experimental (its ty
 Certificate pins per host are <code>tls { pins { add(&quot;api.example.com&quot;, pin, backupPin) } }</code>
 (<a href="#engine--tls--pins----"><code>engine { tls { pins { } } }</code></a>), and a server or middlebox whose HTTP/2 is broken gets
 <code>http2 { enabled = false }</code>.</p>
-<h3 id="first-screen-ktor-server">First screen: Ktor server</h3>
+<h3 id="first-screen-ktor-server">First screen: Ktor server <a class="anchor" href="#first-screen-ktor-server" aria-label="Link to this section">#</a></h3>
 <p><code>embeddedServer(Kuicksilver, configure = { … })</code>; one <code>tlsConnector { }</code> serves HTTP/2 and HTTP/1.1 on TCP and HTTP/3 on
 UDP on the same port.</p>
 <table>
@@ -263,7 +333,7 @@ UDP on the same port.</p>
 </table>
 <p>Behind an L4 load balancer that sends the PROXY protocol: <code>tlsConnector { proxyProtocol { trust(&quot;10.0.0.0/8&quot;) } }</code>. The
 same server from <code>application.conf</code>: <a href="#hocon-keys">HOCON keys</a>.</p>
-<h2 id="which-setting-controls-what">Which setting controls what</h2>
+<h2 id="which-setting-controls-what">Which setting controls what <a class="anchor" href="#which-setting-controls-what" aria-label="Link to this section">#</a></h2>
 <p>Some goals have several settings that look alike. Each does one thing:</p>
 <table>
 <thead>
@@ -386,7 +456,7 @@ same server from <code>application.conf</code>: <a href="#hocon-keys">HOCON keys
 </tr>
 </tbody>
 </table>
-<h2 id="where-each-option-is-set">Where each option is set</h2>
+<h2 id="where-each-option-is-set">Where each option is set <a class="anchor" href="#where-each-option-is-set" aria-label="Link to this section">#</a></h2>
 <p>The DSL path of an option and its configuration-file key are the same (<code>http3 { endpoint { maxConnections } }</code> is
 <code>kuicksilver.http3.endpoint.maxConnections</code>); the low-level builders are the same in both engines.</p>
 <table>
@@ -437,12 +507,12 @@ same server from <code>application.conf</code>: <a href="#hocon-keys">HOCON keys
 </tr>
 </tbody>
 </table>
-<h2 id="ktor-client">Ktor client</h2>
+<h2 id="ktor-client">Ktor client <a class="anchor" href="#ktor-client" aria-label="Link to this section">#</a></h2>
 <p><code>HttpClient(Kuicksilver) { engine { … } }</code> (<code>KuicksilverEngineConfig</code>): <code>connectTimeout</code> and <code>socketTimeout</code> at the top,
 everything else in the blocks <code>tls { ech { } }</code>, <code>http3 { earlyData { } stall { } webTransport { } quic { } settings { } expert { } }</code>,
 <code>http2 { settings { } }</code>, <code>http1 { }</code>, <code>pool { }</code>, <code>network { }</code>, <code>proxies { tls { } }</code>, <code>webSockets { }</code> and
 <code>observability { }</code>. Values are checked when the engine is created. Guide: <a href="client.html">Client</a>.</p>
-<h3 id="engine--"><code>engine { }</code></h3>
+<h3 id="engine--"><code>engine { }</code> <a class="anchor" href="#engine--" aria-label="Link to this section">#</a></h3>
 <table>
 <thead>
 <tr>
@@ -486,7 +556,7 @@ everything else in the blocks <code>tls { ech { } }</code>, <code>http3 { earlyD
 </tbody>
 </table>
 <p><code>pipelining</code> and <code>threadsCount</code> (from Ktor's <code>HttpClientEngineConfig</code>) are not used.</p>
-<h3 id="engine--tls---"><code>engine { tls { } }</code></h3>
+<h3 id="engine--tls---"><code>engine { tls { } }</code> <a class="anchor" href="#engine--tls---" aria-label="Link to this section">#</a></h3>
 <p><code>ClientTlsConfig</code>: the TLS of every connection, HTTP/3 and TCP alike (the fallback keeps the same trust and pins), and the
 base of <code>proxies { tls { } }</code>. The engine derives ALPN (<code>h3</code>, or <code>h2</code> and <code>http/1.1</code>), the server name (the URL's host;
 verify another name with <code>TrustConfig.ExpectedName</code>) and the handshake deadline (<code>connectTimeout</code>).</p>
@@ -586,7 +656,7 @@ verify another name with <code>TrustConfig.ExpectedName</code>) and the handshak
 </tr>
 </tbody>
 </table>
-<h3 id="engine--tls--ech----"><code>engine { tls { ech { } } }</code></h3>
+<h3 id="engine--tls--ech----"><code>engine { tls { ech { } } }</code> <a class="anchor" href="#engine--tls--ech----" aria-label="Link to this section">#</a></h3>
 <p><code>EchClientConfig</code>, <em>experimental</em> (guide: <a href="engine-tls.html#encrypted-client-hello-experimental">Encrypted Client Hello</a>). A
 connection offers the <code>ech</code> of the HTTPS record of its endpoint, else the <code>configLists</code> entry of its host, else GREASE ECH;
 over TCP and QUIC alike, TLS 1.3 only.</p>
@@ -632,7 +702,7 @@ over TCP and QUIC alike, TLS 1.3 only.</p>
 </tr>
 </tbody>
 </table>
-<h3 id="engine--tls--pins----"><code>engine { tls { pins { } } }</code></h3>
+<h3 id="engine--tls--pins----"><code>engine { tls { pins { } } }</code> <a class="anchor" href="#engine--tls--pins----" aria-label="Link to this section">#</a></h3>
 <p><code>HostPinsConfig</code>: SPKI pins per host on top of <code>trust</code> (guide: <a href="engine-tls.html#certificate-pinning">Certificate pinning</a>).
 A host's pins are those of every pattern that matches the request URL's host; its connections then verify as
 <code>TrustConfig.Pinned(pins, scope, base = trust)</code>, over HTTP/3, HTTP/2 and HTTP/1.1, to <code>Alt-Svc</code> alternatives and inside
@@ -671,7 +741,7 @@ when the engine is created: together with <code>trust = TrustConfig.Pinned(…)<
 </tr>
 </tbody>
 </table>
-<h3 id="engine--http3---"><code>engine { http3 { } }</code></h3>
+<h3 id="engine--http3---"><code>engine { http3 { } }</code> <a class="anchor" href="#engine--http3---" aria-label="Link to this section">#</a></h3>
 <p><code>Http3ClientConfig</code> (guide: <a href="client-http3.html#http3-on-the-client">HTTP/3 on the client</a>). Its <code>quic { }</code> block is a
 <a href="#low-level"><code>quicConfig { }</code></a> for the HTTP/3 connections: the engine derives and refuses <code>handshakeTimeout</code>
 (<code>connectTimeout</code>), <code>expert { resetStreamAt }</code> and <code>expert { cancelErrorCode }</code>; <code>flowControl { initialStreamWindow }</code>
@@ -753,7 +823,7 @@ limits <code>webTransport { initialMaxStreamsBidi; initialMaxStreamsUni; initial
 </tr>
 </tbody>
 </table>
-<h3 id="engine--http3--earlydata----"><code>engine { http3 { earlyData { } } }</code></h3>
+<h3 id="engine--http3--earlydata----"><code>engine { http3 { earlyData { } } }</code> <a class="anchor" href="#engine--http3--earlydata----" aria-label="Link to this section">#</a></h3>
 <p><code>ClientEarlyDataConfig</code>, <em>experimental</em> (<a href="zero-rtt.html">0-RTT</a>, ADR-0015).</p>
 <table>
 <thead>
@@ -779,7 +849,7 @@ limits <code>webTransport { initialMaxStreamsBidi; initialMaxStreamsUni; initial
 </tr>
 </tbody>
 </table>
-<h3 id="engine--http3--stall----"><code>engine { http3 { stall { } } }</code></h3>
+<h3 id="engine--http3--stall----"><code>engine { http3 { stall { } } }</code> <a class="anchor" href="#engine--http3--stall----" aria-label="Link to this section">#</a></h3>
 <p><code>StallConfig</code>, <em>experimental</em>: stall detection on the HTTP/3 connections the engine chose over TCP
 (<a href="client-http3.html#stalled-http3-connections">Stalled HTTP/3 connections</a>).</p>
 <table>
@@ -833,7 +903,7 @@ limits <code>webTransport { initialMaxStreamsBidi; initialMaxStreamsUni; initial
 </tr>
 </tbody>
 </table>
-<h3 id="engine--http3--webtransport----"><code>engine { http3 { webTransport { } } }</code></h3>
+<h3 id="engine--http3--webtransport----"><code>engine { http3 { webTransport { } } }</code> <a class="anchor" href="#engine--http3--webtransport----" aria-label="Link to this section">#</a></h3>
 <p><code>ClientWebTransportConfig</code>, <em>experimental</em> (<a href="realtime.html#webtransport-on-the-client-experimental">WebTransport on the client</a>).</p>
 <table>
 <thead>
@@ -877,7 +947,7 @@ limits <code>webTransport { initialMaxStreamsBidi; initialMaxStreamsUni; initial
 </tr>
 </tbody>
 </table>
-<h3 id="engine--http3--expert----"><code>engine { http3 { expert { } } }</code></h3>
+<h3 id="engine--http3--expert----"><code>engine { http3 { expert { } } }</code> <a class="anchor" href="#engine--http3--expert----" aria-label="Link to this section">#</a></h3>
 <p><code>Http3ClientExpert</code>, <em>experimental</em>: the HTTP/3 options few applications change.</p>
 <table>
 <thead>
@@ -930,7 +1000,7 @@ limits <code>webTransport { initialMaxStreamsBidi; initialMaxStreamsUni; initial
 </tr>
 </tbody>
 </table>
-<h3 id="engine--http2---"><code>engine { http2 { } }</code></h3>
+<h3 id="engine--http2---"><code>engine { http2 { } }</code> <a class="anchor" href="#engine--http2---" aria-label="Link to this section">#</a></h3>
 <p><code>Http2ClientConfig</code> (guide: <a href="client.html#http2-on-the-client">HTTP/2 on the client</a>). Its <code>settings { }</code> block
 (<em>experimental</em>) is an <a href="#low-level"><code>http2Settings { }</code></a>: our windows, SETTINGS and the limits held against the server
 (its <code>maxConcurrentStreams</code> is what the server may open towards us, which a client never uses).</p>
@@ -976,7 +1046,7 @@ limits <code>webTransport { initialMaxStreamsBidi; initialMaxStreamsUni; initial
 </tr>
 </tbody>
 </table>
-<h3 id="engine--http1---"><code>engine { http1 { } }</code></h3>
+<h3 id="engine--http1---"><code>engine { http1 { } }</code> <a class="anchor" href="#engine--http1---" aria-label="Link to this section">#</a></h3>
 <p><code>Http1ClientConfig</code>, <em>experimental</em>.</p>
 <table>
 <thead>
@@ -1002,7 +1072,7 @@ limits <code>webTransport { initialMaxStreamsBidi; initialMaxStreamsUni; initial
 </tr>
 </tbody>
 </table>
-<h3 id="engine--pool---"><code>engine { pool { } }</code></h3>
+<h3 id="engine--pool---"><code>engine { pool { } }</code> <a class="anchor" href="#engine--pool---" aria-label="Link to this section">#</a></h3>
 <p><code>PoolConfig</code> (guide: <a href="client.html#connection-pool">Connection pool</a>).</p>
 <table>
 <thead>
@@ -1073,7 +1143,7 @@ limits <code>webTransport { initialMaxStreamsBidi; initialMaxStreamsUni; initial
 </tr>
 </tbody>
 </table>
-<h3 id="engine--network---"><code>engine { network { } }</code></h3>
+<h3 id="engine--network---"><code>engine { network { } }</code> <a class="anchor" href="#engine--network---" aria-label="Link to this section">#</a></h3>
 <p><code>ClientNetworkConfig</code>: name resolution and connection racing.</p>
 <table>
 <thead>
@@ -1135,7 +1205,7 @@ limits <code>webTransport { initialMaxStreamsBidi; initialMaxStreamsUni; initial
 </tr>
 </tbody>
 </table>
-<h3 id="engine--proxies---"><code>engine { proxies { } }</code></h3>
+<h3 id="engine--proxies---"><code>engine { proxies { } }</code> <a class="anchor" href="#engine--proxies---" aria-label="Link to this section">#</a></h3>
 <p><code>ProxiesConfig</code>, <em>experimental</em>; Ktor's <code>proxy</code> on the engine configuration names an explicit proxy, which always wins
 (guide: <a href="client-proxies.html#proxies">Proxies</a>).</p>
 <table>
@@ -1198,7 +1268,7 @@ limits <code>webTransport { initialMaxStreamsBidi; initialMaxStreamsUni; initial
 </tr>
 </tbody>
 </table>
-<h3 id="engine--websockets---"><code>engine { webSockets { } }</code></h3>
+<h3 id="engine--websockets---"><code>engine { webSockets { } }</code> <a class="anchor" href="#engine--websockets---" aria-label="Link to this section">#</a></h3>
 <p><code>ClientWebSocketsConfig</code>.</p>
 <table>
 <thead>
@@ -1224,7 +1294,7 @@ limits <code>webTransport { initialMaxStreamsBidi; initialMaxStreamsUni; initial
 </tr>
 </tbody>
 </table>
-<h3 id="engine--observability---"><code>engine { observability { } }</code></h3>
+<h3 id="engine--observability---"><code>engine { observability { } }</code> <a class="anchor" href="#engine--observability---" aria-label="Link to this section">#</a></h3>
 <p><code>ClientObservability</code> (guide: <a href="observability.html">Observability</a>).</p>
 <table>
 <thead>
@@ -1286,13 +1356,13 @@ limits <code>webTransport { initialMaxStreamsBidi; initialMaxStreamsUni; initial
 </tr>
 </tbody>
 </table>
-<h2 id="ktor-server">Ktor server</h2>
+<h2 id="ktor-server">Ktor server <a class="anchor" href="#ktor-server" aria-label="Link to this section">#</a></h2>
 <p><code>embeddedServer(Kuicksilver, configure = { … })</code> (<code>KuicksilverApplicationEngine.Configuration</code>): <code>requestHeaderTimeout</code>
 at the top, everything else in the blocks <code>tls { }</code>, <code>tlsConnector { tls { } proxyProtocol { } }</code>,
 <code>plainConnector { proxyProtocol { } }</code>, <code>http1 { }</code>, <code>http2 { settings { } }</code>,
 <code>http3 { earlyData { } webTransport { } quic { } settings { } endpoint { expert { } } }</code>, <code>webSockets { }</code>, <code>tcp { }</code>
 and <code>observability { }</code>. Values are checked when the server starts. Guide: <a href="server.html">Server</a>.</p>
-<h3 id="configure--"><code>configure { }</code></h3>
+<h3 id="configure--"><code>configure { }</code> <a class="anchor" href="#configure--" aria-label="Link to this section">#</a></h3>
 <table>
 <thead>
 <tr>
@@ -1359,7 +1429,7 @@ socket APIs take back.</p>
 </tr>
 </tbody>
 </table>
-<h3 id="configure--tls---"><code>configure { tls { } }</code></h3>
+<h3 id="configure--tls---"><code>configure { tls { } }</code> <a class="anchor" href="#configure--tls---" aria-label="Link to this section">#</a></h3>
 <p><code>ServerTlsConfig</code>: the TLS of every TLS connector and of Ktor's own connectors; HTTP/3 on the UDP twin of a port shares it
 (QUIC is TLS 1.3 only). A connector's own <code>tlsConnector { tls { } }</code> block overrides any of it for that connector: what it
 does not set is the engine's, and an identity or a trust set there replaces the engine's, whichever way either was given.</p>
@@ -1513,7 +1583,7 @@ does not set is the engine's, and an identity or a trust set there replaces the 
 </tr>
 </tbody>
 </table>
-<h3 id="configure--tlsconnector---"><code>configure { tlsConnector { } }</code></h3>
+<h3 id="configure--tlsconnector---"><code>configure { tlsConnector { } }</code> <a class="anchor" href="#configure--tlsconnector---" aria-label="Link to this section">#</a></h3>
 <p><code>KuicksilverTlsConnector.Builder</code>: a TLS connector, HTTP/2 and HTTP/1.1 over TLS on TCP and HTTP/3 on UDP on the same port
 (<a href="server.html#http3-on-the-server">HTTP/3 on the server</a>). It needs an identity, from the engine's <code>tls { }</code> or its own.</p>
 <table>
@@ -1568,7 +1638,7 @@ does not set is the engine's, and an identity or a trust set there replaces the 
 </tbody>
 </table>
 <p><code>tls { }</code> on the connector takes the <a href="#ktor-server"><code>configure { tls { } }</code></a> options for this connector only.</p>
-<h3 id="configure--plainconnector---"><code>configure { plainConnector { } }</code></h3>
+<h3 id="configure--plainconnector---"><code>configure { plainConnector { } }</code> <a class="anchor" href="#configure--plainconnector---" aria-label="Link to this section">#</a></h3>
 <p><code>KuicksilverPlainConnector.Builder</code>: Ktor's <code>connector { }</code> with the options below.</p>
 <table>
 <thead>
@@ -1630,7 +1700,7 @@ does not set is the engine's, and an identity or a trust set there replaces the 
 </tr>
 </tbody>
 </table>
-<h3 id="configure--tlsconnector--proxyprotocol----"><code>configure { tlsConnector { proxyProtocol { } } }</code></h3>
+<h3 id="configure--tlsconnector--proxyprotocol----"><code>configure { tlsConnector { proxyProtocol { } } }</code> <a class="anchor" href="#configure--tlsconnector--proxyprotocol----" aria-label="Link to this section">#</a></h3>
 <p><code>ProxyProtocolConfig.Builder</code>, on either connector (<code>plainConnector { proxyProtocol { } }</code> too): every TCP connection must
 start with a PROXY protocol header (v1 or v2) from one of the trusted sources, before the ClientHello; its client becomes
 <code>call.request.origin</code>, and <code>tcp { maxConnectionsPerIp }</code> then counts the proxy. HTTP/3 takes none
@@ -1677,7 +1747,7 @@ start with a PROXY protocol header (v1 or v2) from one of the trusted sources, b
 </tr>
 </tbody>
 </table>
-<h3 id="configure--http1---"><code>configure { http1 { } }</code></h3>
+<h3 id="configure--http1---"><code>configure { http1 { } }</code> <a class="anchor" href="#configure--http1---" aria-label="Link to this section">#</a></h3>
 <p><code>Http1ServerConfig</code>.</p>
 <table>
 <thead>
@@ -1703,7 +1773,7 @@ start with a PROXY protocol header (v1 or v2) from one of the trusted sources, b
 </tr>
 </tbody>
 </table>
-<h3 id="configure--http2---"><code>configure { http2 { } }</code></h3>
+<h3 id="configure--http2---"><code>configure { http2 { } }</code> <a class="anchor" href="#configure--http2---" aria-label="Link to this section">#</a></h3>
 <p><code>Http2ServerConfig</code> (guide: <a href="server.html#http2-on-the-server">HTTP/2 on the server</a>). Its <code>settings { }</code> block
 (<em>experimental</em>) is an <a href="#low-level"><code>http2Settings { }</code></a> for every HTTP/2 connection, <code>maxHeaderBlockTime</code> bounded by
 <code>requestHeaderTimeout</code>.</p>
@@ -1740,7 +1810,7 @@ start with a PROXY protocol header (v1 or v2) from one of the trusted sources, b
 </tr>
 </tbody>
 </table>
-<h3 id="configure--http3---"><code>configure { http3 { } }</code></h3>
+<h3 id="configure--http3---"><code>configure { http3 { } }</code> <a class="anchor" href="#configure--http3---" aria-label="Link to this section">#</a></h3>
 <p><code>Http3ServerConfig</code> (guide: <a href="server.html#http3-on-the-server">HTTP/3 on the server</a>): HTTP/3 on the UDP twin of every TLS
 connector's port. Its <code>quic { }</code> block is a <a href="#low-level"><code>quicConfig { }</code></a>: the engine derives and refuses
 <code>expert { resetStreamAt }</code> (on with WebTransport) and <code>expert { cancelErrorCode }</code>; <code>flowControl { initialStreamWindow }</code>
@@ -1795,7 +1865,7 @@ UDP port open.</p>
 </tr>
 </tbody>
 </table>
-<h3 id="configure--http3--earlydata----"><code>configure { http3 { earlyData { } } }</code></h3>
+<h3 id="configure--http3--earlydata----"><code>configure { http3 { earlyData { } } }</code> <a class="anchor" href="#configure--http3--earlydata----" aria-label="Link to this section">#</a></h3>
 <p><code>ServerEarlyDataConfig</code>, <em>experimental</em> (<a href="zero-rtt.html">0-RTT</a>, ADR-0015).</p>
 <table>
 <thead>
@@ -1830,7 +1900,7 @@ UDP port open.</p>
 </tr>
 </tbody>
 </table>
-<h3 id="configure--http3--webtransport----"><code>configure { http3 { webTransport { } } }</code></h3>
+<h3 id="configure--http3--webtransport----"><code>configure { http3 { webTransport { } } }</code> <a class="anchor" href="#configure--http3--webtransport----" aria-label="Link to this section">#</a></h3>
 <p><code>ServerWebTransportConfig</code>, <em>experimental</em> (<a href="realtime.html#webtransport-over-http3-experimental">WebTransport</a>): WebTransport over
 HTTP/3 (draft-ietf-webtrans-http3-17) to <code>webTransport(path) { }</code> routes. It turns on Extended CONNECT, H3_DATAGRAM and
 RESET_STREAM_AT and needs QUIC datagrams.</p>
@@ -1894,7 +1964,7 @@ RESET_STREAM_AT and needs QUIC datagrams.</p>
 </tr>
 </tbody>
 </table>
-<h3 id="configure--http3--endpoint----"><code>configure { http3 { endpoint { } } }</code></h3>
+<h3 id="configure--http3--endpoint----"><code>configure { http3 { endpoint { } } }</code> <a class="anchor" href="#configure--http3--endpoint----" aria-label="Link to this section">#</a></h3>
 <p><code>ServerEndpointConfig</code>: the QUIC endpoint of each HTTP/3 listener (one per TLS connector). Its <code>expert { }</code> block
 (<em>experimental</em>, below) holds the connection ID length and the endpoint's admission internals.</p>
 <table>
@@ -1975,7 +2045,7 @@ RESET_STREAM_AT and needs QUIC datagrams.</p>
 </tr>
 </tbody>
 </table>
-<h3 id="configure--http3--endpoint--expert-----"><code>configure { http3 { endpoint { expert { } } } }</code></h3>
+<h3 id="configure--http3--endpoint--expert-----"><code>configure { http3 { endpoint { expert { } } } }</code> <a class="anchor" href="#configure--http3--endpoint--expert-----" aria-label="Link to this section">#</a></h3>
 <p><code>ServerEndpointExpert</code>, <em>experimental</em>: the connection ID length of the listeners, and the admission internals of
 <a href="#low-level"><code>quicEndpointConfig { expert { } }</code></a>, which these options set.</p>
 <table>
@@ -2038,7 +2108,7 @@ RESET_STREAM_AT and needs QUIC datagrams.</p>
 </tr>
 </tbody>
 </table>
-<h3 id="configure--websockets---"><code>configure { webSockets { } }</code></h3>
+<h3 id="configure--websockets---"><code>configure { webSockets { } }</code> <a class="anchor" href="#configure--websockets---" aria-label="Link to this section">#</a></h3>
 <p><code>ServerWebSocketsConfig</code>.</p>
 <table>
 <thead>
@@ -2082,7 +2152,7 @@ RESET_STREAM_AT and needs QUIC datagrams.</p>
 </tr>
 </tbody>
 </table>
-<h3 id="configure--tcp---"><code>configure { tcp { } }</code></h3>
+<h3 id="configure--tcp---"><code>configure { tcp { } }</code> <a class="anchor" href="#configure--tcp---" aria-label="Link to this section">#</a></h3>
 <p><code>TcpLimitsConfig</code>: the TCP connections of every connector, HTTP/1.1 and HTTP/2 alike: their idle timeout and limits
 (<a href="server.html#connection-limits">Connection limits</a>).</p>
 <table>
@@ -2127,7 +2197,7 @@ RESET_STREAM_AT and needs QUIC datagrams.</p>
 </tr>
 </tbody>
 </table>
-<h3 id="configure--observability---"><code>configure { observability { } }</code></h3>
+<h3 id="configure--observability---"><code>configure { observability { } }</code> <a class="anchor" href="#configure--observability---" aria-label="Link to this section">#</a></h3>
 <p><code>ServerObservability</code>.</p>
 <table>
 <thead>
@@ -2180,7 +2250,7 @@ RESET_STREAM_AT and needs QUIC datagrams.</p>
 </tr>
 </tbody>
 </table>
-<h2 id="hocon-keys">HOCON keys</h2>
+<h2 id="hocon-keys">HOCON keys <a class="anchor" href="#hocon-keys" aria-label="Link to this section">#</a></h2>
 <p><code>EngineMain</code> (<code>mainClass = io.kuicksilver.ktor.server.EngineMain</code>) reads <code>application.conf</code>; the same keys work in
 <code>application.yaml</code>. A key is the path of its option in the server's DSL under <code>kuicksilver.</code>, with three exceptions: the
 TLS files (<code>kuicksilver.tls.certificateChain</code>, <code>privateKey</code>, <code>clientCa</code>, <code>ocspStapling</code>, <code>echKeys</code>), the
@@ -2189,15 +2259,15 @@ TLS files (<code>kuicksilver.tls.certificateChain</code>, <code>privateKey</code
 Without <code>ktor.deployment.host</code> (and <code>-host</code>) the deployment port binds every interface of both families, as a
 <code>tlsConnector { }</code> without a <code>host</code>: one dual-stack socket per protocol on <code>::</code>, or <code>0.0.0.0</code> where the host has no IPv6
 (logged at Info); Ktor's own engines bind <code>0.0.0.0</code> there. An explicit <code>ktor.deployment.host = &quot;0.0.0.0&quot;</code> keeps IPv4 alone.</p>
-<pre><code class="language-hocon">ktor.deployment.port = 443                                               # no host: every interface, IPv6 and IPv4
-ktor.application.modules = [ com.example.ApplicationKt.module ]
-kuicksilver.tls {
-    certificateChain = &quot;/etc/letsencrypt/live/example.com/fullchain.pem&quot;
-    privateKey       = &quot;/etc/letsencrypt/live/example.com/privkey.pem&quot;   # unencrypted PKCS#8
-    reloadInterval   = 1h
-    # versions = tls12And13                                            # old clients without TLS 1.3
+<pre><code class="language-hocon"><span class="tok-p">ktor.deployment.port</span> = <span class="tok-n">443</span>                                               <span class="tok-c"># no host: every interface, IPv6 and IPv4</span>
+<span class="tok-p">ktor.application.modules</span> = [ com.example.ApplicationKt.module ]
+<span class="tok-p">kuicksilver.tls</span> {
+<span class="tok-p">    certificateChain</span> = <span class="tok-s">"/etc/letsencrypt/live/example.com/fullchain.pem"</span>
+<span class="tok-p">    privateKey</span>       = <span class="tok-s">"/etc/letsencrypt/live/example.com/privkey.pem"</span>   <span class="tok-c"># unencrypted PKCS#8</span>
+<span class="tok-p">    reloadInterval</span>   = <span class="tok-n">1h</span>
+    <span class="tok-c"># versions = tls12And13                                            # old clients without TLS 1.3</span>
 }
-# kuicksilver.http3.endpoint.maxConnectionsPerIp = off                   # behind a NAT or kube-proxy
+<span class="tok-c"># kuicksilver.http3.endpoint.maxConnectionsPerIp = off                   # behind a NAT or kube-proxy</span>
 </code></pre>
 <p>Values: <code>true</code> or <code>false</code> for a switch (nothing else); a duration as <code>Duration.parse</code> reads it (<code>30s</code>, <code>1h</code>, <code>PT30S</code>),
 in whole milliseconds (<code>1.5ms</code> is refused); an enumeration's names in any case; <code>off</code> for &quot;none&quot; or &quot;no limit&quot; where an option has one, and <code>0</code> there is refused
@@ -2515,13 +2585,13 @@ and a key of 0.2.x or of an earlier 0.3.0 snapshot names the key that replaced i
 </table>
 <p>The <code>kuicksilver.tls.*</code> keys other than the two files need <code>certificateChain</code> and <code>privateKey</code>, and
 <code>kuicksilver.connector.proxyProtocol.headerTimeout</code> and <code>maxHeaderSize</code> need <code>trustedSources</code>: the start fails otherwise.</p>
-<h2 id="low-level">Low level</h2>
+<h2 id="low-level">Low level <a class="anchor" href="#low-level" aria-label="Link to this section">#</a></h2>
 <p>The builders of the protocol modules. The Ktor engines take the same builders in their <code>http3 { quic { } }</code>,
 <code>http3 { settings { } }</code> and <code>http2 { settings { } }</code> blocks, minus what they derive; there the client and the server
 refuse the derived options named in <a href="#ktor-client"><code>engine { http3 { } }</code></a> and <a href="#ktor-server"><code>configure { http3 { } }</code></a>.
 The immutable objects (<code>QuicConfig</code>, <code>QuicEndpointConfig</code>, <code>Http3Settings</code>, <code>Http2Settings</code>) are read by the library
 only: build them with the DSL and copy them with <code>toBuilder()</code>.</p>
-<h3 id="quicconfig--"><code>quicConfig { }</code></h3>
+<h3 id="quicconfig--"><code>quicConfig { }</code> <a class="anchor" href="#quicconfig--" aria-label="Link to this section">#</a></h3>
 <p><code>QuicConfig.Builder</code>: transport settings of a connection; <code>QuicConfig.Default</code> for all defaults, <code>toBuilder()</code> to change
 one value of an existing config. The options most applications touch are at the top, tuning is in <code>flowControl { }</code>,
 <code>pathMtu { }</code>, <code>datagrams { }</code> and <code>migration { }</code>, RFC knobs in <code>expert { }</code>. The connection ID length and the qlog sink
@@ -2595,7 +2665,7 @@ are the endpoint's (<a href="#quicendpointconfig--"><code>quicEndpointConfig { }
 </tr>
 </tbody>
 </table>
-<h3 id="quicconfig--flowcontrol---"><code>quicConfig { flowControl { } }</code></h3>
+<h3 id="quicconfig--flowcontrol---"><code>quicConfig { flowControl { } }</code> <a class="anchor" href="#quicconfig--flowcontrol---" aria-label="Link to this section">#</a></h3>
 <p><code>QuicConfig.Builder.FlowControl</code>: receive windows and the send buffer.</p>
 <table>
 <thead>
@@ -2657,7 +2727,7 @@ are the endpoint's (<a href="#quicendpointconfig--"><code>quicEndpointConfig { }
 </tr>
 </tbody>
 </table>
-<h3 id="quicconfig--pathmtu---"><code>quicConfig { pathMtu { } }</code></h3>
+<h3 id="quicconfig--pathmtu---"><code>quicConfig { pathMtu { } }</code> <a class="anchor" href="#quicconfig--pathmtu---" aria-label="Link to this section">#</a></h3>
 <p><code>QuicConfig.Builder.PathMtu</code>: datagram sizes (<a href="quic.html#path-mtu">Path MTU</a>).</p>
 <table>
 <thead>
@@ -2719,7 +2789,7 @@ are the endpoint's (<a href="#quicendpointconfig--"><code>quicEndpointConfig { }
 </tr>
 </tbody>
 </table>
-<h3 id="quicconfig--datagrams---"><code>quicConfig { datagrams { } }</code></h3>
+<h3 id="quicconfig--datagrams---"><code>quicConfig { datagrams { } }</code> <a class="anchor" href="#quicconfig--datagrams---" aria-label="Link to this section">#</a></h3>
 <p><code>QuicConfig.Builder.Datagrams</code>: unreliable datagrams (RFC 9221, <a href="quic.html#datagrams-rfc-9221">Datagrams</a>).</p>
 <table>
 <thead>
@@ -2772,7 +2842,7 @@ are the endpoint's (<a href="#quicendpointconfig--"><code>quicEndpointConfig { }
 </tr>
 </tbody>
 </table>
-<h3 id="quicconfig--migration---"><code>quicConfig { migration { } }</code></h3>
+<h3 id="quicconfig--migration---"><code>quicConfig { migration { } }</code> <a class="anchor" href="#quicconfig--migration---" aria-label="Link to this section">#</a></h3>
 <p><code>QuicConfig.Builder.Migration</code> (RFC 9000 section 9, <a href="quic.html#migration-and-paths">Migration and paths</a>).</p>
 <table>
 <thead>
@@ -2816,7 +2886,7 @@ are the endpoint's (<a href="#quicendpointconfig--"><code>quicEndpointConfig { }
 </tr>
 </tbody>
 </table>
-<h3 id="quicconfig--expert---"><code>quicConfig { expert { } }</code></h3>
+<h3 id="quicconfig--expert---"><code>quicConfig { expert { } }</code> <a class="anchor" href="#quicconfig--expert---" aria-label="Link to this section">#</a></h3>
 <p><code>QuicConfig.Builder.Expert</code>, <em>experimental</em>: RFC knobs and interop switches. The Ktor engines derive <code>resetStreamAt</code>
 and <code>cancelErrorCode</code> and refuse them; they raise the default of <code>maxUniStreams</code> (and of <code>maxBidiStreams</code>) to fit their
 WebTransport sessions, and keep an explicit value.</p>
@@ -2925,7 +2995,7 @@ WebTransport sessions, and keep an explicit value.</p>
 </tr>
 </tbody>
 </table>
-<h3 id="quicclientconfigtls---and-quicserverconfigtls--"><code>quicClientConfig(tls) { }</code> and <code>quicServerConfig(tls) { }</code></h3>
+<h3 id="quicclientconfigtls---and-quicserverconfigtls--"><code>quicClientConfig(tls) { }</code> and <code>quicServerConfig(tls) { }</code> <a class="anchor" href="#quicclientconfigtls---and-quicserverconfigtls--" aria-label="Link to this section">#</a></h3>
 <p>Pair a <code>TlsConfig</code> with a <code>QuicConfig</code>. <code>build()</code> throws <code>IllegalArgumentException</code> for a <code>TlsConfig</code> of the wrong role and
 <code>TlsException.Config</code> for one QUIC cannot use: TLS 1.2 allowed, an empty <code>alpn</code> or <code>TLS_AES_128_CCM_8_SHA256</code>. An endpoint
 applies its connection ID length and qlog sink to the <code>quic</code> of its server and of each client connection. <code>toBuilder()</code>
@@ -3026,7 +3096,7 @@ copies a built one; its readers are internal.</p>
 </tr>
 </tbody>
 </table>
-<h3 id="quicendpointconfig--"><code>quicEndpointConfig { }</code></h3>
+<h3 id="quicendpointconfig--"><code>quicEndpointConfig { }</code> <a class="anchor" href="#quicendpointconfig--" aria-label="Link to this section">#</a></h3>
 <p><code>QuicEndpointConfig.Builder</code>: the endpoint that owns a socket and its connections; <code>QuicEndpointConfig.Default</code> (a
 client-only endpoint), <code>toBuilder()</code>. The one place for the connection ID length and the qlog sink. Guide:
 <a href="quic.html#admission-and-endpoint-limits">Admission and endpoint limits</a>.</p>
@@ -3126,7 +3196,7 @@ client-only endpoint), <code>toBuilder()</code>. The one place for the connectio
 </tr>
 </tbody>
 </table>
-<h3 id="quicendpointconfig--observability---"><code>quicEndpointConfig { observability { } }</code></h3>
+<h3 id="quicendpointconfig--observability---"><code>quicEndpointConfig { observability { } }</code> <a class="anchor" href="#quicendpointconfig--observability---" aria-label="Link to this section">#</a></h3>
 <p><code>QuicEndpointConfig.Builder.Observability</code> (<a href="quic.html#observability">Observability</a>).</p>
 <table>
 <thead>
@@ -3170,7 +3240,7 @@ client-only endpoint), <code>toBuilder()</code>. The one place for the connectio
 </tr>
 </tbody>
 </table>
-<h3 id="quicendpointconfig--runtime---"><code>quicEndpointConfig { runtime { } }</code></h3>
+<h3 id="quicendpointconfig--runtime---"><code>quicEndpointConfig { runtime { } }</code> <a class="anchor" href="#quicendpointconfig--runtime---" aria-label="Link to this section">#</a></h3>
 <p><code>QuicEndpointConfig.Builder.Runtime</code>.</p>
 <table>
 <thead>
@@ -3214,7 +3284,7 @@ client-only endpoint), <code>toBuilder()</code>. The one place for the connectio
 </tr>
 </tbody>
 </table>
-<h3 id="quicendpointconfig--expert---"><code>quicEndpointConfig { expert { } }</code></h3>
+<h3 id="quicendpointconfig--expert---"><code>quicEndpointConfig { expert { } }</code> <a class="anchor" href="#quicendpointconfig--expert---" aria-label="Link to this section">#</a></h3>
 <p><code>QuicEndpointConfig.Builder.Expert</code>, <em>experimental</em>: admission internals; the server engine's
 <code>http3 { endpoint { expert { } } }</code> sets them, next to its connection ID length.</p>
 <table>
@@ -3268,7 +3338,7 @@ client-only endpoint), <code>toBuilder()</code>. The one place for the connectio
 </tr>
 </tbody>
 </table>
-<h3 id="other-quic-options">Other QUIC options</h3>
+<h3 id="other-quic-options">Other QUIC options <a class="anchor" href="#other-quic-options" aria-label="Link to this section">#</a></h3>
 <table>
 <thead>
 <tr>
@@ -3359,7 +3429,7 @@ client-only endpoint), <code>toBuilder()</code>. The one place for the connectio
 </tr>
 </tbody>
 </table>
-<h3 id="tlsconfigrole--"><code>tlsConfig(role) { }</code></h3>
+<h3 id="tlsconfigrole--"><code>tlsConfig(role) { }</code> <a class="anchor" href="#tlsconfigrole--" aria-label="Link to this section">#</a></h3>
 <p><code>TlsConfig.Builder</code> (<code>tlsConfig(TlsRole.Client / TlsRole.Server) { }</code>); errors are <code>TlsException.Config</code>. One <code>TlsConfig</code>
 drives QUIC, TLS over TCP and <code>Socket.tls()</code>; its properties stay readable (a <code>TrustConfig.Custom</code> reads them). Guide:
 <a href="tls.html#configuration">TLS</a>.</p>
@@ -3513,7 +3583,7 @@ drives QUIC, TLS over TCP and <code>Socket.tls()</code>; its properties stay rea
 </tr>
 </tbody>
 </table>
-<h3 id="tlsconfigrole--ech---"><code>tlsConfig(role) { ech { } }</code></h3>
+<h3 id="tlsconfigrole--ech---"><code>tlsConfig(role) { ech { } }</code> <a class="anchor" href="#tlsconfigrole--ech---" aria-label="Link to this section">#</a></h3>
 <p><code>TlsConfig.Builder.Ech</code>, <em>experimental</em>: Encrypted Client Hello (RFC 9849, <a href="tls.html#encrypted-client-hello">Encrypted Client Hello</a>).</p>
 <table>
 <thead>
@@ -3557,7 +3627,7 @@ drives QUIC, TLS over TCP and <code>Socket.tls()</code>; its properties stay rea
 </tr>
 </tbody>
 </table>
-<h3 id="tlsconfigrole--expert---"><code>tlsConfig(role) { expert { } }</code></h3>
+<h3 id="tlsconfigrole--expert---"><code>tlsConfig(role) { expert { } }</code> <a class="anchor" href="#tlsconfigrole--expert---" aria-label="Link to this section">#</a></h3>
 <p><code>TlsConfig.Builder.Expert</code>, <em>experimental</em>.</p>
 <table>
 <thead>
@@ -3592,7 +3662,7 @@ drives QUIC, TLS over TCP and <code>Socket.tls()</code>; its properties stay rea
 </tr>
 </tbody>
 </table>
-<h3 id="sessionticketconfig"><code>SessionTicketConfig(…)</code></h3>
+<h3 id="sessionticketconfig"><code>SessionTicketConfig(…)</code> <a class="anchor" href="#sessionticketconfig" aria-label="Link to this section">#</a></h3>
 <p><code>SessionTicketConfig(keys, rotateEvery, ticketLifetime)</code>:</p>
 <table>
 <thead>
@@ -3638,7 +3708,7 @@ drives QUIC, TLS over TCP and <code>Socket.tls()</code>; its properties stay rea
 </table>
 <p>The keys stay in native memory: generated keys never reach Kotlin, explicit keys are copied there when the configuration
 is built and the given arrays are zeroed (keep the keys in your secret store, not in the arrays).</p>
-<h3 id="trustconfig">TrustConfig</h3>
+<h3 id="trustconfig">TrustConfig <a class="anchor" href="#trustconfig" aria-label="Link to this section">#</a></h3>
 <p>Guide: <a href="tls.html#trust">TLS: Trust</a>.</p>
 <table>
 <thead>
@@ -3708,7 +3778,7 @@ is built and the given arrays are zeroed (keep the keys in your secret store, no
 </table>
 <p>Pins are written <code>SpkiSha256.parse(&quot;sha256/&lt;base64&gt;&quot;)</code> (32 bytes). Certificates come from <code>Certificate.parsePem</code> or
 DER.</p>
-<h3 id="identities-and-key-logging">Identities and key logging</h3>
+<h3 id="identities-and-key-logging">Identities and key logging <a class="anchor" href="#identities-and-key-logging" aria-label="Link to this section">#</a></h3>
 <table>
 <thead>
 <tr>
@@ -3750,7 +3820,7 @@ DER.</p>
 </tr>
 </tbody>
 </table>
-<h3 id="http3settings--"><code>http3Settings { }</code></h3>
+<h3 id="http3settings--"><code>http3Settings { }</code> <a class="anchor" href="#http3settings--" aria-label="Link to this section">#</a></h3>
 <p><code>Http3Settings.Builder</code>: what we advertise in SETTINGS (RFC 9114 section 7.2.4) and our own limits; <code>Http3Settings.Default</code>,
 <code>toBuilder()</code>. Guide: <a href="http3.html">HTTP/3</a>. The Ktor engines derive <code>enableConnectProtocol</code>, <code>h3Datagram</code> and (the server)
 <code>earlyData</code>.</p>
@@ -3814,7 +3884,7 @@ DER.</p>
 </tr>
 </tbody>
 </table>
-<h3 id="http3settings--qpack---"><code>http3Settings { qpack { } }</code></h3>
+<h3 id="http3settings--qpack---"><code>http3Settings { qpack { } }</code> <a class="anchor" href="#http3settings--qpack---" aria-label="Link to this section">#</a></h3>
 <p><code>Http3Settings.Builder.Qpack</code>: QPACK header compression (RFC 9204), dynamic tables off by default.</p>
 <table>
 <thead>
@@ -3867,7 +3937,7 @@ DER.</p>
 </tr>
 </tbody>
 </table>
-<h3 id="http3settings--webtransport---"><code>http3Settings { webTransport { } }</code></h3>
+<h3 id="http3settings--webtransport---"><code>http3Settings { webTransport { } }</code> <a class="anchor" href="#http3settings--webtransport---" aria-label="Link to this section">#</a></h3>
 <p><code>Http3Settings.Builder.WebTransport</code>, <em>experimental</em>: WebTransport over HTTP/3 (draft-ietf-webtrans-http3-17, with the
 draft-16 SETTINGS other libraries use and the draft-02 and draft-14 SETTINGS browsers use). The Ktor server sets it from
 <code>http3 { webTransport { } }</code>; the Ktor client derives <code>enabled</code> and <code>maxSessions</code> and takes the three limits from here.</p>
@@ -3931,7 +4001,7 @@ draft-16 SETTINGS other libraries use and the draft-02 and draft-14 SETTINGS bro
 </tr>
 </tbody>
 </table>
-<h3 id="http3settings--expert---"><code>http3Settings { expert { } }</code></h3>
+<h3 id="http3settings--expert---"><code>http3Settings { expert { } }</code> <a class="anchor" href="#http3settings--expert---" aria-label="Link to this section">#</a></h3>
 <p><code>Http3Settings.Builder.Expert</code>, <em>experimental</em>.</p>
 <table>
 <thead>
@@ -4006,7 +4076,7 @@ draft-16 SETTINGS other libraries use and the draft-02 and draft-14 SETTINGS bro
 </tr>
 </tbody>
 </table>
-<h3 id="capsuleconfig--"><code>capsuleConfig { }</code></h3>
+<h3 id="capsuleconfig--"><code>capsuleConfig { }</code> <a class="anchor" href="#capsuleconfig--" aria-label="Link to this section">#</a></h3>
 <p><code>CapsuleConfig.Builder</code>, <em>experimental</em>: how an Extended CONNECT stream speaks the Capsule Protocol (RFC 9297 section 3)
 once <code>Http3Stream.useCapsuleProtocol(config)</code> is called; the constructor, <code>capsuleConfig { }</code>, <code>toBuilder()</code>. Guide:
 <a href="http3.html#capsules-experimental">HTTP/3, capsules</a>.</p>
@@ -4088,7 +4158,7 @@ once <code>Http3Stream.useCapsuleProtocol(config)</code> is called; the construc
 </tr>
 </tbody>
 </table>
-<h3 id="udpproxyconfig"><code>UdpProxyConfig(…)</code></h3>
+<h3 id="udpproxyconfig"><code>UdpProxyConfig(…)</code> <a class="anchor" href="#udpproxyconfig" aria-label="Link to this section">#</a></h3>
 <p><code>UdpProxyConfig(...)</code>, <em>experimental</em> (constructor parameters, immutable): how a <code>UdpProxy</code> serves CONNECT-UDP (RFC 9298);
 a bad value throws <code>IllegalArgumentException</code> when the object is built. Guide:
 <a href="http3.html#connect-udp-experimental">HTTP/3, CONNECT-UDP</a>; threats and limits: threat model 3.29.</p>
@@ -4270,7 +4340,7 @@ a bad value throws <code>IllegalArgumentException</code> when the object is buil
 </tbody>
 </table>
 <p><code>RateLimit(perSecond, burst)</code> (<em>experimental</em>) is a token bucket: <code>perSecond</code> sustained, <code>burst</code> at once, both at least 1.</p>
-<h3 id="http2settings--"><code>http2Settings { }</code></h3>
+<h3 id="http2settings--"><code>http2Settings { }</code> <a class="anchor" href="#http2settings--" aria-label="Link to this section">#</a></h3>
 <p><code>Http2Settings.Builder</code>, <em>experimental</em> (<code>http2Settings { }</code>, <code>Http2Settings.Default</code>, <code>toBuilder()</code>): the local side of an
 HTTP/2 connection. The Ktor engines take it in <code>http2 { settings { } }</code>. Byte and stream counts are <code>Long</code>; <code>build()</code> refuses
 a value its SETTINGS field cannot hold. Guide: <a href="client.html#http2-on-the-client">HTTP/2 on the client</a>,
@@ -4380,7 +4450,7 @@ a value its SETTINGS field cannot hold. Guide: <a href="client.html#http2-on-the
 </tr>
 </tbody>
 </table>
-<h3 id="http2settings--floodlimits---"><code>http2Settings { floodLimits { } }</code></h3>
+<h3 id="http2settings--floodlimits---"><code>http2Settings { floodLimits { } }</code> <a class="anchor" href="#http2settings--floodlimits---" aria-label="Link to this section">#</a></h3>
 <p><code>Http2Settings.Builder.FloodLimits</code>, <em>experimental</em>: every limit ends the connection with <code>ENHANCE_YOUR_CALM</code> when the peer
 passes it.</p>
 <table>
@@ -4443,10 +4513,10 @@ passes it.</p>
 </tr>
 </tbody>
 </table>
-<h3 id="ktor-network">ktor-network</h3>
+<h3 id="ktor-network">ktor-network <a class="anchor" href="#ktor-network" aria-label="Link to this section">#</a></h3>
 <p><code>Socket.tls(config, context)</code> and <code>Socket.tlsServer(config, context)</code> take a <code>TlsConfig</code> of the matching role (and a
 <code>CoroutineContext</code>, empty by default); everything else comes from the <code>TlsConfig</code>.</p>
-<h2 id="system-properties-and-environment-variables">System properties and environment variables</h2>
+<h2 id="system-properties-and-environment-variables">System properties and environment variables <a class="anchor" href="#system-properties-and-environment-variables" aria-label="Link to this section">#</a></h2>
 <table>
 <thead>
 <tr>
@@ -4461,7 +4531,7 @@ passes it.</p>
 <td><code>kuicksilver.ktor.versionCheck</code></td>
 <td>JVM / Android system property</td>
 <td>checked</td>
-<td><code>false</code> skips the Ktor 3.6.x check of the engines (<a href="https://github.com/kuicksilver/kuicksilver/blob/a55ac80097566a84fe18df128b08ea02cb0b46fc/docs/stability.md#ktor-versions">stability</a>)</td>
+<td><code>false</code> skips the Ktor 3.6.x check of the engines (<a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/docs/stability.md#ktor-versions">stability</a>)</td>
 </tr>
 <tr>
 <td><code>kuicksilver.native.workdir</code></td>
@@ -4495,7 +4565,7 @@ passes it.</p>
 </tr>
 </tbody>
 </table>
-<h2 id="fixed-limits">Fixed limits</h2>
+<h2 id="fixed-limits">Fixed limits <a class="anchor" href="#fixed-limits" aria-label="Link to this section">#</a></h2>
 <p>Not configurable, listed so you can plan around them:</p>
 <table>
 <thead>
@@ -4559,7 +4629,7 @@ passes it.</p>
 </tr>
 </tbody>
 </table>
-<h2 id="migrating-from-02x">Migrating from 0.2.x</h2>
+<h2 id="migrating-from-02x">Migrating from 0.2.x <a class="anchor" href="#migrating-from-02x" aria-label="Link to this section">#</a></h2>
 <p>0.3.0 puts the configuration in blocks (ADR-0026). There are <strong>no deprecated aliases</strong>: an old Kotlin name does not
 compile, and an old configuration-file key stops the start with the key that replaced it. <code>tools/migrate/config-0.3.py</code>
 rewrites most Kotlin assignments into their blocks (<code>python3 tools/migrate/config-0.3.py &lt;file or directory&gt;</code>, <code>--check</code>
@@ -4567,7 +4637,7 @@ to only list them) and reports the ones that need a decision (a <code>Duration.Z
 &quot;off&quot; is <code>null</code> now). An option the 0.3.0 engines derive and refuse, or that the client's <code>tls { }</code> no longer has, is
 commented out and reported; groups it writes twice in one block are merged. The tables list the options 0.2.x released; options added in 0.3.0 snapshots are in their sections
 above under the new name only. Behaviour that changed with the defaults is in the CHANGELOG.</p>
-<h3 id="kotlin-ktor-client">Kotlin: Ktor client</h3>
+<h3 id="kotlin-ktor-client">Kotlin: Ktor client <a class="anchor" href="#kotlin-ktor-client" aria-label="Link to this section">#</a></h3>
 <table>
 <thead>
 <tr>
@@ -4709,7 +4779,7 @@ above under the new name only. Behaviour that changed with the defaults is in th
 </tr>
 </tbody>
 </table>
-<h3 id="kotlin-ktor-server">Kotlin: Ktor server</h3>
+<h3 id="kotlin-ktor-server">Kotlin: Ktor server <a class="anchor" href="#kotlin-ktor-server" aria-label="Link to this section">#</a></h3>
 <table>
 <thead>
 <tr>
@@ -4826,7 +4896,7 @@ above under the new name only. Behaviour that changed with the defaults is in th
 </tr>
 </tbody>
 </table>
-<h3 id="kotlin-low-level">Kotlin: low level</h3>
+<h3 id="kotlin-low-level">Kotlin: low level <a class="anchor" href="#kotlin-low-level" aria-label="Link to this section">#</a></h3>
 <table>
 <thead>
 <tr>
@@ -4963,7 +5033,7 @@ above under the new name only. Behaviour that changed with the defaults is in th
 </tr>
 </tbody>
 </table>
-<h3 id="applicationconf-keys"><code>application.conf</code> keys</h3>
+<h3 id="applicationconf-keys"><code>application.conf</code> keys <a class="anchor" href="#applicationconf-keys" aria-label="Link to this section">#</a></h3>
 <p>Every old key fails the start with <code>&lt;old key&gt; was replaced in 0.3.0 by &lt;new key&gt;</code> and is never read; the 0.2.x scalar
 <code>kuicksilver.http3 = true</code> gets <code>kuicksilver.http3 = true|false was replaced in 0.3.0 by kuicksilver.http3.enabled</code>. A
 file that holds both the scalar and the block keeps only the last definition (HOCON's rule), so remove the scalar.</p>
@@ -5134,6 +5204,114 @@ file that holds both the scalar and the block keeps only the last definition (HO
 </tbody>
 </table>
 
-</main></div>
+<nav class="pager" aria-label="Previous and next page"><a rel="prev" href="building.html"><span>Previous</span>Building from source</a><a rel="next" href="glossary.html"><span>Next</span>Glossary</a></nav>
+</main><aside class="toc"><nav aria-labelledby="toc-title"><p class="title" id="toc-title">On this page</p><ul><li class="h2"><a href="#first-screen">First screen</a></li><li class="h3"><a href="#first-screen-ktor-client">First screen: Ktor client</a></li><li class="h3"><a href="#first-screen-ktor-server">First screen: Ktor server</a></li><li class="h2"><a href="#which-setting-controls-what">Which setting controls what</a></li><li class="h2"><a href="#where-each-option-is-set">Where each option is set</a></li><li class="h2"><a href="#ktor-client">Ktor client</a></li><li class="h3"><a href="#engine--">engine { }</a></li><li class="h3"><a href="#engine--tls---">engine { tls { } }</a></li><li class="h3"><a href="#engine--tls--ech----">engine { tls { ech { } } }</a></li><li class="h3"><a href="#engine--tls--pins----">engine { tls { pins { } } }</a></li><li class="h3"><a href="#engine--http3---">engine { http3 { } }</a></li><li class="h3"><a href="#engine--http3--earlydata----">engine { http3 { earlyData { } } }</a></li><li class="h3"><a href="#engine--http3--stall----">engine { http3 { stall { } } }</a></li><li class="h3"><a href="#engine--http3--webtransport----">engine { http3 { webTransport { } } }</a></li><li class="h3"><a href="#engine--http3--expert----">engine { http3 { expert { } } }</a></li><li class="h3"><a href="#engine--http2---">engine { http2 { } }</a></li><li class="h3"><a href="#engine--http1---">engine { http1 { } }</a></li><li class="h3"><a href="#engine--pool---">engine { pool { } }</a></li><li class="h3"><a href="#engine--network---">engine { network { } }</a></li><li class="h3"><a href="#engine--proxies---">engine { proxies { } }</a></li><li class="h3"><a href="#engine--websockets---">engine { webSockets { } }</a></li><li class="h3"><a href="#engine--observability---">engine { observability { } }</a></li><li class="h2"><a href="#ktor-server">Ktor server</a></li><li class="h3"><a href="#configure--">configure { }</a></li><li class="h3"><a href="#configure--tls---">configure { tls { } }</a></li><li class="h3"><a href="#configure--tlsconnector---">configure { tlsConnector { } }</a></li><li class="h3"><a href="#configure--plainconnector---">configure { plainConnector { } }</a></li><li class="h3"><a href="#configure--tlsconnector--proxyprotocol----">configure { tlsConnector { proxyProtocol { } } }</a></li><li class="h3"><a href="#configure--http1---">configure { http1 { } }</a></li><li class="h3"><a href="#configure--http2---">configure { http2 { } }</a></li><li class="h3"><a href="#configure--http3---">configure { http3 { } }</a></li><li class="h3"><a href="#configure--http3--earlydata----">configure { http3 { earlyData { } } }</a></li><li class="h3"><a href="#configure--http3--webtransport----">configure { http3 { webTransport { } } }</a></li><li class="h3"><a href="#configure--http3--endpoint----">configure { http3 { endpoint { } } }</a></li><li class="h3"><a href="#configure--http3--endpoint--expert-----">configure { http3 { endpoint { expert { } } } }</a></li><li class="h3"><a href="#configure--websockets---">configure { webSockets { } }</a></li><li class="h3"><a href="#configure--tcp---">configure { tcp { } }</a></li><li class="h3"><a href="#configure--observability---">configure { observability { } }</a></li><li class="h2"><a href="#hocon-keys">HOCON keys</a></li><li class="h2"><a href="#low-level">Low level</a></li><li class="h3"><a href="#quicconfig--">quicConfig { }</a></li><li class="h3"><a href="#quicconfig--flowcontrol---">quicConfig { flowControl { } }</a></li><li class="h3"><a href="#quicconfig--pathmtu---">quicConfig { pathMtu { } }</a></li><li class="h3"><a href="#quicconfig--datagrams---">quicConfig { datagrams { } }</a></li><li class="h3"><a href="#quicconfig--migration---">quicConfig { migration { } }</a></li><li class="h3"><a href="#quicconfig--expert---">quicConfig { expert { } }</a></li><li class="h3"><a href="#quicclientconfigtls---and-quicserverconfigtls--">quicClientConfig(tls) { } and quicServerConfig(tls) { }</a></li><li class="h3"><a href="#quicendpointconfig--">quicEndpointConfig { }</a></li><li class="h3"><a href="#quicendpointconfig--observability---">quicEndpointConfig { observability { } }</a></li><li class="h3"><a href="#quicendpointconfig--runtime---">quicEndpointConfig { runtime { } }</a></li><li class="h3"><a href="#quicendpointconfig--expert---">quicEndpointConfig { expert { } }</a></li><li class="h3"><a href="#other-quic-options">Other QUIC options</a></li><li class="h3"><a href="#tlsconfigrole--">tlsConfig(role) { }</a></li><li class="h3"><a href="#tlsconfigrole--ech---">tlsConfig(role) { ech { } }</a></li><li class="h3"><a href="#tlsconfigrole--expert---">tlsConfig(role) { expert { } }</a></li><li class="h3"><a href="#sessionticketconfig">SessionTicketConfig(…)</a></li><li class="h3"><a href="#trustconfig">TrustConfig</a></li><li class="h3"><a href="#identities-and-key-logging">Identities and key logging</a></li><li class="h3"><a href="#http3settings--">http3Settings { }</a></li><li class="h3"><a href="#http3settings--qpack---">http3Settings { qpack { } }</a></li><li class="h3"><a href="#http3settings--webtransport---">http3Settings { webTransport { } }</a></li><li class="h3"><a href="#http3settings--expert---">http3Settings { expert { } }</a></li><li class="h3"><a href="#capsuleconfig--">capsuleConfig { }</a></li><li class="h3"><a href="#udpproxyconfig">UdpProxyConfig(…)</a></li><li class="h3"><a href="#http2settings--">http2Settings { }</a></li><li class="h3"><a href="#http2settings--floodlimits---">http2Settings { floodLimits { } }</a></li><li class="h3"><a href="#ktor-network">ktor-network</a></li><li class="h2"><a href="#system-properties-and-environment-variables">System properties and environment variables</a></li><li class="h2"><a href="#fixed-limits">Fixed limits</a></li><li class="h2"><a href="#migrating-from-02x">Migrating from 0.2.x</a></li><li class="h3"><a href="#kotlin-ktor-client">Kotlin: Ktor client</a></li><li class="h3"><a href="#kotlin-ktor-server">Kotlin: Ktor server</a></li><li class="h3"><a href="#kotlin-low-level">Kotlin: low level</a></li><li class="h3"><a href="#applicationconf-keys">application.conf keys</a></li></ul></nav></aside></div>
+<script>
+(function () {
+  "use strict";
+  var d = document, b = d.body, each = function (s, f) { Array.prototype.forEach.call(d.querySelectorAll(s), f); };
+  var say = function (k, f) { return b.getAttribute("data-" + k) || f; };
+  if (navigator.clipboard) each("main pre", function (pre) {
+    var wrap = d.createElement("div"), btn = d.createElement("button");
+    wrap.className = "codeblock"; pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
+    btn.type = "button"; btn.className = "copy"; btn.setAttribute("aria-live", "polite"); btn.textContent = say("copy", "Copy");
+    btn.addEventListener("click", function () {
+      navigator.clipboard.writeText((pre.querySelector("code") || pre).textContent.replace(/\n$/, "")).then(function () {
+        btn.textContent = say("copied", "Copied");
+        setTimeout(function () { btn.textContent = say("copy", "Copy"); }, 1500);
+      });
+    });
+    wrap.appendChild(btn);
+  });
+  each("main h2[id], main h3[id]", function (h) {
+    if (h.querySelector(".anchor")) return;
+    var a = d.createElement("a");
+    a.className = "anchor"; a.href = "#" + h.id; a.setAttribute("aria-label", say("anchor", "Link to this section")); a.textContent = "#";
+    h.appendChild(d.createTextNode(" ")); h.appendChild(a);
+  });
+  var side = d.querySelector("details.sidebar");
+  if (side && window.matchMedia) {
+    // closed on a phone; opened again when the window grows past it (its summary is hidden there)
+    var narrow = window.matchMedia("(max-width: 760px)");
+    side.open = !narrow.matches;
+    var follow = function (e) { side.open = !e.matches; };
+    if (narrow.addEventListener) narrow.addEventListener("change", follow); else if (narrow.addListener) narrow.addListener(follow);
+  }
+  d.addEventListener("click", function (e) {
+    each("details.versions[open]", function (v) { if (!v.contains(e.target)) v.open = false; });
+  });
+  d.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") each("details.versions[open]", function (v) { v.open = false; v.querySelector("summary").focus(); });
+  });
+  var box = d.getElementById("ksl-search");
+  if (!box) return;
+  var input = d.getElementById("ksl-q"), out = d.getElementById("ksl-results"), root = box.getAttribute("data-root");
+  var index = null, loading = false;
+  box.hidden = false;
+  function show(on) { out.hidden = !on; input.setAttribute("aria-expanded", on ? "true" : "false"); }
+  function load() {
+    if (index || loading) return;
+    loading = true;
+    var s = d.createElement("script");
+    s.src = box.getAttribute("data-index");
+    s.onload = function () { index = window.kslSearchIndex || []; run(); };
+    s.onerror = function () { index = []; run(); };
+    d.head.appendChild(s);
+  }
+  function score(terms, strong, weak, extra) {
+    var s = 0;
+    for (var i = 0; i < terms.length; i++) {
+      var w = terms[i];
+      if (strong.indexOf(w) >= 0) s += 10; else if (extra && extra(w)) s += 3; else if (weak.indexOf(w) >= 0) s += 1; else return 0;
+    }
+    return s;
+  }
+  function run() {
+    var terms = input.value.toLowerCase().split(/\s+/).filter(Boolean), hits = [];
+    out.textContent = "";
+    if (!terms.length) return show(false);
+    index.forEach(function (p) {
+      var t = p.t.toLowerCase(), hs = p.h.map(function (h) { return h[1].toLowerCase(); });
+      var s = score(terms, t, (p.x || "").toLowerCase(), function (w) { return hs.some(function (h) { return h.indexOf(w) >= 0; }); });
+      if (s) hits.push({ s: s + 0.5, u: p.u, t: p.t, sub: "" });
+      p.h.forEach(function (h, j) {
+        var hsc = score(terms, hs[j], t);
+        if (hsc > terms.length) hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] });
+      });
+    });
+    hits.sort(function (a, c) { return c.s - a.s || (a.t + a.sub < c.t + c.sub ? -1 : a.t + a.sub > c.t + c.sub ? 1 : 0); });
+    if (!hits.length) {
+      var none = d.createElement("p"); none.textContent = say("noresults", "No results"); out.appendChild(none); return show(true);
+    }
+    var ul = d.createElement("ul");
+    hits.slice(0, 12).forEach(function (h) {
+      var li = d.createElement("li"), a = d.createElement("a"), st = d.createElement("strong");
+      a.href = root + h.u; st.textContent = h.t; a.appendChild(st);
+      if (h.sub) { var sub = d.createElement("span"); sub.className = "sub"; sub.textContent = h.sub; a.appendChild(sub); }
+      li.appendChild(a); ul.appendChild(li);
+    });
+    out.appendChild(ul); show(true);
+  }
+  input.addEventListener("focus", load);
+  input.addEventListener("input", function () { if (index) run(); else load(); });
+  input.addEventListener("keydown", function (e) {
+    var first = out.hidden ? null : out.querySelector("a");
+    if (e.key === "ArrowDown" && first) { e.preventDefault(); first.focus(); }
+    else if (e.key === "Enter" && first) { e.preventDefault(); location.href = first.href; }
+    else if (e.key === "Escape") { input.value = ""; show(false); }
+  });
+  out.addEventListener("keydown", function (e) {
+    var links = Array.prototype.slice.call(out.querySelectorAll("a")), i = links.indexOf(d.activeElement);
+    if (e.key === "ArrowDown" && i < links.length - 1) { e.preventDefault(); links[i + 1].focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); (i > 0 ? links[i - 1] : input).focus(); }
+    else if (e.key === "Escape") { show(false); input.focus(); }
+  });
+  d.addEventListener("click", function (e) { if (!box.contains(e.target)) show(false); });
+  d.addEventListener("keydown", function (e) {
+    var t = e.target.tagName;
+    if (e.key === "/" && t !== "INPUT" && t !== "TEXTAREA" && !e.target.isContentEditable) { e.preventDefault(); input.focus(); }
+  });
+})();
+</script>
 </body>
 </html>

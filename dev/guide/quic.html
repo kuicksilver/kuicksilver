@@ -6,42 +6,112 @@
 <title>QUIC with Kuicksilver - Kuicksilver 0.3.0-SNAPSHOT</title>
 <meta name="robots" content="noindex">
 <style>
-:root { --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --code: #f6f8fa; --link: #0969da; }
+:root { --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --code: #f6f8fa; --link: #0969da; --hi: #ddf4ff;
+  --k: #cf222e; --s: #0a3069; --c: #6e7781; --n: #0550ae; --a: #8250df; --p: #953800; --v: #116329; --t: #116329; }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --code: #151b23; --link: #4493f8; }
+  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --code: #151b23; --link: #4493f8; --hi: #12263f;
+    --k: #ff7b72; --s: #a5d6ff; --c: #9198a1; --n: #79c0ff; --a: #d2a8ff; --p: #ffa657; --v: #7ee787; --t: #7ee787; }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI",
   "Noto Sans", Helvetica, Arial, sans-serif; }
 a { color: var(--link); }
-header { border-bottom: 1px solid var(--line); padding: 12px 16px; display: flex; gap: 16px; flex-wrap: wrap; align-items: baseline; }
-header .name { font-weight: 600; color: var(--fg); text-decoration: none; }
-header .version { color: var(--muted); }
-.layout { display: flex; max-width: 1280px; margin: 0 auto; }
-nav.pages { flex: 0 0 220px; padding: 16px; border-right: 1px solid var(--line); }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.skip { position: absolute; left: -9999px; top: 8px; z-index: 30; background: var(--bg); padding: 8px 12px; border: 2px solid var(--link); }
+.skip:focus { left: 16px; }
+header { border-bottom: 1px solid var(--line); padding: 10px 16px; display: flex; gap: 8px 16px; flex-wrap: wrap; align-items: center; }
+header .name { font-weight: 600; font-size: 18px; color: var(--fg); text-decoration: none; }
+header .version, details.versions summary { color: var(--muted); font-size: 14px; border: 1px solid var(--line);
+  border-radius: 6px; padding: 1px 8px; }
+header nav.site { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+header nav.site a { text-decoration: none; }
+header nav.site a[aria-current] { color: var(--fg); font-weight: 600; }
+details.versions { position: relative; }
+details.versions summary { cursor: pointer; }
+details.versions ul { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 240px; max-height: 70vh;
+  overflow: auto; margin: 0; padding: 4px 0; list-style: none; background: var(--bg); border: 1px solid var(--line);
+  border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+details.versions li a { display: flex; gap: 8px; align-items: center; padding: 4px 12px; text-decoration: none; }
+details.versions li a[aria-current] { background: var(--hi); font-weight: 600; }
+details.versions li.all { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
+.badge { font-size: 12px; line-height: 1.5; border: 1px solid currentColor; border-radius: 999px; padding: 0 8px; white-space: nowrap; }
+.badge.final { color: #1a7f37; } .badge.prerelease { color: #9a6700; } .badge.dev { color: #8250df; }
+.badge.snapshot { color: var(--muted); } .badge.latest { color: var(--link); }
+@media (prefers-color-scheme: dark) { .badge.final { color: #3fb950; } .badge.prerelease { color: #d29922; } .badge.dev { color: #bc8cff; } }
+.search { position: relative; margin-left: auto; }
+.search input { font: inherit; font-size: 14px; width: 240px; max-width: 100%; padding: 4px 8px; color: var(--fg);
+  background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.results { position: absolute; z-index: 20; right: 0; top: calc(100% + 4px); width: min(480px, 92vw); max-height: 70vh;
+  overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+.results ul { list-style: none; margin: 0; padding: 4px 0; }
+.results a { display: block; padding: 6px 12px; color: var(--fg); text-decoration: none; }
+.results a:hover, .results a:focus { background: var(--hi); }
+.results .sub { display: block; color: var(--muted); font-size: 90%; }
+.results p { margin: 0; padding: 8px 12px; color: var(--muted); }
+.layout { display: flex; max-width: 1440px; margin: 0 auto; }
+nav.pages { flex: 0 0 250px; padding: 16px; border-right: 1px solid var(--line); position: sticky; top: 0; align-self: flex-start;
+  max-height: 100vh; overflow: auto; font-size: 15px; }
+nav.pages summary { display: none; }
+nav.pages details:not([open]) > summary { display: list-item; cursor: pointer; font-weight: 600; }
 nav.pages ul { list-style: none; padding: 0; margin: 0; }
-nav.pages li { margin: 4px 0; }
-nav.pages .current { font-weight: 600; }
-main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; }
+nav.pages li { margin: 2px 0; }
+nav.pages a { display: block; padding: 2px 8px; border-radius: 4px; text-decoration: none; overflow-wrap: anywhere; }
+nav.pages a[aria-current], nav.pages .current a { background: var(--hi); color: var(--fg); font-weight: 600; }
+nav.pages .group { display: block; margin: 16px 0 4px; padding: 0 8px; font-size: 12px; font-weight: 600; letter-spacing: .04em;
+  text-transform: uppercase; color: var(--muted); }
+main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; overflow-wrap: break-word; }
+main.landing { max-width: 960px; margin: 0 auto; }
+aside.toc { flex: 0 0 230px; padding: 24px 16px; position: sticky; top: 0; align-self: flex-start; max-height: 100vh;
+  overflow: auto; font-size: 14px; }
+aside.toc .title { font-weight: 600; margin: 0 0 8px; }
+aside.toc ul { list-style: none; padding: 0; margin: 0; }
+aside.toc li.h3 { padding-left: 12px; }
+aside.toc a { display: block; padding: 2px 0; color: var(--muted); text-decoration: none; overflow-wrap: anywhere; }
+aside.toc a:hover { color: var(--link); }
 pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 85%; }
 pre { background: var(--code); padding: 12px 16px; overflow-x: auto; border-radius: 6px; }
+pre code { font-size: inherit; }
 :not(pre) > code { background: var(--code); padding: 0.1em 0.3em; border-radius: 4px; }
+.codeblock { position: relative; }
+.copy { position: absolute; top: 6px; right: 6px; font-family: inherit; font-size: 12px; line-height: 1.5; padding: 2px 8px; color: var(--muted); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 4px; cursor: pointer; opacity: 0; }
+.codeblock:hover .copy, .copy:focus { opacity: 1; }
+@media (hover: none) { .copy { opacity: 1; } }
+.tok-k { color: var(--k); } .tok-s { color: var(--s); } .tok-c { color: var(--c); font-style: italic; } .tok-n { color: var(--n); }
+.tok-a { color: var(--a); } .tok-p { color: var(--p); } .tok-v { color: var(--v); } .tok-t { color: var(--t); }
 table { border-collapse: collapse; display: block; overflow-x: auto; }
 th, td { border: 1px solid var(--line); padding: 6px 12px; vertical-align: top; }
+th { text-align: left; }
 blockquote { margin: 0; padding: 0 16px; color: var(--muted); border-left: 4px solid var(--line); }
 li.task { list-style: none; }
 h1, h2, h3 { line-height: 1.25; }
+h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
+.anchor { margin-left: 6px; color: var(--muted); text-decoration: none; opacity: 0; }
+h2:hover .anchor, h3:hover .anchor, h4:hover .anchor, .anchor:focus { opacity: 1; }
+nav.pager { display: flex; gap: 16px; margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line); }
+nav.pager a { flex: 1 1 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; text-decoration: none; overflow-wrap: anywhere; }
+nav.pager a span { display: block; font-size: 12px; color: var(--muted); }
+nav.pager a[rel=next] { text-align: right; margin-left: auto; }
+.pitch { font-size: 20px; color: var(--muted); }
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 24px; }
+.button { display: inline-block; padding: 8px 16px; border: 1px solid var(--line); border-radius: 6px; font-weight: 600; text-decoration: none; }
+.button.primary { background: var(--link); border-color: var(--link); color: var(--bg); }
 .snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px 16px; }
 @media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } }
-h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
-@media (max-width: 760px) { .layout { display: block; } nav.pages { border-right: 0; border-bottom: 1px solid var(--line); }
-  main { padding: 16px; } }
+@media (max-width: 1100px) { aside.toc { display: none; } }
+@media (max-width: 760px) { .layout { display: block; }
+  nav.pages { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--line); }
+  nav.pages summary { display: list-item; cursor: pointer; font-weight: 600; }
+  main { padding: 16px; } .search { margin-left: 0; width: 100%; } .search input { width: 100%; } }
 </style>
 </head>
-<body>
-<header><a class="name" href="../../index.html">Kuicksilver</a><span class="version">0.3.0-SNAPSHOT</span><a href="../../index.html">Home</a> <a href="../guide/index.html">Guide</a> <a href="../api/index.html">API reference</a></header>
-<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>a55ac80097566a84fe18df128b08ea02cb0b46fc</code> (2026-12-08T13:41:06Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
-<div class="layout"><nav class="pages"><ul><li><a href="index.html">Guide</a></li><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li><li><a href="server.html">Ktor server engine</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="zero-rtt.html">0-RTT</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="glossary.html">Glossary</a></li><li><a href="configuration.html">Configuration reference</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li class="current"><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul></nav><main>
+<body data-copy="Copy" data-copied="Copied" data-noresults="No results" data-anchor="Link to this section">
+<a class="skip" href="#content">Skip to content</a>
+<header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>dev</summary><ul><li><a href="../../dev/guide/quic.html" aria-current="true"><span>dev</span><span class="badge dev">dev</span></a></li><li><a href="../../0.3.0-rc1/guide/quic.html"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><a href="../guide/index.html" aria-current="true">Guide</a><a href="../api/index.html">API reference</a><!--ksl:verify--><a href="../verify/index.html">How we verify</a><!--/ksl:verify--><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div></header>
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>fddae3c01c893a5048822eed800614a520ca2938</code> (2026-12-09T10:47:42Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html" aria-current="page">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html">Configuration reference</a></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
 <h1 id="quic-with-kuicksilver">QUIC with Kuicksilver</h1>
 <p><strong>What this page is for.</strong> It explains the QUIC layer on its own: configuring, binding an endpoint, opening streams, and the
 transport features (0-RTT, migration, congestion control, load balancing, datagrams, qlog). For HTTP/3 see
@@ -50,9 +120,9 @@ transport features (0-RTT, migration, congestion control, load balancing, datagr
 <ul>
 <li>Dependency: <code>io.kuicksilver:kuicksilver-quic:0.3.0-rc1</code> or newer (it brings <code>kuicksilver-tls</code>).
 Built with Kotlin 2.4.20: JVM and Android need Kotlin 2.3 or newer, Kotlin/Native 2.4.x
-(<a href="https://github.com/kuicksilver/kuicksilver/blob/a55ac80097566a84fe18df128b08ea02cb0b46fc/docs/stability.md#kotlin-version">Kotlin version</a>).</li>
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/docs/stability.md#kotlin-version">Kotlin version</a>).</li>
 <li>Platforms: JVM 17 or newer, Android <code>minSdk</code> 24, iOS 15, macOS 12 (macOS 11 on the JVM), Linux, Windows
-(<a href="https://github.com/kuicksilver/kuicksilver/blob/a55ac80097566a84fe18df128b08ea02cb0b46fc/docs/stability.md#platforms">Platforms</a>).</li>
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/docs/stability.md#platforms">Platforms</a>).</li>
 <li>A <code>TlsConfig</code> with ALPN set: a server needs an identity (certificate chain and private key), a client needs a trust
 configuration (<a href="tls.html#configuration">TLS: Configuration</a>).</li>
 </ul>
@@ -65,131 +135,131 @@ the two sides of an echo.</p>
 <strong>Imports.</strong> The code blocks on this page start after their imports; these are the imports they use, and the test that
 compiles them fails when a name moves. <code>InetSocketAddress</code> is ktor-network's <code>io.ktor.network.sockets.InetSocketAddress</code>
 on every target, not <code>java.net.InetSocketAddress</code>. Experimental API needs <code>@file:OptIn(ExperimentalKuicksilverApi::class)</code>
-or the module-wide opt-in (<a href="https://github.com/kuicksilver/kuicksilver/blob/a55ac80097566a84fe18df128b08ea02cb0b46fc/docs/stability.md#stability-levels">stability</a>). The Android and Apple samples under
+or the module-wide opt-in (<a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/docs/stability.md#stability-levels">stability</a>). The Android and Apple samples under
 <a href="#network-changes">Network changes</a> also use <code>io.kuicksilver.quic.followDefaultNetwork</code> (one extension per platform), and
 <a href="#testing-your-application">Testing your application</a> uses <code>io.kuicksilver.testing.MemoryNetwork</code>.</p>
-<pre><code class="language-kotlin">import io.ktor.network.sockets.InetSocketAddress
-import io.ktor.utils.io.LineEnding
-import io.ktor.utils.io.discard
-import io.ktor.utils.io.readLine
-import io.ktor.utils.io.writeFully
-import io.ktor.utils.io.writeStringUtf8
-import io.kuicksilver.annotations.ExperimentalKuicksilverApi
-import io.kuicksilver.quic.ConnectionAdmission
-import io.kuicksilver.quic.ConnectionCore
-import io.kuicksilver.quic.ConnectionInfo
-import io.kuicksilver.quic.ConnectionListener
-import io.kuicksilver.quic.Datagram
-import io.kuicksilver.quic.DatagramIo
-import io.kuicksilver.quic.DatagramPolicy
-import io.kuicksilver.quic.DatagramSendResult
-import io.kuicksilver.quic.Ecn
-import io.kuicksilver.quic.KuicksilverLogger
-import io.kuicksilver.quic.LogLevel
-import io.kuicksilver.quic.MemoryTokenStore
-import io.kuicksilver.quic.NetworkMigrator
-import io.kuicksilver.quic.PacketBatch
-import io.kuicksilver.quic.PathEvent
-import io.kuicksilver.quic.QuicEndpoint
-import io.kuicksilver.quic.QuicEndpointConfig
-import io.kuicksilver.quic.QuicException
-import io.kuicksilver.quic.QuicLbConfig
-import io.kuicksilver.quic.VersionProfile
-import io.kuicksilver.quic.incomingConnections
-import io.kuicksilver.quic.incomingStreams
-import io.kuicksilver.quic.qlog.AsyncQlogSink
-import io.kuicksilver.quic.qlog.DirectoryQlogSink
-import io.kuicksilver.quic.quicClientConfig
-import io.kuicksilver.quic.quicConfig
-import io.kuicksilver.quic.quicEndpointConfig
-import io.kuicksilver.quic.quicServerConfig
-import io.kuicksilver.quic.rebind
-import io.kuicksilver.tls.Certificate
-import io.kuicksilver.tls.EarlyDataState
-import io.kuicksilver.tls.KslQuicCrypto
-import io.kuicksilver.tls.TlsIdentity
-import io.kuicksilver.tls.TlsRole
-import io.kuicksilver.tls.TrustConfig
-import io.kuicksilver.tls.tlsConfig
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.supervisorScope
-import kotlinx.io.IOException
-import kotlinx.io.buffered
-import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
-import kotlinx.io.readString
-import kotlin.random.Random
-import kotlin.time.Duration.Companion.hours
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
+<pre><code class="language-kotlin"><span class="tok-k">import</span> io.ktor.network.sockets.InetSocketAddress
+<span class="tok-k">import</span> io.ktor.utils.io.LineEnding
+<span class="tok-k">import</span> io.ktor.utils.io.discard
+<span class="tok-k">import</span> io.ktor.utils.io.readLine
+<span class="tok-k">import</span> io.ktor.utils.io.writeFully
+<span class="tok-k">import</span> io.ktor.utils.io.writeStringUtf8
+<span class="tok-k">import</span> io.kuicksilver.annotations.ExperimentalKuicksilverApi
+<span class="tok-k">import</span> io.kuicksilver.quic.ConnectionAdmission
+<span class="tok-k">import</span> io.kuicksilver.quic.ConnectionCore
+<span class="tok-k">import</span> io.kuicksilver.quic.ConnectionInfo
+<span class="tok-k">import</span> io.kuicksilver.quic.ConnectionListener
+<span class="tok-k">import</span> io.kuicksilver.quic.Datagram
+<span class="tok-k">import</span> io.kuicksilver.quic.DatagramIo
+<span class="tok-k">import</span> io.kuicksilver.quic.DatagramPolicy
+<span class="tok-k">import</span> io.kuicksilver.quic.DatagramSendResult
+<span class="tok-k">import</span> io.kuicksilver.quic.Ecn
+<span class="tok-k">import</span> io.kuicksilver.quic.KuicksilverLogger
+<span class="tok-k">import</span> io.kuicksilver.quic.LogLevel
+<span class="tok-k">import</span> io.kuicksilver.quic.MemoryTokenStore
+<span class="tok-k">import</span> io.kuicksilver.quic.NetworkMigrator
+<span class="tok-k">import</span> io.kuicksilver.quic.PacketBatch
+<span class="tok-k">import</span> io.kuicksilver.quic.PathEvent
+<span class="tok-k">import</span> io.kuicksilver.quic.QuicEndpoint
+<span class="tok-k">import</span> io.kuicksilver.quic.QuicEndpointConfig
+<span class="tok-k">import</span> io.kuicksilver.quic.QuicException
+<span class="tok-k">import</span> io.kuicksilver.quic.QuicLbConfig
+<span class="tok-k">import</span> io.kuicksilver.quic.VersionProfile
+<span class="tok-k">import</span> io.kuicksilver.quic.incomingConnections
+<span class="tok-k">import</span> io.kuicksilver.quic.incomingStreams
+<span class="tok-k">import</span> io.kuicksilver.quic.qlog.AsyncQlogSink
+<span class="tok-k">import</span> io.kuicksilver.quic.qlog.DirectoryQlogSink
+<span class="tok-k">import</span> io.kuicksilver.quic.quicClientConfig
+<span class="tok-k">import</span> io.kuicksilver.quic.quicConfig
+<span class="tok-k">import</span> io.kuicksilver.quic.quicEndpointConfig
+<span class="tok-k">import</span> io.kuicksilver.quic.quicServerConfig
+<span class="tok-k">import</span> io.kuicksilver.quic.rebind
+<span class="tok-k">import</span> io.kuicksilver.tls.Certificate
+<span class="tok-k">import</span> io.kuicksilver.tls.EarlyDataState
+<span class="tok-k">import</span> io.kuicksilver.tls.KslQuicCrypto
+<span class="tok-k">import</span> io.kuicksilver.tls.TlsIdentity
+<span class="tok-k">import</span> io.kuicksilver.tls.TlsRole
+<span class="tok-k">import</span> io.kuicksilver.tls.TrustConfig
+<span class="tok-k">import</span> io.kuicksilver.tls.tlsConfig
+<span class="tok-k">import</span> kotlinx.coroutines.CoroutineScope
+<span class="tok-k">import</span> kotlinx.coroutines.Dispatchers
+<span class="tok-k">import</span> kotlinx.coroutines.flow.first
+<span class="tok-k">import</span> kotlinx.coroutines.launch
+<span class="tok-k">import</span> kotlinx.coroutines.supervisorScope
+<span class="tok-k">import</span> kotlinx.io.IOException
+<span class="tok-k">import</span> kotlinx.io.buffered
+<span class="tok-k">import</span> kotlinx.io.files.Path
+<span class="tok-k">import</span> kotlinx.io.files.SystemFileSystem
+<span class="tok-k">import</span> kotlinx.io.readString
+<span class="tok-k">import</span> kotlin.random.Random
+<span class="tok-k">import</span> kotlin.time.Duration.Companion.hours
+<span class="tok-k">import</span> kotlin.time.Duration.Companion.milliseconds
+<span class="tok-k">import</span> kotlin.time.Duration.Companion.seconds
 </code></pre>
 <p>Kuicksilver's QUIC layer (<code>io.kuicksilver:kuicksilver-quic</code>) implements QUIC v1 (RFC 9000/9001/9002) and, when
 configured, the compatible version negotiation of RFC 9368/9369 towards QUIC v2 (RFC 9369). There are two levels of
 API: a coroutine wrapper (<code>QuicEndpoint</code>/<code>QuicConnection</code>/<code>QuicStream</code>) for applications, and a sans-IO core
 (<code>ConnectionCore</code>/<code>EndpointCore</code>) for callers with their own event loop (ADR-0004). The code blocks below compile and
 run as <code>GuideSamplesTest</code> (<code>kuicksilver-quic/src/jvmTest</code>).</p>
-<h2 id="a-complete-example-custom-alpn-streams-and-datagrams">A complete example: custom ALPN, streams and datagrams</h2>
+<h2 id="a-complete-example-custom-alpn-streams-and-datagrams">A complete example: custom ALPN, streams and datagrams <a class="anchor" href="#a-complete-example-custom-alpn-streams-and-datagrams" aria-label="Link to this section">#</a></h2>
 <p>Two programs that speak a protocol of their own over QUIC, without HTTP: the server runs on the JVM (or on Kotlin/Native
 Linux, Apple or Windows, which serve on the accelerated socket), the client on any target, a Kotlin/Native executable
 included. Both name the same ALPN; the client verifies the server against a private CA. The block is common code: a
 test compiles it for the JVM and every Kotlin/Native target and runs it with the common tests.</p>
-<pre><code class="language-kotlin">val dir = &quot;/etc/my-proto&quot;   // where the PEM files are
-// the PEM files, read with kotlinx-io: common code, the same on every target
-val chainPem = SystemFileSystem.source(Path(dir, &quot;fullchain.pem&quot;)).buffered().use { it.readString() }   // leaf first
-val keyPem = SystemFileSystem.source(Path(dir, &quot;privkey.pem&quot;)).buffered().use { it.readString() }       // PKCS#8
-val caPem = SystemFileSystem.source(Path(dir, &quot;ca.pem&quot;)).buffered().use { it.readString() }             // the client trusts it
-val scope = CoroutineScope(Dispatchers.Default)
-// ALPN: both sides list it, or the handshake ends with no_application_protocol (120)
-val myProtocol = listOf(&quot;my-proto/1&quot;)
-// the server: JVM, or Kotlin/Native on Linux, Apple and Windows
-val serverTls = tlsConfig(TlsRole.Server) {
+<pre><code class="language-kotlin"><span class="tok-k">val</span> dir = <span class="tok-s">"/etc/my-proto"</span>   <span class="tok-c">// where the PEM files are</span>
+<span class="tok-c">// the PEM files, read with kotlinx-io: common code, the same on every target</span>
+<span class="tok-k">val</span> chainPem = SystemFileSystem.source(Path(dir, <span class="tok-s">"fullchain.pem"</span>)).buffered().use { it.readString() }   <span class="tok-c">// leaf first</span>
+<span class="tok-k">val</span> keyPem = SystemFileSystem.source(Path(dir, <span class="tok-s">"privkey.pem"</span>)).buffered().use { it.readString() }       <span class="tok-c">// PKCS#8</span>
+<span class="tok-k">val</span> caPem = SystemFileSystem.source(Path(dir, <span class="tok-s">"ca.pem"</span>)).buffered().use { it.readString() }             <span class="tok-c">// the client trusts it</span>
+<span class="tok-k">val</span> scope = CoroutineScope(Dispatchers.Default)
+<span class="tok-c">// ALPN: both sides list it, or the handshake ends with no_application_protocol (120)</span>
+<span class="tok-k">val</span> myProtocol = listOf(<span class="tok-s">"my-proto/1"</span>)
+<span class="tok-c">// the server: JVM, or Kotlin/Native on Linux, Apple and Windows</span>
+<span class="tok-k">val</span> serverTls = tlsConfig(TlsRole.Server) {
     alpn = myProtocol
     identity = TlsIdentity.fromPem(chainPem, keyPem.toCharArray())
 }
-val server = QuicEndpoint.bind(
-    InetSocketAddress(&quot;0.0.0.0&quot;, 4433),
-    quicEndpointConfig { this.server = quicServerConfig(serverTls) { quic = quicConfig { maxIdleTimeout = 30.seconds } } },
+<span class="tok-k">val</span> server = QuicEndpoint.bind(
+    InetSocketAddress(<span class="tok-s">"0.0.0.0"</span>, <span class="tok-n">4433</span>),
+    quicEndpointConfig { <span class="tok-k">this</span>.server = quicServerConfig(serverTls) { quic = quicConfig { maxIdleTimeout = <span class="tok-n">30</span>.seconds } } },
 )
-val serving = scope.launch {
+<span class="tok-k">val</span> serving = scope.launch {
     server.incomingConnections().collect { connection -&gt;
         launch {
-            // datagrams: each one sent back as it comes
-            try {
+            <span class="tok-c">// datagrams: each one sent back as it comes</span>
+            <span class="tok-k">try</span> {
                 connection.datagrams.collect { d: Datagram -&gt; connection.sendDatagram(d.data) }
-            } catch (e: IOException) { /* the flow ends with the connection's QuicException.ConnectionLost */ }
+            } <span class="tok-k">catch</span> (e: IOException) { <span class="tok-c">/* the flow ends with the connection's QuicException.ConnectionLost */</span> }
         }
         launch {
-            // streams: one line in, one line out (the flow completes when the connection ends)
+            <span class="tok-c">// streams: one line in, one line out (the flow completes when the connection ends)</span>
             connection.incomingStreams().collect { stream -&gt;
                 launch {
-                    try {
-                        val line = stream.input.readLine(LineEnding.Lenient) ?: return@launch
-                        stream.output.writeStringUtf8(&quot;echo: $line\n&quot;)
+                    <span class="tok-k">try</span> {
+                        <span class="tok-k">val</span> line = stream.input.readLine(LineEnding.Lenient) ?: <span class="tok-k">return</span><span class="tok-a">@launch</span>
+                        stream.output.writeStringUtf8(<span class="tok-s">"echo: $line\n"</span>)
                         stream.output.flushAndClose()
-                    } catch (e: IOException) { /* the client reset the stream or left */ }
+                    } <span class="tok-k">catch</span> (e: IOException) { <span class="tok-c">/* the client reset the stream or left */</span> }
                 }
             }
         }
     }
 }
-// the client: any target, Kotlin/Native included
-val clientTls = tlsConfig(TlsRole.Client) {
-    serverName = &quot;server.test&quot;   // SNI, and the name the server's certificate must carry
+<span class="tok-c">// the client: any target, Kotlin/Native included</span>
+<span class="tok-k">val</span> clientTls = tlsConfig(TlsRole.Client) {
+    serverName = <span class="tok-s">"server.test"</span>   <span class="tok-c">// SNI, and the name the server's certificate must carry</span>
     alpn = myProtocol
-    trust = TrustConfig.AnchoredCa(Certificate.parsePem(caPem))   // a private CA; TrustConfig.Platform for a public one
+    trust = TrustConfig.AnchoredCa(Certificate.parsePem(caPem))   <span class="tok-c">// a private CA; TrustConfig.Platform for a public one</span>
 }
-val client = QuicEndpoint.bind(InetSocketAddress(&quot;0.0.0.0&quot;, 0))
-val connection = client.connect(InetSocketAddress(&quot;server.test&quot;, 4433), quicClientConfig(clientTls))
-val stream = connection.openBidi()
-stream.output.writeStringUtf8(&quot;ping\n&quot;)
+<span class="tok-k">val</span> client = QuicEndpoint.bind(InetSocketAddress(<span class="tok-s">"0.0.0.0"</span>, <span class="tok-n">0</span>))
+<span class="tok-k">val</span> connection = client.connect(InetSocketAddress(<span class="tok-s">"server.test"</span>, <span class="tok-n">4433</span>), quicClientConfig(clientTls))
+<span class="tok-k">val</span> stream = connection.openBidi()
+stream.output.writeStringUtf8(<span class="tok-s">"ping\n"</span>)
 stream.output.flushAndClose()
-val reply: String? = stream.input.readLine(LineEnding.Lenient)    // &quot;echo: ping&quot;
-connection.sendDatagram(&quot;tick&quot;.encodeToByteArray())               // a ByteArray out; datagrams are never retransmitted
-val echoed: Datagram = connection.datagrams.first()               // a Datagram in; its payload is echoed.data, a ByteArray
-connection.close(code = 0, reason = &quot;done&quot;)
+<span class="tok-k">val</span> reply: String? = stream.input.readLine(LineEnding.Lenient)    <span class="tok-c">// "echo: ping"</span>
+connection.sendDatagram(<span class="tok-s">"tick"</span>.encodeToByteArray())               <span class="tok-c">// a ByteArray out; datagrams are never retransmitted</span>
+<span class="tok-k">val</span> echoed: Datagram = connection.datagrams.first()               <span class="tok-c">// a Datagram in; its payload is echoed.data, a ByteArray</span>
+connection.close(code = <span class="tok-n">0</span>, reason = <span class="tok-s">"done"</span>)
 client.close()
 </code></pre>
 <ul>
@@ -207,36 +277,36 @@ sides support datagrams by default; see <a href="#datagrams-rfc-9221">Datagrams<
 </ul>
 <p>A Kotlin/Native executable for this client needs nothing beyond the dependency; the klib carries OpenSSL and <code>ksl</code>
 statically. On Linux the binary needs glibc, the system zlib (<code>libz.so.1</code>) and <code>libresolv.so.2</code> where it runs
-(<a href="https://github.com/kuicksilver/kuicksilver/blob/a55ac80097566a84fe18df128b08ea02cb0b46fc/docs/stability.md#platforms">Platforms</a>). Replace <code>0.3.0</code> with the version you use:</p>
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/docs/stability.md#platforms">Platforms</a>). Replace <code>0.3.0</code> with the version you use:</p>
 <!-- guide-sync: not compiled (a Gradle build script) -->
-<pre><code class="language-kotlin">// build.gradle.kts
+<pre><code class="language-kotlin"><span class="tok-c">// build.gradle.kts</span>
 plugins {
-    kotlin(&quot;multiplatform&quot;) version &quot;2.4.20&quot;   // Kotlin/Native consumers need Kotlin 2.4.x
+    kotlin(<span class="tok-s">"multiplatform"</span>) version <span class="tok-s">"2.4.20"</span>   <span class="tok-c">// Kotlin/Native consumers need Kotlin 2.4.x</span>
 }
 repositories { mavenCentral() }
 kotlin {
-    jvm()                                      // the server
-    linuxX64 { binaries.executable { entryPoint = &quot;com.example.main&quot; } }
-    macosArm64 { binaries.executable { entryPoint = &quot;com.example.main&quot; } }
+    jvm()                                      <span class="tok-c">// the server</span>
+    linuxX64 { binaries.executable { entryPoint = <span class="tok-s">"com.example.main"</span> } }
+    macosArm64 { binaries.executable { entryPoint = <span class="tok-s">"com.example.main"</span> } }
     sourceSets.commonMain.dependencies {
-        implementation(project.dependencies.platform(&quot;io.kuicksilver:kuicksilver-bom:0.3.0&quot;))
-        implementation(&quot;io.kuicksilver:kuicksilver-quic&quot;)
+        implementation(project.dependencies.platform(<span class="tok-s">"io.kuicksilver:kuicksilver-bom:0.3.0"</span>))
+        implementation(<span class="tok-s">"io.kuicksilver:kuicksilver-quic"</span>)
     }
 }
 </code></pre>
 <p><code>./gradlew linkReleaseExecutableLinuxX64</code> writes <code>build/bin/linuxX64/releaseExecutable/&lt;project&gt;.kexe</code>.</p>
-<h2 id="configuration">Configuration</h2>
+<h2 id="configuration">Configuration <a class="anchor" href="#configuration" aria-label="Link to this section">#</a></h2>
 <p>A <code>QuicConfig</code> is immutable; build it with the <code>quicConfig</code> DSL. It carries the transport settings
 (windows, idle timeout, versions, congestion controller, migration, resource limits); TLS identity and trust come from the usual <code>TlsConfig</code>
 (<code>docs/guide/tls.md</code>). The configs that wrap it have DSL entry points of their own: <code>quicClientConfig(tls) { }</code>,
 <code>quicServerConfig(tls) { }</code> and <code>quicEndpointConfig { }</code> (each <code>Builder</code> stays available). Every option with its default
 and range is in the <a href="configuration.html">configuration reference</a>.</p>
-<pre><code class="language-kotlin">val quic = quicConfig {
-    maxIdleTimeout = 30.seconds
-    flowControl { initialStreamWindow = 512 * 1024L }
-    maxBidiStreams = 100
-    versions = listOf(VersionProfile.V1)   // preference order; listOf(VersionProfile.V2, VersionProfile.V1) opts into v2 (RFC 9368/9369)
-    expert { greaseQuicBit = true }                    // RFC 9287
+<pre><code class="language-kotlin"><span class="tok-k">val</span> quic = quicConfig {
+    maxIdleTimeout = <span class="tok-n">30</span>.seconds
+    flowControl { initialStreamWindow = <span class="tok-n">512</span> * <span class="tok-n">1024L</span> }
+    maxBidiStreams = <span class="tok-n">100</span>
+    versions = listOf(VersionProfile.V1)   <span class="tok-c">// preference order; listOf(VersionProfile.V2, VersionProfile.V1) opts into v2 (RFC 9368/9369)</span>
+    expert { greaseQuicBit = <span class="tok-k">true</span> }                    <span class="tok-c">// RFC 9287</span>
 }
 </code></pre>
 <p>QUIC is stricter than TLS over TCP about the <code>TlsConfig</code> it accepts (RFC 9001 section 4): TLS 1.3 only, a non-empty
@@ -251,7 +321,7 @@ the real RTT is longer (quic-go starts at 100 ms: 300 ms, 600 ms, 1.2 s ...). Co
 <code>X25519MLKEM768</code> (each first flight spans two datagrams, so a loss is twice as likely) or for mobile clients on lossy
 radio links with modest RTTs; keep the default for satellite or other long-RTT paths. It also sets the floor of a path
 validation, max(3 x PTO, 6 x <code>initialRtt</code>) (RFC 9000 §8.2.4).</p>
-<pre><code class="language-kotlin">val lossyMobile = quicConfig { expert { initialRtt = 100.milliseconds } }
+<pre><code class="language-kotlin"><span class="tok-k">val</span> lossyMobile = quicConfig { expert { initialRtt = <span class="tok-n">100</span>.milliseconds } }
 </code></pre>
 <p>Flow control: each stream starts with a receive window of <code>initialStreamWindow</code> (default 512 KiB) and the connection
 with <code>initialConnectionWindow</code> (768 KiB). A window is updated each time the application has read a quarter of it and
@@ -275,7 +345,7 @@ one the client's first flight offered, so read it rather than <code>versions</co
 <code>awaitHandshake()</code> returns and before <code>onHandshakeCompleted</code> (a server's 0-RTT connection: when it accepted the early
 data), never changes afterwards and stays readable after the close; <code>ConnectionInfo.version</code> is the same value for a
 connection listener, and the Ktor client's <code>QuicConnectionSnapshot.version</code> carries it per call.</p>
-<h2 id="binding-an-endpoint-and-connecting">Binding an endpoint and connecting</h2>
+<h2 id="binding-an-endpoint-and-connecting">Binding an endpoint and connecting <a class="anchor" href="#binding-an-endpoint-and-connecting" aria-label="Link to this section">#</a></h2>
 <p>A socket error inside the endpoint loop ends the endpoint: every connection fails with <code>ConnectionLost.Internal</code>,
 <code>accept()</code> and <code>connect()</code> throw <code>EndpointClosing</code>. A send that the socket refuses (a packet filter answering EPERM, an
 unreachable route) only loses that batch of datagrams; loss detection resends what mattered. <code>close()</code> closes the socket
@@ -302,13 +372,13 @@ With <code>IoPreference.Portable</code>, or where <code>ksl</code> cannot open i
 path. A QUIC server on Kotlin/Native needs the accelerated socket (Linux, Apple, Windows): without it <code>bind</code> with a <code>server</code> throws
 <code>UnsupportedOperationException</code>, since the portable Native socket is client-only (ADR-0006). Socket buffer sizes, GSO
 and GRO on a server host: <a href="deployment.html#the-host">Deploying the HTTP/3 server: The host</a>.</p>
-<pre><code class="language-kotlin">val client = QuicEndpoint.bind(InetSocketAddress(&quot;0.0.0.0&quot;, 0))
-val connection = client.connect(
-    serverAddress,   // an InetSocketAddress; the TLS config carries the name to verify
-    quicClientConfig(tlsClientConfig) { this.quic = quic },
+<pre><code class="language-kotlin"><span class="tok-k">val</span> client = QuicEndpoint.bind(InetSocketAddress(<span class="tok-s">"0.0.0.0"</span>, <span class="tok-n">0</span>))
+<span class="tok-k">val</span> connection = client.connect(
+    serverAddress,   <span class="tok-c">// an InetSocketAddress; the TLS config carries the name to verify</span>
+    quicClientConfig(tlsClientConfig) { <span class="tok-k">this</span>.quic = quic },
 )
 </code></pre>
-<h2 id="opening-a-stream-and-echoing">Opening a stream and echoing</h2>
+<h2 id="opening-a-stream-and-echoing">Opening a stream and echoing <a class="anchor" href="#opening-a-stream-and-echoing" aria-label="Link to this section">#</a></h2>
 <p><code>QuicStream</code> exposes a ktor-io <code>ByteReadChannel</code>/<code>ByteWriteChannel</code> pair; closing <code>output</code> sends a FIN, cancelling
 <code>input</code> sends <code>STOP_SENDING</code> and the connection survives.</p>
 <p>Only the peer's FIN, with every byte before it read, ends <code>input</code>: then <code>isClosedForRead</code> is true, <code>readAvailable</code>
@@ -318,21 +388,21 @@ with code 0), an idle timeout, a stateless reset, our own <code>stopSending</cod
 <code>copyTo</code> and the rest throw instead of reporting an end, and the channel is not <code>isClosedForRead</code>. A loop that stops at
 -1 therefore cannot take a truncated stream for a complete one; <code>closedCause</code> still says why a channel failed. (ktor-io's
 own <code>ByteChannel</code> reports a cancelled channel as closed and answers -1 from <code>readAvailable</code>; <code>QuicStream.input</code> does not.)</p>
-<pre><code class="language-kotlin">val stream = connection.openBidi()
-stream.output.writeStringUtf8(&quot;ping\n&quot;)
+<pre><code class="language-kotlin"><span class="tok-k">val</span> stream = connection.openBidi()
+stream.output.writeStringUtf8(<span class="tok-s">"ping\n"</span>)
 stream.output.flushAndClose()
-val reply = stream.input.readLine(LineEnding.Lenient)
-connection.close(code = 0, reason = &quot;done&quot;)
+<span class="tok-k">val</span> reply = stream.input.readLine(LineEnding.Lenient)
+connection.close(code = <span class="tok-n">0</span>, reason = <span class="tok-s">"done"</span>)
 </code></pre>
-<h2 id="accepting-on-the-server">Accepting on the server</h2>
+<h2 id="accepting-on-the-server">Accepting on the server <a class="anchor" href="#accepting-on-the-server" aria-label="Link to this section">#</a></h2>
 <p>The server side accepts connections whose handshake already completed, then streams the peer opened in id order.</p>
-<pre><code class="language-kotlin">val server = QuicEndpoint.bind(
-    InetSocketAddress(&quot;0.0.0.0&quot;, 4433),
-    quicEndpointConfig { this.server = quicServerConfig(tlsServerConfig) { this.quic = quic } },
+<pre><code class="language-kotlin"><span class="tok-k">val</span> server = QuicEndpoint.bind(
+    InetSocketAddress(<span class="tok-s">"0.0.0.0"</span>, <span class="tok-n">4433</span>),
+    quicEndpointConfig { <span class="tok-k">this</span>.server = quicServerConfig(tlsServerConfig) { <span class="tok-k">this</span>.quic = quic } },
 )
-val incoming = server.accept()
-val echoed = incoming.acceptStream()
-echoed.output.writeStringUtf8(echoed.input.readLine(LineEnding.Lenient) ?: &quot;&quot;)
+<span class="tok-k">val</span> incoming = server.accept()
+<span class="tok-k">val</span> echoed = incoming.acceptStream()
+echoed.output.writeStringUtf8(echoed.input.readLine(LineEnding.Lenient) ?: <span class="tok-s">""</span>)
 echoed.output.flushAndClose()
 </code></pre>
 <p>A server that serves several names gives its <code>TlsConfig</code> an <code>sniSelector</code>: each handshake's identity is chosen from its
@@ -340,26 +410,26 @@ ClientHello as over TCP (<a href="tls.html#certificate-per-name-sni">TLS: Certif
 loop while that handshake waits; a name it refuses closes the connection with CRYPTO_ERROR <code>unrecognized_name</code> (0x170),
 a failing selector with <code>internal_error</code> (0x150). <code>QuicConnection.localCertificates</code> is the chosen chain. Retry and the
 admission policy act before any TLS session exists, so they are the same with or without a selector.</p>
-<h2 id="0-rtt-opt-in-experimental">0-RTT (opt-in, experimental)</h2>
+<h2 id="0-rtt-opt-in-experimental">0-RTT (opt-in, experimental) <a class="anchor" href="#0-rtt-opt-in-experimental" aria-label="Link to this section">#</a></h2>
 <p>0-RTT lets a returning client send data with its first flight instead of one round trip later (RFC 9001 section 4.6;
-design in <a href="https://github.com/kuicksilver/kuicksilver/blob/a55ac80097566a84fe18df128b08ea02cb0b46fc/docs/adr/0015-0rtt-implementation.md">ADR-0015</a>). It is off on both sides by default.</p>
+design in <a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/docs/adr/0015-0rtt-implementation.md">ADR-0015</a>). It is off on both sides by default.</p>
 <blockquote>
 <p><strong>Replay warning.</strong> An attacker who sees the client's first flight can send it to the server again. Write early only
 what is safe to execute twice, and act on anything else only after <code>awaitHandshake()</code>. When 0-RTT helps, what must
 not run early and how the server limits replays: <a href="zero-rtt.html">0-RTT</a>, the one page about it.</p>
 </blockquote>
-<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
-val server = QuicEndpoint.bind(addr, quicEndpointConfig {
-    this.server = quicServerConfig(tlsServerConfig) { acceptEarlyData = true }   // tickets that allow 0-RTT
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-k">val</span> server = QuicEndpoint.bind(addr, quicEndpointConfig {
+    <span class="tok-k">this</span>.server = quicServerConfig(tlsServerConfig) { acceptEarlyData = <span class="tok-k">true</span> }   <span class="tok-c">// tickets that allow 0-RTT</span>
 })
-val client = QuicEndpoint.bind(InetSocketAddress(&quot;0.0.0.0&quot;, 0))
-val config = quicClientConfig(tlsClientConfig) { earlyData = EarlyDataState.Allowed }
-val first = client.connect(addr, config)             // a full handshake; the server's ticket arrives shortly after it
-// ... the application uses `first`; once the ticket is in, later connections of this endpoint can resume
-val c = client.connectEarly(addr, config)            // returns once the 0-RTT keys exist (a full handshake without a ticket)
-val s = c.openBidi(); s.output.writeFully(safeRequest); s.output.flush()   // travels in 0-RTT
-c.awaitHandshake()                                   // from here the connection is authenticated
-println(&quot;0-RTT accepted: ${c.earlyDataAccepted}&quot;)    // false: the server refused it; null: there was no ticket yet
+<span class="tok-k">val</span> client = QuicEndpoint.bind(InetSocketAddress(<span class="tok-s">"0.0.0.0"</span>, <span class="tok-n">0</span>))
+<span class="tok-k">val</span> config = quicClientConfig(tlsClientConfig) { earlyData = EarlyDataState.Allowed }
+<span class="tok-k">val</span> first = client.connect(addr, config)             <span class="tok-c">// a full handshake; the server's ticket arrives shortly after it</span>
+<span class="tok-c">// ... the application uses `first`; once the ticket is in, later connections of this endpoint can resume</span>
+<span class="tok-k">val</span> c = client.connectEarly(addr, config)            <span class="tok-c">// returns once the 0-RTT keys exist (a full handshake without a ticket)</span>
+<span class="tok-k">val</span> s = c.openBidi(); s.output.writeFully(safeRequest); s.output.flush()   <span class="tok-c">// travels in 0-RTT</span>
+c.awaitHandshake()                                   <span class="tok-c">// from here the connection is authenticated</span>
+println(<span class="tok-s">"0-RTT accepted: ${c.earlyDataAccepted}"</span>)    <span class="tok-c">// false: the server refused it; null: there was no ticket yet</span>
 </code></pre>
 <p>The ticket is not there the moment <code>connect</code> returns: the server sends it after the handshake, so a <code>connectEarly</code> right
 after the first <code>connect</code> usually finds none and does a full handshake (<code>earlyDataAccepted</code> is then null).</p>
@@ -382,17 +452,17 @@ fails the start the same way. A client with an identity may still ask for 0-RTT;
 <li><strong>Keys.</strong> The client drops its 0-RTT key when the 1-RTT key arrives. The server drops its 0-RTT key 3 PTO after the
 first 1-RTT packet (RFC 9001 section 4.9.3).</li>
 </ul>
-<h2 id="address-tokens-new_token">Address tokens (NEW_TOKEN)</h2>
+<h2 id="address-tokens-new_token">Address tokens (NEW_TOKEN) <a class="anchor" href="#address-tokens-new_token" aria-label="Link to this section">#</a></h2>
 <p>A server sends each client an address-validation token once the handshake is confirmed (see
 <a href="#admission-and-endpoint-limits">Admission and endpoint limits</a>). A client that keeps it and shows it on its next
 connection to that server skips the Retry round trip a busy or <code>AlwaysRetry</code> server asks unvalidated clients for, and
 the server's first flight is not held to three times what the client sent. Clients keep nothing by default: give the
 client configuration a <code>tokenStore</code> (experimental).</p>
-<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
-val tokens = MemoryTokenStore(maxServers = 256, tokensPerServer = 4)   // share it between connections
-val config = quicClientConfig(tlsClientConfig) { tokenStore = tokens }
-val first = client.connect(addr, config)    // the server's NEW_TOKEN lands in `tokens` after the handshake
-val next = client.connect(addr, config)     // its Initials carry the token: no Retry
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-k">val</span> tokens = MemoryTokenStore(maxServers = <span class="tok-n">256</span>, tokensPerServer = <span class="tok-n">4</span>)   <span class="tok-c">// share it between connections</span>
+<span class="tok-k">val</span> config = quicClientConfig(tlsClientConfig) { tokenStore = tokens }
+<span class="tok-k">val</span> first = client.connect(addr, config)    <span class="tok-c">// the server's NEW_TOKEN lands in `tokens` after the handshake</span>
+<span class="tok-k">val</span> next = client.connect(addr, config)     <span class="tok-c">// its Initials carry the token: no Retry</span>
 </code></pre>
 <blockquote>
 <p><strong>Privacy.</strong> A token is an identifier the server gave this client: a connection that presents it tells the server it
@@ -416,21 +486,21 @@ move to another server instance behind the same name (no shared keys between pro
 treated as absent, so the client only loses the round trip it would have saved. A token presented to a server that no
 longer accepts it (another process, an expired one) costs nothing: the server treats it as absent.</li>
 </ul>
-<h2 id="serving-many-connections">Serving many connections</h2>
+<h2 id="serving-many-connections">Serving many connections <a class="anchor" href="#serving-many-connections" aria-label="Link to this section">#</a></h2>
 <p><code>incomingConnections()</code> turns <code>accept()</code> into a <code>Flow</code> that completes when the endpoint closes, and
 <code>incomingStreams()</code> does the same for <code>acceptStream()</code>: it completes when the connection ends for any reason, whose
 cause stays in <code>closed</code>. Cancelling a collector leaves the endpoint or the connection alone.</p>
-<pre><code class="language-kotlin">supervisorScope {                                     // one failing connection or stream does not stop the others
+<pre><code class="language-kotlin">supervisorScope {                                     <span class="tok-c">// one failing connection or stream does not stop the others</span>
     server.incomingConnections().collect { connection -&gt;
         launch {
             connection.incomingStreams().collect { stream -&gt;
                 launch {
-                    try {
-                        if (stream.isUnidirectional) { stream.input.discard(); return@launch }   // a peer's uni stream: input only
-                        val line = stream.input.readLine(LineEnding.Lenient) ?: return@launch
-                        stream.output.writeStringUtf8(line + &quot;\n&quot;)
+                    <span class="tok-k">try</span> {
+                        <span class="tok-k">if</span> (stream.isUnidirectional) { stream.input.discard(); <span class="tok-k">return</span><span class="tok-a">@launch</span> }   <span class="tok-c">// a peer's uni stream: input only</span>
+                        <span class="tok-k">val</span> line = stream.input.readLine(LineEnding.Lenient) ?: <span class="tok-k">return</span><span class="tok-a">@launch</span>
+                        stream.output.writeStringUtf8(line + <span class="tok-s">"\n"</span>)
                         stream.output.flushAndClose()
-                    } catch (e: IOException) { /* the peer reset the stream or left */ }
+                    } <span class="tok-k">catch</span> (e: IOException) { <span class="tok-c">/* the peer reset the stream or left */</span> }
                 }
             }
         }
@@ -440,7 +510,7 @@ cause stays in <code>closed</code>. Cancelling a collector leaves the endpoint o
 <p>A stream id says who opened it and in which directions (RFC 9000 section 2.1): <code>isUnidirectional</code> and
 <code>isClientInitiated</code> read it. A unidirectional stream has one half: ours only <code>output</code>, the peer's only <code>input</code>; touching
 the missing half throws <code>IllegalStateException</code>.</p>
-<h2 id="congestion-control">Congestion control</h2>
+<h2 id="congestion-control">Congestion control <a class="anchor" href="#congestion-control" aria-label="Link to this section">#</a></h2>
 <p>Every path runs CUBIC with HyStart++ (RFC 9438, RFC 9406) by default; NewReno stays available through
 <code>quicConfig { congestionController = { NewReno() } }</code>, and any <code>CongestionController</code> implementation can be plugged in.
 The controller sees packets sent, acknowledged and lost, ECN marks, MTU changes and RTT samples (<code>onRttSample</code>), and
@@ -448,7 +518,7 @@ answers with the window, the pacing rate and the burst size. Every ECN-CE report
 the controller reduces at most once per recovery period, which losses and CE reports share (RFC 9002 appendix B.6): a
 custom controller applies that check itself. A connection that migrates to a new IP starts the new path
 from the initial window; a NAT rebinding keeps the state.</p>
-<h3 id="choosing-a-congestion-controller">Choosing a congestion controller</h3>
+<h3 id="choosing-a-congestion-controller">Choosing a congestion controller <a class="anchor" href="#choosing-a-congestion-controller" aria-label="Link to this section">#</a></h3>
 <table>
 <thead>
 <tr>
@@ -587,7 +657,7 @@ jitter is derived from send and ACK times. Each path gets its own controller, so
 JVM socket waits up to 5 ms once for room), the rest of the batch is lost: loss recovery repairs it and
 <code>stats.datagramsDroppedSocket</code> counts it per connection. A steady rise there means the socket, not the network, is the
 bottleneck.</p>
-<h2 id="path-mtu">Path MTU</h2>
+<h2 id="path-mtu">Path MTU <a class="anchor" href="#path-mtu" aria-label="Link to this section">#</a></h2>
 <p>Datagrams start at 1200 bytes, or at <code>pathMtu { initial }</code> (see <a href="#tunnels-and-nat-paths-wireguard">Tunnels and NAT paths</a>).
 On a socket that sets DF, DPLPMTUD (RFC 8899) probes upwards with PING+PADDING packets
 towards min(<code>pathMtu { maxReceive }</code>, <code>pathMtu { maxSend }</code>, the peer's <code>max_udp_payload_size</code>) (1452 by default; <code>QuicEndpoint</code> refuses a value above
@@ -639,7 +709,7 @@ smaller initial window after a restore: an MTU change never raises the window in
 </tr>
 </tbody>
 </table>
-<h3 id="tunnels-and-nat-paths-wireguard">Tunnels and NAT paths (WireGuard)</h3>
+<h3 id="tunnels-and-nat-paths-wireguard">Tunnels and NAT paths (WireGuard) <a class="anchor" href="#tunnels-and-nat-paths-wireguard" aria-label="Link to this section">#</a></h3>
 <p>A tunnel lowers the MTU below what the search would try first, and a NAT or a firewall may drop large datagrams without an
 ICMP message. Inside WireGuard (interface MTU 1420) a UDP payload of at most 1392 bytes fits over IPv4 and 1372 over IPv6
 (1420 minus the 20- or 40-byte IP header and the 8-byte UDP header). Two options of <code>pathMtu { }</code> tune the size for such a path:</p>
@@ -669,27 +739,27 @@ PTO rule falls back, because on some systems a forged Packet Too Big that the ke
 the probe in flight is settled by it. With <code>discovery</code> on, the search goes on upwards from the start;
 with <code>discovery = false</code> the start is also the ceiling, and after a fall back probes only go up to it again. A path to another IP
 address (a migration) starts at 1200, since its MTU is unknown; a NAT rebinding keeps the size and its black-hole detection.</p>
-<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
-val tunnel = quicConfig {
-    pathMtu { initial = 1350 }   // the handshake at 1350 bytes: fits WireGuard over IPv4 and IPv6
-    pathMtu { maxSend = 1372 }   // never more than WireGuard carries over IPv6; DPLPMTUD searches up to it
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-k">val</span> tunnel = quicConfig {
+    pathMtu { initial = <span class="tok-n">1350</span> }   <span class="tok-c">// the handshake at 1350 bytes: fits WireGuard over IPv4 and IPv6</span>
+    pathMtu { maxSend = <span class="tok-n">1372</span> }   <span class="tok-c">// never more than WireGuard carries over IPv6; DPLPMTUD searches up to it</span>
 }
 </code></pre>
 <p>A Ktor server started with <code>EngineMain</code> takes the same options as <code>application.conf</code> keys under <code>kuicksilver.http3.quic</code>, the path of <code>http3 { quic { } }</code>
 (<a href="configuration.html#hocon-keys">configuration reference</a>); the <code>kuicksilver-ktor-server</code> tests load this block as it stands:</p>
-<pre><code class="language-hocon">kuicksilver.http3 {
-    quic {
-        pathMtu {
-            initial = 1350
-            maxSend = 1372
-            discovery = true           # false: never above pathMtu.initial
+<pre><code class="language-hocon"><span class="tok-p">kuicksilver.http3</span> {
+<span class="tok-p">    quic</span> {
+<span class="tok-p">        pathMtu</span> {
+<span class="tok-p">            initial</span> = <span class="tok-n">1350</span>
+<span class="tok-p">            maxSend</span> = <span class="tok-n">1372</span>
+<span class="tok-p">            discovery</span> = <span class="tok-k">true</span>           <span class="tok-c"># false: never above pathMtu.initial</span>
         }
-        maxIdleTimeout = 60s
-        keepAlive = 15s                # PINGs keep a NAT's UDP mapping open while the application is quiet
+<span class="tok-p">        maxIdleTimeout</span> = <span class="tok-n">60s</span>
+<span class="tok-p">        keepAlive</span> = <span class="tok-n">15s</span>                <span class="tok-c"># PINGs keep a NAT's UDP mapping open while the application is quiet</span>
     }
 }
 </code></pre>
-<h2 id="ecn">ECN</h2>
+<h2 id="ecn">ECN <a class="anchor" href="#ecn" aria-label="Link to this section">#</a></h2>
 <p>Each path validates ECN before relying on it (RFC 9000 section 13.4): the first ten packets go out with ECT(0); the peer's
 ACK_ECN counts must appear, never shrink and cover every newly acknowledged marked packet, and the path must not lose all
 ten test packets. A path that fails never marks again; a new path validates afresh. Received marks are counted per packet
@@ -704,30 +774,30 @@ stop marking or stop PMTUD and fall back to 1200 bytes; a gain applies to new pa
 socket keeps marking, and only the failed path sends NotEct, so one client whose path bleaches marks does not turn ECN off
 for the server's other clients. <code>stats.ecnState</code> (an <code>EcnState</code>) says
 where a connection stands: <code>Disabled</code>, <code>Testing</code>, <code>Unknown</code>, <code>Capable</code> or <code>Failed</code>.</p>
-<h2 id="key-update">Key update</h2>
+<h2 id="key-update">Key update <a class="anchor" href="#key-update" aria-label="Link to this section">#</a></h2>
 <p>The core rotates 1-RTT keys as RFC 9001 section 6 describes: the next generation is derived when the current one is
 installed, a peer's update is followed automatically, and packets of the previous phase still decrypt until three PTOs
 after the first packet of the new phase arrived. A caller driving <code>ConnectionCore</code> directly can start an update once the
 handshake is confirmed and, for a later update, three PTOs after the peer acknowledged the current phase (section 6.5):</p>
-<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
-if (core.initiateKeyUpdate(now)) println(&quot;key phase ${core.stats.keyUpdates}&quot;)   // false while RFC 9001 section 6.1 forbids it
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-k">if</span> (core.initiateKeyUpdate(now)) println(<span class="tok-s">"key phase ${core.stats.keyUpdates}"</span>)   <span class="tok-c">// false while RFC 9001 section 6.1 forbids it</span>
 </code></pre>
 <p>The coroutine API exposes the same as <code>QuicConnection.keyUpdate()</code>, which suspends until RFC 9001 section 6.1 allows
 the update:</p>
 <pre><code class="language-kotlin">connection.keyUpdate()
-println(connection.stats.keyUpdates)   // ours and the peer's
+println(connection.stats.keyUpdates)   <span class="tok-c">// ours and the peer's</span>
 </code></pre>
 <p>The AEAD limits of RFC 9001 section 6.6 are enforced without configuration: at 7/8 of the confidentiality limit of an
 AES-GCM key the core updates keys on its own, and a connection that cannot update in time closes with
 <code>AEAD_LIMIT_REACHED</code>; too many packets failing authentication close it the same way (<code>stats.authenticationFailures</code>).</p>
-<h2 id="stateless-reset">Stateless reset</h2>
+<h2 id="stateless-reset">Stateless reset <a class="anchor" href="#stateless-reset" aria-label="Link to this section">#</a></h2>
 <p>When a peer that keeps its reset key loses its state (a restart, a crash) it answers our packets with a Stateless Reset
 (RFC 9000 section 10.3).
 The connection then completes <code>closed</code> with <code>QuicException.ConnectionLost.StatelessReset</code>, every stream fails with the
 same cause, and nothing more is sent. Tokens are derived from a per-endpoint key that lives inside the native layer, so
 a server that restarts cannot reset connections of its previous life; a client has no way to learn the key from the
 connection IDs it sees. Datagrams that merely look like a reset are counted in <code>stats.invalidResets</code> and ignored.</p>
-<h2 id="migration-and-paths">Migration and paths</h2>
+<h2 id="migration-and-paths">Migration and paths <a class="anchor" href="#migration-and-paths" aria-label="Link to this section">#</a></h2>
 <p><strong>Preferred address (server, experimental).</strong> <code>quicServerConfig(tls) { preferredAddress = PreferredAddress(ipv4, ipv6) }</code>
 makes the endpoint also listen on those addresses and offer them to clients in <code>preferred_address</code> (RFC 9000 section
 9.6), for example a server behind an anycast or load-balanced address that wants clients on its own unicast address. A
@@ -779,8 +849,8 @@ arrive (at most 32 retired IDs per connection route at once; beyond that the old
 move to a loopback or link-local address from a connection that did not start on one is refused unless
 <code>migration { allowToLoopback }</code> (delicate) is set.</p>
 <p>A client moves on its own with a second socket:</p>
-<pre><code class="language-kotlin">val change = connection.migrate(DatagramIo.open(InetSocketAddress(&quot;0.0.0.0&quot;, 0)))   // addPath + probe + switchTo
-println(&quot;now on ${change.new.localAddress} (${change.reason})&quot;)
+<pre><code class="language-kotlin"><span class="tok-k">val</span> change = connection.migrate(DatagramIo.<span class="tok-k">open</span>(InetSocketAddress(<span class="tok-s">"0.0.0.0"</span>, <span class="tok-n">0</span>)))   <span class="tok-c">// addPath + probe + switchTo</span>
+println(<span class="tok-s">"now on ${change.new.localAddress} (${change.reason})"</span>)
 </code></pre>
 <p><code>addPath(io)</code> opens a path through another socket, <code>probe()</code> validates it with a <code>PATH_CHALLENGE</code> (and re-validates a path
 already validated), <code>switchTo()</code> moves the connection, <code>close()</code> forgets the path and closes its socket on the loop (on the active path it
@@ -800,13 +870,13 @@ the peer's moves too, and <code>SocketLost</code> when the system took a path's 
 <a href="#suspended-apps-and-lost-sockets">Suspended apps and lost sockets</a>). Migration needs a confirmed handshake and a server that did not advertise <code>disable_active_migration</code>;
 when the active path fails validation and no other validated path remains, the connection closes with
 <code>ConnectionLost.NoViablePath</code>.</p>
-<h2 id="network-changes">Network changes</h2>
+<h2 id="network-changes">Network changes <a class="anchor" href="#network-changes" aria-label="Link to this section">#</a></h2>
 <p>A phone moves between Wi-Fi and cellular; the connection can follow it instead of dying with the old network.
 <code>NetworkMigrator</code> (experimental) watches a <code>Flow</code> of the platform's network handles and migrates a client connection
 whenever the network changes:</p>
-<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
-val migrator = NetworkMigrator(connection, networks, { DatagramIo.open(InetSocketAddress(&quot;0.0.0.0&quot;, 0)) }, scope)
-val log = scope.launch { migrator.events.collect { println(&quot;network: $it&quot;) } }
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-k">val</span> migrator = NetworkMigrator(connection, networks, { DatagramIo.<span class="tok-k">open</span>(InetSocketAddress(<span class="tok-s">"0.0.0.0"</span>, <span class="tok-n">0</span>)) }, scope)
+<span class="tok-k">val</span> log = scope.launch { migrator.events.collect { println(<span class="tok-s">"network: $it"</span>) } }
 migrator.start()
 </code></pre>
 <p>The first network the flow reports is the one the connection is on already. Each different network gets a socket from
@@ -827,10 +897,10 @@ ends, without a <code>Failed</code> for the migration it cut short. If the netwo
 event and the migrator stops; the exception never reaches <code>scope</code>. Only a client migrates (RFC 9000 section 9): a
 server connection is refused with <code>IllegalArgumentException</code>.</p>
 <p>On Android, <code>followDefaultNetwork</code> does the wiring (API 24+):</p>
-<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
-val cm = context.getSystemService(ConnectivityManager::class.java)
-val migrator = connection.followDefaultNetwork(cm, lifecycleScope)   // started; migrator.close() stops it
-lifecycleScope.launch { migrator.events.collect { Log.i(&quot;quic&quot;, &quot;$it&quot;) } }
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-k">val</span> cm = context.getSystemService(ConnectivityManager::<span class="tok-k">class</span>.java)
+<span class="tok-k">val</span> migrator = connection.followDefaultNetwork(cm, lifecycleScope)   <span class="tok-c">// started; migrator.close() stops it</span>
+lifecycleScope.launch { migrator.events.collect { Log.i(<span class="tok-s">"quic"</span>, <span class="tok-s">"$it"</span>) } }
 </code></pre>
 <p>It feeds <code>ConnectivityManager.registerDefaultNetworkCallback</code> into a started <code>NetworkMigrator</code> (<code>cm.defaultNetworks()</code>
 is the flow alone). All migrators of one <code>ConnectivityManager</code> share a single callback, registered with the first and
@@ -846,9 +916,9 @@ network access whatever the default network is; and a server that advertised <co
 (<code>Failed</code> events), so the app reconnects instead. As in Chromium's QUIC session pool, losing the network does not close
 the connection: if no network returns within the idle timeout, the connection closes as usual.</p>
 <p>On iOS and macOS, <code>followDefaultNetwork(scope)</code> does the same with the Network framework:</p>
-<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
-val migrator = connection.followDefaultNetwork(scope)   // started; migrator.close() stops it
-scope.launch { migrator.events.collect { println(&quot;quic: $it&quot;) } }
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-k">val</span> migrator = connection.followDefaultNetwork(scope)   <span class="tok-c">// started; migrator.close() stops it</span>
+scope.launch { migrator.events.collect { println(<span class="tok-s">"quic: $it"</span>) } }
 </code></pre>
 <p><code>nwPathUpdates()</code> is the flow alone: one <code>NWPathMonitor</code> (C API, on its own dispatch queue) per process, started with the
 first collector and cancelled after the last, reporting an <code>NwPathKey</code> for a satisfied path (the preferred interface's
@@ -859,16 +929,16 @@ accelerated socket before it carries a datagram, so the connection leaves throug
 prefers it. The portable socket cannot be bound: when the accelerated one is refused it is unbound and follows the default
 route. No entitlement or <code>Info.plist</code> key is needed for a client; a server on the local network needs
 <code>NSLocalNetworkUsageDescription</code>.</p>
-<h3 id="suspended-apps-and-lost-sockets">Suspended apps and lost sockets</h3>
+<h3 id="suspended-apps-and-lost-sockets">Suspended apps and lost sockets <a class="anchor" href="#suspended-apps-and-lost-sockets" aria-label="Link to this section">#</a></h3>
 <p>iOS reclaims the sockets of an app it suspends: back in the foreground, <code>sendmsg</code> and <code>recvmsg</code> fail with <code>ENOTCONN</code>,
 <code>EBADF</code>, <code>EPIPE</code> or <code>ENOTSOCK</code>, and an interface that went away answers <code>ENETDOWN</code>, <code>ENETUNREACH</code> or <code>EHOSTUNREACH</code>. Both transports
 (the accelerated <code>ksl</code> socket and the portable <code>ktor-network</code> one) turn these errors into <code>SocketDefunctException</code>; a custom
 <code>DatagramIo</code> throws it for the same conditions. The endpoint loop then stops reading and writing that socket, without
 retrying it in a loop, and every connection reports <code>PathEvent.SocketLost(path, cause)</code> for its paths on it; the
 connection is not closed. Recovery is a move to a fresh socket:</p>
-<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
 connection.pathEvents.collect { e -&gt;
-    if (e is PathEvent.SocketLost &amp;&amp; e.path.id == connection.activePath?.id) connection.rebind()
+    <span class="tok-k">if</span> (e <span class="tok-k">is</span> PathEvent.SocketLost &amp;&amp; e.path.id == connection.activePath?.id) connection.rebind()
 }
 </code></pre>
 <p><code>rebind(local, prefer)</code> opens <code>DatagramIo.open</code> on the wildcard address of the peer's family (the loopback address of its family for a peer on <code>127.0.0.0/8</code> or <code>::1</code>), <code>migrate</code>s there (the new path
@@ -883,7 +953,7 @@ socket was lost keeps its connections for the move but refuses <code>connect</co
 new endpoint. A server endpoint's own socket is the exception: its clients address that port, so a lost server socket
 ends the endpoint as before. iOS gives a suspended app no CPU, so nothing runs during the suspension;
 <code>beginBackgroundTask</code> buys about 30 seconds to finish a transfer, and only the foreground can serve.</p>
-<h2 id="glitch-protection">Glitch protection</h2>
+<h2 id="glitch-protection">Glitch protection <a class="anchor" href="#glitch-protection" aria-label="Link to this section">#</a></h2>
 <p>Every connection carries a token bucket (1000 tokens, 33 back per second) that pays for work the peer makes us do
 without moving anything forward: a
 <code>STREAMS_BLOCKED</code> repeating the same limit, a <code>NEW_CONNECTION_ID</code> for a sequence
@@ -901,7 +971,7 @@ bucket closes the connection with <code>PROTOCOL_VIOLATION</code> and the reason
 completes with <code>ConnectionLost.TransportClosed(code = 0x0a)</code>. Honest peers never spend: retransmitted data,
 keep-alive PINGs and real flow-control updates cost nothing, and <code>stats.glitchTokensSpent</code> stays at zero through a
 lossy transfer. Set <code>expert { glitchProtection = false }</code> (delicate) in <code>quicConfig { }</code> to turn it off for a connection.</p>
-<h2 id="several-loops-on-one-port">Several loops on one port</h2>
+<h2 id="several-loops-on-one-port">Several loops on one port <a class="anchor" href="#several-loops-on-one-port" aria-label="Link to this section">#</a></h2>
 <p>A server endpoint can run <code>loops</code> endpoint loops, each with its own single-threaded dispatcher, its own admission state
 and its own reset key; the Retry and NEW_TOKEN keys are shared by the loops, so a token one loop issued validates a
 client on any of them. The loop that admits a connection owns it for life: its index is the routing byte of
@@ -930,28 +1000,28 @@ their own would: the main one ends the endpoint, a preferred-address one takes t
 In-process routing keeps receiving sequential: one receive system call per datagram on Darwin, so a bulk transfer over
 many connections gains less than handshakes do, and the gain stops where that one receiver is saturated. One connection
 never runs faster with more loops: it lives on one loop, by design. More loops than cores gain nothing. Measured on an
-Apple Silicon Mac with in-process routing (<a href="https://github.com/kuicksilver/kuicksilver/blob/a55ac80097566a84fe18df128b08ea02cb0b46fc/docs/benchmarks.md#several-loops-on-one-socket-s34-2026-11-07">Benchmarks: Several loops on one socket</a>):
+Apple Silicon Mac with in-process routing (<a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/docs/benchmarks.md#several-loops-on-one-socket-s34-2026-11-07">Benchmarks: Several loops on one socket</a>):
 4 loops complete 3.3–3.5 times the handshakes of one; 8 bulk connections move 1.2–1.3 times the bytes, where the
 receiver's one <code>recvmsg</code> per datagram is saturated.</p>
 <p>Inside each loop a flush visits only the connections something happened to since the last one, and the timers sit in a
 heap, so neither grows with the number of idle connections.</p>
-<pre><code class="language-kotlin">val withLoops = QuicEndpointConfig.Builder().apply { this.server = serverConfig; loops = 4 }.build()
+<pre><code class="language-kotlin"><span class="tok-k">val</span> withLoops = QuicEndpointConfig.Builder().apply { <span class="tok-k">this</span>.server = serverConfig; loops = <span class="tok-n">4</span> }.build()
 </code></pre>
 <p><code>QuicEndpoint.bind(InetSocketAddress(&quot;0.0.0.0&quot;, 4433), withLoops)</code> then starts the four loops on port 4433.</p>
-<h2 id="behind-a-load-balancer">Behind a load balancer</h2>
+<h2 id="behind-a-load-balancer">Behind a load balancer <a class="anchor" href="#behind-a-load-balancer" aria-label="Link to this section">#</a></h2>
 <p>Experimental, after draft-ietf-quic-load-balancers-21 (QUIC-LB; a draft, not an RFC, so the format may still change).
 Several servers behind one address normally rely on the load balancer hashing the 4-tuple, which breaks when a client's
 address changes (<a href="deployment.html#connection-ids-and-several-instances">Deploying: Connection IDs and several instances</a>).
 A QUIC-LB load balancer routes by connection ID instead: each server writes its server ID into every connection ID it
 issues, and the balancer reads it back. Give the endpoint the configuration your load balancer's configuration agent
 assigned this server:</p>
-<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
-val lbKey = KslQuicCrypto.newLoadBalancerKey(keyBytes) // wipes keyBytes; the endpoint takes its own copy
-val lb = QuicLbConfig(configId = 1, serverId = byteArrayOf(0x31, 0x44, 0x1a), nonceLength = 4, key = lbKey)
-val behindLb =
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-k">val</span> lbKey = KslQuicCrypto.newLoadBalancerKey(keyBytes) <span class="tok-c">// wipes keyBytes; the endpoint takes its own copy</span>
+<span class="tok-k">val</span> lb = QuicLbConfig(configId = <span class="tok-n">1</span>, serverId = byteArrayOf(<span class="tok-n">0x31</span>, <span class="tok-n">0x44</span>, <span class="tok-n">0x1a</span>), nonceLength = <span class="tok-n">4</span>, key = lbKey)
+<span class="tok-k">val</span> behindLb =
     quicEndpointConfig {
         server = serverConfig
-        loadBalancer = lb   // 1 + 3 + 4 = 8 bytes: the default connectionIdLength
+        loadBalancer = lb   <span class="tok-c">// 1 + 3 + 4 = 8 bytes: the default connectionIdLength</span>
     }
 </code></pre>
 <p>A connection ID is then <code>first octet || server ID || nonce</code>: the first octet carries <code>configId</code> (0..6) in its three high
@@ -975,8 +1045,8 @@ retried after a back-off counted in receive batches (one, doubling to 1,024, tim
 meanwhile) and counted in <code>EndpointStats.loadBalancerReservationFailures</code>; once the reserved nonces are used up, the
 requests in between get an unroutable ID.</p>
 <p>To roll out a new configuration (a new key, say), give it to the load balancers first, then to each server:</p>
-<pre><code class="language-kotlin">val nextKey = KslQuicCrypto.newLoadBalancerKey(nextKeyBytes)
-val next = QuicLbConfig(configId = 2, serverId = byteArrayOf(0x31, 0x44, 0x1a), nonceLength = 4, key = nextKey)
+<pre><code class="language-kotlin"><span class="tok-k">val</span> nextKey = KslQuicCrypto.newLoadBalancerKey(nextKeyBytes)
+<span class="tok-k">val</span> next = QuicLbConfig(configId = <span class="tok-n">2</span>, serverId = byteArrayOf(<span class="tok-n">0x31</span>, <span class="tok-n">0x44</span>, <span class="tok-n">0x1a</span>), nonceLength = <span class="tok-n">4</span>, key = nextKey)
 endpoint.updateLoadBalancer(next)
 </code></pre>
 <p>New connection IDs use it at once, and every live connection gets one NEW_CONNECTION_ID under it that retires its
@@ -1017,7 +1087,7 @@ datagrams then all go to the loop the DCID hashes to: an extra copy between loop
 Stateless Reset rule stays: a loop answers an unknown connection ID only when the stateless rate limit would let the
 answer out, it carries the current or previous configuration's codepoint, decrypts to this server's ID (within a budget
 of decryptions a second, per address and in total) and hashes to that loop; unroutable IDs are never answered.</p>
-<h2 id="admission-and-endpoint-limits">Admission and endpoint limits</h2>
+<h2 id="admission-and-endpoint-limits">Admission and endpoint limits <a class="anchor" href="#admission-and-endpoint-limits" aria-label="Link to this section">#</a></h2>
 <p>A server decides per new client Initial whether to create a connection. <code>handleDatagram</code> runs only cheap checks on an
 unknown Initial (1200 bytes, a supported version, a DCID of at least 8 bytes, no reflective source port such as 53 or
 123) and copies it into a bounded queue of <code>expert { initialAdmissionQueue }</code> (1024) entries; the loop then calls <code>processPending</code> once
@@ -1031,11 +1101,11 @@ at once with <code>ConnectionLost.TransportClosed(code = 0x02)</code> and no TLS
 more: a handshake admitted earlier that completes while <code>acceptQueue</code> connections wait is closed with
 CONNECTION_REFUSED as well. An application whose <code>accept()</code> loop lags behind bursts raises <code>acceptQueue</code>. Handshakes in
 flight are bounded by <code>maxConnections</code>, <code>maxConnectionsPerIp</code> and the admission policy (Retry).</p>
-<pre><code class="language-kotlin">val config = quicEndpointConfig {
+<pre><code class="language-kotlin"><span class="tok-k">val</span> config = quicEndpointConfig {
     server = serverConfig
-    admission = ConnectionAdmission.default(maxInflightHandshakes = 256, maxHandshakeBufferBytes = 8L * 1024 * 1024)
-    maxConnectionsPerIp = 64
-    maxConnectionLifetime = 12.hours        // closed with NO_ERROR when it passes
+    admission = ConnectionAdmission.default(maxInflightHandshakes = <span class="tok-n">256</span>, maxHandshakeBufferBytes = <span class="tok-n">8L</span> * <span class="tok-n">1024</span> * <span class="tok-n">1024</span>)
+    maxConnectionsPerIp = <span class="tok-n">64</span>
+    maxConnectionLifetime = <span class="tok-n">12</span>.hours        <span class="tok-c">// closed with NO_ERROR when it passes</span>
 }
 </code></pre>
 <p>The default policy asks an unvalidated client for a Retry when the attempt would be more than <code>maxInflightHandshakes</code>
@@ -1071,13 +1141,13 @@ honest clients only the round trip their tokens would have saved.</p>
 <p>A token that does not validate (forged, expired, another IP, used before) is never refused with INVALID_TOKEN; the
 Initial is treated as one without a token, and <code>newTokensRejected</code> counts it. A policy may still answer a token holder
 with a Retry. Clients keep tokens only with a <code>tokenStore</code> (<a href="#address-tokens-new_token">Address tokens</a>).</p>
-<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
-val config = quicEndpointConfig {
-    server = quicServerConfig(tlsServerConfig) { newTokenLifetime = 6.hours }   // null: issue none
-    admission = ConnectionAdmission.AlwaysRetry   // returning clients with a token skip the Retry
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-k">val</span> config = quicEndpointConfig {
+    server = quicServerConfig(tlsServerConfig) { newTokenLifetime = <span class="tok-n">6</span>.hours }   <span class="tok-c">// null: issue none</span>
+    admission = ConnectionAdmission.AlwaysRetry   <span class="tok-c">// returning clients with a token skip the Retry</span>
 }
 </code></pre>
-<h2 id="reliable-stream-reset-experimental">Reliable stream reset (experimental)</h2>
+<h2 id="reliable-stream-reset-experimental">Reliable stream reset (experimental) <a class="anchor" href="#reliable-stream-reset-experimental" aria-label="Link to this section">#</a></h2>
 <p><code>quicConfig { expert { resetStreamAt = true } }</code> advertises <code>reset_stream_at</code> (draft-ietf-quic-reliable-stream-reset). When the peer
 advertised it too, <code>QuicStream.resetAt(code, reliableSize)</code> abandons a stream like <code>reset</code> but keeps delivering its first
 <code>reliableSize</code> bytes, retransmitting them as needed; the peer reads them and then fails with the reset. Only bytes
@@ -1089,7 +1159,7 @@ A server that accepts 0-RTT but drops a remembered <code>reset_stream_at</code> 
 (PROTOCOL_VIOLATION). Once RESET_STREAM_AT is in play on a stream, a later reset with another error code is STREAM_STATE_ERROR. A peer that sends RESET_STREAM_AT without our parameter, or with a reliable size
 above its final size, closes the connection with FRAME_ENCODING_ERROR. <code>QuicConnection.resetStreamAtEnabled</code> tells
 whether both sides advertised the parameter. WebTransport uses it to keep a stream's header.</p>
-<h3 id="final-sizes-experimental">Final sizes (experimental)</h3>
+<h3 id="final-sizes-experimental">Final sizes (experimental) <a class="anchor" href="#final-sizes-experimental" aria-label="Link to this section">#</a></h3>
 <p><code>QuicStream.sentFinalSize</code> and <code>QuicStream.receivedFinalSize</code> are <code>Deferred&lt;Long&gt;</code> values that complete with the final
 size of each half of a stream (RFC 9000 section 4.5), the flow-control credit it used as both sides count it. The
 sending half's size is known once its reset is queued (<code>reset</code>, the reset that answers the peer's STOP_SENDING, or
@@ -1112,7 +1182,7 @@ shared buffer: a write takes no byte beyond the peer's credit for the stream or 
 never reads keeps at most what its window let out until it is acknowledged, and a protocol multiplexing users
 that do not trust each other over one connection (WebTransport sessions) can cap each user's share with it. It is kept
 up to date from its first read on, which catches up with what was released before.</p>
-<h2 id="datagrams-rfc-9221">Datagrams (RFC 9221)</h2>
+<h2 id="datagrams-rfc-9221">Datagrams (RFC 9221) <a class="anchor" href="#datagrams-rfc-9221" aria-label="Link to this section">#</a></h2>
 <p>Both sides advertise <code>max_datagram_frame_size</code> (65 535 by default; <code>datagrams { maxFrameSize = null }</code> turns the extension off and
 rejects DATAGRAM frames). On the sans-IO core, <code>maxDatagramPayload</code> says how many bytes fit one frame for the current
 peer and MTU, less 32 bytes kept for a short ACK next to a full-size datagram (0 when the peer does not support datagrams); a <code>DatagramSender</code> set on the core is asked for frames while
@@ -1122,9 +1192,9 @@ full the oldest is dropped and counted in <code>stats.datagramsDropped</code> (w
 discarded unprocessed: from an unknown server address, a late Initial, a full undecryptable-packet buffer). The core raises <code>DatagramsReadable</code> and hands them out
 with <code>readDatagram</code>.</p>
 <p>On a <code>QuicConnection</code>:</p>
-<pre><code class="language-kotlin">connection.sendDatagram(reading, DatagramPolicy.LatestWins(key = &quot;temperature&quot;))   // replaces a queued reading of the same key
-when (val r = connection.trySendDatagram(frame, DatagramPolicy.Reject)) { DatagramSendResult.QueueFull -&gt; dropFrame(); DatagramSendResult.Closed -&gt; stop(); else -&gt; {} }
-peer.datagrams.collect { d -&gt; handle(d.data) }   // on the receiving end (the other connection of the pair)
+<pre><code class="language-kotlin">connection.sendDatagram(reading, DatagramPolicy.LatestWins(key = <span class="tok-s">"temperature"</span>))   <span class="tok-c">// replaces a queued reading of the same key</span>
+<span class="tok-k">when</span> (<span class="tok-k">val</span> r = connection.trySendDatagram(frame, DatagramPolicy.Reject)) { DatagramSendResult.QueueFull -&gt; dropFrame(); DatagramSendResult.Closed -&gt; stop(); <span class="tok-k">else</span> -&gt; {} }
+peer.datagrams.collect { d -&gt; handle(d.data) }   <span class="tok-c">// on the receiving end (the other connection of the pair)</span>
 </code></pre>
 <p><code>sendDatagram</code> copies the payload into the loop's send queue of 32 datagrams / 1 MiB (<code>datagrams { sendQueue, sendQueueBytes }</code>). <code>DropOldest</code> (the default) and <code>LatestWins</code> never wait: a full queue drops its oldest entry, or
 the entry with the same key. The hand-over to the loop is bounded too (at most another <code>sendQueue</code> datagrams), so
@@ -1141,7 +1211,7 @@ lower urgency, so a flood of them starves those. The send queue keeps one FIFO p
 behind a less urgent one, and datagrams of one urgency leave in the order they were queued (all RFC 9221 asks). HTTP/3
 sends every HTTP datagram at its request stream's priority this way (WebTransport, draft-ietf-webtrans-http3-17
 section 3.4).</p>
-<h2 id="testing-your-application">Testing your application</h2>
+<h2 id="testing-your-application">Testing your application <a class="anchor" href="#testing-your-application" aria-label="Link to this section">#</a></h2>
 <p><code>io.kuicksilver.testing.MemoryNetwork</code> (module <code>kuicksilver-testing</code>) is a UDP network in memory: every <code>open(address)</code>
 binds a <code>DatagramIo</code> there, and a datagram reaches the socket bound to its destination or vanishes. Give it to endpoints
 through <code>QuicEndpointConfig.io</code> and the whole stack runs unchanged, OpenSSL TLS included, on every platform and without
@@ -1150,19 +1220,19 @@ counts what vanished; it is safe to share between endpoint loops on different th
 holds at most <code>receiveBuffer</code> unread datagrams (256 by default) and drops what arrives on top, a datagram larger than the
 receiver's slot is dropped rather than truncated, and <code>open</code> on port 0 binds a free ephemeral port (49152 and up) unless
 <code>assignEphemeralPorts = false</code>. Marks are always bleached: sockets report no ECN.</p>
-<pre><code class="language-kotlin">val network = MemoryNetwork()
-val wifi = InetSocketAddress(&quot;10.0.0.1&quot;, 50000)
-val server = QuicEndpoint.bind(InetSocketAddress(&quot;10.0.0.2&quot;, 443), quicEndpointConfig { this.server = serverConfig; runtime { io = { network.open(it) } } })
-val client = QuicEndpoint.bind(wifi, quicEndpointConfig { runtime { io = { network.open(it) } } })
-val connection = client.connect(server.localAddress, quicClientConfig(tlsClientConfig))
-val accepted = server.accept()
-echo(connection, accepted, 1024)                                       // ... the application talks
-network.cut(wifi)                                                      // the Wi-Fi goes dark
-connection.migrate(network.open(InetSocketAddress(&quot;10.0.0.3&quot;, 50000)))   // and the client moves to LTE
+<pre><code class="language-kotlin"><span class="tok-k">val</span> network = MemoryNetwork()
+<span class="tok-k">val</span> wifi = InetSocketAddress(<span class="tok-s">"10.0.0.1"</span>, <span class="tok-n">50000</span>)
+<span class="tok-k">val</span> server = QuicEndpoint.bind(InetSocketAddress(<span class="tok-s">"10.0.0.2"</span>, <span class="tok-n">443</span>), quicEndpointConfig { <span class="tok-k">this</span>.server = serverConfig; runtime { io = { network.<span class="tok-k">open</span>(it) } } })
+<span class="tok-k">val</span> client = QuicEndpoint.bind(wifi, quicEndpointConfig { runtime { io = { network.<span class="tok-k">open</span>(it) } } })
+<span class="tok-k">val</span> connection = client.connect(server.localAddress, quicClientConfig(tlsClientConfig))
+<span class="tok-k">val</span> accepted = server.accept()
+echo(connection, accepted, <span class="tok-n">1024</span>)                                       <span class="tok-c">// ... the application talks</span>
+network.cut(wifi)                                                      <span class="tok-c">// the Wi-Fi goes dark</span>
+connection.migrate(network.<span class="tok-k">open</span>(InetSocketAddress(<span class="tok-s">"10.0.0.3"</span>, <span class="tok-n">50000</span>)))   <span class="tok-c">// and the client moves to LTE</span>
 </code></pre>
 <p><code>samples/realtime-telemetry</code> is a complete application built this way: its common tests run over <code>MemoryNetwork</code>,
 its JVM and macOS tests over real UDP.</p>
-<h2 id="lifecycle-and-errors">Lifecycle and errors</h2>
+<h2 id="lifecycle-and-errors">Lifecycle and errors <a class="anchor" href="#lifecycle-and-errors" aria-label="Link to this section">#</a></h2>
 <p>A connection ends exactly once, and <code>closed</code> completes with the reason: <code>ApplicationClosed</code> (ours or the peer's
 <code>close(code)</code>), <code>TransportClosed</code> (a protocol error, a TLS alert as <code>0x0100 + alert</code>), <code>Timeout</code>, <code>StatelessReset</code>,
 <code>NoViablePath</code>, <code>VersionNegotiation</code>, <code>ZeroRttRejected</code>, <code>ServerConnectionIdChanged</code> (experimental; an msquic server's
@@ -1187,10 +1257,10 @@ It answers false before the handshake completed (the handshake's own probes test
 is closing. <code>stats.idleTimeout</code> (experimental) is the idle timeout in force, the smaller of both sides' once the peer's
 transport parameters arrived: a PING at least every half of it keeps the connection open. The Ktor client's stall detection uses it (<a href="client-http3.html#stalled-http3-connections">Stalled HTTP/3 connections</a>);
 <code>QuicConfig.keepAlive</code> sends PINGs on a timer instead.</p>
-<h2 id="observability">Observability</h2>
+<h2 id="observability">Observability <a class="anchor" href="#observability" aria-label="Link to this section">#</a></h2>
 <p>Everything below is experimental (<code>@ExperimentalKuicksilverApi</code>) except <code>QuicConnection.stats</code>, <code>QuicEndpoint.stats</code> with
 the first <code>EndpointStats</code> counters (<code>initialsDropped</code> to <code>connectionsCreated</code>) and <code>DirectoryQlogSink</code>, which are stable
-(<a href="https://github.com/kuicksilver/kuicksilver/blob/a55ac80097566a84fe18df128b08ea02cb0b46fc/docs/stability.md">stability</a>). None of it costs anything per packet unless you turn it on: the counters are plain fields of the endpoint loop, and the logger and the listener are called per connection
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/docs/stability.md">stability</a>). None of it costs anything per packet unless you turn it on: the counters are plain fields of the endpoint loop, and the logger and the listener are called per connection
 event, not per datagram.</p>
 <p><strong>Counters.</strong> <code>QuicEndpoint.stats</code> is an <code>EndpointStats</code> snapshot summed over every loop, cheap enough to scrape every
 few seconds from any thread (fields are read without a lock and may lag the loop by a few events):</p>
@@ -1240,9 +1310,9 @@ few seconds from any thread (fields are read without a lock and may lag the loop
 </tr>
 </tbody>
 </table>
-<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
-val stats = server.stats
-println(&quot;${stats.connectionsActive} live, ${stats.handshakesCompleted} handshakes, ${stats.connectionsRefusedAcceptQueue} refused&quot;)
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-k">val</span> stats = server.stats
+println(<span class="tok-s">"${stats.connectionsActive} live, ${stats.handshakesCompleted} handshakes, ${stats.connectionsRefusedAcceptQueue} refused"</span>)
 </code></pre>
 <p><code>QuicConnection.stats</code> has the per-connection view (RTT, congestion window, losses, path MTU).</p>
 <p><strong>Logger.</strong> <code>quicEndpointConfig { observability { logger } }</code> takes a <code>KuicksilverLogger</code>: two methods, <code>isEnabled(level)</code>
@@ -1280,18 +1350,18 @@ Connection IDs are linkable identifiers: anyone who sees one on the network can 
 connection, which is why a migration takes new ones (RFC 9000 section 9.5). Showing them in your own app is fine;
 sending them anywhere else (analytics, crash reports, a server) links the user's networks to each other. The library
 never logs these IDs, and <code>PathInfo.toString()</code> leaves them out.</p>
-<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
-val observed = quicEndpointConfig {
-    this.server = quicServerConfig(tlsServerConfig)
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-k">val</span> observed = quicEndpointConfig {
+    <span class="tok-k">this</span>.server = quicServerConfig(tlsServerConfig)
     observability { logger = KuicksilverLogger.stderr(LogLevel.Info) }
-    observability { connectionListener = object : ConnectionListener {
-        override fun onClosed(connection: ConnectionInfo, reason: QuicException.ConnectionLost) {
-            println(&quot;${connection.id} ${connection.remoteAddress}: ${reason.message}&quot;)
+    observability { connectionListener = <span class="tok-k">object</span> : ConnectionListener {
+        <span class="tok-k">override</span> <span class="tok-k">fun</span> onClosed(connection: ConnectionInfo, reason: QuicException.ConnectionLost) {
+            println(<span class="tok-s">"${connection.id} ${connection.remoteAddress}: ${reason.message}"</span>)
         }
     } }
 }
 </code></pre>
-<h2 id="graceful-shutdown">Graceful shutdown</h2>
+<h2 id="graceful-shutdown">Graceful shutdown <a class="anchor" href="#graceful-shutdown" aria-label="Link to this section">#</a></h2>
 <p><code>QuicEndpoint.shutdown(grace)</code> takes an endpoint out of service without cutting connections short. From the call on, a
 new client's Initial is refused at once with a stateless CONNECTION_CLOSE carrying CONNECTION_REFUSED (the refusal of a
 full accept queue, under the same rate limits; counted in <code>connectionsRefusedShutdown</code>) and <code>connect</code> throws
@@ -1301,10 +1371,10 @@ finish; QUIC itself has no &quot;go away&quot; signal, so tell your peers throug
 connection has closed, or at the deadline, whatever is left is closed with an application CONNECTION_CLOSE (<code>code</code>, 0 by
 default) and the endpoint closes; <code>shutdown</code> returns when the socket is released, like <code>closeAndJoin</code>. Calling it again,
 or <code>close()</code>, ends the grace period at once.</p>
-<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
-server.shutdown(grace = 30.seconds)
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+server.shutdown(grace = <span class="tok-n">30</span>.seconds)
 </code></pre>
-<h2 id="qlog">qlog</h2>
+<h2 id="qlog">qlog <a class="anchor" href="#qlog" aria-label="Link to this section">#</a></h2>
 <p><code>DirectoryQlogSink</code> writes one JSON-SEQ file per connection (schema <code>draft-ietf-quic-qlog-main-schema</code>/<code>quic-events</code>
 0.3; an HTTP/3 connection adds its own events, <a href="http3.html#qlog">HTTP/3: qlog</a>), named <code>&lt;odcid&gt;_&lt;client|server&gt;_&lt;random&gt;.sqlog</code> after the connection's original destination CID. On a server the
 client chooses that CID, so the sink treats the name as hostile: the directory is created owner-only (0700) when missing
@@ -1318,8 +1388,8 @@ redacted in the trace unless the sink sets <code>logHeaderValues</code> (the con
 sink belongs to the endpoint, <code>quicEndpointConfig { observability { qlog } }</code>, and traces each of its connections, client
 and server alike (since 0.3.0 a connection has no sink of its own: the sink gets each connection's ID and can keep
 them apart).</p>
-<pre><code class="language-kotlin">val qlogDir = &quot;/var/log/kuicksilver/qlog&quot;
-val endpointWithQlog = quicEndpointConfig { observability { qlog = DirectoryQlogSink(qlogDir) } }
+<pre><code class="language-kotlin"><span class="tok-k">val</span> qlogDir = <span class="tok-s">"/var/log/kuicksilver/qlog"</span>
+<span class="tok-k">val</span> endpointWithQlog = quicEndpointConfig { observability { qlog = DirectoryQlogSink(qlogDir) } }
 </code></pre>
 <p>On Android, <code>qlogDirectory(context, name = &quot;kuicksilver-qlog&quot;)</code> (experimental, 0.3.0, in <code>io.kuicksilver.quic.qlog</code>)
 returns a <code>DirectoryQlogSink</code> for the directory <code>name</code> in the app's cache directory. It creates the directory owner-only
@@ -1335,29 +1405,29 @@ connection in n; <code>flush()</code> waits for what is queued and <code>close()
 connection's resources are released, at the latest by <code>QuicEndpoint.closeAndJoin()</code>; the Ktor client engine's
 <code>client.engine.coroutineContext.job.join()</code> waits for that after <code>client.close()</code> (<a href="client.html#closing-the-client">Closing the
 client</a>).</p>
-<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
-val endpointWithAsyncQlog = quicEndpointConfig { observability { qlog = AsyncQlogSink(DirectoryQlogSink(qlogDir), sampleEvery = 10) } }
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-k">val</span> endpointWithAsyncQlog = quicEndpointConfig { observability { qlog = AsyncQlogSink(DirectoryQlogSink(qlogDir), sampleEvery = <span class="tok-n">10</span>) } }
 </code></pre>
-<h2 id="the-sans-io-core-directly">The sans-IO core directly</h2>
+<h2 id="the-sans-io-core-directly">The sans-IO core directly <a class="anchor" href="#the-sans-io-core-directly" aria-label="Link to this section">#</a></h2>
 <p><code>ConnectionCore</code> has no coroutines and no sockets (ADR-0004): <code>handleDatagram</code> feeds it a received datagram,
 <code>poll</code> fills a <code>PacketBatch</code> with what it wants to send, <code>nextTimeoutOrNever</code>/<code>onTimeout</code> drive its one timer, <code>nextEvent</code>
 drains application-visible events. A caller with its own loop (for example a real-time protocol with its own
 scheduler) can drive it directly instead of going through <code>QuicEndpoint</code>.</p>
-<pre><code class="language-kotlin">@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
-val core = ConnectionCore.client(quic, tlsClientConfig, KslQuicCrypto, remote, Random, now)
-val out = PacketBatch(capacity = 4)
-try {
-    while (running) {
-        val n = core.poll(out, now)
-        for (i in 0 until n) send(out.buffer(i), out.length(i), out.address(i)!!)
-        val deadline = core.nextTimeoutOrNever()          // TimeMark.NEVER when no timer is armed; nextTimeout() is the nullable form
-        val datagram = receiveOrWaitUntil(deadline)       // your socket; returns null when the deadline passed first
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-k">val</span> core = ConnectionCore.client(quic, tlsClientConfig, KslQuicCrypto, remote, Random, now)
+<span class="tok-k">val</span> out = PacketBatch(capacity = <span class="tok-n">4</span>)
+<span class="tok-k">try</span> {
+    <span class="tok-k">while</span> (running) {
+        <span class="tok-k">val</span> n = core.poll(out, now)
+        <span class="tok-k">for</span> (i <span class="tok-k">in</span> <span class="tok-n">0</span> until n) send(out.buffer(i), out.length(i), out.address(i)!!)
+        <span class="tok-k">val</span> deadline = core.nextTimeoutOrNever()          <span class="tok-c">// TimeMark.NEVER when no timer is armed; nextTimeout() is the nullable form</span>
+        <span class="tok-k">val</span> datagram = receiveOrWaitUntil(deadline)       <span class="tok-c">// your socket; returns null when the deadline passed first</span>
         now = clock()
-        if (datagram != null) core.handleDatagram(datagram.buffer, datagram.length, datagram.from, Ecn.NotEct, now)
-        else if (deadline &lt;= now) core.onTimeout(now)
-        while (true) { val event = core.nextEvent() ?: break; handle(event) }
+        <span class="tok-k">if</span> (datagram != <span class="tok-k">null</span>) core.handleDatagram(datagram.buffer, datagram.length, datagram.from, Ecn.NotEct, now)
+        <span class="tok-k">else</span> <span class="tok-k">if</span> (deadline &lt;= now) core.onTimeout(now)
+        <span class="tok-k">while</span> (<span class="tok-k">true</span>) { <span class="tok-k">val</span> event = core.nextEvent() ?: <span class="tok-k">break</span>; handle(event) }
     }
-} finally { out.close() }
+} <span class="tok-k">finally</span> { out.close() }
 </code></pre>
 <p>Stream events tell such a loop when to retry instead of polling: <code>StreamReadable</code> after new data, an end or a reset;
 <code>StreamWritable</code> once acknowledgements free send-buffer room after <code>writeStream</code> took fewer bytes than offered, or once the
@@ -1366,6 +1436,114 @@ limit that refused <code>openStream</code>; <code>StreamFinished</code> once a s
 <p><code>core</code> is reached through <code>QuicConnection.core</code> too (<code>@ExperimentalKuicksilverApi</code>), but it must only be touched from
 the endpoint loop that owns it when the connection came from <code>QuicEndpoint</code>.</p>
 
-</main></div>
+<nav class="pager" aria-label="Previous and next page"><a rel="prev" href="realtime.html"><span>Previous</span>WebSockets, server-sent events, WebTransport and priorities</a><a rel="next" href="http3.html"><span>Next</span>HTTP/3 with Kuicksilver</a></nav>
+</main><aside class="toc"><nav aria-labelledby="toc-title"><p class="title" id="toc-title">On this page</p><ul><li class="h2"><a href="#a-complete-example-custom-alpn-streams-and-datagrams">A complete example: custom ALPN, streams and datagrams</a></li><li class="h2"><a href="#configuration">Configuration</a></li><li class="h2"><a href="#binding-an-endpoint-and-connecting">Binding an endpoint and connecting</a></li><li class="h2"><a href="#opening-a-stream-and-echoing">Opening a stream and echoing</a></li><li class="h2"><a href="#accepting-on-the-server">Accepting on the server</a></li><li class="h2"><a href="#0-rtt-opt-in-experimental">0-RTT (opt-in, experimental)</a></li><li class="h2"><a href="#address-tokens-new_token">Address tokens (NEW_TOKEN)</a></li><li class="h2"><a href="#serving-many-connections">Serving many connections</a></li><li class="h2"><a href="#congestion-control">Congestion control</a></li><li class="h3"><a href="#choosing-a-congestion-controller">Choosing a congestion controller</a></li><li class="h2"><a href="#path-mtu">Path MTU</a></li><li class="h3"><a href="#tunnels-and-nat-paths-wireguard">Tunnels and NAT paths (WireGuard)</a></li><li class="h2"><a href="#ecn">ECN</a></li><li class="h2"><a href="#key-update">Key update</a></li><li class="h2"><a href="#stateless-reset">Stateless reset</a></li><li class="h2"><a href="#migration-and-paths">Migration and paths</a></li><li class="h2"><a href="#network-changes">Network changes</a></li><li class="h3"><a href="#suspended-apps-and-lost-sockets">Suspended apps and lost sockets</a></li><li class="h2"><a href="#glitch-protection">Glitch protection</a></li><li class="h2"><a href="#several-loops-on-one-port">Several loops on one port</a></li><li class="h2"><a href="#behind-a-load-balancer">Behind a load balancer</a></li><li class="h2"><a href="#admission-and-endpoint-limits">Admission and endpoint limits</a></li><li class="h2"><a href="#reliable-stream-reset-experimental">Reliable stream reset (experimental)</a></li><li class="h3"><a href="#final-sizes-experimental">Final sizes (experimental)</a></li><li class="h2"><a href="#datagrams-rfc-9221">Datagrams (RFC 9221)</a></li><li class="h2"><a href="#testing-your-application">Testing your application</a></li><li class="h2"><a href="#lifecycle-and-errors">Lifecycle and errors</a></li><li class="h2"><a href="#observability">Observability</a></li><li class="h2"><a href="#graceful-shutdown">Graceful shutdown</a></li><li class="h2"><a href="#qlog">qlog</a></li><li class="h2"><a href="#the-sans-io-core-directly">The sans-IO core directly</a></li></ul></nav></aside></div>
+<script>
+(function () {
+  "use strict";
+  var d = document, b = d.body, each = function (s, f) { Array.prototype.forEach.call(d.querySelectorAll(s), f); };
+  var say = function (k, f) { return b.getAttribute("data-" + k) || f; };
+  if (navigator.clipboard) each("main pre", function (pre) {
+    var wrap = d.createElement("div"), btn = d.createElement("button");
+    wrap.className = "codeblock"; pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
+    btn.type = "button"; btn.className = "copy"; btn.setAttribute("aria-live", "polite"); btn.textContent = say("copy", "Copy");
+    btn.addEventListener("click", function () {
+      navigator.clipboard.writeText((pre.querySelector("code") || pre).textContent.replace(/\n$/, "")).then(function () {
+        btn.textContent = say("copied", "Copied");
+        setTimeout(function () { btn.textContent = say("copy", "Copy"); }, 1500);
+      });
+    });
+    wrap.appendChild(btn);
+  });
+  each("main h2[id], main h3[id]", function (h) {
+    if (h.querySelector(".anchor")) return;
+    var a = d.createElement("a");
+    a.className = "anchor"; a.href = "#" + h.id; a.setAttribute("aria-label", say("anchor", "Link to this section")); a.textContent = "#";
+    h.appendChild(d.createTextNode(" ")); h.appendChild(a);
+  });
+  var side = d.querySelector("details.sidebar");
+  if (side && window.matchMedia) {
+    // closed on a phone; opened again when the window grows past it (its summary is hidden there)
+    var narrow = window.matchMedia("(max-width: 760px)");
+    side.open = !narrow.matches;
+    var follow = function (e) { side.open = !e.matches; };
+    if (narrow.addEventListener) narrow.addEventListener("change", follow); else if (narrow.addListener) narrow.addListener(follow);
+  }
+  d.addEventListener("click", function (e) {
+    each("details.versions[open]", function (v) { if (!v.contains(e.target)) v.open = false; });
+  });
+  d.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") each("details.versions[open]", function (v) { v.open = false; v.querySelector("summary").focus(); });
+  });
+  var box = d.getElementById("ksl-search");
+  if (!box) return;
+  var input = d.getElementById("ksl-q"), out = d.getElementById("ksl-results"), root = box.getAttribute("data-root");
+  var index = null, loading = false;
+  box.hidden = false;
+  function show(on) { out.hidden = !on; input.setAttribute("aria-expanded", on ? "true" : "false"); }
+  function load() {
+    if (index || loading) return;
+    loading = true;
+    var s = d.createElement("script");
+    s.src = box.getAttribute("data-index");
+    s.onload = function () { index = window.kslSearchIndex || []; run(); };
+    s.onerror = function () { index = []; run(); };
+    d.head.appendChild(s);
+  }
+  function score(terms, strong, weak, extra) {
+    var s = 0;
+    for (var i = 0; i < terms.length; i++) {
+      var w = terms[i];
+      if (strong.indexOf(w) >= 0) s += 10; else if (extra && extra(w)) s += 3; else if (weak.indexOf(w) >= 0) s += 1; else return 0;
+    }
+    return s;
+  }
+  function run() {
+    var terms = input.value.toLowerCase().split(/\s+/).filter(Boolean), hits = [];
+    out.textContent = "";
+    if (!terms.length) return show(false);
+    index.forEach(function (p) {
+      var t = p.t.toLowerCase(), hs = p.h.map(function (h) { return h[1].toLowerCase(); });
+      var s = score(terms, t, (p.x || "").toLowerCase(), function (w) { return hs.some(function (h) { return h.indexOf(w) >= 0; }); });
+      if (s) hits.push({ s: s + 0.5, u: p.u, t: p.t, sub: "" });
+      p.h.forEach(function (h, j) {
+        var hsc = score(terms, hs[j], t);
+        if (hsc > terms.length) hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] });
+      });
+    });
+    hits.sort(function (a, c) { return c.s - a.s || (a.t + a.sub < c.t + c.sub ? -1 : a.t + a.sub > c.t + c.sub ? 1 : 0); });
+    if (!hits.length) {
+      var none = d.createElement("p"); none.textContent = say("noresults", "No results"); out.appendChild(none); return show(true);
+    }
+    var ul = d.createElement("ul");
+    hits.slice(0, 12).forEach(function (h) {
+      var li = d.createElement("li"), a = d.createElement("a"), st = d.createElement("strong");
+      a.href = root + h.u; st.textContent = h.t; a.appendChild(st);
+      if (h.sub) { var sub = d.createElement("span"); sub.className = "sub"; sub.textContent = h.sub; a.appendChild(sub); }
+      li.appendChild(a); ul.appendChild(li);
+    });
+    out.appendChild(ul); show(true);
+  }
+  input.addEventListener("focus", load);
+  input.addEventListener("input", function () { if (index) run(); else load(); });
+  input.addEventListener("keydown", function (e) {
+    var first = out.hidden ? null : out.querySelector("a");
+    if (e.key === "ArrowDown" && first) { e.preventDefault(); first.focus(); }
+    else if (e.key === "Enter" && first) { e.preventDefault(); location.href = first.href; }
+    else if (e.key === "Escape") { input.value = ""; show(false); }
+  });
+  out.addEventListener("keydown", function (e) {
+    var links = Array.prototype.slice.call(out.querySelectorAll("a")), i = links.indexOf(d.activeElement);
+    if (e.key === "ArrowDown" && i < links.length - 1) { e.preventDefault(); links[i + 1].focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); (i > 0 ? links[i - 1] : input).focus(); }
+    else if (e.key === "Escape") { show(false); input.focus(); }
+  });
+  d.addEventListener("click", function (e) { if (!box.contains(e.target)) show(false); });
+  d.addEventListener("keydown", function (e) {
+    var t = e.target.tagName;
+    if (e.key === "/" && t !== "INPUT" && t !== "TEXTAREA" && !e.target.isContentEditable) { e.preventDefault(); input.focus(); }
+  });
+})();
+</script>
 </body>
 </html>
