@@ -55,10 +55,10 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 </head>
 <body>
 <header><a class="name" href="../../index.html">Kuicksilver</a><a href="../guide/index.html">Guide</a> <a href="../api/index.html">API reference</a> <a href="../verify/index.html">How we verify</a><nav class="lang" aria-label="Language"><a hreflang="en" lang="en" href="../verify/fuzzing.html" aria-current="page">English</a> <a hreflang="ru" lang="ru" href="../ru/verify/fuzzing.html">Русский</a> <a hreflang="zh-CN" lang="zh-CN" href="../zh/verify/fuzzing.html">简体中文</a></nav></header>
-<div class="snapshot" role="note">Development snapshot of 28d593d998d4b7655548567804f090880b79ae95 (2026-12-07T20:02:30Z), not a release. <a href="../../index.html">All releases</a></div>
+<div class="snapshot" role="note">Development snapshot of a55ac80097566a84fe18df128b08ea02cb0b46fc (2026-12-08T13:41:06Z), not a release. <a href="../../index.html">All releases</a></div>
 <div class="layout"><nav class="pages"><ul><li><a href="index.html">How we verify</a></li><li><a href="platforms.html">Platform matrix</a></li><li><a href="interop.html">Engine interop</a></li><li><a href="conformance.html">Conformance suites</a></li><li class=current><a href="fuzzing.html">Fuzzing and mutation</a></li><li><a href="sizes.html">Artifact sizes</a></li><li><a href="benchmarks.html">Benchmarks</a></li><li><a href="rfc.html">RFC compliance</a></li><li><a href="how.html">The process</a></li></ul></nav><main>
 <h1>Fuzzing and mutation</h1>
-<p class="prov">Data from the successful build.yml run of commit 28d593d998d4b7655548567804f090880b79ae95, started 2026-12-07 22:09 UTC. <a href="https://github.com/kuicksilver/kuicksilver/actions/runs/47930940097">CI run 47930940097</a></p><p>36 fuzz targets exercise the parsers of the TLS, QUIC, HTTP/3 and HTTP/2 layers and of the C shim (Jazzer on the JVM, libFuzzer for C).</p>
+<p class="prov">Data from the successful build.yml run of commit a55ac80097566a84fe18df128b08ea02cb0b46fc, started 2026-12-09 03:32 UTC. <a href="https://github.com/kuicksilver/kuicksilver/actions/runs/48221719849">CI run 48221719849</a></p><p>36 fuzz targets exercise the parsers of the TLS, QUIC, HTTP/3 and HTTP/2 layers and of the C shim (Jazzer on the JVM, libFuzzer for C).</p>
 <h2>Regression corpus in CI</h2>
 <p>The fuzz test classes replay the committed corpora and reproducers on every CI run: 1002 test cases, 0 failed. <span class="pass">pass</span></p>
 <h2>Targets</h2>

@@ -40,7 +40,7 @@ h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
 </head>
 <body>
 <header><a class="name" href="../../index.html">Kuicksilver</a><span class="version">0.3.0-SNAPSHOT</span><a href="../../index.html">Home</a> <a href="../guide/index.html">Guide</a> <a href="../api/index.html">API reference</a></header>
-<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>28d593d998d4b7655548567804f090880b79ae95</code> (2026-12-07T20:02:30Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>a55ac80097566a84fe18df128b08ea02cb0b46fc</code> (2026-12-08T13:41:06Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
 <div class="layout"><nav class="pages"><ul><li><a href="index.html">Guide</a></li><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li><li><a href="server.html">Ktor server engine</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="zero-rtt.html">0-RTT</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="glossary.html">Glossary</a></li><li><a href="configuration.html">Configuration reference</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li class="current"><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul></nav><main>
 <h1 id="quic-with-kuicksilver">QUIC with Kuicksilver</h1>
 <p><strong>What this page is for.</strong> It explains the QUIC layer on its own: configuring, binding an endpoint, opening streams, and the
@@ -48,11 +48,11 @@ transport features (0-RTT, migration, congestion control, load balancing, datagr
 <a href="http3.html">HTTP/3</a>; for Ktor see <a href="ktor.html">Ktor engines</a>.</p>
 <p><strong>Before you start</strong></p>
 <ul>
-<li>Dependency: <code>io.kuicksilver:kuicksilver-quic:0.3.0</code> or newer (it brings <code>kuicksilver-tls</code>).
+<li>Dependency: <code>io.kuicksilver:kuicksilver-quic:0.3.0-rc1</code> or newer (it brings <code>kuicksilver-tls</code>).
 Built with Kotlin 2.4.20: JVM and Android need Kotlin 2.3 or newer, Kotlin/Native 2.4.x
-(<a href="https://github.com/kuicksilver/kuicksilver/blob/28d593d998d4b7655548567804f090880b79ae95/docs/stability.md#kotlin-version">Kotlin version</a>).</li>
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/a55ac80097566a84fe18df128b08ea02cb0b46fc/docs/stability.md#kotlin-version">Kotlin version</a>).</li>
 <li>Platforms: JVM 17 or newer, Android <code>minSdk</code> 24, iOS 15, macOS 12 (macOS 11 on the JVM), Linux, Windows
-(<a href="https://github.com/kuicksilver/kuicksilver/blob/28d593d998d4b7655548567804f090880b79ae95/docs/stability.md#platforms">Platforms</a>).</li>
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/a55ac80097566a84fe18df128b08ea02cb0b46fc/docs/stability.md#platforms">Platforms</a>).</li>
 <li>A <code>TlsConfig</code> with ALPN set: a server needs an identity (certificate chain and private key), a client needs a trust
 configuration (<a href="tls.html#configuration">TLS: Configuration</a>).</li>
 </ul>
@@ -65,7 +65,7 @@ the two sides of an echo.</p>
 <strong>Imports.</strong> The code blocks on this page start after their imports; these are the imports they use, and the test that
 compiles them fails when a name moves. <code>InetSocketAddress</code> is ktor-network's <code>io.ktor.network.sockets.InetSocketAddress</code>
 on every target, not <code>java.net.InetSocketAddress</code>. Experimental API needs <code>@file:OptIn(ExperimentalKuicksilverApi::class)</code>
-or the module-wide opt-in (<a href="https://github.com/kuicksilver/kuicksilver/blob/28d593d998d4b7655548567804f090880b79ae95/docs/stability.md#stability-levels">stability</a>). The Android and Apple samples under
+or the module-wide opt-in (<a href="https://github.com/kuicksilver/kuicksilver/blob/a55ac80097566a84fe18df128b08ea02cb0b46fc/docs/stability.md#stability-levels">stability</a>). The Android and Apple samples under
 <a href="#network-changes">Network changes</a> also use <code>io.kuicksilver.quic.followDefaultNetwork</code> (one extension per platform), and
 <a href="#testing-your-application">Testing your application</a> uses <code>io.kuicksilver.testing.MemoryNetwork</code>.</p>
 <pre><code class="language-kotlin">import io.ktor.network.sockets.InetSocketAddress
@@ -207,7 +207,7 @@ sides support datagrams by default; see <a href="#datagrams-rfc-9221">Datagrams<
 </ul>
 <p>A Kotlin/Native executable for this client needs nothing beyond the dependency; the klib carries OpenSSL and <code>ksl</code>
 statically. On Linux the binary needs glibc, the system zlib (<code>libz.so.1</code>) and <code>libresolv.so.2</code> where it runs
-(<a href="https://github.com/kuicksilver/kuicksilver/blob/28d593d998d4b7655548567804f090880b79ae95/docs/stability.md#platforms">Platforms</a>). Replace <code>0.3.0</code> with the version you use:</p>
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/a55ac80097566a84fe18df128b08ea02cb0b46fc/docs/stability.md#platforms">Platforms</a>). Replace <code>0.3.0</code> with the version you use:</p>
 <!-- guide-sync: not compiled (a Gradle build script) -->
 <pre><code class="language-kotlin">// build.gradle.kts
 plugins {
@@ -342,7 +342,7 @@ a failing selector with <code>internal_error</code> (0x150). <code>QuicConnectio
 admission policy act before any TLS session exists, so they are the same with or without a selector.</p>
 <h2 id="0-rtt-opt-in-experimental">0-RTT (opt-in, experimental)</h2>
 <p>0-RTT lets a returning client send data with its first flight instead of one round trip later (RFC 9001 section 4.6;
-design in <a href="https://github.com/kuicksilver/kuicksilver/blob/28d593d998d4b7655548567804f090880b79ae95/docs/adr/0015-0rtt-implementation.md">ADR-0015</a>). It is off on both sides by default.</p>
+design in <a href="https://github.com/kuicksilver/kuicksilver/blob/a55ac80097566a84fe18df128b08ea02cb0b46fc/docs/adr/0015-0rtt-implementation.md">ADR-0015</a>). It is off on both sides by default.</p>
 <blockquote>
 <p><strong>Replay warning.</strong> An attacker who sees the client's first flight can send it to the server again. Write early only
 what is safe to execute twice, and act on anything else only after <code>awaitHandshake()</code>. When 0-RTT helps, what must
@@ -930,7 +930,7 @@ their own would: the main one ends the endpoint, a preferred-address one takes t
 In-process routing keeps receiving sequential: one receive system call per datagram on Darwin, so a bulk transfer over
 many connections gains less than handshakes do, and the gain stops where that one receiver is saturated. One connection
 never runs faster with more loops: it lives on one loop, by design. More loops than cores gain nothing. Measured on an
-Apple Silicon Mac with in-process routing (<a href="https://github.com/kuicksilver/kuicksilver/blob/28d593d998d4b7655548567804f090880b79ae95/docs/benchmarks.md#several-loops-on-one-socket-s34-2026-11-07">Benchmarks: Several loops on one socket</a>):
+Apple Silicon Mac with in-process routing (<a href="https://github.com/kuicksilver/kuicksilver/blob/a55ac80097566a84fe18df128b08ea02cb0b46fc/docs/benchmarks.md#several-loops-on-one-socket-s34-2026-11-07">Benchmarks: Several loops on one socket</a>):
 4 loops complete 3.3–3.5 times the handshakes of one; 8 bulk connections move 1.2–1.3 times the bytes, where the
 receiver's one <code>recvmsg</code> per datagram is saturated.</p>
 <p>Inside each loop a flush visits only the connections something happened to since the last one, and the timers sit in a
@@ -1165,7 +1165,9 @@ its JVM and macOS tests over real UDP.</p>
 <h2 id="lifecycle-and-errors">Lifecycle and errors</h2>
 <p>A connection ends exactly once, and <code>closed</code> completes with the reason: <code>ApplicationClosed</code> (ours or the peer's
 <code>close(code)</code>), <code>TransportClosed</code> (a protocol error, a TLS alert as <code>0x0100 + alert</code>), <code>Timeout</code>, <code>StatelessReset</code>,
-<code>NoViablePath</code>, <code>VersionNegotiation</code> or <code>Internal</code>. From then on everything that waits on the connection fails with that
+<code>NoViablePath</code>, <code>VersionNegotiation</code>, <code>ZeroRttRejected</code>, <code>ServerConnectionIdChanged</code> (experimental; an msquic server's
+provisional connection ID, <a href="troubleshooting.html#msquic-servers-and-a-large-clienthello">troubleshooting</a>) or <code>Internal</code>.
+From then on everything that waits on the connection fails with that
 same reason (on the JVM a copy may carry the receiving stack): <code>openBidi</code>, <code>acceptStream</code>, <code>sendDatagram</code>, <code>keyUpdate</code>, <code>addPath</code>, <code>exportKeyingMaterial</code>, the stream
 channels (a writer waiting for send-buffer room gets <code>ClosedWriteChannelException</code> with it as the cause) and the
 <code>datagrams</code> flow, which throws it even after a local <code>close</code>; <code>incomingStreams()</code> completes instead. <code>trySendDatagram</code>
@@ -1188,7 +1190,7 @@ transport parameters arrived: a PING at least every half of it keeps the connect
 <h2 id="observability">Observability</h2>
 <p>Everything below is experimental (<code>@ExperimentalKuicksilverApi</code>) except <code>QuicConnection.stats</code>, <code>QuicEndpoint.stats</code> with
 the first <code>EndpointStats</code> counters (<code>initialsDropped</code> to <code>connectionsCreated</code>) and <code>DirectoryQlogSink</code>, which are stable
-(<a href="https://github.com/kuicksilver/kuicksilver/blob/28d593d998d4b7655548567804f090880b79ae95/docs/stability.md">stability</a>). None of it costs anything per packet unless you turn it on: the counters are plain fields of the endpoint loop, and the logger and the listener are called per connection
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/a55ac80097566a84fe18df128b08ea02cb0b46fc/docs/stability.md">stability</a>). None of it costs anything per packet unless you turn it on: the counters are plain fields of the endpoint loop, and the logger and the listener are called per connection
 event, not per datagram.</p>
 <p><strong>Counters.</strong> <code>QuicEndpoint.stats</code> is an <code>EndpointStats</code> snapshot summed over every loop, cheap enough to scrape every
 few seconds from any thread (fields are read without a lock and may lag the loop by a few events):</p>

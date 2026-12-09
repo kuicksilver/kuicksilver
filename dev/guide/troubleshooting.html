@@ -40,7 +40,7 @@ h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
 </head>
 <body>
 <header><a class="name" href="../../index.html">Kuicksilver</a><span class="version">0.3.0-SNAPSHOT</span><a href="../../index.html">Home</a> <a href="../guide/index.html">Guide</a> <a href="../api/index.html">API reference</a></header>
-<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>28d593d998d4b7655548567804f090880b79ae95</code> (2026-12-07T20:02:30Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>a55ac80097566a84fe18df128b08ea02cb0b46fc</code> (2026-12-08T13:41:06Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
 <div class="layout"><nav class="pages"><ul><li><a href="index.html">Guide</a></li><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li><li><a href="server.html">Ktor server engine</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="zero-rtt.html">0-RTT</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="glossary.html">Glossary</a></li><li><a href="configuration.html">Configuration reference</a></li><li class="current"><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul></nav><main>
 <h1 id="troubleshooting">Troubleshooting</h1>
 <p><strong>What this page is for.</strong> It lists the symptoms you may see with Kuicksilver (an exception, a log line, a counter that does
@@ -264,7 +264,7 @@ counter or a qlog trace than by guessing.</p>
 </table>
 <p>The logger (<code>KuicksilverLogger</code>, the engines' <code>observability { logger }</code>) and qlog are stable; the listeners, the Ktor
 client's <code>kuicksilverDiagnostics</code> and the newer <code>EndpointStats</code> counters are experimental API (<code>@ExperimentalKuicksilverApi</code>,
-see <a href="https://github.com/kuicksilver/kuicksilver/blob/28d593d998d4b7655548567804f090880b79ae95/docs/stability.md">stability</a>); <code>QuicConnection.stats</code> and the first <code>EndpointStats</code> counters are stable. None of it costs
+see <a href="https://github.com/kuicksilver/kuicksilver/blob/a55ac80097566a84fe18df128b08ea02cb0b46fc/docs/stability.md">stability</a>); <code>QuicConnection.stats</code> and the first <code>EndpointStats</code> counters are stable. None of it costs
 anything per packet. Details: <a href="quic.html#observability">QUIC: Observability</a>,
 <a href="quic.html#qlog">QUIC: qlog</a>, <a href="observability.html">Observability</a>.</p>
 <p>A failed connection's cause is always a <code>QuicException</code>: <code>QuicConnection.closed</code> completes with it, and every waiting
@@ -341,7 +341,7 @@ retransmitted Initials (loss) or a long pause after the server's certificate (th
 <tr>
 <td>Many clients behind one source address (a source NAT, <code>kube-proxy</code> with <code>externalTrafficPolicy: Cluster</code>, a UDP proxy) hit the stateless answer limit, 8 per second per address</td>
 <td><code>statelessRateLimited</code> grows while Retry packets or refusals are due; only some clients fail</td>
-<td>keep the client addresses (<code>externalTrafficPolicy: Local</code>); the Ktor server engine does not let you change that limit (<a href="deployment.html#kubernetes">Deploying: Kubernetes</a>)</td>
+<td>keep the client addresses (<code>externalTrafficPolicy: Local</code>), or raise <code>http3 { endpoint { expert { statelessPerAddressPerSecond } } }</code> (experimental) (<a href="deployment.html#kubernetes">Deploying: Kubernetes</a>)</td>
 </tr>
 <tr>
 <td>A tunnel or link on the path drops 1200-byte UDP datagrams (every client Initial datagram is at least 1200 bytes, RFC 9000 section 14.1)</td>
@@ -389,7 +389,7 @@ won. A full handshake that fails so marks the alternative broken as any other fa
 2 days): not resuming would change nothing there.</li>
 <li><code>H3Only</code> fails the call with <code>ServerConnectionIdChanged</code> once the attempt ends; the raw QUIC API fails <code>connect</code> with it.</li>
 </ul>
-<p>Interop: <a href="https://github.com/kuicksilver/kuicksilver/blob/28d593d998d4b7655548567804f090880b79ae95/docs/spec/interop.md#msquics-provisional-scid-the-cells-expected-red-2026-11-21">msquic's provisional SCID</a>.</p>
+<p>Interop: <a href="https://github.com/kuicksilver/kuicksilver/blob/a55ac80097566a84fe18df128b08ea02cb0b46fc/docs/spec/interop.md#msquics-provisional-scid-the-cells-expected-red-2026-11-21">msquic's provisional SCID</a>.</p>
 <h3 id="connect-fails-at-once-with-transportclosedcode--0x02"><code>connect</code> fails at once with <code>TransportClosed(code = 0x02)</code></h3>
 <p>&quot;transport closed by Peer: code 0x2&quot;: the server refused with CONNECTION_REFUSED. A Kuicksilver server does that
 statelessly when its accept queue is full (<code>QuicEndpointConfig.acceptQueue</code>, 128 connections waiting for <code>accept()</code>)
@@ -858,8 +858,8 @@ loops than cores, a blocking call on the loop, a flood of one loop's connection 
 loops are not held up. Use fewer loops than cores and keep blocking work off the endpoint's dispatchers.</p>
 <h3 id="windows">Windows</h3>
 <ul>
-<li>The accelerated socket is Winsock with <code>SO_EXCLUSIVEADDRUSE</code>: a port another socket holds is refused, and only one
-loop per port runs. ECN needs a Windows that accepts <code>IP_ECN</code> (probed when the socket opens, verified on Windows 11); USO/URO are used where Windows grants them
+<li>The accelerated socket is Winsock with <code>SO_EXCLUSIVEADDRUSE</code>: a port another socket holds is refused, and one socket serves the
+port: <code>loops</code> above 1 share it (<a href="quic.html#several-loops-on-one-port">Several loops on one port</a>). ECN needs a Windows that accepts <code>IP_ECN</code> (probed when the socket opens, verified on Windows 11); USO/URO are used where Windows grants them
 (<code>DatagramIo.capabilities</code> tells).</li>
 <li>A wildcard bind (<code>0.0.0.0</code> or <code>::</code>) is dual-stack; on a host without IPv6, <code>0.0.0.0</code> falls back to an IPv4 socket.</li>
 <li><code>TrustConfig.Platform</code> verifies with CryptoAPI and the Windows root store, fetching missing intermediates through
@@ -879,7 +879,7 @@ build: a refused bind may only show as the <a href="#the-accelerated-socket-is-n
 <code>NSBonjourServices</code> for Bonjour); without it the system blocks the traffic. Loopback and Internet traffic need
 neither.</li>
 <li><strong>App Transport Security</strong> does not apply to Kuicksilver's own sockets.</li>
-<li>One endpoint loop per port; no GSO/GRO on Darwin.</li>
+<li>One socket per port (several loops share it); no GSO/GRO on Darwin.</li>
 <li>See <a href="ios.html#networking-rules-on-ios">iOS</a> for NAT64, backgrounding and the device checklist.</li>
 </ul>
 <h3 id="android">Android</h3>
@@ -927,7 +927,7 @@ exception from the first connection. <code>NativeUnavailableReason</code>:</p>
 <tr>
 <td><code>NoLibraryForPlatform</code></td>
 <td>&quot;resource META-INF/native/<name> not on the classpath&quot;</td>
-<td>the JVM jar has no library for this OS and CPU (see <a href="https://github.com/kuicksilver/kuicksilver/blob/28d593d998d4b7655548567804f090880b79ae95/docs/stability.md#platforms">stability: Platforms</a>); musl (Alpine) is not supported</td>
+<td>the JVM jar has no library for this OS and CPU (see <a href="https://github.com/kuicksilver/kuicksilver/blob/a55ac80097566a84fe18df128b08ea02cb0b46fc/docs/stability.md#platforms">stability: Platforms</a>); musl (Alpine) is not supported</td>
 </tr>
 <tr>
 <td><code>LoadFailed</code></td>
@@ -942,7 +942,7 @@ exception from the first connection. <code>NativeUnavailableReason</code>:</p>
 <tr>
 <td><code>AbiMismatch</code></td>
 <td><code>KslException.AbiMismatch</code> &quot;ksl ABI <n> in the native library, <m> expected&quot;</td>
-<td>the native library belongs to another Kuicksilver release, usually through <code>-Dkuicksilver.native.path</code> or <code>-Dkuicksilver.native.system=true</code>; use the library of the same version (<a href="https://github.com/kuicksilver/kuicksilver/blob/28d593d998d4b7655548567804f090880b79ae95/docs/stability.md#the-native-library-abi-ksl">stability</a>)</td>
+<td>the native library belongs to another Kuicksilver release, usually through <code>-Dkuicksilver.native.path</code> or <code>-Dkuicksilver.native.system=true</code>; use the library of the same version (<a href="https://github.com/kuicksilver/kuicksilver/blob/a55ac80097566a84fe18df128b08ea02cb0b46fc/docs/stability.md#the-native-library-abi-ksl">stability</a>)</td>
 </tr>
 </tbody>
 </table>
@@ -1140,7 +1140,7 @@ its permissions instead. The same message comes when the file holds two keys.</p
 <p>Since 0.3.0 the server engine serves HTTP/2 on its TLS connectors by default: their ALPN offers <code>h2</code>, then <code>http/1.1</code>,
 so every client that offers both (browsers, curl, OkHttp, the JDK's client, Kuicksilver's) gets HTTP/2 where 0.2 gave
 it HTTP/1.1 (<a href="server.html#http2-on-the-server">HTTP/2 on the server</a>). Plain connectors and h2c are unchanged. Signs
-of it: <code>call.request.httpVersion</code> is <code>HTTP/2.0</code>, access logs and metrics show <code>h2</code>
+of it: <code>call.request.httpVersion</code> is <code>HTTP/2</code>, access logs and metrics show <code>h2</code>
 (<code>HTTP_2_0</code> in <code>connectionOpened</code> of the server's event listener).</p>
 <ul>
 <li>To serve HTTP/1.1 alone again, for a middlebox or a client whose HTTP/2 is broken: <code>http2 { enabled = false }</code>
@@ -1253,7 +1253,7 @@ listener tells the same story as it happens; check <code>KuicksilverEventListene
 </tr>
 <tr>
 <td><code>HttpsRecord</code></td>
-<td>an endpoint of the origin's HTTPS record (<code>http3 { httpsRecords }</code>) that offers one transport only: TCP (its ALPN set has no <code>h3</code>), or HTTP/3 without TCP (<code>no-default-alpn</code>), so nothing raced</td>
+<td>an endpoint of the origin's HTTPS record (<code>network { httpsRecords }</code>) that offers one transport only: TCP (its ALPN set has no <code>h3</code>), or HTTP/3 without TCP (<code>no-default-alpn</code>), so nothing raced</td>
 </tr>
 </tbody>
 </table>
@@ -1484,7 +1484,7 @@ means the option was set for a port Ktor's own <code>sslConnector</code> (<code>
 [TLSv1.3] or [TLSv1.2, TLSv1.3]&quot; means <code>enabledProtocols</code> asked for TLS 1.2 alone or an older version.</p>
 <h3 id="a-chunked-body-fails-with-whitespace-before-the-end-of-a-chunk-size-line">A chunked body fails with &quot;Whitespace before the end of a chunk size line&quot;</h3>
 <p>The peer wrote a chunk-size line with SP or HTAB right before its CRLF (<code>5 \r\n</code>). RFC 9112 section 7.1 allows
-whitespace in that line only before the <code>;</code> of a chunk extension and around its <code>=</code>; since 0.2.1 both engines refuse
+whitespace in that line only before the <code>;</code> of a chunk extension and around its <code>=</code>; since 0.3.0 both engines refuse
 any other (the server with 400, the client by failing the response), because a recipient that reads such a line
 otherwise than an intermediary is open to request smuggling. Fix the peer: it is out of the grammar, even where other
 implementations tolerate it.</p>

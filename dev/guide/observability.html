@@ -40,7 +40,7 @@ h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
 </head>
 <body>
 <header><a class="name" href="../../index.html">Kuicksilver</a><span class="version">0.3.0-SNAPSHOT</span><a href="../../index.html">Home</a> <a href="../guide/index.html">Guide</a> <a href="../api/index.html">API reference</a></header>
-<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>28d593d998d4b7655548567804f090880b79ae95</code> (2026-12-07T20:02:30Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>a55ac80097566a84fe18df128b08ea02cb0b46fc</code> (2026-12-08T13:41:06Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
 <div class="layout"><nav class="pages"><ul><li><a href="index.html">Guide</a></li><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li><li><a href="server.html">Ktor server engine</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li class="current"><a href="observability.html">Observability and diagnostics</a></li><li><a href="zero-rtt.html">0-RTT</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="glossary.html">Glossary</a></li><li><a href="configuration.html">Configuration reference</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul></nav><main>
 <h1 id="observability-and-diagnostics">Observability and diagnostics</h1>
 <p><strong>What this page is for.</strong> Logging, event listeners, metrics and qlog of both engines, and per call: why a
@@ -56,7 +56,7 @@ application log on the server.</li>
 are stable, the listeners (<code>eventListener</code>, <code>connectionListener</code>) experimental. The QUIC side
 is the one described in <a href="quic.html#observability">QUIC: Observability</a>: counters, a <code>KuicksilverLogger</code>, a
 <code>ConnectionListener</code> and qlog.
-<a href="https://github.com/kuicksilver/kuicksilver/blob/28d593d998d4b7655548567804f090880b79ae95/samples/kq-cli/README.md"><code>samples/kq-cli</code></a> puts the client side together in a command line, <code>kq get -v &lt;url&gt;</code>:
+<a href="https://github.com/kuicksilver/kuicksilver/blob/a55ac80097566a84fe18df128b08ea02cb0b46fc/samples/kq-cli/README.md"><code>samples/kq-cli</code></a> puts the client side together in a command line, <code>kq get -v &lt;url&gt;</code>:
 the protocol of each response and why, the QUIC connection (handshake time, RTT, ALPN, 0-RTT), the <code>Alt-Svc</code> learned
 and a qlog trace per connection, built for macOS, Linux and Windows.</p>
 <p><strong>Server.</strong> A logger, a qlog sink and an event listener on the server engine:</p>
@@ -136,7 +136,7 @@ never fails a call.</p>
 <p>Every response of the client engine carries a <code>ProtocolDiagnostics</code> (experimental): <code>response.kuicksilverDiagnostics</code>
 (the call attribute <code>KuicksilverDiagnosticsKey</code>) says which <code>protocol</code> served the call, the <code>reason</code> that
 <code>protocolSelected</code> heard last, and, when the call did not go over HTTP/3, why (<code>fallback</code>, a <code>FallbackReason</code>), with
-the HTTP/3 <code>alternative</code> (<code>host:port</code>) and its <code>alternativeSource</code> (<code>AltSvc</code>, <code>QuicHint</code>, <code>Preferred</code>, <code>H3Only</code>),
+the HTTP/3 <code>alternative</code> (<code>host:port</code>) and its <code>alternativeSource</code> (<code>AltSvc</code>, <code>QuicHint</code>, <code>Preferred</code>, <code>H3Only</code>, <code>HttpsRecord</code>),
 whether the setups <code>raced</code> and HTTP/3's <code>headStart</code>, the HTTP/3 failure itself (<code>h3Failure</code>) when there was one, and
 the number of <code>attempts</code>: the first, plus one per repeat by the engine (a request the server did not process after
 GOAWAY or <code>H3_REQUEST_REJECTED</code>, or that <code>closeHttp3Connections()</code> stopped before it went out; a stale pooled HTTP/1.1
@@ -216,7 +216,7 @@ call over HTTP/3 and a <code>TcpConnectionSnapshot</code> for HTTP/2 and HTTP/1.
 before it. <code>transport</code> on the diagnostics themselves says <code>Quic</code> or <code>Tcp</code>.</p>
 <ul>
 <li><code>QuicConnectionSnapshot</code> names the connection by its <code>connectionId</code>, the <code>ConnectionInfo.id</code> the
-<code>http3 { connectionListener }</code> hears (the connection's name for its whole life, and of its qlog trace); the active
+<code>observability { connectionListener }</code> hears (the connection's name for its whole life, and of its qlog trace); the active
 <code>path</code> and all <code>paths</code> with the connection IDs on each (<a href="quic.html#observability">QUIC: Observability</a>); <code>smoothedRtt</code>,
 <code>minRtt</code> and <code>rttVariation</code>; and <code>pathChanges</code>, the moves to another path (migrations, NAT rebindings, the server's
 preferred address) between the moment this call took the connection and the snapshot; and the QUIC <code>version</code> the
@@ -299,7 +299,6 @@ diagnostics on that instance. A call that fails with it in the engine throws its
 carrying its diagnostics, and <code>callFailed</code> gets that copy; a call that meets it later, reading its response body, gets the instance itself, which carries
 none (the body's failure comes after the call's end), as does the <code>ConnectionLost</code> that <code>onClosed</code> hears.</p>
 <p><a id="who-ended-the-connection"></a>
-<a id="who-ended-the-connection"></a>
 <strong>Who ended the connection</strong> (experimental, 0.3.0). When the TCP connection under an HTTP/1.1 or HTTP/2 call ended, a
 <code>ConnectionEndedException</code> (package <code>io.kuicksilver.io</code>) among the exception's causes says who ended it, so a test
 harness or an app need not match messages:</p>

@@ -40,18 +40,18 @@ h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
 </head>
 <body>
 <header><a class="name" href="../../index.html">Kuicksilver</a><span class="version">0.3.0-SNAPSHOT</span><a href="../../index.html">Home</a> <a href="../guide/index.html">Guide</a> <a href="../api/index.html">API reference</a></header>
-<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>28d593d998d4b7655548567804f090880b79ae95</code> (2026-12-07T20:02:30Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>a55ac80097566a84fe18df128b08ea02cb0b46fc</code> (2026-12-08T13:41:06Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
 <div class="layout"><nav class="pages"><ul><li><a href="index.html">Guide</a></li><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li><li><a href="server.html">Ktor server engine</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="zero-rtt.html">0-RTT</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="glossary.html">Glossary</a></li><li><a href="configuration.html">Configuration reference</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li class="current"><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul></nav><main>
 <h1 id="http3-with-kuicksilver">HTTP/3 with Kuicksilver</h1>
 <p><strong>What this page is for.</strong> It explains the HTTP/3 layer on its own, without Ktor: QPACK, requests and responses, endpoints,
 0-RTT, shutdown, priorities, Extended CONNECT, capsules and WebTransport. If you use Ktor, start with <a href="ktor.html">Ktor engines</a>.</p>
 <p><strong>Before you start</strong></p>
 <ul>
-<li>Dependency: <code>io.kuicksilver:kuicksilver-http3:0.3.0</code> or newer (it brings <code>kuicksilver-quic</code> and <code>kuicksilver-tls</code>).
+<li>Dependency: <code>io.kuicksilver:kuicksilver-http3:0.3.0-rc1</code> or newer (it brings <code>kuicksilver-quic</code> and <code>kuicksilver-tls</code>).
 Built with Kotlin 2.4.20: JVM and Android need Kotlin 2.3 or newer, Kotlin/Native 2.4.x
-(<a href="https://github.com/kuicksilver/kuicksilver/blob/28d593d998d4b7655548567804f090880b79ae95/docs/stability.md#kotlin-version">Kotlin version</a>).</li>
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/a55ac80097566a84fe18df128b08ea02cb0b46fc/docs/stability.md#kotlin-version">Kotlin version</a>).</li>
 <li>Platforms: JVM 17 or newer, Android <code>minSdk</code> 24, iOS 15, macOS 12 (macOS 11 on the JVM), Linux, Windows
-(<a href="https://github.com/kuicksilver/kuicksilver/blob/28d593d998d4b7655548567804f090880b79ae95/docs/stability.md#platforms">Platforms</a>).</li>
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/a55ac80097566a84fe18df128b08ea02cb0b46fc/docs/stability.md#platforms">Platforms</a>).</li>
 <li>A server needs a <code>TlsIdentity</code> (certificate chain and private key); a client needs a trust configuration
 (<code>TrustConfig.Platform</code> by default). See <a href="tls.html#configuration">TLS: Configuration</a>.</li>
 </ul>
@@ -60,7 +60,7 @@ Built with Kotlin 2.4.20: JVM and Android need Kotlin 2.3 or newer, Kotlin/Nativ
 <p><a id="imports"></a>
 <strong>Imports.</strong> The code blocks on this page start after their imports; these are the imports they use, and the test that
 compiles them fails when a name moves. <code>InetSocketAddress</code> is ktor-network's, on every target. Experimental API needs
-<code>@file:OptIn(ExperimentalKuicksilverApi::class)</code> or the module-wide opt-in (<a href="https://github.com/kuicksilver/kuicksilver/blob/28d593d998d4b7655548567804f090880b79ae95/docs/stability.md#stability-levels">stability</a>).</p>
+<code>@file:OptIn(ExperimentalKuicksilverApi::class)</code> or the module-wide opt-in (<a href="https://github.com/kuicksilver/kuicksilver/blob/a55ac80097566a84fe18df128b08ea02cb0b46fc/docs/stability.md#stability-levels">stability</a>).</p>
 <pre><code class="language-kotlin">import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.utils.io.copyTo
 import io.ktor.utils.io.readBuffer
@@ -294,7 +294,7 @@ connection with <code>H3_EXCESSIVE_LOAD</code>. <code>http3Settings { expert { g
 <h2 id="qlog">qlog</h2>
 <p>A connection whose QUIC configuration has a qlog sink (<a href="quic.html#qlog">QUIC: qlog</a>) gets its HTTP/3 events in the same
 trace as the transport's, in the schema of that trace: qlog 0.3 with the events of draft-ietf-quic-qlog-h3-events-04
-(<a href="https://github.com/kuicksilver/kuicksilver/blob/28d593d998d4b7655548567804f090880b79ae95/docs/adr/0021-qlog-http3-events.md">ADR-0021</a>). Every frame sent and read is there as <code>http:frame_created</code> or
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/a55ac80097566a84fe18df128b08ea02cb0b46fc/docs/adr/0021-qlog-http3-events.md">ADR-0021</a>). Every frame sent and read is there as <code>http:frame_created</code> or
 <code>http:frame_parsed</code> with its stream, its length and its contents (the fields of a HEADERS frame, the settings of a
 SETTINGS frame, the identifier of a GOAWAY); unidirectional streams as <code>http:stream_type_set</code>; SETTINGS also as
 <code>http:parameters_set</code> and, for a 0-RTT client, the remembered ones as <code>http:parameters_restored</code>; the QPACK dynamic
@@ -496,7 +496,7 @@ name a draft), and after 0-RTT a client takes a draft-17 server's
 WebTransport settings as the new connection sends them, while it holds a draft-16 or draft-14 server to those it kept
 (their section 3.2).
 Interop note: Safari 27.2 speaks draft-14 and sends <code>reset_stream_at</code>, which draft-14 needs
-(<a href="https://github.com/kuicksilver/kuicksilver/blob/28d593d998d4b7655548567804f090880b79ae95/docs/spec/interop.md#interop-webtransport-browsers-2026-10-22-and-2026-10-23">interop</a>). The client waits
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/a55ac80097566a84fe18df128b08ea02cb0b46fc/docs/spec/interop.md#interop-webtransport-browsers-2026-10-22-and-2026-10-23">interop</a>). The client waits
 ten seconds for the server's SETTINGS and ten more for the answer to its CONNECT (<code>WebTransportException.Timeout</code>). Check the <code>origin</code> field before accepting a browser's session. The client offers application
 protocols in <code>WT-Available-Protocols</code> and the server picks one of <code>availableProtocols</code>; a choice the client did not
 offer fails <code>webTransport</code> with <code>WebTransportException.Alpn</code> (a <code>WT-Protocol</code> that is not a valid Structured Field
@@ -615,7 +615,7 @@ to that offset, then the reset, which can wait for the peer's flow-control credi
 <code>reset(code)</code> or the session's end is the way to take over; an offset beyond them is cut to them; on a draft-02 session, which has no
 RESET_STREAM_AT, an offset above 0 throws IllegalStateException and resets nothing). A receiving stream reads the bytes
 its peer's reset kept before it fails with <code>WebTransportException.StreamReset</code>. A session's streams are sent at the priority of its CONNECT stream (the request's
-<code>priority</code>, else its <code>priority</code> field, else urgency 3 incremental) and follow the client's PRIORITY_UPDATE for it
+<code>priority</code>, else its <code>priority</code> field, else urgency 3, not incremental) and follow the client's PRIORITY_UPDATE for it
 (section 3.4); its datagrams, like every HTTP datagram, go with the urgency of their request stream, strictly in both
 directions: more urgent streams' data goes first, so a bulk download at a more urgent level holds the datagrams back
 (a request is urgency 3 by default, a WebTransport session too unless its CONNECT carries a <code>priority</code>), and a datagram

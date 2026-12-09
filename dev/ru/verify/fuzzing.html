@@ -55,11 +55,11 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 </head>
 <body>
 <header><a class="name" href="../../../index.html">Kuicksilver</a><a href="../../guide/index.html">Руководство</a> <a href="../../api/index.html">Справочник API</a> <a href="../../ru/verify/index.html">Как мы проверяем</a><nav class="lang" aria-label="Язык"><a hreflang="en" lang="en" href="../../verify/fuzzing.html">English</a> <a hreflang="ru" lang="ru" href="../../ru/verify/fuzzing.html" aria-current="page">Русский</a> <a hreflang="zh-CN" lang="zh-CN" href="../../zh/verify/fuzzing.html">简体中文</a></nav></header>
-<div class="snapshot" role="note">Снимок разработки (development snapshot) коммита 28d593d998d4b7655548567804f090880b79ae95 (2026-12-07T20:02:30Z), не релиз. <a href="../../../index.html">Все релизы</a></div>
+<div class="snapshot" role="note">Снимок разработки (development snapshot) коммита a55ac80097566a84fe18df128b08ea02cb0b46fc (2026-12-08T13:41:06Z), не релиз. <a href="../../../index.html">Все релизы</a></div>
 <div class="layout"><nav class="pages"><ul><li><a href="index.html">Как мы проверяем</a></li><li><a href="platforms.html">Матрица платформ</a></li><li><a href="interop.html">Взаимодействие движков (engine interop)</a></li><li><a href="conformance.html">Наборы тестов соответствия</a></li><li class=current><a href="fuzzing.html">Фаззинг и мутационное тестирование</a></li><li><a href="sizes.html">Размеры артефактов</a></li><li><a href="benchmarks.html">Бенчмарки</a></li><li><a href="rfc.html">Соответствие RFC</a></li><li><a href="how.html">Процесс</a></li></ul></nav><main>
 <p class="note">Перевод не вычитан носителем языка. Основной считается английская страница: <a href="../../verify/fuzzing.html" hreflang="en" lang="en">English</a></p>
 <h1>Фаззинг и мутационное тестирование</h1>
-<p class="prov">Данные из успешного прогона build.yml для коммита 28d593d998d4b7655548567804f090880b79ae95, запущенного 2026-12-07 22:09 UTC. <a href="https://github.com/kuicksilver/kuicksilver/actions/runs/47930940097">Прогон CI 47930940097</a></p><p>Фазз-целей: 36. Они нагружают парсеры уровней TLS, QUIC, HTTP/3 и HTTP/2 и C-прослойки (Jazzer на JVM, libFuzzer для C).</p>
+<p class="prov">Данные из успешного прогона build.yml для коммита a55ac80097566a84fe18df128b08ea02cb0b46fc, запущенного 2026-12-09 03:32 UTC. <a href="https://github.com/kuicksilver/kuicksilver/actions/runs/48221719849">Прогон CI 48221719849</a></p><p>Фазз-целей: 36. Они нагружают парсеры уровней TLS, QUIC, HTTP/3 и HTTP/2 и C-прослойки (Jazzer на JVM, libFuzzer для C).</p>
 <h2>Регрессионный корпус в CI</h2>
 <p>Фазз-тесты прогоняют закоммиченные корпусы и репродьюсеры в каждом прогоне CI: тестов 1002, упало 0. <span class="pass">успех</span></p>
 <h2>Цели</h2>

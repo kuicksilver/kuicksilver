@@ -40,7 +40,7 @@ h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
 </head>
 <body>
 <header><a class="name" href="../../index.html">Kuicksilver</a><span class="version">0.3.0-SNAPSHOT</span><a href="../../index.html">Home</a> <a href="../guide/index.html">Guide</a> <a href="../api/index.html">API reference</a></header>
-<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>28d593d998d4b7655548567804f090880b79ae95</code> (2026-12-07T20:02:30Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>a55ac80097566a84fe18df128b08ea02cb0b46fc</code> (2026-12-08T13:41:06Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
 <div class="layout"><nav class="pages"><ul><li><a href="index.html">Guide</a></li><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li><li><a href="server.html">Ktor server engine</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li class="current"><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="zero-rtt.html">0-RTT</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="glossary.html">Glossary</a></li><li><a href="configuration.html">Configuration reference</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul></nav><main>
 <h1 id="configuration-file-enginemain">Configuration file (EngineMain)</h1>
 <p><strong>What this page is for.</strong> Running the server engine from <code>application.conf</code> or <code>application.yaml</code> with
@@ -49,7 +49,7 @@ h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
 <ul>
 <li>Words such as origin, alternative, route or race: the <a href="glossary.html">glossary</a>.</li>
 <li>A complete example: <a href="ktor.html#minimal-example">Ktor engines: Minimal example</a> and the
-<a href="https://github.com/kuicksilver/kuicksilver/blob/28d593d998d4b7655548567804f090880b79ae95/samples/http3-server/README.md">http3-server sample</a>. Every option with its key: <a href="configuration.html#hocon-keys">configuration: HOCON
+<a href="https://github.com/kuicksilver/kuicksilver/blob/a55ac80097566a84fe18df128b08ea02cb0b46fc/samples/http3-server/README.md">http3-server sample</a>. Every option with its key: <a href="configuration.html#hocon-keys">configuration: HOCON
 keys</a>.</li>
 </ul>
 <h2 id="enginemain-and-configuration-keys">EngineMain and configuration keys</h2>
@@ -67,8 +67,8 @@ read: <code>kuicksilver.altSvc was replaced in 0.3.0 by kuicksilver.http3.altSvc
 (the old and new keys: <a href="configuration.html#migrating-from-02x">configuration reference</a>). HOCON keeps the last of two
 definitions of one path, so a file with both <code>kuicksilver.http3 = true</code> and a <code>kuicksilver.http3 { }</code> block is read
 as whichever comes last: write the block only.</li>
-<li><strong>Values.</strong> A switch is <code>true</code> or <code>false</code>, nothing else; a duration is what <code>kotlin.time.Duration.parse</code> reads (<code>30s</code>,
-<code>1h</code>, <code>PT30S</code>); an enumeration's name in any case (<code>required</code>, <code>tls12And13</code>, <code>withHttp11</code>). &quot;None&quot; or &quot;no limit&quot; is
+<li><strong>Values.</strong> A switch is <code>true</code> or <code>false</code>, nothing else; a duration is what <code>kotlin.time.Duration.parse</code> reads, in whole
+milliseconds (<code>30s</code>, <code>1h</code>, <code>PT30S</code>, <code>250ms</code>; <code>1.5ms</code> is refused); an enumeration's name in any case (<code>required</code>, <code>tls12And13</code>, <code>withHttp11</code>). &quot;None&quot; or &quot;no limit&quot; is
 <code>off</code> for the keys that have one, where <code>0</code> is refused with &quot;use off instead of 0&quot;. A value the option refuses fails
 the start with the key in front of the option's message.</li>
 </ul>
@@ -232,7 +232,7 @@ kuicksilver {
     http3.endpoint.maxConnectionsPerIp = 4096   # behind a NAT or kube-proxy; see deployment.md
 }
 </code></pre>
-<p><a href="https://github.com/kuicksilver/kuicksilver/blob/28d593d998d4b7655548567804f090880b79ae95/samples/http3-server/README.md">samples/http3-server</a> is such a server, with <code>kuicksilver.http2.enabled</code>,
+<p><a href="https://github.com/kuicksilver/kuicksilver/blob/a55ac80097566a84fe18df128b08ea02cb0b46fc/samples/http3-server/README.md">samples/http3-server</a> is such a server, with <code>kuicksilver.http2.enabled</code>,
 <code>kuicksilver.http3.altSvc</code> and <code>kuicksilver.connector.proxyProtocol.trustedSources</code> taken from environment variables (<code>${?NAME}</code>), and a
 test that starts it with its <code>application.conf</code>.</p>
 <p>The application's main class is <code>io.kuicksilver.ktor.server.EngineMain</code> (in Gradle: <code>application { mainClass.set(&quot;io.kuicksilver.ktor.server.EngineMain&quot;) }</code>),
