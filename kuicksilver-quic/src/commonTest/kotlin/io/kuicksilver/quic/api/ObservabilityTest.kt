@@ -179,6 +179,8 @@ class ObservabilityTest {
      */
     private suspend fun awaitNoConnections(endpoint: QuicEndpoint) {
         val left = closingPeriodLeft(endpoint)
+        // a period of minutes is a regression (a wrong unit, a backed-off PTO), not a slow host: fail it instead of waiting
+        check(left < 30.seconds) { "a closing period of $left" }
         withTimeout(left + 5.seconds) { while (endpoint.stats.connectionsActive != 0L) delay(10) }
     }
 
