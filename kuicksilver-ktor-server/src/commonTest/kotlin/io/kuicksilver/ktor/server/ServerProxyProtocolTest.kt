@@ -352,6 +352,9 @@ class ServerProxyProtocolTest {
                 assertTrue(other.startsWith("HTTP/1.1 200"), "a bystander behind the same proxy is served: $other")
                 val offender = viaProxy(port, "PROXY TCP4 192.0.2.66 198.51.100.2 1 443\r\n".encodeToByteArray())
                 assertEquals("<reset>", emptyIfClosed(offender))
+                // the engine aborts the connection first and reports the refusal after it, from the connection's coroutine:
+                // the proxy can see the reset before the listener is called
+                withTimeout(10.seconds) { events.reasons.first { it.isNotEmpty() } }
                 assertEquals(listOf(REFUSED_REPEAT_OFFENDER), events.reasons.value)
             } finally {
                 server.stopSuspend(0, 1000)
