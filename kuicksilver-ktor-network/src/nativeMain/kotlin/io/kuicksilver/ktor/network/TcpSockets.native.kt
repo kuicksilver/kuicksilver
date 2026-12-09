@@ -177,7 +177,9 @@ internal const val LAST_CLOSE_THREADS = 64
  * read or write meanwhile.
  */
 private val lastReferenceCloses =
-    CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(LAST_CLOSE_THREADS, "tcp-last-close") + CoroutineName("tcp-last-close"))
+    CoroutineScope(
+        SupervisorJob() + Dispatchers.IO.limitedParallelism(LAST_CLOSE_THREADS, "tcp-last-close") + CoroutineName("tcp-last-close"),
+    )
 
 /** Closes the descriptor it is given in place of [tcpClose] when set (tests: a close that waits, as under a content filter). */
 @Volatile internal var lastReferenceCloseForTest: ((fd: Int) -> Unit)? = null

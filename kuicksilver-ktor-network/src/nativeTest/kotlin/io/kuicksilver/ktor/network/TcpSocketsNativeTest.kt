@@ -647,7 +647,12 @@ class TcpSocketsNativeTest {
                         List(LAST_CLOSE_THREADS + 16) {
                             launch(start = CoroutineStart.UNDISPATCHED) {
                                 runCatching {
-                                    connectTcpAddressWith(deaf, TcpAddress(byteArrayOf(127, 0, 0, 1), 9), recheck = null, start = { _, _ -> false })
+                                    connectTcpAddressWith(
+                                        deaf,
+                                        TcpAddress(byteArrayOf(127, 0, 0, 1), 9),
+                                        recheck = null,
+                                        start = { _, _ -> false },
+                                    )
                                 }
                             }
                         }
