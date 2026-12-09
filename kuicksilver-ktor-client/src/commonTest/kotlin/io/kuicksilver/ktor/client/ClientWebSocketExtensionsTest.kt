@@ -28,6 +28,7 @@ import io.ktor.websocket.readText
 import io.kuicksilver.http3.Http3Endpoint
 import io.kuicksilver.http3.Http3Headers
 import io.kuicksilver.http3.http3Settings
+import io.kuicksilver.ktor.client.h1.WebSocketTransportEnd
 import io.kuicksilver.ktor.network.bindTcp
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.QuicEndpointConfig
@@ -167,10 +168,24 @@ class ClientWebSocketExtensionsTest {
         }
 
     /**
-     * A call that ends with a cause after its session sent the Close frame and finished its send side (the caller is
-     * cancelled during the closing handshake) does not reset the HTTP/3 stream: the Close and the FIN still in flight
-     * reach the peer, not a reset. The relay holds the client's packets until the call has ended, so the Close is still
-     * unacknowledged when the call ends; before, the engine reset the send side then and the peer never got the Close.
+     * A call that ends with a cause after its session queued its Close (the caller is cancelled during the closing
+     * handshake) does not reset the HTTP/3 stream: the session goes on, and when its close wait cuts it (this server never
+     * answers the Close) the stream ends with a FIN, since everything it wrote was handed to QUIC; the Close, still
+     * unacknowledged then, and the FIN reach the peer, not a reset. Before, the engine reset the send side when the call
+     * ended and the peer never got the Close.
+     *
+     * The relay drops every datagram from before the Close until the engine has decided how the stream ends
+     * (`webSocketEndForTest`, which runs before the FIN or the reset is queued), so the Close cannot be acknowledged before
+     * that decision and the FIN leaves on an open path. The close wait is 1 s here: the path is cut for that long only.
+     *
+     * Before, the test waited for `close()` and `flush()` and opened the path after the call's end. Neither returns
+     * once the Close is written: Ktor's `flush()` goes to the writer's queue past the session's outgoing frames and may
+     * return before the Close reached the writer, and behind the Close it returns only when the writer ended its channel,
+     * which waits for the server's acknowledgement of the Close (`HeldTransportEnd`), here until the close wait (5 s)
+     * cut the session. The FIN then left about as the path opened, on either side of it. Dropped, it and the Close waited
+     * for the client's next probe timeout, which five seconds without an acknowledgement had doubled to 2.5 s to 5 s and
+     * more (RFC 9002 section 6.2.1); a recovery that needed one more probe (a lost datagram, a stalled host) came after
+     * three times that, past the 10 s the test gave the server ("Timed out waiting for 10000 ms", Windows CI).
      */
     @Test fun closeSentBeforeACancelledCallIsNotResetH3() =
         h3Test {
@@ -178,23 +193,33 @@ class ClientWebSocketExtensionsTest {
                 rawH3WebSocketServer(extensions = null, frames = ByteArray(0), endsWithFin = true) { port, served ->
                     udpRelay(port) { relayPort, relay ->
                         testClient(Http3Discovery.H3Only, block = { install(WebSockets) }).use { c ->
-                            val closeSent = CompletableDeferred<Unit>()
+                            val h3 = (c.engine as KuicksilverEngine).h3
+                            h3.webSocketCloseWaitMillis = 1_000
+                            val streamEnd = CompletableDeferred<WebSocketTransportEnd>()
+                            h3.webSocketEndForTest = { end, _, _ ->
+                                relay.blocked = false // before the FIN (or the reset) is queued
+                                streamEnd.complete(end)
+                            }
+                            val closeQueued = CompletableDeferred<Unit>()
                             coroutineScope {
                                 val call =
                                     launch {
                                         c.webSocket("wss://127.0.0.1:$relayPort/ws") {
                                             relay.blocked = true
-                                            close(CloseReason(CloseReason.Codes.GOING_AWAY, "bye"))
-                                            flush() // returns once the writer wrote the Close and finished the send side
-                                            closeSent.complete(Unit)
+                                            outgoing.send(Frame.Close(CloseReason(CloseReason.Codes.GOING_AWAY, "bye")))
+                                            // completed once Ktor's session handed the Close to the engine's session (its
+                                            // own Close from then on, WebSocketLifetime); no flush(): see above
+                                            closeReason.await()
+                                            closeQueued.complete(Unit)
                                             awaitCancellation()
                                         }
                                     }
-                                withTimeout(10.seconds) { closeSent.await() }
+                                withTimeout(10.seconds) { closeQueued.await() }
                                 call.cancel()
                                 call.join()
                             }
-                            relay.blocked = false
+                            // the call has ended and the stream has not: its end comes with the session's, at the close wait
+                            assertEquals(WebSocketTransportEnd.Orderly, withTimeout(10.seconds) { streamEnd.await() })
                             withTimeout(10.seconds) { served.await() }
                         }
                     }
