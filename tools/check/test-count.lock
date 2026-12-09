@@ -3617,6 +3617,7 @@ kuicksilver-ktor-network/src/nativeTest	io.kuicksilver.ktor.network.TcpReceiveBu
 kuicksilver-ktor-network/src/nativeTest	io.kuicksilver.ktor.network.TcpSocketsNativeTest.aClientSendingAfterTheServersCloseStillReadsTheResponse
 kuicksilver-ktor-network/src/nativeTest	io.kuicksilver.ktor.network.TcpSocketsNativeTest.aConnectTheSelectorNeverReportsStillCompletes
 kuicksilver-ktor-network/src/nativeTest	io.kuicksilver.ktor.network.TcpSocketsNativeTest.aFailedSelectIsNotKeptForTheNextWaitForRoom
+kuicksilver-ktor-network/src/nativeTest	io.kuicksilver.ktor.network.TcpSocketsNativeTest.aNeverConnectedSocketsLastCloseIsOnTheLeakRecordUntilItReturns
 kuicksilver-ktor-network/src/nativeTest	io.kuicksilver.ktor.network.TcpSocketsNativeTest.idleReadRechecksKeepOneSelect
 kuicksilver-ktor-network/src/nativeTest	io.kuicksilver.ktor.network.TcpSocketsNativeTest.ipv4AddressesAreTheBoundOnes
 kuicksilver-ktor-network/src/nativeTest	io.kuicksilver.ktor.network.TcpSocketsNativeTest.ipv6AddressesAreTheBoundOnes
@@ -3633,6 +3634,7 @@ kuicksilver-ktor-network/src/nativeTest	io.kuicksilver.ktor.network.TcpSocketsNa
 kuicksilver-ktor-network/src/nativeTest	io.kuicksilver.ktor.network.TcpSocketsNativeTest.negative_abortResetsTheConnection
 kuicksilver-ktor-network/src/nativeTest	io.kuicksilver.ktor.network.TcpSocketsNativeTest.negative_anUndecidedConnectEndsAtItsLimit
 kuicksilver-ktor-network/src/nativeTest	io.kuicksilver.ktor.network.TcpSocketsNativeTest.negative_dataAndEndTheSelectorMissesStillReachTheReader
+kuicksilver-ktor-network/src/nativeTest	io.kuicksilver.ktor.network.TcpSocketsNativeTest.negative_heldLastClosesLeaveTheSocketLoopsTheirThreads
 kuicksilver-ktor-network/src/nativeTest	io.kuicksilver.ktor.network.TcpSocketsNativeTest.readBackoffDoublesToEightTimesAndStartsOverAfterData
 kuicksilver-ktor-network/src/posixTest	io.kuicksilver.ktor.network.CloseOnExecTest.everyDescriptorIsNonBlockingAndCloseOnExec
 kuicksilver-ktor-network/src/posixTest	io.kuicksilver.ktor.network.HardStopCloseTest.aSocketWhoseJobWasCancelledStillClosesItsDescriptor

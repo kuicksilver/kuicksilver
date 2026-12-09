@@ -1,6 +1,6 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
-@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class, ExperimentalAtomicApi::class, InternalKuicksilverApi::class)
 
 package io.kuicksilver.ktor.network
 
@@ -17,8 +17,11 @@ import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.readBuffer
 import io.ktor.utils.io.readByte
 import io.ktor.utils.io.writeFully
+import io.kuicksilver.annotations.InternalKuicksilverApi
+import io.kuicksilver.native.LeakRegistry
 import kotlinx.cinterop.toKString
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.TimeoutCancellationException
@@ -28,17 +31,23 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.IOException
 import kotlinx.io.readByteArray
+import kotlin.concurrent.atomics.AtomicInt
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
@@ -600,6 +609,130 @@ class TcpSocketsNativeTest {
             } finally {
                 release.complete(Unit)
                 server.close()
+                selector.close()
+                lastReferenceCloseForTest = null
+            }
+        }
+
+    /**
+     * The last closes of sockets that never connected wait on threads of their own. More of them than [Dispatchers.IO] has
+     * threads are held here at once (the connects of a client's parallel requests, given up together under a content
+     * filter): on [Dispatchers.IO] itself they took every thread the read and write loops of all sockets run on, and a
+     * connection of the same process read nothing until the kernel let the closes go.
+     */
+    @Test fun negative_heldLastClosesLeaveTheSocketLoopsTheirThreads() =
+        runBlocking {
+            val selector = SelectorManager(Dispatchers.IO)
+            val deaf = NoConnectWakeUpSelector(selector)
+            tcpStartup()
+            val dupAvailable = tcpOpen(afInet).let { fd -> (tcpDupForClose(fd)?.also(::tcpClose) != null).also { tcpClose(fd) } }
+            if (!dupAvailable) {
+                selector.close()
+                println("SKIPPED negative_heldLastClosesLeaveTheSocketLoopsTheirThreads: no dup on this platform")
+                return@runBlocking
+            }
+            val entered = AtomicInt(0)
+            val full = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            lastReferenceCloseForTest = { fd ->
+                if (entered.incrementAndFetch() == LAST_CLOSE_THREADS) full.complete(Unit)
+                runBlocking { release.await() }
+                tcpClose(fd)
+            }
+            val server = bindTcp(selector, "127.0.0.1", 0)
+            try {
+                withTimeout(60.seconds) {
+                    // this thread runs every connect up to its wait, one after another: the selector's counter needs no lock
+                    val connects =
+                        List(LAST_CLOSE_THREADS + 16) {
+                            launch(start = CoroutineStart.UNDISPATCHED) {
+                                runCatching {
+                                    connectTcpAddressWith(deaf, TcpAddress(byteArrayOf(127, 0, 0, 1), 9), recheck = null, start = { _, _ -> false })
+                                }
+                            }
+                        }
+                    assertEquals(connects.size, deaf.connectSelects, "not every connect waited for its completion")
+                    connects.forEach { it.cancel() }
+                    connects.joinAll()
+                    // as many last closes as have threads are inside the held close, the rest wait for one
+                    withTimeoutOrNull(20.seconds) { full.await() }
+                        ?: fail("only ${entered.load()} of $LAST_CLOSE_THREADS last closes started")
+                    val echoed =
+                        withTimeoutOrNull(5.seconds) {
+                            val port = (server.localAddress as InetSocketAddress).port
+                            val accepted = async { server.accept() }
+                            val client = connectTcpAddressWith(selector, TcpAddress(byteArrayOf(127, 0, 0, 1), port), recheck = null)
+                            val peer = accepted.await()
+                            try {
+                                client.openWriteChannel(autoFlush = true).writeFully(byteArrayOf(1, 2, 3))
+                                val read = ByteArray(3)
+                                val from = peer.openReadChannel()
+                                var n = 0
+                                while (n < read.size) n += from.readAvailable(read, n, read.size - n).also { check(it > 0) }
+                                read
+                            } finally {
+                                peer.close()
+                                client.close()
+                            }
+                        }
+                    assertFalse(release.isCompleted)
+                    assertContentEquals(
+                        byteArrayOf(1, 2, 3),
+                        echoed,
+                        "a connection read nothing in 5 s while ${entered.load()} last closes were held: they hold the socket loops' threads",
+                    )
+                }
+            } finally {
+                release.complete(Unit)
+                server.close()
+                selector.close()
+                lastReferenceCloseForTest = null
+            }
+        }
+
+    /**
+     * The descriptor a never-connected socket's close leaves to be closed off the selector is on the leak sentinel's
+     * record (`tcp.last-close`) from before the socket's own record ends until the system's close has returned: a
+     * descriptor still open, whose close may wait in the kernel, is not hidden behind a socket that counts as closed.
+     */
+    @Test fun aNeverConnectedSocketsLastCloseIsOnTheLeakRecordUntilItReturns() =
+        runBlocking {
+            val selector = SelectorManager(Dispatchers.IO)
+            val deaf = NoConnectWakeUpSelector(selector)
+            tcpStartup()
+            val dupAvailable = tcpOpen(afInet).let { fd -> (tcpDupForClose(fd)?.also(::tcpClose) != null).also { tcpClose(fd) } }
+            if (!dupAvailable) {
+                selector.close()
+                println("SKIPPED aNeverConnectedSocketsLastCloseIsOnTheLeakRecordUntilItReturns: no dup on this platform")
+                return@runBlocking
+            }
+            assertTrue(LeakRegistry.enabled, "the leak sentinel's registry is off in this test run")
+            val held = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            lastReferenceCloseForTest = { fd ->
+                held.complete(Unit)
+                runBlocking { release.await() }
+                tcpClose(fd)
+            }
+            val mark = LeakRegistry.mark()
+            try {
+                withTimeout(30.seconds) {
+                    assertFailsWith<TimeoutCancellationException> {
+                        withTimeout(200.milliseconds) {
+                            connectTcpAddressWith(deaf, TcpAddress(byteArrayOf(127, 0, 0, 1), 9), recheck = null, start = { _, _ -> false })
+                        }
+                    }
+                    val socket = assertIs<NativeTcpSocket>(deaf.connecting, "the connect did not wait for its completion")
+                    held.await()
+                    socket.socketContext.join()
+                    // the socket's own record ended with its context; the descriptor still open has its own
+                    assertEquals(listOf("tcp.last-close"), LeakRegistry.openSince(mark).map { it.kind })
+                    release.complete(Unit)
+                    assertNotNull(socket.lastCloseForTest, "the socket has no last close").join()
+                    assertEquals(emptyList(), LeakRegistry.openSince(mark).map { it.kind })
+                }
+            } finally {
+                release.complete(Unit)
                 selector.close()
                 lastReferenceCloseForTest = null
             }

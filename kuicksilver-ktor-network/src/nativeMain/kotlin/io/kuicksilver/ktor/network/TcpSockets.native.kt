@@ -36,6 +36,7 @@ import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writer
 import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.io.ConnectionEndedException
+import io.kuicksilver.native.LeakRegistry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineName
@@ -161,8 +162,22 @@ internal suspend fun awaitConnectedWith(
     }
 }
 
-/** Where the last reference of a socket that never connected is closed ([NativeTcpSocket.actualClose]): off any selector. */
-private val lastReferenceCloses = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineName("tcp-last-close"))
+/**
+ * How many last closes ([closeLastReference]) may wait in the kernel at once; more of them wait for a free thread. As
+ * many as [Dispatchers.IO] has threads, which closed them before, but threads of their own.
+ */
+internal const val LAST_CLOSE_THREADS = 64
+
+/**
+ * Where the last reference of a socket that never connected is closed ([NativeTcpSocket.actualClose]): off any selector,
+ * and on threads of its own, not among the 64 of [Dispatchers.IO] the read and write loops of every socket run on (a
+ * view of [Dispatchers.IO] with its own limit takes its threads from the same pool, but not from that budget). Sixty-four
+ * connects given up at once (the parallel requests of a client whose connect timeout fires for all of them) would
+ * otherwise hold every one of those threads for the length of the kernel's wait, and no socket of the process would
+ * read or write meanwhile.
+ */
+private val lastReferenceCloses =
+    CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(LAST_CLOSE_THREADS, "tcp-last-close") + CoroutineName("tcp-last-close"))
 
 /** Closes the descriptor it is given in place of [tcpClose] when set (tests: a close that waits, as under a content filter). */
 @Volatile internal var lastReferenceCloseForTest: ((fd: Int) -> Unit)? = null
@@ -170,22 +185,33 @@ private val lastReferenceCloses = CoroutineScope(SupervisorJob() + Dispatchers.I
 /**
  * Closes [spare], the last reference of a socket the selector closed another descriptor of, once [closeSelect] (the
  * socket's CLOSE select) has ended: the selector has closed its descriptor then (or was closed), so the wait for the
- * last close, if any, falls on this thread of [Dispatchers.IO], not the selector's. Ended includes cancelled: a socket
+ * last close, if any, falls on a thread of [lastReferenceCloses], not the selector's. Ended includes cancelled: a socket
  * context completed exceptionally cancels the select early, but a socket that never connected has no loops whose
- * failure could do that, and its shutdown does not throw. Each such wait holds one IO thread for its length (1 s per
- * pending connect under a content filter), where it held the selector, and every socket on it, before.
+ * failure could do that, and its shutdown does not throw. Each such wait holds one of [LAST_CLOSE_THREADS] threads for
+ * its length (1 s per pending connect under a content filter), where it held the selector, and every socket on it,
+ * before.
+ *
+ * The socket's context completes when the selector closed its descriptor, before this close returns, so the leak
+ * sentinel's record of the socket ends there too. The descriptor still open is on the record under a kind of its own,
+ * `tcp.last-close`, from here (before the context completes: no moment without a record) until the system's close
+ * returned: a last close that never came, or took long, is the sentinel's to report.
  */
 private fun closeLastReference(
     spare: Int,
     closeSelect: Job,
-) {
+): Job {
+    val leak = LeakRegistry.open("tcp.last-close")
     // ATOMIC: the descriptor is closed even should the scope ever be cancelled before this starts
     @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
-    lastReferenceCloses.launch(start = CoroutineStart.ATOMIC) {
+    return lastReferenceCloses.launch(start = CoroutineStart.ATOMIC) {
         try {
             closeSelect.join()
         } finally {
-            (lastReferenceCloseForTest ?: ::tcpClose)(spare)
+            try {
+                (lastReferenceCloseForTest ?: ::tcpClose)(spare)
+            } finally {
+                LeakRegistry.close(leak)
+            }
         }
     }
 }
@@ -836,6 +862,9 @@ internal class NativeTcpSocket(
         fun cancel() = waits.cancel()
     }
 
+    /** The close of this socket's last reference ([closeLastReference]), when it never connected and was closed (tests). */
+    @Volatile internal var lastCloseForTest: Job? = null
+
     private fun actualClose(): Throwable? {
         // A socket whose connect never completed (cancelled, timed out, a Happy Eyeballs loser, undecided): the close of its
         // last reference can wait in the kernel (on macOS with a network content filter, 1 s for a pending connect), and
@@ -860,7 +889,7 @@ internal class NativeTcpSocket(
             try {
                 selector.notifyClosed(this)
             } finally {
-                if (spare != null) closeLastReference(spare, closeSelect)
+                if (spare != null) lastCloseForTest = closeLastReference(spare, closeSelect)
             }
         }
     }

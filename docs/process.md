@@ -40,7 +40,9 @@ resources record themselves in `LeakRegistry` (`kuicksilver-native`, internal AP
 themselves once they released everything: QUIC endpoints (until every coroutine of the loop ended), connections and
 streams, the portable UDP sockets, HTTP/3 sessions, server requests (while `activeServerRequests` holds them),
 WebTransport sessions and datagram flows (CONNECT-UDP and WebTransport), HTTP/2 connections, TCP sockets (`tcp.socket` for
-one connected out, `tcp.accepted` for one a listener of ours accepted) and listeners, a started Ktor server engine (until
+one connected out, `tcp.accepted` for one a listener of ours accepted; on Kotlin/Native `tcp.last-close` for the
+descriptor of a socket that never connected, from its close until the system's close of that last reference returned,
+which on macOS with a network content filter takes 1 s) and listeners, a started Ktor server engine (until
 its job and everything under it ended) and a client engine (until the cleanup after `close()` ran). ksl's own counters add
 the native objects a connection or a socket makes and frees itself: TLS sessions, keys, session references, UDP sockets
 and their wake descriptors (`ksl.ssl`, `ksl.key`, `ksl.session`, `ksl.udp`, `ksl.wake`).
