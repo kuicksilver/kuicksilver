@@ -4916,12 +4916,14 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.NetworkMigratorTest.rapi
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.NetworkMigratorTest.supersededDuringOpenIoClosesTheSocket
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ObservabilityTest.aFailingQlogSinkIsLoggedAtWarn
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ObservabilityTest.aListenerThrowingCancellationNeverStopsTheEndpointOrHangsAConnection
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ObservabilityTest.aStalledRoundTripStretchesTheClosingPeriodPastFiveSeconds
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ObservabilityTest.aThrowingListenerIsCountedAndTheConnectionLives
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ObservabilityTest.aThrowingLoggerIsCountedAndNeverStopsTheEndpoint
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ObservabilityTest.aTlsFailureCountsAsATlsHandshakeFailure
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ObservabilityTest.anAdmissionPolicyThrowingCancellationIsAContractViolation
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ObservabilityTest.debugLoggingOfAHandshakeLogsNoSecret
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ObservabilityTest.groupStatsSumEveryLoop
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ObservabilityTest.negative_anOpenConnectionIsInNoClosingPeriod
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ObservabilityTest.statsCountAHandshakeOnBothSides
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ObservabilityTest.statsCountAcceptQueueRefusals
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ObservabilityTest.statsCountAdmissionAndLimitRefusals

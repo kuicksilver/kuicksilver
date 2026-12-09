@@ -42,6 +42,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /** `QuicEndpoint.stats`, the connection listener and the logger (docs/guide/quic.md, "Observability"). */
@@ -53,6 +55,7 @@ class ObservabilityTest {
 
     /** A server and [clients] client endpoints on one in-memory network, each built from the defaults plus the given blocks. */
     private class Endpoints(
+        val net: MemoryNetwork,
         val server: QuicEndpoint,
         val clients: List<QuicEndpoint>,
     ) : AutoCloseable {
@@ -96,13 +99,19 @@ class ObservabilityTest {
                         }.build(),
                 )
             }
-        return Endpoints(s, cs)
+        return Endpoints(net, s, cs)
     }
 
     private fun clientConfig(
         tls: io.kuicksilver.tls.TlsConfig = CoreFixtures.client(),
         early: EarlyDataState = EarlyDataState.Disabled,
-    ) = QuicClientConfig.Builder(tls).apply { earlyData = early }.build()
+        quic: io.kuicksilver.quic.QuicConfig? = null,
+    ) = QuicClientConfig
+        .Builder(tls)
+        .apply {
+            earlyData = early
+            if (quic != null) this.quic = quic
+        }.build()
 
     private suspend fun echo(
         c: QuicConnection,
@@ -131,9 +140,46 @@ class ObservabilityTest {
         s.output.flushAndClose()
     }
 
-    /** Polls [cond] for up to five seconds: the loops publish their counters on their own threads. */
+    /**
+     * Polls [cond] for up to five seconds: the loops publish their counters on their own threads. For what a loop does as soon
+     * as it runs, never for a connection leaving its endpoint: that waits for the closing period ([awaitNoConnections]).
+     */
     private suspend fun eventually(cond: () -> Boolean) {
         withTimeout(5.seconds) { while (!cond()) delay(10) }
+    }
+
+    /** Returns once [endpoint]'s loop ran everything queued on it before this call: what it had begun is done and visible here. */
+    private suspend fun turnOf(endpoint: QuicEndpoint) {
+        (endpoint as EndpointLoop).runOnLoop { }
+    }
+
+    /**
+     * How long [endpoint] keeps a connection at most: the longest rest of its connections' closing or draining periods (RFC 9000
+     * section 10.2), zero with no connection. Every connection must be in that period: an open one never leaves by itself.
+     */
+    private suspend fun closingPeriodLeft(endpoint: QuicEndpoint): Duration {
+        val loop = endpoint as EndpointLoop
+        return loop.runOnLoop {
+            var left = Duration.ZERO
+            for (c in loop.core.connections()) {
+                val end = checkNotNull(c.timers.closeDeadline) { "a connection in state ${c.state} is in no closing period" }
+                val d = end - loop.now()
+                if (d > left) left = d
+            }
+            left
+        }
+    }
+
+    /**
+     * Waits until [endpoint] holds no connection. A closed connection stays for its closing or draining period, 3 x PTO (RFC
+     * 9000 section 10.2), and the PTO comes from the measured RTT (RFC 9002 section 6.2.1): no constant bounds it. One handshake
+     * round trip that took half a second (a starved CI host) makes it more than five seconds, and with no RTT sample at
+     * all it is 3 s. So the wait lasts as long as the periods the connections themselves name, and five seconds more for a
+     * late loop: a connection still there after that was not removed when its period ended.
+     */
+    private suspend fun awaitNoConnections(endpoint: QuicEndpoint) {
+        val left = closingPeriodLeft(endpoint)
+        withTimeout(left + 5.seconds) { while (endpoint.stats.connectionsActive != 0L) delay(10) }
     }
 
     @Test fun statsCountAHandshakeOnBothSides(): Unit =
@@ -155,9 +201,9 @@ class ObservabilityTest {
                     assertEquals(1, cs.handshakesCompleted, "$cs")
                     assertTrue(cs.datagramsSent >= 1 && cs.datagramsReceived >= 1, "$cs")
                     c.close(0, "done")
-                    eventually { e.clients[0].stats.connectionsActive == 0L }
-                    assertEquals(0, e.clients[0].stats.handshakesFailedOther, "a closed connection whose handshake completed is no failure")
                 }
+                awaitNoConnections(e.clients[0]) // outside the 20 s: the closing period has no constant bound
+                assertEquals(0, e.clients[0].stats.handshakesFailedOther, "a closed connection whose handshake completed is no failure")
             }
         }
 
@@ -175,7 +221,11 @@ class ObservabilityTest {
                             e.clients[1].connect(e.server.localAddress, clientConfig())
                         }
                     assertEquals(TransportError.CONNECTION_REFUSED, lost.code)
-                    eventually { e.clients[1].stats.connectionsActive == 0L }
+                    // the loop counts the failure in the step that failed connect, after it woke the caller: one turn of each
+                    // loop later the counters are there. Not once the refused connection left its endpoint, as this test used
+                    // to wait: it drains for 3 x PTO first (RFC 9000 section 10.2), 3 s with no RTT sample ([awaitNoConnections])
+                    turnOf(e.clients[1])
+                    turnOf(e.server)
                     assertEquals(1, e.server.stats.connectionsRefusedAcceptQueue, "${e.server.stats}")
                     assertEquals(1, e.clients[1].stats.handshakesFailedOther, "${e.clients[1].stats}")
                 }
@@ -556,7 +606,7 @@ class ObservabilityTest {
                 client = { observability { this.logger = logger } },
             ).use { e ->
                 withTimeout(20.seconds) {
-                    val accepted = async { repeat(2) { e.server.accept().also { serveEcho(it) } } }
+                    val accepted = async { List(2) { e.server.accept().also { serveEcho(it) } } }
                     val tls = CoreFixtures.client { this.keylog = keylog }
                     val first = e.clients[0].connect(e.server.localAddress, clientConfig(tls, EarlyDataState.Allowed))
                     assertEquals("secret?", echo(first, "secret?"))
@@ -565,17 +615,78 @@ class ObservabilityTest {
                     first.close(0, "done")
                     val second = e.clients[0].connectEarly(e.server.localAddress, clientConfig(tls, EarlyDataState.Allowed))
                     assertEquals("again", echo(second, "again"))
-                    accepted.await()
+                    val served = accepted.await()
                     second.close(0, "done")
-                    eventually { e.clients[0].stats.connectionsActive == 0L }
+                    // the log is read once nothing more can be written to it: the server heard both closes (an event each, the
+                    // client's own two were logged inside close()), then both loops are gone. Not once the client's connections
+                    // left its endpoint, as this test used to wait, for five seconds: they stay for their closing period, 3 x PTO
+                    // of the measured RTT (RFC 9000 section 10.2), and on a starved host (CI run 48278898810, apple-native) that
+                    // was more ([aStalledRoundTripStretchesTheClosingPeriodPastFiveSeconds])
+                    for (s in served) s.closed.await()
+                    e.clients[0].closeAndJoin()
+                    e.server.closeAndJoin()
                 }
             }
             val logged = lines.all.joinToString("\n").lowercase()
             assertTrue("handshake complete" in logged, "debug logging is on: $logged")
             assertTrue("0-rtt accepted" in logged, "the resumed connection is logged too: $logged")
+            assertEquals(4, lines.all.count { " closed" in it }, "both ends of both connections logged their end: $logged")
             val all = secrets.all
             assertTrue(all.size >= 8, "the keylog saw the secrets of both sides: ${all.size}")
             for (s in all) assertTrue(s.length >= 32 && s !in logged, "a secret reached the log")
+        }
+
+    @Test fun aStalledRoundTripStretchesTheClosingPeriodPastFiveSeconds(): Unit =
+        runBlocking {
+            // what CI run 48278898810 hit in debugLoggingOfAHandshakeLogsNoSecret, made on purpose: the client's Initial waits
+            // 800 ms on the way (there a starved host held a loop up), so its first RTT sample is at least that: smoothed RTT
+            // 800 ms, RTT variance 400 ms, a PTO of 2.4 s (RFC 9002 sections 5.3 and 6.2.1). The few short samples that follow
+            // lower the smoothed RTT by an eighth each and raise the variance first: the closing period, three PTOs (RFC 9000
+            // section 10.2), is 7.2 s, 8.4 s after two more samples and still 5.4 s after nine, more than a handshake and a
+            // close make. The initial RTT of 2 s keeps the client from sending its Initial again meanwhile (the sample would
+            // be the second one's)
+            val patient = io.kuicksilver.quic.quicConfig { expert { initialRtt = 2.seconds } }
+            endpoints().use { e ->
+                withTimeout(20.seconds) {
+                    e.net.hold(serverAddr)
+                    val accepted = async { e.server.accept() }
+                    val connecting = async { e.clients[0].connect(e.server.localAddress, clientConfig(quic = patient)) }
+                    e.net.awaitHeld(serverAddr, 1)
+                    delay(800.milliseconds)
+                    e.net.release(serverAddr)
+                    val c = connecting.await()
+                    val s = accepted.await()
+                    c.close(0, "done")
+                    val loop = e.clients[0] as EndpointLoop
+                    val pto =
+                        loop.runOnLoop {
+                            val closing = loop.core.connections().single()
+                            closing.timers.closePto
+                        }
+                    val period = checkNotNull(pto) { "the connection is closing" } * 3
+                    assertTrue(period > 5.seconds, "five seconds were never enough for this connection to leave: $period")
+                    // what a test may wait for instead comes at once: the peer hears the close while the period runs
+                    s.closed.await()
+                    assertTrue(closingPeriodLeft(e.clients[0]) > Duration.ZERO, "the close was heard within the closing period")
+                }
+            }
+        }
+
+    @Test fun negative_anOpenConnectionIsInNoClosingPeriod(): Unit =
+        runBlocking {
+            endpoints().use { e ->
+                withTimeout(20.seconds) {
+                    assertEquals(Duration.ZERO, closingPeriodLeft(e.clients[0]), "no connection, nothing to wait for")
+                    val accepted = async { e.server.accept() }
+                    e.clients[0].connect(e.server.localAddress, clientConfig())
+                    accepted.await()
+                    // an open connection never leaves by itself: the wait for it says so at once, it does not sit out a timeout
+                    for (endpoint in listOf(e.clients[0], e.server)) {
+                        val refused = assertFailsWith<IllegalStateException> { closingPeriodLeft(endpoint) }
+                        assertTrue("no closing period" in refused.message.orEmpty(), "$refused")
+                    }
+                }
+            }
         }
 
     /** Lines appended from any thread (the keylog sink runs inside TLS on either loop). */
