@@ -1,0 +1,505 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Observability and diagnostics - Kuicksilver 0.3.0-rc1</title>
+<style>
+:root { --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --code: #f6f8fa; --link: #0969da; --hi: #ddf4ff;
+  --k: #cf222e; --s: #0a3069; --c: #6e7781; --n: #0550ae; --a: #8250df; --p: #953800; --v: #116329; --t: #116329; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --code: #151b23; --link: #4493f8; --hi: #12263f;
+    --k: #ff7b72; --s: #a5d6ff; --c: #9198a1; --n: #79c0ff; --a: #d2a8ff; --p: #ffa657; --v: #7ee787; --t: #7ee787; }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI",
+  "Noto Sans", Helvetica, Arial, sans-serif; }
+a { color: var(--link); }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.skip { position: absolute; left: -9999px; top: 8px; z-index: 30; background: var(--bg); padding: 8px 12px; border: 2px solid var(--link); }
+.skip:focus { left: 16px; }
+header { border-bottom: 1px solid var(--line); padding: 10px 16px; display: flex; gap: 8px 16px; flex-wrap: wrap; align-items: center; }
+header .name { font-weight: 600; font-size: 18px; color: var(--fg); text-decoration: none; }
+header .version, details.versions summary { color: var(--muted); font-size: 14px; border: 1px solid var(--line);
+  border-radius: 6px; padding: 1px 8px; }
+header nav.site { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+header nav.site a { text-decoration: none; }
+header nav.site a[aria-current] { color: var(--fg); font-weight: 600; }
+details.versions { position: relative; }
+details.versions summary { cursor: pointer; }
+details.versions ul { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 240px; max-height: 70vh;
+  overflow: auto; margin: 0; padding: 4px 0; list-style: none; background: var(--bg); border: 1px solid var(--line);
+  border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+details.versions li a { display: flex; gap: 8px; align-items: center; padding: 4px 12px; text-decoration: none; }
+details.versions li a[aria-current] { background: var(--hi); font-weight: 600; }
+details.versions li.all { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
+.badge { font-size: 12px; line-height: 1.5; border: 1px solid currentColor; border-radius: 999px; padding: 0 8px; white-space: nowrap; }
+.badge.final { color: #1a7f37; } .badge.prerelease { color: #9a6700; } .badge.dev { color: #8250df; }
+.badge.snapshot { color: var(--muted); } .badge.latest { color: var(--link); }
+@media (prefers-color-scheme: dark) { .badge.final { color: #3fb950; } .badge.prerelease { color: #d29922; } .badge.dev { color: #bc8cff; } }
+.search { position: relative; margin-left: auto; }
+.search input { font: inherit; font-size: 14px; width: 240px; max-width: 100%; padding: 4px 8px; color: var(--fg);
+  background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.results { position: absolute; z-index: 20; right: 0; top: calc(100% + 4px); width: min(480px, 92vw); max-height: 70vh;
+  overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+.results ul { list-style: none; margin: 0; padding: 4px 0; }
+.results a { display: block; padding: 6px 12px; color: var(--fg); text-decoration: none; }
+.results a:hover, .results a:focus { background: var(--hi); }
+.results .sub { display: block; color: var(--muted); font-size: 90%; }
+.results p { margin: 0; padding: 8px 12px; color: var(--muted); }
+.layout { display: flex; max-width: 1440px; margin: 0 auto; }
+nav.pages { flex: 0 0 250px; padding: 16px; border-right: 1px solid var(--line); position: sticky; top: 0; align-self: flex-start;
+  max-height: 100vh; overflow: auto; font-size: 15px; }
+nav.pages summary { display: none; }
+nav.pages details:not([open]) > summary { display: list-item; cursor: pointer; font-weight: 600; }
+nav.pages ul { list-style: none; padding: 0; margin: 0; }
+nav.pages li { margin: 2px 0; }
+nav.pages a { display: block; padding: 2px 8px; border-radius: 4px; text-decoration: none; overflow-wrap: anywhere; }
+nav.pages a[aria-current], nav.pages .current a { background: var(--hi); color: var(--fg); font-weight: 600; }
+nav.pages .group { display: block; margin: 16px 0 4px; padding: 0 8px; font-size: 12px; font-weight: 600; letter-spacing: .04em;
+  text-transform: uppercase; color: var(--muted); }
+main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; overflow-wrap: break-word; }
+main.landing { max-width: 960px; margin: 0 auto; }
+aside.toc { flex: 0 0 230px; padding: 24px 16px; position: sticky; top: 0; align-self: flex-start; max-height: 100vh;
+  overflow: auto; font-size: 14px; }
+aside.toc .title { font-weight: 600; margin: 0 0 8px; }
+aside.toc ul { list-style: none; padding: 0; margin: 0; }
+aside.toc li.h3 { padding-left: 12px; }
+aside.toc a { display: block; padding: 2px 0; color: var(--muted); text-decoration: none; overflow-wrap: anywhere; }
+aside.toc a:hover { color: var(--link); }
+pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 85%; }
+pre { background: var(--code); padding: 12px 16px; overflow-x: auto; border-radius: 6px; }
+pre code { font-size: inherit; }
+:not(pre) > code { background: var(--code); padding: 0.1em 0.3em; border-radius: 4px; }
+.codeblock { position: relative; }
+.copy { position: absolute; top: 6px; right: 6px; font-family: inherit; font-size: 12px; line-height: 1.5; padding: 2px 8px; color: var(--muted); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 4px; cursor: pointer; opacity: 0; }
+.codeblock:hover .copy, .copy:focus { opacity: 1; }
+@media (hover: none) { .copy { opacity: 1; } }
+.tok-k { color: var(--k); } .tok-s { color: var(--s); } .tok-c { color: var(--c); font-style: italic; } .tok-n { color: var(--n); }
+.tok-a { color: var(--a); } .tok-p { color: var(--p); } .tok-v { color: var(--v); } .tok-t { color: var(--t); }
+table { border-collapse: collapse; display: block; overflow-x: auto; }
+th, td { border: 1px solid var(--line); padding: 6px 12px; vertical-align: top; }
+th { text-align: left; }
+blockquote { margin: 0; padding: 0 16px; color: var(--muted); border-left: 4px solid var(--line); }
+li.task { list-style: none; }
+h1, h2, h3 { line-height: 1.25; }
+h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
+.anchor { margin-left: 6px; color: var(--muted); text-decoration: none; opacity: 0; }
+h2:hover .anchor, h3:hover .anchor, h4:hover .anchor, .anchor:focus { opacity: 1; }
+nav.pager { display: flex; gap: 16px; margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line); }
+nav.pager a { flex: 1 1 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; text-decoration: none; overflow-wrap: anywhere; }
+nav.pager a span { display: block; font-size: 12px; color: var(--muted); }
+nav.pager a[rel=next] { text-align: right; margin-left: auto; }
+.pitch { font-size: 20px; color: var(--muted); }
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 24px; }
+.button { display: inline-block; padding: 8px 16px; border: 1px solid var(--line); border-radius: 6px; font-weight: 600; text-decoration: none; }
+.button.primary { background: var(--link); border-color: var(--link); color: var(--bg); }
+.snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px 16px; }
+@media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } }
+@media (max-width: 1100px) { aside.toc { display: none; } }
+@media (max-width: 760px) { .layout { display: block; }
+  nav.pages { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--line); }
+  nav.pages summary { display: list-item; cursor: pointer; font-weight: 600; }
+  main { padding: 16px; } .search { margin-left: 0; width: 100%; } .search input { width: 100%; } }
+</style>
+</head>
+<body data-copy="Copy" data-copied="Copied" data-noresults="No results" data-anchor="Link to this section">
+<a class="skip" href="#content">Skip to content</a>
+<header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>0.3.0-rc1</summary><ul><li><a href="../../dev/guide/observability.html"><span>dev</span><span class="badge dev">dev</span></a></li><li><a href="../../0.3.0-rc1/guide/observability.html" aria-current="true"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><a href="../guide/index.html" aria-current="true">Guide</a><a href="../api/index.html">API reference</a><!--ksl:verify--><a href="../verify/index.html">How we verify</a><!--/ksl:verify--><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div></header>
+<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html" aria-current="page">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html">Configuration reference</a></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
+<h1 id="observability-and-diagnostics">Observability and diagnostics</h1>
+<p><strong>What this page is for.</strong> Logging, event listeners, metrics and qlog of both engines, and per call: why a
+request did not use HTTP/3, which connection served it, and why a call failed.</p>
+<p><strong>Before you start</strong></p>
+<ul>
+<li>Words such as origin, alternative, route or race: the <a href="glossary.html">glossary</a>.</li>
+<li>The engines log through <code>observability { logger }</code>: the platform's logger on the client (warnings and up), Ktor's
+application log on the server.</li>
+<li>The imports of the code blocks: <a href="ktor.html#imports">Ktor engines: Imports</a>.</li>
+</ul>
+<p>Both engines report what they do without a logging dependency, in their <code>observability { }</code> block: <code>logger</code> and <code>qlog</code>
+are stable, the listeners (<code>eventListener</code>, <code>connectionListener</code>) experimental. The QUIC side
+is the one described in <a href="quic.html#observability">QUIC: Observability</a>: counters, a <code>KuicksilverLogger</code>, a
+<code>ConnectionListener</code> and qlog.
+<a href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0-rc1/samples/kq-cli/README.md"><code>samples/kq-cli</code></a> puts the client side together in a command line, <code>kq get -v &lt;url&gt;</code>:
+the protocol of each response and why, the QUIC connection (handshake time, RTT, ALPN, 0-RTT), the <code>Alt-Svc</code> learned
+and a qlog trace per connection, built for macOS, Linux and Windows.</p>
+<p><strong>Server.</strong> A logger, a qlog sink and an event listener on the server engine:</p>
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+embeddedServer(Kuicksilver, configure = {
+    tlsConnector {
+        tls { <span class="tok-k">this</span>.identity = identity }
+        port = <span class="tok-n">443</span>
+    }
+    observability {
+        logger = KuicksilverLogger.stderr(LogLevel.Info)
+        qlog = AsyncQlogSink(DirectoryQlogSink(<span class="tok-s">"/var/log/qlog"</span>), sampleEvery = <span class="tok-n">100</span>)
+        eventListener = <span class="tok-k">object</span> : KuicksilverServerEventListener() {
+            <span class="tok-k">override</span> <span class="tok-k">fun</span> requestEnded(protocol: HttpProtocolVersion, call: ApplicationCall, cause: Throwable?) {
+                metrics.record(protocol, call.response.status()?.value)
+            }
+        }
+    }
+}, module = Application::module)
+</code></pre>
+<p>In the engine's <code>observability { }</code> block, <code>logger</code> receives the engine's diagnostics, its listeners and
+connections on every protocol and its HTTP/3 endpoints (<code>ServerObservability.ApplicationLog</code>, the default, is the
+application's log, <code>environment.log</code>; a warning about one call's answer goes there either way; on Android a logger of
+your own needs <code>org.slf4j:slf4j-api</code> 2.x on the class path, since the engine hands it to Ktor as an SLF4J <code>Logger</code> built on
+SLF4J 2's <code>LegacyAbstractLogger</code>: Ktor's server brings 2.x, but an app whose dependencies force SLF4J 1.7, as some older
+Android libraries do, fails at the engine's start with a <code>NoClassDefFoundError</code>),
+<code>connectionListener</code> (<em>experimental</em>) hears every QUIC connection, <code>qlog</code> adds a trace per HTTP/3 connection, and
+<code>eventListener</code> (<em>experimental</em>) takes a
+<code>KuicksilverServerEventListener</code>: <code>connectionOpened</code> and <code>connectionClosed</code> with the protocol (<code>HTTP/1.1</code> or <code>HTTP/2.0</code>
+after the TLS handshake, <code>HTTP/3.0</code> once accepted) and the peer's address, <code>tlsHandshakeFailed</code>, <code>connectionRefused</code> (a
+TCP client closed at accept, before TLS, with the reason: <code>per-IP limit</code> or <code>HTTP/2 repeat offender</code>; see <a href="server.html#connection-limits">Connection
+limits</a>), and <code>requestStarted</code> / <code>requestEnded</code>
+around the application's pipeline with the <code>ApplicationCall</code> (its response status) and the pipeline's failure, if any.
+On the running engine, <code>engine.http3Stats</code> (0.3.0) gives the QUIC endpoint counters (<code>EndpointStats</code>) of every HTTP/3
+listener, one per connector serving HTTP/3: datagrams, drops, refusals by the admission policy, the connection limits
+and the accept queue, handshakes (<a href="deployment.html#observability">Deploying: Observability</a>).</p>
+<p><strong>Client.</strong> <code>engine { observability { eventListener = ... } }</code> takes a <code>KuicksilverEventListener</code>, an abstract class with an empty method
+per event in the manner of OkHttp's <code>EventListener</code>: <code>callStart</code>, <code>callEnd</code> (protocol and status) or <code>callFailed</code>;
+<code>protocolSelected</code> with a <code>ProtocolReason</code> (<code>Configuration</code>, <code>NotSecure</code>, <code>ExistingConnection</code>, <code>Race</code>, <code>NoAlternative</code>,
+<code>BrokenAlternative</code>, <code>WebSocket</code>, <code>Fallback</code>, <code>Proxy</code>, <code>Http3Disabled</code>, <code>HttpsRecord</code>; on the TCP path it comes once the
+connection is in hand, with <code>HTTP_2_0</code> when the server picked <code>h2</code>, since 0.3.0); <code>raceEnded</code> (winner, head start, why HTTP/3 lost); <code>altSvcUsed</code>,
+<code>httpsRecordUsed</code> (an endpoint of the origin's HTTPS record) and <code>altSvcMarkedBroken</code>; <code>fallback</code> from HTTP/3 to TCP,
+with the HTTP/3 failure itself (not the <code>FallbackReason</code>, which is on the response, below); <code>retry</code> (a request the server
+did not process after GOAWAY, HTTP_1_1_REQUIRED over HTTP/2, a stale pooled HTTP/1.1 connection, a 417); <code>connectionAcquired</code>
+(reused or new) and <code>connectionReleased</code> (kept for the next request or closed); <code>connectionMigrated</code> (an HTTP/3 connection
+followed the network, <a href="client-http3.html#connection-migration">Connection migration</a>); <code>webSocketFailed</code> (a coroutine of a WebSocket
+session failed; it can come after <code>callEnd</code>, since a session may outlive its call while it writes its own Close);
+<code>dnsStart</code> and <code>dnsEnd</code> (since 0.3.0, as OkHttp's: one pair per name lookup, per address family for the system's resolver
+and a <code>FamilyDns</code>, once for both with a plain <code>Dns</code>; the end carries the addresses the engine may connect to, or the
+failure; no lookup and no event for an address literal, <a href="client.html#name-resolution-experimental">Name resolution</a>); <code>connectFailed</code>
+(since 0.3.0: a connection setup that failed, a TCP connect to one address, a proxy or TLS handshake over TCP, or a QUIC
+handshake, with its address; <a href="#why-did-this-call-fail">Why did this call fail?</a>). <code>observability { logger }</code>
+(<code>KuicksilverLogger.Default</code>, the platform's logger at warnings and up) receives the engine's and its QUIC endpoints'
+diagnostics and the listener's own failures, and <code>observability { qlog; connectionListener }</code> reach the engine's QUIC
+endpoints.</p>
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+HttpClient(Kuicksilver) {
+    engine {
+        observability {
+            eventListener = <span class="tok-k">object</span> : KuicksilverEventListener() {
+                <span class="tok-k">override</span> <span class="tok-k">fun</span> protocolSelected(request: HttpRequestData, protocol: HttpProtocolVersion, reason: ProtocolReason) {
+                    println(<span class="tok-s">"${request.url}: $protocol ($reason)"</span>)
+                }
+            }
+            qlog = AsyncQlogSink(DirectoryQlogSink(<span class="tok-s">"qlog"</span>))
+        }
+    }
+}
+</code></pre>
+<p>On Android, <code>observability { qlog = AsyncQlogSink(qlogDirectory(context)) }</code> writes the traces to a directory in the app's
+cache directory, created owner-only (API 26 and up; <a href="quic.html#qlog">QUIC: qlog</a>). It is the counterpart of
+<code>keylogFile(context)</code>.</p>
+<p>Closing the client and waiting for its qlog traces to be complete: <a href="client.html#closing-the-client">Closing the client</a>.</p>
+<p>Callbacks of both listeners run on the engines' coroutines and must return quickly; an exception out of one is logged and
+never fails a call.</p>
+<h2 id="why-did-this-request-not-use-http3">Why did this request not use HTTP/3? <a class="anchor" href="#why-did-this-request-not-use-http3" aria-label="Link to this section">#</a></h2>
+<p>Every response of the client engine carries a <code>ProtocolDiagnostics</code> (experimental): <code>response.kuicksilverDiagnostics</code>
+(the call attribute <code>KuicksilverDiagnosticsKey</code>) says which <code>protocol</code> served the call, the <code>reason</code> that
+<code>protocolSelected</code> heard last, and, when the call did not go over HTTP/3, why (<code>fallback</code>, a <code>FallbackReason</code>), with
+the HTTP/3 <code>alternative</code> (<code>host:port</code>) and its <code>alternativeSource</code> (<code>AltSvc</code>, <code>QuicHint</code>, <code>Preferred</code>, <code>H3Only</code>, <code>HttpsRecord</code>),
+whether the setups <code>raced</code> and HTTP/3's <code>headStart</code>, the HTTP/3 failure itself (<code>h3Failure</code>) when there was one, and
+the number of <code>attempts</code>: the first, plus one per repeat by the engine (a request the server did not process after
+GOAWAY or <code>H3_REQUEST_REJECTED</code>, or that <code>closeHttp3Connections()</code> stopped before it went out; a stale pooled HTTP/1.1
+connection; a 417 to <code>Expect: 100-continue</code>; a 421 from the alternative), plus one for the fallback to TCP when
+HTTP/3 had tried the request. The HTTP/3 layer's own repeats of a 0-RTT request on the same connection (early data
+rejected, 425 Too Early) are not counted.</p>
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-k">val</span> url = <span class="tok-s">"https://example.com/"</span>
+<span class="tok-k">val</span> response = client.get(url)
+<span class="tok-k">val</span> d = response.kuicksilverDiagnostics
+<span class="tok-k">if</span> (d == <span class="tok-k">null</span>) {
+    println(<span class="tok-s">"not served by Kuicksilver: create the client with HttpClient(Kuicksilver)"</span>)
+} <span class="tok-k">else</span> <span class="tok-k">if</span> (d.protocol != HttpProtocolVersion.HTTP_3_0) {
+    println(<span class="tok-s">"HTTP/3 not used: ${d.fallback} (alternative ${d.alternative} via ${d.alternativeSource})"</span>)
+}
+</code></pre>
+<p>What each <code>fallback</code> means and what to check for it is in one table, in troubleshooting: <a href="troubleshooting.html#the-ktor-client-never-uses-http3-or-stops-using-it">every
+<code>FallbackReason</code></a>, after a short list of what to
+check first.</p>
+<p>The engine's <code>observability { logger }</code> gets one line per call that HTTP/3 could have served but did not (a lost race, a
+fallback, a broken alternative, a proxy) at <code>observability { protocolChoiceLogLevel }</code>, <code>Info</code> by default — which the
+default logger, the platform's at warnings and up, leaves out: set <code>logger = KuicksilverLogger.platform(LogLevel.Info)</code>
+to see them, or <code>protocolChoiceLogLevel = LogLevel.Warn</code> to log them where the default logger shows them (the first alternative marked broken on a network is one Warn line all the same). Calls over HTTP/3, and
+calls HTTP/3 was never a candidate for (<code>http://</code>, <code>http3 { enabled = false }</code>, <code>Auto</code> without <code>Alt-Svc</code>), are logged
+at <code>Debug</code>. The first call to an origin whose response advertised no HTTP/3 (no usable <code>h3</code> in its <code>Alt-Svc</code>)
+also gets one line at the protocol-choice level, once per origin for the client: <code>kuicksilver: https://example.com: no usable HTTP/3 alternative, using HTTP/2.0</code>. An alternative the client refuses (an unprivileged port for a privileged origin, say) counts
+as none. A server that announces HTTP/3 only in an ALTSVC frame on its HTTP/2 connection, not in an <code>Alt-Svc</code> header
+field, may still get the line on its first call: the frame can be learned after the response. <code>null</code> turns the lines off. The line is built only when the logger wants its level, and its format stays the same within 0.3.x:</p>
+<pre><code class="language-text">kuicksilver: GET https://example.com/path -&gt; HTTP/2.0 (fallback=HandshakeTimeout, alt=example.com:443 via AltSvc, raced, headStart=10ms, h3Failure=Timeout, marked broken)
+</code></pre>
+<p>It names the method, scheme, host, port (when not the default) and path — never the query or the user info, which
+often carry tokens — and the HTTP/3 failure by its type only (a peer's reason phrase is not logged). <code>broken since: &lt;reason&gt;</code>
+says why a broken alternative was marked, <code>marked broken</code> that this call's failure marked it, <code>attempts=&lt;n&gt;</code> appears
+from two attempts on.</p>
+<p><strong>Logging every request.</strong> The protocol and the reason come from three places, and one client can feed all three into
+one log: the response's diagnostics (protocol, <code>reason</code>, <code>fallback</code>, <code>h3Failure</code>) for every call that got a response,
+the event listener's <code>fallback</code> for the HTTP/3 failure as it happens (it has the exception, not the <code>FallbackReason</code>),
+and the engine's own line through a <code>KuicksilverLogger</code> (an interface of two methods; here into the application's log,
+on Android <code>android.util.Log</code> is the usual target):</p>
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-k">fun</span> logLine(line: String) = println(line)   <span class="tok-c">// your logging library</span>
+<span class="tok-k">val</span> client = HttpClient(Kuicksilver) {
+    engine {
+        <span class="tok-c">// the engine's own line per call that HTTP/3 could have served, into your logging</span>
+        observability { logger = <span class="tok-k">object</span> : KuicksilverLogger {
+            <span class="tok-k">override</span> <span class="tok-k">fun</span> isEnabled(level: LogLevel) = level &gt;= LogLevel.Info
+            <span class="tok-k">override</span> <span class="tok-k">fun</span> log(level: LogLevel, message: String, cause: Throwable?) = logLine(<span class="tok-s">"$level $message"</span>)
+        } }
+        <span class="tok-c">// the HTTP/3 failure itself, when it happens; why the call did not use HTTP/3 is on the response</span>
+        observability { eventListener = <span class="tok-k">object</span> : KuicksilverEventListener() {
+            <span class="tok-k">override</span> <span class="tok-k">fun</span> fallback(request: HttpRequestData, cause: Throwable) = logLine(<span class="tok-s">"HTTP/3 failed for ${request.url.host}: $cause"</span>)
+        } }
+    }
+    <span class="tok-c">// one line per response: the protocol and why</span>
+    install(createClientPlugin(<span class="tok-s">"ProtocolLog"</span>) {
+        onResponse { response -&gt;
+            <span class="tok-k">val</span> d = response.kuicksilverDiagnostics ?: <span class="tok-k">return</span><span class="tok-a">@onResponse</span>
+            logLine(<span class="tok-s">"${response.call.request.url} -&gt; ${d.protocol} (${d.reason}, fallback=${d.fallback}, h3Failure=${d.h3Failure})"</span>)
+        }
+    })
+}
+</code></pre>
+<p>The first call to a new origin in <code>Auto</code> mode logs <code>https://example.com/ -&gt; HTTP/2.0 (NoAlternative, fallback=NoAlternative, h3Failure=null)</code>; a later one over HTTP/3 <code>-&gt; HTTP/3.0 (...)</code> with <code>fallback=null</code>. <code>response.call.request.url</code> carries
+the query: log <code>encodedPath</code> instead when queries hold tokens.</p>
+<p>A call that fails has no response: its exception carries the diagnostics instead (<a href="#why-did-this-call-fail">Why did this call
+fail?</a>). When both the HTTP/3 and the TCP setups failed, the TCP failure is thrown
+with the HTTP/3 one in <code>suppressed</code>. The diagnostics live as long as the response (they are one of its call's
+attributes); the engine keeps no copy of the HTTP/3 failure, and a broken mark remembers only its <code>FallbackReason</code>. Read
+them from the response: the engine puts a new object into the request's attributes when the call reaches it and fills it
+as the call goes, so code that looks at the request earlier (a listener during the call, a plugin running after a
+redirect copied the previous request's attributes) sees incomplete or stale ones; when an interceptor sends one request
+builder through the engine twice, each engine call gets its own object.</p>
+<h2 id="which-connection-served-this-call">Which connection served this call? <a class="anchor" href="#which-connection-served-this-call" aria-label="Link to this section">#</a></h2>
+<p>Since 0.3.0 the diagnostics also name the connection (experimental): <code>connection</code> is a <code>QuicConnectionSnapshot</code> for a
+call over HTTP/3 and a <code>TcpConnectionSnapshot</code> for HTTP/2 and HTTP/1.1, both with the <code>transport</code>, the <code>protocol</code>, the
+<code>localAddress</code> and <code>remoteAddress</code> (the proxy's through one) and whether the call <code>reused</code> a connection that was open
+before it. <code>transport</code> on the diagnostics themselves says <code>Quic</code> or <code>Tcp</code>.</p>
+<ul>
+<li><code>QuicConnectionSnapshot</code> names the connection by its <code>connectionId</code>, the <code>ConnectionInfo.id</code> the
+<code>observability { connectionListener }</code> hears (the connection's name for its whole life, and of its qlog trace); the active
+<code>path</code> and all <code>paths</code> with the connection IDs on each (<a href="quic.html#observability">QUIC: Observability</a>); <code>smoothedRtt</code>,
+<code>minRtt</code> and <code>rttVariation</code>; and <code>pathChanges</code>, the moves to another path (migrations, NAT rebindings, the server's
+preferred address) between the moment this call took the connection and the snapshot; and the QUIC <code>version</code> the
+handshake settled, <code>VersionProfile.V1</code> or <code>V2</code> (RFC 9369), which can differ from the one the client offered first
+when both sides allow both (<a href="quic.html#configuration">QUIC: Configuration</a>). It is plain data, no handle:
+neither a response nor an exception that carries the diagnostics keeps the connection in memory (for the live
+connection, join <code>connectionId</code> with what the listener hears). From the response head until the call ends, each read
+of <code>connection</code> takes a snapshot of the live connection; when the call ends — its body read or the response released,
+which is after <code>execute { }</code> returned or <code>bodyAsText()</code> read it all — one last snapshot is taken and kept, so a call
+read afterwards shows the RTT of its end and every move during its download. Calls that share a connection share its
+moves: one during two calls counts for both.</li>
+<li><code>TcpConnectionSnapshot</code> has the <code>alpn</code> the server chose, whether the connection is <code>secure</code> and goes <code>viaProxy</code>.</li>
+</ul>
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-k">val</span> d =
+    client.prepareGet(url).execute { response -&gt;
+        response.bodyAsChannel().discard()
+        response.kuicksilverDiagnostics
+    }
+<span class="tok-k">val</span> c = d?.connection
+<span class="tok-k">if</span> (c <span class="tok-k">is</span> QuicConnectionSnapshot) {
+    println(<span class="tok-s">"HTTP/3 ${c.connectionId}: path #${c.path?.id?.value} ${c.localAddress}, srtt ${c.smoothedRtt}, ${c.pathChanges} moves"</span>)
+} <span class="tok-k">else</span> <span class="tok-k">if</span> (c <span class="tok-k">is</span> TcpConnectionSnapshot) {
+    println(<span class="tok-s">"${c.protocol} to ${c.remoteAddress} (${c.alpn}), reused=${c.reused}"</span>)
+}
+</code></pre>
+<p>What it costs per call, nothing per packet: an HTTP/3 call keeps one small handle while it runs and makes one snapshot
+at its end (a statistics read and two objects), plus one per read of <code>connection</code> during the call; a TCP call makes one
+snapshot per connection it is sent on; a TCP setup that dials tracks its progress in one more object. The
+connection IDs in <code>path</code> are linkable identifiers: show them in your own app's diagnostic screens, but do not send them
+elsewhere (see <code>PathInfo</code>); the snapshots' <code>toString()</code> leaves them out, and the engine never logs them.</p>
+<h2 id="why-did-this-call-fail">Why did this call fail? <a class="anchor" href="#why-did-this-call-fail" aria-label="Link to this section">#</a></h2>
+<p>The exception of a failed call carries its diagnostics (experimental, since 0.3.0): <code>e.kuicksilverDiagnostics</code> (on the
+exception or one of its causes) is the call's <code>ProtocolDiagnostics</code>, which the request's attributes held while it ran.</p>
+<ul>
+<li><code>transport</code> is the transport the thrown failure came from: <code>Quic</code> (an HTTP/3 failure: <code>H3Only</code>, or a request HTTP/3
+had sent and could not fall back) or <code>Tcp</code> (HTTP/1.1 or HTTP/2, after a fallback or a lost race too); null only when
+the call failed before it tried either (a configuration the request cannot use).</li>
+<li><code>h3Failure</code> is HTTP/3's failure when TCP came after it, whether TCP then failed or not; <code>fallback</code> classifies it.</li>
+<li><code>connection</code> is the connection the failure came from, when one was up: a <code>TcpConnectionSnapshot</code> with a null
+<code>protocol</code> when its TLS handshake failed.</li>
+<li><code>connectFailures</code> lists every connection setup that failed for the call, in order: each a <code>ConnectFailure</code> with the
+<code>transport</code>, the <code>stage</code> (<code>TcpConnect</code>, <code>ProxyHandshake</code>, <code>TlsHandshake</code>, <code>QuicHandshake</code>, or a wait below), the <code>address</code> tried and the
+<code>cause</code>. A TLS 1.2-only server's answer to this client's TLS 1.3 ClientHello, for example, is a <code>TlsHandshake</code> failure
+whose cause is a <code>TlsException.AlertReceived</code> with <code>description = &quot;protocol_version&quot;</code>. A QUIC failure says how far the
+handshake got (<code>quicProgress</code>: <code>NoPacketReceived</code> — UDP blocked or the server silent — or <code>HandshakeStarted</code>) and
+names the connection by its <code>connectionId</code> (the <code>ConnectionInfo.id</code> the <code>connectionListener</code> and qlog use). The
+connect timeout is a failure too: one per attempt it cut short, at the step it was in (<code>TcpConnect</code>, <code>TlsHandshake</code>,
+<code>QuicHandshake</code>...), with the call's <code>ConnectTimeoutException</code> as the cause, or one without an address naming what
+the time went to before any address was tried: <code>NameLookup</code>, <code>PoolWait</code> (every connection slot of the route,
+<code>maxConnectionsPerRoute</code>, in use) or <code>H2DialWait</code> (another request's HTTP/2 connect to the route). Attempts the engine cancelled because another won (the
+address race, the HTTP/3 and TCP race) are not failures. With <code>earlyData</code>, a handshake that fails after the request
+went out in 0-RTT is reported when it fails, which may be after the call ended.</li>
+</ul>
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-k">try</span> {
+    client.get(url)
+} <span class="tok-k">catch</span> (e: Exception) {
+    <span class="tok-k">val</span> d = e.kuicksilverDiagnostics
+    <span class="tok-k">val</span> over =
+        <span class="tok-k">when</span> (d?.transport) {
+            Transport.Quic -&gt; <span class="tok-s">"QUIC"</span>
+            Transport.Tcp -&gt; <span class="tok-s">"TCP"</span>
+            <span class="tok-k">null</span> -&gt; <span class="tok-s">"no transport"</span>
+        }
+    println(<span class="tok-s">"failed over $over: $e; HTTP/3 before it: ${d?.h3Failure}"</span>)
+    d?.connectFailures?.forEach { f: ConnectFailure -&gt; println(<span class="tok-s">"  ${f.stage} to ${f.address}: ${f.cause}"</span>) }
+}
+</code></pre>
+<p>The event listener hears the same as it happens: <code>connectFailed(request, failure)</code> once per failed setup (also for a
+call that then succeeded another way), and in <code>callFailed(request, cause)</code> the request's attributes still hold the
+call's diagnostics (<code>request.attributes[KuicksilverDiagnosticsKey]</code>; the engine removes them once <code>callFailed</code> returned).
+The engine attaches the diagnostics to the exception as a suppressed <code>FailureDiagnostics</code> whose message is one line —
+<code>kuicksilver: failed over TCP; HTTP/3 failed first: Timeout (HandshakeTimeout); setups failed: QuicHandshake, TlsHandshake</code> — with types and stages only, never a URL, host, address or connection ID; on the JVM and Android it has no
+stack of its own, so a printed stack trace gains that one line. Ktor's request timeout (<code>HttpTimeout</code>) cancels the call
+with its <code>HttpRequestTimeoutException</code>, the exception Ktor then throws, and that one carries the diagnostics. A call the
+application cancels carries none; <code>callFailed</code> has the request's own diagnostics then. A connection's failure reaches
+every request on the connection, and the connection listener, as one instance: the engine never puts a call's
+diagnostics on that instance. A call that fails with it in the engine throws its own copy (same type, fields and cause)
+carrying its diagnostics, and <code>callFailed</code> gets that copy; a call that meets it later, reading its response body, gets the instance itself, which carries
+none (the body's failure comes after the call's end), as does the <code>ConnectionLost</code> that <code>onClosed</code> hears.</p>
+<p><a id="who-ended-the-connection"></a>
+<strong>Who ended the connection</strong> (experimental, 0.3.0). When the TCP connection under an HTTP/1.1 or HTTP/2 call ended, a
+<code>ConnectionEndedException</code> (package <code>io.kuicksilver.io</code>) among the exception's causes says who ended it, so a test
+harness or an app need not match messages:</p>
+<ul>
+<li><code>PeerClosed</code>: the peer's FIN where more was expected. Over HTTP/2 the connection's input ended; over HTTP/1.1 the
+response was cut (no response, a head without its empty line, a body short of its <code>Content-Length</code> or chunked framing),
+where the exception is the <code>EOFException</code> it always was, with <code>PeerClosed</code> as its cause.</li>
+<li><code>PeerUnresponsive</code>: an HTTP/2 PING unanswered (the <code>pingInterval</code> keepalive or a pooled connection's health check),
+or the socket timeout, or a WebSocket's connect timeout, expired while the whole request was out and only the
+server's answer was awaited. While the request was still going out (a request body the application produces slowly)
+the cut is a plain <code>IOException</code>: nothing says whose side stalled.</li>
+<li><code>LocalClose</code>: this client closed or aborted the connection, or read or wrote after that (<code>Socket closed</code>, <code>The connection was aborted</code>; over TLS <code>the TLS socket is closed: nothing more is read</code>, <code>... nothing more is written</code>),
+whatever the timing: never a raw coroutine cancellation. One exception on the write side: a TLS write channel already
+attached when <code>close()</code> begins is closed in order, so that what was queued still goes out, and a write after that fails
+like one on any closed channel (<code>ClosedWriteChannelException</code> without a cause); a write channel opened after the close
+began, or one an abort ends, fails with <code>LocalClose</code>.</li>
+</ul>
+<p>A reset is not typed: it stays the platform's exception (a <code>SocketException</code> on the JVM and Android, the receive error
+on Kotlin/Native), as does any other failure of the socket. An HTTP/2 call usually fails with
+<code>Http2Exception.ConnectionClosed</code> whose cause is one of these:
+<code>generateSequence(e) { it.cause }.filterIsInstance&lt;ConnectionEndedException&gt;().firstOrNull()</code>. They are <code>IOException</code>s
+with the messages they always had, so existing <code>catch</code> blocks and log matches still work. A QUIC connection's end is a
+<code>QuicException.ConnectionLost</code> with its <code>initiator</code> instead, a TLS failure a <code>TlsException</code>, a timeout the call sees
+Ktor's <code>ConnectTimeoutException</code> or <code>SocketTimeoutException</code>.</p>
+
+<nav class="pager" aria-label="Previous and next page"><a rel="prev" href="zero-rtt.html"><span>Previous</span>0-RTT</a><a rel="next" href="troubleshooting.html"><span>Next</span>Troubleshooting</a></nav>
+</main><aside class="toc"><nav aria-labelledby="toc-title"><p class="title" id="toc-title">On this page</p><ul><li class="h2"><a href="#why-did-this-request-not-use-http3">Why did this request not use HTTP/3?</a></li><li class="h2"><a href="#which-connection-served-this-call">Which connection served this call?</a></li><li class="h2"><a href="#why-did-this-call-fail">Why did this call fail?</a></li></ul></nav></aside></div>
+<script>
+(function () {
+  "use strict";
+  var d = document, b = d.body, each = function (s, f) { Array.prototype.forEach.call(d.querySelectorAll(s), f); };
+  var say = function (k, f) { return b.getAttribute("data-" + k) || f; };
+  if (navigator.clipboard) each("main pre", function (pre) {
+    var wrap = d.createElement("div"), btn = d.createElement("button");
+    wrap.className = "codeblock"; pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
+    btn.type = "button"; btn.className = "copy"; btn.setAttribute("aria-live", "polite"); btn.textContent = say("copy", "Copy");
+    btn.addEventListener("click", function () {
+      navigator.clipboard.writeText((pre.querySelector("code") || pre).textContent.replace(/\n$/, "")).then(function () {
+        btn.textContent = say("copied", "Copied");
+        setTimeout(function () { btn.textContent = say("copy", "Copy"); }, 1500);
+      });
+    });
+    wrap.appendChild(btn);
+  });
+  each("main h2[id], main h3[id]", function (h) {
+    if (h.querySelector(".anchor")) return;
+    var a = d.createElement("a");
+    a.className = "anchor"; a.href = "#" + h.id; a.setAttribute("aria-label", say("anchor", "Link to this section")); a.textContent = "#";
+    h.appendChild(d.createTextNode(" ")); h.appendChild(a);
+  });
+  var side = d.querySelector("details.sidebar");
+  if (side && window.matchMedia) {
+    // closed on a phone; opened again when the window grows past it (its summary is hidden there)
+    var narrow = window.matchMedia("(max-width: 760px)");
+    side.open = !narrow.matches;
+    var follow = function (e) { side.open = !e.matches; };
+    if (narrow.addEventListener) narrow.addEventListener("change", follow); else if (narrow.addListener) narrow.addListener(follow);
+  }
+  d.addEventListener("click", function (e) {
+    each("details.versions[open]", function (v) { if (!v.contains(e.target)) v.open = false; });
+  });
+  d.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") each("details.versions[open]", function (v) { v.open = false; v.querySelector("summary").focus(); });
+  });
+  var box = d.getElementById("ksl-search");
+  if (!box) return;
+  var input = d.getElementById("ksl-q"), out = d.getElementById("ksl-results"), root = box.getAttribute("data-root");
+  var index = null, loading = false;
+  box.hidden = false;
+  function show(on) { out.hidden = !on; input.setAttribute("aria-expanded", on ? "true" : "false"); }
+  function load() {
+    if (index || loading) return;
+    loading = true;
+    var s = d.createElement("script");
+    s.src = box.getAttribute("data-index");
+    s.onload = function () { index = window.kslSearchIndex || []; run(); };
+    s.onerror = function () { index = []; run(); };
+    d.head.appendChild(s);
+  }
+  function score(terms, strong, weak, extra) {
+    var s = 0;
+    for (var i = 0; i < terms.length; i++) {
+      var w = terms[i];
+      if (strong.indexOf(w) >= 0) s += 10; else if (extra && extra(w)) s += 3; else if (weak.indexOf(w) >= 0) s += 1; else return 0;
+    }
+    return s;
+  }
+  function run() {
+    var terms = input.value.toLowerCase().split(/\s+/).filter(Boolean), hits = [];
+    out.textContent = "";
+    if (!terms.length) return show(false);
+    index.forEach(function (p) {
+      var t = p.t.toLowerCase(), hs = p.h.map(function (h) { return h[1].toLowerCase(); });
+      var s = score(terms, t, (p.x || "").toLowerCase(), function (w) { return hs.some(function (h) { return h.indexOf(w) >= 0; }); });
+      if (s) hits.push({ s: s + 0.5, u: p.u, t: p.t, sub: "" });
+      p.h.forEach(function (h, j) {
+        var hsc = score(terms, hs[j], t);
+        if (hsc > terms.length) hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] });
+      });
+    });
+    hits.sort(function (a, c) { return c.s - a.s || (a.t + a.sub < c.t + c.sub ? -1 : a.t + a.sub > c.t + c.sub ? 1 : 0); });
+    if (!hits.length) {
+      var none = d.createElement("p"); none.textContent = say("noresults", "No results"); out.appendChild(none); return show(true);
+    }
+    var ul = d.createElement("ul");
+    hits.slice(0, 12).forEach(function (h) {
+      var li = d.createElement("li"), a = d.createElement("a"), st = d.createElement("strong");
+      a.href = root + h.u; st.textContent = h.t; a.appendChild(st);
+      if (h.sub) { var sub = d.createElement("span"); sub.className = "sub"; sub.textContent = h.sub; a.appendChild(sub); }
+      li.appendChild(a); ul.appendChild(li);
+    });
+    out.appendChild(ul); show(true);
+  }
+  input.addEventListener("focus", load);
+  input.addEventListener("input", function () { if (index) run(); else load(); });
+  input.addEventListener("keydown", function (e) {
+    var first = out.hidden ? null : out.querySelector("a");
+    if (e.key === "ArrowDown" && first) { e.preventDefault(); first.focus(); }
+    else if (e.key === "Enter" && first) { e.preventDefault(); location.href = first.href; }
+    else if (e.key === "Escape") { input.value = ""; show(false); }
+  });
+  out.addEventListener("keydown", function (e) {
+    var links = Array.prototype.slice.call(out.querySelectorAll("a")), i = links.indexOf(d.activeElement);
+    if (e.key === "ArrowDown" && i < links.length - 1) { e.preventDefault(); links[i + 1].focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); (i > 0 ? links[i - 1] : input).focus(); }
+    else if (e.key === "Escape") { show(false); input.focus(); }
+  });
+  d.addEventListener("click", function (e) { if (!box.contains(e.target)) show(false); });
+  d.addEventListener("keydown", function (e) {
+    var t = e.target.tagName;
+    if (e.key === "/" && t !== "INPUT" && t !== "TEXTAREA" && !e.target.isContentEditable) { e.preventDefault(); input.focus(); }
+  });
+})();
+</script>
+</body>
+</html>

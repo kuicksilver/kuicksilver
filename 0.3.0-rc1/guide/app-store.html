@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS) - Kuicksilver 0.3.0-rc1</title>
+<style>
+:root { --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --code: #f6f8fa; --link: #0969da; --hi: #ddf4ff;
+  --k: #cf222e; --s: #0a3069; --c: #6e7781; --n: #0550ae; --a: #8250df; --p: #953800; --v: #116329; --t: #116329; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --code: #151b23; --link: #4493f8; --hi: #12263f;
+    --k: #ff7b72; --s: #a5d6ff; --c: #9198a1; --n: #79c0ff; --a: #d2a8ff; --p: #ffa657; --v: #7ee787; --t: #7ee787; }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI",
+  "Noto Sans", Helvetica, Arial, sans-serif; }
+a { color: var(--link); }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.skip { position: absolute; left: -9999px; top: 8px; z-index: 30; background: var(--bg); padding: 8px 12px; border: 2px solid var(--link); }
+.skip:focus { left: 16px; }
+header { border-bottom: 1px solid var(--line); padding: 10px 16px; display: flex; gap: 8px 16px; flex-wrap: wrap; align-items: center; }
+header .name { font-weight: 600; font-size: 18px; color: var(--fg); text-decoration: none; }
+header .version, details.versions summary { color: var(--muted); font-size: 14px; border: 1px solid var(--line);
+  border-radius: 6px; padding: 1px 8px; }
+header nav.site { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+header nav.site a { text-decoration: none; }
+header nav.site a[aria-current] { color: var(--fg); font-weight: 600; }
+details.versions { position: relative; }
+details.versions summary { cursor: pointer; }
+details.versions ul { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 240px; max-height: 70vh;
+  overflow: auto; margin: 0; padding: 4px 0; list-style: none; background: var(--bg); border: 1px solid var(--line);
+  border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+details.versions li a { display: flex; gap: 8px; align-items: center; padding: 4px 12px; text-decoration: none; }
+details.versions li a[aria-current] { background: var(--hi); font-weight: 600; }
+details.versions li.all { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
+.badge { font-size: 12px; line-height: 1.5; border: 1px solid currentColor; border-radius: 999px; padding: 0 8px; white-space: nowrap; }
+.badge.final { color: #1a7f37; } .badge.prerelease { color: #9a6700; } .badge.dev { color: #8250df; }
+.badge.snapshot { color: var(--muted); } .badge.latest { color: var(--link); }
+@media (prefers-color-scheme: dark) { .badge.final { color: #3fb950; } .badge.prerelease { color: #d29922; } .badge.dev { color: #bc8cff; } }
+.search { position: relative; margin-left: auto; }
+.search input { font: inherit; font-size: 14px; width: 240px; max-width: 100%; padding: 4px 8px; color: var(--fg);
+  background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.results { position: absolute; z-index: 20; right: 0; top: calc(100% + 4px); width: min(480px, 92vw); max-height: 70vh;
+  overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+.results ul { list-style: none; margin: 0; padding: 4px 0; }
+.results a { display: block; padding: 6px 12px; color: var(--fg); text-decoration: none; }
+.results a:hover, .results a:focus { background: var(--hi); }
+.results .sub { display: block; color: var(--muted); font-size: 90%; }
+.results p { margin: 0; padding: 8px 12px; color: var(--muted); }
+.layout { display: flex; max-width: 1440px; margin: 0 auto; }
+nav.pages { flex: 0 0 250px; padding: 16px; border-right: 1px solid var(--line); position: sticky; top: 0; align-self: flex-start;
+  max-height: 100vh; overflow: auto; font-size: 15px; }
+nav.pages summary { display: none; }
+nav.pages details:not([open]) > summary { display: list-item; cursor: pointer; font-weight: 600; }
+nav.pages ul { list-style: none; padding: 0; margin: 0; }
+nav.pages li { margin: 2px 0; }
+nav.pages a { display: block; padding: 2px 8px; border-radius: 4px; text-decoration: none; overflow-wrap: anywhere; }
+nav.pages a[aria-current], nav.pages .current a { background: var(--hi); color: var(--fg); font-weight: 600; }
+nav.pages .group { display: block; margin: 16px 0 4px; padding: 0 8px; font-size: 12px; font-weight: 600; letter-spacing: .04em;
+  text-transform: uppercase; color: var(--muted); }
+main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; overflow-wrap: break-word; }
+main.landing { max-width: 960px; margin: 0 auto; }
+aside.toc { flex: 0 0 230px; padding: 24px 16px; position: sticky; top: 0; align-self: flex-start; max-height: 100vh;
+  overflow: auto; font-size: 14px; }
+aside.toc .title { font-weight: 600; margin: 0 0 8px; }
+aside.toc ul { list-style: none; padding: 0; margin: 0; }
+aside.toc li.h3 { padding-left: 12px; }
+aside.toc a { display: block; padding: 2px 0; color: var(--muted); text-decoration: none; overflow-wrap: anywhere; }
+aside.toc a:hover { color: var(--link); }
+pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 85%; }
+pre { background: var(--code); padding: 12px 16px; overflow-x: auto; border-radius: 6px; }
+pre code { font-size: inherit; }
+:not(pre) > code { background: var(--code); padding: 0.1em 0.3em; border-radius: 4px; }
+.codeblock { position: relative; }
+.copy { position: absolute; top: 6px; right: 6px; font-family: inherit; font-size: 12px; line-height: 1.5; padding: 2px 8px; color: var(--muted); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 4px; cursor: pointer; opacity: 0; }
+.codeblock:hover .copy, .copy:focus { opacity: 1; }
+@media (hover: none) { .copy { opacity: 1; } }
+.tok-k { color: var(--k); } .tok-s { color: var(--s); } .tok-c { color: var(--c); font-style: italic; } .tok-n { color: var(--n); }
+.tok-a { color: var(--a); } .tok-p { color: var(--p); } .tok-v { color: var(--v); } .tok-t { color: var(--t); }
+table { border-collapse: collapse; display: block; overflow-x: auto; }
+th, td { border: 1px solid var(--line); padding: 6px 12px; vertical-align: top; }
+th { text-align: left; }
+blockquote { margin: 0; padding: 0 16px; color: var(--muted); border-left: 4px solid var(--line); }
+li.task { list-style: none; }
+h1, h2, h3 { line-height: 1.25; }
+h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
+.anchor { margin-left: 6px; color: var(--muted); text-decoration: none; opacity: 0; }
+h2:hover .anchor, h3:hover .anchor, h4:hover .anchor, .anchor:focus { opacity: 1; }
+nav.pager { display: flex; gap: 16px; margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line); }
+nav.pager a { flex: 1 1 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; text-decoration: none; overflow-wrap: anywhere; }
+nav.pager a span { display: block; font-size: 12px; color: var(--muted); }
+nav.pager a[rel=next] { text-align: right; margin-left: auto; }
+.pitch { font-size: 20px; color: var(--muted); }
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 24px; }
+.button { display: inline-block; padding: 8px 16px; border: 1px solid var(--line); border-radius: 6px; font-weight: 600; text-decoration: none; }
+.button.primary { background: var(--link); border-color: var(--link); color: var(--bg); }
+.snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px 16px; }
+@media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } }
+@media (max-width: 1100px) { aside.toc { display: none; } }
+@media (max-width: 760px) { .layout { display: block; }
+  nav.pages { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--line); }
+  nav.pages summary { display: list-item; cursor: pointer; font-weight: 600; }
+  main { padding: 16px; } .search { margin-left: 0; width: 100%; } .search input { width: 100%; } }
+</style>
+</head>
+<body data-copy="Copy" data-copied="Copied" data-noresults="No results" data-anchor="Link to this section">
+<a class="skip" href="#content">Skip to content</a>
+<header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>0.3.0-rc1</summary><ul><li><a href="../../dev/guide/app-store.html"><span>dev</span><span class="badge dev">dev</span></a></li><li><a href="../../0.3.0-rc1/guide/app-store.html" aria-current="true"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><a href="../guide/index.html" aria-current="true">Guide</a><a href="../api/index.html">API reference</a><!--ksl:verify--><a href="../verify/index.html">How we verify</a><!--/ksl:verify--><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div></header>
+<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html" aria-current="page">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html">Configuration reference</a></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
+<h1 id="publishing-an-app-that-uses-kuicksilver-app-store-mac-app-store-notarized-macos">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</h1>
+<p><strong>What this page is for.</strong> It tells the owner of an iOS, Mac App Store or notarized macOS app that embeds Kuicksilver what
+to answer Apple (export compliance, privacy manifest, App Review) and what to file with the U.S. export authority, with
+templates to copy.</p>
+<p><strong>Before you start</strong></p>
+<ul>
+<li>Your app links Kuicksilver: the klibs <code>io.kuicksilver:kuicksilver-http3</code>, <code>-quic</code> or <code>-ktor-client</code> (version <code>0.3.0</code> or
+newer), or <code>Kuicksilver.xcframework</code> through the Swift package <code>kuicksilver-swift</code> (from 0.3.0;
+<a href="ios.html#choosing-how-to-consume-it">iOS: Choosing how to consume it</a>).</li>
+<li>Minimum OS versions: iOS 15; macOS 12 (Kotlin/Native) or macOS 11 (JVM) (<a href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0-rc1/docs/stability.md#platforms">Platforms</a>).</li>
+<li>You can open your app in App Store Connect and edit its <code>Info.plist</code>.</li>
+</ul>
+<p><strong>How to use this page.</strong> This is a procedure, not an API: work through sections 1 to 6 in order, then copy what you
+need from <a href="#templates">Templates</a>. The iOS build itself is in <a href="ios.html">iOS</a>.</p>
+<p>This page walks through what Apple and the U.S. export rules ask of an app that embeds Kuicksilver, and ends with
+templates you can copy and fill in. The iOS build itself (frameworks, privacy manifest, size, device checks) is in
+<a href="ios.html">ios.md</a>.</p>
+<blockquote>
+<p><strong>Not legal advice.</strong> Export classification and the answers you give Apple are the app owner's decision and
+responsibility. This page summarises the sources as of 2026-10-13 and links them; check them, and ask counsel when
+the stakes are real. The project cannot classify your app for you.</p>
+</blockquote>
+<p>Sources used: Apple, <a href="https://developer.apple.com/documentation/security/complying-with-encryption-export-regulations">Complying with encryption export regulations</a>,
+<a href="https://developer.apple.com/help/app-store-connect/manage-app-information/overview-of-export-compliance/">Overview of export compliance</a>,
+<a href="https://developer.apple.com/help/app-store-connect/reference/app-information/export-compliance-documentation-for-encryption/">Export compliance documentation for encryption</a>,
+<a href="https://developer.apple.com/documentation/bundleresources/information-property-list/itsappusesnonexemptencryption"><code>ITSAppUsesNonExemptEncryption</code></a>,
+the App Store Connect API <a href="https://developer.apple.com/documentation/appstoreconnectapi/appencryptiondeclaration/attributes-data.dictionary"><code>AppEncryptionDeclaration</code> attributes</a>
+(the same questions the web form asks), <a href="https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api">required reason API</a>;
+the EAR as published in the eCFR: <a href="https://www.ecfr.gov/current/title-15/subtitle-B/chapter-VII/subchapter-C/part-740/section-740.17">15 CFR 740.17</a>
+(License Exception ENC) and <a href="https://www.ecfr.gov/current/title-15/part-742">Supplement No. 8 to Part 742</a>
+(self-classification report); BIS, <a href="https://www.bis.gov/learn-support/encryption-controls">encryption controls</a>.</p>
+<h2 id="1-export-compliance">1. Export compliance <a class="anchor" href="#1-export-compliance" aria-label="Link to this section">#</a></h2>
+<p><strong>Why Kuicksilver counts as non-exempt encryption.</strong> Apple treats encryption that is part of its operating systems
+(HTTPS through <code>URLSession</code>, for example) as typically exempt from export documentation, and other encryption as not.
+Kuicksilver ships its own TLS 1.3 (OpenSSL 4.1, statically linked) to secure QUIC, so an app that links it &quot;implements
+standard encryption algorithms instead of, or in addition to, using or accessing the encryption in Apple's operating
+systems&quot;. Only standard, published algorithms are used (no proprietary cryptography).</p>
+<p><strong><code>ITSAppUsesNonExemptEncryption</code>.</strong> Without this Info.plist key, App Store Connect asks the encryption questions for
+every build you upload (TestFlight builds show &quot;Missing Compliance&quot; until answered). With Kuicksilver linked, set it to
+<code>true</code>. <code>false</code> means &quot;no encryption, or only exempt encryption&quot;, which is not the case for a Kuicksilver app even if
+you only use it as a client. If App Store Connect issues a code after reviewing uploaded documentation, add it as
+<code>ITSEncryptionExportComplianceCode</code>.</p>
+<p><strong>What App Store Connect asks.</strong> The questionnaire records, in order (the field names are those of the API):</p>
+<ol>
+<li>Does the app use, contain or incorporate cryptography? (<code>usesEncryption</code>)</li>
+<li>Is it exempt based on its use of encryption and availability? (<code>exempt</code>)</li>
+<li>Does it implement proprietary encryption algorithms? (<code>containsProprietaryCryptography</code>)</li>
+<li>Does it implement standard encryption algorithms instead of, or in addition to, the encryption in Apple's operating
+systems? (<code>containsThirdPartyCryptography</code>)</li>
+<li>Will it be distributed on the App Store in France? (<code>availableOnFrenchStore</code>)</li>
+</ol>
+<p>Apple's documentation table then says what to upload: encryption limited to the operating system needs nothing; an
+&quot;industry standard algorithm, not provided within the Apple operating system&quot; needs the <strong>French encryption
+declaration</strong>, and only if you distribute in France; proprietary algorithms additionally need a CCATS from BIS (not
+the case with Kuicksilver). The French declaration is filed with ANSSI; App Store Connect takes the resulting document
+under App Information &gt; App Encryption Documentation, and Apple says it reviews it in about two business days.</p>
+<p><strong>The usual U.S. path.</strong> An app that uses standard cryptography to secure its own communication and is sold or given
+away to the general public is normally a &quot;mass market&quot; item: it is exported under License Exception ENC,
+15 CFR 740.17(b)(1), and after self-classification is classified <strong>5D992.c</strong> (mass-market software), &quot;removed from EI
+and NS controls&quot;. The annual <strong>self-classification report</strong> (740.17(e)(3), format in Supplement No. 8 to Part 742)
+applies to mass-market <em>components</em> and certain &quot;executable software&quot; and to items that stay in 5x002; a finished
+mass-market app is outside it, but the recordkeeping of part 762 applies (keep your classification reasoning). If you
+ship a <em>component</em> (for example an SDK built on Kuicksilver for other developers), the report can apply to you: see the
+template below. ENC never covers the embargoed destinations of Country Groups E:1/E:2.</p>
+<p><strong>Mac App Store</strong> uses the same App Store Connect questions and Info.plist keys. <strong>Notarized apps outside the store</strong>
+see no questionnaire, but the EAR applies to the export the same way.</p>
+<h2 id="2-why-the-app-uses-its-own-cryptography">2. Why the app uses its own cryptography <a class="anchor" href="#2-why-the-app-uses-its-own-cryptography" aria-label="Link to this section">#</a></h2>
+<p>App Review or a compliance contact may ask why the app does not use Apple's encryption. The answer is technical and
+short: QUIC needs a TLS 1.3 stack with an interface that Apple's TLS APIs do not offer. The texts in
+<a href="#3-why-non-apple-encryption">Templates</a> are ready to paste.</p>
+<h2 id="3-privacy-manifest">3. Privacy manifest <a class="anchor" href="#3-privacy-manifest" aria-label="Link to this section">#</a></h2>
+<p>Ship <a href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0-rc1/kuicksilver-native/apple/PrivacyInfo.xcprivacy"><code>kuicksilver-native/apple/PrivacyInfo.xcprivacy</code></a> or
+merge its entries into your app's manifest (the Maven artifacts do not carry the file; <a href="#6-privacy-manifest">template 6</a>
+below is the same manifest, ready to paste) (<a href="ios.html#privacy-manifest">ios.md, Privacy manifest</a> explains the audit):
+no tracking, no collected data, and one required-reason category, file timestamp APIs with reason <code>C617.1</code> (OpenSSL's
+file loaders and the key-log file check call <code>stat</code>/<code>fstat</code>/<code>lstat</code> on files inside the app container). Apple requires
+manifests on iOS, iPadOS, tvOS, visionOS and watchOS; a macOS app may carry the same file. Re-run
+<code>tools/check/ios-private-api.py</code> on your Release binary when you upgrade: it prints the required-reason APIs it finds
+(a single file; <a href="ios.html#checks">ios.md, Checks</a> says how to run it without the repository).</p>
+<h2 id="4-infoplist-and-entitlements">4. Info.plist and entitlements <a class="anchor" href="#4-infoplist-and-entitlements" aria-label="Link to this section">#</a></h2>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>When</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ITSAppUsesNonExemptEncryption</code></td>
+<td>always with Kuicksilver</td>
+<td><code>true</code></td>
+</tr>
+<tr>
+<td><code>ITSEncryptionExportComplianceCode</code></td>
+<td>only if App Store Connect gave you a code</td>
+<td>the code</td>
+</tr>
+<tr>
+<td><code>NSLocalNetworkUsageDescription</code></td>
+<td>the app talks to LAN devices (a server on the phone, LAN peers, discovery); iOS 14+, macOS 15+</td>
+<td>why, in the user's words</td>
+</tr>
+<tr>
+<td><code>NSBonjourServices</code></td>
+<td>the app advertises or browses Bonjour services</td>
+<td>e.g. <code>_myservice._udp</code></td>
+</tr>
+<tr>
+<td><code>com.apple.security.network.client</code> (macOS App Sandbox)</td>
+<td>any client: QUIC, HTTP/3, TLS</td>
+<td><code>true</code></td>
+</tr>
+<tr>
+<td><code>com.apple.security.network.server</code> (macOS App Sandbox)</td>
+<td>the app accepts connections: a QUIC endpoint with <code>server</code>, the Ktor server engine</td>
+<td><code>true</code></td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>iOS apps have no network entitlements; App Transport Security does not apply to Kuicksilver's own sockets.</li>
+<li><strong>Hardened runtime and notarization</strong> (macOS): no exception entitlements are needed. Kotlin/Native compiles ahead of
+time and allocates ordinary read-write memory; OpenSSL is built without dynamic engines or modules. Checked on
+2026-10-13 by signing a Kotlin/Native test binary of <code>kuicksilver-tls</code> with <code>codesign --options runtime</code> and no
+entitlements and running its handshake tests (11 passed). Do not add <code>com.apple.security.cs.allow-jit</code>,
+<code>allow-unsigned-executable-memory</code> or <code>disable-library-validation</code> for Kuicksilver.</li>
+<li>With the App Sandbox, test the signed, sandboxed build: a missing <code>network.server</code> shows up only when a peer
+connects.</li>
+</ul>
+<h2 id="5-do-you-need-your-own-crypto-at-all">5. Do you need your own crypto at all? <a class="anchor" href="#5-do-you-need-your-own-crypto-at-all" aria-label="Link to this section">#</a></h2>
+<p>If the app only needs an HTTP client, Ktor's <strong>Darwin engine</strong> runs on <code>URLSession</code>, which negotiates HTTP/3 by itself
+when the server advertises it (iOS 15 and macOS 12 or later) and uses the operating system's encryption: no
+non-exempt encryption, no French declaration, no OpenSSL in the binary. Choose Kuicksilver when you need what
+<code>URLSession</code> does not give you:</p>
+<ul>
+<li>a raw QUIC API: your own protocol over streams, QUIC datagrams (RFC 9221), stream priorities, connection migration
+under your control;</li>
+<li>a server (HTTP/3, QUIC, or TLS over TCP) inside the app;</li>
+<li>control over 0-RTT (opt-in, replay-safe methods only), TLS policy (pins, a private CA, TOFU) and transport settings;</li>
+<li>the same protocol stack and behaviour on Android, the JVM, Linux and Windows.</li>
+</ul>
+<h2 id="6-app-review">6. App Review <a class="anchor" href="#6-app-review" aria-label="Link to this section">#</a></h2>
+<ul>
+<li><strong>IPv6-only networks.</strong> Apple reviews apps on an IPv6-only network with NAT64/DNS64 and rejects apps that fail
+there. Bind <code>::</code>, connect by host name, never ship IPv4 literals. Test it with macOS Internet Sharing's NAT64 option
+(<a href="ios.html#device-checklist">ios.md, Device checklist</a>, item 5).</li>
+<li><strong>QUIC uses UDP</strong>, usually to port 443. Networks that block UDP fall back to nothing unless your app has a TCP path;
+say in the review notes what the reviewer should see if UDP is blocked.</li>
+<li><strong>Checklist before you submit:</strong>
+<ul>
+<li class="task"><input type="checkbox" disabled> <code>ITSAppUsesNonExemptEncryption = true</code>; the questionnaire answered once; French declaration uploaded if you
+distribute in France.</li>
+<li class="task"><input type="checkbox" disabled> Privacy manifest included; <code>ios-private-api.py</code> on the Release binary reports no non-public symbols and no
+required-reason API missing from the manifest.</li>
+<li class="task"><input type="checkbox" disabled> Another OpenSSL or BoringSSL in the app: nothing to do, Kuicksilver's OpenSSL symbols are renamed (the project's
+<code>tools/check/ios-symbols.sh</code> proves it for each release, <a href="ios.html#checks">ios.md, Checks</a>).</li>
+<li class="task"><input type="checkbox" disabled> Size impact measured from your app's linker map (the project's measurement, on the 0.2.0 code: about 3.4 MB
+for OpenSSL + Kuicksilver, about 5.6 MB with the Kotlin runtime in an app that has no other Kotlin;
+<a href="ios.html#size">ios.md, Size</a>).</li>
+<li class="task"><input type="checkbox" disabled> Tested on a device, Wi-Fi and cellular, and on NAT64.</li>
+<li class="task"><input type="checkbox" disabled> <code>NSLocalNetworkUsageDescription</code>/<code>NSBonjourServices</code> present if and only if the app uses the LAN.</li>
+<li class="task"><input type="checkbox" disabled> Review notes filled in (template below), with a test server the reviewer can reach without an account.</li>
+</ul>
+</li>
+</ul>
+<h2 id="templates">Templates <a class="anchor" href="#templates" aria-label="Link to this section">#</a></h2>
+<p>How to use them: copy a block, replace every <code>&lt;PLACEHOLDER&gt;</code>, delete the lines that do not apply. They describe a
+typical app that uses Kuicksilver for its network traffic with standard algorithms only; where your app differs (a
+server, an SDK for other developers, extra cryptography of your own) the notes say what changes. Not legal advice:
+the answers are yours to give.</p>
+<h3 id="1-app-store-connect-encryption-questions">1. App Store Connect encryption questions <a class="anchor" href="#1-app-store-connect-encryption-questions" aria-label="Link to this section">#</a></h3>
+<table>
+<thead>
+<tr>
+<th>Question</th>
+<th>Typical Kuicksilver app</th>
+<th>When the answer differs</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Does your app use, contain or incorporate cryptography?</td>
+<td><strong>Yes</strong></td>
+<td>never &quot;No&quot; while Kuicksilver is linked</td>
+</tr>
+<tr>
+<td>Is it exempt (based on its use of encryption and availability)?</td>
+<td><strong>No</strong></td>
+<td>Apple's exemptions cover encryption limited to the OS; Kuicksilver brings its own</td>
+</tr>
+<tr>
+<td>Does it implement any proprietary encryption algorithms?</td>
+<td><strong>No</strong> (TLS 1.3 and QUIC are IETF standards; OpenSSL implements published algorithms)</td>
+<td>&quot;Yes&quot; only if <em>your</em> code adds unpublished cryptography: then a CCATS from BIS is needed</td>
+</tr>
+<tr>
+<td>Does it implement standard encryption algorithms instead of, or in addition to, the encryption in Apple's operating systems?</td>
+<td><strong>Yes</strong></td>
+<td>same answer for a client, a server mode or both</td>
+</tr>
+<tr>
+<td>Will it be available on the App Store in France?</td>
+<td><strong>Yes / No</strong> (your choice)</td>
+<td>&quot;Yes&quot;: upload the French encryption declaration (ANSSI)</td>
+</tr>
+</tbody>
+</table>
+<h3 id="2-infoplist">2. Info.plist <a class="anchor" href="#2-infoplist" aria-label="Link to this section">#</a></h3>
+<pre><code class="language-xml"><span class="tok-c">&lt;!-- Export compliance: Kuicksilver embeds OpenSSL (TLS 1.3 for QUIC). See docs/guide/app-store.md. --&gt;</span>
+<span class="tok-t">&lt;key</span><span class="tok-t">&gt;</span>ITSAppUsesNonExemptEncryption<span class="tok-t">&lt;/key</span><span class="tok-t">&gt;</span>
+<span class="tok-t">&lt;true</span><span class="tok-t">/&gt;</span>
+<span class="tok-c">&lt;!-- Only after App Store Connect approved uploaded documentation and showed a code: --&gt;</span>
+<span class="tok-t">&lt;key</span><span class="tok-t">&gt;</span>ITSEncryptionExportComplianceCode<span class="tok-t">&lt;/key</span><span class="tok-t">&gt;</span>
+<span class="tok-t">&lt;string</span><span class="tok-t">&gt;</span><span class="tok-t">&lt;CODE</span> FROM APP STORE CONNECT<span class="tok-t">&gt;</span><span class="tok-t">&lt;/string</span><span class="tok-t">&gt;</span>
+
+<span class="tok-c">&lt;!-- Only if the app talks to devices on the local network: --&gt;</span>
+<span class="tok-t">&lt;key</span><span class="tok-t">&gt;</span>NSLocalNetworkUsageDescription<span class="tok-t">&lt;/key</span><span class="tok-t">&gt;</span>
+<span class="tok-t">&lt;string</span><span class="tok-t">&gt;</span><span class="tok-t">&lt;APP</span> NAME<span class="tok-t">&gt;</span> connects to <span class="tok-t">&lt;WHAT</span>, e.g. <span class="tok-s">"your camera / other phones running &lt;APP NAME&gt;"</span><span class="tok-t">&gt;</span> on your local network to <span class="tok-t">&lt;WHY</span><span class="tok-t">&gt;</span>.<span class="tok-t">&lt;/string</span><span class="tok-t">&gt;</span>
+<span class="tok-c">&lt;!-- Only if the app advertises or browses Bonjour services: --&gt;</span>
+<span class="tok-t">&lt;key</span><span class="tok-t">&gt;</span>NSBonjourServices<span class="tok-t">&lt;/key</span><span class="tok-t">&gt;</span>
+<span class="tok-t">&lt;array</span><span class="tok-t">&gt;</span>
+    <span class="tok-t">&lt;string</span><span class="tok-t">&gt;</span>_<span class="tok-t">&lt;SERVICE</span><span class="tok-t">&gt;</span>._udp<span class="tok-t">&lt;/string</span><span class="tok-t">&gt;</span>
+<span class="tok-t">&lt;/array</span><span class="tok-t">&gt;</span>
+</code></pre>
+<p>macOS App Sandbox (<code>&lt;APP NAME&gt;.entitlements</code>):</p>
+<pre><code class="language-xml"><span class="tok-t">&lt;key</span><span class="tok-t">&gt;</span>com.apple.security.app-sandbox<span class="tok-t">&lt;/key</span><span class="tok-t">&gt;</span>
+<span class="tok-t">&lt;true</span><span class="tok-t">/&gt;</span>
+<span class="tok-t">&lt;key</span><span class="tok-t">&gt;</span>com.apple.security.network.client<span class="tok-t">&lt;/key</span><span class="tok-t">&gt;</span>
+<span class="tok-t">&lt;true</span><span class="tok-t">/&gt;</span>
+<span class="tok-c">&lt;!-- Only if the app accepts connections (QUIC/HTTP/3 server): --&gt;</span>
+<span class="tok-t">&lt;key</span><span class="tok-t">&gt;</span>com.apple.security.network.server<span class="tok-t">&lt;/key</span><span class="tok-t">&gt;</span>
+<span class="tok-t">&lt;true</span><span class="tok-t">/&gt;</span>
+</code></pre>
+<h3 id="3-why-non-apple-encryption">3. Why non-Apple encryption <a class="anchor" href="#3-why-non-apple-encryption" aria-label="Link to this section">#</a></h3>
+<p>Long version (paste and adjust):</p>
+<blockquote>
+<p><APP NAME> by <COMPANY> uses QUIC (IETF RFC 9000 and RFC 9001) and HTTP/3 to <WHAT THE APP USES QUIC FOR>. QUIC
+builds its security on TLS 1.3 in a way that requires direct access to the TLS handshake: the QUIC implementation
+must receive the handshake messages for each encryption level separately, install the traffic secrets for each
+level itself, and carry QUIC transport parameters inside the TLS handshake. Apple's TLS interfaces (Security and
+Network frameworks) do not expose these steps to a third-party QUIC implementation, so the app includes the
+Kuicksilver library, which uses OpenSSL 4.1 as its TLS 1.3 implementation. Only standard, published algorithms
+are used: AES-GCM and ChaCha20-Poly1305 for encryption, X25519 and the X25519/ML-KEM hybrid for key exchange, ECDSA
+and RSA signature verification, and HKDF with SHA-2. The cryptography is used only to authenticate the
+servers the app connects to and to encrypt the app's own network traffic; it is not offered to users or other apps
+as a general-purpose encryption function. Server certificates are verified with Apple's trust evaluation (SecTrust)
+and the system trust store. The app contains no proprietary or non-standard cryptography.</p>
+</blockquote>
+<p>One line:</p>
+<blockquote>
+<p><APP NAME> implements QUIC/HTTP-3, which needs a TLS 1.3 stack Apple's APIs do not expose, so it embeds OpenSSL
+(standard algorithms only) solely to authenticate servers and encrypt its own network traffic.</p>
+</blockquote>
+<p>If the app also runs a server, add: &quot;The app can also accept connections from <WHO> on the local network, secured the
+same way.&quot;</p>
+<h3 id="4-app-review-notes">4. App Review notes <a class="anchor" href="#4-app-review-notes" aria-label="Link to this section">#</a></h3>
+<pre><code class="language-text">Network features: &lt;APP NAME&gt; uses QUIC and HTTP/3 (UDP, port &lt;443&gt;) to &lt;WHAT THE APP DOES OVER THE NETWORK&gt;.
+How to test: &lt;STEPS, e.g. &quot;open the Live tab; data from https://&lt;TEST SERVER&gt; appears within a few seconds&quot;&gt;.
+No account is needed. &lt;OR: Demo account: &lt;USER&gt; / &lt;PASSWORD&gt;.&gt;
+Test server: https://&lt;TEST SERVER&gt;:&lt;PORT&gt; is public and accepts the review device.
+If UDP is blocked on the review network, &lt;WHAT THE REVIEWER SEES, e.g. &quot;the app falls back to HTTPS over TCP&quot; or
+&quot;the status line shows 'QUIC unavailable on this network'&quot;&gt;.
+IPv6: the app connects by host name and works on IPv6-only (NAT64) networks; tested on &lt;DATE&gt;.
+Local network: &lt;ONLY IF USED: &quot;the Share tab serves a page to nearby devices; iOS asks for local network access the
+first time&quot;&gt;.
+Encryption: standard TLS 1.3 via the embedded Kuicksilver/OpenSSL library to secure the app's own traffic;
+ITSAppUsesNonExemptEncryption is set.
+</code></pre>
+<h3 id="5-annual-self-classification-report-only-if-it-applies">5. Annual self-classification report (only if it applies) <a class="anchor" href="#5-annual-self-classification-report-only-if-it-applies" aria-label="Link to this section">#</a></h3>
+<p>A finished mass-market app is normally outside 740.17(e)(3) (see section 1); the report is for mass-market
+components and certain executable software classified 5A992/5D992, and for items that stay in 5A002/5D002 after
+self-classification, exported under 740.17(b)(1). <strong>Verify with your counsel whether it applies to you.</strong> Format:
+Supplement No. 8 to Part 742, a <code>.csv</code> file whose first line is exactly the twelve headers below, one row per product,
+no empty cells, company columns repeated on every row.</p>
+<pre><code class="language-csv">PRODUCT NAME,MODEL NUMBER,MANUFACTURER,ECCN,AUTHORIZATION TYPE,ITEM TYPE,SUBMITTER NAME,TELEPHONE NUMBER,E-MAIL ADDRESS,MAILING ADDRESS,NON-U.S. COMPONENTS,NON-U.S. MANUFACTURING LOCATIONS
+&lt;PRODUCT NAME&gt;,&lt;VERSION OR N/A&gt;,SELF,5D992,MMKT,Mobility and mobile applications n.e.s.,&lt;COMPANY&gt;,&lt;PHONE&gt;,&lt;EMAIL&gt;,&lt;ADDRESS&gt;,&lt;YES/NO&gt;,&lt;CITY COUNTRY OR NONE&gt;
+</code></pre>
+<p><code>AUTHORIZATION TYPE</code> is <code>MMKT</code> for mass market or <code>ENC</code>; <code>ITEM TYPE</code> comes from the list in the supplement (for an
+SDK, &quot;Other (please specify)&quot; with a short description may fit better). Send it for each calendar year by
+<strong>February 1</strong> of the next year, by email to <code>crypt-supp8@bis.doc.gov</code> <strong>and</strong> <code>enc@nsa.gov</code>, subject
+&quot;self-classification report&quot;, stating the period covered and a contact. A product is reported once; in a year with no
+new products, an email saying nothing has changed is sent instead.</p>
+<h3 id="6-privacy-manifest">6. Privacy manifest <a class="anchor" href="#6-privacy-manifest" aria-label="Link to this section">#</a></h3>
+<pre><code class="language-xml">&lt;?xml <span class="tok-a">version</span>=<span class="tok-s">"1.0"</span> <span class="tok-a">encoding</span>=<span class="tok-s">"UTF-8"</span>?<span class="tok-t">&gt;</span>
+&lt;!DOCTYPE plist PUBLIC <span class="tok-s">"-//Apple//DTD PLIST 1.0//EN"</span> <span class="tok-s">"http://www.apple.com/DTDs/PropertyList-1.0.dtd"</span><span class="tok-t">&gt;</span>
+<span class="tok-t">&lt;plist</span> <span class="tok-a">version</span>=<span class="tok-s">"1.0"</span><span class="tok-t">&gt;</span>
+<span class="tok-t">&lt;dict</span><span class="tok-t">&gt;</span>
+    <span class="tok-c">&lt;!-- Kuicksilver does no tracking and contacts no tracking domains. Set these for YOUR app's own behaviour. --&gt;</span>
+    <span class="tok-t">&lt;key</span><span class="tok-t">&gt;</span>NSPrivacyTracking<span class="tok-t">&lt;/key</span><span class="tok-t">&gt;</span>
+    <span class="tok-t">&lt;false</span><span class="tok-t">/&gt;</span>
+    <span class="tok-t">&lt;key</span><span class="tok-t">&gt;</span>NSPrivacyTrackingDomains<span class="tok-t">&lt;/key</span><span class="tok-t">&gt;</span>
+    <span class="tok-t">&lt;array</span><span class="tok-t">/&gt;</span>
+    <span class="tok-c">&lt;!-- Kuicksilver collects no data. Add the data types your app collects. --&gt;</span>
+    <span class="tok-t">&lt;key</span><span class="tok-t">&gt;</span>NSPrivacyCollectedDataTypes<span class="tok-t">&lt;/key</span><span class="tok-t">&gt;</span>
+    <span class="tok-t">&lt;array</span><span class="tok-t">/&gt;</span>
+    <span class="tok-t">&lt;key</span><span class="tok-t">&gt;</span>NSPrivacyAccessedAPITypes<span class="tok-t">&lt;/key</span><span class="tok-t">&gt;</span>
+    <span class="tok-t">&lt;array</span><span class="tok-t">&gt;</span>
+        <span class="tok-c">&lt;!-- Kuicksilver: OpenSSL's file loaders and the key-log file check call stat/fstat/lstat on files inside the
+             app container (type, owner, link count; never sent anywhere). --&gt;</span>
+        <span class="tok-t">&lt;dict</span><span class="tok-t">&gt;</span>
+            <span class="tok-t">&lt;key</span><span class="tok-t">&gt;</span>NSPrivacyAccessedAPIType<span class="tok-t">&lt;/key</span><span class="tok-t">&gt;</span>
+            <span class="tok-t">&lt;string</span><span class="tok-t">&gt;</span>NSPrivacyAccessedAPICategoryFileTimestamp<span class="tok-t">&lt;/string</span><span class="tok-t">&gt;</span>
+            <span class="tok-t">&lt;key</span><span class="tok-t">&gt;</span>NSPrivacyAccessedAPITypeReasons<span class="tok-t">&lt;/key</span><span class="tok-t">&gt;</span>
+            <span class="tok-t">&lt;array</span><span class="tok-t">&gt;</span>
+                <span class="tok-t">&lt;string</span><span class="tok-t">&gt;</span>C617.1<span class="tok-t">&lt;/string</span><span class="tok-t">&gt;</span>
+            <span class="tok-t">&lt;/array</span><span class="tok-t">&gt;</span>
+        <span class="tok-t">&lt;/dict</span><span class="tok-t">&gt;</span>
+        <span class="tok-c">&lt;!-- Add your app's own categories here (for example NSPrivacyAccessedAPICategoryUserDefaults, CA92.1). --&gt;</span>
+    <span class="tok-t">&lt;/array</span><span class="tok-t">&gt;</span>
+<span class="tok-t">&lt;/dict</span><span class="tok-t">&gt;</span>
+<span class="tok-t">&lt;/plist</span><span class="tok-t">&gt;</span>
+</code></pre>
+
+<nav class="pager" aria-label="Previous and next page"><a rel="prev" href="ios.html"><span>Previous</span>Kuicksilver on iOS</a><a rel="next" href="building.html"><span>Next</span>Building from source</a></nav>
+</main><aside class="toc"><nav aria-labelledby="toc-title"><p class="title" id="toc-title">On this page</p><ul><li class="h2"><a href="#1-export-compliance">1. Export compliance</a></li><li class="h2"><a href="#2-why-the-app-uses-its-own-cryptography">2. Why the app uses its own cryptography</a></li><li class="h2"><a href="#3-privacy-manifest">3. Privacy manifest</a></li><li class="h2"><a href="#4-infoplist-and-entitlements">4. Info.plist and entitlements</a></li><li class="h2"><a href="#5-do-you-need-your-own-crypto-at-all">5. Do you need your own crypto at all?</a></li><li class="h2"><a href="#6-app-review">6. App Review</a></li><li class="h2"><a href="#templates">Templates</a></li><li class="h3"><a href="#1-app-store-connect-encryption-questions">1. App Store Connect encryption questions</a></li><li class="h3"><a href="#2-infoplist">2. Info.plist</a></li><li class="h3"><a href="#3-why-non-apple-encryption">3. Why non-Apple encryption</a></li><li class="h3"><a href="#4-app-review-notes">4. App Review notes</a></li><li class="h3"><a href="#5-annual-self-classification-report-only-if-it-applies">5. Annual self-classification report (only if it applies)</a></li><li class="h3"><a href="#6-privacy-manifest">6. Privacy manifest</a></li></ul></nav></aside></div>
+<script>
+(function () {
+  "use strict";
+  var d = document, b = d.body, each = function (s, f) { Array.prototype.forEach.call(d.querySelectorAll(s), f); };
+  var say = function (k, f) { return b.getAttribute("data-" + k) || f; };
+  if (navigator.clipboard) each("main pre", function (pre) {
+    var wrap = d.createElement("div"), btn = d.createElement("button");
+    wrap.className = "codeblock"; pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
+    btn.type = "button"; btn.className = "copy"; btn.setAttribute("aria-live", "polite"); btn.textContent = say("copy", "Copy");
+    btn.addEventListener("click", function () {
+      navigator.clipboard.writeText((pre.querySelector("code") || pre).textContent.replace(/\n$/, "")).then(function () {
+        btn.textContent = say("copied", "Copied");
+        setTimeout(function () { btn.textContent = say("copy", "Copy"); }, 1500);
+      });
+    });
+    wrap.appendChild(btn);
+  });
+  each("main h2[id], main h3[id]", function (h) {
+    if (h.querySelector(".anchor")) return;
+    var a = d.createElement("a");
+    a.className = "anchor"; a.href = "#" + h.id; a.setAttribute("aria-label", say("anchor", "Link to this section")); a.textContent = "#";
+    h.appendChild(d.createTextNode(" ")); h.appendChild(a);
+  });
+  var side = d.querySelector("details.sidebar");
+  if (side && window.matchMedia) {
+    // closed on a phone; opened again when the window grows past it (its summary is hidden there)
+    var narrow = window.matchMedia("(max-width: 760px)");
+    side.open = !narrow.matches;
+    var follow = function (e) { side.open = !e.matches; };
+    if (narrow.addEventListener) narrow.addEventListener("change", follow); else if (narrow.addListener) narrow.addListener(follow);
+  }
+  d.addEventListener("click", function (e) {
+    each("details.versions[open]", function (v) { if (!v.contains(e.target)) v.open = false; });
+  });
+  d.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") each("details.versions[open]", function (v) { v.open = false; v.querySelector("summary").focus(); });
+  });
+  var box = d.getElementById("ksl-search");
+  if (!box) return;
+  var input = d.getElementById("ksl-q"), out = d.getElementById("ksl-results"), root = box.getAttribute("data-root");
+  var index = null, loading = false;
+  box.hidden = false;
+  function show(on) { out.hidden = !on; input.setAttribute("aria-expanded", on ? "true" : "false"); }
+  function load() {
+    if (index || loading) return;
+    loading = true;
+    var s = d.createElement("script");
+    s.src = box.getAttribute("data-index");
+    s.onload = function () { index = window.kslSearchIndex || []; run(); };
+    s.onerror = function () { index = []; run(); };
+    d.head.appendChild(s);
+  }
+  function score(terms, strong, weak, extra) {
+    var s = 0;
+    for (var i = 0; i < terms.length; i++) {
+      var w = terms[i];
+      if (strong.indexOf(w) >= 0) s += 10; else if (extra && extra(w)) s += 3; else if (weak.indexOf(w) >= 0) s += 1; else return 0;
+    }
+    return s;
+  }
+  function run() {
+    var terms = input.value.toLowerCase().split(/\s+/).filter(Boolean), hits = [];
+    out.textContent = "";
+    if (!terms.length) return show(false);
+    index.forEach(function (p) {
+      var t = p.t.toLowerCase(), hs = p.h.map(function (h) { return h[1].toLowerCase(); });
+      var s = score(terms, t, (p.x || "").toLowerCase(), function (w) { return hs.some(function (h) { return h.indexOf(w) >= 0; }); });
+      if (s) hits.push({ s: s + 0.5, u: p.u, t: p.t, sub: "" });
+      p.h.forEach(function (h, j) {
+        var hsc = score(terms, hs[j], t);
+        if (hsc > terms.length) hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] });
+      });
+    });
+    hits.sort(function (a, c) { return c.s - a.s || (a.t + a.sub < c.t + c.sub ? -1 : a.t + a.sub > c.t + c.sub ? 1 : 0); });
+    if (!hits.length) {
+      var none = d.createElement("p"); none.textContent = say("noresults", "No results"); out.appendChild(none); return show(true);
+    }
+    var ul = d.createElement("ul");
+    hits.slice(0, 12).forEach(function (h) {
+      var li = d.createElement("li"), a = d.createElement("a"), st = d.createElement("strong");
+      a.href = root + h.u; st.textContent = h.t; a.appendChild(st);
+      if (h.sub) { var sub = d.createElement("span"); sub.className = "sub"; sub.textContent = h.sub; a.appendChild(sub); }
+      li.appendChild(a); ul.appendChild(li);
+    });
+    out.appendChild(ul); show(true);
+  }
+  input.addEventListener("focus", load);
+  input.addEventListener("input", function () { if (index) run(); else load(); });
+  input.addEventListener("keydown", function (e) {
+    var first = out.hidden ? null : out.querySelector("a");
+    if (e.key === "ArrowDown" && first) { e.preventDefault(); first.focus(); }
+    else if (e.key === "Enter" && first) { e.preventDefault(); location.href = first.href; }
+    else if (e.key === "Escape") { input.value = ""; show(false); }
+  });
+  out.addEventListener("keydown", function (e) {
+    var links = Array.prototype.slice.call(out.querySelectorAll("a")), i = links.indexOf(d.activeElement);
+    if (e.key === "ArrowDown" && i < links.length - 1) { e.preventDefault(); links[i + 1].focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); (i > 0 ? links[i - 1] : input).focus(); }
+    else if (e.key === "Escape") { show(false); input.focus(); }
+  });
+  d.addEventListener("click", function (e) { if (!box.contains(e.target)) show(false); });
+  d.addEventListener("keydown", function (e) {
+    var t = e.target.tagName;
+    if (e.key === "/" && t !== "INPUT" && t !== "TEXTAREA" && !e.target.isContentEditable) { e.preventDefault(); input.focus(); }
+  });
+})();
+</script>
+</body>
+</html>

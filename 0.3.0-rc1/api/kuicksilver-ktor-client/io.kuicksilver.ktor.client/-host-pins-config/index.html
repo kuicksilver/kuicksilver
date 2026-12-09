@@ -1,0 +1,179 @@
+<!doctype html>
+<html class="no-js" lang="en">
+<head>
+    <meta name="viewport" content="width=device-width, initial-scale=1" charset="UTF-8">
+    <title>HostPinsConfig</title>
+<link href="../../../images/logo-icon.svg" rel="icon" type="image/svg"><script>var pathToRoot = "../../../";</script>
+    <script>document.documentElement.classList.replace("no-js", "js");</script>
+    <script>const storage = localStorage.getItem("dokka-dark-mode")
+      if (storage == null) {
+        const osDarkSchemePreferred = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+        if (osDarkSchemePreferred === true) {
+          document.getElementsByTagName("html")[0].classList.add("theme-dark")
+        }
+      } else {
+        const savedDarkMode = JSON.parse(storage)
+        if (savedDarkMode === true) {
+          document.getElementsByTagName("html")[0].classList.add("theme-dark")
+        }
+      }
+    </script>
+<script type="text/javascript" src="../../../scripts/sourceset_dependencies.js" async></script>
+<link href="../../../styles/style.css" rel="Stylesheet">
+<link href="../../../styles/main.css" rel="Stylesheet">
+<link href="../../../styles/prism.css" rel="Stylesheet">
+<link href="../../../styles/logo-styles.css" rel="Stylesheet">
+<link href="../../../ui-kit/ui-kit.min.css" rel="Stylesheet">
+<script type="text/javascript" src="../../../scripts/safe-local-storage_blocking.js"></script>
+<script type="text/javascript" src="../../../scripts/navigation-loader.js" async></script>
+<script type="text/javascript" src="../../../scripts/platform-content-handler.js" async></script>
+<script type="text/javascript" src="../../../scripts/main.js" defer></script>
+<script type="text/javascript" src="../../../scripts/prism.js" async></script>
+<script type="text/javascript" src="../../../ui-kit/ui-kit.min.js" defer></script></head>
+<body>
+<div class="root">
+    <header class="navigation theme-dark" id="navigation-wrapper" role="banner">
+<a class="library-name--link" href="../../../index.html" tabindex="1">
+                    Kuicksilver
+            </a>        <button class="navigation-controls--btn navigation-controls--btn_toc ui-kit_mobile-only" id="toc-toggle" type="button">Toggle table of contents
+        </button>
+        <div class="navigation-controls--break ui-kit_mobile-only"></div>
+        <div class="library-version" id="library-version">0.3.0-rc1
+        </div>
+        <div class="navigation-controls">
+        <ul class="filter-section filter-section_loading" id="filter-section" aria-label="Target filter">
+                <button class="platform-tag platform-selector common-like" data-active="" aria-pressed="true" data-filter=":kuicksilver-ktor-client/commonMain">common</button>
+            <div class="dropdown filter-section--dropdown" data-role="dropdown" id="filter-section-dropdown">
+                <button class="button button_dropdown filter-section--dropdown-toggle" role="combobox" data-role="dropdown-toggle" aria-controls="platform-tags-listbox" aria-haspopup="listbox" aria-expanded="false" aria-label="Toggle source sets"></button>
+                <ul role="listbox" id="platform-tags-listbox" class="dropdown--list" data-role="dropdown-listbox" aria-label="Target filter">
+                    <div class="dropdown--header"><span>Target filter</span>
+                        <button class="button" data-role="dropdown-toggle" aria-label="Close target filter">
+                            <i class="ui-kit-icon ui-kit-icon_cross"></i>
+                        </button>
+                    </div>
+                        <li role="option" class="dropdown--option platform-selector-option common-like" tabindex="0">
+                            <label class="checkbox">
+                                <input type="checkbox" class="checkbox--input" id=":kuicksilver-ktor-client/commonMain" data-filter=":kuicksilver-ktor-client/commonMain">
+                                <span class="checkbox--icon"></span>
+                                common
+                            </label>
+                        </li>
+                </ul>
+                <div class="dropdown--overlay"></div>
+            </div>
+        </ul>
+            <button class="navigation-controls--btn navigation-controls--btn_theme" id="theme-toggle-button" type="button">Switch theme
+            </button>
+            <div class="navigation-controls--btn navigation-controls--btn_search" id="searchBar" role="button">Search in
+                API
+            </div>
+        </div>
+    </header>
+    <div id="container">
+        <nav id="leftColumn" class="sidebar" data-item-type="SECTION" data-item-config="{&quot;defaultSize&quot;: 280, &quot;minSize&quot;: 200, &quot;maxSize&quot;: 400}">
+            <a class="toc--skip-link" href="#main">Skip to content</a>
+            <div class="dropdown theme-dark_mobile" data-role="dropdown" id="toc-dropdown">
+                <ul role="listbox" id="toc-listbox" class="dropdown--list dropdown--list_toc-list" data-role="dropdown-listbox" aria-label="Table of contents">
+                    <div class="dropdown--header">
+                            <span>
+                                    Kuicksilver
+                            </span>
+                        <button class="button" data-role="dropdown-toggle" aria-label="Close table of contents">
+                            <i class="ui-kit-icon ui-kit-icon_cross"></i>
+                        </button>
+                    </div>
+                    <div class="sidebar--inner" id="sideMenu"></div>
+                </ul>
+                <div class="dropdown--overlay"></div>
+            </div>
+        </nav>
+        <div id="resizer" class="resizer" data-item-type="BAR"></div>
+        <div id="main" data-item-type="SECTION" role="main">
+<div class="main-content" data-page-type="classlike" id="content" pageids="kuicksilver-ktor-client::io.kuicksilver.ktor.client/HostPinsConfig///PointingToDeclaration//-816330356">
+  <div class="breadcrumbs"><a href="../../index.html">kuicksilver-ktor-client</a><span class="delimiter">/</span><a href="../index.html">io.kuicksilver.ktor.client</a><span class="delimiter">/</span><span class="current">HostPinsConfig</span></div>
+  <div class="cover ">
+    <h1 class="cover"><span>Host</span><wbr><span>Pins</span><wbr><span><span>Config</span></span></h1>
+    <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-ktor-client/commonMain"><div class="symbol monospace"><span class="token keyword">class </span><a href="index.html">HostPinsConfig</a><span class="source-link-wrapper"><span class="source-link" data-element-type="source-link">(<a href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0-rc1/kuicksilver-ktor-client/src/commonMain/kotlin/io/kuicksilver/ktor/client/HostPins.kt#L57">source</a>)</span></span></div><p class="paragraph">Certificate pins per host (RFC 7469 SPKI hashes), the form of OkHttp's <code class="lang-kotlin">CertificatePinner</code>; change it with <code class="lang-kotlin">engine { tls { pins { } } }</code> (<a href="../-client-tls-config/pins.html">ClientTlsConfig.pins</a>):</p><div class="sample-container"><pre><code class="block lang-kotlin" theme="idea">engine {<br>    tls {<br>        pins {<br>            add("api.example.com", "sha256/AAAA…=", "sha256/BBBB…=")   // the current key and a backup<br>            add("**.cdn.example.com", "sha256/CCCC…=")<br>        }<br>    }<br>}</code></pre><span class="copy-tooltip"><div class="copy-popup-wrapper popup-to-left"><span class="copy-popup-icon"></span><span>Content copied to clipboard</span></div><span class="copy-icon"></span></span></div><p class="paragraph"><strong>Patterns</strong> are OkHttp's: a host name (<code class="lang-kotlin">api.example.com</code>), <code class="lang-kotlin">*.</code> and a name for exactly one more label in front (<code class="lang-kotlin">*.example.com</code> matches <code class="lang-kotlin">www.example.com</code>, not <code class="lang-kotlin">example.com</code> nor <code class="lang-kotlin">a.b.example.com</code>), <code class="lang-kotlin">**.</code> and a name for any number of labels in front, none included (<code class="lang-kotlin">**.example.com</code> matches <code class="lang-kotlin">example.com</code>, <code class="lang-kotlin">www.example.com</code> and <code class="lang-kotlin">a.b.example.com</code>), or an IP literal (<code class="lang-kotlin">192.0.2.1</code>, <code class="lang-kotlin">2001:db8::1</code> with or without brackets; an IPv4-mapped IPv6 address is its IPv4 address). A <code class="lang-kotlin">*</code> anywhere else, and in front of an IP literal, is refused. The name after the wildcard must be one the TLS layer takes as a reference identifier (<code class="lang-kotlin">io.kuicksilver.tls.HostName</code>: ASCII LDH labels, no <code class="lang-kotlin">_</code>, no hyphen first or last, a last label that is not all digits); an internationalized name is written as its A-labels (<code class="lang-kotlin">xn--bcher-kva.example</code>, as IDNA's ToASCII gives it: a non-ASCII pattern is refused, as the TLS layer refuses a non-ASCII host), and an <code class="lang-kotlin">xn--</code> label must be valid Punycode. Names are compared as <code class="lang-kotlin">HostName</code> normalizes them: without case, without spaces or tabs around them, one trailing dot changes nothing (<code class="lang-kotlin">example.com.</code> is <code class="lang-kotlin">example.com</code>; OkHttp would not pin a request to <code class="lang-kotlin">example.com.</code>, which this engine does).</p><p class="paragraph"><strong>Which pins a request meets.</strong> The host of the request URL (the origin, never the SNI, an <code class="lang-kotlin">Alt-Svc</code> alternative or an <code class="lang-kotlin">ExpectedName</code>) is matched against every pattern; the pins of all matching patterns together are its set, and one of them must match the validated chain within <a href="scope.html">scope</a>, on top of the engine's <code class="lang-kotlin">trust</code> (<code class="lang-kotlin">TrustConfig.Pinned(set, scope, base = trust)</code> for that connection: the same check, the same <a href="../../../kuicksilver-tls/io.kuicksilver.tls/-verify-reason/-pin-mismatch/index.html">io.kuicksilver.tls.VerifyReason.PinMismatch</a> when it fails, naming the host and the chain's pins). A host no pattern matches has no pins. The same set holds over HTTP/3, HTTP/2 and HTTP/1.1, through a proxy's tunnel (the origin's pins, never the proxy's), for an <code class="lang-kotlin">Alt-Svc</code> alternative (which must present the origin's certificate, RFC 7838 section 2.1) and after a redirect (the new host's set). A connection carries requests of another host (<code class="lang-kotlin">pool { coalescing }</code>, RFC 9113 section 9.1.1, RFC 9114 section 3.3) only when both hosts have the same set. Once any pin is configured, a request whose host is no reference identifier (a malformed IPv4 form such as <code class="lang-kotlin">127.1</code>, an IPv6 zone, a non-ASCII name) fails with <code class="lang-kotlin">TlsException.Config</code> instead of going unpinned.</p><p class="paragraph"><strong>Refused</strong> when the engine is created: pins together with <code class="lang-kotlin">trust = TrustConfig.Pinned(…)</code> (two sources of pins: use one), and with a <code class="lang-kotlin">trust</code> pins cannot sit on (<code class="lang-kotlin">Tofu</code>, <code class="lang-kotlin">Custom</code>, <code class="lang-kotlin">ExpectedName</code> over <code class="lang-kotlin">Custom</code>, as for <code class="lang-kotlin">Pinned</code>); in <a href="add.html">add</a>, a bad pattern, a pin that is not <code class="lang-kotlin">sha256/</code> and 32 bytes of base64 (OkHttp's <code class="lang-kotlin">sha1/</code> pins included), and no pin at all.</p><p class="paragraph">The block of <code class="lang-kotlin">proxies { tls { } }</code> has its own pins, for the proxy's host; the engine's pins never apply to the proxy hop.</p></div></div>
+  </div>
+  <div class="tabbedcontent">
+    <div class="tabs-section" tabs-section="tabs-section"><button class="section-tab" data-active="" data-togglable="CONSTRUCTOR,TYPE,PROPERTY,FUNCTION">Members</button></div>
+    <div class="tabs-section-body">
+      <div data-togglable="CONSTRUCTOR">
+        <h2 class="tableheader">Constructors</h2>
+        <div class="table"><a data-name="-2074300846%2FConstructors%2F-816330356" anchor-label="HostPinsConfig" id="-2074300846%2FConstructors%2F-816330356" data-filterable-set=":kuicksilver-ktor-client/commonMain"></a>
+          <div class="table-row table-row_content" data-togglable="CONSTRUCTOR" data-filterable-current=":kuicksilver-ktor-client/commonMain" data-filterable-set=":kuicksilver-ktor-client/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-host-pins-config.html"><span>Host</span><wbr><span>Pins</span><wbr><span><span>Config</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-2074300846%2FConstructors%2F-816330356"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-ktor-client/commonMain"><div class="symbol monospace"><span class="token keyword">constructor</span><span class="token punctuation">(</span><span class="token punctuation">)</span></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div data-togglable="PROPERTY">
+        <h2 class="tableheader">Properties</h2>
+        <div class="table"><a data-name="1264500588%2FProperties%2F-816330356" anchor-label="scope" id="1264500588%2FProperties%2F-816330356" data-filterable-set=":kuicksilver-ktor-client/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-ktor-client/commonMain" data-filterable-set=":kuicksilver-ktor-client/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="scope.html"><span><span>scope</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1264500588%2FProperties%2F-816330356"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-ktor-client/commonMain"><div class="symbol monospace"><div class="block"><div class="block"><span class="token annotation builtin">@</span><a href="../../../kuicksilver-native/io.kuicksilver.annotations/-security-sensitive/index.html"><span class="token annotation builtin">SecuritySensitive</span></a></div></div><span class="token keyword">var </span><a href="scope.html">scope</a><span class="token operator">: </span><a href="../../../kuicksilver-tls/io.kuicksilver.tls/-pin-scope/index.html">PinScope</a></div><div class="brief "><p class="paragraph">Which certificates of the validated chain a pin may match, for every pattern: <a href="../../../kuicksilver-tls/io.kuicksilver.tls/-pin-scope/-leaf/index.html">PinScope.Leaf</a> (the default, as <code class="lang-kotlin">TrustConfig.Pinned</code>: only the server's own key) or <a href="../../../kuicksilver-tls/io.kuicksilver.tls/-pin-scope/-any-in-validated-chain/index.html">PinScope.AnyInValidatedChain</a> (any certificate of the chain the verifier built, as OkHttp's <code class="lang-kotlin">CertificatePinner</code> and RFC 7469 do: pin your CA's key to survive leaf rotations).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div data-togglable="FUNCTION">
+        <h2 class="tableheader">Functions</h2>
+        <div class="table"><a data-name="-1098464269%2FFunctions%2F-816330356" anchor-label="add" id="-1098464269%2FFunctions%2F-816330356" data-filterable-set=":kuicksilver-ktor-client/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-ktor-client/commonMain" data-filterable-set=":kuicksilver-ktor-client/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="add.html"><span><span>add</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1098464269%2FFunctions%2F-816330356"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-ktor-client/commonMain"><div class="symbol monospace"><div class="block"><div class="block"><span class="token annotation builtin">@</span><a href="../../../kuicksilver-native/io.kuicksilver.annotations/-security-sensitive/index.html"><span class="token annotation builtin">SecuritySensitive</span></a></div></div><span class="token keyword">fun </span><a href="add.html"><span class="token function">add</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">pattern<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token punctuation">, </span></span><span class="parameter "><span class="token keyword">vararg </span>pins<span class="token operator">: </span><a href="../../../kuicksilver-tls/io.kuicksilver.tls/-spki-sha256/index.html">SpkiSha256</a></span></span><span class="token punctuation">)</span></div><div class="brief "><p class="paragraph">Pins <a href="add.html">pins</a> for the hosts <a href="add.html">pattern</a> matches; one match is enough, so list a backup key. Calls for the same pattern add up.</p></div><div class="symbol monospace"><div class="block"><div class="block"><span class="token annotation builtin">@</span><a href="../../../kuicksilver-native/io.kuicksilver.annotations/-security-sensitive/index.html"><span class="token annotation builtin">SecuritySensitive</span></a></div></div><span class="token keyword">fun </span><a href="add.html"><span class="token function">add</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">pattern<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token punctuation">, </span></span><span class="parameter "><span class="token keyword">vararg </span>pins<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a></span></span><span class="token punctuation">)</span></div><div class="brief "><p class="paragraph">Pins <a href="add.html">pins</a> (OkHttp's text form, <code class="lang-kotlin">sha256/&lt;base64 of 32 bytes&gt;</code>) for the hosts <a href="add.html">pattern</a> matches; one match is enough, so list a backup key. Calls for the same pattern add up.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+    <div class="footer">
+        <div class="footer--container">
+            <a href="#content" id="go-to-top-link" class="footer--button footer--button_go-to-top"></a>
+            <div class="footer--content">
+                <div>
+                    <span>Generated by </span>
+                    <a class="footer--link footer--link_external" href="https://github.com/Kotlin/dokka">
+                        Dokka
+                    </a>
+                    <div>© 2026 Copyright</div>
+                </div>
+            </div>
+        </div>
+    </div>
+        </div>
+    </div>
+</div>
+</body>
+</html>

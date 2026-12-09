@@ -1,0 +1,785 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ktor client engine - Kuicksilver 0.3.0-rc1</title>
+<style>
+:root { --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --code: #f6f8fa; --link: #0969da; --hi: #ddf4ff;
+  --k: #cf222e; --s: #0a3069; --c: #6e7781; --n: #0550ae; --a: #8250df; --p: #953800; --v: #116329; --t: #116329; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --code: #151b23; --link: #4493f8; --hi: #12263f;
+    --k: #ff7b72; --s: #a5d6ff; --c: #9198a1; --n: #79c0ff; --a: #d2a8ff; --p: #ffa657; --v: #7ee787; --t: #7ee787; }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI",
+  "Noto Sans", Helvetica, Arial, sans-serif; }
+a { color: var(--link); }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.skip { position: absolute; left: -9999px; top: 8px; z-index: 30; background: var(--bg); padding: 8px 12px; border: 2px solid var(--link); }
+.skip:focus { left: 16px; }
+header { border-bottom: 1px solid var(--line); padding: 10px 16px; display: flex; gap: 8px 16px; flex-wrap: wrap; align-items: center; }
+header .name { font-weight: 600; font-size: 18px; color: var(--fg); text-decoration: none; }
+header .version, details.versions summary { color: var(--muted); font-size: 14px; border: 1px solid var(--line);
+  border-radius: 6px; padding: 1px 8px; }
+header nav.site { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+header nav.site a { text-decoration: none; }
+header nav.site a[aria-current] { color: var(--fg); font-weight: 600; }
+details.versions { position: relative; }
+details.versions summary { cursor: pointer; }
+details.versions ul { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 240px; max-height: 70vh;
+  overflow: auto; margin: 0; padding: 4px 0; list-style: none; background: var(--bg); border: 1px solid var(--line);
+  border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+details.versions li a { display: flex; gap: 8px; align-items: center; padding: 4px 12px; text-decoration: none; }
+details.versions li a[aria-current] { background: var(--hi); font-weight: 600; }
+details.versions li.all { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
+.badge { font-size: 12px; line-height: 1.5; border: 1px solid currentColor; border-radius: 999px; padding: 0 8px; white-space: nowrap; }
+.badge.final { color: #1a7f37; } .badge.prerelease { color: #9a6700; } .badge.dev { color: #8250df; }
+.badge.snapshot { color: var(--muted); } .badge.latest { color: var(--link); }
+@media (prefers-color-scheme: dark) { .badge.final { color: #3fb950; } .badge.prerelease { color: #d29922; } .badge.dev { color: #bc8cff; } }
+.search { position: relative; margin-left: auto; }
+.search input { font: inherit; font-size: 14px; width: 240px; max-width: 100%; padding: 4px 8px; color: var(--fg);
+  background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.results { position: absolute; z-index: 20; right: 0; top: calc(100% + 4px); width: min(480px, 92vw); max-height: 70vh;
+  overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+.results ul { list-style: none; margin: 0; padding: 4px 0; }
+.results a { display: block; padding: 6px 12px; color: var(--fg); text-decoration: none; }
+.results a:hover, .results a:focus { background: var(--hi); }
+.results .sub { display: block; color: var(--muted); font-size: 90%; }
+.results p { margin: 0; padding: 8px 12px; color: var(--muted); }
+.layout { display: flex; max-width: 1440px; margin: 0 auto; }
+nav.pages { flex: 0 0 250px; padding: 16px; border-right: 1px solid var(--line); position: sticky; top: 0; align-self: flex-start;
+  max-height: 100vh; overflow: auto; font-size: 15px; }
+nav.pages summary { display: none; }
+nav.pages details:not([open]) > summary { display: list-item; cursor: pointer; font-weight: 600; }
+nav.pages ul { list-style: none; padding: 0; margin: 0; }
+nav.pages li { margin: 2px 0; }
+nav.pages a { display: block; padding: 2px 8px; border-radius: 4px; text-decoration: none; overflow-wrap: anywhere; }
+nav.pages a[aria-current], nav.pages .current a { background: var(--hi); color: var(--fg); font-weight: 600; }
+nav.pages .group { display: block; margin: 16px 0 4px; padding: 0 8px; font-size: 12px; font-weight: 600; letter-spacing: .04em;
+  text-transform: uppercase; color: var(--muted); }
+main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; overflow-wrap: break-word; }
+main.landing { max-width: 960px; margin: 0 auto; }
+aside.toc { flex: 0 0 230px; padding: 24px 16px; position: sticky; top: 0; align-self: flex-start; max-height: 100vh;
+  overflow: auto; font-size: 14px; }
+aside.toc .title { font-weight: 600; margin: 0 0 8px; }
+aside.toc ul { list-style: none; padding: 0; margin: 0; }
+aside.toc li.h3 { padding-left: 12px; }
+aside.toc a { display: block; padding: 2px 0; color: var(--muted); text-decoration: none; overflow-wrap: anywhere; }
+aside.toc a:hover { color: var(--link); }
+pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 85%; }
+pre { background: var(--code); padding: 12px 16px; overflow-x: auto; border-radius: 6px; }
+pre code { font-size: inherit; }
+:not(pre) > code { background: var(--code); padding: 0.1em 0.3em; border-radius: 4px; }
+.codeblock { position: relative; }
+.copy { position: absolute; top: 6px; right: 6px; font-family: inherit; font-size: 12px; line-height: 1.5; padding: 2px 8px; color: var(--muted); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 4px; cursor: pointer; opacity: 0; }
+.codeblock:hover .copy, .copy:focus { opacity: 1; }
+@media (hover: none) { .copy { opacity: 1; } }
+.tok-k { color: var(--k); } .tok-s { color: var(--s); } .tok-c { color: var(--c); font-style: italic; } .tok-n { color: var(--n); }
+.tok-a { color: var(--a); } .tok-p { color: var(--p); } .tok-v { color: var(--v); } .tok-t { color: var(--t); }
+table { border-collapse: collapse; display: block; overflow-x: auto; }
+th, td { border: 1px solid var(--line); padding: 6px 12px; vertical-align: top; }
+th { text-align: left; }
+blockquote { margin: 0; padding: 0 16px; color: var(--muted); border-left: 4px solid var(--line); }
+li.task { list-style: none; }
+h1, h2, h3 { line-height: 1.25; }
+h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
+.anchor { margin-left: 6px; color: var(--muted); text-decoration: none; opacity: 0; }
+h2:hover .anchor, h3:hover .anchor, h4:hover .anchor, .anchor:focus { opacity: 1; }
+nav.pager { display: flex; gap: 16px; margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line); }
+nav.pager a { flex: 1 1 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; text-decoration: none; overflow-wrap: anywhere; }
+nav.pager a span { display: block; font-size: 12px; color: var(--muted); }
+nav.pager a[rel=next] { text-align: right; margin-left: auto; }
+.pitch { font-size: 20px; color: var(--muted); }
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 24px; }
+.button { display: inline-block; padding: 8px 16px; border: 1px solid var(--line); border-radius: 6px; font-weight: 600; text-decoration: none; }
+.button.primary { background: var(--link); border-color: var(--link); color: var(--bg); }
+.snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px 16px; }
+@media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } }
+@media (max-width: 1100px) { aside.toc { display: none; } }
+@media (max-width: 760px) { .layout { display: block; }
+  nav.pages { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--line); }
+  nav.pages summary { display: list-item; cursor: pointer; font-weight: 600; }
+  main { padding: 16px; } .search { margin-left: 0; width: 100%; } .search input { width: 100%; } }
+</style>
+</head>
+<body data-copy="Copy" data-copied="Copied" data-noresults="No results" data-anchor="Link to this section">
+<a class="skip" href="#content">Skip to content</a>
+<header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>0.3.0-rc1</summary><ul><li><a href="../../dev/guide/client.html"><span>dev</span><span class="badge dev">dev</span></a></li><li><a href="../../0.3.0-rc1/guide/client.html" aria-current="true"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><a href="../guide/index.html" aria-current="true">Guide</a><a href="../api/index.html">API reference</a><!--ksl:verify--><a href="../verify/index.html">How we verify</a><!--/ksl:verify--><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div></header>
+<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html" aria-current="page">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html">Configuration reference</a></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
+<h1 id="ktor-client-engine">Ktor client engine</h1>
+<p><strong>What this page is for.</strong> What <code>HttpClient(Kuicksilver)</code> does and how to tune it: the mobile first screen,
+timeouts, HTTP/2, h2c, the connection pool and coalescing, Happy Eyeballs and name resolution.</p>
+<p><strong>Before you start</strong></p>
+<ul>
+<li>Words such as origin, alternative, route or race: the <a href="glossary.html">glossary</a>.</li>
+<li>The first client: <a href="quickstart.html#3-a-client">Quickstart</a>. The options most clients set:
+<a href="configuration.html#first-screen-ktor-client">configuration: first screen</a>.</li>
+<li>The imports of the code blocks: <a href="ktor.html#imports">Ktor engines: Imports</a>.</li>
+<li>Related pages: how the client finds and uses HTTP/3 in <a href="client-http3.html">HTTP/3 in the Ktor client</a>; pins and client
+certificates in <a href="engine-tls.html">TLS in the Ktor engines</a>; <a href="client-proxies.html">proxies</a>; why a request did not use HTTP/3
+in <a href="observability.html">Observability and diagnostics</a>.</li>
+</ul>
+<h2 id="first-screen">First screen <a class="anchor" href="#first-screen" aria-label="Link to this section">#</a></h2>
+<p>The most common client configures nothing: <code>HttpClient(Kuicksilver)</code> (<a href="ktor.html#minimal-example">Minimal example</a>). Its
+timeouts are OkHttp's: 10 s to connect (<code>engine { connectTimeout }</code>) and 10 s without progress on a call
+(<code>engine { socketTimeout }</code>, <a href="#timeouts">Timeouts</a>), and no limit on a whole call. Ktor's <code>HttpTimeout</code> sets its own
+values, which win:</p>
+<pre><code class="language-kotlin"><span class="tok-k">val</span> client = HttpClient(Kuicksilver) {
+    engine {
+        http3 { discovery = Http3Discovery.Auto }    <span class="tok-c">// the default: TCP first, HTTP/3 after Alt-Svc</span>
+    }
+    install(HttpTimeout) { connectTimeoutMillis = <span class="tok-n">5_000</span>; socketTimeoutMillis = <span class="tok-n">15_000</span> }
+}
+</code></pre>
+<p>A mobile app talking to its own API adds a handful of options, all stable but <code>migration</code>. <code>context</code> is the app's
+Android <code>Context</code>, <code>connectivity</code> the system's <code>ConnectivityManager</code> and <code>remoteConfig</code> your own remote configuration;
+<code>followDefaultNetwork</code> is an Android-only extension (the iOS and macOS one takes no argument):</p>
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// only for http3 { migration }</span>
+<span class="tok-k">import</span> io.kuicksilver.ktor.client.followDefaultNetwork
+
+<span class="tok-k">val</span> connectivity = context.getSystemService(ConnectivityManager::<span class="tok-k">class</span>.java)
+<span class="tok-k">val</span> client = HttpClient(Kuicksilver) {
+    engine {
+        connectTimeout = <span class="tok-n">10</span>.seconds
+        socketTimeout = <span class="tok-n">10</span>.seconds                                                   <span class="tok-c">// no progress this long fails the call</span>
+        http3 {
+            hints = setOf(HostPort(<span class="tok-s">"api.example.com"</span>, <span class="tok-n">443</span>))                         <span class="tok-c">// HTTP/3 from the first request</span>
+            altSvcStore = FileAltSvcStore(File(context.cacheDir, <span class="tok-s">"alt-svc"</span>))        <span class="tok-c">// remember HTTP/3 across restarts</span>
+            allowed = { remoteConfig.http3Enabled }                                  <span class="tok-c">// remote kill switch</span>
+            migration = Http3ConnectionMigration.followDefaultNetwork(connectivity)  <span class="tok-c">// Wi-Fi &lt;-&gt; LTE without a reset</span>
+        }
+        observability { logger = KuicksilverLogger.platform(LogLevel.Info) }         <span class="tok-c">// while you debug "why not HTTP/3"</span>
+    }
+}
+</code></pre>
+<p>The default logger, <code>KuicksilverLogger.Default</code>, is the platform's (SLF4J on the JVM, Logcat on Android, <code>NSLog</code> on Apple
+platforms, standard error elsewhere) at warnings and up: the line per call that says why HTTP/3 was not used is Info
+(<a href="observability.html#why-did-this-request-not-use-http3">Why did this request not use HTTP/3?</a>), hence the <code>LogLevel.Info</code>
+logger while you debug. On the JVM without an SLF4J binding on the class path, the lines go to standard error instead. Every option, with its block, type, default and stability, is in the <a href="configuration.html#ktor-client">configuration
+reference</a>.</p>
+<p><strong>A private CA is a separate client.</strong> A trust other than the platform's holds for every host the client talks to: a
+client that trusts only your CA fails on every public host (<code>UnknownIssuer</code>). Give your internal API a client of its own:</p>
+<pre><code class="language-kotlin"><span class="tok-k">val</span> <span class="tok-k">internal</span> = HttpClient(Kuicksilver) {
+    engine { tls { trust = TrustConfig.fromPem(caPem) } }   <span class="tok-c">// caPem: your CA's PEM text; TrustConfig.fromPemFile(path) for a file</span>
+}
+</code></pre>
+<h2 id="timeouts">Timeouts <a class="anchor" href="#timeouts" aria-label="Link to this section">#</a></h2>
+<table>
+<thead>
+<tr>
+<th>Timeout</th>
+<th>Default</th>
+<th>Set with</th>
+<th>Fails with</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>connect (name resolution, the wait for a pool slot, TCP + TLS or the QUIC handshake)</td>
+<td>10 s</td>
+<td><code>HttpTimeout</code>'s <code>connectTimeoutMillis</code>, else <code>engine { connectTimeout }</code></td>
+<td><code>ConnectTimeoutException</code>, whose message names the timeout that fired (<code>connect_timeout=500 ms</code>)</td>
+</tr>
+<tr>
+<td>socket: time without progress on a call, in either direction</td>
+<td>10 s</td>
+<td><code>HttpTimeout</code>'s <code>socketTimeoutMillis</code>, else <code>engine { socketTimeout }</code> (<code>null</code>: none)</td>
+<td><code>SocketTimeoutException</code></td>
+</tr>
+<tr>
+<td>request (one request, redirects and retries each start it again)</td>
+<td>none</td>
+<td><code>HttpTimeout</code>'s <code>requestTimeoutMillis</code></td>
+<td><code>HttpRequestTimeoutException</code></td>
+</tr>
+</tbody>
+</table>
+<p>The socket timeout is an inactivity timeout, as Ktor defines it (&quot;maximum time of inactivity between two data packets&quot;)
+and as OkHttp's <code>readTimeout</code> and <code>writeTimeout</code> are: while the request body goes out and the response head is awaited,
+every piece of the body the connection takes and every byte of the response that arrives restarts it, so an upload or a
+download that keeps moving never times out however long it takes, and one that stalls (the server stops reading or
+answering, the application stops writing) fails that long after its last progress; every read of the response body then
+has it on its own. <code>HttpTimeout</code>'s value wins when set, for the client or for one request
+(<code>timeout { socketTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS }</code> turns it off for that request).</p>
+<ul>
+<li><strong>Left alone by default:</strong> WebSockets (the opening handshake is bounded by the connect timeout, the session by its
+pings), SSE (requests of Ktor's <code>SSE</code> plugin, and a <code>text/event-stream</code> response to a request whose <code>Accept</code> asked for
+it) and WebTransport sessions. A per-request <code>timeout { socketTimeoutMillis = … }</code> still applies to WebSockets and SSE;
+Ktor's client-wide <code>HttpTimeout</code> skips those requests. An event stream nobody asked for keeps the timeout: a server
+cannot turn it off by its choice of <code>Content-Type</code>.</li>
+<li><strong>A long poll</strong> whose server holds the answer longer than 10 s sets its own on the request:
+<code>timeout { socketTimeoutMillis = 60_000 }</code>.</li>
+<li><strong>The connection's own watches</strong> do not change it. QUIC's idle timeout (<code>http3 { quic { maxIdleTimeout } }</code>, 30 s) and
+HTTP/2 PINGs (<code>http2 { pingInterval }</code>) end a dead connection and fail every call on it with the connection's error;
+the socket timeout ends one call that made no progress, on a connection that may be alive. With the defaults the socket
+timeout fires first. On an HTTP/3 connection whose stall detection declared a stall (<code>http3 { stall { } }</code>), the socket
+timeout stands still while the stall lasts, for the request and for its response body: a request that may be repeated
+goes over TCP at once, any other work waits for the path up to <code>stall { abandonAfter }</code> and then fails with
+<code>QuicStalledException</code>; when the path comes back the socket timeout starts over. A socket timeout that runs out as a
+stall is being declared has the <code>QuicStalledException</code> as its <code>cause</code>.</li>
+</ul>
+<h2 id="android-and-ios">Android and iOS <a class="anchor" href="#android-and-ios" aria-label="Link to this section">#</a></h2>
+<ul>
+<li><strong>Android.</strong> <code>minSdk</code> 24; the AAR carries the native library for arm64-v8a, armeabi-v7a and x86_64, the <code>INTERNET</code>
+and <code>ACCESS_NETWORK_STATE</code> permissions (merged into your manifest) and its R8 rules (applied by R8 as consumer rules,
+nothing to add: <a href="troubleshooting.html#android">troubleshooting: Android</a>). <code>http://</code> follows the app's Network Security
+Config, and so does the default trust (<code>TrustConfig.Platform</code>), its <code>&lt;pin-set&gt;</code> included; another <code>TrustConfig</code> does
+not read the Network Security Config's anchors or pins. Keep HTTP/3 alive across a switch between Wi-Fi and the mobile
+network with <code>http3 { migration = Http3ConnectionMigration.followDefaultNetwork(connectivity) }</code>
+(<a href="client-http3.html#connection-migration">Connection migration</a>), and remember alternatives across app restarts with a
+<code>FileAltSvcStore</code>. A runnable Android and iOS app that uses the client engine is
+<a href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0-rc1/samples/compose-demo/README.md">compose-demo</a>: a Compose Multiplatform app (its <code>androidApp</code> and iOS targets)
+with a small server; its README says how to start the server and install the app on an emulator or a phone.</li>
+<li><strong>iOS.</strong> Through Kotlin Multiplatform (a static framework) or, without Kotlin, the Swift package: <a href="ios.html">iOS</a>. App
+Transport Security does not apply to Kuicksilver's own sockets (<a href="app-store.html">App Store</a>); <code>followDefaultNetwork()</code>
+follows the default path as on Android.</li>
+</ul>
+<h2 id="closing-the-client">Closing the client <a class="anchor" href="#closing-the-client" aria-label="Link to this section">#</a></h2>
+<p><code>client.close()</code> returns at once: the calls in flight finish, then the engine closes its pools, its UDP endpoints (every
+QUIC connection on them, with its CONNECTION_CLOSE) and its selector in the background. An app that exits right after,
+and wants its qlog traces complete, waits for that with the usual Ktor engine idiom,
+<code>client.engine.coroutineContext.job.join()</code> (0.3.0). The join first waits for every call in flight: a response body
+until it is read or cancelled, a WebSocket or SSE session until it is closed. Only then are the endpoints closed, and the
+join returns once every one of them finished closing, which includes <code>close()</code> on the qlog trace of every connection.
+An <code>AsyncQlogSink</code> writes on its own coroutine, so <code>flush()</code> it after the join to have the files written. The join has no
+bound of its own: a body nobody reads or a session nobody closes holds it for as long as it stays open, so wrap the join
+in <code>withTimeout</code> where the exit must not wait for them.</p>
+<h2 id="http2-on-the-client">HTTP/2 on the client <a class="anchor" href="#http2-on-the-client" aria-label="Link to this section">#</a></h2>
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-k">val</span> client = HttpClient(Kuicksilver) {
+    engine {
+        http2 {
+            pingInterval = <span class="tok-n">30</span>.seconds                           <span class="tok-c">// a keep-alive PING; null (the default): none</span>
+            settings { initialStreamWindow = <span class="tok-n">1</span> shl <span class="tok-n">20</span> }  <span class="tok-c">// our windows and limits (threat model 3.23)</span>
+        }
+    }
+}
+</code></pre>
+<p>Every <code>https://</code> connection over TCP offers <code>h2</code> and <code>http/1.1</code> in ALPN (RFC 9113 section 3.2); when the server picks
+<code>h2</code> the responses report <code>HttpProtocolVersion.HTTP_2_0</code> and one connection per route carries the requests as streams.
+This holds directly, through an HTTP CONNECT tunnel and through SOCKS5 (ALPN is inside the TLS session with the origin,
+as with OkHttp), in every <code>http3 { discovery }</code> mode but <code>H3Only</code>, with <code>http3 { enabled = false }</code>, and whatever <code>http3 { allowed }</code> says: the HTTP/3 kill
+switch does not turn HTTP/2 off. <code>http2 { enabled = false }</code> offers only <code>http/1.1</code>, as in 0.2. The <code>http2</code> block is stable; <code>priorKnowledge</code> (h2c) and
+<code>settings { }</code> are experimental.</p>
+<ul>
+<li><strong>Not HTTP/2.</strong> <code>http://</code>, unless its origin is listed for h2c (<a href="#h2c-on-the-client">h2c on the client</a>). A WebSocket opens no HTTP/2 connection of its own: see
+WebSockets below. No server push (the client sends SETTINGS_ENABLE_PUSH = 0; a PUSH_PROMISE
+ends the connection), and no connection coalescing across origins unless turned on (<a href="#connection-coalescing-experimental">Connection
+coalescing</a>). <code>priority(...)</code> goes as the end-to-end <code>priority</code>
+field, with an RFC 7540 weight in the HEADERS until the server says it ignores those (RFC 9218 section 2.1.1).</li>
+<li><strong>Repeats.</strong> A request the server did not process, a stream above a GOAWAY's last stream or refused with
+REFUSED_STREAM (RFC 9113 section 8.7), goes again on another stream or connection, at most twice, whatever its
+method; a streamed body already consumed fails the call with <code>H3BodyConsumed</code> instead. A server that answers
+HTTP_1_1_REQUIRED makes its route offer only <code>http/1.1</code> for 5 minutes (doubling up to 2 days at each new refusal):
+<code>ProtocolDiagnostics.fallback</code> says <code>H2Refused</code>. The request itself goes again over HTTP/1.1 only when the server did
+not process it, or when it is idempotent with a body that can be sent again (a GET, say); a POST the server may have
+processed is not sent twice: that call fails with <code>Http11RequiredException</code>, and the application can send it again,
+which then goes over HTTP/1.1. Any other HTTP/2 failure fails
+the call with <code>Http2Exception</code> (<code>StreamReset</code>, <code>ConnectionClosed</code>, <code>MalformedMessage</code>, <code>FieldSectionTooLarge</code>); there
+is no silent repeat over HTTP/1.1.</li>
+<li><strong>Never-indexed fields</strong> (RFC 7541 sections 6.2.3 and 7.1.3, experimental): <code>neverIndex(&quot;x-api-key&quot;)</code> in the request
+builder sends the named fields as literals never indexed (the engine does so on its own for every <code>authorization</code>
+and <code>proxy-authorization</code> value, and for <code>cookie</code> values under 20 bytes; over HTTP/3 for every <code>cookie</code> value), and <code>response.neverIndexedHeaders</code> lists the response fields
+the server sent so. A proxy built on both engines keeps the representation by passing those names to <code>neverIndex</code> on
+the message it forwards. Over HTTP/3 the same API carries QPACK's 'N' bit (RFC 9204 section 4.5.4); over HTTP/1.1 the
+list is empty and <code>neverIndex</code> changes nothing.</li>
+<li><strong>Responses</strong> are checked against RFC 9113 section 8: a malformed one (an invalid field, a content-length that does
+not match the content) fails with <code>Http2Exception.MalformedMessage</code>. A response field section above
+<code>settings { maxFieldSectionSize }</code> (64 KiB) fails its call, not the connection.</li>
+<li><strong>Flow control follows the application's reading</strong>: the server gets window back as the body is read, so a body the
+application does not read stops the server at the stream window (512 KiB, growing to 6 MiB while the application
+keeps up) instead of filling memory.</li>
+<li><strong>No wait for the server's SETTINGS.</strong> The request that opens a connection goes out right after our preface (RFC 9113
+§3.4), saving a round trip on every new connection. It is the only one before the server's SETTINGS: other requests for
+the route wait for them and then open streams within their SETTINGS_MAX_CONCURRENT_STREAMS, so a burst never meets a
+server's refusal (REFUSED_STREAM, or PROTOCOL_ERROR, which §5.1.2 also allows and which would fail the call).</li>
+<li><strong>Deadlines.</strong> The server's SETTINGS (its preface) must arrive within what the connect timeout left after TCP and TLS,
+else the connection ends with SETTINGS_TIMEOUT: the call fails with <code>ConnectTimeoutException</code> when its request had no
+content or the content had not started, else with <code>Http2Exception.ConnectionClosed</code> (a request whose body went out is
+not one that never left). Ours must be acknowledged within <code>settings { settingsAckTimeout }</code> (10 s) of the server's
+preface. A connection quiet for 10 s is checked with a PING before it takes a
+request (half the connect timeout at most, 5 s; one PING per connection, shared by the requests that wait); one that
+does not answer takes no new request and the request goes to a new connection. Calls still running on it are not cut:
+the connection gets GOAWAY and closes once they are done (or closes at once when none run). With
+<code>pool { maxConnectionsPerRoute = 1 }</code> such a connection keeps the route's only slot until those calls end, and new requests
+wait for it within their connect timeout. Within an exchange, a response or a send window that stays shut is bounded by the socket timeout
+(<code>HttpTimeout</code>), and with <code>pingInterval</code> a connection whose PING is still unanswered at the next one is closed and its
+calls fail; with neither, a connection that dies mid-exchange holds the call until TCP gives up, as over HTTP/1.1.</li>
+<li><strong>TLS 1.2.</strong> The client allows TLS 1.2 by default (<a href="engine-tls.html#tls-versions-on-the-client">TLS versions on the client</a>)
+and offers <code>h2</code> there too, so a server without TLS 1.3 gets HTTP/2 over TLS 1.2 under RFC 9113 section 9.2: SNI from the URL's host, no TLS compression, and
+the TLS 1.2 suites of the profile, ECDHE with an AEAD (<code>TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256</code> with P-256 among them),
+none of which section 9.2.2 prohibits. Renegotiation stays refused: a server that asks for one (a HelloRequest) ends
+the connection with PROTOCOL_ERROR (section 9.2.1) and the calls on it fail with <code>Http2Exception.ConnectionClosed</code>
+(<code>code == PROTOCOL_ERROR</code>, <code>byPeer == false</code>); over HTTP/1.1 the renegotiation is refused and the connection goes on.</li>
+<li><strong>Events and diagnostics.</strong> <code>protocolSelected</code> comes once the connection is in hand and names its protocol
+(<code>HTTP_2_0</code>), then <code>connectionAcquired(HTTP_2_0, reused)</code>; the race reports <code>raceEnded(winner = HTTP_2_0)</code>; and
+<code>ProtocolDiagnostics.protocol</code> is <code>HTTP_2_0</code> (its <code>fallback</code> still says why HTTP/3 was not used).</li>
+<li><strong>WebSockets</strong> (RFC 8441). A <code>wss://</code> WebSocket goes over HTTP/2 when its origin has an HTTP/2 connection already
+(opened by an earlier request, as in Chromium) whose server enabled Extended CONNECT (SETTINGS_ENABLE_CONNECT_PROTOCOL
+= 1, section 3): an Extended CONNECT with <code>:protocol = websocket</code> on a new stream, without <code>Sec-WebSocket-Key</code>,
+<code>Connection</code> and <code>Upgrade</code> (section 5); the session's <code>call.response.version</code> is <code>HTTP_2_0</code>. A connection whose
+server's SETTINGS have not arrived yet is waited for, at most 1 s (within the connect timeout), before the WebSocket
+decides (section 3: a client &quot;MAY use the Extended CONNECT&quot; only &quot;upon receipt of SETTINGS_ENABLE_CONNECT_PROTOCOL with a
+value of 1&quot;); without them by then it goes
+over HTTP/1.1. Otherwise (no HTTP/2 connection, a server without
+the setting, a connection without a free stream, HTTP_1_1_REQUIRED) the WebSocket opens a connection of its own that
+offers <code>http/1.1</code> only and upgrades as in 0.2; a WebSocket never opens an HTTP/2 connection. A 2xx answer opens the
+session after its <code>Sec-WebSocket-Extensions</code> and <code>Sec-WebSocket-Protocol</code> were checked against the offer (an extension
+or a subprotocol not offered fails the handshake with <code>WebSocketException</code>, RFC 6455 section 4.1); any other answer
+fails it as an HTTP/1.1 answer without 101 does. The frames go within the server's flow-control windows (a send stall
+is bounded by the socket timeout) and come in through the stream's own window. A session that ends in order sends its
+END_STREAM only after the server's (at most 5 s after both Closes, then anyway; the stream is reset with CANCEL only
+when the server's END_STREAM has not come 5 s after that); a handshake refused here resets the stream with CANCEL, and a call that failed or
+was cancelled once the session was open closes it with a Close (1001 Going Away, or the application's own code) as one
+cancelled after its Close does (see <a href="client-http3.html#http3-on-the-client">HTTP/3 on the client</a>). As over HTTP/1.1, one WebSocket per remote host
+is in its handshake at a time (RFC 6455 section 4.1).</li>
+</ul>
+<h2 id="h2c-on-the-client">h2c on the client <a class="anchor" href="#h2c-on-the-client" aria-label="Link to this section">#</a></h2>
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-k">val</span> client = HttpClient(Kuicksilver) {
+    engine {
+        http2 {
+            <span class="tok-c">// these http:// origins speak HTTP/2 over cleartext TCP (h2c, prior knowledge); every other stays HTTP/1.1</span>
+            priorKnowledge = setOf(HostPort(<span class="tok-s">"backend.internal"</span>, <span class="tok-n">8080</span>))
+        }
+    }
+}
+</code></pre>
+<p>An <code>http://</code> request whose origin (host and port as in the URL) is in <code>http2 { priorKnowledge }</code> goes over HTTP/2 on
+cleartext TCP (RFC 9113 section 3.3, experimental; <a href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0-rc1/docs/adr/0018-h2c-and-coalescing-in-030.md">ADR-0018</a>): the client
+connection preface right after the TCP connect, no TLS, no ALPN, never <code>Upgrade: h2c</code> (deprecated by section 3.1). The
+list is per origin, where OkHttp's <code>Protocol.H2_PRIOR_KNOWLEDGE</code> turns a whole client to h2c: the application names the
+servers it knows, and every other <code>http://</code> request stays HTTP/1.1. Nothing is learned (section 3.3: a server that once
+spoke h2c may not again), and a listed origin does not have to be on loopback; the per-origin opt-in is the gate, as
+grpc-go's <code>insecure.NewCredentials()</code> is per channel.</p>
+<ul>
+<li><strong>No fallback.</strong> A listed server that speaks HTTP/1.1 only, or a TLS port, fails the call (its answer is no SETTINGS
+frame); only a server that ends the connection with HTTP_1_1_REQUIRED gets HTTP/1.1, as over TLS.</li>
+<li><strong>Never for <code>https://</code></strong> (section 3.3: HTTP/2 over TLS &quot;MUST use protocol negotiation in TLS&quot;), and never HTTP/3: an
+<code>http://</code> origin learns no alternative, neither from <code>Alt-Svc</code> fields nor from ALTSVC frames on an h2c connection.
+With <code>network { httpsRecords }</code> an HTTPS record still upgrades the request to <code>https://</code> first (RFC 9460 section 9.5).</li>
+<li><strong>Proxies.</strong> Through an HTTP proxy the h2c connection goes in a CONNECT tunnel (an absolute-form request would be
+HTTP/1.1), as OkHttp does; through SOCKS5 as any other connection. The tunnel is a CONNECT to the origin's cleartext
+port (80, say), which many proxies refuse (squid's default <code>SSL_ports</code> allows CONNECT to 443 only): such a proxy fails
+the call with its answer to the CONNECT. <code>Proxy-Authorization</code> goes on the CONNECT only, never on the HTTP/2 stream. The pool keeps h2c connections per route (origin
+and proxy), apart from the <code>https://</code> ones of the same host.</li>
+<li><strong>The rest is HTTP/2 on the client</strong>: one multiplexed connection per route, repeats, deadlines (the server's SETTINGS
+within the connect timeout), <code>pingInterval</code>, <code>settings</code> and diagnostics (<code>HTTP_2_0</code>; <code>fallback</code> says <code>NotSecure</code>,
+why not HTTP/3). A <code>ws://</code> WebSocket to a listed origin goes as an Extended CONNECT (<code>:scheme http</code>, RFC 8441 section
+5) on the origin's h2c connection; with none open, the WebSocket opens it (pooled for the requests after it) and waits
+for its SETTINGS (at most 1 s): an h2c-only server has no HTTP/1.1 Upgrade to offer. A server whose SETTINGS do not
+allow Extended CONNECT (section 3) gets the HTTP/1.1 Upgrade on a connection of its own, as over TLS.</li>
+<li><strong>Cleartext</strong> (CWE-319): list only servers on a trusted network or behind a sidecar that protects the hop. On Android
+the app's cleartext policy applies as to any <code>http://</code> request.</li>
+</ul>
+<h2 id="connection-pool">Connection pool <a class="anchor" href="#connection-pool" aria-label="Link to this section">#</a></h2>
+<pre><code class="language-kotlin"><span class="tok-k">val</span> client = HttpClient(Kuicksilver) {
+    engine {
+        pool {
+            maxConnections = <span class="tok-n">1000</span>              <span class="tok-c">// TCP connections (HTTP/1.1, HTTP/2) of the engine, idle ones included</span>
+            maxConnectionsPerRoute = <span class="tok-n">100</span>       <span class="tok-c">// ... to one route (scheme, host, port, proxy)</span>
+            maxIdleConnectionsPerRoute = <span class="tok-n">4</span>     <span class="tok-c">// idle keep-alive connections kept per route</span>
+            idleTimeout = <span class="tok-n">5</span>.minutes            <span class="tok-c">// idle HTTP/1.1, HTTP/2 and HTTP/3 connections are closed after this</span>
+            maxConnectionLifetime = <span class="tok-k">null</span>       <span class="tok-c">// age after which a connection takes no new requests; null: none</span>
+        }
+    }
+}
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Default</th>
+<th>Compared with</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>maxConnections</code></td>
+<td>1000</td>
+<td>CIO <code>maxConnectionsCount</code> 1000; OkHttp <code>Dispatcher.maxRequests</code> 64 (requests, not sockets)</td>
+</tr>
+<tr>
+<td><code>maxConnectionsPerRoute</code></td>
+<td>100</td>
+<td>CIO <code>endpoint.maxConnectionsPerRoute</code> 100; OkHttp <code>maxRequestsPerHost</code> 5</td>
+</tr>
+<tr>
+<td><code>maxIdleConnectionsPerRoute</code> (idle per route)</td>
+<td>4</td>
+<td>OkHttp <code>ConnectionPool</code> 5 idle in all</td>
+</tr>
+<tr>
+<td><code>idleTimeout</code></td>
+<td>5 min</td>
+<td>OkHttp keep-alive 5 min; CIO <code>keepAliveTime</code> 5 s</td>
+</tr>
+<tr>
+<td><code>maxConnectionLifetime</code></td>
+<td>null (none)</td>
+<td>neither OkHttp nor CIO has one</td>
+</tr>
+</tbody>
+</table>
+<p>The limits are CIO's, so moving from CIO changes nothing; they guard against a runaway caller rather than shape traffic
+(OkHttp's lower numbers limit requests, and HTTP/2 multiplexes behind them). The idle timeout is OkHttp's: long enough
+to reuse a connection across bursts, short enough that a forgotten client does not hold sockets for long. A connection
+the server closed meanwhile is detected when it is taken from the pool and replaced.</p>
+<ul>
+<li><strong>HTTP/1.1.</strong> A request beyond <code>maxConnectionsPerRoute</code> or <code>maxConnections</code> waits, in arrival order, for a
+connection to come back or close; waiting and connecting share the connect timeout, so a request that waits too long
+fails with <code>ConnectTimeoutException</code>, as with CIO (<code>HttpTimeout</code>'s request timeout, if shorter, ends it first with
+<code>HttpRequestTimeoutException</code>). A full route does not hold up requests to other routes, and when only the total is
+exhausted the oldest idle connection of another route is closed to make room. A cancelled or timed-out waiter leaves
+the queue without taking or losing a slot. WebSocket connections hold their slot while open.</li>
+<li><strong>HTTP/2.</strong> One connection per route while it has a free stream under the server's SETTINGS_MAX_CONCURRENT_STREAMS;
+it counts once toward <code>maxConnectionsPerRoute</code> and <code>maxConnections</code> however many requests it carries. When it is
+full a second one opens, within those limits; at the limits a request waits for a free stream within the connect
+timeout. Requests that start together toward a new origin open one connection: one connects while the others wait for
+it (ALPN is known only after the TLS handshake) and use it when it is HTTP/2, or connect on their own when it is
+HTTP/1.1; an origin last seen on HTTP/1.1 does not make them wait. A connection
+without requests for <code>idleTimeout</code>, or past <code>maxConnectionLifetime</code>, is sent GOAWAY and closes once its requests are
+done; a server's GOAWAY moves new requests to a new connection.</li>
+<li><strong>HTTP/3.</strong> One QUIC connection per origin carries all requests, also when the origin is reached under several
+names (its host, an <code>Alt-Svc</code> alternative, an HTTPS-record target) that resolve to the same address and port: as RFC
+9114 section 3.3 asks, a second name finds the connection already there and shares it. Origins share one only with
+<code>pool { coalescing }</code> (<a href="#connection-coalescing-experimental">Connection coalescing</a>). When the server's MAX_STREAMS
+credit is used up, a request waits for the next credit on that connection instead of failing or opening another
+connection; the request timeout bounds the wait (<code>HttpRequestTimeoutException</code>), and so does the socket timeout,
+which covers the time without progress until the response head. A connection without requests for <code>idleTimeout</code> is closed (QUIC's
+own idle timeout, <code>http3 { quic { maxIdleTimeout } }</code> (30 s) and the server's, may end it first: the effective idle time
+of an HTTP/3 connection is the smaller of the two unless <code>http3 { quic { keepAlive } }</code> is set); one past <code>maxConnectionLifetime</code> takes
+no new requests and closes once its requests are done.</li>
+<li><strong>Cleanup.</strong> A background task of the engine closes expired connections; it sleeps until the next expiry, at most
+<code>idleTimeout</code> and at most a minute, and stops when the client closes. Per-origin bookkeeping lives only while an
+origin has connections or waiting requests, so a client that talks to many origins does not grow without bound.</li>
+</ul>
+<h2 id="connection-coalescing-experimental">Connection coalescing (experimental) <a class="anchor" href="#connection-coalescing-experimental" aria-label="Link to this section">#</a></h2>
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-k">val</span> client = HttpClient(Kuicksilver) {
+    engine {
+        <span class="tok-c">// another origin's HTTP/2 or HTTP/3 connection may carry a request when its certificate passes every check</span>
+        <span class="tok-c">// for the request's host and that host resolves to its address (off by default)</span>
+        pool { coalescing = <span class="tok-k">true</span> }
+    }
+}
+</code></pre>
+<p>With <code>pool { coalescing = true }</code> (off by default; <a href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0-rc1/docs/adr/0018-h2c-and-coalescing-in-030.md">ADR-0018</a>) a request for
+one <code>https</code> origin may go on an open HTTP/2 or HTTP/3 connection of another origin, as RFC 9113 section 9.1.1 and RFC 9114
+section 3.3 allow: two names behind one wildcard certificate or one CDN certificate then share a connection, a handshake
+and a congestion window. A request goes there only when both conditions of RFC 9110 section 4.3.3 hold:</p>
+<ul>
+<li><strong>The address.</strong> The request's host resolves now (through <code>network { dns }</code>, NAT64 synthesis included) to the address and port the
+connection is connected to; over HTTP/3 the name is that of the request's own HTTP/3 endpoint (the origin, an
+<code>Alt-Svc</code> alternative or an HTTPS-record target). It is checked for every request, so a DNS answer that changed takes
+the next request elsewhere. Another port is another destination.</li>
+<li><strong>The certificate.</strong> The chain the server presented passes every check a new connection to the request's host would
+make (&quot;The certificate presented by the server MUST satisfy any checks that the client would perform when forming a
+new TLS connection for the host in the URI&quot;, RFC 9113 section 9.1.1): the <code>tls { trust }</code> (anchors, CRLs, validity now; the
+platform's verifier or a <code>Custom</code> verifier is asked about the new host), the pins, the name (a <code>*.example.com</code> covers
+one label, <code>example.com</code> and <code>a.b.example.com</code> not; an address literal needs an iPAddress entry), the security level
+and the staple (under <code>RequireStapled</code>, or for a must-staple certificate, the connection's server must have stapled an
+OCSP response that is still fresh). Checked once per connection and host; when the connection's ECH was accepted, or
+the host has an ECH configuration, the platform's verifier makes no network request about the host (RFC 9849 section
+10.7). A certificate that fails for the new host alone (it does not name it, a custom verifier refuses it) leaves the
+connection to its own origin; one that fails for the connection's own origin as well (expired, revoked, a stale staple)
+retires it: its requests finish, every origin's next request opens a new connection (RFC 9114 section 3.3), and one
+Warn line of the engine's <code>observability { logger }</code> per connection says why (the reason for the connection's own origin, and what the new
+host met). That line names both hosts, as an audit log needs (RFC 9110 section 4.3.4); filter it in your <code>logger</code> if
+host names must stay out of your logs.</li>
+</ul>
+<p>A server that does not serve the host on that connection answers 421 (Misdirected Request; our server does for a host
+its certificate does not name, and for any name but the SNI on a connection an <code>sniSelector</code> set up). The request then
+goes once more, whatever its method, on a connection of its own origin (RFC 9110 section 15.5.20), and the connection
+takes no further request of that host; a streamed body that the first attempt consumed fails the call with
+<code>H3BodyConsumed</code> instead. A 421 on the origin's own connection is the call's answer. <code>ProtocolDiagnostics.attempts</code> counts
+both attempts and the listener gets <code>retry</code>.</p>
+<p>Never coalesced: requests through a proxy and connections through one (<code>proxy</code>, <code>proxies { resolver }</code>,
+<code>proxies { connectUdp }</code>), so
+a request the application routes through a proxy never takes a direct connection and the other way round; h2c; WebSockets
+and WebTransport sessions; <code>TrustConfig.Tofu</code> (a key is remembered for a name only from a handshake with that name) and
+<code>TrustConfig.ExpectedName</code>, also under <code>Pinned</code> (the certificate does not have to name the host; RFC 9110 section 4.3.3
+attributes authority only to a certificate that does); an
+HTTP/3 connection still in its handshake (0-RTT); an HTTP/2 connection without a free stream (the request opens its own
+instead of waiting). Coalescing never brings HTTP/3 to a request that would not use it: over HTTP/3 it only spares the
+handshake of a request that has an HTTP/3 endpoint of its own. Session tickets stay per origin (a coalesced request
+resumes nothing and stores nothing), and the client certificate is the engine's <code>tls { identity }</code> for every origin. An ALTSVC
+frame on a request stream of a connection that carried another origin is ignored (it does not say whose it is); each
+response's <code>Alt-Svc</code> field is learned for its own origin. On an HTTP/2 connection other origins may share, <code>cookie</code> is
+always sent as a literal HPACK never indexes (RFC 7541 section 7.1: a shared compression table lets one origin's
+requests probe another's values), which costs the compression of longer cookies there. No ORIGIN frame (RFC 8336) is
+used. <code>ProtocolDiagnostics.reason</code> says how HTTP/3 was chosen, not whether the connection is shared: a coalesced HTTP/3
+request reports the path that led to HTTP/3 (<code>Race</code>, <code>HttpsRecord</code>, <code>Configuration</code>, ...), never <code>ExistingConnection</code>
+(that one means a connection of the request's own origin), and its <code>connection</code> is the snapshot of the shared
+connection.</p>
+<p>Turn it on where the servers behind a shared certificate are one service, or answer 421 for the names they do not
+serve: a TLS-terminating middlebox that picks the back end by SNI and does neither sends the request to the wrong back
+end (RFC 9113 section 9.1.1), and a trust mistake then reaches every origin the connection carries. OkHttp and browsers
+coalesce by default; Go's <code>net/http</code> and curl do not.</p>
+<h2 id="happy-eyeballs">Happy Eyeballs <a class="anchor" href="#happy-eyeballs" aria-label="Link to this section">#</a></h2>
+<p>Every connection the engine makes to a host name, HTTP/1.1 and HTTP/2 over TCP, HTTP/3 over QUIC, to the origin, to an
+alternative and to an HTTP proxy, follows Happy Eyeballs version 2 (RFC 8305; details and the RFC text in
+<a href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0-rc1/docs/spec/rfc/8305.md">RFC 8305</a>):</p>
+<ul>
+<li><strong>Resolution.</strong> With the system's resolver (the default; <code>network { dns }</code> sets <a href="#name-resolution-experimental">your own</a>), the
+name's IPv6 (AAAA) and IPv4 (A) addresses are asked for separately, IPv6 first: one <code>getaddrinfo</code>
+per family on two threads, on the JVM and Android through Kuicksilver's native library, since <code>InetAddress</code> asks for
+both at once. The first IPv6 answer starts a connection at once; an IPv4 answer that comes first waits up to 50 ms for
+the IPv6 one (the Resolution Delay), and goes ahead at once when the IPv6 answer is empty or failed. An answer that
+comes while connections are being tried joins them. On the JVM, an application that installed its own resolver
+(<code>InetAddressResolverProvider</code>, <code>jdk.net.hosts.file</code>) keeps it: lookups go through <code>InetAddress</code> then, both families in
+one call. <code>java.net.preferIPv4Stack=true</code> leaves IPv6 out. At most 8 lookups of each family run at once, so a network
+that drops AAAA queries does not hold up the A lookups of other names.</li>
+<li><strong>Order.</strong> The addresses are sorted by RFC 6724's destination address selection, the engine's own on every platform
+(also for the addresses of an <a href="client-http3.html#https-records-experimental">HTTPS record</a>): an address without a usable source
+address (no IPv6 route, say) goes last, then matching scope and label, the policy table's precedence (native IPv6
+before IPv4 before 6to4 and Teredo), native transport before a tunnel, and the longest prefix shared with the source.
+The two families then alternate, starting with the first one in the sorted list. <code>java.net.preferIPv6Addresses</code> no
+longer decides the order.</li>
+<li><strong>Attempts.</strong> One attempt at a time: the next one starts when <code>network { happyEyeballsDelay }</code> (250 ms) has passed since the
+last one started, or as soon as an attempt failed, but never within 10 ms of the last start. The first connection
+wins; the other attempts are cancelled, and one that connected anyway is closed. So an address that drops connection
+attempts silently costs 250 ms, not the request's connect timeout, which bounds all attempts together.
+<code>happyEyeballsDelay</code> takes 100 ms to 2 s, or null to try one address after another.</li>
+<li><strong>HTTP/3.</strong> QUIC handshakes race over the addresses in the same way, so a family that drops UDP costs one attempt
+delay, also with <code>Http3Discovery.H3Only</code>; a cancelled handshake closes its connection. With <code>http3 { earlyData { enabled } }</code> and a
+session ticket for the server, the first address of the order can send 0-RTT at once and is used without a race:
+its requests go out early, and if its handshake then fails they fail and fall back as any HTTP/3 failure does; the
+other addresses are not tried for that setup. When every address fails, a server's CONNECTION_REFUSED counts as a
+refusal (no broken mark) only when every address refused. The <a href="client-http3.html#racing-and-fallback">h3/h1 race</a> runs on top: each
+side races the addresses of the request's one resolution. An <code>Alt-Svc</code> alternative's host and an HTTPS record's
+endpoint are raced the same way, and <a href="client-http3.html#connection-migration">connection migration</a> follows the connection that won.</li>
+<li><strong>IPv6-only networks (NAT64).</strong> When the host has a global IPv6 address and no IPv4 route (464XLAT, as Android's
+clatd and iOS on cellular run it, gives one, and the engine then leaves IPv4 to the platform), an IPv4 address the
+host has no route to (an IPv4 literal, or a name with IPv4 addresses only) is reached through the network's NAT64:
+on Apple platforms with the system's own synthesis (<code>getaddrinfo</code> of the literal, Apple's documented way, so an iPhone
+on a NAT64 Wi-Fi uses the prefixes iOS knows), elsewhere with the prefix of an AAAA query for <code>ipv4only.arpa</code> (RFC
+7050), asked only once an address needs it, cached for its TTL (at least a minute, refreshed in the background before
+it ends, 30 s between failed queries) and forgotten on a new <code>network { networkId }</code> or a new IPv6 network. Addresses with a route
+(a LAN, a VPN, loopback) are used as they are, and the Well-Known Prefix <code>64:ff9b::/96</code> never carries a private
+address (RFC 6052). The engine then asks for a name's IPv4 addresses only when the IPv6 answer is empty, or 2 s after
+the last IPv6 attempt started without a connection (a broken AAAA record). On Android (API 30) the engine takes the
+prefix Android knows (<code>LinkProperties.getNat64Prefix</code>) when the application gave it a <code>ConnectivityManager</code> through
+<code>Http3ConnectionMigration.followDefaultNetwork(connectivity)</code> or <code>HttpsRecordSource.followingPrivateDns(connectivity)</code>;
+otherwise, where it runs no 464XLAT, the <code>ipv4only.arpa</code> query goes through its resolver.</li>
+<li><strong>Caching.</strong> An answer is kept as long as the JDK's own cache would keep it (<code>networkaddress.cache.ttl</code>, 30 s, and
+<code>networkaddress.cache.negative.ttl</code>, 10 s by default; 2 s on Android), at most 1000 names and families; on
+Kotlin/Native the system resolver's cache does it.</li>
+</ul>
+<h2 id="name-resolution-experimental">Name resolution (experimental) <a class="anchor" href="#name-resolution-experimental" aria-label="Link to this section">#</a></h2>
+<p>The engine resolves host names with the system's resolver (<code>Dns.System</code>, the default, described under
+<a href="#happy-eyeballs">Happy Eyeballs</a>). <code>network { dns }</code> replaces it with a resolver of your own, as OkHttp's <code>Dns</code> does: another DNS
+server (DNS over HTTPS through a client you trust), fixed addresses for some names, or a policy of your own. Whatever it
+answers, the engine connects to with Happy Eyeballs over TCP (HTTP/1.1, HTTP/2) and QUIC (HTTP/3).</p>
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-c">// fixed addresses for some names, the system's resolver for the rest</span>
+<span class="tok-k">val</span> fixed = mapOf(<span class="tok-s">"api.example.test"</span> to listOf(IpAddress.parse(<span class="tok-s">"192.0.2.10"</span>), IpAddress.parse(<span class="tok-s">"2001:db8::10"</span>)))
+<span class="tok-k">val</span> client = HttpClient(Kuicksilver) {
+    engine {
+        network { dns = Dns { name -&gt; fixed[name] ?: Dns.System.lookup(name) } }
+    }
+}
+<span class="tok-c">// a blocking resolver (here the JDK's; an OkHttp Dns alike) runs on threads of its own</span>
+<span class="tok-k">val</span> blocking = HttpClient(Kuicksilver) {
+    engine {
+        network { dns = Dns.blocking { name -&gt; java.net.InetAddress.getAllByName(name).map { IpAddress.of(it) } } }
+    }
+}
+</code></pre>
+<p>The contract (the KDoc of <code>Dns</code> has it in full):</p>
+<ul>
+<li><strong>Suspending, not blocking.</strong> <code>lookup</code> is called in the call's coroutine on the engine's dispatcher and must not block
+it. <code>Dns.blocking { }</code> runs a blocking resolver on a pool of its own (8 threads by default, shared by all of them, or the
+dispatcher you give it): a lookup that never returns holds one of those threads, never the engine's. The default pool
+is shared by every <code>Dns.blocking</code> resolver of the process, every engine's: 8 lookups that hang hold it whole, and the
+others wait behind them until their calls time out. Give a resolver that may hang a dispatcher of its own. A call that
+gives up takes its lookup off the queue when it has not started.</li>
+<li><strong>Within the connect timeout.</strong> The lookup is part of connecting: the connect timeout bounds it with the rest, and the
+call then fails with Ktor's <code>ConnectTimeoutException</code>; a cancelled call cancels its lookup. A blocking lookup cannot be
+interrupted: the call stops waiting and the lookup ends on its thread. A <code>CancellationException</code> your resolver throws
+on its own (its own <code>withTimeout</code>) counts as a failed lookup.</li>
+<li><strong>Failures.</strong> An exception, an empty list, or a list without a usable address fails the connection as a name that does
+not resolve does (an <code>IOException</code>: &quot;could not be resolved&quot;, with your exception as the cause, or &quot;resolved to no
+address&quot;).</li>
+<li><strong>Order and families.</strong> The engine sorts the answer by RFC 6724 and alternates the families (RFC 8305 section 4 makes
+the sort a MUST), as it does the system's: your order only breaks ties. A plain <code>Dns</code> answers both families in one
+call; implement <code>FamilyDns</code> to answer IPv6 and IPv4 separately, so that the race can start on the first answer
+(RFC 8305 section 3). Duplicates are dropped, an IPv4-mapped address counts as IPv4, and at most 32 addresses of each
+family are kept. On an IPv6-only network with NAT64 the IPv4 answers are synthesized as the system's are.</li>
+<li><strong>Never a destination.</strong> 0.0.0.0/8, <code>::</code>, multicast and 255.255.255.255 in an answer, yours or the system's, are
+dropped: a connect to
+0.0.0.0 reaches the device's own listeners on Linux and macOS, and RFC 9293 makes a TCP open to a multicast address an
+error.</li>
+<li><strong>Literals.</strong> An IP address in the URL is connected to as it is, unless no connection may go there (<code>0.0.0.0</code>,
+<code>[::]</code>, a multicast group, 255.255.255.255): that call fails with an <code>IOException</code>. Your resolver gets host names only.
+A host with the form of an IPv4 address that is not a dotted quad is not a host name (RFC 1123): <code>127.1</code> is 127.0.0.1,
+and one that platforms read differently (<code>010.0.0.1</code>, octal to some, decimal to others) fails the call without a
+lookup, with the system's resolver too.</li>
+<li><strong>Once per request.</strong> Each name is asked once per request, both sides of the HTTP/3 and TCP race and a fallback
+included; the engine caches nothing across requests, so caching and TTLs are your resolver's.</li>
+<li><strong>Proxies.</strong> Your resolver is asked for a proxy's name. Behind an HTTP proxy and <code>socks5h</code> the origin's name goes to
+the proxy and is never resolved here; through <code>socks5</code> it is resolved here and the proxy gets the addresses.</li>
+<li><strong>HTTP/3 and Alt-Svc.</strong> An <code>Alt-Svc</code> alternative's host and an HTTPS record's target are resolved by it too; the A and
+AAAA records an HTTPS answer carries are used first, and your resolver is asked for the families they lack. HTTPS
+records themselves come from <code>network { httpsRecords }</code>; the NAT64 prefix discovery and a PAC script's <code>dnsResolve</code> stay with
+the system.</li>
+<li><strong>Identity.</strong> Your answers decide where the engine connects, never whom it trusts there: TLS sends the URL's host
+name as SNI and verifies the certificate and the pins against that name over TCP and QUIC, whatever address your
+resolver gave. Connections are pooled per origin, never per address, and no connection is shared across origins.</li>
+</ul>
+<h2 id="behaviour-reference">Behaviour reference <a class="anchor" href="#behaviour-reference" aria-label="Link to this section">#</a></h2>
+<p>How the engine behaves in detail, for when a guide above is not enough.</p>
+<ul>
+<li><code>https://</code> and <code>wss://</code> go over TLS (1.3, or 1.2 over TCP with a server without 1.3) with the same <code>tls { }</code> (trust, client certificate, versions, suites) whatever
+the protocol;
+SNI and verification use the URL's host. Over TCP, <code>https://</code> is HTTP/2 when the server picks <code>h2</code> in ALPN and
+HTTP/1.1 otherwise (<a href="#http2-on-the-client">HTTP/2 on the client</a>). <code>http://</code> and <code>ws://</code> are plain HTTP/1.1 over TCP. On Android they follow
+the app's Network Security Configuration as OkHttp does: a host for which <code>NetworkSecurityPolicy.isCleartextTrafficPermitted</code>
+is false (every host by default from <code>targetSdk</code> 28) is refused before any connection with an <code>IOException</code>
+&quot;CLEARTEXT communication to <host> not permitted by network security policy&quot;. The policy matches strings, so it is
+asked about one spelling per address, and <code>&lt;host&gt;</code> in that message is this spelling: an IPv4 address in any form
+inet_aton reads alike on every platform (<code>127.1</code>, <code>2130706433</code>) as its dotted quad (<code>127.0.0.1</code>); an IPv6 literal in
+the text RFC 5952 recommends (<code>[0:0:0:0:0:0:0:1]</code> as <code>::1</code>), without its zone, so a rule for <code>fe80::1</code> holds on every
+link and a <code>&lt;domain&gt;</code> written with a zone never matches; an IPv4-mapped literal (<code>[::ffff:192.0.2.1]</code>) as its dotted
+quad (<code>192.0.2.1</code>), the address the connection goes to; and a name as it is. Write <code>&lt;domain&gt;</code> entries in these
+spellings. A host that can be in none of them fails before the policy is asked, with an <code>IOException</code> of its own: an
+IP literal that is no IPv6 address (&quot;not an IP address&quot;), an IPv4 form that platforms read differently (<code>010.0.0.1</code>),
+a host beginning with a dot, and a name with non-ASCII characters: the engine does not map an internationalised name
+to its A-label, so the URL must carry the A-label (<code>xn--...</code>), as the <code>&lt;domain&gt;</code> entry does.</li>
+<li>HTTP/1.1 requests are written and responses parsed with Ktor's CIO code (vendored, see <code>docs/ktor-internal-api.md</code>):
+chunked bodies, <code>Expect: 100-continue</code>, keep-alive with at most <code>pool { maxIdleConnectionsPerRoute }</code> idle connections per route
+(a pooled connection the server already closed is replaced once, transparently, for idempotent requests; a POST
+that failed on one is reported, never sent again). Requests on one connection are
+sequential; <code>pipelining</code> is not used. Limits and idle cleanup: see <a href="#connection-pool">Connection pool</a>. A response head (status
+line and header fields) is limited to 64 KiB, the same as the HTTP/3 field section, and the interim (1xx) responses
+skipped before the final one to 64 KiB in all, however many they are (RFC 9110 section 15.2); beyond either the
+request fails with Ktor's <code>ParserException</code> and the connection is closed. A chunked response body must follow RFC
+9112 section 7.1 exactly, as on the server: a chunk-size line with whitespace right before its CRLF (<code>5 \r\n</code>, which
+Go's net/http and nginx tolerate) fails the response with &quot;Whitespace before the end of a chunk size line&quot; since
+0.3.0. A proxy's response to <code>CONNECT</code> has the same
+limits.</li>
+<li>Requests go through a proxy when one applies (by default the platform's proxy settings): TCP only (HTTP/1.1, or HTTP/2
+inside the tunnel), see <a href="client-proxies.html#proxies">Proxies</a>.</li>
+<li>Timeouts: see <a href="#timeouts">Timeouts</a>.</li>
+<li>Capabilities: <code>HttpTimeoutCapability</code>, <code>WebSocketCapability</code>, <code>WebSocketExtensionsCapability</code>, <code>SSECapability</code>; no
+Unix sockets. How the engine checks WebSocket handshakes and frames: <a href="realtime.html#behaviour-reference">WebSockets: behaviour
+reference</a>.</li>
+<li><code>HttpClient()</code> without an engine finds Kuicksilver through <code>ServiceLoader</code> on the JVM with priority 0.5 (below OkHttp
+and the platform engines at 1.0, above CIO at 0.0) and through Ktor's engine list on Kotlin/Native.</li>
+</ul>
+
+<nav class="pager" aria-label="Previous and next page"><a rel="prev" href="migrating-from-okhttp.html"><span>Previous</span>Migrating from OkHttp and Retrofit</a><a rel="next" href="client-http3.html"><span>Next</span>HTTP/3 in the Ktor client</a></nav>
+</main><aside class="toc"><nav aria-labelledby="toc-title"><p class="title" id="toc-title">On this page</p><ul><li class="h2"><a href="#first-screen">First screen</a></li><li class="h2"><a href="#timeouts">Timeouts</a></li><li class="h2"><a href="#android-and-ios">Android and iOS</a></li><li class="h2"><a href="#closing-the-client">Closing the client</a></li><li class="h2"><a href="#http2-on-the-client">HTTP/2 on the client</a></li><li class="h2"><a href="#h2c-on-the-client">h2c on the client</a></li><li class="h2"><a href="#connection-pool">Connection pool</a></li><li class="h2"><a href="#connection-coalescing-experimental">Connection coalescing (experimental)</a></li><li class="h2"><a href="#happy-eyeballs">Happy Eyeballs</a></li><li class="h2"><a href="#name-resolution-experimental">Name resolution (experimental)</a></li><li class="h2"><a href="#behaviour-reference">Behaviour reference</a></li></ul></nav></aside></div>
+<script>
+(function () {
+  "use strict";
+  var d = document, b = d.body, each = function (s, f) { Array.prototype.forEach.call(d.querySelectorAll(s), f); };
+  var say = function (k, f) { return b.getAttribute("data-" + k) || f; };
+  if (navigator.clipboard) each("main pre", function (pre) {
+    var wrap = d.createElement("div"), btn = d.createElement("button");
+    wrap.className = "codeblock"; pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
+    btn.type = "button"; btn.className = "copy"; btn.setAttribute("aria-live", "polite"); btn.textContent = say("copy", "Copy");
+    btn.addEventListener("click", function () {
+      navigator.clipboard.writeText((pre.querySelector("code") || pre).textContent.replace(/\n$/, "")).then(function () {
+        btn.textContent = say("copied", "Copied");
+        setTimeout(function () { btn.textContent = say("copy", "Copy"); }, 1500);
+      });
+    });
+    wrap.appendChild(btn);
+  });
+  each("main h2[id], main h3[id]", function (h) {
+    if (h.querySelector(".anchor")) return;
+    var a = d.createElement("a");
+    a.className = "anchor"; a.href = "#" + h.id; a.setAttribute("aria-label", say("anchor", "Link to this section")); a.textContent = "#";
+    h.appendChild(d.createTextNode(" ")); h.appendChild(a);
+  });
+  var side = d.querySelector("details.sidebar");
+  if (side && window.matchMedia) {
+    // closed on a phone; opened again when the window grows past it (its summary is hidden there)
+    var narrow = window.matchMedia("(max-width: 760px)");
+    side.open = !narrow.matches;
+    var follow = function (e) { side.open = !e.matches; };
+    if (narrow.addEventListener) narrow.addEventListener("change", follow); else if (narrow.addListener) narrow.addListener(follow);
+  }
+  d.addEventListener("click", function (e) {
+    each("details.versions[open]", function (v) { if (!v.contains(e.target)) v.open = false; });
+  });
+  d.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") each("details.versions[open]", function (v) { v.open = false; v.querySelector("summary").focus(); });
+  });
+  var box = d.getElementById("ksl-search");
+  if (!box) return;
+  var input = d.getElementById("ksl-q"), out = d.getElementById("ksl-results"), root = box.getAttribute("data-root");
+  var index = null, loading = false;
+  box.hidden = false;
+  function show(on) { out.hidden = !on; input.setAttribute("aria-expanded", on ? "true" : "false"); }
+  function load() {
+    if (index || loading) return;
+    loading = true;
+    var s = d.createElement("script");
+    s.src = box.getAttribute("data-index");
+    s.onload = function () { index = window.kslSearchIndex || []; run(); };
+    s.onerror = function () { index = []; run(); };
+    d.head.appendChild(s);
+  }
+  function score(terms, strong, weak, extra) {
+    var s = 0;
+    for (var i = 0; i < terms.length; i++) {
+      var w = terms[i];
+      if (strong.indexOf(w) >= 0) s += 10; else if (extra && extra(w)) s += 3; else if (weak.indexOf(w) >= 0) s += 1; else return 0;
+    }
+    return s;
+  }
+  function run() {
+    var terms = input.value.toLowerCase().split(/\s+/).filter(Boolean), hits = [];
+    out.textContent = "";
+    if (!terms.length) return show(false);
+    index.forEach(function (p) {
+      var t = p.t.toLowerCase(), hs = p.h.map(function (h) { return h[1].toLowerCase(); });
+      var s = score(terms, t, (p.x || "").toLowerCase(), function (w) { return hs.some(function (h) { return h.indexOf(w) >= 0; }); });
+      if (s) hits.push({ s: s + 0.5, u: p.u, t: p.t, sub: "" });
+      p.h.forEach(function (h, j) {
+        var hsc = score(terms, hs[j], t);
+        if (hsc > terms.length) hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] });
+      });
+    });
+    hits.sort(function (a, c) { return c.s - a.s || (a.t + a.sub < c.t + c.sub ? -1 : a.t + a.sub > c.t + c.sub ? 1 : 0); });
+    if (!hits.length) {
+      var none = d.createElement("p"); none.textContent = say("noresults", "No results"); out.appendChild(none); return show(true);
+    }
+    var ul = d.createElement("ul");
+    hits.slice(0, 12).forEach(function (h) {
+      var li = d.createElement("li"), a = d.createElement("a"), st = d.createElement("strong");
+      a.href = root + h.u; st.textContent = h.t; a.appendChild(st);
+      if (h.sub) { var sub = d.createElement("span"); sub.className = "sub"; sub.textContent = h.sub; a.appendChild(sub); }
+      li.appendChild(a); ul.appendChild(li);
+    });
+    out.appendChild(ul); show(true);
+  }
+  input.addEventListener("focus", load);
+  input.addEventListener("input", function () { if (index) run(); else load(); });
+  input.addEventListener("keydown", function (e) {
+    var first = out.hidden ? null : out.querySelector("a");
+    if (e.key === "ArrowDown" && first) { e.preventDefault(); first.focus(); }
+    else if (e.key === "Enter" && first) { e.preventDefault(); location.href = first.href; }
+    else if (e.key === "Escape") { input.value = ""; show(false); }
+  });
+  out.addEventListener("keydown", function (e) {
+    var links = Array.prototype.slice.call(out.querySelectorAll("a")), i = links.indexOf(d.activeElement);
+    if (e.key === "ArrowDown" && i < links.length - 1) { e.preventDefault(); links[i + 1].focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); (i > 0 ? links[i - 1] : input).focus(); }
+    else if (e.key === "Escape") { show(false); input.focus(); }
+  });
+  d.addEventListener("click", function (e) { if (!box.contains(e.target)) show(false); });
+  d.addEventListener("keydown", function (e) {
+    var t = e.target.tagName;
+    if (e.key === "/" && t !== "INPUT" && t !== "TEXTAREA" && !e.target.isContentEditable) { e.preventDefault(); input.focus(); }
+  });
+})();
+</script>
+</body>
+</html>

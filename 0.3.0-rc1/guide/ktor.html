@@ -1,0 +1,821 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ktor engines - Kuicksilver 0.3.0-rc1</title>
+<style>
+:root { --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --code: #f6f8fa; --link: #0969da; --hi: #ddf4ff;
+  --k: #cf222e; --s: #0a3069; --c: #6e7781; --n: #0550ae; --a: #8250df; --p: #953800; --v: #116329; --t: #116329; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --code: #151b23; --link: #4493f8; --hi: #12263f;
+    --k: #ff7b72; --s: #a5d6ff; --c: #9198a1; --n: #79c0ff; --a: #d2a8ff; --p: #ffa657; --v: #7ee787; --t: #7ee787; }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI",
+  "Noto Sans", Helvetica, Arial, sans-serif; }
+a { color: var(--link); }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.skip { position: absolute; left: -9999px; top: 8px; z-index: 30; background: var(--bg); padding: 8px 12px; border: 2px solid var(--link); }
+.skip:focus { left: 16px; }
+header { border-bottom: 1px solid var(--line); padding: 10px 16px; display: flex; gap: 8px 16px; flex-wrap: wrap; align-items: center; }
+header .name { font-weight: 600; font-size: 18px; color: var(--fg); text-decoration: none; }
+header .version, details.versions summary { color: var(--muted); font-size: 14px; border: 1px solid var(--line);
+  border-radius: 6px; padding: 1px 8px; }
+header nav.site { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+header nav.site a { text-decoration: none; }
+header nav.site a[aria-current] { color: var(--fg); font-weight: 600; }
+details.versions { position: relative; }
+details.versions summary { cursor: pointer; }
+details.versions ul { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 240px; max-height: 70vh;
+  overflow: auto; margin: 0; padding: 4px 0; list-style: none; background: var(--bg); border: 1px solid var(--line);
+  border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+details.versions li a { display: flex; gap: 8px; align-items: center; padding: 4px 12px; text-decoration: none; }
+details.versions li a[aria-current] { background: var(--hi); font-weight: 600; }
+details.versions li.all { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
+.badge { font-size: 12px; line-height: 1.5; border: 1px solid currentColor; border-radius: 999px; padding: 0 8px; white-space: nowrap; }
+.badge.final { color: #1a7f37; } .badge.prerelease { color: #9a6700; } .badge.dev { color: #8250df; }
+.badge.snapshot { color: var(--muted); } .badge.latest { color: var(--link); }
+@media (prefers-color-scheme: dark) { .badge.final { color: #3fb950; } .badge.prerelease { color: #d29922; } .badge.dev { color: #bc8cff; } }
+.search { position: relative; margin-left: auto; }
+.search input { font: inherit; font-size: 14px; width: 240px; max-width: 100%; padding: 4px 8px; color: var(--fg);
+  background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.results { position: absolute; z-index: 20; right: 0; top: calc(100% + 4px); width: min(480px, 92vw); max-height: 70vh;
+  overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+.results ul { list-style: none; margin: 0; padding: 4px 0; }
+.results a { display: block; padding: 6px 12px; color: var(--fg); text-decoration: none; }
+.results a:hover, .results a:focus { background: var(--hi); }
+.results .sub { display: block; color: var(--muted); font-size: 90%; }
+.results p { margin: 0; padding: 8px 12px; color: var(--muted); }
+.layout { display: flex; max-width: 1440px; margin: 0 auto; }
+nav.pages { flex: 0 0 250px; padding: 16px; border-right: 1px solid var(--line); position: sticky; top: 0; align-self: flex-start;
+  max-height: 100vh; overflow: auto; font-size: 15px; }
+nav.pages summary { display: none; }
+nav.pages details:not([open]) > summary { display: list-item; cursor: pointer; font-weight: 600; }
+nav.pages ul { list-style: none; padding: 0; margin: 0; }
+nav.pages li { margin: 2px 0; }
+nav.pages a { display: block; padding: 2px 8px; border-radius: 4px; text-decoration: none; overflow-wrap: anywhere; }
+nav.pages a[aria-current], nav.pages .current a { background: var(--hi); color: var(--fg); font-weight: 600; }
+nav.pages .group { display: block; margin: 16px 0 4px; padding: 0 8px; font-size: 12px; font-weight: 600; letter-spacing: .04em;
+  text-transform: uppercase; color: var(--muted); }
+main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; overflow-wrap: break-word; }
+main.landing { max-width: 960px; margin: 0 auto; }
+aside.toc { flex: 0 0 230px; padding: 24px 16px; position: sticky; top: 0; align-self: flex-start; max-height: 100vh;
+  overflow: auto; font-size: 14px; }
+aside.toc .title { font-weight: 600; margin: 0 0 8px; }
+aside.toc ul { list-style: none; padding: 0; margin: 0; }
+aside.toc li.h3 { padding-left: 12px; }
+aside.toc a { display: block; padding: 2px 0; color: var(--muted); text-decoration: none; overflow-wrap: anywhere; }
+aside.toc a:hover { color: var(--link); }
+pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 85%; }
+pre { background: var(--code); padding: 12px 16px; overflow-x: auto; border-radius: 6px; }
+pre code { font-size: inherit; }
+:not(pre) > code { background: var(--code); padding: 0.1em 0.3em; border-radius: 4px; }
+.codeblock { position: relative; }
+.copy { position: absolute; top: 6px; right: 6px; font-family: inherit; font-size: 12px; line-height: 1.5; padding: 2px 8px; color: var(--muted); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 4px; cursor: pointer; opacity: 0; }
+.codeblock:hover .copy, .copy:focus { opacity: 1; }
+@media (hover: none) { .copy { opacity: 1; } }
+.tok-k { color: var(--k); } .tok-s { color: var(--s); } .tok-c { color: var(--c); font-style: italic; } .tok-n { color: var(--n); }
+.tok-a { color: var(--a); } .tok-p { color: var(--p); } .tok-v { color: var(--v); } .tok-t { color: var(--t); }
+table { border-collapse: collapse; display: block; overflow-x: auto; }
+th, td { border: 1px solid var(--line); padding: 6px 12px; vertical-align: top; }
+th { text-align: left; }
+blockquote { margin: 0; padding: 0 16px; color: var(--muted); border-left: 4px solid var(--line); }
+li.task { list-style: none; }
+h1, h2, h3 { line-height: 1.25; }
+h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
+.anchor { margin-left: 6px; color: var(--muted); text-decoration: none; opacity: 0; }
+h2:hover .anchor, h3:hover .anchor, h4:hover .anchor, .anchor:focus { opacity: 1; }
+nav.pager { display: flex; gap: 16px; margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line); }
+nav.pager a { flex: 1 1 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; text-decoration: none; overflow-wrap: anywhere; }
+nav.pager a span { display: block; font-size: 12px; color: var(--muted); }
+nav.pager a[rel=next] { text-align: right; margin-left: auto; }
+.pitch { font-size: 20px; color: var(--muted); }
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 24px; }
+.button { display: inline-block; padding: 8px 16px; border: 1px solid var(--line); border-radius: 6px; font-weight: 600; text-decoration: none; }
+.button.primary { background: var(--link); border-color: var(--link); color: var(--bg); }
+.snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px 16px; }
+@media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } }
+@media (max-width: 1100px) { aside.toc { display: none; } }
+@media (max-width: 760px) { .layout { display: block; }
+  nav.pages { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--line); }
+  nav.pages summary { display: list-item; cursor: pointer; font-weight: 600; }
+  main { padding: 16px; } .search { margin-left: 0; width: 100%; } .search input { width: 100%; } }
+</style>
+</head>
+<body data-copy="Copy" data-copied="Copied" data-noresults="No results" data-anchor="Link to this section">
+<a class="skip" href="#content">Skip to content</a>
+<header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>0.3.0-rc1</summary><ul><li><a href="../../dev/guide/ktor.html"><span>dev</span><span class="badge dev">dev</span></a></li><li><a href="../../0.3.0-rc1/guide/ktor.html" aria-current="true"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><a href="../guide/index.html" aria-current="true">Guide</a><a href="../api/index.html">API reference</a><!--ksl:verify--><a href="../verify/index.html">How we verify</a><!--/ksl:verify--><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div></header>
+<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html" aria-current="page">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html">Configuration reference</a></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
+<h1 id="ktor-engines">Ktor engines</h1>
+<p><strong>What this page is for.</strong> The start of the Ktor engine guides: the production first screen of each engine, the imports
+every engine page uses, a map of the <a href="#the-engine-pages">engine pages</a> by task, and the Ktor versions the engines work
+with. New to Kuicksilver? Start with the <a href="quickstart.html">Quickstart</a>.</p>
+<p><strong>Before you start</strong></p>
+<ul>
+<li>Dependencies: <code>io.kuicksilver:kuicksilver-ktor-server</code> and/or <code>io.kuicksilver:kuicksilver-ktor-client</code>, version
+<code>0.3.0-rc1</code> or newer. Ktor 3.6.x, with all <code>io.ktor</code> artifacts on the same version
+(<a href="#supported-ktor-versions">Supported Ktor versions</a>).</li>
+<li>Built with Kotlin 2.4.20: JVM and Android need Kotlin 2.3 or newer, Kotlin/Native 2.4.x
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0-rc1/docs/stability.md#kotlin-version">Kotlin version</a>).</li>
+<li>Platforms: JVM 17 or newer, Android <code>minSdk</code> 24, iOS 15, macOS 12 (macOS 11 on the JVM), Linux, Windows
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0-rc1/docs/stability.md#platforms">Platforms</a>).</li>
+<li>A server needs a certificate chain and private key (PEM). A client needs none: it trusts the platform's store unless you
+set <code>tls { trust }</code>.</li>
+</ul>
+<p><a id="minimal-example"></a>
+<strong>Minimal example.</strong> The first screen of each engine: the few options most applications set, every one of them stable
+(no opt-in; the <a href="configuration.html#first-screen">configuration reference</a> lists them). A server with a certificate from
+files, renewals picked up, on one port for TCP and UDP:</p>
+<pre><code class="language-kotlin"><span class="tok-k">fun</span> main() {
+    embeddedServer(Kuicksilver, configure = {
+        tls {
+            pemFiles(
+                <span class="tok-s">"/etc/letsencrypt/live/example.com/fullchain.pem"</span>, <span class="tok-c">// the key must be unencrypted PKCS#8</span>
+                <span class="tok-s">"/etc/letsencrypt/live/example.com/privkey.pem"</span>, <span class="tok-c">// (-----BEGIN PRIVATE KEY-----)</span>
+            )
+            reloadInterval = <span class="tok-n">1</span>.hours <span class="tok-c">// pick up certbot renewals</span>
+        }
+        tlsConnector { port = <span class="tok-n">443</span> } <span class="tok-c">// TCP 443: HTTP/2 and HTTP/1.1; UDP 443: HTTP/3, announced with Alt-Svc</span>
+    }, module = Application::module).start(wait = <span class="tok-k">true</span>)
+}
+<span class="tok-c">// Open 443/tcp AND 443/udp. Check: curl -sI https://example.com | grep -i alt-svc; curl --http3-only -sI https://example.com</span>
+</code></pre>
+<p>The same server from <code>application.conf</code>, with <code>mainClass = io.kuicksilver.ktor.server.EngineMain</code> (the keys follow the
+DSL: <a href="server-config-file.html#enginemain-and-configuration-keys">EngineMain and configuration keys</a>):</p>
+<pre><code class="language-hocon"><span class="tok-p">ktor.deployment.port</span> = <span class="tok-n">443</span>
+<span class="tok-p">ktor.application.modules</span> = [ com.example.ApplicationKt.module ]
+<span class="tok-p">kuicksilver.tls</span> {
+<span class="tok-p">    certificateChain</span> = <span class="tok-s">"/etc/letsencrypt/live/example.com/fullchain.pem"</span>
+<span class="tok-p">    privateKey</span>       = <span class="tok-s">"/etc/letsencrypt/live/example.com/privkey.pem"</span>
+<span class="tok-p">    reloadInterval</span>   = <span class="tok-n">1h</span>
+}
+</code></pre>
+<p>The most common client configures nothing; the first request to a host goes over TCP (HTTP/2 or HTTP/1.1), HTTP/3 once
+the server sent <code>Alt-Svc</code> and the HTTP/3 connection is up (run it inside a coroutine, for example <code>runBlocking { }</code>):</p>
+<pre><code class="language-kotlin"><span class="tok-k">val</span> client = HttpClient(Kuicksilver) <span class="tok-c">// explicit engine: HttpClient() may pick OkHttp/Android first (ServiceLoader)</span>
+println(client.get(<span class="tok-s">"https://example.com/"</span>).bodyAsText())
+client.close()
+</code></pre>
+<p>A mobile app with its own API (HTTP/3 from the first request, a remote kill switch, connection migration) is the first
+screen of <a href="client.html">Client</a>; recipes for common deployments open <a href="server.html">Server</a>. Client certificates on both sides are
+under <a href="engine-tls.html#mutual-tls-client-certificates">Mutual TLS</a>, pinning under <a href="engine-tls.html#certificate-pinning">Certificate pinning</a>.</p>
+<p><a id="imports"></a>
+<strong>Imports.</strong> The code blocks of the engine pages start after their imports; these are the imports they use, and the
+test that compiles them fails when a name moves. The server engine and the client engine are two objects with the same name,
+<code>Kuicksilver</code>: <code>io.kuicksilver.ktor.server.Kuicksilver</code> for <code>embeddedServer(Kuicksilver)</code> and
+<code>io.kuicksilver.ktor.client.Kuicksilver</code> for <code>HttpClient(Kuicksilver)</code>. Experimental API (<code>@ExperimentalKuicksilverApi</code>)
+needs an opt-in: <code>@file:OptIn(ExperimentalKuicksilverApi::class)</code> at the top of the file, as the blocks show, or
+<code>languageSettings.optIn(&quot;io.kuicksilver.annotations.ExperimentalKuicksilverApi&quot;)</code> for the whole module
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0-rc1/docs/stability.md#stability-levels">stability</a>).</p>
+<pre><code class="language-kotlin"><span class="tok-k">import</span> io.ktor.http.HttpProtocolVersion
+<span class="tok-k">import</span> io.ktor.server.application.Application
+<span class="tok-k">import</span> io.ktor.server.application.ApplicationCall
+<span class="tok-k">import</span> io.ktor.server.application.install
+<span class="tok-k">import</span> io.ktor.server.engine.embeddedServer
+<span class="tok-k">import</span> io.ktor.server.response.respondText
+<span class="tok-k">import</span> io.ktor.server.routing.get
+<span class="tok-k">import</span> io.ktor.server.routing.routing
+<span class="tok-k">import</span> io.ktor.server.websocket.WebSockets
+<span class="tok-k">import</span> io.ktor.utils.io.copyTo
+<span class="tok-k">import</span> io.kuicksilver.annotations.ExperimentalKuicksilverApi
+<span class="tok-k">import</span> io.kuicksilver.http2.Http2Settings
+<span class="tok-k">import</span> io.kuicksilver.http2.http2Settings
+<span class="tok-k">import</span> io.kuicksilver.http3.Http3EarlyDataPolicy
+<span class="tok-k">import</span> io.kuicksilver.http3.UdpProxy
+<span class="tok-k">import</span> io.kuicksilver.http3.http3Settings
+<span class="tok-k">import</span> io.kuicksilver.ktor.network.websocket.PerMessageDeflate
+<span class="tok-k">import</span> io.kuicksilver.ktor.server.H2cMode
+<span class="tok-k">import</span> io.kuicksilver.ktor.server.Http3Advertising
+<span class="tok-k">import</span> io.kuicksilver.ktor.server.Kuicksilver
+<span class="tok-k">import</span> io.kuicksilver.ktor.server.KuicksilverServerEventListener
+<span class="tok-k">import</span> io.kuicksilver.ktor.server.connectUdp
+<span class="tok-k">import</span> io.kuicksilver.ktor.server.peerCertificates
+<span class="tok-k">import</span> io.kuicksilver.ktor.server.priority
+<span class="tok-k">import</span> io.kuicksilver.ktor.server.receivedEarly
+<span class="tok-k">import</span> io.kuicksilver.ktor.server.webTransport
+<span class="tok-k">import</span> io.kuicksilver.quic.KuicksilverLogger
+<span class="tok-k">import</span> io.kuicksilver.quic.LogLevel
+<span class="tok-k">import</span> io.kuicksilver.quic.qlog.AsyncQlogSink
+<span class="tok-k">import</span> io.kuicksilver.quic.qlog.DirectoryQlogSink
+<span class="tok-k">import</span> io.kuicksilver.tls.Certificate
+<span class="tok-k">import</span> io.kuicksilver.tls.ClientAuth
+<span class="tok-k">import</span> io.kuicksilver.tls.EchKey
+<span class="tok-k">import</span> io.kuicksilver.tls.EchServerKeys
+<span class="tok-k">import</span> io.kuicksilver.tls.ServerTlsOverride
+<span class="tok-k">import</span> io.kuicksilver.tls.TlsException
+<span class="tok-k">import</span> io.kuicksilver.tls.TlsIdentity
+<span class="tok-k">import</span> io.kuicksilver.tls.TlsVersions
+<span class="tok-k">import</span> io.kuicksilver.tls.TrustConfig
+<span class="tok-k">import</span> kotlinx.coroutines.delay
+<span class="tok-k">import</span> kotlinx.coroutines.launch
+<span class="tok-k">import</span> kotlinx.coroutines.withTimeoutOrNull
+<span class="tok-k">import</span> java.io.File
+<span class="tok-k">import</span> java.io.IOException
+<span class="tok-k">import</span> kotlin.time.Duration.Companion.hours
+<span class="tok-k">import</span> kotlin.time.Duration.Companion.minutes
+<span class="tok-k">import</span> kotlin.time.Duration.Companion.seconds
+</code></pre>
+<pre><code class="language-kotlin"><span class="tok-k">import</span> io.ktor.client.HttpClient
+<span class="tok-k">import</span> io.ktor.client.engine.ProxyBuilder
+<span class="tok-k">import</span> io.ktor.client.engine.http
+<span class="tok-k">import</span> io.ktor.client.plugins.HttpTimeout
+<span class="tok-k">import</span> io.ktor.client.plugins.api.createClientPlugin
+<span class="tok-k">import</span> io.ktor.client.plugins.websocket.WebSockets
+<span class="tok-k">import</span> io.ktor.client.request.HttpRequestData
+<span class="tok-k">import</span> io.ktor.client.request.get
+<span class="tok-k">import</span> io.ktor.client.request.prepareGet
+<span class="tok-k">import</span> io.ktor.client.statement.bodyAsChannel
+<span class="tok-k">import</span> io.ktor.client.statement.bodyAsText
+<span class="tok-k">import</span> io.ktor.http.HttpProtocolVersion
+<span class="tok-k">import</span> io.ktor.utils.io.discard
+<span class="tok-k">import</span> io.ktor.utils.io.readBuffer
+<span class="tok-k">import</span> io.ktor.utils.io.writeFully
+<span class="tok-k">import</span> io.kuicksilver.annotations.ExperimentalKuicksilverApi
+<span class="tok-k">import</span> io.kuicksilver.http2.Http2Settings
+<span class="tok-k">import</span> io.kuicksilver.http2.http2Settings
+<span class="tok-k">import</span> io.kuicksilver.http3.UdpProxyTemplate
+<span class="tok-k">import</span> io.kuicksilver.ktor.client.ConnectFailure
+<span class="tok-k">import</span> io.kuicksilver.ktor.client.ConnectUdpProxy
+<span class="tok-k">import</span> io.kuicksilver.ktor.client.Dns
+<span class="tok-k">import</span> io.kuicksilver.ktor.client.FileAltSvcStore
+<span class="tok-k">import</span> io.kuicksilver.ktor.client.HostPort
+<span class="tok-k">import</span> io.kuicksilver.ktor.client.Http3ConnectionMigration
+<span class="tok-k">import</span> io.kuicksilver.ktor.client.Http3Discovery
+<span class="tok-k">import</span> io.kuicksilver.ktor.client.HttpsRecordSource
+<span class="tok-k">import</span> io.kuicksilver.ktor.client.IpAddress
+<span class="tok-k">import</span> io.kuicksilver.ktor.client.Kuicksilver
+<span class="tok-k">import</span> io.kuicksilver.ktor.client.KuicksilverEventListener
+<span class="tok-k">import</span> io.kuicksilver.ktor.client.ProtocolReason
+<span class="tok-k">import</span> io.kuicksilver.ktor.client.ProxyCredentials
+<span class="tok-k">import</span> io.kuicksilver.ktor.client.ProxyResolver
+<span class="tok-k">import</span> io.kuicksilver.ktor.client.ProxyResolvers
+<span class="tok-k">import</span> io.kuicksilver.ktor.client.QuicConnectionSnapshot
+<span class="tok-k">import</span> io.kuicksilver.ktor.client.ResolvedProxy
+<span class="tok-k">import</span> io.kuicksilver.ktor.client.TcpConnectionSnapshot
+<span class="tok-k">import</span> io.kuicksilver.ktor.client.Transport
+<span class="tok-k">import</span> io.kuicksilver.ktor.client.closeHttp3Connections
+<span class="tok-k">import</span> io.kuicksilver.ktor.client.kuicksilverDiagnostics
+<span class="tok-k">import</span> io.kuicksilver.ktor.client.priority
+<span class="tok-k">import</span> io.kuicksilver.ktor.client.updatePriority
+<span class="tok-k">import</span> io.kuicksilver.ktor.client.webTransport
+<span class="tok-k">import</span> io.kuicksilver.ktor.network.websocket.PerMessageDeflate
+<span class="tok-k">import</span> io.kuicksilver.quic.KuicksilverLogger
+<span class="tok-k">import</span> io.kuicksilver.quic.LogLevel
+<span class="tok-k">import</span> io.kuicksilver.quic.qlog.AsyncQlogSink
+<span class="tok-k">import</span> io.kuicksilver.quic.qlog.DirectoryQlogSink
+<span class="tok-k">import</span> io.kuicksilver.tls.Certificate
+<span class="tok-k">import</span> io.kuicksilver.tls.EchConfigList
+<span class="tok-k">import</span> io.kuicksilver.tls.SpkiSha256
+<span class="tok-k">import</span> io.kuicksilver.tls.TlsIdentity
+<span class="tok-k">import</span> io.kuicksilver.tls.TrustConfig
+<span class="tok-k">import</span> kotlinx.coroutines.flow.MutableStateFlow
+<span class="tok-k">import</span> kotlinx.coroutines.flow.StateFlow
+<span class="tok-k">import</span> kotlinx.io.readString
+<span class="tok-k">import</span> java.io.File
+<span class="tok-k">import</span> kotlin.time.Duration
+<span class="tok-k">import</span> kotlin.time.Duration.Companion.minutes
+<span class="tok-k">import</span> kotlin.time.Duration.Companion.seconds
+</code></pre>
+<p>The Android samples (the mobile first screen, <a href="client-http3.html#connection-migration">Connection migration</a>) also need
+<code>android.net.ConnectivityManager</code> and <code>io.kuicksilver.ktor.client.followDefaultNetwork</code> (an Android-only extension; the
+iOS and macOS one, without arguments, has the same name). A file that uses both engines (a
+test, a gateway) imports at least one of them under another name:</p>
+<pre><code class="language-kotlin"><span class="tok-k">import</span> io.kuicksilver.ktor.client.Kuicksilver <span class="tok-k">as</span> KuicksilverClient
+<span class="tok-k">import</span> io.kuicksilver.ktor.server.Kuicksilver <span class="tok-k">as</span> KuicksilverServer
+<span class="tok-k">val</span> server = embeddedServer(KuicksilverServer, configure = {
+    tlsConnector {
+        tls { <span class="tok-k">this</span>.identity = identity }
+        port = <span class="tok-n">8443</span>
+    }
+}, module = Application::module)
+<span class="tok-k">val</span> client = HttpClient(KuicksilverClient)
+</code></pre>
+<p>Kuicksilver plugs into Ktor 3.6 as a server engine (<code>io.kuicksilver:kuicksilver-ktor-server</code>) and a client engine
+(<code>io.kuicksilver:kuicksilver-ktor-client</code>). Both speak HTTP/1.1 over TLS (<code>kuicksilver-ktor-network</code>; TLS 1.2 and 1.3 by default on the client, TLS 1.3 on the server) and HTTP/3
+(<code>kuicksilver-http3</code>); both also speak HTTP/2 over TLS (<code>kuicksilver-http2</code>, ADR-0017), on by default on both since
+0.3.0 (<a href="server.html#http2-on-the-server">HTTP/2 on the server</a>): one port serves HTTP/1.1, HTTP/2 and HTTP/3. Every Kotlin block of the engine pages is compiled, and most also run, in the
+test classes named <code>GuideSamplesTest</code>
+(<code>kuicksilver-ktor-server/src/jvmTest</code> and <code>kuicksilver-ktor-client/src/jvmTest</code>), and the first screens compile in a
+source set that opts in to nothing and fails on a warning (<code>src/jvmFirstScreenTest</code>), so they stay free of experimental
+API; the engines' other tests run on every
+target (see &quot;Compatibility&quot;). Every engine option with its default is in the <a href="configuration.html">configuration
+reference</a>; common failures are in <a href="troubleshooting.html">troubleshooting</a>.</p>
+<h2 id="the-engine-pages">The engine pages <a class="anchor" href="#the-engine-pages" aria-label="Link to this section">#</a></h2>
+<table>
+<thead>
+<tr>
+<th>Task</th>
+<th>Page</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A first client and server, with a local test certificate</td>
+<td><a href="quickstart.html">Quickstart</a></td>
+</tr>
+<tr>
+<td>The client engine: timeouts, HTTP/2, the connection pool, name resolution</td>
+<td><a href="client.html">Ktor client engine</a></td>
+</tr>
+<tr>
+<td>How the client finds and uses HTTP/3: <code>Alt-Svc</code>, the race and the fallback, the kill switch, connection migration</td>
+<td><a href="client-http3.html">HTTP/3 in the Ktor client</a></td>
+</tr>
+<tr>
+<td>HTTP, HTTPS and SOCKS proxies, CONNECT-UDP</td>
+<td><a href="client-proxies.html">Proxies in the Ktor client</a></td>
+</tr>
+<tr>
+<td>The server engine: connectors, limits, HTTP/3 and HTTP/2, graceful stop</td>
+<td><a href="server.html">Ktor server engine</a></td>
+</tr>
+<tr>
+<td>A load balancer or proxy in front: the PROXY protocol, misdirected requests</td>
+<td><a href="server-proxies.html">Behind a proxy or load balancer</a></td>
+</tr>
+<tr>
+<td><code>application.conf</code> and <code>EngineMain</code></td>
+<td><a href="server-config-file.html">Configuration file (EngineMain)</a></td>
+</tr>
+<tr>
+<td>Certificate pinning, client certificates, certificate reload, SNI, TLS 1.2, ECH</td>
+<td><a href="engine-tls.html">TLS in the Ktor engines</a></td>
+</tr>
+<tr>
+<td>WebSockets, server-sent events, WebTransport, priorities</td>
+<td><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></td>
+</tr>
+<tr>
+<td>Logs, metrics, qlog; why a request did not use HTTP/3; why a call failed</td>
+<td><a href="observability.html">Observability and diagnostics</a></td>
+</tr>
+<tr>
+<td>0-RTT</td>
+<td><a href="zero-rtt.html">0-RTT</a></td>
+</tr>
+<tr>
+<td>Ports, firewalls, Docker, Kubernetes, load balancers</td>
+<td><a href="deployment.html">Deploying the HTTP/3 server</a></td>
+</tr>
+<tr>
+<td>Coming from OkHttp, Retrofit or another Ktor engine</td>
+<td><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a>, <a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></td>
+</tr>
+<tr>
+<td>Every option with its default</td>
+<td><a href="configuration.html">Configuration reference</a></td>
+</tr>
+<tr>
+<td>An error message or a symptom</td>
+<td><a href="troubleshooting.html">Troubleshooting</a></td>
+</tr>
+</tbody>
+</table>
+<h2 id="where-the-sections-of-this-page-went">Where the sections of this page went <a class="anchor" href="#where-the-sections-of-this-page-went" aria-label="Link to this section">#</a></h2>
+<p>This page used to hold every section below; links to them land here and lead on.</p>
+<table>
+<thead>
+<tr>
+<th>Section</th>
+<th>Now on</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a id="server"></a>Server</td>
+<td><a href="server.html">Ktor server engine</a></td>
+</tr>
+<tr>
+<td><a id="connection-limits"></a>Connection limits</td>
+<td><a href="server.html#connection-limits">Ktor server engine</a></td>
+</tr>
+<tr>
+<td><a id="tls-12-on-the-server"></a>TLS 1.2 on the server</td>
+<td><a href="engine-tls.html#tls-12-on-the-server">TLS in the Ktor engines</a></td>
+</tr>
+<tr>
+<td><a id="http3-on-the-server"></a>HTTP/3 on the server</td>
+<td><a href="server.html#http3-on-the-server">Ktor server engine</a></td>
+</tr>
+<tr>
+<td><a id="encrypted-client-hello-on-the-server"></a>Encrypted Client Hello on the server</td>
+<td><a href="engine-tls.html#encrypted-client-hello-on-the-server">TLS in the Ktor engines</a></td>
+</tr>
+<tr>
+<td><a id="http2-on-the-server"></a>HTTP/2 on the server</td>
+<td><a href="server.html#http2-on-the-server">Ktor server engine</a></td>
+</tr>
+<tr>
+<td><a id="h2c-on-the-server"></a>h2c on the server</td>
+<td><a href="server.html#h2c-on-the-server">Ktor server engine</a></td>
+</tr>
+<tr>
+<td><a id="turning-http3-off-on-the-server"></a>Turning HTTP/3 off on the server</td>
+<td><a href="server.html#turning-http3-off-on-the-server">Ktor server engine</a></td>
+</tr>
+<tr>
+<td><a id="websockets-on-the-server"></a>WebSockets on the server</td>
+<td><a href="realtime.html#websockets-on-the-server">WebSockets, server-sent events, WebTransport and priorities</a></td>
+</tr>
+<tr>
+<td><a id="websockets-over-http3"></a>WebSockets over HTTP/3</td>
+<td><a href="realtime.html#websockets-over-http3">WebSockets, server-sent events, WebTransport and priorities</a></td>
+</tr>
+<tr>
+<td><a id="websockets-over-http2"></a>WebSockets over HTTP/2</td>
+<td><a href="realtime.html#websockets-over-http2">WebSockets, server-sent events, WebTransport and priorities</a></td>
+</tr>
+<tr>
+<td><a id="webtransport-over-http3-experimental"></a>WebTransport over HTTP/3 (experimental)</td>
+<td><a href="realtime.html#webtransport-over-http3-experimental">WebSockets, server-sent events, WebTransport and priorities</a></td>
+</tr>
+<tr>
+<td><a id="connect-udp-over-http3-experimental"></a>CONNECT-UDP over HTTP/3 (experimental)</td>
+<td><a href="server.html#connect-udp-over-http3-experimental">Ktor server engine</a></td>
+</tr>
+<tr>
+<td><a id="misdirected-requests"></a>Misdirected requests</td>
+<td><a href="server-proxies.html#misdirected-requests">Behind a proxy or load balancer</a></td>
+</tr>
+<tr>
+<td><a id="proxy-protocol"></a>PROXY protocol</td>
+<td><a href="server-proxies.html#proxy-protocol">Behind a proxy or load balancer</a></td>
+</tr>
+<tr>
+<td><a id="certificate-per-name-sni"></a>Certificate per name (SNI)</td>
+<td><a href="engine-tls.html#certificate-per-name-sni">TLS in the Ktor engines</a></td>
+</tr>
+<tr>
+<td><a id="certificate-rotation"></a>Certificate rotation</td>
+<td><a href="engine-tls.html#certificate-rotation">TLS in the Ktor engines</a></td>
+</tr>
+<tr>
+<td><a id="enginemain-and-configuration-keys"></a>EngineMain and configuration keys</td>
+<td><a href="server-config-file.html#enginemain-and-configuration-keys">Configuration file (EngineMain)</a></td>
+</tr>
+<tr>
+<td><a id="client"></a>Client</td>
+<td><a href="client.html">Ktor client engine</a></td>
+</tr>
+<tr>
+<td><a id="http2-on-the-client"></a>HTTP/2 on the client</td>
+<td><a href="client.html#http2-on-the-client">Ktor client engine</a></td>
+</tr>
+<tr>
+<td><a id="h2c-on-the-client"></a>h2c on the client</td>
+<td><a href="client.html#h2c-on-the-client">Ktor client engine</a></td>
+</tr>
+<tr>
+<td><a id="connection-pool"></a>Connection pool</td>
+<td><a href="client.html#connection-pool">Ktor client engine</a></td>
+</tr>
+<tr>
+<td><a id="connection-coalescing-experimental"></a>Connection coalescing (experimental)</td>
+<td><a href="client.html#connection-coalescing-experimental">Ktor client engine</a></td>
+</tr>
+<tr>
+<td><a id="http3-on-the-client"></a>HTTP/3 on the client</td>
+<td><a href="client-http3.html#http3-on-the-client">HTTP/3 in the Ktor client</a></td>
+</tr>
+<tr>
+<td><a id="discovery-and-alt-svc"></a>Discovery and Alt-Svc</td>
+<td><a href="client-http3.html#discovery-and-alt-svc">HTTP/3 in the Ktor client</a></td>
+</tr>
+<tr>
+<td><a id="https-records-experimental"></a>HTTPS records (experimental)</td>
+<td><a href="client-http3.html#https-records-experimental">HTTP/3 in the Ktor client</a></td>
+</tr>
+<tr>
+<td><a id="happy-eyeballs"></a>Happy Eyeballs</td>
+<td><a href="client.html#happy-eyeballs">Ktor client engine</a></td>
+</tr>
+<tr>
+<td><a id="encrypted-client-hello-experimental"></a>Encrypted Client Hello (experimental)</td>
+<td><a href="engine-tls.html#encrypted-client-hello-experimental">TLS in the Ktor engines</a></td>
+</tr>
+<tr>
+<td><a id="name-resolution-experimental"></a>Name resolution (experimental)</td>
+<td><a href="client.html#name-resolution-experimental">Ktor client engine</a></td>
+</tr>
+<tr>
+<td><a id="racing-and-fallback"></a>Racing and fallback</td>
+<td><a href="client-http3.html#racing-and-fallback">HTTP/3 in the Ktor client</a></td>
+</tr>
+<tr>
+<td><a id="stalled-http3-connections"></a>Stalled HTTP/3 connections</td>
+<td><a href="client-http3.html#stalled-http3-connections">HTTP/3 in the Ktor client</a></td>
+</tr>
+<tr>
+<td><a id="turning-http3-off-remotely"></a>Turning HTTP/3 off remotely</td>
+<td><a href="client-http3.html#turning-http3-off-remotely">HTTP/3 in the Ktor client</a></td>
+</tr>
+<tr>
+<td><a id="connection-migration"></a>Connection migration</td>
+<td><a href="client-http3.html#connection-migration">HTTP/3 in the Ktor client</a></td>
+</tr>
+<tr>
+<td><a id="proxies"></a>Proxies</td>
+<td><a href="client-proxies.html#proxies">Proxies in the Ktor client</a></td>
+</tr>
+<tr>
+<td><a id="http3-through-a-connect-udp-proxy-experimental"></a>HTTP/3 through a CONNECT-UDP proxy (experimental)</td>
+<td><a href="client-proxies.html#http3-through-a-connect-udp-proxy-experimental">Proxies in the Ktor client</a></td>
+</tr>
+<tr>
+<td><a id="webtransport-on-the-client-experimental"></a>WebTransport on the client (experimental)</td>
+<td><a href="realtime.html#webtransport-on-the-client-experimental">WebSockets, server-sent events, WebTransport and priorities</a></td>
+</tr>
+<tr>
+<td><a id="mutual-tls-client-certificates"></a>Mutual TLS (client certificates)</td>
+<td><a href="engine-tls.html#mutual-tls-client-certificates">TLS in the Ktor engines</a></td>
+</tr>
+<tr>
+<td><a id="certificate-pinning"></a>Certificate pinning</td>
+<td><a href="engine-tls.html#certificate-pinning">TLS in the Ktor engines</a></td>
+</tr>
+<tr>
+<td><a id="priorities-experimental"></a>Priorities (experimental)</td>
+<td><a href="realtime.html#priorities-experimental">WebSockets, server-sent events, WebTransport and priorities</a></td>
+</tr>
+<tr>
+<td><a id="websocket-compression-experimental"></a>WebSocket compression (experimental)</td>
+<td><a href="realtime.html#websocket-compression-experimental">WebSockets, server-sent events, WebTransport and priorities</a></td>
+</tr>
+<tr>
+<td><a id="closing-the-client"></a>Closing the client</td>
+<td><a href="client.html#closing-the-client">Ktor client engine</a></td>
+</tr>
+<tr>
+<td><a id="who-ended-the-connection"></a>Who ended the connection</td>
+<td><a href="observability.html#who-ended-the-connection">Observability and diagnostics</a></td>
+</tr>
+<tr>
+<td><a id="observability"></a><a id="observability-experimental"></a>Observability</td>
+<td><a href="observability.html">Observability and diagnostics</a></td>
+</tr>
+<tr>
+<td><a id="why-did-this-request-not-use-http3"></a>Why did this request not use HTTP/3?</td>
+<td><a href="observability.html#why-did-this-request-not-use-http3">Observability and diagnostics</a></td>
+</tr>
+<tr>
+<td><a id="which-connection-served-this-call"></a>Which connection served this call?</td>
+<td><a href="observability.html#which-connection-served-this-call">Observability and diagnostics</a></td>
+</tr>
+<tr>
+<td><a id="why-did-this-call-fail"></a>Why did this call fail?</td>
+<td><a href="observability.html#why-did-this-call-fail">Observability and diagnostics</a></td>
+</tr>
+<tr>
+<td><a id="graceful-stop"></a>Graceful stop</td>
+<td><a href="server.html#graceful-stop">Ktor server engine</a></td>
+</tr>
+<tr>
+<td><a id="0-rtt-opt-in-experimental"></a>0-RTT (opt-in, experimental)</td>
+<td><a href="zero-rtt.html">0-RTT</a></td>
+</tr>
+<tr>
+<td><a id="what-must-not-run-early"></a>What must not run early</td>
+<td><a href="zero-rtt.html#what-must-not-run-early">0-RTT</a></td>
+</tr>
+<tr>
+<td><a id="how-the-server-limits-replays"></a>How the server limits replays</td>
+<td><a href="zero-rtt.html#how-the-server-limits-replays">0-RTT</a></td>
+</tr>
+</tbody>
+</table>
+<h2 id="supported-ktor-versions">Supported Ktor versions <a class="anchor" href="#supported-ktor-versions" aria-label="Link to this section">#</a></h2>
+<p>Kuicksilver 0.x supports <strong>Ktor 3.6.x</strong> (built and tested against 3.6.1). The engines use a few Ktor internals and
+vendor parts of Ktor CIO (<code>docs/ktor-internal-api.md</code>), which Ktor may change in any minor release, so another
+major.minor is not supported even when it happens to link.</p>
+<ul>
+<li><strong>At startup.</strong> Creating a client engine (<code>HttpClient(Kuicksilver)</code>, also through <code>ServiceLoader</code>) checks
+<code>ktor-client-core</code>, <code>ktor-http-cio</code>, <code>ktor-network</code>, <code>ktor-io</code> and <code>ktor-websockets</code>; starting a server engine checks
+<code>ktor-server-core</code>, <code>ktor-http-cio</code>, <code>ktor-network</code> and <code>ktor-io</code> (every artifact whose internals the engines use or
+whose code they adapt). On the JVM and Android the version is the <code>Implementation-Version</code> in the manifest of the jar
+that holds each class; when the major.minor is not 3.6, the engine fails with an <code>IllegalStateException</code> naming the
+artifact, its version and the fix. Where no version can be read (Android after dexing, shaded or repackaged jars, classes from a directory) the check
+passes silently.</li>
+<li><strong>Opting out.</strong> <code>-Dkuicksilver.ktor.versionCheck=false</code> (or <code>System.setProperty</code> before the engine is created) skips
+the check, for experts who verified their Ktor themselves; a mismatch then fails later, if at all, with
+<code>NoSuchMethodError</code> or <code>AbstractMethodError</code>.</li>
+<li><strong>Kotlin/Native.</strong> klibs are resolved when the binary is linked: a Ktor whose ABI differs fails the link (unresolved
+symbols), so there is no runtime check. Keep every <code>io.ktor</code> dependency on the same 3.6.x, best with
+<code>platform(&quot;io.ktor:ktor-bom:3.6.1&quot;)</code>.</li>
+<li><strong>Upgrades.</strong> A new Ktor minor is adopted in a Kuicksilver release: the version catalog moves, every entry of
+<code>docs/ktor-internal-api.md</code> is re-checked, the vendored CIO code and contract tests are re-vendored from the new tag,
+and <code>KtorVersionPolicy.SUPPORTED</code> moves with them. Ktor patch releases (3.6.x) need nothing and are accepted at once.</li>
+</ul>
+<h2 id="compatibility">Compatibility <a class="anchor" href="#compatibility" aria-label="Link to this section">#</a></h2>
+<p>Both engines run Ktor 3.6.0's own engine contract tests, vendored under <code>src/commonTest/kotlin/.../contract</code> (and
+<code>src/jvmTest</code> for the JVM-only <code>ContentTestSuite</code>; attribution in <code>NOTICE</code>), over HTTP/1.1 and over HTTP/3, on every target:
+the JVM, Android, Linux, macOS, iOS and Windows. The HTTP/3 runs, like the engines' own HTTP/3 tests in <code>commonTest</code>,
+need a QUIC server peer and run where one can bind, which since 0.2.0 is every target with the accelerated socket: the
+JVM, Android, Linux, macOS, the iOS simulator and Windows (where a probe finds no server, they pass without running). iOS
+runs them on the simulator (<code>iosSimulatorArm64Test</code>), not yet on a device. Windows (Kotlin/Native and the JVM) was
+verified in a local Windows 11 VM (Parallels) and runs in the hosted CI's Windows jobs; the release gate runs locally
+(<code>tools/ci/local-matrix.sh --with-windows</code>).</p>
+<p><strong>Client</strong> (<code>kuicksilver-ktor-client</code>): <code>ContentTest</code>, <code>PostTest</code>, <code>UploadTest</code>, <code>DownloadTest</code>, <code>HttpRedirectTest</code>,
+<code>HttpTimeoutTest</code> and <code>WebSocketTest</code> against Ktor's test-server routes hosted on the Kuicksilver server engine; every
+test runs twice — <code>Kuicksilver-h1</code> (cleartext HTTP/1.1, <code>http3 { enabled = false }</code>) and <code>Kuicksilver-h3</code> (HTTPS, <code>H3Only</code>). 93 tests,
+90 pass in both modes, 3 are <code>@Ignore</code>d upstream. Adapted: the <code>HttpTimeoutTest</code> success budgets are widened, room
+for a fresh client's handshake on a loaded host (comments in the file). Left out:</p>
+<ul>
+<li>tests that need modules this project does not depend on: JSON content negotiation (<code>testJsonPostWithEmptyBody</code>),
+<code>ktor-client-auth</code> (three bearer-token WebSocket tests), kotlinx-serialization (<code>testWebSocketHeaders</code>, which over
+HTTP/3 would also have no <code>Connection</code>/<code>Upgrade</code>/<code>Sec-WebSocket-Key</code> to compare — RFC 9220 drops them);</li>
+<li><code>testWebsocketWithDefaultRequest</code> over HTTP/3 only: <code>defaultRequest</code> sets host and port, so the URL stays <code>ws://</code>;</li>
+<li><code>ServerSentEventsTest</code> and <code>HeadersTest</code>: they need serialization, logging and auth plugins (SSE is covered by the
+engine's own tests over all three protocols).</li>
+</ul>
+<p>The contract found and fixed: a closed client kept its UDP socket (the engine's cleanup waited for its own parent
+job), the socket timeout did not cover response bodies, an HTTP/3 body cancelled by the call reported the stream reset
+instead of the call's cause (request timeout, caller's exception), and the <code>Sec-WebSocket-Protocol</code> of a WebSocket over
+HTTP/3 did not reach the client.</p>
+<p><strong>Server</strong> (<code>kuicksilver-ktor-server</code>): <code>HttpServerCommonTestSuite</code> and <code>ContentTestSuite</code> run over HTTP/1.1
+(<code>KuicksilverH1*</code>: each request once in cleartext and once over TLS, as Ktor's own engines do) and over HTTP/3
+(<code>KuicksilverH3*</code>, <code>H3Only</code> client); <code>WebSocketEngineSuite</code> runs over HTTP/1.1 (<code>KuicksilverH1WebSocketTest</code>) — its
+tests drive raw TCP sockets, so an HTTP/3 run would repeat them unchanged; WebSockets over HTTP/3 are covered by the
+engine's tests and by the client contract's <code>WebSocketTest</code> in <code>Kuicksilver-h3</code> mode. The test client is
+<code>HttpClient(Kuicksilver)</code> (a test-only dependency on <code>kuicksilver-ktor-client</code>), the plugins the suites install are
+Ktor's own, on the build's Ktor 3.6.1 (test scope only). On the JVM: 143 tests, 135 pass, 8 skip: <code>@Http2Only</code> (HTTP/2 server push, which Kuicksilver does not implement),
+<code>@Http1Only</code> over HTTP/3 (the two keep-alive tests and chunked encoding), two tests <code>@Ignore</code>d upstream, and <code>testFragmentedFlagsFromTheFirstFrame</code> (it sends RSV1 without a negotiated extension, which the engine refuses with 1002). The
+multipart uploads (streamed bodies of unknown length, chunked over HTTP/1.1) run over HTTP/3 too. Adapted: the test base (ports from the engine's resolved
+connectors, the TLS identity from the test CA, real time instead of virtual time), the paths of the local-file and
+static-resource tests (this module's layout and package), and <code>funkyChunked</code>, which expects a CRLF inside a quoted
+chunk extension to be part of it: RFC 9110 section 5.6.4 allows neither CR nor LF in a quoted-string, so the server
+answers 400. The WebSocket suite's test client masks its frames (RFC 6455 section 5.1; the engine fails an unmasked
+one), and <code>testFragmentedFlagsFromTheFirstFrame</code> is <code>@Ignore</code>d: it sends RSV1 without negotiating an extension and
+expects the server to take it, which the engine refuses with 1002 (threat model 3.20.1). Not vendored: <code>HttpServerJvmTestSuite</code>,
+<code>SustainabilityTestSuite</code>, <code>ClientCertTestSuite</code> and the other JVM suites — they rely on <code>HttpURLConnection</code>, JKS key
+stores and the Apache/OkHttp clients. Off the JVM, <code>PortableContentTestSuite</code> carries the 13 <code>ContentTestSuite</code> tests
+that need no <code>java.io</code> (with <code>respondBytesWriter</code> and <code>ChannelWriterContent</code> for the JVM writers) in its place.</p>
+<p>The suites found and fixed: a query parameter without a value (<code>?auto</code>) read as <code>null</code> instead of <code>&quot;&quot;</code> over HTTP/3,
+and the HTTP/1.1 client sent a streamed request body completely before reading the response (a server that answers
+first, then reads the body, deadlocked). On Linux Native the client contract found that a failed HTTP/3 request (a peer
+resetting a WebSocket stream) escaped as an uncaught coroutine exception, which aborts a Kotlin/Native process; each
+request now contains its own failure.</p>
+<p><strong>Other HTTP implementations.</strong> The engine interop bench runs both engines against Ktor's Netty and CIO engines,
+OkHttp, the JDK's HttpClient and Netty's HTTP/2 and HTTP/3 codecs on the JVM; its pairs, scenarios and the peers'
+deviations are in <a href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0-rc1/docs/spec/interop.md#engine-interop-the-ktor-engines-against-other-http-stacks-jvm-2026-11-13">interop.md</a>.</p>
+<p><strong>Other WebSocket peers.</strong> The engines check every frame against the handshake (RFC 6455 sections 5.1 and 5.2, RFC
+7692 section 6.1), stricter than Ktor's own engines:</p>
+<ul>
+<li>Ktor's <code>WebSocketDeflateExtension</code> compresses each fragment of a message on its own and sets RSV1 on every fragment,
+not only the first. A peer that uses it and fragments a compressed message is closed with 1002 by Kuicksilver's
+engines; unfragmented messages, the common case, pass. When Ktor's extension runs in Kuicksilver's engines, they send
+such a message as an RFC 7692 one (RSV1 on the first frame only, the fragments one DEFLATE stream); a message in which
+Ktor's <code>compressCondition</code> left a fragment uncompressed cannot be, and fails with <code>ProtocolViolationException</code>.</li>
+<li>A client that does not mask its frames, or a server that masks them, is closed with 1002, as the RFC requires; Ktor's
+own frame readers accept either.</li>
+<li>Ktor 3.6.1's WebSocket writer on Kotlin/Native (its common <code>RawWebSocket</code>) sends every fragment of a message with the
+message's opcode instead of 0 (continuation), so a fragmented message sent from Kotlin/Native through another engine
+is refused by the peer as a new message inside an unfinished one. Kuicksilver's engines send the later fragments as
+continuations on every platform (0.3.0); with another engine on Kotlin/Native, send whole messages. Its JVM writer is
+right.</li>
+<li>Ktor 3.6.1's <code>WebSocketDeflateExtension</code> fails (<code>IllegalArgumentException: byteCount: -5 &lt; 0</code>, the session closes
+with 1011) when it compresses an empty message after an earlier one; it reads an empty message from
+<code>PerMessageDeflate</code> (a single 0x00 byte, RFC 7692 section 7.2.3.6) correctly. Otherwise the two interoperate in both
+directions over HTTP/1.1 and HTTP/3, context takeover included (<code>ClientDeflateKtorTest</code>).</li>
+</ul>
+<h3 id="ipv6-over-tcp-on-kotlinnative">IPv6 over TCP on Kotlin/Native <a class="anchor" href="#ipv6-over-tcp-on-kotlinnative" aria-label="Link to this section">#</a></h3>
+<p>On Kotlin/Native (Linux, Apple, Windows) Kuicksilver binds and connects its TCP sockets itself instead of through Ktor
+3.6's <code>ktor-network</code>, because of a Ktor issue reported as
+<a href="https://youtrack.jetbrains.com/issue/KTOR-10017">KTOR-10017</a> (security, under coordinated disclosure).</p>
+<p>Both engines therefore open their HTTP/1.1 TCP sockets through <code>kuicksilver-ktor-network</code> (<code>bindTcp</code>, <code>connectTcp</code>): on
+the JVM and Android that is <code>ktor-network</code> as before; on Kotlin/Native it is a TCP socket of Kuicksilver on Ktor's selector
+that binds and connects the address <code>getaddrinfo</code> returned. So on every platform:</p>
+<ul>
+<li>a server connector with a specific <code>host</code> (<code>::1</code>, <code>127.0.0.1</code>, a global address) listens on that address only; <code>::</code> and
+<code>0.0.0.0</code> stay the wildcards, and a connector without a <code>host</code> binds <code>::</code> with <code>IPV6_V6ONLY</code> off, one dual-stack socket
+that IPv4 clients reach as IPv4-mapped addresses;</li>
+<li>the client's HTTP/1.1 connection (and its connection to an HTTP proxy) goes to the address in the URL; an
+IPv4-mapped literal (<code>[::ffff:127.0.0.1]</code>) is connected over IPv4, as the JVM does. A host name is resolved to all its
+addresses and connected with Happy Eyeballs (<a href="client.html#happy-eyeballs">Happy Eyeballs</a>); HTTP/3 races the same addresses over
+QUIC.</li>
+<li>Name lookups block a thread (<code>getaddrinfo</code>): at most 8 of each address family run at once, on their own share of
+<code>Dispatchers.IO</code>, and a name has one lookup per address family in flight however many requests wait for it, so a stalled resolver cannot take the
+threads the sockets run on (threat model 3.21). An address literal is never looked up.</li>
+</ul>
+<p>HTTP/3 uses the accelerated <code>ksl</code> UDP socket, which carries the full address on every platform (the Ktor client's endpoint
+is dual-stack, ADR-0006). The portable Kotlin/Native UDP socket (<code>IoPreference.Portable</code>, or a sandbox that refuses the
+accelerated one) still uses <code>ktor-network</code>: it refuses to bind a specific IPv6 address (<code>UnsupportedOperationException</code>)
+and to send to an IPv6 address (<code>IOException</code>), for the same reason. Tests:
+<code>ServerH1Test.negative_ipv6ConnectorListensOnItsAddressOnly</code>,
+<code>ClientH1Test.negative_h1ToIpv6LiteralReachesThatAddressOnly</code>, <code>ClientH1Test.plainHttpToIpv6Literal</code>,
+<code>ClientH3Test.h1ToIpv6Loopback</code>, <code>TcpSocketsTest</code>, <code>KtorDatagramIoTest</code>.</p>
+
+<nav class="pager" aria-label="Previous and next page"><a rel="prev" href="quickstart.html"><span>Previous</span>Quickstart</a><a rel="next" href="migrating-ktor-engines.html"><span>Next</span>Migrating from another Ktor engine</a></nav>
+</main><aside class="toc"><nav aria-labelledby="toc-title"><p class="title" id="toc-title">On this page</p><ul><li class="h2"><a href="#the-engine-pages">The engine pages</a></li><li class="h2"><a href="#where-the-sections-of-this-page-went">Where the sections of this page went</a></li><li class="h2"><a href="#supported-ktor-versions">Supported Ktor versions</a></li><li class="h2"><a href="#compatibility">Compatibility</a></li><li class="h3"><a href="#ipv6-over-tcp-on-kotlinnative">IPv6 over TCP on Kotlin/Native</a></li></ul></nav></aside></div>
+<script>
+(function () {
+  "use strict";
+  var d = document, b = d.body, each = function (s, f) { Array.prototype.forEach.call(d.querySelectorAll(s), f); };
+  var say = function (k, f) { return b.getAttribute("data-" + k) || f; };
+  if (navigator.clipboard) each("main pre", function (pre) {
+    var wrap = d.createElement("div"), btn = d.createElement("button");
+    wrap.className = "codeblock"; pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
+    btn.type = "button"; btn.className = "copy"; btn.setAttribute("aria-live", "polite"); btn.textContent = say("copy", "Copy");
+    btn.addEventListener("click", function () {
+      navigator.clipboard.writeText((pre.querySelector("code") || pre).textContent.replace(/\n$/, "")).then(function () {
+        btn.textContent = say("copied", "Copied");
+        setTimeout(function () { btn.textContent = say("copy", "Copy"); }, 1500);
+      });
+    });
+    wrap.appendChild(btn);
+  });
+  each("main h2[id], main h3[id]", function (h) {
+    if (h.querySelector(".anchor")) return;
+    var a = d.createElement("a");
+    a.className = "anchor"; a.href = "#" + h.id; a.setAttribute("aria-label", say("anchor", "Link to this section")); a.textContent = "#";
+    h.appendChild(d.createTextNode(" ")); h.appendChild(a);
+  });
+  var side = d.querySelector("details.sidebar");
+  if (side && window.matchMedia) {
+    // closed on a phone; opened again when the window grows past it (its summary is hidden there)
+    var narrow = window.matchMedia("(max-width: 760px)");
+    side.open = !narrow.matches;
+    var follow = function (e) { side.open = !e.matches; };
+    if (narrow.addEventListener) narrow.addEventListener("change", follow); else if (narrow.addListener) narrow.addListener(follow);
+  }
+  d.addEventListener("click", function (e) {
+    each("details.versions[open]", function (v) { if (!v.contains(e.target)) v.open = false; });
+  });
+  d.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") each("details.versions[open]", function (v) { v.open = false; v.querySelector("summary").focus(); });
+  });
+  var box = d.getElementById("ksl-search");
+  if (!box) return;
+  var input = d.getElementById("ksl-q"), out = d.getElementById("ksl-results"), root = box.getAttribute("data-root");
+  var index = null, loading = false;
+  box.hidden = false;
+  function show(on) { out.hidden = !on; input.setAttribute("aria-expanded", on ? "true" : "false"); }
+  function load() {
+    if (index || loading) return;
+    loading = true;
+    var s = d.createElement("script");
+    s.src = box.getAttribute("data-index");
+    s.onload = function () { index = window.kslSearchIndex || []; run(); };
+    s.onerror = function () { index = []; run(); };
+    d.head.appendChild(s);
+  }
+  function score(terms, strong, weak, extra) {
+    var s = 0;
+    for (var i = 0; i < terms.length; i++) {
+      var w = terms[i];
+      if (strong.indexOf(w) >= 0) s += 10; else if (extra && extra(w)) s += 3; else if (weak.indexOf(w) >= 0) s += 1; else return 0;
+    }
+    return s;
+  }
+  function run() {
+    var terms = input.value.toLowerCase().split(/\s+/).filter(Boolean), hits = [];
+    out.textContent = "";
+    if (!terms.length) return show(false);
+    index.forEach(function (p) {
+      var t = p.t.toLowerCase(), hs = p.h.map(function (h) { return h[1].toLowerCase(); });
+      var s = score(terms, t, (p.x || "").toLowerCase(), function (w) { return hs.some(function (h) { return h.indexOf(w) >= 0; }); });
+      if (s) hits.push({ s: s + 0.5, u: p.u, t: p.t, sub: "" });
+      p.h.forEach(function (h, j) {
+        var hsc = score(terms, hs[j], t);
+        if (hsc > terms.length) hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] });
+      });
+    });
+    hits.sort(function (a, c) { return c.s - a.s || (a.t + a.sub < c.t + c.sub ? -1 : a.t + a.sub > c.t + c.sub ? 1 : 0); });
+    if (!hits.length) {
+      var none = d.createElement("p"); none.textContent = say("noresults", "No results"); out.appendChild(none); return show(true);
+    }
+    var ul = d.createElement("ul");
+    hits.slice(0, 12).forEach(function (h) {
+      var li = d.createElement("li"), a = d.createElement("a"), st = d.createElement("strong");
+      a.href = root + h.u; st.textContent = h.t; a.appendChild(st);
+      if (h.sub) { var sub = d.createElement("span"); sub.className = "sub"; sub.textContent = h.sub; a.appendChild(sub); }
+      li.appendChild(a); ul.appendChild(li);
+    });
+    out.appendChild(ul); show(true);
+  }
+  input.addEventListener("focus", load);
+  input.addEventListener("input", function () { if (index) run(); else load(); });
+  input.addEventListener("keydown", function (e) {
+    var first = out.hidden ? null : out.querySelector("a");
+    if (e.key === "ArrowDown" && first) { e.preventDefault(); first.focus(); }
+    else if (e.key === "Enter" && first) { e.preventDefault(); location.href = first.href; }
+    else if (e.key === "Escape") { input.value = ""; show(false); }
+  });
+  out.addEventListener("keydown", function (e) {
+    var links = Array.prototype.slice.call(out.querySelectorAll("a")), i = links.indexOf(d.activeElement);
+    if (e.key === "ArrowDown" && i < links.length - 1) { e.preventDefault(); links[i + 1].focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); (i > 0 ? links[i - 1] : input).focus(); }
+    else if (e.key === "Escape") { show(false); input.focus(); }
+  });
+  d.addEventListener("click", function (e) { if (!box.contains(e.target)) show(false); });
+  d.addEventListener("keydown", function (e) {
+    var t = e.target.tagName;
+    if (e.key === "/" && t !== "INPUT" && t !== "TEXTAREA" && !e.target.isContentEditable) { e.preventDefault(); input.focus(); }
+  });
+})();
+</script>
+</body>
+</html>

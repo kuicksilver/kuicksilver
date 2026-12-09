@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Configuration file (EngineMain) - Kuicksilver 0.3.0-rc1</title>
+<style>
+:root { --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --code: #f6f8fa; --link: #0969da; --hi: #ddf4ff;
+  --k: #cf222e; --s: #0a3069; --c: #6e7781; --n: #0550ae; --a: #8250df; --p: #953800; --v: #116329; --t: #116329; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --code: #151b23; --link: #4493f8; --hi: #12263f;
+    --k: #ff7b72; --s: #a5d6ff; --c: #9198a1; --n: #79c0ff; --a: #d2a8ff; --p: #ffa657; --v: #7ee787; --t: #7ee787; }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI",
+  "Noto Sans", Helvetica, Arial, sans-serif; }
+a { color: var(--link); }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.skip { position: absolute; left: -9999px; top: 8px; z-index: 30; background: var(--bg); padding: 8px 12px; border: 2px solid var(--link); }
+.skip:focus { left: 16px; }
+header { border-bottom: 1px solid var(--line); padding: 10px 16px; display: flex; gap: 8px 16px; flex-wrap: wrap; align-items: center; }
+header .name { font-weight: 600; font-size: 18px; color: var(--fg); text-decoration: none; }
+header .version, details.versions summary { color: var(--muted); font-size: 14px; border: 1px solid var(--line);
+  border-radius: 6px; padding: 1px 8px; }
+header nav.site { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+header nav.site a { text-decoration: none; }
+header nav.site a[aria-current] { color: var(--fg); font-weight: 600; }
+details.versions { position: relative; }
+details.versions summary { cursor: pointer; }
+details.versions ul { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 240px; max-height: 70vh;
+  overflow: auto; margin: 0; padding: 4px 0; list-style: none; background: var(--bg); border: 1px solid var(--line);
+  border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+details.versions li a { display: flex; gap: 8px; align-items: center; padding: 4px 12px; text-decoration: none; }
+details.versions li a[aria-current] { background: var(--hi); font-weight: 600; }
+details.versions li.all { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
+.badge { font-size: 12px; line-height: 1.5; border: 1px solid currentColor; border-radius: 999px; padding: 0 8px; white-space: nowrap; }
+.badge.final { color: #1a7f37; } .badge.prerelease { color: #9a6700; } .badge.dev { color: #8250df; }
+.badge.snapshot { color: var(--muted); } .badge.latest { color: var(--link); }
+@media (prefers-color-scheme: dark) { .badge.final { color: #3fb950; } .badge.prerelease { color: #d29922; } .badge.dev { color: #bc8cff; } }
+.search { position: relative; margin-left: auto; }
+.search input { font: inherit; font-size: 14px; width: 240px; max-width: 100%; padding: 4px 8px; color: var(--fg);
+  background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.results { position: absolute; z-index: 20; right: 0; top: calc(100% + 4px); width: min(480px, 92vw); max-height: 70vh;
+  overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+.results ul { list-style: none; margin: 0; padding: 4px 0; }
+.results a { display: block; padding: 6px 12px; color: var(--fg); text-decoration: none; }
+.results a:hover, .results a:focus { background: var(--hi); }
+.results .sub { display: block; color: var(--muted); font-size: 90%; }
+.results p { margin: 0; padding: 8px 12px; color: var(--muted); }
+.layout { display: flex; max-width: 1440px; margin: 0 auto; }
+nav.pages { flex: 0 0 250px; padding: 16px; border-right: 1px solid var(--line); position: sticky; top: 0; align-self: flex-start;
+  max-height: 100vh; overflow: auto; font-size: 15px; }
+nav.pages summary { display: none; }
+nav.pages details:not([open]) > summary { display: list-item; cursor: pointer; font-weight: 600; }
+nav.pages ul { list-style: none; padding: 0; margin: 0; }
+nav.pages li { margin: 2px 0; }
+nav.pages a { display: block; padding: 2px 8px; border-radius: 4px; text-decoration: none; overflow-wrap: anywhere; }
+nav.pages a[aria-current], nav.pages .current a { background: var(--hi); color: var(--fg); font-weight: 600; }
+nav.pages .group { display: block; margin: 16px 0 4px; padding: 0 8px; font-size: 12px; font-weight: 600; letter-spacing: .04em;
+  text-transform: uppercase; color: var(--muted); }
+main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; overflow-wrap: break-word; }
+main.landing { max-width: 960px; margin: 0 auto; }
+aside.toc { flex: 0 0 230px; padding: 24px 16px; position: sticky; top: 0; align-self: flex-start; max-height: 100vh;
+  overflow: auto; font-size: 14px; }
+aside.toc .title { font-weight: 600; margin: 0 0 8px; }
+aside.toc ul { list-style: none; padding: 0; margin: 0; }
+aside.toc li.h3 { padding-left: 12px; }
+aside.toc a { display: block; padding: 2px 0; color: var(--muted); text-decoration: none; overflow-wrap: anywhere; }
+aside.toc a:hover { color: var(--link); }
+pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 85%; }
+pre { background: var(--code); padding: 12px 16px; overflow-x: auto; border-radius: 6px; }
+pre code { font-size: inherit; }
+:not(pre) > code { background: var(--code); padding: 0.1em 0.3em; border-radius: 4px; }
+.codeblock { position: relative; }
+.copy { position: absolute; top: 6px; right: 6px; font-family: inherit; font-size: 12px; line-height: 1.5; padding: 2px 8px; color: var(--muted); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 4px; cursor: pointer; opacity: 0; }
+.codeblock:hover .copy, .copy:focus { opacity: 1; }
+@media (hover: none) { .copy { opacity: 1; } }
+.tok-k { color: var(--k); } .tok-s { color: var(--s); } .tok-c { color: var(--c); font-style: italic; } .tok-n { color: var(--n); }
+.tok-a { color: var(--a); } .tok-p { color: var(--p); } .tok-v { color: var(--v); } .tok-t { color: var(--t); }
+table { border-collapse: collapse; display: block; overflow-x: auto; }
+th, td { border: 1px solid var(--line); padding: 6px 12px; vertical-align: top; }
+th { text-align: left; }
+blockquote { margin: 0; padding: 0 16px; color: var(--muted); border-left: 4px solid var(--line); }
+li.task { list-style: none; }
+h1, h2, h3 { line-height: 1.25; }
+h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
+.anchor { margin-left: 6px; color: var(--muted); text-decoration: none; opacity: 0; }
+h2:hover .anchor, h3:hover .anchor, h4:hover .anchor, .anchor:focus { opacity: 1; }
+nav.pager { display: flex; gap: 16px; margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line); }
+nav.pager a { flex: 1 1 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; text-decoration: none; overflow-wrap: anywhere; }
+nav.pager a span { display: block; font-size: 12px; color: var(--muted); }
+nav.pager a[rel=next] { text-align: right; margin-left: auto; }
+.pitch { font-size: 20px; color: var(--muted); }
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 24px; }
+.button { display: inline-block; padding: 8px 16px; border: 1px solid var(--line); border-radius: 6px; font-weight: 600; text-decoration: none; }
+.button.primary { background: var(--link); border-color: var(--link); color: var(--bg); }
+.snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px 16px; }
+@media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } }
+@media (max-width: 1100px) { aside.toc { display: none; } }
+@media (max-width: 760px) { .layout { display: block; }
+  nav.pages { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--line); }
+  nav.pages summary { display: list-item; cursor: pointer; font-weight: 600; }
+  main { padding: 16px; } .search { margin-left: 0; width: 100%; } .search input { width: 100%; } }
+</style>
+</head>
+<body data-copy="Copy" data-copied="Copied" data-noresults="No results" data-anchor="Link to this section">
+<a class="skip" href="#content">Skip to content</a>
+<header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>0.3.0-rc1</summary><ul><li><a href="../../dev/guide/server-config-file.html"><span>dev</span><span class="badge dev">dev</span></a></li><li><a href="../../0.3.0-rc1/guide/server-config-file.html" aria-current="true"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><a href="../guide/index.html" aria-current="true">Guide</a><a href="../api/index.html">API reference</a><!--ksl:verify--><a href="../verify/index.html">How we verify</a><!--/ksl:verify--><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div></header>
+<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html" aria-current="page">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html">Configuration reference</a></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
+<h1 id="configuration-file-enginemain">Configuration file (EngineMain)</h1>
+<p><strong>What this page is for.</strong> Running the server engine from <code>application.conf</code> or <code>application.yaml</code> with
+<code>io.kuicksilver.ktor.server.EngineMain</code>: the keys, their values and how they map to the DSL.</p>
+<p><strong>Before you start</strong></p>
+<ul>
+<li>Words such as origin, alternative, route or race: the <a href="glossary.html">glossary</a>.</li>
+<li>A complete example: <a href="ktor.html#minimal-example">Ktor engines: Minimal example</a> and the
+<a href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0-rc1/samples/http3-server/README.md">http3-server sample</a>. Every option with its key: <a href="configuration.html#hocon-keys">configuration: HOCON
+keys</a>.</li>
+</ul>
+<h2 id="enginemain-and-configuration-keys">EngineMain and configuration keys <a class="anchor" href="#enginemain-and-configuration-keys" aria-label="Link to this section">#</a></h2>
+<p><code>io.kuicksilver.ktor.server.EngineMain</code> reads the usual <code>ktor.deployment.*</code> keys (and on the JVM <code>-sslPort</code> with
+<code>ktor.security.ssl.*</code>). Its own keys work on every platform, and in <code>application.yaml</code> as in <code>application.conf</code>. A key is
+the path of its option in the engine's DSL under <code>kuicksilver.</code> (<code>kuicksilver.http3.endpoint.maxConnections</code> is
+<code>http3 { endpoint { maxConnections } }</code>), except the TLS files under <code>kuicksilver.tls</code> (the DSL reads them with
+<code>pemFiles</code>, <code>clientCaFile</code> and <code>ocspStaplingFile</code>), the <code>kuicksilver.connector</code> block for the deployment port (a Ktor
+connector, which has no DSL block) and Ktor's own <code>ktor.deployment.connectionIdleTimeoutSeconds</code>.</p>
+<ul>
+<li><strong>Strict.</strong> Every key under <code>kuicksilver.</code> must be one of the table's: any other fails the start with an
+<code>IllegalArgumentException</code> that names it and the key to use, <code>kuicksilver.http3.quic.maxConnections is not a Kuicksilver key; did you mean kuicksilver.http3.endpoint.maxConnections?</code>. A key of 0.2.x or of an earlier 0.3.0 snapshot is never
+read: <code>kuicksilver.altSvc was replaced in 0.3.0 by kuicksilver.http3.altSvc</code>, and the 0.2.x switch
+<code>kuicksilver.http3 = true</code> gives <code>kuicksilver.http3 = true|false was replaced in 0.3.0 by kuicksilver.http3.enabled</code>
+(the old and new keys: <a href="configuration.html#migrating-from-02x">configuration reference</a>). HOCON keeps the last of two
+definitions of one path, so a file with both <code>kuicksilver.http3 = true</code> and a <code>kuicksilver.http3 { }</code> block is read
+as whichever comes last: write the block only.</li>
+<li><strong>Values.</strong> A switch is <code>true</code> or <code>false</code>, nothing else; a duration is what <code>kotlin.time.Duration.parse</code> reads, in whole
+milliseconds (<code>30s</code>, <code>1h</code>, <code>PT30S</code>, <code>250ms</code>; <code>1.5ms</code> is refused); an enumeration's name in any case (<code>required</code>, <code>tls12And13</code>, <code>withHttp11</code>). &quot;None&quot; or &quot;no limit&quot; is
+<code>off</code> for the keys that have one, where <code>0</code> is refused with &quot;use off instead of 0&quot;. A value the option refuses fails
+the start with the key in front of the option's message.</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>kuicksilver.requestHeaderTimeout</code></td>
+<td><code>requestHeaderTimeout</code>: the time for a complete request head on every protocol (<code>30s</code>); see <a href="server.html">Server</a></td>
+</tr>
+<tr>
+<td><code>kuicksilver.tls.certificateChain</code>, <code>kuicksilver.tls.privateKey</code></td>
+<td>PEM files (<code>tls { pemFiles(…) }</code>); the deployment port then serves TLS, HTTP/2 and HTTP/3</td>
+</tr>
+<tr>
+<td><code>kuicksilver.tls.reloadInterval</code></td>
+<td><code>tls { reloadInterval }</code>: how often those PEM files, and the <code>kuicksilver.tls.clientCa</code> and <code>kuicksilver.tls.ocspStapling</code> files, are checked for a renewed certificate, CA bundle or response (<code>30m</code>, <code>1h</code>; <code>off</code> or unset: never; at least <code>1s</code>); see <a href="engine-tls.html#certificate-rotation">Certificate rotation</a></td>
+</tr>
+<tr>
+<td><code>kuicksilver.tls.clientAuth</code></td>
+<td><code>tls { clientAuth }</code>: ask for a client certificate on the deployment port: <code>none</code> (unset), <code>optional</code> or <code>required</code>; anything but <code>none</code> needs <code>kuicksilver.tls.clientCa</code></td>
+</tr>
+<tr>
+<td><code>kuicksilver.tls.clientCa</code></td>
+<td><code>tls { clientCaFile(…) }</code>: PEM file of the CA certificates client certificates are verified against; needs the identity files and <code>kuicksilver.tls.clientAuth</code> <code>optional</code> or <code>required</code></td>
+</tr>
+<tr>
+<td><code>kuicksilver.tls.versions</code></td>
+<td><code>tls { versions }</code>: the TLS versions of the deployment port: <code>tls13</code> (unset) or <code>tls12And13</code>; needs the identity files, and is refused next to <code>-sslPort</code>, whose key is <code>ktor.security.ssl.enabledProtocols</code>; see <a href="engine-tls.html#tls-12-on-the-server">TLS 1.2 on the server</a></td>
+</tr>
+<tr>
+<td><code>kuicksilver.tls.keyExchangeGroups</code></td>
+<td><code>tls { keyExchangeGroups }</code>: the key-exchange groups of the deployment port, the server's most preferred first: a list of <code>KeyExchangeGroups</code> names (<code>[&quot;X25519MLKEM768&quot;, &quot;x25519&quot;, &quot;secp256r1&quot;]</code>, case ignored), or one string of them separated by <code>:</code> or <code>,</code> (<code>-P:</code> keys, <code>${?ENV}</code>); unset: the default list; needs the identity files, and is refused next to <code>-sslPort</code>; an unknown name or a duplicate fails the start; see <a href="tls.html#key-exchange-groups">TLS: Key exchange groups</a></td>
+</tr>
+<tr>
+<td><code>kuicksilver.tls.ocspStapling</code></td>
+<td><code>tls { ocspStaplingFile(…) }</code>: a file with a DER OCSP response (RFC 6960) for the identity's certificate, stapled on TCP and QUIC when it is fresh and for the certificate sent; read again every <code>kuicksilver.tls.reloadInterval</code> (put a fresh response in place before nextUpdate; without the interval, a restart reads it); a response that is not stapled is logged as a warning at startup, and so is one that stops being stapled (expired, or for a certificate that was reloaded); needs the identity files, and is refused next to <code>-sslPort</code>; see <a href="tls.html#certificate-revocation">Certificate revocation</a></td>
+</tr>
+<tr>
+<td><code>kuicksilver.tls.echKeys</code></td>
+<td><code>tls { echKeys }</code>: Encrypted Client Hello keys of the deployment port: a list of PEM files, each what <code>openssl ech -public_name &lt;name&gt;</code> writes (the private key and its ECHConfigList; every one is sent in retry configurations), or one comma-separated string; read once at startup (rotate in code with <code>EchServerKeys.rotate</code>); needs the identity files, and is refused next to <code>-sslPort</code>; see <a href="engine-tls.html#encrypted-client-hello-on-the-server">Encrypted Client Hello on the server</a></td>
+</tr>
+<tr>
+<td><code>kuicksilver.connector.allowMisdirectedHosts</code></td>
+<td><code>true</code>: every client of the deployment port is a trusted gateway (RFC 9110 section 7.4), so no request is answered <code>421 Misdirected Request</code>: with the identity files, for a host the certificate does not name; without them, for an absolute-form <code>https</code> target on the cleartext port behind a TLS-terminating proxy (<code>false</code>); with the identity files it is refused next to <code>-sslPort</code>, and without them it is accepted there but exempts only the cleartext port, never Ktor's <code>-sslPort</code> connector; see <a href="server-proxies.html#misdirected-requests">Misdirected requests</a></td>
+</tr>
+<tr>
+<td><code>kuicksilver.connector.h2c</code></td>
+<td>HTTP/2 over cleartext TCP with prior knowledge on the plain deployment port: <code>off</code> (unset), <code>withHttp11</code> (both on one port, told apart by the preface) or <code>only</code>; refused with the identity files; see <a href="server.html#h2c-on-the-server">h2c on the server</a></td>
+</tr>
+<tr>
+<td><code>kuicksilver.connector.proxyProtocol.trustedSources</code>, <code>.headerTimeout</code>, <code>.maxHeaderSize</code></td>
+<td>the PROXY protocol on the deployment port: the proxies allowed to send the header (a list, or one comma-separated string; unset: off), how long it may take (<code>5s</code>) and its largest size in bytes (<code>4096</code>); the other two need <code>trustedSources</code>; refused next to <code>-sslPort</code>; see <a href="server-proxies.html#proxy-protocol">PROXY protocol</a></td>
+</tr>
+<tr>
+<td><code>kuicksilver.http1.allowBareLf</code></td>
+<td><code>http1 { allowBareLf }</code>: let a bare LF end a line of an HTTP/1.1 request head or trailer section (<code>false</code>: 400); see <a href="server.html">Server</a></td>
+</tr>
+<tr>
+<td><code>kuicksilver.http2.enabled</code></td>
+<td><code>http2 { enabled }</code>: serve HTTP/2 on TLS connectors (<code>true</code>); see <a href="server.html#http2-on-the-server">HTTP/2 on the server</a></td>
+</tr>
+<tr>
+<td><code>kuicksilver.http2.repeatOffenderPenalty</code></td>
+<td><code>http2 { repeatOffenderPenalty }</code>: refuse an address that keeps flooding HTTP/2 for this long (<code>off</code>; e.g. <code>30s</code>); see <a href="server.html#http2-on-the-server">HTTP/2 on the server</a></td>
+</tr>
+<tr>
+<td><code>kuicksilver.http3.enabled</code></td>
+<td><code>http3 { enabled }</code>: serve HTTP/3 (<code>true</code>)</td>
+</tr>
+<tr>
+<td><code>kuicksilver.http3.altSvc</code></td>
+<td><code>http3 { altSvc }</code>: announce HTTP/3: <code>Alt-Svc</code> on HTTP/1.1 and HTTP/2 responses, plus ALTSVC frames on HTTP/2 (<code>true</code>)</td>
+</tr>
+<tr>
+<td><code>kuicksilver.http3.earlyData.enabled</code></td>
+<td><code>http3 { earlyData { enabled } }</code>: accept 0-RTT (<code>false</code>); the policy (<code>replayable</code>, a predicate) is code only; see <a href="zero-rtt.html">0-RTT</a></td>
+</tr>
+<tr>
+<td><code>kuicksilver.http3.endpoint.loops</code></td>
+<td><code>http3 { endpoint { loops } }</code>: endpoint loops on the UDP port (<code>1</code>)</td>
+</tr>
+<tr>
+<td><code>kuicksilver.http3.endpoint.maxConnections</code></td>
+<td><code>http3 { endpoint { maxConnections } }</code>: QUIC connections each HTTP/3 listener holds (<code>10000</code>); see <a href="server.html#connection-limits">Connection limits</a></td>
+</tr>
+<tr>
+<td><code>kuicksilver.http3.endpoint.maxConnectionsPerIp</code></td>
+<td><code>http3 { endpoint { maxConnectionsPerIp } }</code>: QUIC connections of one client IP (<code>256</code>; <code>off</code> behind a NAT or kube-proxy)</td>
+</tr>
+<tr>
+<td><code>kuicksilver.http3.endpoint.acceptQueue</code></td>
+<td><code>http3 { endpoint { acceptQueue } }</code>: handshaken connections waiting for the accept loop (<code>128</code>)</td>
+</tr>
+<tr>
+<td><code>kuicksilver.http3.endpoint.expert.connectionIdLength</code></td>
+<td><code>http3 { endpoint { expert { connectionIdLength } } }</code>: the length of the listeners' connection IDs, 4..20 (<code>8</code>)</td>
+</tr>
+<tr>
+<td><code>kuicksilver.http3.quic.maxIdleTimeout</code>, <code>.handshakeTimeout</code>, <code>.keepAlive</code>, <code>.maxBidiStreams</code></td>
+<td><code>http3 { quic { … } }</code>: the idle timeout (<code>30s</code>; <code>off</code> advertises none), the handshake deadline (<code>10s</code>), the PING interval of a quiet connection (<code>off</code>) and the request streams a client may have open (<code>100</code>)</td>
+</tr>
+<tr>
+<td><code>kuicksilver.http3.quic.pathMtu.maxReceive</code>, <code>.initial</code>, <code>.maxSend</code>, <code>.discovery</code></td>
+<td><code>http3 { quic { pathMtu { … } } }</code>: the advertised <code>max_udp_payload_size</code> (1200..1500, the endpoint's datagram slots), the datagram size a connection starts with, the largest datagram sent and DPLPMTUD; see <a href="quic.html#tunnels-and-nat-paths-wireguard">Tunnels and NAT paths</a></td>
+</tr>
+<tr>
+<td><code>kuicksilver.http3.quic.migration.allow</code></td>
+<td><code>http3 { quic { migration { allow } } }</code>: follow a client to a new address (<code>true</code>)</td>
+</tr>
+<tr>
+<td><code>kuicksilver.http3.quic.expert.maxUniStreams</code></td>
+<td><code>http3 { quic { expert { maxUniStreams } } }</code>: unidirectional streams a client may open, at least 3 (<code>100</code>, raised to fit WebTransport)</td>
+</tr>
+<tr>
+<td><code>kuicksilver.webSockets.overHttp2</code>, <code>.overHttp3</code></td>
+<td><code>webSockets { overHttp2, overHttp3 }</code>: accept RFC 8441 and RFC 9220 WebSockets (<code>true</code>); see <a href="realtime.html#websockets-over-http2">WebSockets over HTTP/2</a></td>
+</tr>
+<tr>
+<td><code>kuicksilver.webSockets.maxMessageSize</code></td>
+<td><code>webSockets { maxMessageSize }</code>: the largest WebSocket message a client may send, in bytes (<code>16777216</code>)</td>
+</tr>
+<tr>
+<td><code>kuicksilver.tcp.maxConnections</code></td>
+<td><code>tcp { maxConnections }</code>: TCP connections a connector holds at once (<code>10000</code>); see <a href="server.html#connection-limits">Connection limits</a></td>
+</tr>
+<tr>
+<td><code>kuicksilver.tcp.maxConnectionsPerIp</code></td>
+<td><code>tcp { maxConnectionsPerIp }</code>: TCP connections of one client address on a connector (<code>off</code>; e.g. <code>256</code> for a server that faces clients directly); see <a href="server.html#connection-limits">Connection limits</a></td>
+</tr>
+<tr>
+<td><code>ktor.deployment.connectionIdleTimeoutSeconds</code></td>
+<td>Ktor's key, read into <code>tcp { idleTimeout }</code> (<code>45</code>)</td>
+</tr>
+</tbody>
+</table>
+<p>The QUIC transport keys set <code>http3 { quic { } }</code> as the DSL does. Every key with its type and release is in the
+<a href="configuration.html#hocon-keys">configuration reference</a>.</p>
+<p>An <code>application.conf</code> (HOCON) for a TLS and HTTP/3 server on port 443 whose certificate certbot renews; every key not
+set keeps the default of the table above. The <code>kuicksilver-ktor-server</code> tests load this block as it stands (with their
+own paths, port and module), so its keys stay current:</p>
+<pre><code class="language-hocon"><span class="tok-p">ktor</span> {
+<span class="tok-p">    deployment</span> {
+<span class="tok-p">        port</span> = <span class="tok-n">443</span>                     <span class="tok-c"># TCP for HTTP/2 and HTTP/1.1 over TLS and UDP for HTTP/3, the same number</span>
+    }
+<span class="tok-p">    application</span> {
+<span class="tok-p">        modules</span> = [ com.example.ApplicationKt.module ]
+    }
+}
+<span class="tok-p">kuicksilver</span> {
+<span class="tok-p">    tls</span> {
+<span class="tok-p">        certificateChain</span> = <span class="tok-s">"/etc/letsencrypt/live/example.com/fullchain.pem"</span>
+<span class="tok-p">        privateKey</span> = <span class="tok-s">"/etc/letsencrypt/live/example.com/privkey.pem"</span>
+<span class="tok-p">        reloadInterval</span> = <span class="tok-n">1h</span>
+    }
+<span class="tok-p">    http3.endpoint.maxConnectionsPerIp</span> = <span class="tok-n">4096</span>   <span class="tok-c"># behind a NAT or kube-proxy; see deployment.md</span>
+}
+</code></pre>
+<p><a href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0-rc1/samples/http3-server/README.md">samples/http3-server</a> is such a server, with <code>kuicksilver.http2.enabled</code>,
+<code>kuicksilver.http3.altSvc</code> and <code>kuicksilver.connector.proxyProtocol.trustedSources</code> taken from environment variables (<code>${?NAME}</code>), and a
+test that starts it with its <code>application.conf</code>.</p>
+<p>The application's main class is <code>io.kuicksilver.ktor.server.EngineMain</code> (in Gradle: <code>application { mainClass.set(&quot;io.kuicksilver.ktor.server.EngineMain&quot;) }</code>),
+and <code>-config=&lt;file&gt;</code> picks another file, as with Ktor's own engines. The private key must be an unencrypted PKCS#8 file
+(<code>-----BEGIN PRIVATE KEY-----</code>, which certbot writes); convert an older <code>BEGIN RSA PRIVATE KEY</code> or <code>BEGIN EC PRIVATE KEY</code>
+file with <code>openssl pkcs8 -topk8 -nocrypt -in old.pem -out privkey.pem</code>. <code>TlsIdentity.fromPem</code> has a <code>password</code>
+parameter, but encrypted keys are refused with <code>TlsException.Config</code> whatever it holds: decrypt the key before.</p>
+
+<nav class="pager" aria-label="Previous and next page"><a rel="prev" href="server.html"><span>Previous</span>Ktor server engine</a><a rel="next" href="server-proxies.html"><span>Next</span>Behind a proxy or load balancer</a></nav>
+</main></div>
+<script>
+(function () {
+  "use strict";
+  var d = document, b = d.body, each = function (s, f) { Array.prototype.forEach.call(d.querySelectorAll(s), f); };
+  var say = function (k, f) { return b.getAttribute("data-" + k) || f; };
+  if (navigator.clipboard) each("main pre", function (pre) {
+    var wrap = d.createElement("div"), btn = d.createElement("button");
+    wrap.className = "codeblock"; pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
+    btn.type = "button"; btn.className = "copy"; btn.setAttribute("aria-live", "polite"); btn.textContent = say("copy", "Copy");
+    btn.addEventListener("click", function () {
+      navigator.clipboard.writeText((pre.querySelector("code") || pre).textContent.replace(/\n$/, "")).then(function () {
+        btn.textContent = say("copied", "Copied");
+        setTimeout(function () { btn.textContent = say("copy", "Copy"); }, 1500);
+      });
+    });
+    wrap.appendChild(btn);
+  });
+  each("main h2[id], main h3[id]", function (h) {
+    if (h.querySelector(".anchor")) return;
+    var a = d.createElement("a");
+    a.className = "anchor"; a.href = "#" + h.id; a.setAttribute("aria-label", say("anchor", "Link to this section")); a.textContent = "#";
+    h.appendChild(d.createTextNode(" ")); h.appendChild(a);
+  });
+  var side = d.querySelector("details.sidebar");
+  if (side && window.matchMedia) {
+    // closed on a phone; opened again when the window grows past it (its summary is hidden there)
+    var narrow = window.matchMedia("(max-width: 760px)");
+    side.open = !narrow.matches;
+    var follow = function (e) { side.open = !e.matches; };
+    if (narrow.addEventListener) narrow.addEventListener("change", follow); else if (narrow.addListener) narrow.addListener(follow);
+  }
+  d.addEventListener("click", function (e) {
+    each("details.versions[open]", function (v) { if (!v.contains(e.target)) v.open = false; });
+  });
+  d.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") each("details.versions[open]", function (v) { v.open = false; v.querySelector("summary").focus(); });
+  });
+  var box = d.getElementById("ksl-search");
+  if (!box) return;
+  var input = d.getElementById("ksl-q"), out = d.getElementById("ksl-results"), root = box.getAttribute("data-root");
+  var index = null, loading = false;
+  box.hidden = false;
+  function show(on) { out.hidden = !on; input.setAttribute("aria-expanded", on ? "true" : "false"); }
+  function load() {
+    if (index || loading) return;
+    loading = true;
+    var s = d.createElement("script");
+    s.src = box.getAttribute("data-index");
+    s.onload = function () { index = window.kslSearchIndex || []; run(); };
+    s.onerror = function () { index = []; run(); };
+    d.head.appendChild(s);
+  }
+  function score(terms, strong, weak, extra) {
+    var s = 0;
+    for (var i = 0; i < terms.length; i++) {
+      var w = terms[i];
+      if (strong.indexOf(w) >= 0) s += 10; else if (extra && extra(w)) s += 3; else if (weak.indexOf(w) >= 0) s += 1; else return 0;
+    }
+    return s;
+  }
+  function run() {
+    var terms = input.value.toLowerCase().split(/\s+/).filter(Boolean), hits = [];
+    out.textContent = "";
+    if (!terms.length) return show(false);
+    index.forEach(function (p) {
+      var t = p.t.toLowerCase(), hs = p.h.map(function (h) { return h[1].toLowerCase(); });
+      var s = score(terms, t, (p.x || "").toLowerCase(), function (w) { return hs.some(function (h) { return h.indexOf(w) >= 0; }); });
+      if (s) hits.push({ s: s + 0.5, u: p.u, t: p.t, sub: "" });
+      p.h.forEach(function (h, j) {
+        var hsc = score(terms, hs[j], t);
+        if (hsc > terms.length) hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] });
+      });
+    });
+    hits.sort(function (a, c) { return c.s - a.s || (a.t + a.sub < c.t + c.sub ? -1 : a.t + a.sub > c.t + c.sub ? 1 : 0); });
+    if (!hits.length) {
+      var none = d.createElement("p"); none.textContent = say("noresults", "No results"); out.appendChild(none); return show(true);
+    }
+    var ul = d.createElement("ul");
+    hits.slice(0, 12).forEach(function (h) {
+      var li = d.createElement("li"), a = d.createElement("a"), st = d.createElement("strong");
+      a.href = root + h.u; st.textContent = h.t; a.appendChild(st);
+      if (h.sub) { var sub = d.createElement("span"); sub.className = "sub"; sub.textContent = h.sub; a.appendChild(sub); }
+      li.appendChild(a); ul.appendChild(li);
+    });
+    out.appendChild(ul); show(true);
+  }
+  input.addEventListener("focus", load);
+  input.addEventListener("input", function () { if (index) run(); else load(); });
+  input.addEventListener("keydown", function (e) {
+    var first = out.hidden ? null : out.querySelector("a");
+    if (e.key === "ArrowDown" && first) { e.preventDefault(); first.focus(); }
+    else if (e.key === "Enter" && first) { e.preventDefault(); location.href = first.href; }
+    else if (e.key === "Escape") { input.value = ""; show(false); }
+  });
+  out.addEventListener("keydown", function (e) {
+    var links = Array.prototype.slice.call(out.querySelectorAll("a")), i = links.indexOf(d.activeElement);
+    if (e.key === "ArrowDown" && i < links.length - 1) { e.preventDefault(); links[i + 1].focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); (i > 0 ? links[i - 1] : input).focus(); }
+    else if (e.key === "Escape") { show(false); input.focus(); }
+  });
+  d.addEventListener("click", function (e) { if (!box.contains(e.target)) show(false); });
+  d.addEventListener("keydown", function (e) {
+    var t = e.target.tagName;
+    if (e.key === "/" && t !== "INPUT" && t !== "TEXTAREA" && !e.target.isContentEditable) { e.preventDefault(); input.focus(); }
+  });
+})();
+</script>
+</body>
+</html>

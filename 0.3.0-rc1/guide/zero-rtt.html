@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>0-RTT - Kuicksilver 0.3.0-rc1</title>
+<style>
+:root { --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --code: #f6f8fa; --link: #0969da; --hi: #ddf4ff;
+  --k: #cf222e; --s: #0a3069; --c: #6e7781; --n: #0550ae; --a: #8250df; --p: #953800; --v: #116329; --t: #116329; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --code: #151b23; --link: #4493f8; --hi: #12263f;
+    --k: #ff7b72; --s: #a5d6ff; --c: #9198a1; --n: #79c0ff; --a: #d2a8ff; --p: #ffa657; --v: #7ee787; --t: #7ee787; }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI",
+  "Noto Sans", Helvetica, Arial, sans-serif; }
+a { color: var(--link); }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.skip { position: absolute; left: -9999px; top: 8px; z-index: 30; background: var(--bg); padding: 8px 12px; border: 2px solid var(--link); }
+.skip:focus { left: 16px; }
+header { border-bottom: 1px solid var(--line); padding: 10px 16px; display: flex; gap: 8px 16px; flex-wrap: wrap; align-items: center; }
+header .name { font-weight: 600; font-size: 18px; color: var(--fg); text-decoration: none; }
+header .version, details.versions summary { color: var(--muted); font-size: 14px; border: 1px solid var(--line);
+  border-radius: 6px; padding: 1px 8px; }
+header nav.site { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+header nav.site a { text-decoration: none; }
+header nav.site a[aria-current] { color: var(--fg); font-weight: 600; }
+details.versions { position: relative; }
+details.versions summary { cursor: pointer; }
+details.versions ul { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 240px; max-height: 70vh;
+  overflow: auto; margin: 0; padding: 4px 0; list-style: none; background: var(--bg); border: 1px solid var(--line);
+  border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+details.versions li a { display: flex; gap: 8px; align-items: center; padding: 4px 12px; text-decoration: none; }
+details.versions li a[aria-current] { background: var(--hi); font-weight: 600; }
+details.versions li.all { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
+.badge { font-size: 12px; line-height: 1.5; border: 1px solid currentColor; border-radius: 999px; padding: 0 8px; white-space: nowrap; }
+.badge.final { color: #1a7f37; } .badge.prerelease { color: #9a6700; } .badge.dev { color: #8250df; }
+.badge.snapshot { color: var(--muted); } .badge.latest { color: var(--link); }
+@media (prefers-color-scheme: dark) { .badge.final { color: #3fb950; } .badge.prerelease { color: #d29922; } .badge.dev { color: #bc8cff; } }
+.search { position: relative; margin-left: auto; }
+.search input { font: inherit; font-size: 14px; width: 240px; max-width: 100%; padding: 4px 8px; color: var(--fg);
+  background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.results { position: absolute; z-index: 20; right: 0; top: calc(100% + 4px); width: min(480px, 92vw); max-height: 70vh;
+  overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+.results ul { list-style: none; margin: 0; padding: 4px 0; }
+.results a { display: block; padding: 6px 12px; color: var(--fg); text-decoration: none; }
+.results a:hover, .results a:focus { background: var(--hi); }
+.results .sub { display: block; color: var(--muted); font-size: 90%; }
+.results p { margin: 0; padding: 8px 12px; color: var(--muted); }
+.layout { display: flex; max-width: 1440px; margin: 0 auto; }
+nav.pages { flex: 0 0 250px; padding: 16px; border-right: 1px solid var(--line); position: sticky; top: 0; align-self: flex-start;
+  max-height: 100vh; overflow: auto; font-size: 15px; }
+nav.pages summary { display: none; }
+nav.pages details:not([open]) > summary { display: list-item; cursor: pointer; font-weight: 600; }
+nav.pages ul { list-style: none; padding: 0; margin: 0; }
+nav.pages li { margin: 2px 0; }
+nav.pages a { display: block; padding: 2px 8px; border-radius: 4px; text-decoration: none; overflow-wrap: anywhere; }
+nav.pages a[aria-current], nav.pages .current a { background: var(--hi); color: var(--fg); font-weight: 600; }
+nav.pages .group { display: block; margin: 16px 0 4px; padding: 0 8px; font-size: 12px; font-weight: 600; letter-spacing: .04em;
+  text-transform: uppercase; color: var(--muted); }
+main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; overflow-wrap: break-word; }
+main.landing { max-width: 960px; margin: 0 auto; }
+aside.toc { flex: 0 0 230px; padding: 24px 16px; position: sticky; top: 0; align-self: flex-start; max-height: 100vh;
+  overflow: auto; font-size: 14px; }
+aside.toc .title { font-weight: 600; margin: 0 0 8px; }
+aside.toc ul { list-style: none; padding: 0; margin: 0; }
+aside.toc li.h3 { padding-left: 12px; }
+aside.toc a { display: block; padding: 2px 0; color: var(--muted); text-decoration: none; overflow-wrap: anywhere; }
+aside.toc a:hover { color: var(--link); }
+pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 85%; }
+pre { background: var(--code); padding: 12px 16px; overflow-x: auto; border-radius: 6px; }
+pre code { font-size: inherit; }
+:not(pre) > code { background: var(--code); padding: 0.1em 0.3em; border-radius: 4px; }
+.codeblock { position: relative; }
+.copy { position: absolute; top: 6px; right: 6px; font-family: inherit; font-size: 12px; line-height: 1.5; padding: 2px 8px; color: var(--muted); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 4px; cursor: pointer; opacity: 0; }
+.codeblock:hover .copy, .copy:focus { opacity: 1; }
+@media (hover: none) { .copy { opacity: 1; } }
+.tok-k { color: var(--k); } .tok-s { color: var(--s); } .tok-c { color: var(--c); font-style: italic; } .tok-n { color: var(--n); }
+.tok-a { color: var(--a); } .tok-p { color: var(--p); } .tok-v { color: var(--v); } .tok-t { color: var(--t); }
+table { border-collapse: collapse; display: block; overflow-x: auto; }
+th, td { border: 1px solid var(--line); padding: 6px 12px; vertical-align: top; }
+th { text-align: left; }
+blockquote { margin: 0; padding: 0 16px; color: var(--muted); border-left: 4px solid var(--line); }
+li.task { list-style: none; }
+h1, h2, h3 { line-height: 1.25; }
+h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
+.anchor { margin-left: 6px; color: var(--muted); text-decoration: none; opacity: 0; }
+h2:hover .anchor, h3:hover .anchor, h4:hover .anchor, .anchor:focus { opacity: 1; }
+nav.pager { display: flex; gap: 16px; margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line); }
+nav.pager a { flex: 1 1 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; text-decoration: none; overflow-wrap: anywhere; }
+nav.pager a span { display: block; font-size: 12px; color: var(--muted); }
+nav.pager a[rel=next] { text-align: right; margin-left: auto; }
+.pitch { font-size: 20px; color: var(--muted); }
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 24px; }
+.button { display: inline-block; padding: 8px 16px; border: 1px solid var(--line); border-radius: 6px; font-weight: 600; text-decoration: none; }
+.button.primary { background: var(--link); border-color: var(--link); color: var(--bg); }
+.snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px 16px; }
+@media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } }
+@media (max-width: 1100px) { aside.toc { display: none; } }
+@media (max-width: 760px) { .layout { display: block; }
+  nav.pages { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--line); }
+  nav.pages summary { display: list-item; cursor: pointer; font-weight: 600; }
+  main { padding: 16px; } .search { margin-left: 0; width: 100%; } .search input { width: 100%; } }
+</style>
+</head>
+<body data-copy="Copy" data-copied="Copied" data-noresults="No results" data-anchor="Link to this section">
+<a class="skip" href="#content">Skip to content</a>
+<header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>0.3.0-rc1</summary><ul><li><a href="../../dev/guide/zero-rtt.html"><span>dev</span><span class="badge dev">dev</span></a></li><li><a href="../../0.3.0-rc1/guide/zero-rtt.html" aria-current="true"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><a href="../guide/index.html" aria-current="true">Guide</a><a href="../api/index.html">API reference</a><!--ksl:verify--><a href="../verify/index.html">How we verify</a><!--/ksl:verify--><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div></header>
+<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html" aria-current="page">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html">Configuration reference</a></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
+<h1 id="0-rtt">0-RTT</h1>
+<p><strong>What this page is for.</strong> Everything an application needs to decide whether to turn on 0-RTT, turn it on in the Ktor
+client and server engines, and check that it works. It is the one page about 0-RTT; the QUIC and HTTP/3 guides only
+name their own switches (<a href="#without-ktor">Without Ktor</a>).</p>
+<p><strong>Before you start</strong></p>
+<ul>
+<li>Words such as origin, alternative, route or race: the <a href="glossary.html">glossary</a>.</li>
+<li>0-RTT is experimental (<code>@ExperimentalKuicksilverApi</code>): the code on this page needs
+<code>@file:OptIn(ExperimentalKuicksilverApi::class)</code> (<a href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0-rc1/docs/stability.md#stability-levels">stability</a>). The design is in
+<a href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0-rc1/docs/adr/0015-0rtt-implementation.md">ADR-0015</a>.</li>
+<li>It exists only over HTTP/3 (QUIC). HTTP/2 and HTTP/1.1 over TCP never send or accept early data.</li>
+</ul>
+<h2 id="what-it-buys-and-what-it-costs">What it buys and what it costs <a class="anchor" href="#what-it-buys-and-what-it-costs" aria-label="Link to this section">#</a></h2>
+<p>A client that connected to a server before holds a session ticket from it. With 0-RTT, the next connection carries the
+first requests in its first flight, one round trip earlier than a full handshake. Off by default on both sides.</p>
+<p>The price is <strong>replay</strong>: an attacker who recorded the client's first flight can send it to the server again (RFC 9846
+section 8), and the server runs the early requests a second time. So the server decides which requests may run early,
+and only requests that are safe to run twice may.</p>
+<p>0-RTT gains nothing when:</p>
+<ul>
+<li>the server has not turned it on (without it, a Kuicksilver server issues no QUIC session tickets at all);</li>
+<li>the client has no ticket yet: tickets live in memory in the <code>HttpClient</code> and are used once, so after an app start
+(or with a new <code>HttpClient</code>) the first connection to each server is a full handshake, and 0-RTT starts from the next
+connection. Keep one <code>HttpClient</code> for the life of the process;</li>
+<li>the requests are not GET, HEAD or OPTIONS without a body: everything else waits for the handshake anyway;</li>
+<li>the server asks for client certificates (mutual TLS), which 0-RTT cannot carry;</li>
+<li>the server's configuration changed since the ticket was issued: with other ALPN, transport limits or HTTP/3 SETTINGS
+the connection still resumes, in 1-RTT, and only its early data is refused; under another certificate the ticket
+resumes nothing and the handshake is a full one.</li>
+</ul>
+<h2 id="the-client">The client <a class="anchor" href="#the-client" aria-label="Link to this section">#</a></h2>
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-k">val</span> client = HttpClient(Kuicksilver) {
+    engine { http3 { earlyData { enabled = <span class="tok-k">true</span> } } }
+}
+</code></pre>
+<ul>
+<li>On a new HTTP/3 connection to a server it has a ticket for, the engine sends GET, HEAD and OPTIONS requests without a
+body in 0-RTT; other requests wait for the handshake.</li>
+<li>A <code>425 Too Early</code> is retried once after the handshake; when the server rejects 0-RTT as a whole, the early requests
+are repeated once on the same connection after its handshake. Neither counts in the diagnostics' <code>attempts</code>.</li>
+<li>The fallback stays intact. A 0-RTT connection wins the race against TCP at once only on a network where QUIC was
+already seen working; elsewhere it must complete its handshake first, so a network that drops UDP loses nothing. The
+connect timeout bounds its handshake: a request sent early on a path that went dark fails then and goes over TCP. A
+request that waited for the handshake was never sent when the handshake fails, and goes over TCP like any other.</li>
+<li>Each ticket is checked against the current <code>tls { trust }</code> before use, and all of them are dropped when the client
+closes. Nothing is written to disk.</li>
+</ul>
+<h2 id="the-server">The server <a class="anchor" href="#the-server" aria-label="Link to this section">#</a></h2>
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-k">val</span> server = embeddedServer(Kuicksilver, configure = {
+    tlsConnector {
+        tls { <span class="tok-k">this</span>.identity = identity }
+        port = <span class="tok-n">443</span>
+    }
+    http3 { earlyData { enabled = <span class="tok-k">true</span> } }
+}) {
+    routing {
+        get(<span class="tok-s">"/"</span>) { call.respondText(<span class="tok-s">"early: ${call.request.receivedEarly}"</span>) }
+    }
+}
+</code></pre>
+<p>With <code>EngineMain</code>: <code>kuicksilver.http3.earlyData.enabled = true</code>. What happens to an early request depends on the
+early-data policy, <code>http3 { earlyData { policy } }</code>:</p>
+<ul>
+<li>Requests the policy calls <strong>replayable</strong> (GET, HEAD and OPTIONS by default) run at once, before the handshake
+completes, and <code>call.request.receivedEarly</code> is true for them.</li>
+<li>Every other early request waits for the handshake under the default policy, <code>Http3EarlyDataPolicy.WaitForHandshake()</code>.
+A replayed copy never completes the handshake (the attacker lacks the key), so it never runs.</li>
+<li><code>Http3EarlyDataPolicy.Reject425()</code> answers those with <code>425 Too Early</code> instead, without running the handler; the client
+repeats them after its handshake (RFC 8470 section 5.2). Replayable requests still run early under both policies.</li>
+<li>A server that asks for client certificates cannot accept 0-RTT: <code>earlyData { enabled = true }</code> with a
+<code>tls { clientAuth }</code> other than <code>None</code> fails the start.</li>
+</ul>
+<h3 id="what-must-not-run-early">What must not run early <a class="anchor" href="#what-must-not-run-early" aria-label="Link to this section">#</a></h3>
+<p>Turn 0-RTT on only when every request the policy calls replayable is safe to execute twice. Check the handlers of
+GET, HEAD and OPTIONS (and of anything you add to <code>replayable</code>) for:</p>
+<ul>
+<li>state they change: counters, rate limits and quotas, &quot;mark as read&quot;, a cart, a vote;</li>
+<li>one-time things a GET consumes: a sign-in or password-reset link, an e-mail confirmation, a download token, a nonce;</li>
+<li>actions behind a GET: sign-in or sign-out, sending a message or a push notification, starting a job, a payment;</li>
+<li>records that must be exact: billing or audit entries written per request.</li>
+</ul>
+<p>An early request carries the same cookies and <code>Authorization</code> header as the original, so a replay is authorized too:
+authentication does not make a state-changing request safe. Reads are fine. When some GETs change state, narrow the
+policy instead of turning 0-RTT off, and check <code>receivedEarly</code> in handlers that cannot be moved:</p>
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-k">val</span> policy = Http3EarlyDataPolicy.WaitForHandshake(replayable = { request -&gt;
+    request.method == <span class="tok-s">"GET"</span> &amp;&amp; request.path.orEmpty().startsWith(<span class="tok-s">"/static/"</span>)   <span class="tok-c">// only these may run early</span>
+})
+<span class="tok-k">val</span> narrowed = embeddedServer(Kuicksilver, configure = {
+    tlsConnector {
+        tls { <span class="tok-k">this</span>.identity = identity }
+        port = <span class="tok-n">443</span>
+    }
+    http3 {
+        earlyData {
+            enabled = <span class="tok-k">true</span>
+            <span class="tok-k">this</span>.policy = policy
+        }
+    }
+}) {
+    routing {
+        get(<span class="tok-s">"/feed"</span>) {
+            <span class="tok-k">if</span> (call.request.receivedEarly) { <span class="tok-c">/* a replay is possible here: no side effects */</span> }
+            call.respondText(<span class="tok-s">"feed"</span>)
+        }
+    }
+}
+</code></pre>
+<h3 id="behind-a-gateway">Behind a gateway <a class="anchor" href="#behind-a-gateway" aria-label="Link to this section">#</a></h3>
+<p>A CDN or reverse proxy that forwards a request it received in early data marks it <code>Early-Data: 1</code> (RFC 8470 section
+5.1), and such a request may be a replay whatever the state of the connection it arrives on. This holds with or
+without <code>earlyData { enabled }</code>: over HTTP/1.1 and HTTP/3 the engine sets <code>call.request.receivedEarly</code> for it and
+answers <code>425 Too Early</code> to any such request the policy does not call replayable (over HTTP/1.1: anything but GET, HEAD
+and OPTIONS), without running the handler; the gateway forwards the 425 and its client retries after its handshake.
+Gate side effects on <code>receivedEarly</code>, not on the TLS state of your own connection.</p>
+<h3 id="how-the-server-limits-replays">How the server limits replays <a class="anchor" href="#how-the-server-limits-replays" aria-label="Link to this section">#</a></h3>
+<p>A replay can only repeat requests the policy runs early, and the server also limits how often and where:</p>
+<ol>
+<li><strong>A short window.</strong> A ticket's 0-RTT is accepted only while the ticket's age by the server's clock lies within
+[claimed − 1 s, claimed + 9 s] of the age the client claims (OpenSSL's fixed window, 10 s wide; RFC 9846 section 8.3),
+so a recorded flight is useless at most 10 s after the original.</li>
+<li><strong>Once per ticket, per process.</strong> A process-wide replay register remembers every ticket whose 0-RTT it accepted,
+for at least 20 seconds (longer than the window), and refuses that ticket's 0-RTT a second time. Every listener and
+every <code>http3 { endpoint { loops } }</code> loop of the process shares it. When it is full (it uses at most 1 MiB), 0-RTT is
+refused and the handshake goes on in 1-RTT: it fails closed.</li>
+<li><strong>The configuration that issued the ticket.</strong> A ticket allows 0-RTT only for the same ALPN, transport parameters and
+HTTP/3 SETTINGS (otherwise the connection resumes in 1-RTT without its early data), and resumes only under the
+certificate it was issued with, so after a <a href="engine-tls.html#certificate-rotation">certificate reload</a> old tickets resume
+nothing.</li>
+<li><strong>The handshake.</strong> A replayed flight never completes the handshake, so what waits for it, or got a 425, never runs
+from a replay.</li>
+</ol>
+<p><strong>Several processes.</strong> The register is per process. Session ticket keys are generated per process by default, so a
+ticket issued by one instance resumes nothing on another (the client just runs a full handshake there), and a replay
+sent to another instance gets no 0-RTT. With ticket keys shared between processes (<code>SessionTicketConfig(keys = …)</code>, as
+<code>tls { sessionTickets }</code> of the Ktor server engine or in a <code>TlsConfig</code> of the QUIC API), or a server restarted
+within the 10-second window with the same keys, a replayed flight can be accepted once per process: a replayable
+request may then run once more on each. Keep that in mind before calling a request replayable on a multi-instance
+deployment (<a href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0-rc1/docs/spec/threat-model.md#38-0-rtt-and-replay">threat model 3.8</a>).</p>
+<h2 id="check-that-it-works">Check that it works <a class="anchor" href="#check-that-it-works" aria-label="Link to this section">#</a></h2>
+<p>On the client, a connection listener hears the outcome of every connection that tried 0-RTT:</p>
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+observability {
+    connectionListener = <span class="tok-k">object</span> : ConnectionListener {
+        <span class="tok-k">override</span> <span class="tok-k">fun</span> onZeroRtt(connection: ConnectionInfo, outcome: ZeroRttOutcome) {
+            println(<span class="tok-s">"0-RTT to ${connection.remoteAddress}: $outcome"</span>)   <span class="tok-c">// Accepted or Rejected</span>
+        }
+    }
+}
+</code></pre>
+<p>(inside <code>engine { }</code>, next to <code>http3 { earlyData { } }</code>; the imports are <code>io.kuicksilver.quic.ConnectionListener</code>,
+<code>ConnectionInfo</code> and <code>ZeroRttOutcome</code>). No call means 0-RTT was not tried: the client had no ticket yet, or the server
+issues none. On the server, <code>call.request.receivedEarly</code> is true for a request that ran before the handshake completed.
+When it never happens, or is rejected: <a href="troubleshooting.html#0-rtt-is-rejected">troubleshooting: 0-RTT is rejected</a>.</p>
+<h2 id="without-ktor">Without Ktor <a class="anchor" href="#without-ktor" aria-label="Link to this section">#</a></h2>
+<p>The same feature under the names of the lower layers; the rules above (replay, what must not run early, the server's
+limits) are the same:</p>
+<table>
+<thead>
+<tr>
+<th>Layer</th>
+<th>Client</th>
+<th>Server</th>
+<th>Guide</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Ktor engines</td>
+<td><code>engine { http3 { earlyData { enabled = true } } }</code></td>
+<td><code>http3 { earlyData { enabled = true; policy } }</code></td>
+<td>this page</td>
+</tr>
+<tr>
+<td>HTTP/3 API</td>
+<td><code>Http3Endpoint.connectEarly</code>, a request with <code>allowEarlyData = true</code></td>
+<td><code>quicServerConfig(tls) { acceptEarlyData = true }</code>, <code>Http3Settings.earlyData</code> (the policy)</td>
+<td><a href="http3.html#0-rtt-opt-in-experimental">HTTP/3: 0-RTT</a></td>
+</tr>
+<tr>
+<td>QUIC API</td>
+<td><code>quicClientConfig(tls) { earlyData = EarlyDataState.Allowed }</code>, <code>QuicEndpoint.connectEarly</code></td>
+<td><code>quicServerConfig(tls) { acceptEarlyData = true }</code></td>
+<td><a href="quic.html#0-rtt-opt-in-experimental">QUIC: 0-RTT</a></td>
+</tr>
+</tbody>
+</table>
+
+<nav class="pager" aria-label="Previous and next page"><a rel="prev" href="engine-tls.html"><span>Previous</span>TLS in the Ktor engines</a><a rel="next" href="observability.html"><span>Next</span>Observability and diagnostics</a></nav>
+</main><aside class="toc"><nav aria-labelledby="toc-title"><p class="title" id="toc-title">On this page</p><ul><li class="h2"><a href="#what-it-buys-and-what-it-costs">What it buys and what it costs</a></li><li class="h2"><a href="#the-client">The client</a></li><li class="h2"><a href="#the-server">The server</a></li><li class="h3"><a href="#what-must-not-run-early">What must not run early</a></li><li class="h3"><a href="#behind-a-gateway">Behind a gateway</a></li><li class="h3"><a href="#how-the-server-limits-replays">How the server limits replays</a></li><li class="h2"><a href="#check-that-it-works">Check that it works</a></li><li class="h2"><a href="#without-ktor">Without Ktor</a></li></ul></nav></aside></div>
+<script>
+(function () {
+  "use strict";
+  var d = document, b = d.body, each = function (s, f) { Array.prototype.forEach.call(d.querySelectorAll(s), f); };
+  var say = function (k, f) { return b.getAttribute("data-" + k) || f; };
+  if (navigator.clipboard) each("main pre", function (pre) {
+    var wrap = d.createElement("div"), btn = d.createElement("button");
+    wrap.className = "codeblock"; pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
+    btn.type = "button"; btn.className = "copy"; btn.setAttribute("aria-live", "polite"); btn.textContent = say("copy", "Copy");
+    btn.addEventListener("click", function () {
+      navigator.clipboard.writeText((pre.querySelector("code") || pre).textContent.replace(/\n$/, "")).then(function () {
+        btn.textContent = say("copied", "Copied");
+        setTimeout(function () { btn.textContent = say("copy", "Copy"); }, 1500);
+      });
+    });
+    wrap.appendChild(btn);
+  });
+  each("main h2[id], main h3[id]", function (h) {
+    if (h.querySelector(".anchor")) return;
+    var a = d.createElement("a");
+    a.className = "anchor"; a.href = "#" + h.id; a.setAttribute("aria-label", say("anchor", "Link to this section")); a.textContent = "#";
+    h.appendChild(d.createTextNode(" ")); h.appendChild(a);
+  });
+  var side = d.querySelector("details.sidebar");
+  if (side && window.matchMedia) {
+    // closed on a phone; opened again when the window grows past it (its summary is hidden there)
+    var narrow = window.matchMedia("(max-width: 760px)");
+    side.open = !narrow.matches;
+    var follow = function (e) { side.open = !e.matches; };
+    if (narrow.addEventListener) narrow.addEventListener("change", follow); else if (narrow.addListener) narrow.addListener(follow);
+  }
+  d.addEventListener("click", function (e) {
+    each("details.versions[open]", function (v) { if (!v.contains(e.target)) v.open = false; });
+  });
+  d.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") each("details.versions[open]", function (v) { v.open = false; v.querySelector("summary").focus(); });
+  });
+  var box = d.getElementById("ksl-search");
+  if (!box) return;
+  var input = d.getElementById("ksl-q"), out = d.getElementById("ksl-results"), root = box.getAttribute("data-root");
+  var index = null, loading = false;
+  box.hidden = false;
+  function show(on) { out.hidden = !on; input.setAttribute("aria-expanded", on ? "true" : "false"); }
+  function load() {
+    if (index || loading) return;
+    loading = true;
+    var s = d.createElement("script");
+    s.src = box.getAttribute("data-index");
+    s.onload = function () { index = window.kslSearchIndex || []; run(); };
+    s.onerror = function () { index = []; run(); };
+    d.head.appendChild(s);
+  }
+  function score(terms, strong, weak, extra) {
+    var s = 0;
+    for (var i = 0; i < terms.length; i++) {
+      var w = terms[i];
+      if (strong.indexOf(w) >= 0) s += 10; else if (extra && extra(w)) s += 3; else if (weak.indexOf(w) >= 0) s += 1; else return 0;
+    }
+    return s;
+  }
+  function run() {
+    var terms = input.value.toLowerCase().split(/\s+/).filter(Boolean), hits = [];
+    out.textContent = "";
+    if (!terms.length) return show(false);
+    index.forEach(function (p) {
+      var t = p.t.toLowerCase(), hs = p.h.map(function (h) { return h[1].toLowerCase(); });
+      var s = score(terms, t, (p.x || "").toLowerCase(), function (w) { return hs.some(function (h) { return h.indexOf(w) >= 0; }); });
+      if (s) hits.push({ s: s + 0.5, u: p.u, t: p.t, sub: "" });
+      p.h.forEach(function (h, j) {
+        var hsc = score(terms, hs[j], t);
+        if (hsc > terms.length) hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] });
+      });
+    });
+    hits.sort(function (a, c) { return c.s - a.s || (a.t + a.sub < c.t + c.sub ? -1 : a.t + a.sub > c.t + c.sub ? 1 : 0); });
+    if (!hits.length) {
+      var none = d.createElement("p"); none.textContent = say("noresults", "No results"); out.appendChild(none); return show(true);
+    }
+    var ul = d.createElement("ul");
+    hits.slice(0, 12).forEach(function (h) {
+      var li = d.createElement("li"), a = d.createElement("a"), st = d.createElement("strong");
+      a.href = root + h.u; st.textContent = h.t; a.appendChild(st);
+      if (h.sub) { var sub = d.createElement("span"); sub.className = "sub"; sub.textContent = h.sub; a.appendChild(sub); }
+      li.appendChild(a); ul.appendChild(li);
+    });
+    out.appendChild(ul); show(true);
+  }
+  input.addEventListener("focus", load);
+  input.addEventListener("input", function () { if (index) run(); else load(); });
+  input.addEventListener("keydown", function (e) {
+    var first = out.hidden ? null : out.querySelector("a");
+    if (e.key === "ArrowDown" && first) { e.preventDefault(); first.focus(); }
+    else if (e.key === "Enter" && first) { e.preventDefault(); location.href = first.href; }
+    else if (e.key === "Escape") { input.value = ""; show(false); }
+  });
+  out.addEventListener("keydown", function (e) {
+    var links = Array.prototype.slice.call(out.querySelectorAll("a")), i = links.indexOf(d.activeElement);
+    if (e.key === "ArrowDown" && i < links.length - 1) { e.preventDefault(); links[i + 1].focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); (i > 0 ? links[i - 1] : input).focus(); }
+    else if (e.key === "Escape") { show(false); input.focus(); }
+  });
+  d.addEventListener("click", function (e) { if (!box.contains(e.target)) show(false); });
+  d.addEventListener("keydown", function (e) {
+    var t = e.target.tagName;
+    if (e.key === "/" && t !== "INPUT" && t !== "TEXTAREA" && !e.target.isContentEditable) { e.preventDefault(); input.focus(); }
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Migrating from OkHttp and Retrofit - Kuicksilver 0.3.0-rc1</title>
+<style>
+:root { --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --code: #f6f8fa; --link: #0969da; --hi: #ddf4ff;
+  --k: #cf222e; --s: #0a3069; --c: #6e7781; --n: #0550ae; --a: #8250df; --p: #953800; --v: #116329; --t: #116329; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --code: #151b23; --link: #4493f8; --hi: #12263f;
+    --k: #ff7b72; --s: #a5d6ff; --c: #9198a1; --n: #79c0ff; --a: #d2a8ff; --p: #ffa657; --v: #7ee787; --t: #7ee787; }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI",
+  "Noto Sans", Helvetica, Arial, sans-serif; }
+a { color: var(--link); }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.skip { position: absolute; left: -9999px; top: 8px; z-index: 30; background: var(--bg); padding: 8px 12px; border: 2px solid var(--link); }
+.skip:focus { left: 16px; }
+header { border-bottom: 1px solid var(--line); padding: 10px 16px; display: flex; gap: 8px 16px; flex-wrap: wrap; align-items: center; }
+header .name { font-weight: 600; font-size: 18px; color: var(--fg); text-decoration: none; }
+header .version, details.versions summary { color: var(--muted); font-size: 14px; border: 1px solid var(--line);
+  border-radius: 6px; padding: 1px 8px; }
+header nav.site { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+header nav.site a { text-decoration: none; }
+header nav.site a[aria-current] { color: var(--fg); font-weight: 600; }
+details.versions { position: relative; }
+details.versions summary { cursor: pointer; }
+details.versions ul { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 240px; max-height: 70vh;
+  overflow: auto; margin: 0; padding: 4px 0; list-style: none; background: var(--bg); border: 1px solid var(--line);
+  border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+details.versions li a { display: flex; gap: 8px; align-items: center; padding: 4px 12px; text-decoration: none; }
+details.versions li a[aria-current] { background: var(--hi); font-weight: 600; }
+details.versions li.all { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
+.badge { font-size: 12px; line-height: 1.5; border: 1px solid currentColor; border-radius: 999px; padding: 0 8px; white-space: nowrap; }
+.badge.final { color: #1a7f37; } .badge.prerelease { color: #9a6700; } .badge.dev { color: #8250df; }
+.badge.snapshot { color: var(--muted); } .badge.latest { color: var(--link); }
+@media (prefers-color-scheme: dark) { .badge.final { color: #3fb950; } .badge.prerelease { color: #d29922; } .badge.dev { color: #bc8cff; } }
+.search { position: relative; margin-left: auto; }
+.search input { font: inherit; font-size: 14px; width: 240px; max-width: 100%; padding: 4px 8px; color: var(--fg);
+  background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.results { position: absolute; z-index: 20; right: 0; top: calc(100% + 4px); width: min(480px, 92vw); max-height: 70vh;
+  overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+.results ul { list-style: none; margin: 0; padding: 4px 0; }
+.results a { display: block; padding: 6px 12px; color: var(--fg); text-decoration: none; }
+.results a:hover, .results a:focus { background: var(--hi); }
+.results .sub { display: block; color: var(--muted); font-size: 90%; }
+.results p { margin: 0; padding: 8px 12px; color: var(--muted); }
+.layout { display: flex; max-width: 1440px; margin: 0 auto; }
+nav.pages { flex: 0 0 250px; padding: 16px; border-right: 1px solid var(--line); position: sticky; top: 0; align-self: flex-start;
+  max-height: 100vh; overflow: auto; font-size: 15px; }
+nav.pages summary { display: none; }
+nav.pages details:not([open]) > summary { display: list-item; cursor: pointer; font-weight: 600; }
+nav.pages ul { list-style: none; padding: 0; margin: 0; }
+nav.pages li { margin: 2px 0; }
+nav.pages a { display: block; padding: 2px 8px; border-radius: 4px; text-decoration: none; overflow-wrap: anywhere; }
+nav.pages a[aria-current], nav.pages .current a { background: var(--hi); color: var(--fg); font-weight: 600; }
+nav.pages .group { display: block; margin: 16px 0 4px; padding: 0 8px; font-size: 12px; font-weight: 600; letter-spacing: .04em;
+  text-transform: uppercase; color: var(--muted); }
+main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; overflow-wrap: break-word; }
+main.landing { max-width: 960px; margin: 0 auto; }
+aside.toc { flex: 0 0 230px; padding: 24px 16px; position: sticky; top: 0; align-self: flex-start; max-height: 100vh;
+  overflow: auto; font-size: 14px; }
+aside.toc .title { font-weight: 600; margin: 0 0 8px; }
+aside.toc ul { list-style: none; padding: 0; margin: 0; }
+aside.toc li.h3 { padding-left: 12px; }
+aside.toc a { display: block; padding: 2px 0; color: var(--muted); text-decoration: none; overflow-wrap: anywhere; }
+aside.toc a:hover { color: var(--link); }
+pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 85%; }
+pre { background: var(--code); padding: 12px 16px; overflow-x: auto; border-radius: 6px; }
+pre code { font-size: inherit; }
+:not(pre) > code { background: var(--code); padding: 0.1em 0.3em; border-radius: 4px; }
+.codeblock { position: relative; }
+.copy { position: absolute; top: 6px; right: 6px; font-family: inherit; font-size: 12px; line-height: 1.5; padding: 2px 8px; color: var(--muted); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 4px; cursor: pointer; opacity: 0; }
+.codeblock:hover .copy, .copy:focus { opacity: 1; }
+@media (hover: none) { .copy { opacity: 1; } }
+.tok-k { color: var(--k); } .tok-s { color: var(--s); } .tok-c { color: var(--c); font-style: italic; } .tok-n { color: var(--n); }
+.tok-a { color: var(--a); } .tok-p { color: var(--p); } .tok-v { color: var(--v); } .tok-t { color: var(--t); }
+table { border-collapse: collapse; display: block; overflow-x: auto; }
+th, td { border: 1px solid var(--line); padding: 6px 12px; vertical-align: top; }
+th { text-align: left; }
+blockquote { margin: 0; padding: 0 16px; color: var(--muted); border-left: 4px solid var(--line); }
+li.task { list-style: none; }
+h1, h2, h3 { line-height: 1.25; }
+h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
+.anchor { margin-left: 6px; color: var(--muted); text-decoration: none; opacity: 0; }
+h2:hover .anchor, h3:hover .anchor, h4:hover .anchor, .anchor:focus { opacity: 1; }
+nav.pager { display: flex; gap: 16px; margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line); }
+nav.pager a { flex: 1 1 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; text-decoration: none; overflow-wrap: anywhere; }
+nav.pager a span { display: block; font-size: 12px; color: var(--muted); }
+nav.pager a[rel=next] { text-align: right; margin-left: auto; }
+.pitch { font-size: 20px; color: var(--muted); }
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 24px; }
+.button { display: inline-block; padding: 8px 16px; border: 1px solid var(--line); border-radius: 6px; font-weight: 600; text-decoration: none; }
+.button.primary { background: var(--link); border-color: var(--link); color: var(--bg); }
+.snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px 16px; }
+@media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } }
+@media (max-width: 1100px) { aside.toc { display: none; } }
+@media (max-width: 760px) { .layout { display: block; }
+  nav.pages { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--line); }
+  nav.pages summary { display: list-item; cursor: pointer; font-weight: 600; }
+  main { padding: 16px; } .search { margin-left: 0; width: 100%; } .search input { width: 100%; } }
+</style>
+</head>
+<body data-copy="Copy" data-copied="Copied" data-noresults="No results" data-anchor="Link to this section">
+<a class="skip" href="#content">Skip to content</a>
+<header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>0.3.0-rc1</summary><ul><li><a href="../../dev/guide/migrating-from-okhttp.html"><span>dev</span><span class="badge dev">dev</span></a></li><li><a href="../../0.3.0-rc1/guide/migrating-from-okhttp.html" aria-current="true"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><a href="../guide/index.html" aria-current="true">Guide</a><a href="../api/index.html">API reference</a><!--ksl:verify--><a href="../verify/index.html">How we verify</a><!--/ksl:verify--><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div></header>
+<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html" aria-current="page">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html">Configuration reference</a></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
+<h1 id="migrating-from-okhttp-and-retrofit">Migrating from OkHttp and Retrofit</h1>
+<p><strong>What this page is for.</strong> Moving an Android or JVM app that calls OkHttp directly, or through Retrofit, to the Ktor
+client with the Kuicksilver engine: what replaces each OkHttp setting, pinning, timeouts, interceptors, and what is
+different. Coming from Ktor's own OkHttp engine (<code>HttpClient(OkHttp)</code>) is only an engine swap: <a href="migrating-ktor-engines.html">Migrating from another
+Ktor engine</a>.</p>
+<p><strong>Before you start</strong></p>
+<ul>
+<li>Kuicksilver is an engine for the <strong>Ktor client</strong>, not a transport for OkHttp. There is no adapter in either direction:
+OkHttp cannot send its calls through Kuicksilver, and Kuicksilver does not implement OkHttp's <code>Call.Factory</code>,
+<code>Interceptor</code> or <code>EventListener</code>. Moving means moving your calls to <code>HttpClient</code>. Code that keeps an <code>OkHttpClient</code>
+keeps working as before, without HTTP/3, so both can live in one app while you move it piece by piece. An OkHttp and
+Retrofit bridge is planned for 0.4.0 (<a href="#retrofit">Retrofit</a>).</li>
+<li>Dependencies as in the <a href="quickstart.html#1-add-the-dependencies">Quickstart</a> (the client engine and Ktor 3.6.x). The
+Ktor plugins below (<code>HttpTimeout</code>, <code>HttpRequestRetry</code>, <code>HttpCookies</code>, <code>HttpCache</code>) are in <code>ktor-client-core</code>.</li>
+<li>Every Kuicksilver block on this page compiles with no opt-in (stable API only). <code>currentPin</code>, <code>backupPin</code> and <code>token()</code> stand
+for your own values: the pins of your server's keys (made as in <a href="#certificate-pinning">Certificate pinning</a>) and your
+access token.</li>
+</ul>
+<h2 id="the-same-client-side-by-side">The same client, side by side <a class="anchor" href="#the-same-client-side-by-side" aria-label="Link to this section">#</a></h2>
+<p>An OkHttp client as many apps build it:</p>
+<!-- guide-sync: not compiled (OkHttp code, for comparison) -->
+<pre><code class="language-kotlin"><span class="tok-k">val</span> client = OkHttpClient.Builder()
+    .connectTimeout(<span class="tok-n">10</span>, TimeUnit.SECONDS)
+    .readTimeout(<span class="tok-n">15</span>, TimeUnit.SECONDS)
+    .writeTimeout(<span class="tok-n">15</span>, TimeUnit.SECONDS)
+    .callTimeout(<span class="tok-n">60</span>, TimeUnit.SECONDS)
+    .certificatePinner(CertificatePinner.Builder().add(<span class="tok-s">"api.example.com"</span>, currentPin, backupPin).build())
+    .connectionPool(ConnectionPool(<span class="tok-n">5</span>, <span class="tok-n">5</span>, TimeUnit.MINUTES))
+    .cookieJar(cookieJar)
+    .cache(Cache(cacheDir, <span class="tok-n">10L</span> * <span class="tok-n">1024</span> * <span class="tok-n">1024</span>))
+    .addInterceptor { chain -&gt;
+        chain.proceed(chain.request().newBuilder().header(<span class="tok-s">"Authorization"</span>, <span class="tok-s">"Bearer ${token()}"</span>).build())
+    }
+    .build()
+</code></pre>
+<p>The same with Kuicksilver. The imports:</p>
+<pre><code class="language-kotlin"><span class="tok-k">import</span> io.ktor.client.HttpClient
+<span class="tok-k">import</span> io.ktor.client.plugins.HttpRequestRetry
+<span class="tok-k">import</span> io.ktor.client.plugins.HttpTimeout
+<span class="tok-k">import</span> io.ktor.client.plugins.api.createClientPlugin
+<span class="tok-k">import</span> io.ktor.client.plugins.cache.HttpCache
+<span class="tok-k">import</span> io.ktor.client.plugins.cookies.HttpCookies
+<span class="tok-k">import</span> io.ktor.client.request.get
+<span class="tok-k">import</span> io.ktor.client.statement.bodyAsText
+<span class="tok-k">import</span> io.ktor.http.HttpHeaders
+<span class="tok-k">import</span> io.ktor.http.HttpMethod
+<span class="tok-k">import</span> io.kuicksilver.ktor.client.Kuicksilver
+<span class="tok-k">import</span> kotlin.time.Duration.Companion.minutes
+<span class="tok-k">import</span> kotlin.time.Duration.Companion.seconds
+</code></pre>
+<pre><code class="language-kotlin"><span class="tok-k">val</span> client = HttpClient(Kuicksilver) {
+    engine {
+        connectTimeout = <span class="tok-n">10</span>.seconds   <span class="tok-c">// connectTimeout</span>
+        socketTimeout = <span class="tok-n">15</span>.seconds    <span class="tok-c">// readTimeout and writeTimeout: time without progress</span>
+        tls {
+            pins { add(<span class="tok-s">"api.example.com"</span>, currentPin, backupPin) }   <span class="tok-c">// certificatePinner: same patterns, same "sha256/..." text</span>
+        }
+        pool {
+            maxIdleConnectionsPerRoute = <span class="tok-n">5</span>   <span class="tok-c">// connectionPool(ConnectionPool(5, 5, MINUTES))</span>
+            idleTimeout = <span class="tok-n">5</span>.minutes
+        }
+    }
+    install(HttpTimeout) {
+        requestTimeoutMillis = <span class="tok-n">60_000</span>   <span class="tok-c">// callTimeout</span>
+    }
+    install(HttpRequestRetry) {   <span class="tok-c">// your own retries: GET only, a POST is never sent twice</span>
+        retryOnExceptionIf(maxRetries = <span class="tok-n">2</span>) { request, _ -&gt; request.method == HttpMethod.Get }
+    }
+    install(HttpCookies)   <span class="tok-c">// cookieJar</span>
+    install(HttpCache)     <span class="tok-c">// cache, in memory</span>
+    install(createClientPlugin(<span class="tok-s">"BearerHeader"</span>) {
+        <span class="tok-c">// addInterceptor: an application interceptor that sets a header</span>
+        onRequest { request, _ -&gt; request.headers[HttpHeaders.Authorization] = <span class="tok-s">"Bearer ${token()}"</span> }
+    })
+}
+</code></pre>
+<p>A call is a <code>suspend</code> function instead of <code>execute()</code> or <code>enqueue()</code>; cancel it by cancelling its coroutine:</p>
+<pre><code class="language-kotlin"><span class="tok-k">val</span> body = client.get(<span class="tok-s">"https://api.example.com/users/42"</span>).bodyAsText()   <span class="tok-c">// a non-2xx status does not throw</span>
+</code></pre>
+<p>As with OkHttp, a 404 or 500 is a response, not an exception; <code>expectSuccess = true</code> in the <code>HttpClient { }</code> block makes
+Ktor throw for them. Create the client once and share it, as with OkHttp.</p>
+<h2 id="setting-by-setting">Setting by setting <a class="anchor" href="#setting-by-setting" aria-label="Link to this section">#</a></h2>
+<table>
+<thead>
+<tr>
+<th>OkHttp</th>
+<th>Kuicksilver and Ktor</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>connectTimeout</code></td>
+<td><code>HttpTimeout</code>'s <code>connectTimeoutMillis</code>, else <code>engine { connectTimeout }</code></td>
+<td><code>HttpTimeout</code>'s wins when set; covers DNS, the pool wait, TCP and TLS or the QUIC handshake; 10 s by default, as OkHttp's</td>
+</tr>
+<tr>
+<td><code>readTimeout</code>, <code>writeTimeout</code></td>
+<td><code>engine { socketTimeout }</code>, or <code>HttpTimeout</code>'s <code>socketTimeoutMillis</code>, which wins</td>
+<td>one inactivity timeout for both directions, 10 s by default, as OkHttp's; <code>null</code> for none; not applied to WebSocket sessions and SSE by default (<a href="client.html#timeouts">Timeouts</a>)</td>
+</tr>
+<tr>
+<td><code>callTimeout</code></td>
+<td><code>HttpTimeout</code>'s <code>requestTimeoutMillis</code>, or <code>withTimeout { }</code> around the call</td>
+<td><code>requestTimeoutMillis</code> holds for each request sent (a redirect or a retry starts it again); OkHttp's covers the whole call, as <code>withTimeout</code> does</td>
+</tr>
+<tr>
+<td><code>connectionSpecs</code> (TLS versions, suites)</td>
+<td><code>engine { tls { versions; cipherSuites } }</code></td>
+<td>TLS 1.2 and 1.3 by default, as OkHttp's; TLS 1.2 only with ECDHE key exchange and AEAD suites (OkHttp's default also takes some CBC suites); <code>versions = TlsVersions.Tls13</code> for TLS 1.3 only (the default is <code>TlsVersions.Tls12And13</code>); HTTP/3 is always TLS 1.3</td>
+</tr>
+<tr>
+<td><code>certificatePinner</code></td>
+<td><code>tls { pins { add(&quot;api.example.com&quot;, pin1, pin2) } }</code></td>
+<td>the same patterns (<code>*.</code>, <code>**.</code>) and <code>sha256/&lt;base64&gt;</code> text, per host; see <a href="#certificate-pinning">Certificate pinning</a> for the differences</td>
+</tr>
+<tr>
+<td><code>sslSocketFactory</code> with your own <code>X509TrustManager</code></td>
+<td><code>tls { trust = TrustConfig.fromPemFile(caPath) }</code> (or <code>fromPem(caPem)</code>); on the JVM <code>TrustConfig.fromTrustManager(trustManager)</code></td>
+<td>a private CA, which replaces the platform's roots; <a href="engine-tls.html#your-own-ca">Your own CA</a>, and <a href="tls.html#trust">TLS: Trust</a> for every variant</td>
+</tr>
+<tr>
+<td><code>sslSocketFactory</code> with a <code>KeyManager</code> (a client certificate)</td>
+<td><code>tls { identity = TlsIdentity.fromPem(…) }</code>; on the JVM <code>TlsIdentity.fromKeyStore</code> or <code>fromPkcs12</code></td>
+<td><a href="engine-tls.html#mutual-tls-client-certificates">Mutual TLS</a></td>
+</tr>
+<tr>
+<td><code>hostnameVerifier</code></td>
+<td>none</td>
+<td>the host name is always checked (RFC 9525); <code>TrustConfig.ExpectedName</code> checks another name</td>
+</tr>
+<tr>
+<td><code>connectionPool</code></td>
+<td><code>engine { pool { } }</code></td>
+<td>the pool belongs to one <code>HttpClient</code>: two clients never share connections, where OkHttp clients made with <code>newBuilder()</code> share one pool; <a href="client.html#connection-pool">Connection pool</a> compares the defaults</td>
+</tr>
+<tr>
+<td><code>dispatcher.maxRequests</code>, <code>maxRequestsPerHost</code></td>
+<td><code>pool { maxConnections; maxConnectionsPerRoute }</code></td>
+<td>these limit connections, not requests; HTTP/2 and HTTP/3 carry many requests on one</td>
+</tr>
+<tr>
+<td><code>protocols(listOf(Protocol.HTTP_1_1))</code></td>
+<td><code>engine { http2 { enabled = false }; http3 { enabled = false } }</code></td>
+<td>HTTP/2 and HTTP/3 are both on by default; <code>http2 { enabled = false }</code> alone still lets HTTP/3 in</td>
+</tr>
+<tr>
+<td><code>retryOnConnectionFailure</code></td>
+<td>built in</td>
+<td>the engine repeats an idempotent request once when a pooled connection turns out closed; a request HTTP/3 failed goes over TCP when it cannot have reached the server, or when it is idempotent and its body can be sent again; anything else: <code>HttpRequestRetry</code>, whose <code>retryOnException</code> repeats every method, POST included</td>
+</tr>
+<tr>
+<td><code>followRedirects</code>, <code>followSslRedirects</code></td>
+<td><code>followRedirects</code> in <code>HttpClient { }</code> (Ktor's <code>HttpRedirect</code>)</td>
+<td>on by default; Ktor follows redirects of GET and HEAD only and never from <code>https</code> to <code>http</code>, where OkHttp turns a POST into a GET on 301, 302 and 303</td>
+</tr>
+<tr>
+<td><code>addInterceptor</code></td>
+<td>a client plugin: <code>createClientPlugin</code> (<code>onRequest</code>, <code>onResponse</code>), or <code>plugin(HttpSend).intercept</code> to send again</td>
+<td>Ktor's custom client plugins; give yours a name of its own (Ktor's <code>Auth</code> plugin exists)</td>
+</tr>
+<tr>
+<td><code>HttpLoggingInterceptor</code></td>
+<td>Ktor's <code>Logging</code> plugin (<code>ktor-client-logging</code>)</td>
+<td></td>
+</tr>
+<tr>
+<td><code>addNetworkInterceptor</code></td>
+<td>none</td>
+<td>there is no hook between the engine and the wire; to observe, use the event listener (next row)</td>
+</tr>
+<tr>
+<td><code>eventListener</code></td>
+<td><code>engine { observability { eventListener } }</code> (experimental)</td>
+<td><code>KuicksilverEventListener</code>: <code>callStart</code>, <code>callEnd</code>, <code>callFailed</code>, <code>dnsStart</code>, <code>dnsEnd</code>, <code>connectionAcquired</code> and more (<a href="observability.html">Observability</a>)</td>
+</tr>
+<tr>
+<td><code>authenticator</code> (answers 401)</td>
+<td>Ktor's <code>Auth</code> plugin (<code>ktor-client-auth</code>)</td>
+<td></td>
+</tr>
+<tr>
+<td><code>proxy</code>, <code>proxySelector</code></td>
+<td>Ktor's <code>proxy</code>; <code>engine { proxies { resolver } }</code> (experimental)</td>
+<td>the system proxy settings are used by default; HTTP/3 never goes through an HTTP or SOCKS proxy, only through a CONNECT-UDP one (<a href="client-proxies.html#proxies">Proxies</a>)</td>
+</tr>
+<tr>
+<td><code>proxyAuthenticator</code></td>
+<td><code>engine { proxies { credentials } }</code> (experimental)</td>
+<td>Basic credentials sent with the first request to the proxy; a 407 challenge is not answered, and Digest and NTLM are not supported</td>
+</tr>
+<tr>
+<td><code>dns</code></td>
+<td><code>engine { network { dns } }</code> (experimental)</td>
+<td></td>
+</tr>
+<tr>
+<td><code>cookieJar</code></td>
+<td><code>install(HttpCookies)</code></td>
+<td>in memory by default; your own <code>CookiesStorage</code> to keep them</td>
+</tr>
+<tr>
+<td><code>cache</code></td>
+<td><code>install(HttpCache)</code></td>
+<td>in memory and without a size limit by default (OkHttp's <code>Cache</code> is on disk, with a maximum size); give it a storage of your own for anything large</td>
+</tr>
+<tr>
+<td><code>pingInterval</code></td>
+<td><code>install(WebSockets) { pingIntervalMillis }</code> for WebSockets; <code>engine { http2 { pingInterval } }</code> for HTTP/2 connections</td>
+<td></td>
+</tr>
+<tr>
+<td><code>MockWebServer</code> in tests</td>
+<td>Ktor's <code>MockEngine</code>, or a local Kuicksilver server</td>
+<td>a <code>MockEngine</code> test does not run Kuicksilver</td>
+</tr>
+<tr>
+<td>Android Network Security Config</td>
+<td>honoured with the default trust</td>
+<td>cleartext rules for <code>http://</code>; with <code>TrustConfig.Platform</code> (the default) its trust anchors and <code>&lt;pin-set&gt;</code> through the platform's <code>TrustManager</code> (<a href="tls.html#platform-trust">TLS: Platform trust</a>); another trust, <code>AnchoredCa</code> say, does not read them</td>
+</tr>
+<tr>
+<td>Android <code>minSdk</code></td>
+<td>24</td>
+<td>the AAR brings its native library for three ABIs, its R8 rules (applied as consumer rules) and the <code>INTERNET</code> and <code>ACCESS_NETWORK_STATE</code> permissions (merged into your manifest)</td>
+</tr>
+<tr>
+<td>app size</td>
+<td></td>
+<td>OkHttp is pure Kotlin; Kuicksilver brings a native library with OpenSSL inside: under 3,550,000 bytes for arm64-v8a (the release gate's limit), one per ABI (<a href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0-rc1/docs/install.md#gradle">Install: Gradle</a>)</td>
+</tr>
+</tbody>
+</table>
+<h2 id="certificate-pinning">Certificate pinning <a class="anchor" href="#certificate-pinning" aria-label="Link to this section">#</a></h2>
+<p>The pins are the same text as OkHttp's: <code>sha256/</code> and the base64 SHA-256 of the server's public key (SPKI). From the
+certificate file:</p>
+<pre><code class="language-sh">echo <span class="tok-s">"sha256/$(openssl x509 -in cert.pem -noout -pubkey | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | openssl base64)"</span>
+</code></pre>
+<p><code>CertificatePinner.Builder().add(pattern, pins…)</code> is <code>tls { pins { add(pattern, pins…) } }</code>: the same patterns (a host,
+<code>*.</code> for one label, <code>**.</code> for any number of labels), the same text, one match among the matching patterns' pins is
+enough, and the pins hold for HTTP/3 and the TCP fallback alike. The differences:</p>
+<ul>
+<li><strong>The leaf's key by default.</strong> OkHttp accepts a pin that matches any certificate of the chain; Kuicksilver matches the
+server's own certificate unless <code>scope = PinScope.AnyInValidatedChain</code> is set inside <code>pins { }</code>
+(<code>io.kuicksilver.tls.PinScope</code>), which gives OkHttp's behaviour (your intermediate CA's key, say).</li>
+<li><strong><code>sha1/</code> pins are refused</strong> when the client is built; use the <code>sha256/</code> pin of the same key (OkHttp's failure message
+lists both).</li>
+<li><strong>A request to <code>api.example.com.</code></strong> (with the trailing dot) is pinned as <code>api.example.com</code>; OkHttp would not pin it.</li>
+<li><strong>Connection coalescing</strong> (<code>pool { coalescing }</code>, off by default) shares a connection only between hosts with the same
+pins.</li>
+</ul>
+<p>The chain is still verified against <code>trust</code>, the pins come on top (<a href="engine-tls.html#certificate-pinning">Certificate pinning</a>).
+Pin a backup key you hold offline, or a key change locks the app out until it is updated. <code>TrustConfig.Pinned</code> pins
+every host of a client instead; it cannot be combined with <code>pins { }</code>.</p>
+<h2 id="what-is-different">What is different <a class="anchor" href="#what-is-different" aria-label="Link to this section">#</a></h2>
+<ul>
+<li><strong>HTTP/3.</strong> The first request to a host goes over TCP (HTTP/2 or HTTP/1.1); once the server announced HTTP/3 with
+<code>Alt-Svc</code>, the next request races it against TCP, and the HTTP/3 connection serves the requests after that. <code>engine { http3 { hints } }</code> names your own API's hosts to use
+HTTP/3 from the first request (<a href="configuration.html#first-screen-ktor-client">configuration: first screen</a>).</li>
+<li><strong>Timeouts.</strong> 10 s to connect and 10 s without progress, as OkHttp's, and no call timeout. The socket timeout leaves
+WebSocket sessions, SSE and WebTransport alone by default; a long poll that waits longer sets its own per request
+(<a href="client.html#timeouts">Timeouts</a>).</li>
+<li><strong>Name the engine.</strong> <code>HttpClient()</code> without an argument picks the OkHttp, Android, Java, Apache or Jetty engine when
+one of them is on the class path. Write <code>HttpClient(Kuicksilver)</code>.</li>
+<li><strong>TLS.</strong> TLS 1.2 and 1.3, as with OkHttp, but TLS 1.2 only with ECDHE and AEAD suites: a server that offers only CBC
+or RSA key exchange suites fails the handshake (<a href="troubleshooting.html#a-ktor-client-call-failed-over-which-transport">troubleshooting</a>).</li>
+<li><strong>Ktor's version.</strong> Kuicksilver needs Ktor 3.6.x (<a href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0-rc1/docs/install.md#supported-ktor-versions">Install: Supported Ktor versions</a>).</li>
+</ul>
+<h2 id="retrofit">Retrofit <a class="anchor" href="#retrofit" aria-label="Link to this section">#</a></h2>
+<p>Retrofit builds its calls on OkHttp, and Kuicksilver cannot be put under it today. A bridge that serves an
+<code>OkHttpClient</code>'s calls (and so Retrofit's) through Kuicksilver, <code>kuicksilver-okhttp</code>, is planned for 0.4.0; its shape is
+not final. Until then, three ways to go:</p>
+<ol>
+<li><strong>Keep Retrofit on OkHttp.</strong> Nothing changes and nothing breaks, and those calls get no HTTP/3. Move the calls that
+gain most (large downloads, calls on mobile networks) to a Ktor client first.</li>
+<li><strong>Ktorfit</strong>, a separate open-source project (not part of Kuicksilver, not tested by it): Retrofit-style annotated
+interfaces whose implementation is generated at compile time on top of a Ktor <code>HttpClient</code>, which can be
+<code>HttpClient(Kuicksilver)</code>. Your interfaces change little; check that the Ktorfit version you pick works with Ktor
+3.6.x.</li>
+<li><strong>Plain Ktor calls.</strong> Each interface method becomes a <code>suspend</code> function that calls the client; Retrofit's converters
+become Ktor's <code>ContentNegotiation</code> plugin (<code>ktor-client-content-negotiation</code> with <code>ktor-serialization-kotlinx-json</code>,
+say), <code>Call&lt;T&gt;</code> becomes a suspend call, <code>Response&lt;T&gt;</code> an <code>HttpResponse</code>.</li>
+</ol>
+<p>Not supported in 0.3.0: a Retrofit <code>callFactory</code> backed by Kuicksilver. None exists, and writing one means implementing
+OkHttp's <code>Call</code> on top of Ktor; we do not recommend it, and the 0.4.0 bridge is the planned way. Libraries that take an <code>OkHttpClient</code> (image loaders, SDKs)
+keep their own OkHttp; some image loaders can fetch through a Ktor client instead (Coil 3, for one, documents a Ktor-based network fetcher; check its current documentation).</p>
+
+<nav class="pager" aria-label="Previous and next page"><a rel="prev" href="migrating-ktor-engines.html"><span>Previous</span>Migrating from another Ktor engine</a><a rel="next" href="client.html"><span>Next</span>Ktor client engine</a></nav>
+</main><aside class="toc"><nav aria-labelledby="toc-title"><p class="title" id="toc-title">On this page</p><ul><li class="h2"><a href="#the-same-client-side-by-side">The same client, side by side</a></li><li class="h2"><a href="#setting-by-setting">Setting by setting</a></li><li class="h2"><a href="#certificate-pinning">Certificate pinning</a></li><li class="h2"><a href="#what-is-different">What is different</a></li><li class="h2"><a href="#retrofit">Retrofit</a></li></ul></nav></aside></div>
+<script>
+(function () {
+  "use strict";
+  var d = document, b = d.body, each = function (s, f) { Array.prototype.forEach.call(d.querySelectorAll(s), f); };
+  var say = function (k, f) { return b.getAttribute("data-" + k) || f; };
+  if (navigator.clipboard) each("main pre", function (pre) {
+    var wrap = d.createElement("div"), btn = d.createElement("button");
+    wrap.className = "codeblock"; pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
+    btn.type = "button"; btn.className = "copy"; btn.setAttribute("aria-live", "polite"); btn.textContent = say("copy", "Copy");
+    btn.addEventListener("click", function () {
+      navigator.clipboard.writeText((pre.querySelector("code") || pre).textContent.replace(/\n$/, "")).then(function () {
+        btn.textContent = say("copied", "Copied");
+        setTimeout(function () { btn.textContent = say("copy", "Copy"); }, 1500);
+      });
+    });
+    wrap.appendChild(btn);
+  });
+  each("main h2[id], main h3[id]", function (h) {
+    if (h.querySelector(".anchor")) return;
+    var a = d.createElement("a");
+    a.className = "anchor"; a.href = "#" + h.id; a.setAttribute("aria-label", say("anchor", "Link to this section")); a.textContent = "#";
+    h.appendChild(d.createTextNode(" ")); h.appendChild(a);
+  });
+  var side = d.querySelector("details.sidebar");
+  if (side && window.matchMedia) {
+    // closed on a phone; opened again when the window grows past it (its summary is hidden there)
+    var narrow = window.matchMedia("(max-width: 760px)");
+    side.open = !narrow.matches;
+    var follow = function (e) { side.open = !e.matches; };
+    if (narrow.addEventListener) narrow.addEventListener("change", follow); else if (narrow.addListener) narrow.addListener(follow);
+  }
+  d.addEventListener("click", function (e) {
+    each("details.versions[open]", function (v) { if (!v.contains(e.target)) v.open = false; });
+  });
+  d.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") each("details.versions[open]", function (v) { v.open = false; v.querySelector("summary").focus(); });
+  });
+  var box = d.getElementById("ksl-search");
+  if (!box) return;
+  var input = d.getElementById("ksl-q"), out = d.getElementById("ksl-results"), root = box.getAttribute("data-root");
+  var index = null, loading = false;
+  box.hidden = false;
+  function show(on) { out.hidden = !on; input.setAttribute("aria-expanded", on ? "true" : "false"); }
+  function load() {
+    if (index || loading) return;
+    loading = true;
+    var s = d.createElement("script");
+    s.src = box.getAttribute("data-index");
+    s.onload = function () { index = window.kslSearchIndex || []; run(); };
+    s.onerror = function () { index = []; run(); };
+    d.head.appendChild(s);
+  }
+  function score(terms, strong, weak, extra) {
+    var s = 0;
+    for (var i = 0; i < terms.length; i++) {
+      var w = terms[i];
+      if (strong.indexOf(w) >= 0) s += 10; else if (extra && extra(w)) s += 3; else if (weak.indexOf(w) >= 0) s += 1; else return 0;
+    }
+    return s;
+  }
+  function run() {
+    var terms = input.value.toLowerCase().split(/\s+/).filter(Boolean), hits = [];
+    out.textContent = "";
+    if (!terms.length) return show(false);
+    index.forEach(function (p) {
+      var t = p.t.toLowerCase(), hs = p.h.map(function (h) { return h[1].toLowerCase(); });
+      var s = score(terms, t, (p.x || "").toLowerCase(), function (w) { return hs.some(function (h) { return h.indexOf(w) >= 0; }); });
+      if (s) hits.push({ s: s + 0.5, u: p.u, t: p.t, sub: "" });
+      p.h.forEach(function (h, j) {
+        var hsc = score(terms, hs[j], t);
+        if (hsc > terms.length) hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] });
+      });
+    });
+    hits.sort(function (a, c) { return c.s - a.s || (a.t + a.sub < c.t + c.sub ? -1 : a.t + a.sub > c.t + c.sub ? 1 : 0); });
+    if (!hits.length) {
+      var none = d.createElement("p"); none.textContent = say("noresults", "No results"); out.appendChild(none); return show(true);
+    }
+    var ul = d.createElement("ul");
+    hits.slice(0, 12).forEach(function (h) {
+      var li = d.createElement("li"), a = d.createElement("a"), st = d.createElement("strong");
+      a.href = root + h.u; st.textContent = h.t; a.appendChild(st);
+      if (h.sub) { var sub = d.createElement("span"); sub.className = "sub"; sub.textContent = h.sub; a.appendChild(sub); }
+      li.appendChild(a); ul.appendChild(li);
+    });
+    out.appendChild(ul); show(true);
+  }
+  input.addEventListener("focus", load);
+  input.addEventListener("input", function () { if (index) run(); else load(); });
+  input.addEventListener("keydown", function (e) {
+    var first = out.hidden ? null : out.querySelector("a");
+    if (e.key === "ArrowDown" && first) { e.preventDefault(); first.focus(); }
+    else if (e.key === "Enter" && first) { e.preventDefault(); location.href = first.href; }
+    else if (e.key === "Escape") { input.value = ""; show(false); }
+  });
+  out.addEventListener("keydown", function (e) {
+    var links = Array.prototype.slice.call(out.querySelectorAll("a")), i = links.indexOf(d.activeElement);
+    if (e.key === "ArrowDown" && i < links.length - 1) { e.preventDefault(); links[i + 1].focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); (i > 0 ? links[i - 1] : input).focus(); }
+    else if (e.key === "Escape") { show(false); input.focus(); }
+  });
+  d.addEventListener("click", function (e) { if (!box.contains(e.target)) show(false); });
+  d.addEventListener("keydown", function (e) {
+    var t = e.target.tagName;
+    if (e.key === "/" && t !== "INPUT" && t !== "TEXTAREA" && !e.target.isContentEditable) { e.preventDefault(); input.focus(); }
+  });
+})();
+</script>
+</body>
+</html>
