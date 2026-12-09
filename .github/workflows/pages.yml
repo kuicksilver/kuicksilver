@@ -196,7 +196,8 @@ jobs:
           persist-credentials: false
       - name: 'pages: the site generator of this workflow'
         run: |
-          cp site-tools/tools/docs/site.py site-tools/tools/docs/site.sh tools/docs/
+          cp site-tools/tools/docs/site.py site-tools/tools/docs/site.sh site-tools/tools/docs/i18n.py tools/docs/
+          rm -rf tools/docs/messages && cp -R site-tools/tools/docs/messages tools/docs/messages   # the generator's labels (nav.skip, ...)
           [ -f docs/guide/nav.toml ] || cp site-tools/docs/guide/nav.toml docs/guide/nav.toml
           rm -rf site-tools
       - name: 'pages: markdown-it-py (tools/docs/requirements.txt, pinned by hash)'
