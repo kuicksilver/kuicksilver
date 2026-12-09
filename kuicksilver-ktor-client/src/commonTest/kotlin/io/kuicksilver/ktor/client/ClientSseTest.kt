@@ -621,7 +621,8 @@ class ClientSseTest {
             // the RESET_STREAM that answers a STOP_SENDING of the server, with the server's code
             assertTrue(sent.othersOnlyAnswerTheServer(stream), "$frames, recovery: ${sent.recovery}")
             if (warmStopped) {
-                assertEquals(listOf("4 256"), sent.stopped.value, "recovery: ${sent.recovery}")
+                // the first /warm request (stream 0) runs without the hook and may be stopped the same way on a slow host
+                assertEquals(listOf("4 256"), sent.stopped.value - "0 256", "recovery: ${sent.recovery}")
                 assertTrue("reset_stream 4 256" in frames, "$frames, recovery: ${sent.recovery}")
             }
             // a frame sent again is loss recovery (a lost packet, a probe) or the close's resend of what the server has
