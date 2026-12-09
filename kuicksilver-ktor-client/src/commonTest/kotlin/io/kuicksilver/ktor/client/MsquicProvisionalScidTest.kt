@@ -12,6 +12,8 @@ import io.kuicksilver.quic.QuicException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.concurrent.atomics.AtomicInt
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -20,6 +22,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
@@ -31,7 +34,7 @@ import kotlin.time.TimeSource
  * ends the attempt as soon as the switched ServerHello arrives (`QuicException.ConnectionLost.ServerConnectionIdChanged`),
  * the call goes over TCP, and the diagnostics say why.
  */
-@OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+@OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class, ExperimentalAtomicApi::class)
 class MsquicProvisionalScidTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
@@ -288,7 +291,33 @@ class MsquicProvisionalScidTest {
      * only a mark set as the connection ended counts: the call that met the failure falls back to TCP, the next call goes
      * over HTTP/3 on a new connection, and that connection must store no ticket.
      */
-    @Test fun negative_theRetryAfterAResumedServerCidChangeStoresNoTicket() =
+    @Test fun negative_theRetryAfterAResumedServerCidChangeStoresNoTicket() = retryStoresNoTicket(endSeenBeforeMark = false)
+
+    /**
+     * As [negative_theRetryAfterAResumedServerCidChangeStoresNoTicket] when the call finds the resumed connection ended before
+     * the pool's completion handler marked the host: a connection's `closed` reads as completed before its handlers run, and
+     * the call that was handed the connection, finding it ended, sets up the next one at once (a loaded host: the linux arm64
+     * failure of that test, whose next call was served on a connection the failed call had set up). That setup must take the
+     * end for the mark itself: read as unmarked, the host got a `connectEarly` connection, whose full handshake stored a
+     * ticket during the backoff. Here the call goes on only once the connection it was handed has ended, and the handler is
+     * held, on the thread that ends the connection, until the call's second setup began and the host is marked (for half a
+     * second at most: without the mark of the setup, the setup has read the backoff by then).
+     */
+    @Test fun negative_aSetupThatSeesTheResumedConnectionEndedBeforeItsMarkStoresNoTicket() = retryStoresNoTicket(endSeenBeforeMark = true)
+
+    /** Keeps the calling thread (one that must not suspend) until [done], for [limit] at most; whether [done] came. */
+    private inline fun spinUntil(
+        limit: Duration,
+        done: () -> Boolean,
+    ): Boolean {
+        val from = TimeSource.Monotonic.markNow()
+        while (!done()) {
+            if (from.elapsedNow() >= limit) return false
+        }
+        return true
+    }
+
+    private fun retryStoresNoTicket(endSeenBeforeMark: Boolean) =
         h3Test {
             val tcpOpen = CompletableDeferred<Unit>()
             msquicLikeOrigin(msquicProvisionalScid = false, earlyData = true, acceptAfter = tcpOpen) { port, relay ->
@@ -312,19 +341,47 @@ class MsquicProvisionalScidTest {
                     engine.h3.dropGateForTest = gate
                     val handedOut = CompletableDeferred<Unit>()
                     relay.holdServerDatagrams = handedOut
-                    engine.h3.setupMadeForTest = { handedOut.complete(Unit) }
+                    // the handler was held until the call's second setup began
+                    val heldUntilTheSecondSetup = CompletableDeferred<Unit>()
+                    if (endSeenBeforeMark) {
+                        val setups = AtomicInt(0)
+                        // the resumed connection's `closed` is completed and its handler runs (it is held from here)
+                        val ended = CompletableDeferred<Unit>()
+                        engine.h3.beforeSetupForTest = { setups.addAndFetch(1) }
+                        engine.h3.beforeServerCidMarkForTest = {
+                            ended.complete(Unit)
+                            if (spinUntil(30.seconds) { setups.load() >= 2 }) {
+                                heldUntilTheSecondSetup.complete(Unit)
+                                spinUntil(500.milliseconds) { engine.h3.noResumption.avoids("127.0.0.1") }
+                            }
+                        }
+                        engine.h3.setupMadeForTest = {
+                            handedOut.complete(Unit)
+                            // the resumed connection's setup: the call takes it once it has ended (its handler is held then)
+                            if (setups.load() == 1) {
+                                withTimeoutOrNull(30.seconds) { ended.await() } ?: kotlin.test.fail("the resumed connection did not end")
+                            }
+                        }
+                    } else {
+                        engine.h3.setupMadeForTest = { handedOut.complete(Unit) }
+                    }
                     relay.onlyLargeClientHellos = true
                     relay.msquicProvisionalScid = true
                     tcpOpen.complete(Unit)
                     try {
                         val r = c.get(url)
-                        r.bodyAsText()
+                        val body = r.bodyAsText()
                         assertEquals(1, relay.provisionalInitialsSent, "the resumed attempt met the provisional SCID")
                         assertTrue(
                             engine.h3.noResumption.avoids("127.0.0.1"),
                             "marked as the connection ended: ${r.kuicksilverDiagnostics}",
                         )
-                        // the next connection to the host, over HTTP/3 (TCP waits for HTTP/3 to fail: NoRace)
+                        if (endSeenBeforeMark) {
+                            assertTrue(heldUntilTheSecondSetup.isCompleted, "the call set up again before the handler's mark")
+                            assertEquals("h3", body, "served on the connection of its second setup: ${r.kuicksilverDiagnostics}")
+                        }
+                        // the next connection to the host, over HTTP/3 (TCP waits for HTTP/3 to fail: NoRace): a new one, or
+                        // the one the call's second setup made when the call saw the end before the mark
                         engine.h3.setupMadeForTest = null
                         val next = c.get(url)
                         assertEquals("h3", next.bodyAsText(), "a new HTTP/3 connection: ${next.kuicksilverDiagnostics}")

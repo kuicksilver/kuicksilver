@@ -2265,9 +2265,12 @@ internal class H3Pool(
      * resumption ClientHello of 3 datagrams from a provisional SCID, msquic#4905): its next connections use a full handshake
      * for the [noResumption] backoff and its tickets are dropped. The mark is set in a completion handler of the connection's
      * `closed`, which runs inside the connection's end before its handshake fails and its streams end: no request, retry or
-     * setup can learn of the failure, and resume again through `connectEarly` (whose full handshake would store a ticket),
-     * before the host is marked. The tickets go right after, in the pool's scope ([onServerCidChange]: the mark again changes
-     * nothing). Nothing for a connection whose handshake is done.
+     * setup can learn of the failure from those, and resume again through `connectEarly` (whose full handshake would store a
+     * ticket), before the host is marked. `closed` itself reads as completed before its handlers run, and the pool takes a
+     * connection whose `closed` is completed for ended (a call handed the connection sets up a new one): until its handshake
+     * is done or its handler ran, the connection is in [resuming], which every setup reads before it decides whether to
+     * resume ([markEndedResumptions]). The tickets go right after the handler's mark, in the pool's scope
+     * ([onServerCidChange]: the mark again changes nothing). Nothing for a connection whose handshake is done.
      */
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private fun noteServerCidChange(
@@ -2277,23 +2280,59 @@ internal class H3Pool(
         if (c.quic.isHandshakeComplete) return
         val scope = migrationScope ?: ownScope
         val closed = c.quic.closed
+        resuming.update { it + (closed to host) }
         val handle =
             closed.invokeOnCompletion { cause ->
-                if (cause != null) return@invokeOnCompletion
-                if (!io.kuicksilver.ktor.client
-                        .resumedServerCidChange(closed.getCompleted())
-                ) {
-                    return@invokeOnCompletion
-                }
-                noResumption.mark(host) // synchronous, on the connection's end: a plain CAS
-                scope.launch {
-                    dropGateForTest?.await()
-                    onServerCidChange(host)
+                try {
+                    if (cause == null &&
+                        io.kuicksilver.ktor.client
+                            .resumedServerCidChange(closed.getCompleted())
+                    ) {
+                        beforeServerCidMarkForTest?.invoke()
+                        noResumption.mark(host) // synchronous, on the connection's end: a plain CAS
+                        scope.launch {
+                            dropGateForTest?.await()
+                            onServerCidChange(host)
+                        }
+                    }
+                } finally {
+                    resuming.update { it - closed } // after the mark: a setup finds the connection here or the host marked
                 }
             }
         // a handshake that completed can no longer fail so: the handler goes with it, not with the connection
         scope.launch {
-            if (runCatching { c.quic.awaitHandshake() }.isSuccess) handle.dispose()
+            if (runCatching { c.quic.awaitHandshake() }.isSuccess) {
+                handle.dispose()
+                resuming.update { it - closed }
+            }
+        }
+    }
+
+    /**
+     * The `closed` of every resumed connection whose handshake is not done and whose completion handler ([noteServerCidChange])
+     * has not run, with its origin host: empty but for the moments a resumed handshake takes.
+     */
+    private val resuming =
+        kotlin.concurrent.atomics.AtomicReference<Map<kotlinx.coroutines.Deferred<Throwable>, String>>(emptyMap())
+
+    /**
+     * Marks [host] for the [noResumption] backoff when one of its resumed connections has ended with
+     * `ServerConnectionIdChanged` and the handler that marks it ([noteServerCidChange]) has not run yet. A completed `closed`
+     * is seen from any thread before its completion handlers ran on the connection's own: a call that finds its connection
+     * ended so and sets up the next one would read the host as unmarked, connect through `connectEarly`, and that full
+     * handshake's ticket would be stored during the backoff. Called by a setup before it reads the backoff ([connectAttempt]).
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private fun markEndedResumptions(host: String) {
+        val open = resuming.load()
+        if (open.isEmpty()) return
+        for ((closed, of) in open) {
+            if (of == host && closed.isCompleted && !closed.isCancelled &&
+                io.kuicksilver.ktor.client
+                    .resumedServerCidChange(closed.getCompleted())
+            ) {
+                noResumption.mark(host)
+            }
         }
     }
 
@@ -2345,6 +2384,13 @@ internal class H3Pool(
 
     /** Test hook: the asynchronous part of [noteServerCidChange] (the ticket drop) waits for it; the mark does not. */
     internal var dropGateForTest: kotlinx.coroutines.Deferred<Unit>? = null
+
+    /**
+     * Test hook: runs in [noteServerCidChange]'s completion handler before it marks the host, on the thread that ends the
+     * connection (it must not suspend; while it runs, the connection's `closed` is completed and the host not marked by it).
+     */
+    @kotlin.concurrent.Volatile
+    internal var beforeServerCidMarkForTest: (() -> Unit)? = null
 
     /** Test hook: runs once [noteServerCidChange] marked a host and dropped its tickets. */
     internal var noResumptionMarkedForTest: ((String) -> Unit)? = null
@@ -2410,6 +2456,9 @@ internal class H3Pool(
         offer: EchRoute.Offer,
     ): Http3Connection {
         val tls = config.tlsConfigFor(t.originHost, listOf(Http3Endpoint.H3), quic = true, ech = offer)
+        // a resumed connection of the host that ended with a server SCID change marks it before the backoff is read below,
+        // also when its completion handler has not run yet
+        if (!wt && config.http3.earlyData.enabled) markEndedResumptions(t.originHost)
         return if (wt) {
             // never 0-RTT: a WebTransport CONNECT does not go early (draft-17 section 3.2)
             ep.connect(remote, tls, quic, wtSettings)
