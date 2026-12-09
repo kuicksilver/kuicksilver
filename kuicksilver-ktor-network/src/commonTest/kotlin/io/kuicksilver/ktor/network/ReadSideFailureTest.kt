@@ -58,9 +58,11 @@ class ReadSideFailureTest {
             }
             peer.abort()
             // each write after a quiet 2 s brings another reset, as the peer's host answers a segment for a connection it no
-            // longer has with one. The failures of CI 20 and of 2026-12-05 here were most likely no lost reset but a FIN the peer's
-            // abort sent ahead of it (negative_anAbortSendsNoFinAheadOfItsReset); a reset at a zero window can be lost on macOS
-            // (TlsCloseNotifyRuleTest), and this connection has none
+            // longer has with one. The failure of 2026-12-05 here was no lost reset but a FIN the peer's abort sent ahead of
+            // it (negative_anAbortSendsNoFinAheadOfItsReset): the abort's old order, held open, fails this wait with that
+            // run's message field for field (9 bytes written, 8 refused, nothing sent, the read loop ended), since a read
+            // side that ended with the FIN has no failure left to take. CI 20's failure kept no message and was most likely
+            // the same; a reset at a zero window can be lost on macOS (TlsCloseNotifyRuleTest), and this connection has none
             var probes = 0
             var refused = 0
             within({ "the reset failed the read side ($probes bytes written after it, $refused refused)" }, 20.seconds, client, peer) {
