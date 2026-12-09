@@ -146,4 +146,57 @@ class ResolveTcpTest {
                 blockingLookupForTest = null
             }
         }
+
+    /**
+     * RFC 6761 section 6.3: `localhost` and every name under it are answered here with the loopback address of the family
+     * asked for, and never reach the system's resolver. Android's hosts file names `localhost` for 127.0.0.1 only, so its
+     * AAAA query went to the network's DNS server, and a connection to `localhost` waited for that server.
+     */
+    @Test fun localhostNamesAreLoopbackWithoutALookup() =
+        runBlocking<Unit> {
+            blockingLookupForTest = { name, _ -> error("looked up: $name") }
+            try {
+                val v6 = listOf(TcpAddress(ByteArray(15) + 1, 0))
+                val v4 = listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), 0))
+                for (name in listOf("localhost", "LocalHost", "localhost.", "app.localhost", "a.b.LOCALHOST.")) {
+                    assertEquals(if (platformOpensIpv6()) v6 else emptyList(), resolveFamily(name, true), name)
+                    assertEquals(v4, resolveFamily(name, false), name)
+                }
+                val both = resolveTcp("localhost", 8080).toSet()
+                assertEquals((if (platformOpensIpv6()) v6 + v4 else v4).map { it.withPort(8080) }.toSet(), both)
+                // a race over the system's resolution gets them one family at a time, as any other answer
+                assertEquals(v4.map { it.withPort(11) }, SystemResolution("localhost", 11).addresses(false))
+            } finally {
+                blockingLookupForTest = null
+            }
+        }
+
+    /** Only the `localhost` label at the end makes a localhost name: every other name is still the resolver's to answer. */
+    @Test fun negative_namesThatOnlyLookLikeLocalhostAreLookedUp() =
+        runBlocking<Unit> {
+            val asked = ArrayList<String>()
+            val marker = listOf(TcpAddress(byteArrayOf(192.toByte(), 0, 2, 7), 0))
+            blockingLookupForTest = { name, _ ->
+                asked += name // one lookup at a time: each is awaited before the next
+                marker
+            }
+            try {
+                val names =
+                    listOf(
+                        "localhost.example.com",
+                        "notlocalhost",
+                        "localhost.test",
+                        "localhost.localdomain",
+                        "ip6-localhost",
+                        ".localhost",
+                        "localhost..",
+                        "local-host",
+                        "localho\u017ft", // the long s: an "s" to a case-insensitive comparison of Unicode, another name to DNS
+                    )
+                for (name in names) assertEquals(marker, resolveFamily(name, false), name)
+                assertEquals(names, asked)
+            } finally {
+                blockingLookupForTest = null
+            }
+        }
 }

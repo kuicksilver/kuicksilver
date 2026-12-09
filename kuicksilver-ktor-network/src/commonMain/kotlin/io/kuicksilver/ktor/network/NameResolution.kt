@@ -142,6 +142,9 @@ private suspend fun <T> runCatchingLookup(block: suspend () -> T): Result<T> =
  * threads, one per address family"). On the JVM, a resolver the application installed (`InetAddressResolverProvider`,
  * `jdk.net.hosts.file`) is honoured instead: `InetAddress.getAllByName` then answers both families at once.
  *
+ * A localhost name ([isLocalhostName]) is not looked up: its answer is the loopback address of the family (RFC 6761
+ * section 6.3).
+ *
  * Empty when the name has no address of that family; an [IOException] when the lookup failed. An answer is kept as long
  * as the platform's resolver cache would keep it ([platformLookupCacheTtl]). Lookups block a thread and cannot be
  * interrupted: they run on a view of [Dispatchers.IO] limited to [MAX_CONCURRENT_LOOKUPS] threads per family, so a
@@ -155,7 +158,50 @@ private suspend fun <T> runCatchingLookup(block: suspend () -> T): Result<T> =
 public suspend fun resolveFamily(
     name: String,
     ipv6: Boolean,
-): List<TcpAddress> = sharedLookup(name, ipv6).filter { it.isIpv6 == ipv6 }.distinct()
+): List<TcpAddress> {
+    if (isLocalhostName(name)) return localhostAnswer(ipv6)
+    return sharedLookup(name, ipv6).filter { it.isIpv6 == ipv6 }.distinct()
+}
+
+/**
+ * Whether [name] is a localhost name of RFC 6761 section 6.3: `localhost` or a name under it (`app.localhost`), with or
+ * without the root's trailing dot, in any ASCII case (a letter outside ASCII that some case mapping turns into one of
+ * these, the long s U+017F in place of the `s`, makes another name). `localhost.example.com` and `ip6-localhost` are
+ * ordinary names.
+ */
+internal fun isLocalhostName(name: String): Boolean {
+    val n = name.removeSuffix(".")
+    val start = n.length - LOCALHOST.length
+    if (start < 0) return false
+    for (i in LOCALHOST.indices) {
+        val c = n[start + i]
+        if ((if (c in 'A'..'Z') c + ('a' - 'A') else c) != LOCALHOST[i]) return false
+    }
+    // the whole name, or a label of its own after at least one other
+    return start == 0 || (start >= 2 && n[start - 1] == '.')
+}
+
+private const val LOCALHOST = "localhost"
+
+/**
+ * The answer for a localhost name ([isLocalhostName]), made here and never asked from the resolver. RFC 6761 section 6.3:
+ * "Name resolution APIs and libraries SHOULD recognize localhost names as special and SHOULD always return the IP loopback
+ * address for address queries", and they "SHOULD NOT send queries for localhost names to their configured caching DNS
+ * server(s)". The system's `getaddrinfo` does not hold that everywhere once each family is asked on its own: Android's
+ * hosts file names `localhost` for 127.0.0.1 only (`::1` is `ip6-localhost`), so the IPv6 query left the device for the
+ * network's DNS server. A connection to `localhost` then waited for that server (a refused connect to 127.0.0.1 is reported
+ * once the IPv6 answer is in, RFC 8305 section 3), and went wherever its answer pointed. ::1 for IPv6 (none where the
+ * platform's sockets take no IPv6 address, [platformOpensIpv6]), 127.0.0.1 for IPv4, port 0.
+ */
+private fun localhostAnswer(ipv6: Boolean): List<TcpAddress> =
+    when {
+        !ipv6 -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), 0))
+        platformOpensIpv6() -> listOf(TcpAddress(ByteArray(15) + 1, 0))
+        else -> emptyList()
+    }
+
+/** Whether this platform's sockets take IPv6 addresses at all: not the JDK's under `java.net.preferIPv4Stack`. */
+internal expect fun platformOpensIpv6(): Boolean
 
 /**
  * How many name lookups of one address family run at once, process-wide (so at most twice this in all). `getaddrinfo`

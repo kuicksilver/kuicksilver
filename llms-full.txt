@@ -1004,7 +1004,10 @@ alternative and to an HTTP proxy, follows Happy Eyeballs version 2 (RFC 8305; de
   comes while connections are being tried joins them. On the JVM, an application that installed its own resolver
   (`InetAddressResolverProvider`, `jdk.net.hosts.file`) keeps it: lookups go through `InetAddress` then, both families in
   one call. `java.net.preferIPv4Stack=true` leaves IPv6 out. At most 8 lookups of each family run at once, so a network
-  that drops AAAA queries does not hold up the A lookups of other names.
+  that drops AAAA queries does not hold up the A lookups of other names. `localhost` and the names under it
+  (`app.localhost`) are never looked up: they are `::1` and `127.0.0.1` on every platform (RFC 6761 section 6.3).
+  Android's hosts file has `localhost` for IPv4 only, so a separate IPv6 query for it would go to the network's DNS
+  server.
 - **Order.** The addresses are sorted by RFC 6724's destination address selection, the engine's own on every platform
   (also for the addresses of an [HTTPS record](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/client-http3.md#https-records-experimental)): an address without a usable source
   address (no IPv6 route, say) goes last, then matching scope and label, the policy table's precedence (native IPv6

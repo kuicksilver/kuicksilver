@@ -22,6 +22,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   message and suppressed exceptions of a copy are as before. Ktor client: a call that fails with such a copy throws its
   own copy of it, so `kuicksilverDiagnostics` still reaches the application through the coroutines' re-creation, and
   nothing is attached to the connection's shared failure.
+- Ktor client: `localhost` and the names under it (`app.localhost`) are answered by the engine with the loopback
+  addresses, `::1` and `127.0.0.1`, and no longer asked from the system's resolver (RFC 6761 section 6.3). Android's hosts
+  file has `localhost` for 127.0.0.1 only, so the IPv6 query the engine makes on its own (RFC 8305 section 3) went to the
+  network's DNS server: a connection to `localhost` waited up to 50 ms for that answer and would have tried an address it
+  named, and a refused one failed only once the answer was in, with `ConnectTimeoutException` when it took longer than
+  the connect timeout. A resolver of your own (`network { dns }`) is still asked for these names.
 
 ## [0.3.0-rc1] - 2026-12-08
 

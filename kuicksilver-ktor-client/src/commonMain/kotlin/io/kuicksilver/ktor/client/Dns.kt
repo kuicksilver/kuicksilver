@@ -154,7 +154,8 @@ public fun interface Dns {
          * The system's resolver, the engine's default (as before 0.3.0): `getaddrinfo` once per address family on a bounded
          * pool of threads, its answers kept for the platform's cache lifetimes (docs/guide/client.md, "Happy Eyeballs"). A
          * resolver of your own may delegate to it for the names it does not handle. As a [FamilyDns] it answers each
-         * family on its own; an address literal it answers without a lookup.
+         * family on its own; an address literal it answers without a lookup, and so `localhost` and the names under it
+         * (`app.localhost`), which are `::1` and `127.0.0.1` on every platform (RFC 6761 section 6.3).
          */
         public val System: Dns = SystemDns
 

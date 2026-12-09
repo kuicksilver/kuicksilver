@@ -313,6 +313,8 @@ internal actual fun platformResolveFamily(
     ipv6: Boolean,
 ): List<TcpAddress> = kslResolveFamily(name, ipv6) ?: throw IOException("Failed to resolve $name: the native library is not usable")
 
+internal actual fun platformOpensIpv6(): Boolean = true
+
 @InternalKuicksilverApi
 public actual fun ipv6Bindable(): Boolean {
     tcpStartup()

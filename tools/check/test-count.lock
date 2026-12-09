@@ -1783,6 +1783,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.negative_aDnsThatThrowsFailsTheCall
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.negative_aHugeAnswerIsBounded
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.negative_aLiteralIsNeverAskedFor
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.negative_aRefusedLocalhostConnectDoesNotWaitForTheResolver
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.negative_aStalledBlockingDnsEndsAtTheConnectTimeout
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.negative_aStalledDnsEndsAtTheConnectTimeout
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.negative_aSystemAnswerOfTheUnspecifiedAddressIsNeverConnected
@@ -3295,7 +3296,9 @@ kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ReadSideFail
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ReadSideFailureTest.negative_anAbortSendsNoFinAheadOfItsReset
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ResolveTcpTest.answersAreKeptForTheirTtl
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ResolveTcpTest.ipv4LiteralsAreStrict
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ResolveTcpTest.localhostNamesAreLoopbackWithoutALookup
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ResolveTcpTest.negative_invalidIpv6LiteralIsNotLookedUp
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ResolveTcpTest.negative_namesThatOnlyLookLikeLocalhostAreLookedUp
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ResolveTcpTest.negative_stalledAaaaLookupsDoNotBlockALookupsOfOtherNames
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ResolveTcpTest.negative_stalledResolverHoldsBoundedThreads
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.SelectorCloseOrderTest.aSocketClosedAsItsSelectorClosesIsReleased
@@ -3536,6 +3539,7 @@ kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.KtorVersionPoli
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.KtorVersionPolicyJvmTest.otherVersionFailsFastUnlessTurnedOff
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.KtorVersionPolicyJvmTest.propertyTurnsTheCheckOff
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.KtorVersionPolicyJvmTest.readsTheJarManifest
+kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.LocalhostResolutionJvmTest.negative_localhostHasNoIpv6AnswerOnAnIpv4OnlyJdk
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.ReadLoopCancellationTest.negative_aCancelledTcpReadLoopFailsTheReadSide
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.ReadLoopCancellationTest.negative_aCancelledTlsRelayFailsTheReadSide
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.ReleaseCoalescingTest.negative_manyClosesRunOneRoundAtATime

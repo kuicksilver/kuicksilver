@@ -61,11 +61,13 @@ internal actual fun platformResolveFamily(
     ipv6: Boolean,
 ): List<TcpAddress> {
     // the JDK opens IPv4 sockets only: an IPv6 address could not be connected to
-    if (ipv6 && System.getProperty("java.net.preferIPv4Stack").toBoolean()) return emptyList()
+    if (ipv6 && !platformOpensIpv6()) return emptyList()
     if (!jdkResolverReplaced) kslResolveFamily(name, ipv6)?.let { return it }
     // the application's resolver (or no native library): one lookup answers both families, filtered here
     return platformResolveTcp(name, 0, numericHost = false).filter { it.isIpv6 == ipv6 }
 }
+
+internal actual fun platformOpensIpv6(): Boolean = !System.getProperty("java.net.preferIPv4Stack").toBoolean()
 
 /**
  * What `InetAddress` would keep: `networkaddress.cache.ttl` and `networkaddress.cache.negative.ttl` (security properties,

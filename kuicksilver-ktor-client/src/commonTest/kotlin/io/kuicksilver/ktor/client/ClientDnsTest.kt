@@ -474,6 +474,51 @@ class ClientDnsTest {
             }
         }
 
+    /**
+     * A refused connection to `localhost` fails as a refusal at once, whatever the system's resolver does: the loopback
+     * addresses are the engine's own answer (RFC 6761 section 6.3), so nothing is asked. Here the system's IPv6 lookup of
+     * `localhost` never returns and the IPv4 one answers 127.0.0.1, as on Android, whose hosts file has `localhost` for
+     * IPv4 only and whose IPv6 query went to the network's DNS server: the refusal by 127.0.0.1 then waited for that
+     * answer (RFC 8305 section 3) and the call failed with the connect timeout instead
+     * (HttpTimeoutTest.testConnectionRefusedException on an emulator).
+     */
+    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+    @Test
+    fun negative_aRefusedLocalhostConnectDoesNotWaitForTheResolver() =
+        clientTest {
+            // a port nothing listens on: the one a server just gave back
+            val (server, port) = testServer(plain = true) { routing { get("/") { call.respondText("ok") } } }
+            server.stop(100, 500)
+            val gate = CompletableDeferred<Unit>()
+            val asked = kotlin.concurrent.atomics.AtomicInt(0)
+            setSystemLookupForTest { name, ipv6 ->
+                if (name == "localhost") {
+                    asked.addAndFetch(1)
+                    if (ipv6) runBlocking { gate.await() } // a DNS server that does not answer
+                }
+                if (ipv6) {
+                    emptyList()
+                } else {
+                    listOf(
+                        io.kuicksilver.ktor.network
+                            .TcpAddress(byteArrayOf(127, 0, 0, 1), 0),
+                    )
+                }
+            }
+            try {
+                // the refusal takes milliseconds (about 2 s per address on Windows, which repeats the SYN); waiting for the
+                // lookup ends at the connect timeout, with its exception
+                testClient(engine = { connectTimeout = 20.seconds }).use { c ->
+                    val e = assertFailsWith<IOException> { c.get("http://localhost:$port/") }
+                    assertTrue(e !is ConnectTimeoutException, "$e")
+                    assertEquals(0, asked.load(), "localhost was asked from the system's resolver")
+                }
+            } finally {
+                gate.complete(Unit)
+                setSystemLookupForTest(null)
+            }
+        }
+
     /** A resolver that never answers ends at the connect timeout, cancelled ([Dns]: the lookup is part of connecting). */
     @Test fun negative_aStalledDnsEndsAtTheConnectTimeout() =
         clientTest {
