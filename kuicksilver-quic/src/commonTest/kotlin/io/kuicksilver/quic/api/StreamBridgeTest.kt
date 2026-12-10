@@ -60,7 +60,15 @@ class StreamBridgeTest {
                         }
                     val st = s.acceptStream()
                     delay(1000)
-                    assertTrue(s.stats.bytesInFlight < 2L * 1024 * 1024, "peer paused by flow control: in flight ${c.stats.bytesInFlight}")
+                    // the reader takes nothing, so the windows it advertised at the start are all the sender may use: 512 KiB of
+                    // the stream's, within 768 KiB of the connection's. The sender's own count is what flow control holds back
+                    // (the receiver's bytes in flight, asserted here before, are its acknowledgements: always next to nothing)
+                    val window = 786_432L
+                    val sent = c.stats.bytesSent
+                    assertTrue(sent < 2 * window, "the sender is held by flow control: $sent bytes sent of $total while the reader sleeps")
+                    val received = s.stats.bytesReceived
+                    assertTrue(received < 2 * window, "the receiver holds no more than it gave credit for: $received bytes")
+                    assertTrue(received >= 524_288L, "and the stream's window was used: $received bytes")
                     assertFalse(writer.isCompleted, "writer blocked while the reader sleeps")
                     assertContentEquals(data, st.input.readExactly(total))
                     writer.await()

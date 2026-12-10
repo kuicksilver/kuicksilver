@@ -23,7 +23,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
@@ -90,11 +89,12 @@ class ClosingPeriodRecordTest {
                         assertEquals(core.timers.closePto, r.closingPto)
                         val left = until - noted
                         assertTrue(left <= period, "${r.id}: $left left of a $period period")
-                        assertTrue(period - left < 200.milliseconds, "${r.id}: noted ${period - left} into its period")
                         assertTrue(noted >= before, "noted after the close")
-                        // with an RTT sample (in memory: microseconds) the period is far below 3 x 999 ms, the period of a
-                        // connection without one
-                        assertTrue(until - before < 2.seconds, "3 x PTO with an RTT sample: ${until - before}")
+                        // no bound on how far into its period the record was noted, nor on the period in wall time: both
+                        // are the host's speed (a loop turn held up by a collection, an emulator's RTT), not the record's
+                        // content. What the period was set from is checked instead: a measured RTT, so 3 x PTO is not the
+                        // 3 x 999 ms of a connection without a sample
+                        assertTrue(core.rtt.hasSample, "${r.id}: the period was set from a measured RTT")
                     }
                 } finally {
                     client.close()

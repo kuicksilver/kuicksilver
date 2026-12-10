@@ -31,6 +31,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -267,12 +268,13 @@ class LifecycleTest {
         // The server here has confirmed and dropped its Handshake keys, so it reads the 1-RTT copy (pre-release review leftover: the code was lost everywhere).
         val p = CorePair(crypto = ksl)
         p.use { _ ->
-            p.runUntil { p.client.hasHandshakeKeys && p.server?.state == ConnectionState.Confirmed }
+            assertTrue(p.runUntil { p.client.hasHandshakeKeys && p.server?.state == ConnectionState.Confirmed })
+            // what the test is about: the client closes before it is confirmed (the server's HANDSHAKE_DONE is still on its way),
+            // so it still has its Handshake keys and sends the Handshake copy beside the 1-RTT one
+            assertNotEquals(ConnectionState.Confirmed, p.client.state, "the client is still unconfirmed")
+            assertTrue(!p.client.spaceDiscarded[SpaceId.Handshake.ordinal], "and still has its Handshake keys")
             p.client.close(7, "bye", p.now)
-            p.runUntil(limit = 500.milliseconds) {
-                p.closedReason(p.serverEvents) !=
-                    null
-            }
+            assertTrue(p.runUntil(limit = 500.milliseconds) { p.closedReason(p.serverEvents) != null }, "the server read the close")
             val s = p.closedReason(p.serverEvents)
             assertIs<QuicException.ConnectionLost.ApplicationClosed>(s, "server saw: $s")
             assertEquals(7L, s.code)

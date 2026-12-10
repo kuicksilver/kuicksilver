@@ -33,6 +33,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.BeforeTest
@@ -72,8 +73,8 @@ class EndpointLifecycleTest {
                     // a cancelled connect leaves nothing behind; the connection closes (one closing period, 3 PTO) instead of retrying until the handshake timeout
                     val loop = p.client as EndpointLoop
                     val job = launch { p.client.connect(p.server.localAddress, QuicClientConfig.Builder(CoreFixtures.client()).build()) }
-                    delay(200)
-                    assertEquals(1, loop.core.connectionCount)
+                    // until the loop has the connection (a fixed wait raced the loop's thread taking it), read on the loop
+                    withTimeout(10.seconds) { while (withContext(loop.dispatcher) { loop.core.connectionCount } < 1) delay(5) }
                     job.cancel()
                     job.join()
                     withTimeoutOrNull(5.seconds) { while (loop.core.connectionCount > 0) delay(20) }
@@ -192,7 +193,10 @@ class EndpointLifecycleTest {
             withTimeout(30.seconds) {
                 // close() makes accept() throw from then on, also when handshaken connections were still waiting in the queue
                 p.client.connect(p.server.localAddress, QuicClientConfig.Builder(CoreFixtures.client()).build())
-                delay(200) // the server side is queued, never accepted
+                // until the server side is queued (never accepted): after a fixed wait the queue could still be empty, and the
+                // test then passed without a queued connection
+                val serverLoop = p.server as EndpointLoop
+                withTimeout(10.seconds) { while (withContext(serverLoop.dispatcher) { serverLoop.pendingAcceptForTest } < 1) delay(5) }
                 p.server.close()
                 assertFailsWith<QuicException.EndpointClosing> { p.server.accept() }
                 p.client.close()

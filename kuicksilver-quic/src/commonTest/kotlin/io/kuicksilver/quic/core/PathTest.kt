@@ -672,12 +672,15 @@ class PathTest {
             c.onTimeout(t2)
             val g3 = path.nextChallengeAt - t2
             assertTrue(g3 >= g2 * 2, "third gap $g3 is at least twice the second $g2")
+            // the fourth attempt is still inside the validation period (3 x the PTO of a new path, which has no RTT sample):
+            // asserted, not assumed, so the gap before the fifth is always checked
             val t3 = path.nextChallengeAt
-            if (path.state == PathState.Validating) {
-                c.onTimeout(t3)
-                val g4 = path.nextChallengeAt - t3
-                if (path.state == PathState.Validating) assertTrue(g4 >= g3 * 2, "fourth gap $g4 is at least twice the third $g3")
-            }
+            assertEquals(PathState.Validating, path.state, "still validating at the fourth attempt")
+            assertTrue(t3 < path.challengeDeadline, "the fourth attempt falls inside the validation period")
+            c.onTimeout(t3)
+            assertEquals(PathState.Validating, path.state, "and after it")
+            val g4 = path.nextChallengeAt - t3
+            assertTrue(g4 >= g3 * 2, "fourth gap $g4 is at least twice the third $g3")
         }
     }
 

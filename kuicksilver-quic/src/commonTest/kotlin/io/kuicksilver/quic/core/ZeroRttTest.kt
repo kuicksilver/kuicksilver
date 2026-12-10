@@ -1428,17 +1428,28 @@ class ZeroRttTest {
     @Test fun negative_forgedHellosDoNotFillTheRegister() {
         // a hello whose ticket this server cannot decrypt (another key set: a forged identity) gets no early data and leaves no entry
         val foreign = ticket(serverTls = CoreFixtures.server { sessionTickets = SessionTicketConfig(keys = listOf(ByteArray(80) { 7 })) })
-        val (forged, _) = serverFor(firstFlight(foreign), early())
+        val flight = firstFlight(foreign) // once: a ticket offers 0-RTT a single time
+        val (forged, _) = serverFor(flight, early())
         assertEquals(false, forged.earlyDataAccepted)
         assertEquals(0, register.liveForTest(), "the forged identity left the register when TLS refused its early data")
         forged.close(0, "", TimeMark(1_000_000_000L))
-        // a flood of forged identities, each refused by TLS after the register saw it (the scan precedes ticket decryption)
+        // a flood of forged first flights through the core, each refused by TLS after the register saw its identity (the scan
+        // precedes ticket decryption): every one must leave the register again, or the forged ones fill it
+        repeat(300) {
+            val (s, _) = serverFor(flight, early())
+            assertEquals(false, s.earlyDataAccepted, "forged hello $it gets no early data")
+            assertEquals(0, register.liveForTest(), "forged hello $it left the register")
+            s.release()
+            made -= s
+        }
+        // and the register itself: a fresh identity is admitted and released without a trace, far past its capacity
         val r = Random(11)
         repeat(100_000) {
             val id = r.nextBytes(32)
             assertTrue(register.admit(id, TimeMark(1_000_000_000L)), "a fresh identity is admitted until TLS refuses it")
             register.release(id)
         }
+        assertEquals(0, register.liveForTest())
         // a legitimate 0-RTT connection still gets its early data
         val (p, id) = resumed(ticket())
         assertTrue(p.runUntil(limit = 3.seconds) { p.server?.streamReceivedEarly(id) == true || p.client.earlyDataAccepted != null })
