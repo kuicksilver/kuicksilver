@@ -2576,6 +2576,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.FileAltSvcStor
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.FileAltSvcStoreTest.negative_networkIdSurvivesANewInstance
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.FileAltSvcStoreTest.negative_networkLineDoesNotCostARecord
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.FileAltSvcStoreTest.negative_oversizedAltSvcStoreFileIsReadUpToTheLimit
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.FileAltSvcStoreTest.negative_theFileIsReadAtFirstUseNotAtConstruction
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.FileAltSvcStoreTest.originsOfAnOlderFileAreReadInTheCanonicalForm
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.FileAltSvcStoreTest.refreshedExpiryRewrittenOnlyPastHalfLifetime
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.FileAltSvcStoreTest.removeAndClearNonPersistentArePersisted

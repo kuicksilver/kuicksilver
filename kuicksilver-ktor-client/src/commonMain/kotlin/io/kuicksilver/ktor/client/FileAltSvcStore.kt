@@ -16,7 +16,9 @@ import kotlin.random.Random
 /**
  * An [AltSvcStore] kept in one text file (alternatives survive a restart, so the first request after a cold
  * start can already use HTTP/3). One record per line, tab-separated: origin, protocol, host (empty when the origin's),
- * port, expiry in epoch milliseconds, `1` when `persist=1`. The file is read once at construction: it is input like a
+ * port, expiry in epoch milliseconds, `1` when `persist=1`. The file is read once, at the store's first use and not by
+ * the constructor: in an engine that is the first request's, on the engine's dispatcher, so a client built on an
+ * application's main thread (Android: `Application.onCreate`, dependency injection) reads no disk there. It is input like a
  * header, so every field is checked again (the origin's `https://host:port` form, the protocol token, the host as the
  * `Alt-Svc` parser takes it, the ports, the expiry, the persist flag) and a record failing a check is dropped, as is an
  * expired one; at most 1000 origins of 8 alternatives are kept, and of a file over 8 MiB only the records in its first
@@ -58,17 +60,27 @@ public class FileAltSvcStore(
     /** Where the first failed write is reported. */
     internal var warn: (String) -> Unit = { LOG.warn(it) }
 
-    init {
+    /** Whether the file was read ([load]); as every other state of the store, under the caller's serialization. */
+    private var loaded = false
+
+    /** Reads the file before the store's first use: every member that reads or changes the content calls it first. */
+    private fun ensureLoaded() {
+        if (loaded) return
+        loaded = true // first: the load sets [networkId], which comes back here
         load()
     }
 
-    override fun get(origin: String): List<AltSvcEntry> = map.touch(origin).orEmpty()
+    override fun get(origin: String): List<AltSvcEntry> {
+        ensureLoaded()
+        return map.touch(origin).orEmpty()
+    }
 
     override fun put(
         origin: String,
         entries: List<AltSvcEntry>,
     ) {
         if (entries.isEmpty()) return remove(origin)
+        ensureLoaded()
         val kept = entries.take(AltSvcCache.MAX_ENTRIES_PER_ORIGIN)
         map.touch(origin)
         val disk = persisted[origin]
@@ -80,6 +92,7 @@ public class FileAltSvcStore(
     }
 
     override fun remove(origin: String) {
+        ensureLoaded()
         if (map.remove(origin) != null) changed()
     }
 
@@ -89,7 +102,12 @@ public class FileAltSvcStore(
      */
     @ExperimentalKuicksilverApi
     override var networkId: String? = null
+        get() {
+            ensureLoaded()
+            return field
+        }
         set(value) {
+            ensureLoaded()
             if (field == value) return
             field = value
             if (map.isNotEmpty() || persisted.isNotEmpty()) changed()
@@ -97,12 +115,14 @@ public class FileAltSvcStore(
 
     @ExperimentalKuicksilverApi
     override fun clear() {
+        ensureLoaded()
         if (map.isEmpty() && persisted.isEmpty()) return
         map.clear()
         changed()
     }
 
     override fun clearNonPersistent() {
+        ensureLoaded()
         var changed = false
         for (k in map.keys.toList()) {
             val all = map[k]!!

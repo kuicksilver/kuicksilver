@@ -114,6 +114,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - QUIC: an ACK frame with more ranges than its packet has room for carries the most recent ranges that fit (RFC 9000
   section 13.2.3). It was left out whole, so beside a large Initial token a client could send Initial packets of
   padding alone, acknowledging nothing; a packet with nothing to carry is no longer built.
+- Ktor client: `FileAltSvcStore` no longer reads its file in its constructor. An application builds its client where
+  it starts, on Android often on the main thread (`Application.onCreate`, dependency injection), where the read was
+  a StrictMode disk-read violation and start-up time. The file is read at the store's first use, which in an engine is
+  the first request's, on the engine's dispatcher. Nothing else changes: what the file holds is there from the first
+  call on.
 - Ktor client: `TE: trailers` set by the application is sent over HTTP/2 and HTTP/3 too (RFC 9113 section 8.2.2,
   RFC 9114 section 4.2 allow that one value). The engine dropped the field over both, so a server that reads it as
   "trailers arrive unharmed", as gRPC servers do, took the client for an intermediary that drops them. Other values

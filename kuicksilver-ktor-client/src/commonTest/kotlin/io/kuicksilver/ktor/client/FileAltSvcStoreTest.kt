@@ -48,6 +48,72 @@ class FileAltSvcStoreTest {
         persist,
     )
 
+    /**
+     * The constructor does not touch the disk: the file is read at the store's first use, which in an engine is the first
+     * request's, on the engine's dispatcher. An application builds its client where it starts (on Android often on the
+     * main thread, `Application.onCreate` or dependency injection), and a store that read its file there cost a
+     * StrictMode disk read and start-up time. Before, the file was read at construction.
+     */
+    @Test fun negative_theFileIsReadAtFirstUseNotAtConstruction() {
+        val p = tmp()
+        FileAltSvcStore(p) { now }.apply {
+            networkId = "wifi"
+            put("https://a:443", listOf(entry(8443, persist = true)))
+        }
+        // every way in reads the file first: the load asks the clock (to drop expired records), nothing before it does
+        val uses: List<(FileAltSvcStore) -> Unit> =
+            listOf(
+                { assertEquals(listOf(8443), it.get("https://a:443").map { e -> e.port }) },
+                { assertEquals("wifi", it.networkId) },
+                {
+                    it.networkId = "wifi" // the id the file has: no change, nothing written over the records
+                    assertEquals(listOf(8443), FileAltSvcStore(p) { now }.get("https://a:443").map { e -> e.port })
+                },
+                {
+                    it.put("https://b:443", listOf(entry(9443)))
+                    assertEquals(
+                        listOf(8443),
+                        FileAltSvcStore(p) { now }.get("https://a:443").map { e ->
+                            e.port
+                        },
+                        "a put keeps the file's",
+                    )
+                    it.remove("https://b:443")
+                },
+                {
+                    it.remove("https://none:443")
+                    assertEquals(listOf(8443), it.get("https://a:443").map { e -> e.port })
+                },
+                {
+                    it.clearNonPersistent()
+                    assertEquals(listOf(8443), it.get("https://a:443").map { e -> e.port })
+                },
+            )
+        for ((i, use) in uses.withIndex()) {
+            var asked = 0
+            val s =
+                FileAltSvcStore(p) {
+                    asked++
+                    now
+                }
+            assertEquals(0, asked, "use $i: the constructor read the file")
+            use(s)
+            assertTrue(asked > 0, "use $i: the file was never read")
+        }
+        // an engine built with the store reads nothing either: its first request does
+        var asked = 0
+        val store =
+            FileAltSvcStore(p) {
+                asked++
+                now
+            }
+        testClient(Http3Discovery.Auto, engine = { http3 { altSvcStore = store } }).close()
+        assertEquals(0, asked, "building (and closing) a client read the store's file")
+        // clear() needs nothing of the file but still leaves it empty
+        FileAltSvcStore(p) { now }.clear()
+        assertTrue(FileAltSvcStore(p) { now }.get("https://a:443").isEmpty())
+    }
+
     @Test fun missingFileIsEmptyAndCreatedOnFirstPut() {
         val p = tmp()
         val s = FileAltSvcStore(p) { now }
