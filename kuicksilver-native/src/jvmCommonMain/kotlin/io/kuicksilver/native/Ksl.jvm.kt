@@ -40,13 +40,21 @@ public actual object Ksl {
         ssl: Long,
     ): T = v ?: throw sslError(ssl)
 
-    private fun internal(msg: String): Nothing = throw KslException.Internal(KslConst.E_NOT_SUPPORTED, 0, msg)
+    // Failures this facade reports itself (ksl answered no error of its own), each under the code that says what it is:
+    // callers classify by it (E_NOT_SUPPORTED reads as a call in the wrong state, which only [unsupported] is)
+    private fun internal(msg: String): Nothing = throw KslException.Internal(KSL_FACADE_FAILURE, 0, msg)
+
+    private fun noMemory(msg: String): Nothing = throw KslException.Internal(KslConst.E_NO_MEMORY, 0, msg)
+
+    private fun badArg(msg: String): Nothing = throw KslException.Internal(KslConst.E_BAD_ARG, 0, msg)
+
+    private fun unsupported(msg: String): Nothing = throw KslException.Internal(KslConst.E_NOT_SUPPORTED, 0, msg)
 
     public actual fun abiVersion(): Int = KslNative.abiVersion()
 
     public actual fun version(): String = KslNative.version()
 
-    public actual fun ctxNew(role: Int): Long = KslNative.ctxNew(role).also { if (it == 0L) internal("ksl_ctx_new failed") }
+    public actual fun ctxNew(role: Int): Long = KslNative.ctxNew(role).also { if (it == 0L) noMemory("ksl_ctx_new failed") }
 
     public actual fun ctxFree(ctx: Long): Unit = KslNative.ctxFree(ctx)
 
@@ -67,7 +75,7 @@ public actual object Ksl {
         pkey: Long,
     ): Unit = ctxCheck(ctx, KslNative.ctxSetIdentityPkey(ctx, frameDerList(chainDer), pkey))
 
-    public actual fun pkeyNew(der: ByteArray): Long = KslNative.pkeyNew(der).also { if (it == 0L) internal("not a private key") }
+    public actual fun pkeyNew(der: ByteArray): Long = KslNative.pkeyNew(der).also { if (it == 0L) badArg("not a private key") }
 
     public actual fun pkeyFree(pkey: Long): Unit = KslNative.pkeyFree(pkey)
 
@@ -93,7 +101,7 @@ public actual object Ksl {
     ): Unit = ctxCheck(ctx, KslNative.ctxUseDefaultTicketKeys(ctx, rotateSeconds))
 
     public actual fun ticketKeysRegister(keys: List<ByteArray>): Int =
-        withTicketKeys(keys) { flat -> KslNative.ticketKeysRegister(flat) }.also { if (it <= 0) internal("ticket keys refused") }
+        withTicketKeys(keys) { flat -> KslNative.ticketKeysRegister(flat) }.also { if (it <= 0) badArg("ticket keys refused") }
 
     public actual fun ctxUseTicketKeys(
         ctx: Long,
@@ -183,7 +191,7 @@ public actual object Ksl {
     public actual fun sslNew(
         ctx: Long,
         mode: Int,
-    ): Long = KslNative.sslNew(ctx, mode).also { if (it == 0L) internal("ksl_ssl_new failed") }
+    ): Long = KslNative.sslNew(ctx, mode).also { if (it == 0L) noMemory("ksl_ssl_new failed") }
 
     public actual fun sslFree(ssl: Long): Unit = KslNative.sslFree(ssl).also { LeakRegistry.nativeFreed() }
 
@@ -392,7 +400,7 @@ public actual object Ksl {
             if (it ==
                 0L
             ) {
-                internal("ksl_key_initial failed (unsupported version?)")
+                unsupported("ksl_key_initial failed (unsupported version?)")
             }
         }
 
@@ -549,7 +557,7 @@ public actual object Ksl {
     public actual fun sha2(
         bits: Int,
         data: ByteArray,
-    ): ByteArray = KslNative.sha2(bits, data) ?: internal("unsupported hash")
+    ): ByteArray = KslNative.sha2(bits, data) ?: unsupported("unsupported hash")
 
     public actual fun hkdfExpandLabel(
         hash: Int,
@@ -563,7 +571,7 @@ public actual object Ksl {
         alg: Int,
         keyDer: ByteArray,
         message: ByteArray,
-    ): ByteArray = KslNative.sign(alg, keyDer, message) ?: internal("sign failed: key does not match the algorithm")
+    ): ByteArray = KslNative.sign(alg, keyDer, message) ?: badArg("sign failed: key does not match the algorithm")
 
     public actual fun verify(
         alg: Int,
@@ -574,10 +582,10 @@ public actual object Ksl {
         when (val r = KslNative.verify(alg, publicKeyDer, message, signature)) {
             1 -> true
             0 -> false
-            else -> internal("verify failed: key does not match the algorithm ($r)")
+            else -> badArg("verify failed: key does not match the algorithm ($r)")
         }
 
-    public actual fun spkiSha256(certDer: ByteArray): ByteArray = KslNative.spkiSha256(certDer) ?: internal("not a certificate")
+    public actual fun spkiSha256(certDer: ByteArray): ByteArray = KslNative.spkiSha256(certDer) ?: badArg("not a certificate")
 
     private fun udpError(udp: Long): KslException.Internal {
         val b =

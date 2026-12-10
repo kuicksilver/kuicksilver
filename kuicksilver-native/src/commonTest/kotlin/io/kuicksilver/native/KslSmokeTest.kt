@@ -49,7 +49,13 @@ class KslSmokeTest {
         } finally {
             Ksl.ctxFree(ctx)
         }
-        assertFailsWith<KslException.Internal> { Ksl.pkeyNew(byteArrayOf(0x30, 0x03, 0x02, 0x01, 0x00)) }
+        // input that does not parse is a bad argument, not "not supported" (which callers read as a call in the wrong state)
+        assertEquals(
+            KslConst.E_BAD_ARG,
+            assertFailsWith<KslException.Internal> { Ksl.pkeyNew(byteArrayOf(0x30, 0x03, 0x02, 0x01, 0x00)) }.packed,
+        )
+        assertEquals(KslConst.E_BAD_ARG, assertFailsWith<KslException.Internal> { Ksl.spkiSha256(byteArrayOf(0x30, 0x00)) }.packed)
+        assertEquals(KslConst.E_NOT_SUPPORTED, assertFailsWith<KslException.Internal> { Ksl.sha2(512, byteArrayOf(1)) }.packed)
         val other = Ksl.pkeyNew(TestCerts.clientKey.copyOf())
         val ctx2 = Ksl.ctxNew(KslConst.SERVER)
         try {

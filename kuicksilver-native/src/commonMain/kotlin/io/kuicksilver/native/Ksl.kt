@@ -6,6 +6,15 @@ import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.annotations.InternalKuicksilverApi
 
 /**
+ * The code of a failure this facade reports itself, where `ksl` answered without an error of its own (a call that returned
+ * no result: a seal without room, a key that could not be derived): not one of `ksl.h`'s `KSL_E_*`, which stay below
+ * `0xff8000`. Callers that classify by code (`E_NOT_PAUSED` and `E_NOT_SUPPORTED` are a call in the wrong state) take it for
+ * what it is, a failure of the native layer, and not for a state error, which it was reported as (`E_NOT_SUPPORTED`) before.
+ * An allocation that failed is [KslConst.E_NO_MEMORY] and input that does not parse [KslConst.E_BAD_ARG].
+ */
+internal const val KSL_FACADE_FAILURE: Int = 0xff8001
+
+/**
  * Thin, platform-neutral bindings over `ksl.h`. Handles are `Long` on every platform (JNI `jlong`, cinterop pointer value).
  *
  * Every call that `ksl` answers with `KSL_ERROR` throws [KslException.Internal] built from the object's error buffer in the

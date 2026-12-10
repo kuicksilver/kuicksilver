@@ -62,7 +62,15 @@ public actual object Ksl {
         return rc
     }
 
-    private fun internal(msg: String): Nothing = throw KslException.Internal(KslConst.E_NOT_SUPPORTED, 0, msg)
+    // Failures this facade reports itself (ksl answered no error of its own), each under the code that says what it is:
+    // callers classify by it (E_NOT_SUPPORTED reads as a call in the wrong state, which only [unsupported] is)
+    private fun internal(msg: String): Nothing = throw KslException.Internal(KSL_FACADE_FAILURE, 0, msg)
+
+    private fun noMemory(msg: String): Nothing = throw KslException.Internal(KslConst.E_NO_MEMORY, 0, msg)
+
+    private fun badArg(msg: String): Nothing = throw KslException.Internal(KslConst.E_BAD_ARG, 0, msg)
+
+    private fun unsupported(msg: String): Nothing = throw KslException.Internal(KslConst.E_NOT_SUPPORTED, 0, msg)
 
     private inline fun <R> ByteArray.pin(block: (CPointer<UByteVar>?, ULong) -> R): R =
         if (isEmpty()) block(null, 0u) else usePinned { block(it.addressOf(0).reinterpret(), size.toULong()) }
@@ -71,7 +79,7 @@ public actual object Ksl {
 
     public actual fun version(): String = ksl_version()?.toKString() ?: ""
 
-    public actual fun ctxNew(role: Int): Long = ksl_ctx_new(role).h().also { if (it == 0L) internal("ksl_ctx_new failed") }
+    public actual fun ctxNew(role: Int): Long = ksl_ctx_new(role).h().also { if (it == 0L) noMemory("ksl_ctx_new failed") }
 
     public actual fun ctxFree(ctx: Long): Unit = ksl_ctx_free(ctx(ctx))
 
@@ -100,7 +108,7 @@ public actual object Ksl {
             if (it ==
                 0L
             ) {
-                internal("not a private key")
+                badArg("not a private key")
             }
         }
 
@@ -129,7 +137,7 @@ public actual object Ksl {
 
     public actual fun ticketKeysRegister(keys: List<ByteArray>): Int =
         withTicketKeys(keys) { flat -> flat.pin { p, n -> ksl_ticket_keys_register(p, n / 80u) } }
-            .also { if (it <= 0) internal("ticket keys refused") }
+            .also { if (it <= 0) badArg("ticket keys refused") }
 
     public actual fun ctxUseTicketKeys(
         ctx: Long,
@@ -257,7 +265,7 @@ public actual object Ksl {
             if (it ==
                 0L
             ) {
-                internal("ksl_ssl_new failed")
+                noMemory("ksl_ssl_new failed")
             }
         }
 
@@ -539,7 +547,7 @@ public actual object Ksl {
             if (it ==
                 0L
             ) {
-                internal("ksl_key_initial failed (unsupported version?)")
+                unsupported("ksl_key_initial failed (unsupported version?)")
             }
         }
 
@@ -735,7 +743,7 @@ public actual object Ksl {
         data: ByteArray,
     ): ByteArray =
         memScoped {
-            if (bits != 256 && bits != 384) internal("unsupported hash")
+            if (bits != 256 && bits != 384) unsupported("unsupported hash")
             val out = allocArray<UByteVar>(48)
             data.pin { p, n -> if (ksl_sha2(bits, p, n, out) != KSL_OK) internal("hash failed") }
             out.readBytes(bits / 8)
@@ -775,7 +783,7 @@ public actual object Ksl {
             val sl = alloc<ULongVar>()
             sl.value = 512u
             val rc = keyDer.pin { kp, kn -> message.pin { mp, mn -> ksl_sign(alg, kp, kn, mp, mn, sig, sl.ptr) } }
-            if (rc != KSL_OK) internal("sign failed: key does not match the algorithm")
+            if (rc != KSL_OK) badArg("sign failed: key does not match the algorithm")
             sig.readBytes(sl.value.toInt())
         }
 
@@ -789,7 +797,7 @@ public actual object Ksl {
         return when (r) {
             1 -> true
             0 -> false
-            else -> internal("verify failed: key does not match the algorithm")
+            else -> badArg("verify failed: key does not match the algorithm")
         }
     }
 
@@ -800,7 +808,7 @@ public actual object Ksl {
                 if (ksl_spki_sha256(p, n, out) !=
                     KSL_OK
                 ) {
-                    internal("not a certificate")
+                    badArg("not a certificate")
                 }
             }
             out.readBytes(32)

@@ -367,6 +367,24 @@ static void test_resume_without_pause(void) {
     ksl_ssl *c = client(cc, "server.test");
     CHECK(ksl_ssl_verify_resume(c, 1, 0) == KSL_ERROR && last_code(c, NULL) == KSL_E_NOT_PAUSED,
           "verify_resume outside a pause -> KSL_E_NOT_PAUSED");
+    /* a code only ksl decides is reported as it is, also with an OpenSSL error left queued by an earlier call on the thread:
+       callers classify by the code (a call in the wrong state), and the stale OpenSSL code read as a protocol failure */
+    ERR_raise(ERR_LIB_SSL, SSL_R_WRONG_SSL_VERSION);
+    CHECK(ksl_ssl_verify_resume(c, 1, 0) == KSL_ERROR && last_code(c, NULL) == KSL_E_NOT_PAUSED,
+          "negative: a queued OpenSSL error does not replace KSL_E_NOT_PAUSED");
+    CHECK(ERR_peek_error() == 0, "and the queue is left empty");
+    ERR_raise(ERR_LIB_SSL, SSL_R_WRONG_SSL_VERSION);
+    ksl_ctx_freeze(cc);
+    uint32_t fe = 0;
+    char fm[256];
+    CHECK(ksl_ctx_set_option(cc, KSL_OPT_NUM_TICKETS, 1) == KSL_ERROR && ksl_ctx_last_error(cc, &fe, fm, sizeof fm) == KSL_OK &&
+              fe == KSL_E_CTX_FROZEN,
+          "negative: nor KSL_E_CTX_FROZEN");
+    /* control: where OpenSSL failed, its code is the report (the fallback only names the call) */
+    ERR_raise(ERR_LIB_SSL, SSL_R_WRONG_SSL_VERSION);
+    ksl_ssl_set_error(c, KSL_E_NOT_SUPPORTED, "ksl: a call OpenSSL refused");
+    CHECK(last_code(c, NULL) == ksl_pack_openssl_error(ERR_PACK(ERR_LIB_SSL, 0, SSL_R_WRONG_SSL_VERSION)),
+          "control: an OpenSSL failure keeps OpenSSL's code under a fallback");
     CHECK(ksl_drive(c) == KSL_WANT_READ, "the session is still usable");
     ksl_ssl_free(c);
     ksl_ctx_free(cc);

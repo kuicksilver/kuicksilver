@@ -63,8 +63,27 @@ int ksl_live_objects(int64_t *out, size_t n) {
 uint32_t ksl_pack_openssl_error(unsigned long e) {
     return ((uint32_t)ERR_GET_LIB(e) << 16) | (uint32_t)(ERR_GET_REASON(e) & 0xffff);
 }
+/* The codes only ksl itself decides: a call in the wrong state or past its time, a bound of its own, an allocation of its own.
+   None of them is ever the fallback of an OpenSSL call that failed, so an OpenSSL error still queued on the thread (left by an
+   earlier call) is not the reason and must not replace them: the callers classify by the code (the Kotlin side takes
+   KSL_E_NOT_PAUSED for a call in the wrong state and an OpenSSL code for a protocol failure). KSL_E_BAD_ARG and
+   KSL_E_NOT_SUPPORTED are not here: they also name the call when OpenSSL refused it, and then OpenSSL's code is the report. */
+static int own_decision(uint32_t code) {
+    switch (code) {
+    case KSL_E_NO_VERIFY_NAME:
+    case KSL_E_SERVER_PAUSE_FORBIDDEN:
+    case KSL_E_NOT_PAUSED:
+    case KSL_E_CTX_FROZEN:
+    case KSL_E_TOO_LATE:
+    case KSL_E_CRYPTO_LEVEL:
+    case KSL_E_NO_MEMORY:
+        return 1;
+    default:
+        return 0;
+    }
+}
 static void capture(uint32_t *code, char *msg, uint32_t fallback, const char *text) {
-    unsigned long e = ERR_peek_last_error();
+    unsigned long e = own_decision(fallback) ? 0 : ERR_peek_last_error();
     if (e) {
         *code = ksl_pack_openssl_error(e);
         ERR_error_string_n(e, msg, KSL_MSG);
