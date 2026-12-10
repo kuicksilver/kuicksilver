@@ -3,9 +3,12 @@
 // The signature check of tools/check/pin-metadata.py, run as a single-file program on BouncyCastle (the jars of the Gradle
 // distribution): java -cp <bcprov:bcpg:bcutil> tools/check/PinMetadataSig.java <keyring.keys>. GnuPG is no option, it
 // refuses the keys of the keyring that carry no user ID. Reads "<file>\t<signature file>" lines and prints for each
-// "<file>\t<status>\t<signers>": status OK when at least one signature of the .asc verifies with a key of the keyring
-// (signers lists each such key as <primary fingerprint>/<signing key fingerprint>;), else NOSIG (no signature packet),
-// NOKEY (no key of the keyring made it), BAD (a key of the keyring made it and it does not verify) or ERR <exception>.
+// "<file>\t<status>\t<signers>": status BAD when any signature of the .asc made by a key of the keyring does not verify
+// (Gradle fails on that too, even beside a good one), else OK when at least one verifies (signers lists each such key as
+// <primary fingerprint>/<signing key fingerprint>;), else NOSIG (no signature packet), NOKEY (no key of the keyring made
+// it) or ERR <exception>. Revocation, expiry and subkey binding signatures are not checked: gradle/verification-keyring.keys
+// is curated (each key reviewed when it is added, CONTRIBUTING.md "Dependency verification"), and Gradle's own check of
+// every pinned file still runs on each resolution.
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.FileInputStream;
@@ -55,6 +58,7 @@ public class PinMetadataSig {
             String[] pair = line.split("\t");
             StringBuilder signers = new StringBuilder();
             String status = "NOSIG";
+            boolean bad = false;
             try (InputStream sig = PGPUtil.getDecoderStream(new FileInputStream(pair[1]))) {
                 byte[] data = Files.readAllBytes(Path.of(pair[0]));
                 PGPObjectFactory objects = new PGPObjectFactory(sig, new BcKeyFingerprintCalculator());
@@ -62,18 +66,22 @@ public class PinMetadataSig {
                     if (!(o instanceof PGPSignatureList list)) continue;
                     for (PGPSignature s : list) {
                         if (status.equals("NOSIG")) status = "NOKEY";
-                        for (PGPPublicKey key : byId.getOrDefault(s.getKeyID(), List.of())) {
+                        List<PGPPublicKey> keys = byId.getOrDefault(s.getKeyID(), List.of());
+                        boolean verified = false;
+                        for (PGPPublicKey key : keys) {
                             s.init(new BcPGPContentVerifierBuilderProvider(), key);
                             s.update(data);
                             if (s.verify()) {
+                                verified = true;
                                 signers.append(primary.get(key)).append('/').append(Hex.toHexString(key.getFingerprint()).toUpperCase()).append(';');
-                            } else if (status.equals("NOKEY")) {
-                                status = "BAD";
+                                break;
                             }
                         }
+                        if (!keys.isEmpty() && !verified) bad = true;
                     }
                 }
-                if (signers.length() > 0) status = "OK";
+                if (bad) status = "BAD";
+                else if (signers.length() > 0) status = "OK";
             } catch (Exception e) {
                 status = "ERR " + e.toString().replace('\t', ' ').replace('\n', ' ');
             }

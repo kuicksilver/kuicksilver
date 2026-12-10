@@ -7,6 +7,7 @@
 # SHA-256 beside it; an existing checksum, a jar, a .module without a cached .asc and a file the cache lacks stay as they
 # were (the last two listed as left out); a second run changes nothing; --check passes when nothing is left. Fail, the
 # metadata file untouched: a garbage .asc, a valid signature by U (not trusted), a valid signature by I (ignored), a
+# signature by T over other bytes, an .asc with T's good signature and a failing one by U (Gradle fails on that), a
 # cached copy whose SHA-256 is not the dry-run's, a copy not under the directory its SHA-1 names, two dry-runs that
 # disagree; --check when a file would be pinned or is left out.
 # Needs java and the BouncyCastle jars of the Gradle distribution (or KSL_BC_CLASSPATH); outside CI it skips without them.
@@ -17,6 +18,7 @@ tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 rc=0
 if [ -z "${KSL_BC_CLASSPATH:-}" ]; then
   KSL_BC_CLASSPATH=$(python3 -I -c 'import importlib.util as u, sys
+sys.dont_write_bytecode = True  # -I ignores PYTHONDONTWRITEBYTECODE; no tools/check/__pycache__
 s = u.spec_from_file_location("pm", sys.argv[1]); m = u.module_from_spec(s); s.loader.exec_module(m)
 print(m.bc_classpath(None))' "$here/pin-metadata.py" 2>/dev/null)
 fi
@@ -52,13 +54,21 @@ mkdir -p "$tmp/src"
 printf '<project>a</project>' > "$tmp/src/a-1.pom"; printf '{"a":1}' > "$tmp/src/a-1.module"; printf 'jar' > "$tmp/src/a-1.jar"
 printf '<project>p</project>' > "$tmp/src/p-1.pom"; printf '<project>c</project>' > "$tmp/src/c-1.pom"
 for k in T U I; do mkdir -p "$tmp/$k"; cp "$tmp/src/a-1.pom" "$tmp/src/p-1.pom" "$tmp/$k/"; done
-T=$("$JAVA" -cp "$KSL_BC_CLASSPATH" "$tmp/Sign.java" "$tmp/T.keys" "$tmp/T/a-1.pom") || { echo "FAIL: signer"; exit 1; }
+T=$("$JAVA" -cp "$KSL_BC_CLASSPATH" "$tmp/Sign.java" "$tmp/T.keys" "$tmp/T/a-1.pom" "$tmp/T/p-1.pom") || { echo "FAIL: signer"; exit 1; }
 U=$("$JAVA" -cp "$KSL_BC_CLASSPATH" "$tmp/Sign.java" "$tmp/U.keys" "$tmp/U/a-1.pom" "$tmp/U/p-1.pom") || { echo "FAIL: signer"; exit 1; }
 I=$("$JAVA" -cp "$KSL_BC_CLASSPATH" "$tmp/Sign.java" "$tmp/I.keys" "$tmp/I/a-1.pom") || { echo "FAIL: signer"; exit 1; }
 cat "$tmp/T.keys" "$tmp/U.keys" "$tmp/I.keys" > "$tmp/verification-keyring.keys"
 A=$(sha sha256 "$tmp/src/a-1.pom"); M=$(sha sha256 "$tmp/src/a-1.module"); P=$(sha sha256 "$tmp/src/p-1.pom"); C=$(sha sha256 "$tmp/src/c-1.pom")
 
 c="$tmp/files-2.1"
+unarmor() { # <out> <armored .asc>...: the signature packets of all of them, one after the other, in one binary .asc
+  python3 -I -c 'import base64, sys
+out = b""
+for f in sys.argv[2:]:
+    body = open(f).read().split("\n\n", 1)[1].split("-----END")[0]
+    out += base64.b64decode("".join(l for l in body.splitlines() if l and not l.startswith("=")))
+open(sys.argv[1], "wb").write(out)' "$@"
+}
 put() { # <group> <name> <file> <source>: the file in the cache (version 1), under the SHA-1 of its bytes
   local d; d="$c/$1/$2/1/$(sha sha1 "$4")"; mkdir -p "$d"; cp "$4" "$d/$3"
 }
@@ -67,8 +77,12 @@ cache() { # <signer of a-1.pom: T, U, I or garbage>: a fresh cache
   put g a a-1.pom "$tmp/src/a-1.pom"; put g a a-1.module "$tmp/src/a-1.module"; put g a a-1.jar "$tmp/src/a-1.jar"
   put q p p-1.pom "$tmp/src/p-1.pom"; put q p p-1.pom.asc "$tmp/U/p-1.pom.asc"
   put g c c-1.pom "$tmp/src/c-1.pom"
-  if [ "$1" = garbage ]; then printf 'sig' > "$tmp/garbage.asc"; put g a a-1.pom.asc "$tmp/garbage.asc"
-  else put g a a-1.pom.asc "$tmp/$1/a-1.pom.asc"; fi
+  case $1 in
+    garbage) printf 'sig' > "$tmp/garbage.asc"; put g a a-1.pom.asc "$tmp/garbage.asc" ;;
+    other) put g a a-1.pom.asc "$tmp/T/p-1.pom.asc" ;; # T's signature of p-1.pom's bytes
+    mixed) unarmor "$tmp/mixed.asc" "$tmp/T/a-1.pom.asc" "$tmp/U/p-1.pom.asc"; put g a a-1.pom.asc "$tmp/mixed.asc" ;;
+    *) put g a a-1.pom.asc "$tmp/$1/a-1.pom.asc" ;;
+  esac
 }
 n=$'\n'
 # the fixture's lines, without a trailing newline (command substitution drops it): join them with $n
@@ -114,10 +128,12 @@ cp "$tmp/before.xml" "$M_"
 expect 1 "--check when a file would be pinned" "would pin: g:a:1 a-1.pom" --check "$M_" "$tmp/dry-a.xml"
 same "--check writes nothing" "$tmp/before.xml"
 
-for bad in garbage U I; do
+for bad in garbage U I other mixed; do
   cache "$bad"; cp "$tmp/before.xml" "$M_"
   case $bad in garbage) what="a garbage .asc"; pat="a-1.pom.asc: NOSIG" ;; U) what="a valid signature by an untrusted key"; pat="not trusted for this file" ;;
-    I) what="a valid signature by an ignored key"; pat="not trusted for this file (or ignored)" ;; esac
+    I) what="a valid signature by an ignored key"; pat="not trusted for this file (or ignored)" ;;
+    other) what="a trusted key's signature of other bytes"; pat="a-1.pom.asc: BAD" ;;
+    mixed) what="a good trusted signature beside a failing one"; pat="a-1.pom.asc: BAD" ;; esac
   expect 1 "$what" "$pat" "$M_" "$tmp/dry-a.xml"
   same "nothing written after $what" "$tmp/before.xml"
 done

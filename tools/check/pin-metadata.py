@@ -176,7 +176,8 @@ def verify_signatures(pairs, keyring, classpath):
 
 
 def main(argv):
-    check, cache, keyring, cp = False, os.path.expanduser("~/.gradle/caches/modules-2/files-2.1"), None, None
+    home = os.environ.get("GRADLE_USER_HOME") or os.path.expanduser("~/.gradle")
+    check, cache, keyring, cp = False, os.path.join(home, "caches", "modules-2", "files-2.1"), None, None
     while argv and argv[0].startswith("--"):
         opt = argv.pop(0)
         if opt == "--check":
