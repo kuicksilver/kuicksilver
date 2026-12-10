@@ -148,8 +148,12 @@ internal suspend fun KuicksilverApplicationEngine.startHttp3(
         h3Ports += port
         // a UDP port closed by a firewall leaves clients that learned the alternative to their race and fallback: say so once
         if (configuration.http3.altSvc) {
+            // the advertised port is what clients dial: behind a port mapping it is not the bound one (http3 { altSvcPort })
+            @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+            val advertised = configuration.http3.altSvcPort
             log.info(
-                "HTTP/3 advertised for udp/$port (Alt-Svc ma=86400); make sure the port is open",
+                "HTTP/3 advertised for udp/${advertised ?: port} (Alt-Svc ma=${configuration.http3.altSvcMaxAge.inWholeSeconds}); " +
+                    "make sure the port is open" + if (advertised != null && advertised != port) " and mapped to udp/$port here" else "",
             )
         }
         val noDf = endpoint.noDontFragmentFamily

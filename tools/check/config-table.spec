@@ -109,6 +109,7 @@ First screen | - | - | first-screen
 #field-experimental KuicksilverPlainConnector.Builder.h2c | h2c, a separately enabled feature (ADR-0018)
 #field-experimental Http2ServerConfig.repeatOffenderPenalty | a new defence whose threshold is still being tuned (ADR-0017)
 #field-experimental Http3ServerConfig.connectUdp | CONNECT-UDP, a separately enabled feature (ADR-0024)
+#field-experimental Http3ServerConfig.altSvcPort | one value for every TLS connector; a per-connector form may replace it
 #field-experimental Http3ServerConfig.idleTimeout | new in 0.3.0 final; one idle option for the three protocols may replace it (ADR-0026)
 #field-experimental ServerEndpointConfig.loadBalancer | its type QuicLbConfig is experimental
 #field-experimental ServerObservability.connectionListener | its type ConnectionListener is experimental

@@ -385,6 +385,16 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- Ktor server: `http3 { altSvcPort }` and `http3 { altSvcMaxAge }` set the port and the `ma` of the engine's `Alt-Svc`
+  (the field, the HTTP/2 ALTSVC frame, whose refresh follows the `ma`, and the start's log line). Behind a container or
+  NAT port mapping the engine advertised the port it had bound, and the only way round was an interceptor of the
+  application's, which lost the engine's rules for when not to advertise (a name without `h3`, a family without Don't
+  Fragment, a 421, `http3Advertising`). `altSvcPort` is experimental; EngineMain: `kuicksilver.http3.altSvcPort`,
+  `kuicksilver.http3.altSvcMaxAge`.
+- Ktor server: `http3 { required = true }` (`kuicksilver.http3.required`) fails the start when a TLS connector cannot
+  serve HTTP/3, with the reason; without it the server starts on HTTP/2 and HTTP/1.1 with a warning, as before, and a
+  health check over TCP does not show the loss. The KDoc of `endpoint { loops }` said such a connector serves "HTTP/1.1
+  only": it serves HTTP/2 too.
 - Ktor client: certificate pins per host, `engine { tls { pins { add("api.example.com", pin, backupPin) } } }`
   (`HostPinsConfig`, stable, 🔒), the form of OkHttp's `CertificatePinner`: the same patterns (a host, `*.` for one label,
   `**.` for any number, none included; IP literals), matched against the request URL's host keyed as the TLS layer's

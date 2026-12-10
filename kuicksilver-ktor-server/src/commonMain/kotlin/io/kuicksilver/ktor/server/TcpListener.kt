@@ -99,7 +99,8 @@ internal const val EPHEMERAL_PAIR_ATTEMPTS = 16
 /**
  * Binds the TCP socket of [l] and, with [h3], its HTTP/3 endpoint on the same port number. With `port = 0` the pair is
  * retried up to [EPHEMERAL_PAIR_ATTEMPTS] times when a side fails to bind ([mayBeTaken]; a refused configuration fails the
- * start at once), then HTTP/3 is skipped with a warning and HTTP/1.1 is served alone. The
+ * start at once), then HTTP/3 is skipped with a warning and HTTP/1.1 and HTTP/2 are served alone; with `http3 { required }`
+ * every such skip fails the start instead ([http3RequiredFailure]). The
  * attempts alternate which side the OS picks: first the TCP port, whose UDP twin may be taken, then a free UDP port, whose
  * TCP twin may be taken, and so on. Retrying only the TCP side is not enough where the OS hands out TCP ports one after
  * the other (Windows does): every retry then lands on the next number, and a run of taken UDP ports (handed out one after
@@ -123,10 +124,12 @@ private suspend fun KuicksilverApplicationEngine.bindTcpAndUdp(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: UnsupportedOperationException) {
+                    http3RequiredFailure(null, e)?.let { throw it }
                     log.warn("HTTP/3 is not served: ${e.message}")
                     return bindTcp(selector, l.config.host, l.config.port).also { recordH3NotServed(it, l, e) } to null
                 } catch (e: QuicException.DontFragmentUnavailable) {
                     // no DF, no QUIC (RFC 9000 section 14): HTTP/1.1 and HTTP/2 only, as without a QUIC server
+                    http3RequiredFailure(null, e)?.let { throw it }
                     log.warn("HTTP/3 is not served: ${e.message}")
                     return bindTcp(selector, l.config.host, l.config.port).also { recordH3NotServed(it, l, e) } to null
                 } catch (e: Throwable) {
@@ -158,11 +161,19 @@ private suspend fun KuicksilverApplicationEngine.bindTcpAndUdp(
             server.close()
             throw e
         } catch (e: UnsupportedOperationException) {
+            http3RequiredFailure(port, e)?.let {
+                server.close()
+                throw it
+            }
             log.warn("HTTP/3 is not served on port $port: ${e.message}")
             recordH3NotServed(server, l, e)
             return server to null
         } catch (e: QuicException.DontFragmentUnavailable) {
             // no DF, no QUIC (RFC 9000 section 14): HTTP/1.1 and HTTP/2 only, as without a QUIC server
+            http3RequiredFailure(port, e)?.let {
+                server.close()
+                throw it
+            }
             log.warn("HTTP/3 is not served on port $port: ${e.message}")
             recordH3NotServed(server, l, e)
             return server to null
@@ -176,9 +187,9 @@ private suspend fun KuicksilverApplicationEngine.bindTcpAndUdp(
             last = e
         }
     }
-    log.warn(
-        "HTTP/3 is not served: no TCP + UDP pair free on one port number after $EPHEMERAL_PAIR_ATTEMPTS attempts ($last)",
-    )
+    val noPair = "no TCP + UDP pair free on one port number after $EPHEMERAL_PAIR_ATTEMPTS attempts ($last)"
+    http3RequiredFailure(null, IllegalStateException(noPair, last))?.let { throw it }
+    log.warn("HTTP/3 is not served: $noPair")
     return bindTcp(selector, l.config.host, l.config.port) to null
 }
 
@@ -651,8 +662,29 @@ internal fun KuicksilverApplicationEngine.tcpTlsConfig(tls: KuicksilverTlsConnec
  */
 private fun KuicksilverApplicationEngine.http3AltSvc(port: Int): () -> String? {
     if (port !in h3Ports) return NO_ALT_SVC
-    val h3 = "h3=\":$port\"; ma=86400"
+    val h3 = http3AltSvcValue(port)
     return { if (advertising == Http3Advertising.On) h3 else ALT_SVC_CLEAR }
+}
+
+/**
+ * The engine's `Alt-Svc` value for the connector on [port] (RFC 7838 section 3): `h3` on `http3 { altSvcPort }`, or on the
+ * connector's own port, for `http3 { altSvcMaxAge }`.
+ */
+@OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+internal fun KuicksilverApplicationEngine.http3AltSvcValue(port: Int): String =
+    "h3=\":${configuration.http3.altSvcPort ?: port}\"; ma=${configuration.http3.altSvcMaxAge.inWholeSeconds}"
+
+/**
+ * With `http3 { required }`: the failure of a start whose connector (on [port], when it is known) cannot serve HTTP/3 for
+ * [reason], thrown in place of the warning and the start without HTTP/3; null without the option.
+ */
+private fun KuicksilverApplicationEngine.http3RequiredFailure(
+    port: Int?,
+    reason: Throwable?,
+): IllegalStateException? {
+    if (!configuration.http3.required) return null
+    val where = if (port != null && port != 0) " on port $port" else ""
+    return IllegalStateException("http3 { required } is set, and HTTP/3 cannot be served$where: ${reason?.message}", reason)
 }
 
 /** [KuicksilverApplicationEngine.http3Status]: HTTP/3 is not served on [server]'s port, for [reason]. */

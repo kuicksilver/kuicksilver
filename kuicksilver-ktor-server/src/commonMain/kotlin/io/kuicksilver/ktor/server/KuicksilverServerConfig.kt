@@ -38,6 +38,7 @@ import io.kuicksilver.tls.TlsVersions
 import io.kuicksilver.tls.TrustConfig
 import io.kuicksilver.tls.readPemText
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -627,7 +628,7 @@ public class ServerEndpointConfig internal constructor() {
      * flow hashing on Linux and Android, one socket whose datagrams are routed to the loops by connection ID in process on
      * macOS, iOS and Windows (docs/guide/quic.md, "Several loops on one port"). One connection runs on one loop. Where the
      * accelerated socket cannot open (a JVM on the portable socket), more than 1 cannot run: the engine logs why and serves
-     * HTTP/1.1 only on that connector. 1..255; 1 by default.
+     * HTTP/2 and HTTP/1.1 only on that connector, or, with `http3 { required }`, fails the start. 1..255; 1 by default.
      *
      * @throws IllegalArgumentException when set outside 1..255.
      */
@@ -785,10 +786,58 @@ public class Http3ServerConfig internal constructor() {
 
     /**
      * Announce HTTP/3 with `h3=":<port>"; ma=86400` over TLS (on by default): an `Alt-Svc` field on HTTP/1.1 and HTTP/2
-     * responses, and on HTTP/2 also an ALTSVC frame per origin and value on each connection, refreshed every 12 hours (RFC
-     * 7838 sections 3 and 4). The start logs, per port, that the UDP port must be open.
+     * responses, and on HTTP/2 also an ALTSVC frame per origin and value on each connection, refreshed after half the
+     * `ma` (RFC 7838 sections 3 and 4). The start logs, per port, that the UDP port must be open. [altSvcPort] and
+     * [altSvcMaxAge] change the port and the `ma` it says.
      */
     public var altSvc: Boolean = true
+
+    /**
+     * The UDP port the engine's `Alt-Svc` names, when clients reach HTTP/3 on another port than the one the server binds:
+     * behind a container or NAT port mapping (8443 inside, 443 outside) set the outside port. Null (the default) for the
+     * connector's own port. It changes only what is advertised (the field, the HTTP/2 ALTSVC frame and the start's log
+     * line), never where HTTP/3 is served, and the engine's rules for when to advertise stay: nothing on a connector
+     * that does not serve HTTP/3, for an SNI name without `h3`, for an address family without Don't Fragment, on a 421, or
+     * with [altSvc] off. One value for every TLS connector: with several on different outside ports, advertise from the
+     * application instead. 1..65535, or null.
+     *
+     * @throws IllegalArgumentException when set outside 1..65535.
+     */
+    @ExperimentalKuicksilverApi
+    public var altSvcPort: Int? = null
+        set(value) {
+            require(value == null || value in 1..65_535) { "http3 { altSvcPort } must be 1..65535, or null (the connector's port)" }
+            field = value
+        }
+
+    /**
+     * How long a client may remember the alternative: the `ma` of the engine's `Alt-Svc` (RFC 7838 section 3.1, in
+     * seconds); 24 hours by default. A shorter time for a trial, or while the UDP path is not yet trusted: a client that
+     * learned HTTP/3 keeps trying it for this long after the last response that said so. A whole number of seconds, at
+     * least 1 (to withdraw the alternative use `http3Advertising`, which says `clear`).
+     *
+     * @throws IllegalArgumentException when set below 1 second, to [Duration.INFINITE] or to a fraction of a second.
+     */
+    public var altSvcMaxAge: Duration = 24.hours
+        set(value) {
+            require(value.isFinite() && value >= 1.seconds && value == value.inWholeSeconds.seconds) {
+                "http3 { altSvcMaxAge } must be a whole number of seconds, at least 1"
+            }
+            field = value
+        }
+
+    /**
+     * Fail the start when a TLS connector cannot serve HTTP/3; false by default. Without it such a connector starts on
+     * HTTP/2 and HTTP/1.1 alone, with a warning in the log and `served = false` in
+     * [KuicksilverApplicationEngine.http3Status]: no QUIC server on the platform (a JVM whose native UDP socket did not
+     * load with [ServerEndpointConfig.loops] above 1, a Kotlin/Native target without one), a UDP socket that cannot set
+     * Don't Fragment, or, with `port = 0`, no TCP and UDP pair free on one number. A health check over TCP stays green
+     * then, so a deployment that counts on HTTP/3 learns of its loss only from its clients; with this the start throws
+     * IllegalStateException with the reason, and the TCP socket bound so far is closed. It also refuses, as an
+     * IllegalArgumentException before anything binds, a configuration that cannot serve HTTP/3 at all: [enabled] off, or
+     * no TLS connector. HTTP/3 served for one address family only (no Don't Fragment for the other) counts as served.
+     */
+    public var required: Boolean = false
 
     /**
      * How long an HTTP/3 connection stays open without a request, and how long a request body may send no byte; 45 s by

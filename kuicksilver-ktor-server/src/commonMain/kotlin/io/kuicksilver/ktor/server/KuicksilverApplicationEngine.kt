@@ -920,6 +920,16 @@ public class KuicksilverApplicationEngine(
                     configuration.refuseDerivedEndpoint()
                     engineTls = configuration.tls.resolve("tls").also { resolvedTls += it }
                     val listeners = configuration.connectors.map { resolve(everyInterfaceOf(it)) }
+                    // http3 { required }: a configuration that can never serve HTTP/3 is refused before anything binds
+                    if (configuration.http3.required) {
+                        require(configuration.http3.enabled) {
+                            "http3 { required } needs http3 { enabled }: HTTP/3 is turned off (kuicksilver.http3.enabled)"
+                        }
+                        require(listeners.any { it.tls != null }) {
+                            "http3 { required } needs a TLS connector: HTTP/3 is served on the UDP port of a TLS connector, and " +
+                                "the server has none (tlsConnector { }, or tls { } with an identity)"
+                        }
+                    }
                     // RFC 9113 section 9.2.2 for HTTP/2 over TLS 1.2, before anything binds
                     for (l in listeners) l.tls?.let { checkTls12H2(it, configuration.http2.enabled, log) }
 

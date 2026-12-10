@@ -110,7 +110,8 @@ internal suspend fun KuicksilverApplicationEngine.serveH2(
     scheme: String = "https",
 ) {
     val local = sock.localAddress as? InetSocketAddress
-    val connAltSvc = H2AltSvc(altSvc) // RFC 7838 sections 3, 4: the field on every response, a frame per origin and value
+    // RFC 7838 sections 3, 4: the field on every response, a frame per origin and value, sent again after half the `ma`
+    val connAltSvc = H2AltSvc(altSvc, refreshMillis = configuration.http3.altSvcMaxAge.inWholeMilliseconds / 2)
     var conn: H2ServerConnection? = null
     try {
         coroutineScope {

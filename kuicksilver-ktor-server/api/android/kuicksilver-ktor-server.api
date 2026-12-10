@@ -54,17 +54,23 @@ public final class io/kuicksilver/ktor/server/Http3ServerConfig {
 	public final fun earlyData (Lkotlin/jvm/functions/Function1;)V
 	public final fun endpoint (Lkotlin/jvm/functions/Function1;)V
 	public final fun getAltSvc ()Z
+	public final fun getAltSvcMaxAge-UwyO8pc ()J
+	public final fun getAltSvcPort ()Ljava/lang/Integer;
 	public final fun getConnectUdp ()Z
 	public final fun getEarlyData ()Lio/kuicksilver/ktor/server/ServerEarlyDataConfig;
 	public final fun getEnabled ()Z
 	public final fun getEndpoint ()Lio/kuicksilver/ktor/server/ServerEndpointConfig;
 	public final fun getIdleTimeout-FghU774 ()Lkotlin/time/Duration;
+	public final fun getRequired ()Z
 	public final fun getWebTransport ()Lio/kuicksilver/ktor/server/ServerWebTransportConfig;
 	public final fun quic (Lkotlin/jvm/functions/Function1;)V
 	public final fun setAltSvc (Z)V
+	public final fun setAltSvcMaxAge-LRDsOJo (J)V
+	public final fun setAltSvcPort (Ljava/lang/Integer;)V
 	public final fun setConnectUdp (Z)V
 	public final fun setEnabled (Z)V
 	public final fun setIdleTimeout-BwNAW2A (Lkotlin/time/Duration;)V
+	public final fun setRequired (Z)V
 	public final fun settings (Lkotlin/jvm/functions/Function1;)V
 	public final fun webTransport (Lkotlin/jvm/functions/Function1;)V
 }

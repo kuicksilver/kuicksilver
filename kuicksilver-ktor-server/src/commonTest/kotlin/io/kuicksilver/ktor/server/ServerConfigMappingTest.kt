@@ -28,6 +28,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -68,6 +69,9 @@ class ServerConfigMappingTest {
         assertEquals(true, c.http3.enabled)
         assertEquals(true, c.http3.altSvc)
         assertEquals(45.seconds, c.http3.idleTimeout)
+        assertNull(c.http3.altSvcPort)
+        assertEquals(24.hours, c.http3.altSvcMaxAge)
+        assertEquals(false, c.http3.required)
         assertEquals(false, c.http3.connectUdp)
         assertEquals(false, c.http3.earlyData.enabled)
         assertTrue(c.http3.earlyData.policy is Http3EarlyDataPolicy.WaitForHandshake)
@@ -523,6 +527,20 @@ class ServerConfigMappingTest {
         assertEquals(8443, tls.port)
         assertEquals(true, tls.allowMisdirectedHosts)
         assertEquals(listOf("192.0.2.7"), tls.proxyProtocol!!.trustedSources)
+    }
+
+    @Test fun http3AdvertisingOptionsReachTheConfiguration() {
+        val c =
+            config {
+                http3 {
+                    altSvcPort = 443
+                    altSvcMaxAge = 1.hours
+                    required = true
+                }
+            }
+        assertEquals(443, c.http3.altSvcPort)
+        assertEquals(1.hours, c.http3.altSvcMaxAge)
+        assertEquals(true, c.http3.required)
     }
 
     /** `http3 { idleTimeout }`: a positive time, or null for no bound; never zero, negative or infinite. */

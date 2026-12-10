@@ -71,7 +71,7 @@ internal class H2AltSvc(
     internal companion object {
         const val MAX_ORIGINS = 16
 
-        /** Half the `ma` (86400 s) the engine advertises: a client re-learns the frame well before its entry expires. */
+        /** Half the default `ma` (86400 s) the engine advertises: a client re-learns the frame well before its entry expires. */
         const val REFRESH_MILLIS: Long = 43_200_000
 
         private val start = TimeSource.Monotonic.markNow()
