@@ -342,14 +342,19 @@ public class TlsConnection private constructor(
         }
         // our own deadline becomes a TlsException, an outer cancellation stays a CancellationException; completedWithin: a
         // handshake that completed as the deadline fired is a connection, not a timeout
+        // What follows the last flight is under the same deadline: the re-verification of a resumed session and a Tofu
+        // first contact's store run the platform's or the application's code, which may wait on the network, and a
+        // server's tickets wait for room on the transport. A refusal decided there stays the failure when the deadline
+        // passes while its alert is being written ([abort]).
         completedWithin(timeout) {
             handshakeLoop()
             handshakeLoopEndedForTest?.invoke(this)
+            handshakeCompletedForTest?.invoke(this)
+            afterHandshake()
+            // a Tofu first contact is remembered only now: CertificateVerify, Finished and the checks above passed
+            verification.commitTrust()
             true
-        } ?: throw handshakeTimedOut(config)
-        handshakeCompletedForTest?.invoke(this)
-        afterHandshake()
-        verification.commitTrust() // a Tofu first contact is remembered only now: CertificateVerify, Finished and the checks above passed
+        } ?: throw (refusal ?: handshakeTimedOut(config))
         pumpsStarted = true
         readerJob =
             scope.launch {
@@ -421,6 +426,8 @@ public class TlsConnection private constructor(
     @OptIn(ExperimentalKuicksilverApi::class)
     private fun failWith(e: KslException.Internal): Nothing {
         rejection?.let { throw TlsException.Verify(it, presented) }
+        // the message is all a log shows of it: the application's text stays in the cause
+        sniFailure?.let { throw TlsException.Protocol(null, "sniSelector failed", it) }
         if (echOffered) echRejection(s(), e)?.let { throw it }
         val (ex, _) = e.toTlsFailure(presented)
         throw ex
@@ -443,35 +450,62 @@ public class TlsConnection private constructor(
 
     private var rejection: VerifyReason? = null
 
+    /**
+     * The application's selector failed, or the context of its answer could not be built: the handshake ends with
+     * `internal_error` and a [TlsException.Protocol] that has this as its cause ([failWith]).
+     */
+    private var sniFailure: Throwable? = null
+
     private suspend fun selectIdentity() {
-        val selector = config.sniSelector ?: throw TlsException.Config("ksl paused for SNI without a selector")
+        if (config.sniSelector == null) throw TlsException.Config("ksl paused for SNI without a selector")
         val ch = Ksl.sslClientHello(s())
         val info = ClientHelloInfo(ch.serverName, parseAlpn(ch.alpnWire), parseU16List(ch.signatureAlgorithmsWire))
         selectedFor = ch.serverName
-        when (val verdict = config.sniVerdict(info, selector(info))) {
-            is SniVerdict.Override -> {
-                val override = verdict.override
-                // its TCP context selects from the list without h3, and refuses every client when h3 was all of it (tcpAlpnPolicy)
-                val o = KslContext.acquire(config.overrideConfigs.of(config, override), quic = false)
-                overrideCtx = o
-                selectedAlpn = override.alpn?.toList()
-                lock.withLock {
-                    // the override's identity staples its own response, never the default identity's
-                    if (config.ocspStapling != null || override.ocspStapling != null) {
-                        Ksl.sslSet(s(), KslConst.SET_OCSP_RESPONSE, override.ocspStapling?.currentForSession ?: ByteArray(0))
+        // decided first, resumed once: what the selector or the override's context throws is an alert to the client (RFC
+        // 9846 section 6.2), never an exception that leaves the handshake paused and the client waiting
+        var override: ServerTlsOverride? = null
+        val alert =
+            try {
+                when (val verdict = config.askSniSelector(info)) {
+                    is SniVerdict.Override -> {
+                        // its TCP context selects from the list without h3, and refuses every client when h3 was all of it
+                        // (tcpAlpnPolicy)
+                        overrideCtx = KslContext.acquire(config.overrideConfigs.of(config, verdict.override), quic = false)
+                        override = verdict.override
+                        0
                     }
-                    Ksl.sslSniResume(s(), o.ctx.handle, 0)
+
+                    // unrecognized_name, or missing_extension without a default identity
+                    is SniVerdict.Refuse -> {
+                        verdict.alert
+                    }
+
+                    is SniVerdict.Failed -> {
+                        throw verdict.cause
+                    }
+
+                    SniVerdict.Default -> {
+                        0
+                    }
                 }
+            } catch (t: Throwable) {
+                if (t is CancellationException) currentCoroutineContext().ensureActive()
+                sniFailure = t
+                ALERT_INTERNAL_ERROR
             }
-
-            // unrecognized_name, or missing_extension without a default identity
-            is SniVerdict.Refuse -> {
-                lock.withLock { Ksl.sslSniResume(s(), 0L, verdict.alert) }
+        val chosen = override
+        val o = overrideCtx
+        if (alert == 0 && chosen != null && o != null) {
+            selectedAlpn = chosen.alpn?.toList()
+            lock.withLock {
+                // the override's identity staples its own response, never the default identity's
+                if (config.ocspStapling != null || chosen.ocspStapling != null) {
+                    Ksl.sslSet(s(), KslConst.SET_OCSP_RESPONSE, chosen.ocspStapling?.currentForSession ?: ByteArray(0))
+                }
+                Ksl.sslSniResume(s(), o.ctx.handle, 0)
             }
-
-            SniVerdict.Default -> {
-                lock.withLock { Ksl.sslSniResume(s(), 0L, 0) }
-            }
+        } else {
+            lock.withLock { Ksl.sslSniResume(s(), 0L, alert) }
         }
     }
 
@@ -533,7 +567,11 @@ public class TlsConnection private constructor(
         }
     }
 
+    /** What [abort] refused the completed handshake with, kept for a deadline that passes while its alert leaves. */
+    private var refusal: TlsException? = null
+
     private suspend fun abort(e: TlsException): Nothing {
+        refusal = e
         lock.withLock { runCatching { Ksl.tcpShutdown(s()) } }
         drainToTransport()
         close()

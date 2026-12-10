@@ -8,7 +8,10 @@ import io.kuicksilver.annotations.DelicateKuicksilverApi
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.native.Ksl
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /**
@@ -144,6 +147,14 @@ internal class Verification(
 ) {
     private val trust get() = config.trust
 
+    /**
+     * The verdict on [presented] for [reference]. This is the one boundary around the code that decides trust and is not
+     * ours to vouch for: the platform's verifier, an application's [CertificateVerifier] and its [TofuStore]. Whatever
+     * they throw is a refusal ([VerifyReason.Custom], "verifier failed"), so every caller sends its alert (RFC 9846
+     * section 4.5.2.4: a handshake aborted over the certificate "MUST abort ... with an appropriate certificate-related
+     * alert") and fails with a [TlsException.Verify], never with the foreign exception. A [CancellationException] they
+     * throw (a timeout of their own) is such a failure too; only the caller's own cancellation goes on.
+     */
     suspend fun verify(
         presented: List<Certificate>,
         reference: HostName,
@@ -152,6 +163,20 @@ internal class Verification(
         // [reference] is hidden by ECH (accepted, or a ticket that resumes only under ECH): the platform fetches nothing
         // over the network for it (RFC 9849 section 10.7, [PlatformVerifier.evaluate])
         hiddenName: Boolean = false,
+    ): VerifyResult =
+        try {
+            decide(presented, reference, echPublicName, hiddenName)
+        } catch (t: Throwable) {
+            if (t is CancellationException) currentCoroutineContext().ensureActive()
+            pendingTofu = null // nothing is remembered from a verification that did not end
+            VerifyResult.Rejected(VerifyReason.Custom("verifier failed: ${t.message ?: t::class.simpleName}"))
+        }
+
+    private suspend fun decide(
+        presented: List<Certificate>,
+        reference: HostName,
+        echPublicName: Boolean,
+        hiddenName: Boolean,
     ): VerifyResult {
         if (presented.isEmpty()) return VerifyResult.Rejected(VerifyReason.NoCertificate)
         val base =
@@ -233,11 +258,20 @@ internal class Verification(
         val pin: SpkiSha256,
     )
 
-    /** The handshake completed: stores what [verify] decided to remember (a `Tofu` first contact), once. */
+    /**
+     * The handshake completed: stores what [verify] decided to remember (a `Tofu` first contact), once. A store that
+     * fails, also with a [CancellationException] of its own, fails with a [TlsException.Protocol] that has the store's
+     * failure as its cause; only the caller's own cancellation goes on.
+     */
     suspend fun commitTrust() {
         val p = pendingTofu ?: return
         pendingTofu = null
-        p.store.put(p.name, p.pin)
+        try {
+            p.store.put(p.name, p.pin)
+        } catch (t: Throwable) {
+            if (t is CancellationException) currentCoroutineContext().ensureActive()
+            throw TlsException.Protocol(null, "the TofuStore could not remember the key of ${p.name}", t)
+        }
     }
 
     /**

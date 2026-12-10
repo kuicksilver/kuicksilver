@@ -36,6 +36,17 @@ class PlatformTrustJvmTest {
         System.setProperty("javax.net.ssl.trustStoreType", "PKCS12")
     }
 
+    /**
+     * A chain with a certificate the JDK does not parse is the peer's bad certificate (`bad_certificate`), also when
+     * OpenSSL parsed it: never an exception out of the verifier, which left the handshake without an alert.
+     */
+    @Test fun negative_aCertificateTheJdkDoesNotParseIsBadEncoding() {
+        val unparsed = Certificate(byteArrayOf(0x30, 0x03, 0x02, 0x01, 0x00))
+        val v = JvmTrust.evaluateWith(JvmTrust.defaultTrustManager(), listOf(Certificate(TestCerts.server), unparsed), TlsRole.Client)
+        assertEquals(VerifyReason.BadEncoding, assertIs<VerifyResult.Rejected>(v.result).reason)
+        assertEquals(42, VerifyReason.BadEncoding.alertCode)
+    }
+
     private fun handshake(
         client: TlsConfig,
         chain: List<ByteArray> = listOf(TestCerts.server),

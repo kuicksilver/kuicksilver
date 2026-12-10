@@ -601,9 +601,13 @@ internal class KslQuicTlsSession(
      */
     override suspend fun selectSni(clientHello: ClientHelloInfo): SniSelection {
         val config = ctx.config
-        val selector = config.sniSelector ?: throw IllegalStateException("no sniSelector in this configuration")
+        if (config.sniSelector == null) throw IllegalStateException("no sniSelector in this configuration")
         return try {
-            when (val verdict = config.sniVerdict(clientHello, selector(clientHello))) {
+            when (val verdict = config.askSniSelector(clientHello)) {
+                is SniVerdict.Failed -> {
+                    throw verdict.cause
+                }
+
                 is SniVerdict.Override -> {
                     val o = config.overrideConfigs.of(config, verdict.override)
                     val plain = o.clientAuth == ClientAuth.None
@@ -627,7 +631,8 @@ internal class KslQuicTlsSession(
                 }
             }
         } catch (t: Throwable) {
-            // our cancellation goes on; a CancellationException out of the application's selector fails the handshake like any other
+            // our cancellation goes on; a CancellationException out of the application's selector fails the handshake like any
+            // other ([askSniSelector]), as does a failure to build the context of its answer
             if (t is kotlin.coroutines.cancellation.CancellationException) currentCoroutineContext().ensureActive()
             // the message is the CONNECTION_CLOSE reason phrase the client reads: the application's text stays in the cause
             SniSelection(

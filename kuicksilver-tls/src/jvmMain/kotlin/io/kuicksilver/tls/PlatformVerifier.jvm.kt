@@ -147,7 +147,14 @@ internal object JvmTrust {
         role: TlsRole,
     ): PlatformVerdict {
         val cf = CertificateFactory.getInstance("X.509")
-        val x509 = chain.map { cf.generateCertificate(it.encoded.inputStream()) as X509Certificate }.toTypedArray()
+        // a certificate OpenSSL parsed and the JDK does not is the peer's bad certificate, not a failure of ours
+        val x509 =
+            try {
+                chain.map { cf.generateCertificate(it.encoded.inputStream()) as X509Certificate }.toTypedArray()
+            } catch (_: CertificateException) {
+                return PlatformVerdict(VerifyResult.Rejected(VerifyReason.BadEncoding), null)
+            }
+        if (x509.isEmpty()) return PlatformVerdict(VerifyResult.Rejected(VerifyReason.NoCertificate), null)
         val authType = if (x509[0].publicKey.algorithm == "EC") "ECDHE_ECDSA" else "ECDHE_RSA"
         return try {
             if (role == TlsRole.Client) tm.checkServerTrusted(x509, authType) else tm.checkClientTrusted(x509, authType)

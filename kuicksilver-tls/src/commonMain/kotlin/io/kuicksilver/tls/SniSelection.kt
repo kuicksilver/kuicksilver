@@ -6,6 +6,9 @@ package io.kuicksilver.tls
 
 import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.native.KslConst
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
@@ -70,6 +73,29 @@ internal sealed interface SniVerdict {
         val alert: Int,
         val reason: String,
     ) : SniVerdict
+
+    /** The selector threw `cause`: the handshake ends with `internal_error`, the application's failure stays the cause. */
+    class Failed(
+        val cause: Throwable,
+    ) : SniVerdict
+}
+
+/**
+ * Asks the configuration's `sniSelector` about [hello] (TCP and QUIC alike). The selector is the application's code: what
+ * it throws is [SniVerdict.Failed], a [CancellationException] of its own (a timeout inside it) included, so the handshake
+ * ends with an alert (RFC 9846 section 6.2: "it SHOULD send an appropriate fatal alert") and a [TlsException]; only the
+ * caller's own cancellation goes on. [IllegalStateException] for a configuration without a selector.
+ */
+internal suspend fun TlsConfig.askSniSelector(hello: ClientHelloInfo): SniVerdict {
+    val selector = sniSelector ?: throw IllegalStateException("no sniSelector in this configuration")
+    val answer =
+        try {
+            selector(hello)
+        } catch (t: Throwable) {
+            if (t is CancellationException) currentCoroutineContext().ensureActive()
+            return SniVerdict.Failed(t)
+        }
+    return sniVerdict(hello, answer)
 }
 
 /**

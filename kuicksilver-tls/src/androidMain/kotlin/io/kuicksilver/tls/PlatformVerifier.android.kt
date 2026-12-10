@@ -37,7 +37,14 @@ internal actual object PlatformVerifier {
         tmf.init(null as KeyStore?)
         val tm = tmf.trustManagers.filterIsInstance<X509TrustManager>().first()
         val cf = CertificateFactory.getInstance("X.509")
-        val x509 = chain.map { cf.generateCertificate(it.encoded.inputStream()) as X509Certificate }.toTypedArray()
+        // a certificate OpenSSL parsed and the platform does not is the peer's bad certificate, not a failure of ours
+        val x509 =
+            try {
+                chain.map { cf.generateCertificate(it.encoded.inputStream()) as X509Certificate }.toTypedArray()
+            } catch (_: CertificateException) {
+                return rejected(VerifyReason.BadEncoding)
+            }
+        if (x509.isEmpty()) return rejected(VerifyReason.NoCertificate)
         val authType = if (x509[0].publicKey.algorithm == "EC") "ECDHE_ECDSA" else "ECDHE_RSA"
         return try {
             val validated = X509TrustManagerExtensions(tm).checkServerTrusted(x509, authType, host.value).map { Certificate(it.encoded) }
