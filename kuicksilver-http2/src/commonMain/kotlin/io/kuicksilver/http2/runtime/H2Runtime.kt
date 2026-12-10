@@ -270,6 +270,9 @@ internal class H2Runtime(
     /** Whether [transportLost] is the peer's or the path's doing: false for a loss told in order ([lost], inOrder: the transport is sound). */
     @Volatile private var transportLostByPeer = true
 
+    /** [transportLost] is no loss but an exception of this side's own code ([internalError]). */
+    @Volatile private var lostByOwnFault = false
+
     @Volatile private var shuttingDown = false
     private val transportClosed = AtomicBoolean(false)
 
@@ -407,13 +410,29 @@ internal class H2Runtime(
 
     /** The connection's end when its transport failed with [lost]. */
     private fun lostCause(lost: Throwable): Http2Exception.ConnectionClosed =
-        Http2Exception.ConnectionClosed(
-            goAwayCode,
-            byPeer = transportLostByPeer,
-            notProcessed = false,
-            "the connection was lost: ${lost.message}",
+        ownFaultCause(lost, notProcessed = false)
+            ?: Http2Exception.ConnectionClosed(
+                goAwayCode,
+                byPeer = transportLostByPeer,
+                notProcessed = false,
+                "the connection was lost: ${lost.message}",
+                lost,
+            )
+
+    /** The connection's end when [lost] is an exception of this side's own code ([internalError]); null when it is a loss. */
+    private fun ownFaultCause(
+        lost: Throwable,
+        notProcessed: Boolean,
+    ): Http2Exception.ConnectionClosed? {
+        if (!lostByOwnFault) return null
+        return Http2Exception.ConnectionClosed(
+            Http2ErrorCode.INTERNAL_ERROR,
+            byPeer = false,
+            notProcessed,
+            "the connection ended on an internal error of this side: $lost",
             lost,
         )
+    }
 
     /**
      * Wakes the writer when the core has something to write (only then: the writer's own poll would wake it forever) and
@@ -700,13 +719,14 @@ internal class H2Runtime(
         val cause =
             when {
                 lost != null -> {
-                    Http2Exception.ConnectionClosed(
-                        goAwayCode,
-                        byPeer = transportLostByPeer,
-                        notProcessed = e.notProcessed,
-                        "the connection was lost" + (goAwayCode?.let { " after GOAWAY $it" } ?: "") + ": ${lost.message}",
-                        lost,
-                    )
+                    ownFaultCause(lost, e.notProcessed)
+                        ?: Http2Exception.ConnectionClosed(
+                            goAwayCode,
+                            byPeer = transportLostByPeer,
+                            notProcessed = e.notProcessed,
+                            "the connection was lost" + (goAwayCode?.let { " after GOAWAY $it" } ?: "") + ": ${lost.message}",
+                            lost,
+                        )
                 }
 
                 !e.byPeer && ended -> {
@@ -808,13 +828,64 @@ internal class H2Runtime(
                 if (n == 0) continue
                 bytesRead += n // one reader coroutine writes it
                 lastReceived = clock()
-                withCore { receive(buf, 0, n, clock()) }
+                ownWork { withCore { receive(buf, 0, n, clock()) } }
                 if (lock.withLock { core.isClosed }) return
             }
         } catch (e: CancellationException) {
             throw e
+        } catch (e: OwnFault) {
+            internalError(e.fault)
         } catch (e: Throwable) {
             transportFailed(e)
+        }
+    }
+
+    /**
+     * What [ownWork] found: [fault] came out of this side's own code (the core, the dispatch of its events with the
+     * engine's callbacks in it), not out of the transport.
+     */
+    private class OwnFault(
+        val fault: Throwable,
+    ) : RuntimeException(null, fault)
+
+    /**
+     * Runs [block], a step of a loop that does not touch the transport. The transport's failures mean the connection was
+     * lost ([lost], by the peer or the path); an exception out of this side's own code does not, and is told apart here
+     * ([internalError]) so that a fault of the library or the engine is never reported as the network's.
+     */
+    private inline fun <T> ownWork(block: () -> T): T =
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            throw OwnFault(e)
+        }
+
+    /**
+     * A loop of this connection failed with [fault], an exception of this side's own code: the connection ends as with
+     * [lost] in order (the transport is sound: GOAWAY INTERNAL_ERROR, then its close), every stream fails with a
+     * [Http2Exception.ConnectionClosed] that says so (INTERNAL_ERROR, not by the peer, [fault] as its cause), and nothing
+     * is thrown: a loop's coroutine has nobody to throw to.
+     */
+    private fun internalError(fault: Throwable) {
+        try {
+            lost(fault, inOrder = true, ownFault = true)
+        } catch (e: Throwable) {
+            // the GOAWAY failed in the core, or its dispatch threw as well (an engine callback): the close is in place all
+            // the same ([lost]), and no stream is left waiting for an end whose events may never be dispatched now
+            if (e !== fault) fault.addSuppressed(e)
+            val cause = closeCause ?: return
+            val left = lock.withLock { streams.values.toList() }
+            for (s in left) {
+                try {
+                    fail(s, cause)
+                } catch (_: Throwable) {
+                    // a completion handler of the engine's: the other streams still fail
+                }
+            }
+            ended.complete(Unit)
+            prefaceReceived.completeExceptionally(cause)
         }
     }
 
@@ -863,7 +934,7 @@ internal class H2Runtime(
                 currentCoroutineContext().ensureActive()
                 writerPassForTest?.invoke()
                 writerPasses++ // one writer coroutine writes it
-                val n = withCore { poll(buf, 0, clock()) }
+                val n = ownWork { withCore { poll(buf, 0, clock()) } }
                 if (n > 0) {
                     emptyPolls = 0
                     output.writeFully(buf, 0, n)
@@ -871,7 +942,7 @@ internal class H2Runtime(
                     continue
                 }
                 output.flush()
-                if (lock.withLock { core.isClosed && !core.wantsWrite }) {
+                if (ownWork { lock.withLock { core.isClosed && !core.wantsWrite } }) {
                     drained = true
                     break
                 }
@@ -882,6 +953,10 @@ internal class H2Runtime(
             }
         } catch (e: CancellationException) {
             throw e
+        } catch (e: OwnFault) {
+            // what the core handed out may be lost with the exception, so nothing more is written: the transport is
+            // closed as this loop ends (hard: not drained)
+            internalError(e.fault)
         } catch (e: Throwable) {
             lost(e)
         } finally {
@@ -898,6 +973,17 @@ internal class H2Runtime(
     }
 
     private suspend fun timerLoop() {
+        try {
+            runTimers()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            // nothing here touches the transport: the core, or an engine callback in the dispatch of its events
+            internalError(e)
+        }
+    }
+
+    private suspend fun runTimers() {
         var nextPing = deadlineAfter(clock(), pingIntervalNanos)
         while (true) {
             timerPasses++ // one timer coroutine writes it
@@ -944,11 +1030,14 @@ internal class H2Runtime(
     fun lost(
         cause: Throwable,
         inOrder: Boolean = false,
+        /** [cause] is an exception of this side's own code ([internalError]), not a loss. */
+        ownFault: Boolean = false,
     ) {
         val first =
             lock.withLock {
                 if (transportLost == null && !core.isClosed) {
                     transportLostByPeer = !inOrder
+                    lostByOwnFault = ownFault
                     transportLost = cause
                     // at once, with the loss: whoever finds the connection unusable from now on (a stream opened on a
                     // reservation taken before, a new connection that takes no stream) reports why, before the GOAWAY below
