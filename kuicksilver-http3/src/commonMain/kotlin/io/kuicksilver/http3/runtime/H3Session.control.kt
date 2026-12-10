@@ -31,6 +31,7 @@ import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.rememberWithTickets
 import io.kuicksilver.quic.runtime.QuicStreamLimits
+import io.kuicksilver.quic.runtime.stopSendingAndReset
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -469,8 +470,7 @@ internal fun H3Session.onGoAway(id: Long) {
         for ((sid, st) in clientStreams.toList()) {
             if (sid >= id) { // never processed: fail them as retry-safe (section 5.2)
                 rejectedByGoAway += sid
-                runCatching { st.stopSending(Http3ErrorCode.REQUEST_CANCELLED) }
-                runCatching { st.reset(Http3ErrorCode.REQUEST_CANCELLED) }
+                runCatching { st.stopSendingAndReset(Http3ErrorCode.REQUEST_CANCELLED) } // both directions, one packet
             }
         }
         closeIfIdleAfterGoAway()

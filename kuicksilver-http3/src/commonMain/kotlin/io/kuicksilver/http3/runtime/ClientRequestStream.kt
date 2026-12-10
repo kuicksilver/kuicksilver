@@ -280,8 +280,8 @@ private suspend fun H3Session.requestOnDispatcher(
         // stream it got, whatever the GOAWAY's id (and not after our own GOAWAY either)
         unsentAfterGoAway()?.let {
             // both directions: a server that never saw a request has nothing to answer, and the stream must end both ways
-            st.reset(Http3ErrorCode.REQUEST_CANCELLED)
-            st.stopSending(Http3ErrorCode.REQUEST_CANCELLED)
+            // (in one packet, as every abort of a request)
+            st.stopSendingAndReset(Http3ErrorCode.REQUEST_CANCELLED)
             throw it
         }
         // a CONNECT carries a tunnel: some of its data goes out even behind more urgent streams (RFC 9218 section 10.1)
