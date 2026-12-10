@@ -31,7 +31,8 @@ import kotlin.time.Duration.Companion.seconds
 class RequestAbortTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
-    private fun ByteArray.has(frame: ByteArray): Boolean = (0..size - frame.size).any { i -> frame.indices.all { this[i + it] == frame[it] } }
+    private fun ByteArray.has(frame: ByteArray): Boolean =
+        (0..size - frame.size).any { i -> frame.indices.all { this[i + it] == frame[it] } }
 
     /** H3_REQUEST_CANCELLED (0x10c) as a two-byte variable-length integer. */
     private val cancelled = byteArrayOf(0x41, 0x0c)
@@ -91,9 +92,10 @@ class RequestAbortTest {
                     release.await() // never answered
                 }
                 val body = ByteChannel()
-                val call = async(start = CoroutineStart.UNDISPATCHED) {
-                    p.client.request(http3Request("POST", "server.test", "/") { this.body = body })
-                }
+                val call =
+                    async(start = CoroutineStart.UNDISPATCHED) {
+                        p.client.request(http3Request("POST", "server.test", "/") { this.body = body })
+                    }
                 body.writeFully(ByteArray(10))
                 body.flush()
                 withTimeout(5.seconds) { accepted.await() }
@@ -103,6 +105,7 @@ class RequestAbortTest {
                 release.complete(Unit)
             }
         }
+
     /**
      * Cancelled twice, and once more after another exchange completed on the connection: the later calls find both
      * halves abandoned and change nothing (a second RESET_STREAM with another final size would be a connection error,
@@ -126,7 +129,11 @@ class RequestAbortTest {
                 assertEquals(true to true, first())
                 assertEquals(204, withTimeout(5.seconds) { p.client.request(http3Request("GET", "server.test", "/")) }.status)
                 resp.cancel()
-                assertEquals(null, p.client.session.closed.takeIf { it.isCompleted })
+                assertEquals(
+                    null,
+                    p.client.session.closed
+                        .takeIf { it.isCompleted },
+                )
                 release.complete(Unit)
             }
         }

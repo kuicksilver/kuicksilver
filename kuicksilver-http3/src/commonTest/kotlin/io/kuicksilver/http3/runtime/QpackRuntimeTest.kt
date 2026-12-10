@@ -36,6 +36,7 @@ class QpackRuntimeTest {
             q.encode(4, fields)
             assertEquals(1, asked)
         }
+
     private val dyn = http3Settings { qpack { enableDynamicTable() } }
 
     /** A runtime whose encoder-stream bytes land in [taken], each answered with the deferred [written] gives. */
@@ -83,6 +84,11 @@ class QpackRuntimeTest {
             val q = runtime(ArrayList()) { CompletableDeferred<Unit>().also { it.completeExceptionally(reason) } }
             q.onPeerSettings(4096, 16)
             val e = assertFailsWith<IllegalStateException> { q.encode(0, fields) }
-            assertSame(reason, generateSequence<Throwable>(e) { it.cause }.last { it.message == reason.message }) // coroutines may hand over a copy, the reason its cause
+            assertSame(
+                reason,
+                generateSequence<Throwable>(e) {
+                    it.cause
+                }.last { it.message == reason.message },
+            ) // coroutines may hand over a copy, the reason its cause
         }
 }

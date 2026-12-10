@@ -149,6 +149,7 @@ class RequestBodyFailureTest {
                 assertEquals(null, withTimeout(5.seconds) { resp.trailers.await() })
             }
         }
+
     /**
      * The server's side of the same rule: a response whose FIN could not be sent (here the client stopped it as `finish`
      * was about to hand the FIN over) is over, not complete. Marked complete, a client's stop or reset of it counted as
@@ -177,7 +178,11 @@ class RequestBodyFailureTest {
                 // the stop has reached the server's stream: its FIN is refused
                 awaitCondition("the client's STOP_SENDING at the server") {
                     kotlinx.coroutines.withContext(session.dispatcher) {
-                        session.activeServerRequests.values.firstOrNull()?.stream?.output?.closedCause != null
+                        session.activeServerRequests.values
+                            .firstOrNull()
+                            ?.stream
+                            ?.output
+                            ?.closedCause != null
                     }
                 }
                 stopped.complete(Unit)

@@ -338,8 +338,7 @@ class WebTransportCloseTest {
      * The same with the CONNECT stream cut short: the capsule came, its FIN did not. The stream's own reader is under the
      * grace then (its message can no longer complete); the capsule it handed on before the grace ran out is still read.
      */
-    @Test fun negative_closeCapsuleWithoutFinReadAfterTheDrainGraceKeepsItsCode() =
-        h3Test { closeCapsuleReadAfterTheGrace(fin = false) }
+    @Test fun negative_closeCapsuleWithoutFinReadAfterTheDrainGraceKeepsItsCode() = h3Test { closeCapsuleReadAfterTheGrace(fin = false) }
 
     private suspend fun CoroutineScope.closeCapsuleReadAfterTheGrace(fin: Boolean) {
         QuicPair.open(H3Fixtures.quic).useScoped { q ->

@@ -202,7 +202,14 @@ class SessionStepsTest {
                 val caller = launch(start = CoroutineStart.LAZY) { p.client.goAway() }
                 p.client.session.goAwayContextForTest = { caller.cancel() }
                 caller.start()
-                assertEquals(0L, withTimeoutOrNull(5.seconds) { p.server.goAwayReceived.filterNotNull().first() })
+                assertEquals(
+                    0L,
+                    withTimeoutOrNull(5.seconds) {
+                        p.server.goAwayReceived
+                            .filterNotNull()
+                            .first()
+                    },
+                )
             }
         }
 }
