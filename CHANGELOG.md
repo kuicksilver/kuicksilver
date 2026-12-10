@@ -101,6 +101,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   `limitedParallelism(1)`. It was taken on trust as single-threaded; on one with several threads the loop's tasks ran
   in parallel over state that has no locks. `Dispatchers.Unconfined` is now refused at bind with an
   IllegalArgumentException.
+- QUIC, BBR: a larger path MTU no longer lifts a congestion window that sits at its 4-datagram floor (RFC 8899
+  section 3 item 7: an update of the PLPMTU must not increase the window in bytes). The floor was counted in the new
+  datagram size from the next ACK on, whatever that ACK delivered; it now follows a larger size once the window has
+  grown to four such datagrams.
 - QUIC: an ACK frame with more ranges than its packet has room for carries the most recent ranges that fit (RFC 9000
   section 13.2.3). It was left out whole, so beside a large Initial token a client could send Initial packets of
   padding alone, acknowledging nothing; a packet with nothing to carry is no longer built.

@@ -172,8 +172,16 @@ internal class BbrDriver(
 
     private fun mtu(v: Int) {
         val floor = cc.minPipeCwnd
+        val window = cc.cwnd
         mss = 1200 + (v and 0x7fffffff) % (65_527 - 1200 + 1)
         cc.onMtuUpdate(mss)
+        // RFC 8899 section 3 item 7: "An update to the PLPMTU (or MPS) MUST NOT increase the congestion window measured in
+        // bytes": not at the update, and not through a floor the update raised above the window, which the next ACK would
+        // then lift the window to
+        check(cc.cwnd <= window) { "op $ops: an MTU update to $mss raised the window from $window to ${cc.cwnd}" }
+        check(cc.minPipeCwnd <= maxOf(floor, cc.cwnd)) {
+            "op $ops: an MTU update to $mss raised the window's floor from $floor to ${cc.minPipeCwnd}, above the window ${cc.cwnd}"
+        }
         if (cc.minPipeCwnd > floor) oldFloor = minOf(oldFloor, floor)
     }
 

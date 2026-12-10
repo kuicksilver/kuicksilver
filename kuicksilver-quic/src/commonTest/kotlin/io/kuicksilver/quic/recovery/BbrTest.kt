@@ -585,6 +585,73 @@ class BbrTest {
         assertEquals(bw.toDouble(), b.cc.maxBw.toDouble(), bw * 0.1)
     }
 
+    /**
+     * RFC 8899 section 3 item 7: "An update to the PLPMTU (or MPS) MUST NOT increase the congestion window measured in
+     * bytes ... Therefore, an increase in the packet size does not cause an increase in the data rate in bytes per second."
+     * A window at its 4-datagram floor (here after persistent congestion) is not lifted to four of the larger datagrams by
+     * the first ACK after the update: each ACK adds what it delivered, no more. The floor follows once the window got there.
+     */
+    @Test fun negative_aLargerDatagramSizeDoesNotLiftAWindowAtItsFloor() {
+        val cc = bbr()
+        var now = TimeMark(1_000_000_000L)
+        var pn = 0L
+
+        fun send(size: Int): SentPacket {
+            val p = SentPacket()
+            p.pn = pn++
+            p.timeSent = now
+            p.size = size
+            p.inFlight = true
+            cc.onPacketSent(now, size)
+            cc.onPacketStamped(p, now)
+            return p
+        }
+
+        fun ack(p: SentPacket) {
+            now += 20.milliseconds
+            cc.onPacketAcked(p, now)
+            cc.onAck(now, p.timeSent, p.size, 20.milliseconds, false)
+            cc.onAckProcessed(now)
+        }
+        // a first exchange, then everything in flight is lost for longer than the persistent congestion period
+        ack(send(1200))
+        val lost = List(8) { send(1200) }
+        now += 3.seconds
+        for (p in lost) cc.onPacketLost(p, now)
+        cc.onLoss(now, lost.sumOf { it.size }, lost.last().timeSent, persistentCongestion = true)
+        assertEquals(4800L, cc.cwnd, "persistent congestion: the 4-datagram minimum")
+        assertEquals(4800L, cc.minPipeCwnd)
+        cc.onMtuUpdate(9000)
+        assertEquals(4800L, cc.cwnd, "the update itself raises nothing")
+        assertEquals(4800L, cc.minPipeCwnd, "nor the floor above the window")
+        // the next ACKs: each may add what it delivered, none lifts the window to 4 x 9000
+        var window = cc.cwnd
+        repeat(3) {
+            val p = send(1200)
+            ack(p)
+            assertTrue(cc.cwnd <= window + 1200, "ACK ${it + 1} of 1200 bytes took the window from $window to ${cc.cwnd}")
+            assertTrue(cc.cwnd < 36_000L, "the window jumped to four datagrams of the new size: ${cc.cwnd}")
+            window = cc.cwnd
+        }
+        // a smaller size lowers the floor at once, as before
+        cc.onMtuUpdate(1200)
+        assertEquals(4800L, cc.minPipeCwnd)
+        cc.onMtuUpdate(1000)
+        assertEquals(4000L, cc.minPipeCwnd)
+    }
+
+    /** A window that already holds four datagrams of the new size takes that as its floor with the next ACK. */
+    @Test fun theFloorFollowsALargerDatagramSizeOnceTheWindowHoldsFourOfThem() {
+        val b = Bottleneck(bbr(), rate, rtt)
+        b.run(3.seconds)
+        assertTrue(b.cc.cwnd >= 4L * 1452, "a window in use: ${b.cc.cwnd}")
+        b.mss = 1452
+        b.cc.onMtuUpdate(1452)
+        assertEquals(4800L, b.cc.minPipeCwnd, "not before an ACK")
+        b.run(1.seconds)
+        assertEquals(4L * 1452, b.cc.minPipeCwnd)
+    }
+
     @Test fun restartingFromIdleInProbeBwPacesAtTheEstimateWithoutProbeRtt() {
         // draft section 5.4: no slow start and no line-rate burst after a quiet period, pacing at exactly BBR.bw (less the 1 % margin)
         val b = Bottleneck(bbr(), rate, rtt)
