@@ -11,6 +11,7 @@ import io.ktor.network.sockets.openWriteChannel
 import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ReaderJob
 import io.ktor.utils.io.WriterJob
+import io.ktor.utils.io.availableForRead
 import io.ktor.utils.io.cancel
 import io.ktor.utils.io.copyTo
 import io.ktor.utils.io.readBuffer
@@ -30,6 +31,7 @@ import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 import kotlinx.io.IOException
 import kotlinx.io.readByteArray
 import kotlin.coroutines.ContinuationInterceptor
@@ -103,10 +105,15 @@ class TlsHandshakeFailureCloseTest {
             peer.sendMalformedClientHello()
             peer.readAlertAndFin()
             assertFalse(peer.closed.isCompleted, "closed while the peer may still be sending: what it sends would meet a reset")
-            // what the peer sent after its flight, before it read the alert, is read and dropped
-            peer.toServer.writeFully(ByteArray(16 * 1024))
-            peer.toServer.flush()
-            assertFalse(peer.closed.isCompleted, "closed before the peer's own close")
+            // what the peer sent after its flight, before it read the alert, is read and dropped: the server runs until it
+            // waits again (a drain that stopped at the first chunk would have closed by then), and takes a second chunk too
+            repeat(2) { chunk ->
+                peer.toServer.writeFully(ByteArray(16 * 1024))
+                peer.toServer.flush()
+                testScheduler.runCurrent()
+                assertEquals(0, peer.toServer.availableForRead, "chunk $chunk was read")
+                assertFalse(peer.closed.isCompleted, "closed before the peer's own close (chunk $chunk)")
+            }
             val start = currentTime
             peer.toServer.flushAndClose()
             peer.closed.await()
@@ -205,9 +212,13 @@ class TlsHandshakeFailureCloseTest {
                     out.cancel(IOException("the handler failed"))
                     fin.await() // the alert, then the FIN
                     assertFalse(peer.closed.isCompleted, "closed while the peer may still be sending: what it sends would meet a reset")
-                    peer.toServer.writeFully(ByteArray(16 * 1024))
-                    peer.toServer.flush()
-                    assertFalse(peer.closed.isCompleted, "closed before the peer's own close")
+                    // the server has read each chunk before the look: a drain that stopped at the first would have closed
+                    repeat(2) { chunk ->
+                        peer.toServer.writeFully(ByteArray(16 * 1024))
+                        peer.toServer.flush()
+                        while (peer.toServer.availableForRead > 0) yield()
+                        assertFalse(peer.closed.isCompleted, "closed before the peer's own close (chunk $chunk)")
+                    }
                     peer.toServer.flushAndClose()
                     peer.closed.await()
                 } finally {

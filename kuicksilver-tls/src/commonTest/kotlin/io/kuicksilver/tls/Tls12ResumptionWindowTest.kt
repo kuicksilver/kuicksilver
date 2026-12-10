@@ -48,9 +48,10 @@ class Tls12ResumptionWindowTest {
     @AfterTest fun stop() = scope.cancel()
 
     /**
-     * Rotation every 4 s (explicit keys, which the library never rotates, so other tests' tickets are not touched), tickets
-     * for 2 s: renewed every half second, the chain still ends within the first ticket's lifetime (whole seconds of the
-     * session time, so between 1 and 2 s after the full handshake) and a full handshake runs. The wait between attempts lets
+     * Rotation every 8 s (explicit keys, which the library never rotates, so other tests' tickets are not touched), tickets
+     * for 4 s: renewed every quarter second, the chain still ends within the first ticket's lifetime (whole seconds of the
+     * session time, so between 3 and 4 s after the full handshake) and a full handshake runs. The first resumption has
+     * those 3 s to happen in: with a 2 s lifetime a slow host could use up the 1 s it then had and fail the control. The wait between attempts lets
      * the wall clock, which the ticket checks read, move on.
      */
     @Test fun negative_tls12SessionNotResumedPastTheFirstTicketsLifetime(): Unit =
@@ -61,8 +62,8 @@ class Tls12ResumptionWindowTest {
                     sessionTickets =
                         SessionTicketConfig(
                             listOf(ByteArray(80) { (it * 5 + 9).toByte() }),
-                            rotateEvery = 4.seconds,
-                            ticketLifetime = 2.seconds,
+                            rotateEvery = 8.seconds,
+                            ticketLifetime = 4.seconds,
                         )
                 }
             var (reused, session) = tls12(server, 0L)
@@ -73,7 +74,7 @@ class Tls12ResumptionWindowTest {
             assertNotEquals(0L, session, "a TLS 1.2 ticket was issued")
             var resumptions = 0
             var refusedAt: Duration? = null
-            while (started.elapsedNow() < 8.seconds) {
+            while (started.elapsedNow() < 16.seconds) {
                 // not a synchronization: the session's age is the condition under test, and only the wall clock ages it
                 // (OpenSSL's session time and the ticket checks read the real clock, which no test clock can move)
                 delay(250.milliseconds)
@@ -90,9 +91,9 @@ class Tls12ResumptionWindowTest {
             }
             if (session != 0L) Ksl.sessionFree(session)
             assertTrue(resumptions > 0, "control: the renewed ticket resumed at first")
-            assertNotNull(refusedAt, "the renewed TLS 1.2 tickets kept resuming for 8 s")
-            // the first refusal comes about 2 s in (plus up to 250 ms and a handshake); a chain renewed for ever resumes until 8 s
-            assertTrue(refusedAt <= 5.seconds, "the chain outlived the first ticket's 2 s lifetime: $refusedAt")
+            assertNotNull(refusedAt, "the renewed TLS 1.2 tickets kept resuming for 16 s")
+            // the first refusal comes about 4 s in (plus up to 250 ms and a handshake); a chain renewed for ever resumes until 16 s
+            assertTrue(refusedAt <= 9.seconds, "the chain outlived the first ticket's 4 s lifetime: $refusedAt")
         }
 
     /** A raw `ksl` client capped at TLS 1.2 (TlsConfig cannot cap a client there), resuming [session] when not 0. */

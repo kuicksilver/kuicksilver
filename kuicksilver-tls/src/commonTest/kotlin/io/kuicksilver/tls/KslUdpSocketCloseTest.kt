@@ -31,6 +31,7 @@ class KslUdpSocketCloseTest {
         if (!KslUdpSocket.supported) return
         val socket = KslUdpSocket.open(KslUdpSocket.encodeAddress(byteArrayOf(127, 0, 0, 1), 0), 0)
         assertTrue(socket.enterForTest())
+        var waited = kotlin.time.Duration.ZERO
         runBlocking {
             // the clock starts before the caller's stay does: a correct close then measures at least the 300 ms
             val started = TimeSource.Monotonic.markNow()
@@ -40,11 +41,14 @@ class KslUdpSocketCloseTest {
                     socket.leaveForTest()
                 }
             socket.close()
-            assertTrue(started.elapsedNow() >= 300.milliseconds, "the close did not wait for the caller inside")
+            waited = started.elapsedNow()
+            assertTrue(waited >= 300.milliseconds, "the close did not wait for the caller inside")
             leaving.join()
         }
-        // about one look per millisecond once it sleeps; a spin made millions
-        assertTrue(socket.closeLooksForTest in 1..2_000, "the close looked ${socket.closeLooksForTest} times")
+        // about one look per millisecond once it sleeps, however long the caller's leave was held up on a busy host (the
+        // bound follows the measured wait: a fixed one failed a correct close that had to wait longer); a spin made millions
+        val bound = 200 + 2 * waited.inWholeMilliseconds
+        assertTrue(socket.closeLooksForTest in 1..bound, "the close looked ${socket.closeLooksForTest} times in $waited")
     }
 
     /**

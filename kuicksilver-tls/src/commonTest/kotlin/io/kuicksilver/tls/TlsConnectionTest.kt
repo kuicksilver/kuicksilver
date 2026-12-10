@@ -1284,8 +1284,18 @@ class TlsServerTest {
                     server,
                 )
             assertIs<VerifyReason.PinMismatch>(assertFailsWith<TlsException.Verify> { withTimeout(10.seconds) { sd.await() } }.reason)
-            runCatching { withTimeout(10.seconds) { cd.await() }.close() }
-            delay(200)
+            // the client reads to the end of what the server sent (its alert): a ticket sent before the verdict would have
+            // been read, and stored, by then; closing at once could close ahead of it
+            runCatching {
+                withTimeout(10.seconds) {
+                    val c = cd.await()
+                    try {
+                        c.input.discard()
+                    } finally {
+                        c.close()
+                    }
+                }
+            }
             assertEquals(0, SessionCache.Default.size(), "TLS 1.3: no ticket reached the rejected client")
 
             val pair = ChannelPair()

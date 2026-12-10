@@ -177,6 +177,8 @@ class SocketTlsTest {
                         w.writeFully(data, 0, data.size)
                         w.flush()
                         assertContentEquals(data, withTimeout(10.seconds) { r.readExactly(data.size) }, "round $round")
+                        // what the test is named for: the second connection resumed the first one's session
+                        assertEquals(round == 1, c.tls.sessionReused, "round $round")
                     } finally {
                         c.close()
                     }

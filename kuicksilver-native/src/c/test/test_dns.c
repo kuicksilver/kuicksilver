@@ -2,9 +2,11 @@
  * SPDX-License-Identifier: Apache-2.0 */
 /* ksl_dns_query: arguments checked before any lookup, answers bounded by cap, and on Linux a real exchange with a DNS server
  * on 127.0.0.1 that this test runs. KSL_LIVE_DNS=1 also asks the system's resolver for cloudflare.com's HTTPS records. */
+#define _GNU_SOURCE 1 /* clock_gettime under -std=c11 on glibc */
 #include "test_common.h"
 
 #if defined(__linux__) && !defined(__ANDROID__)
+#include <time.h>
 #include <pthread.h>
 #include <unistd.h>
 #include <netinet/in.h>
@@ -105,10 +107,19 @@ static void dns_query_timeout_bounded(void) {
     CHECK(fake_dns_start(&f, &t, addr) == 0, "fake DNS server started");
     uint8_t out[512];
     size_t len = 0;
-    int r = ksl_dns_query("a.example", 65, addr, 200, out, sizeof out, &len); /* two tries of one second at most */
+    /* 200 ms asked of one server: below 2 s per server ksl_dns_query makes one try of 1 s (res_nquery counts in whole seconds), so
+       the call returns after about a second. The time is measured: a timeout that was ignored (glibc's default is 5 s and two
+       tries) fails here, and so does a refusal that never waited */
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    int r = ksl_dns_query("a.example", 65, addr, 200, out, sizeof out, &len);
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    long elapsed_ms = (long)(t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000;
     pthread_join(t, NULL);
     close(f.fd);
     CHECK(r == KSL_ERROR, "a server that never answers is an error");
+    CHECK(elapsed_ms < 2500, "negative: the query ended within its bound (one try of 1 s)");
+    CHECK(elapsed_ms >= 150, "and it did wait for an answer");
 }
 #endif
 

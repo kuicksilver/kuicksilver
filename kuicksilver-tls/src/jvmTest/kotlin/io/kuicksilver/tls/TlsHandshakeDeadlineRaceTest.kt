@@ -59,7 +59,10 @@ class TlsHandshakeDeadlineRaceTest {
                     yield() // throws when the deadline already fired: the run does not count
                     reached = true
                     val job = currentCoroutineContext().job
-                    while (!job.isCancelled) Thread.onSpinWait()
+                    // bounded: a deadline that never fires fails this run instead of spinning for ever
+                    val giveUp = TimeSource.Monotonic.markNow() + 30.seconds
+                    while (!job.isCancelled && giveUp.hasNotPassedNow()) Thread.onSpinWait()
+                    check(job.isCancelled) { "the handshake's deadline ($deadline) did not fire within 30 s" }
                 }
             }
             val s = async(Dispatchers.Default) { TlsConnection.server(pair.serverIn, pair.serverOut, TcpFixtures.server()) }
