@@ -41,6 +41,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -377,8 +378,9 @@ internal abstract class HttpPairSuite(
                     val r = call.await()
                     r.getOrNull()?.let { assertEquals("first;second", it) }
                     // ours ends once its last call has: no wait for idle clients; Ktor's Netty and CIO engines wait out
-                    // the grace period (3 s)
-                    withTimeout(if (serverEngine == ServerEngine.Kuicksilver) 1.seconds else 5.seconds) { stop.join() }
+                    // the grace period (3 s). The bound tells the two apart with room for a loaded machine: a stop that
+                    // takes tens of milliseconds against one that takes the 3 s
+                    withTimeout(if (serverEngine == ServerEngine.Kuicksilver) 2_500.milliseconds else 5.seconds) { stop.join() }
                     r.exceptionOrNull()
                 }
             val after = runCatching { c.get(s.url("/hello")) }

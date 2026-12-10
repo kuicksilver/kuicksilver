@@ -18,6 +18,13 @@ literal (`10.seconds`, `1500.milliseconds`, `3.5.seconds`, `2.minutes`, or a con
 `val FIN_WITHIN = 10.seconds`), or a range of two such literals (`took in 1.seconds..5.seconds`: a lower and an upper
 bound, two-sided) inside `assertTrue(...)`, `assertFalse(...)` or
 `assert(...)`, or against a plain number when the condition names a time (took, elapsed, millis, ms, nanos, time, waited).
+A timeout is a site too: in any test source, `withTimeout(...)` whose time is below 2 s (every duration literal or
+constant of the file in its first argument, `if (ours) 1.seconds else 5.seconds` included, or a plain number of
+milliseconds) is an upper bound `<` on what it waits for, a latency the test asserts on a real clock: a loaded machine
+fails it, or, where the test expects the timeout (`assertFailsWith<TimeoutCancellationException>`), passes it without the
+event having had its time. From 2 s on it bounds a wait and is no measurement. Not a site: a timeout that only makes a
+timeout (`withTimeout(1) { awaitCancellation() }`), and one on virtual time, which is one in a function that calls
+`runTest` and names no `Dispatchers.`, or in a function of `TestScope` (a receiver or a parameter).
 Verdicts:
   separated  the numbers are checked: good and bad on either side of the bound, at least twice apart, with at least 1 s
              between the bound and each of them. Not for an upper bound below 2 s, nor for one side of a two-sided window
@@ -27,8 +34,11 @@ Verdicts:
 An entry naming a site that is gone (fewer sites than its count) is a finding too. Comments and string literals are left
 out. Not seen: a comparison written as `compareTo` (`took.compareTo(x) < 0`), a bound built with `toDuration` or
 `Duration.parse`, a bound held in a local variable, a constant of another file, or computed (`timeout * 2`), the literal on the left (`5.seconds > took`), a
-bound checked otherwise than by an assertion (`if (took > x) fail()`, `withTimeout`, which bounds a wait and is no
-measurement), a clock read through a helper of another file.
+bound checked otherwise than by an assertion or `withTimeout` (`if (took > x) fail()`; `withTimeoutOrNull`, whose
+result the test looks at in its own way: an expected null is no latency; a request timeout of a client followed by a look
+at what completed), a timeout whose time is a parameter or a constant of another file, a timeout on virtual time in a
+helper that neither calls `runTest` nor names `TestScope` (it is taken for a real one: justify it), a clock read through
+a helper of another file.
 Usage: wall-bounds.py [root]   (exit 1 on any finding)
 """
 import os
@@ -53,6 +63,11 @@ CONST = re.compile(r"(?<![\w$])va[lr]\s+([A-Z][A-Z0-9_]*)\s*(?::\s*[\w.]+\s*)?=\
 LIT = r"([0-9][0-9_]*(?:\.[0-9]+)?)\s*\.\s*(milliseconds|seconds|minutes)\b"
 RANGE = re.compile(r"(?<![\w$])in\s+" + LIT + r"\s*(\.\.<?|\s+until\s+)\s*" + LIT)
 TIMEISH = re.compile(r"took|elapsed|millis|\bms\b|nanos|time|waited", re.I)
+TIMEOUT = re.compile(r"(?<![\w$])withTimeout\s*\(")
+ONLY_TIMES_OUT = re.compile(r"\s*\{\s*(?:kotlinx\.coroutines\.)?awaitCancellation\s*\(\s*\)\s*\}")
+MILLIS = re.compile(r"\s*(?:\w+\s*=\s*)?([0-9][0-9_]*)L?\s*$")
+CONSTANT = re.compile(r"(?<![\w$.])([A-Z][A-Z0-9_]*)\b(?!\s*[.(])")
+WAIT_FROM_MS = 2000  # a timeout from here on bounds a wait; below it, it asserts a latency
 BOUND = re.compile(r"^(<=|>=|<|>)\s*([0-9]+(?:\.[0-9]+)?)(ms|s|min)$")
 DURATION = re.compile(r"^([0-9]+(?:\.[0-9]+)?)(ms|s|min)$")
 NUMBERS = re.compile(r"^good\s+(\S+)\s*,\s*bad\s+(\S+)$")
@@ -78,14 +93,64 @@ def enclosing(bodies, pos):
     return inner[0] if inner else "<top>"
 
 
+def first_argument(code, start, end):
+    """The text of the first argument of the call whose arguments are code[start:end]."""
+    depth = 0
+    for i in range(start, end):
+        ch = code[i]
+        if ch in "({[":
+            depth += 1
+        elif ch in ")}]":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            return code[start:i]
+    return code[start:end]
+
+
+def on_virtual_time(code, bodies, pos):
+    """Whether the function around pos runs its timeouts on a test scheduler (see the module's text)."""
+    inner = None
+    for name, start, end in bodies:
+        if start <= pos < end and (inner is None or start >= inner[1]):
+            inner = (name, start, end)
+    if inner is None:
+        return False
+    _, start, end = inner
+    signature = code[code.rfind("fun", 0, start):start]
+    if re.search(r"\bTestScope\b", signature):
+        return True
+    body = code[start:end]
+    return bool(re.search(r"\brunTest\b", body)) and not re.search(r"\bDispatchers\s*\.", body)
+
+
+def timeout_sites(code, bodies, consts):
+    """[(line, function, "<", bound ms, False)] of the timeouts below WAIT_FROM_MS on a real clock."""
+    out = []
+    for m in TIMEOUT.finditer(code):
+        end = ks._skip_group(code, m.end() - 1)
+        arg = first_argument(code, m.end(), end - 1)
+        bounds = [float(c.group(1).replace("_", "")) * UNIT_MS[c.group(2)] for c in re.finditer(LIT, arg)]
+        plain = MILLIS.match(arg)
+        if plain:
+            bounds.append(float(plain.group(1).replace("_", "")))
+        bounds += [consts[c.group(1)] for c in CONSTANT.finditer(arg) if c.group(1) in consts]
+        if not any(ms < WAIT_FROM_MS for ms in bounds) or on_virtual_time(code, bodies, m.start()):
+            continue
+        if ONLY_TIMES_OUT.match(code, end):
+            continue
+        line = code.count("\n", 0, m.start()) + 1
+        out += [(line, enclosing(bodies, m.start()), "<", ms, False) for ms in bounds if ms < WAIT_FROM_MS]
+    return out
+
+
 def sites_of(text):
     """[(line, function, op, bound ms, two-sided)] of one Kotlin test source."""
     code = ks.blank(text)
-    if not CLOCK.search(VIRTUAL.sub(" ", code)):
-        return []
     bodies = ks.function_bodies(code)
     consts = {c.group(1): float(c.group(2).replace("_", "")) * UNIT_MS[c.group(3)] for c in CONST.finditer(code)}
-    out = []
+    out = timeout_sites(code, bodies, consts)
+    if not CLOCK.search(VIRTUAL.sub(" ", code)):
+        return out
     for m in ASSERT.finditer(code):
         end = ks._skip_group(code, m.end() - 1)
         cond = code[m.end():end - 1]

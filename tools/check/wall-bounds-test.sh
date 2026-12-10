@@ -10,6 +10,10 @@
 # whose good and bad are less than twice apart, have less than 1 s to the bound, or sit on one side of it; a separated
 # upper bound below 2 s; one side of a two-sided window judged separated; a justified entry with a short reason; a stale
 # entry, a second site of a judged bound; malformed entries (no numbers, a bad bound, an unknown verdict, twice).
+# Timeouts: a `withTimeout` below 2 s on a real clock is an unjudged upper bound (a literal, both arms of a conditional, a
+# plain number of milliseconds, a constant of the file), also in a file that reads no clock itself; one of 2 s or more, one
+# that only makes a timeout (`awaitCancellation()`), one on virtual time (a function that calls runTest, a function of
+# TestScope) and `withTimeoutOrNull` pass; a timeout in a runTest function that names a real dispatcher is a site.
 # Usage: wall-bounds-test.sh
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -96,5 +100,26 @@ allow "$A | f | <10s | 1 | fine | good 300ms, bad 30s | an unknown verdict here"
 case_ 1 "an entry with an unknown verdict" "verdict 'fine' is none of" "$A" "$UP"
 allow "$A | f | <10s | 1 | separated | good 300ms, bad 30s | first entry here" "$A | f | <10s | 1 | separated | good 300ms, bad 40s | second entry here"
 case_ 1 "two entries for one bound" "a second entry for $A | f | <10s (the first at line 1)" "$A" "$UP"
+allow
+W="$t/WTest.kt"
+wt() { printf 'package x\nclass WTest {\n    @kotlin.test.Test fun f() = runBlocking {\n        %s\n    }\n%s}\n' "$1" "${2:-}"; }
+case_ 1 "a timeout below 2 s" "$W:4 | f <1s | a wall-clock bound without numbers" "$W" "$(wt 'withTimeout(1.seconds) { job.join() }')"
+case_ 1 "a timeout below 2 s in one arm of a conditional" "| f <1s |" "$W" "$(wt 'withTimeout(if (ours) 1.seconds else 5.seconds) { job.join() }')"
+case_ 1 "a timeout of a plain number of milliseconds" "| f <500ms |" "$W" "$(wt 'withTimeout(500) { job.join() }')"
+case_ 1 "a timeout of a named plain number" "| f <1.5s |" "$W" "$(wt 'kotlinx.coroutines.withTimeout(timeMillis = 1_500L) { job.join() }')"
+case_ 1 "a timeout of a constant of the file" "| f <800ms |" "$W" "$(wt 'withTimeout(SOON) { job.join() }' '    private val SOON = 800.milliseconds
+')"
+case_ 1 "a timeout in a runTest function that names a real dispatcher" "| g <1s |" "$W" "$(printf 'package x\nclass WTest {\n    @kotlin.test.Test fun g() = runTest {\n        withContext(Dispatchers.Default) { withTimeout(1.seconds) { job.join() } }\n    }\n}\n')"
+case_ 0 "a timeout of 2 s or more bounds a wait" "0 bound(s), 0 finding(s)" "$W" "$(wt 'withTimeout(2.seconds) { job.join() }
+        withTimeout(if (ours) 2_500.milliseconds else 5.seconds) { job.join() }
+        withTimeout(30_000) { job.join() }')"
+case_ 0 "a timeout that only makes a timeout" "0 bound(s), 0 finding(s)" "$W" "$(wt 'runCatching { withTimeout(1) { awaitCancellation() } }')"
+case_ 0 "withTimeoutOrNull is not read" "0 bound(s), 0 finding(s)" "$W" "$(wt 'kotlin.test.assertNull(withTimeoutOrNull(100.milliseconds) { ch.receive() })')"
+case_ 0 "a timeout on virtual time" "0 bound(s), 0 finding(s)" "$W" "$(printf 'package x\nclass WTest {\n    @kotlin.test.Test fun g() = runTest {\n        withTimeout(1.seconds) { job.join() }\n    }\n    private suspend fun TestScope.h() = withTimeout(100.milliseconds) { job.join() }\n}\n')"
+case_ 0 "a timeout in a comment or a string" "0 bound(s), 0 finding(s)" "$W" "$(wt 'println("withTimeout(1.seconds) { }") // withTimeout(1.seconds) { }')"
+allow "$W | f | <1s | 1 | justified | good 10ms, bad 30s | the wake is local and takes a few milliseconds, a second is a hundred times that"
+case_ 0 "a justified timeout passes" "1 bound(s), 0 finding(s)" "$W" "$(wt 'withTimeout(1.seconds) { job.join() }')"
+allow "$W | f | <1.5s | 1 | separated | good 100ms, bad 30s | far apart, but below 2 s"
+case_ 1 "a timeout below 2 s judged separated" "an upper bound below 2 s is justified" "$W" "$(wt 'withTimeout(1_500.milliseconds) { job.join() }')"
 [ "$rc" = 0 ] && echo "wall-bounds-test: all passed" || echo "wall-bounds-test: FAILED" >&2
 exit $rc
