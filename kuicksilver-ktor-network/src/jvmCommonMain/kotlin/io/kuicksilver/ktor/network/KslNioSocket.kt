@@ -273,6 +273,15 @@ internal class KslNioSocket(
         // cancelled (the socket's job, or close()'s bound): nothing will drain the rest, release the descriptor; a failed writer
         // closed it already (writeLoop), since `reader` completes its job normally after a failure
         job.job.invokeOnCompletion { cause -> if (cause != null) closeDescriptor() }
+        // a close() between the check above and the assignment found no write loop to end (as in attachForReading): this
+        // one ends it. Left running, the loop waited on the application's channel for good, and the socket's job, whose
+        // child it is, never completed although the descriptor was closed
+        if (closing.get()) {
+            val e = ConnectionEndedException.LocalClose("Socket closed")
+            job.job.cancel()
+            channel.cancel(e)
+            throw e
+        }
         return job
     }
 
@@ -417,7 +426,6 @@ internal class KslNioSocket(
 }
 
 /** How long a client connection's [KslNioSocket.close] waits for the writer to drain: as long as `TlsSocket.close` waits. */
-internal val CLIENT_CLOSE_TIMEOUT: Duration = 3.seconds
 
 /** A ktor-network JVM listening socket whose accepted sockets are [KslNioSocket]s. */
 internal class KslNioServerSocket(

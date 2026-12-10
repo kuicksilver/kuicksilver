@@ -9,6 +9,7 @@ import io.ktor.network.sockets.Socket
 import io.kuicksilver.annotations.InternalKuicksilverApi
 import kotlinx.coroutines.Job
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Opens a TCP connection to [remote]: on the JVM and Android to the one address `java.net.InetSocketAddress` resolves,
@@ -72,8 +73,8 @@ public expect fun ipv6Bindable(): Boolean
  * as long as the peer takes. For the engines, which own the bound of the sockets they open: [connectTcp]'s sockets and
  * [Socket.tls] start at 3 s, [bindTcp]'s accepted sockets and [Socket.tlsServer] with none, so a server's close does not cut a
  * slow reader's last response short (whoever accepted the socket bounds it instead). Applies to a [TlsSocket] and to the
- * JVM's and Android's engine sockets; a Kotlin/Native engine socket has no bound of its own. Governs a [Socket.close] not yet
- * started: a close in progress keeps the bound it started with.
+ * engines' TCP sockets on every platform. Governs a [Socket.close] not yet started: a close in progress keeps the bound it
+ * started with.
  */
 @InternalKuicksilverApi
 public fun Socket.setCloseTimeout(timeout: Duration?) {
@@ -81,6 +82,9 @@ public fun Socket.setCloseTimeout(timeout: Duration?) {
 }
 
 internal expect fun Socket.setRawCloseTimeout(timeout: Duration?)
+
+/** The close bound a socket made by [connectTcp] starts with ([setCloseTimeout]). */
+internal val CLIENT_CLOSE_TIMEOUT: Duration = 3.seconds
 
 /**
  * A [TlsSocket]'s [Socket.close] sends everything queued and its close_notify, then waits up to 3 s for the peer's

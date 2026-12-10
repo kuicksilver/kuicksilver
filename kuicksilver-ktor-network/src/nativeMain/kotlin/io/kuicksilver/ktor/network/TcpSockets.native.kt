@@ -530,6 +530,14 @@ internal class NativeTcpSocket(
     /** Each wait for data that [ReadWait] gave up, as how long it waited (tests: the idle backoff). */
     internal val readRechecksForTest = kotlinx.coroutines.flow.MutableStateFlow<List<Duration>>(emptyList())
 
+    /**
+     * How long [close] lets the write loop drain what is queued before it drops the rest and closes the socket; null: as
+     * long as the peer takes. Owned by whoever opened the socket ([setCloseTimeout]): a connected socket starts at
+     * [CLIENT_CLOSE_TIMEOUT], an accepted one with none (a fixed bound would cut a slow reader's last response short;
+     * whoever accepted the socket bounds it). As the JVM's socket.
+     */
+    @Volatile internal var closeTimeout: Duration? = if (parent == null) CLIENT_CLOSE_TIMEOUT else null
+
     override fun close() {
         if (!closeFlag.compareAndSet(expectedValue = false, newValue = true)) return
         // ATOMIC: a socket whose job was cancelled already (a hard stop cancels the listening socket's job, whose children the
@@ -542,7 +550,18 @@ internal class NativeTcpSocket(
                 // loop cancelled (its end shuts the read side down): cancelled earlier, a close with unread received data can
                 // make the kernel drop the response's tail (Linux answers it with a reset)
                 writeChannel.load()?.let { runCatching { it.closeFromSocketClose(writerGuard) } }
-                readerJob.load()?.job?.join()
+                val drain = readerJob.load()?.job
+                val bound = closeTimeout
+                // bounded, as on the JVM: a peer that stops reading would hold the drain, and with it the descriptor, as long
+                // as it likes. Past the bound the write loop is cancelled: what is unsent in the application's channel is
+                // dropped, and the socket closes as after any writer
+                if (drain != null) {
+                    if (bound == null) {
+                        drain.join()
+                    } else if (withTimeoutOrNull(bound) { drain.join() } == null) {
+                        drain.cancel()
+                    }
+                }
             } finally {
                 // cancelled: nothing is drained any more, both loops end, and the descriptor closes once they have
                 if (!isActive) readerJob.load()?.cancel()
@@ -938,8 +957,9 @@ internal class NativeTcpSocket(
         }
 }
 
-// Kuicksilver's Native TCP socket closes once its writer has drained, with no bound of its own; TlsSocket bounds itself
-internal actual fun Socket.setRawCloseTimeout(timeout: Duration?) {}
+internal actual fun Socket.setRawCloseTimeout(timeout: Duration?) {
+    if (this is NativeTcpSocket) closeTimeout = timeout
+}
 
 internal actual fun Socket.rawBytesSent(): Long? = (this as? NativeTcpSocket)?.bytesWritten?.load()
 

@@ -1,5 +1,7 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
+@file:OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+
 package io.kuicksilver.ktor.network
 
 import io.ktor.network.selector.SelectorManager
@@ -36,6 +38,7 @@ class NativeCloseOrderTest {
                 val accepted = async { server.accept() }
                 val socket = connectTcp(selector, InetSocketAddress("127.0.0.1", (server.localAddress as InetSocketAddress).port))
                 val native = socket as NativeTcpSocket
+                socket.setCloseTimeout(null) // the order is the subject: the drain takes as long as the peer does
                 val input = socket.openReadChannel() // the read loop runs; nothing here reads it
                 val peer = withTimeout(10.seconds) { accepted.await() }
                 val peerOut = peer.openWriteChannel(autoFlush = true)
