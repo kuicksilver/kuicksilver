@@ -6348,6 +6348,7 @@ Search this page for the exact text or code you see; the table sends you to the 
 | `kuicksilverDiagnostics.fallback`, `ProtocolReason`, `FallbackReason` (every value) | [the client never uses HTTP/3](#the-ktor-client-never-uses-http3-or-stops-using-it) |
 | `EndpointStats.connectionsRefused*`, `initialsDropped`, `statelessRateLimited` | [refusals and limits](#connections-are-refused-or-dropped) |
 | `421 Misdirected Request` from the Ktor server, `"421 Misdirected Request for <host>: …"` in its debug log | [the server answers 421](#the-server-answers-421-misdirected-request) |
+| `431 Request Header Fields Too Large` from the Ktor server, "The request head has more than <n> field lines" | [the server answers 431](#the-server-answers-431-request-header-fields-too-large) |
 | a warning ending "it is not a trusted source of the PROXY protocol", `connectionRefused` with `PROXY protocol header`, a server behind a load balancer that resets every connection | [the PROXY protocol](#a-proxy-protocol-connector-resets-connections) |
 | `QuicStalledException`, `fallback = QuicStalled`, `"HTTP/3 connection stalled"` | [stalled HTTP/3 connections](#calls-fail-with-quicstalledexception-or-fall-back-with-quicstalled) |
 | `ConnectTimeoutException` on the Ktor client | [requests wait and then fail](#requests-wait-and-then-fail-with-connecttimeoutexception) |
@@ -7365,6 +7366,16 @@ internal certificate or forwards absolute `https://` targets, turn the check off
 `tlsConnector { allowMisdirectedHosts = true }` or `plainConnector { allowMisdirectedHosts = true }` (both
 `@DelicateKuicksilverApi`; `kuicksilver.connector.allowMisdirectedHosts` for the deployment port)
 ([Misdirected requests](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/server-proxies.md#misdirected-requests)). Never set it on a connector that clients reach directly.
+
+#### The server answers `431 Request Header Fields Too Large`
+
+Since 0.3.0 an HTTP/1.1 request head with more field lines than `http1 { maxFieldLines }` (100 by default) is answered
+431 with the text "The request head has more than <n> field lines", and the connection closes; the application never
+sees the request (RFC 9110 section 5.4, RFC 6585 section 5). A head larger than `http1 { maxRequestHeadSize }` (64 KiB)
+gets the same status. Browsers send a few dozen lines, so the usual cause is a client or proxy in front that adds many
+fields of its own. Raise the limit only as far as those clients need: `http1 { maxFieldLines = 200 }` (1..1,000), or
+`kuicksilver.http1.maxFieldLines` in application.conf ([Configuration](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/configuration.md)). HTTP/2 and HTTP/3 bound
+their field sections by size instead (`maxFieldSectionSize` of `http2 { settings { } }` and `http3 { settings { } }`).
 
 #### A TCP connector stops accepting
 

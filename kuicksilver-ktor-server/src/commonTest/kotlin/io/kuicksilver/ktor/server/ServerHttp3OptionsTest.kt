@@ -169,16 +169,16 @@ class ServerHttp3OptionsTest {
                 val all = generateSequence(failure) { it.cause }.toList()
                 assertTrue(all.any { "http3 { required }" in (it.message ?: "") }, "the failure names the option: $all")
                 assertTrue(all.any { reason()::class.isInstance(it) }, "and carries the reason: $all")
-                if (tcpPort != 0) {
-                    // the TCP socket bound before the UDP side failed was closed with the failed start
-                    val selector = SelectorManager(Dispatchers.IO)
-                    try {
-                        io.kuicksilver.ktor.network
-                            .bindTcp(selector, "127.0.0.1", tcpPort)
-                            .close()
-                    } finally {
-                        selector.close()
-                    }
+                // the UDP side is bound after the TCP one: the hook ran, so a TCP port was bound
+                assertTrue(tcpPort != 0, "the HTTP/3 bind was never tried")
+                // the TCP socket bound before the UDP side failed was closed with the failed start
+                val selector = SelectorManager(Dispatchers.IO)
+                try {
+                    io.kuicksilver.ktor.network
+                        .bindTcp(selector, "127.0.0.1", tcpPort)
+                        .close()
+                } finally {
+                    selector.close()
                 }
             }
         }
