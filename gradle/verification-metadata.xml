@@ -858,6 +858,7 @@
       <component group="androidx.lifecycle" name="lifecycle-runtime" version="2.6.2">
          <artifact name="lifecycle-runtime-2.6.2.module">
             <pgp value="8461EFA0E74ABAE010DE66994EB27DB2A3B88B8B"/>
+            <sha256 value="ea0131846abe1fe9dea59ac6dfe1f0fb9d8b6d600c9eff9a1fd4ad5ee5e7cbc7" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
          </artifact>
       </component>
       <component group="androidx.lifecycle" name="lifecycle-runtime" version="2.9.2">
@@ -1603,6 +1604,7 @@
       <component group="com.fasterxml" name="oss-parent" version="38">
          <artifact name="oss-parent-38.pom">
             <pgp value="6214760097DC5CFAD0175AC2C9FBAA83A8753994"/>
+            <sha256 value="c83f8f45dfdca8d0b6b3661c60b3f84780f671b12e06f91ad5d1c1a1d1f966e8" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
          </artifact>
       </component>
       <component group="com.fasterxml" name="oss-parent" version="50">
@@ -1747,6 +1749,7 @@
       <component group="com.google.auto" name="auto-parent" version="6">
          <artifact name="auto-parent-6.pom">
             <pgp value="6F7E5ACBCD02DB60DFD232E45E1F79A7C298661E"/>
+            <sha256 value="05f740c6648165db00cf618dd56c200c4725e358e6d54f5853e0bec15734ea0a" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
          </artifact>
       </component>
       <component group="com.google.auto.service" name="auto-service" version="1.1.1">
@@ -1817,11 +1820,13 @@
       <component group="com.google.crypto.tink" name="tink" version="1.7.0">
          <artifact name="tink-1.7.0.pom">
             <pgp value="4BF79B8259007B566D2FCE82296CD27F60EED12C"/>
+            <sha256 value="2aee3523715f8f2cd10b2603c8d19e561ac758310b7e2c9853946d2c5e7b4bf7" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
          </artifact>
       </component>
       <component group="com.google.dagger" name="dagger" version="2.28.3">
          <artifact name="dagger-2.28.3.pom">
             <pgp value="4F8FEC6785F611D9A712EA2734918B7D3969D2F5"/>
+            <sha256 value="265ba959a8e13c3a06133f04b539169c1018daffd4d33f53c453ab4cb386f570" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
          </artifact>
       </component>
       <component group="com.google.dagger" name="dagger" version="2.48">
@@ -1917,6 +1922,7 @@
       <component group="com.google.flatbuffers" name="flatbuffers-java" version="1.12.0">
          <artifact name="flatbuffers-java-1.12.0.pom">
             <pgp value="BCC135FC7ED8214F823D73E97FE9900F412D622E"/>
+            <sha256 value="cb226baf546260770f21e8152a6aa88ba15230d739f750df480f2a668d43e0eb" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
          </artifact>
       </component>
       <component group="com.google.guava" name="failureaccess" version="1.0.1">
@@ -1967,6 +1973,7 @@
       <component group="com.google.j2objc" name="j2objc-annotations" version="2.8">
          <artifact name="j2objc-annotations-2.8.pom">
             <pgp value="EB1B3DE71713C9EC2E87CC26EE92349AD86DE446"/>
+            <sha256 value="37f87798b18385113c918bfa9e1276fe50735ef8fa849b5800c519d54dbf11f8" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
          </artifact>
       </component>
       <component group="com.google.j2objc" name="j2objc-annotations" version="3.0.0">
@@ -2113,6 +2120,7 @@
       <component group="com.googlecode.juniversalchardet" name="juniversalchardet" version="1.0.3">
          <artifact name="juniversalchardet-1.0.3.pom">
             <pgp value="31BAE2E51D95E0F8AD9B7BCC40A3C4432BD7308C"/>
+            <sha256 value="7846399b35c7cd642a9b3a000c3e2d62d04eb37a4547b6933cc8b18bcc2f086b" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
          </artifact>
       </component>
       <component group="com.networknt" name="json-schema-validator" version="2.0.4">
@@ -2211,11 +2219,13 @@
       <component group="com.squareup" name="javapoet" version="1.13.0">
          <artifact name="javapoet-1.13.0.pom">
             <pgp value="1D0A8B5E77C678A7C724445ABF984B4145EA13F7"/>
+            <sha256 value="54a34fa8502a46bc90efdb49262600591fa80bf9a34f5a4c798311aec16ca977" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
          </artifact>
       </component>
       <component group="com.squareup" name="javawriter" version="2.5.0">
          <artifact name="javawriter-2.5.0.pom">
             <pgp value="90EE19787A7BCF6FD37A1E9180C08B1C29100955"/>
+            <sha256 value="e1abd7f1116cf5e0c59947693e2189208ec94296b2a3394c959e3511d399a7b0" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
          </artifact>
       </component>
       <component group="com.squareup" name="kotlinpoet" version="1.3.0">
@@ -2321,6 +2331,7 @@
       <component group="com.sun.activation" name="all" version="1.2.1">
          <artifact name="all-1.2.1.pom">
             <pgp value="6DD3B8C64EF75253BEB2C53AD908A43FB7EC07AC"/>
+            <sha256 value="360883bf64486ecef161b8f282f6503536dd1a670d53a0a871c8fb20170e6795" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
          </artifact>
       </component>
       <component group="com.sun.istack" name="istack-commons" version="3.0.8">
@@ -2647,6 +2658,11 @@
       <component group="io.ktor" name="ktor-client-mock-iossimulatorarm64" version="3.6.1">
          <artifact name="ktor-client-mock-iossimulatorarm64-3.6.1.module">
             <sha256 value="0f674cfe80987c3e51affd8ea47b0cf7861bf544a6b8b7f3ae3a134e1b80b42d" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
+         </artifact>
+      </component>
+      <component group="io.ktor" name="ktor-client-mock-jvm" version="3.6.1">
+         <artifact name="ktor-client-mock-jvm-3.6.1.module">
+            <sha256 value="4ab9aa4b9999d670a5e263544dd3b305d41c7e2d66b87ae3747fb9bfa7ec708e" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
          </artifact>
       </component>
       <component group="io.ktor" name="ktor-client-okhttp" version="3.6.1">
@@ -3809,26 +3825,31 @@
       <component group="org.apache" name="apache" version="13">
          <artifact name="apache-13.pom">
             <pgp value="F254B35617DC255D9344BCFA873A8E86B4372146"/>
+            <sha256 value="ff513db0361fd41237bef4784968bc15aae478d4ec0a9496f811072ccaf3841d" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
          </artifact>
       </component>
       <component group="org.apache" name="apache" version="16">
          <artifact name="apache-16.pom">
             <pgp value="0CDE80149711EB46DFF17AE421A24B3F8B0F594A"/>
+            <sha256 value="9f85ff2fd7d6cb3097aa47fb419ee7f0ebe869109f98aba9f4eca3f49e74a40e" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
          </artifact>
       </component>
       <component group="org.apache" name="apache" version="17">
          <artifact name="apache-17.pom">
             <pgp value="AE9E53FC28FF2AB1012273D0BF1518E0160788A2"/>
+            <sha256 value="398044b74b5a719326be218ae08124e5e2f3318ab5d78fe199d504efc2e0d43f" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
          </artifact>
       </component>
       <component group="org.apache" name="apache" version="18">
          <artifact name="apache-18.pom">
             <pgp value="190D5A957FF22273E601F7A7C92C5FEC70161C62"/>
+            <sha256 value="7831307285fd475bbc36b20ae38e7882f11c3153b1d5930f852d44eda8f33c17" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
          </artifact>
       </component>
       <component group="org.apache" name="apache" version="21">
          <artifact name="apache-21.pom">
             <pgp value="FA77DCFEF2EE6EB2DEBEDD2C012579464D01C06A"/>
+            <sha256 value="af10c108da014f17cafac7b52b2b4b5a3a1c18265fa2af97a325d9143537b380" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
          </artifact>
       </component>
       <component group="org.apache" name="apache" version="31">
@@ -3864,11 +3885,13 @@
       <component group="org.apache.commons" name="commons-parent" version="34">
          <artifact name="commons-parent-34.pom">
             <pgp value="D6F1BC78607808EC8E9F69437A8860944FAD5F62"/>
+            <sha256 value="3a2e69d06d641d1f3b293126dc9e2e4ea6563bf8c36c87e0ab6fa4292d04b79c" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
          </artifact>
       </component>
       <component group="org.apache.commons" name="commons-parent" version="39">
          <artifact name="commons-parent-39.pom">
             <pgp value="808D78B17A5A2D7C3668E31FBFFC9B54721244AD"/>
+            <sha256 value="87cd27e1a02a5c3eb6d85059ce98696bb1b44c2b8b650f0567c86df60fa61da7" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
          </artifact>
       </component>
       <component group="org.apache.commons" name="commons-parent" version="69">
@@ -6454,11 +6477,13 @@
       <component group="org.sonatype.oss" name="oss-parent" version="9">
          <artifact name="oss-parent-9.pom">
             <pgp value="44FBDBBC1A00FE414F1C1873586654072EAD6677"/>
+            <sha256 value="fb40265f982548212ff82e362e59732b2187ec6f0d80182885c14ef1f982827a" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
          </artifact>
       </component>
       <component group="org.tensorflow" name="tensorflow-lite-metadata" version="0.2.0">
          <artifact name="tensorflow-lite-metadata-0.2.0.pom">
             <pgp value="7440F1F7D27BAC115F953D55EB095DA7D2F6AC0E"/>
+            <sha256 value="0fe31326e83b7622cbcd9c75d467b291f01ffe3cc6e3e76651ac05a1c1c7a360" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
          </artifact>
       </component>
       <component group="org.yaml" name="snakeyaml" version="2.3">
