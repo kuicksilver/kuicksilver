@@ -1919,6 +1919,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1Test.g
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1Test.h1FallsBackToSecondAddress
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1Test.informationalResponsesAreSkipped
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1Test.keepAliveReusesConnection
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1Test.negative_aDifferingHostFieldIsNotSentAndWarnedOnce
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1Test.negative_aNonAsciiHostIsRefusedBeforeThePolicyIsAsked
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1Test.negative_aRuleForAnIpv4AddressHoldsForItsMappedLiteral
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1Test.negative_aRuleForAnIpv6AddressHoldsForEverySpellingOfIt
@@ -2739,10 +2740,12 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.seededBothFamiliesNeedNoLookupAndAreSorted
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.seededIpv4IsUsedAndIpv6StillLookedUp
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.seededIpv6AloneIsUsedOnADns64Network
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.hostFieldDiffersComparesAuthorities
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_aLowerCaseContentLengthIsSentOnce
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_aLowerCaseContentLengthNeverComesWithTransferEncoding
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_aLowerCaseContentTypeIsSentOnce
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_aLowerCaseExpectIsSentOnce
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_anApplicationsHostFieldIsNotSent
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_expectWithoutContentIsNotSent
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.SocketHostTest.altUsedHostIsBracketedForIpv6
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.SocketHostTest.ipv6LiteralLosesItsBrackets

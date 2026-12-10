@@ -114,6 +114,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - QUIC: an ACK frame with more ranges than its packet has room for carries the most recent ranges that fit (RFC 9000
   section 13.2.3). It was left out whole, so beside a large Initial token a client could send Initial packets of
   padding alone, acknowledging nothing; a packet with nothing to carry is no longer built.
+- Ktor client: a `Host` header the application set on a request is no longer sent over HTTP/1.1. The request's host
+  is its URL's on every protocol: the `Host` line of HTTP/1.1 (RFC 9112 section 3.2: it MUST be identical to the
+  target URI's authority) as the `:authority` of HTTP/2 and HTTP/3. Before, HTTP/1.1 sent the application's value
+  while HTTP/2 and HTTP/3 dropped it, so one call could reach two different virtual hosts depending on what ALPN or
+  the protocol race picked (and over TLS a host that differs from the SNI, which a strict server answers with 421).
+  A `Host` header that names another authority than the URL's is reported once per client at `Warn`. **If you relied
+  on overriding `Host` over HTTP/1.1, put the host into the URL** (and point the name at the address you want with
+  `network { dns }`).
 - Ktor client, HTTP/2: a request body is held to the `content-length` it is sent with, as over HTTP/1.1 and HTTP/3
   (RFC 9113 section 8.1.1). A body that ends early (a file that shrank, a source that closed without an error, a
   content whose `contentLength` is wrong) or has more bytes went out as a complete request: a strict server reset it

@@ -3,8 +3,10 @@
 package io.kuicksilver.ktor.client
 
 import io.ktor.client.engine.mergeHeaders
+import io.ktor.client.request.HttpRequestData
 import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
+import io.ktor.http.Url
 import io.ktor.http.content.OutgoingContent
 import io.ktor.utils.io.InternalAPI
 
@@ -39,6 +41,26 @@ internal fun mergeRequestFields(
     type?.let { block(HttpHeaders.ContentType, it) }
     length?.let { block(HttpHeaders.ContentLength, it) }
 }
+
+/**
+ * The Host field the application gave [request] when it names another authority than the request's URL, else null (no
+ * such field, or one that names the URL's authority: host names compare without regard to case, and the scheme's
+ * default port is the same as none, RFC 9110 section 4.2.3).
+ *
+ * The engine never sends such a field: a request's authority is its URL's over every protocol, the Host line of
+ * HTTP/1.1 (RFC 9112 section 3.2: "a client MUST send a field value for Host that is identical to that authority
+ * component") as the `:authority` of HTTP/2 and HTTP/3, so that one call cannot reach one virtual host over HTTP/1.1
+ * and another over HTTP/2 or HTTP/3. What this returns is only for telling the application, once.
+ */
+internal fun hostFieldDiffers(request: HttpRequestData): String? {
+    val values = request.headers.getAll(HttpHeaders.Host) ?: return null
+    val given = values.joinToString(", ").trim { it == ' ' || it == '\t' }
+    val default = ":${request.url.protocol.defaultPort}"
+    return if (given.removeSuffix(default).equals(request.url.requestAuthority(), ignoreCase = true)) null else given
+}
+
+/** The authority a request for this URL names: its host, with its port unless that is the scheme's default (RFC 9110 section 4.2.3). */
+internal fun Url.requestAuthority(): String = if (port == protocol.defaultPort) host else "$host:$port"
 
 /**
  * A 417 (Expectation Failed) answered a request that went out with `Expect: 100-continue` over HTTP/2 or HTTP/3, and the

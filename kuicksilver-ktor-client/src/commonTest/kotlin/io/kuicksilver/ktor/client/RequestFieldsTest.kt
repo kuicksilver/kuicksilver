@@ -145,4 +145,57 @@ class RequestFieldsTest {
                 assertEquals(emptyList(), h23(refused).of("expect"), "HTTP/2 and HTTP/3, $name, after a 417")
             }
         }
+
+    /**
+     * RFC 9112 section 3.2: "If the target URI includes an authority component, then a client MUST send a field value for
+     * Host that is identical to that authority component, excluding any userinfo subcomponent and its "@" delimiter".
+     * The request's authority is its URL's over every protocol: one Host line with it over HTTP/1.1, `:authority` and
+     * no `host` field over HTTP/2 and HTTP/3 (RFC 9113 section 8.3.1, RFC 9114 section 4.3.1). Before, HTTP/1.1 sent an
+     * application's Host field as given, so one call reached another virtual host over HTTP/1.1 than over HTTP/2 or
+     * HTTP/3, depending on what ALPN or the protocol race picked.
+     */
+    @Test fun negative_anApplicationsHostFieldIsNotSent() =
+        runTest {
+            for (name in listOf("Host", "host")) {
+                for (value in listOf("other.example", "127.0.0.1:8080", "127.0.0.1")) {
+                    val r = request(method = HttpMethod.Get) { headers.append(name, value) }
+                    assertEquals(listOf("127.0.0.1:8080"), h1(r).of("host"), "HTTP/1.1, $name: $value")
+                    assertEquals(emptyList(), h23(r).of("host"), "HTTP/2 and HTTP/3, $name: $value")
+                }
+            }
+            // the URL's default port is not part of the authority sent (RFC 9110 section 4.2.3)
+            val plain =
+                HttpRequestBuilder()
+                    .apply {
+                        url("http://example.test:80/")
+                        headers.append("Host", "example.test:80")
+                    }.build()
+            assertEquals(listOf("example.test"), h1(plain).of("host"))
+        }
+
+    /** Whether an application's Host field names another authority than the URL's: what the engine warns about once. */
+    @Test fun hostFieldDiffersComparesAuthorities() {
+        fun differs(
+            url: String,
+            host: String?,
+        ) = hostFieldDiffers(
+            HttpRequestBuilder()
+                .apply {
+                    url(url)
+                    host?.let { headers.append("host", it) }
+                }.build(),
+        )
+        assertEquals(null, differs("https://example.test/", null))
+        // the same authority: the case of the host and a default port make no difference (RFC 9110 section 4.2.3)
+        for (same in listOf("example.test", "EXAMPLE.test", "example.test:443", " example.test ")) {
+            assertEquals(null, differs("https://example.test/", same), same)
+        }
+        assertEquals(null, differs("https://example.test:8443/", "example.test:8443"))
+        for (other in listOf("other.test", "example.test:8443", "example.test:80", "", "example.test, example.test")) {
+            assertEquals(other.trim(), differs("https://example.test/", other), other)
+        }
+        assertEquals("example.test", differs("https://example.test:8443/", "example.test"))
+        assertEquals("[::1]:8080", differs("http://[::1]/", "[::1]:8080"))
+        assertEquals(null, differs("http://[::1]:8080/", "[::1]:8080"))
+    }
 }

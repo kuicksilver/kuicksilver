@@ -488,6 +488,35 @@ internal class KuicksilverEngine(
         super.close()
     }
 
+    /** Whether [warnHostField] has spoken: one line per engine. */
+    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+    private val hostFieldWarned = kotlin.concurrent.atomics.AtomicBoolean(false)
+
+    /**
+     * One Warn line when a request carries a Host field for another authority than its URL's ([hostFieldDiffers]): the
+     * field is not sent, over any protocol, and an application that meant to reach another virtual host would otherwise
+     * not learn why it reached the URL's.
+     */
+    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+    private fun warnHostField(data: HttpRequestData) {
+        if (hostFieldWarned.load()) return
+        val given = hostFieldDiffers(data) ?: return
+        if (!hostFieldWarned.compareAndSet(false, true)) return
+        val logger = events.logger
+        try {
+            if (!logger.isEnabled(LogLevel.Warn)) return
+            val authority = data.url.requestAuthority()
+            logger.log(
+                LogLevel.Warn,
+                "the request's Host field \"$given\" names another authority than its URL's (\"$authority\") and is not sent: " +
+                    "the Host of HTTP/1.1 and the :authority of HTTP/2 and HTTP/3 are the URL's (RFC 9112 section 3.2); put the " +
+                    "host into the URL. Logged once per client",
+            )
+        } catch (_: Throwable) {
+            // a failing logger is never the call's failure
+        }
+    }
+
     /** Tests: runs between [execute]'s first closed check and the attach of the call to the requests' job. */
     internal var beforeCallAttachForTest: (suspend () -> Unit)? = null
 
@@ -511,6 +540,7 @@ internal class KuicksilverEngine(
         // ended (WebSocketLifetime), so the cleanup after close() waits for it too
         data.attributes.put(WebSocketCallTrackKey, WebSocketCallTrack(inFlight, events, webSockets))
         events.emit("callStart") { callStart(data) }
+        warnHostField(data)
         // a new one per call, also when the request's attributes came with one (a redirect or a retry copies them): the
         // pools count their retries in it, and the response hands it out
         val diagnostics = ProtocolDiagnostics()

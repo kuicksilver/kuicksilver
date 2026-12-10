@@ -114,7 +114,9 @@ internal suspend fun writeHeaders(
         val urlString = if (overProxy) "${url.protocol.name}://$authority${normalizedUrl.fullPath}" else normalizedUrl.fullPath
 
         builder.requestLine(method, urlString, HttpProtocolVersion.HTTP_1_1.toString())
-        if (!headers.contains(HttpHeaders.Host)) builder.headerLine(HttpHeaders.Host, authority)
+        // always the target's authority (section 3.2, MUST), never a Host field of the application's: HTTP/2 and HTTP/3
+        // send the same value as `:authority` and no `host`, so the request names one host whatever protocol carries it
+        builder.headerLine(HttpHeaders.Host, authority)
 
         // never Content-Length with Transfer-Encoding (RFC 9112 section 6.2)
         if (contentLength != null && transferEncoding == null) {
@@ -130,6 +132,7 @@ internal suspend fun writeHeaders(
             // section 5.1): one line each, and never Content-Length next to Transfer-Encoding (RFC 9112 section 6.2)
             if (key.equals(HttpHeaders.ContentLength, true) || key.equals(HttpHeaders.Expect, true)) return@mergeRequestFields
             if (key.equals(HttpHeaders.TransferEncoding, true)) return@mergeRequestFields // the framing below
+            if (key.equals(HttpHeaders.Host, true)) return@mergeRequestFields // the line above
             if (ownPriority != null && key.equals("Priority", true)) return@mergeRequestFields
             // Proxy-Authorization goes only on a hop to a proxy (the CONNECT, or this absolute-form request), never on one to
             // the origin, directly or inside a tunnel (RFC 9110 section 11.7.2), as HTTP/2 and HTTP/3 drop it (HOP_BY_HOP)

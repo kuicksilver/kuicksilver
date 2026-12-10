@@ -743,6 +743,60 @@ class ClientH1Test {
             assertEquals(listOf("POST / expect=true", "POST / expect=false", "POST /next expect=true"), seen)
         }
 
+    /**
+     * An application's Host field that names another authority than the URL's is not sent (RFC 9112 section 3.2: the
+     * Host of a request is its target's authority), and the engine says so once, at Warn: the request goes to the URL's
+     * host, not to the virtual host the field names. One that names the same authority is silent.
+     */
+    @Test fun negative_aDifferingHostFieldIsNotSentAndWarnedOnce() =
+        clientTest {
+            val hosts = kotlinx.coroutines.channels.Channel<List<String>>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+            val warnings = kotlin.concurrent.atomics.AtomicReference(emptyList<String>())
+            val log =
+                object : io.kuicksilver.quic.KuicksilverLogger {
+                    override fun isEnabled(level: io.kuicksilver.quic.LogLevel) = level >= io.kuicksilver.quic.LogLevel.Warn
+
+                    override fun log(
+                        level: io.kuicksilver.quic.LogLevel,
+                        message: String,
+                        cause: Throwable?,
+                    ) {
+                        while (true) {
+                            val l = warnings.load()
+                            if (warnings.compareAndSet(l, l + message)) break
+                        }
+                    }
+                }
+            rawServerPerConnection({ _, input, output ->
+                while (true) {
+                    val head = ArrayList<String>()
+                    while (true) {
+                        val l = input.readLine(LineEnding.Lenient) ?: break
+                        if (l.isEmpty()) break
+                        head += l
+                    }
+                    if (head.isEmpty()) break
+                    hosts.send(head.filter { it.startsWith("Host:", ignoreCase = true) })
+                    output.writeStringUtf8("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                    output.flush()
+                }
+            }) { port ->
+                testClient(engine = { observability { logger = log } }).use { c ->
+                    val url = "http://127.0.0.1:$port/"
+                    assertEquals("ok", c.get(url) { header("Host", "127.0.0.1:$port") }.bodyAsText())
+                    assertEquals(listOf("Host: 127.0.0.1:$port"), hosts.receive())
+                    assertEquals(emptyList(), warnings.load(), "the same authority is no finding")
+                    repeat(2) {
+                        assertEquals("ok", c.get(url) { header("Host", "other.example") }.bodyAsText())
+                        assertEquals(listOf("Host: 127.0.0.1:$port"), hosts.receive())
+                    }
+                    val said = warnings.load()
+                    assertEquals(1, said.size, "once per client: $said")
+                    assertTrue("other.example" in said[0] && "127.0.0.1:$port" in said[0] && "Host" in said[0], said[0])
+                }
+            }
+        }
+
     /** With `Expect: 100-continue` the body goes out after the server's 100 Continue, not before. */
     @Test fun expectContinueBodyWaitsForContinue() =
         clientTest {
