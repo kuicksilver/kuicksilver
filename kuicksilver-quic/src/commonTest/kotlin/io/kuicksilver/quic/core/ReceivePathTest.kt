@@ -30,6 +30,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
@@ -493,6 +494,56 @@ class ReceivePathTest {
             assertTrue(1L in p.client.cids.peerSeqsForTest(), "peer IDs ${p.client.cids.peerSeqsForTest()}")
             assertNull(p.closedReason(p.clientEvents))
             assertNull(p.closedReason(p.serverEvents))
+        }
+    }
+
+    /**
+     * RFC 9000 section 7.2, the server's side: "A server MUST set the Destination Connection ID it uses for sending packets
+     * based on the first received Initial packet. ... if subsequent Initial packets include a different Source Connection
+     * ID, they MUST be discarded." A later Initial of the connection (right DCID, a new packet number) whose SCID differs
+     * is dropped before any key is tried: not processed, not acknowledged. The same packet with the first SCID is taken.
+     */
+    @Test fun negative_serverDiscardsInitialWithDifferentScid() {
+        val p = CorePair() // NullCryptoProvider: the header can be rewritten without breaking the packet's protection
+        p.use { _ ->
+            p.step()
+            // the server's flight is lost, so the client sends its Initial again, in a new packet, which is taken aside
+            val again = ArrayList<ByteArray>()
+            p.filterToClient = { _, _ -> false }
+            p.step()
+            val s = assertNotNull(p.server, "the server has the client's first Initial")
+            p.filterToServer = { _, bytes ->
+                if (bytes[0].toInt() and 0xf0 == 0xc0) again += bytes
+                false
+            }
+            assertTrue(p.runUntil(5.seconds) { again.isNotEmpty() }, "the client retransmitted its Initial")
+            val initial = again.first()
+            val scidAt = 6 + (initial[5].toInt() and 0xff) + 1 // flags, version, DCID length, DCID, SCID length
+            assertTrue((initial[scidAt - 1].toInt() and 0xff) >= 1, "the client's Initial has a Source Connection ID")
+            val other = initial.copyOf().also { it[scidAt] = (it[scidAt].toInt() xor 0x55).toByte() }
+
+            fun deliver(bytes: ByteArray) {
+                val b = PacketBuffer.of(bytes)
+                try {
+                    s.handleDatagram(b, bytes.size, CoreFixtures.clientAddr, Ecn.NotEct, p.now)
+                } finally {
+                    b.close()
+                }
+            }
+            val received = s.packetsReceived
+            val dropped = s.datagramsDropped
+            val sendsTo = s.remoteCid
+            deliver(other)
+            assertEquals(received, s.packetsReceived, "an Initial with another Source Connection ID is not processed")
+            assertEquals(dropped + 1, s.datagramsDropped, "it is counted as dropped")
+            assertEquals(sendsTo, s.remoteCid, "and changes nothing about where the server sends")
+            assertNull(p.closedReason(p.serverEvents), "nor does it end the connection")
+            deliver(initial)
+            assertEquals(received + 1, s.packetsReceived, "the same Initial with the first Source Connection ID is")
+            // and the handshake goes on from there
+            p.filterToClient = { _, _ -> true }
+            p.filterToServer = { _, _ -> true }
+            assertTrue(p.handshake())
         }
     }
 

@@ -265,6 +265,16 @@ internal class PacketReceiver(
             }
             return false
         }
+        // the same section for a server: "A server MUST set the Destination Connection ID it uses for sending packets based on the
+        // first received Initial packet. ... if subsequent Initial packets include a different Source Connection ID, they MUST be
+        // discarded", before any key is tried. The connection was made from that first Initial, whose SCID is the ID it sends to
+        if (c.role == TlsRole.Server && type == PacketType.Initial) {
+            val first = clientScid ?: c.remoteCid.also { clientScid = it }
+            if (!first.contentEquals(data, hv.scidOff, hv.scidLen)) {
+                c.datagramsDropped++
+                return false
+            }
+        }
         space =
             when (type) {
                 PacketType.Initial -> SpaceId.Initial
@@ -656,6 +666,12 @@ internal class PacketReceiver(
 
     /** The server's Source Connection ID taken from its first Initial (client only); later long-header packets must carry it. */
     private var peerScid: io.kuicksilver.quic.wire.ConnectionId? = null
+
+    /**
+     * Server: the Source Connection ID of the client's first Initial, taken when the first Initial is processed (the ID
+     * the connection sends to until then); later Initial packets must carry it (RFC 9000 section 7.2).
+     */
+    private var clientScid: io.kuicksilver.quic.wire.ConnectionId? = null
 
     private var lastPingOnly: TimeMark = TimeMark.NEVER
     private var pingOnlyInRtt = 0
