@@ -54,8 +54,10 @@ class RequestBodyFailureTest {
         h3Test {
             H3Pair.open().useScoped { p ->
                 val seen = CompletableDeferred<Pair<Long?, Long?>>()
+                val accepted = CompletableDeferred<Unit>()
                 launch {
                     val r = p.server.acceptRequest() as ServerRequestImpl
+                    accepted.complete(Unit)
                     val reset = resetSeenBy(r)
                     // and the client stopped our response (never sent): its half is abandoned too
                     val stopped = withTimeout(5.seconds) { r.stream.awaitSendStopped() }
@@ -65,6 +67,9 @@ class RequestBodyFailureTest {
                 val call = async { runCatching { p.client.request(http3Request("POST", "server.test", "/") { this.body = body }) } }
                 body.writeFully(ByteArray(100))
                 body.flush()
+                // the source fails once the server holds the request: a reset that beat its HEADERS would leave nothing
+                // to accept (the server drops a stream reset before it was a request)
+                withTimeout(5.seconds) { accepted.await() }
                 body.cancel(IOException("the source failed"))
                 val failure = withTimeout(5.seconds) { call.await() }.exceptionOrNull()
                 assertTrue(failure.names("the source failed"), "request failed with $failure")
@@ -81,11 +86,17 @@ class RequestBodyFailureTest {
         h3Test {
             H3Pair.open().useScoped { p ->
                 val seen = CompletableDeferred<Long?>()
-                launch { seen.complete(resetSeenBy(p.server.acceptRequest())) }
+                val accepted = CompletableDeferred<Unit>()
+                launch {
+                    val r = p.server.acceptRequest()
+                    accepted.complete(Unit)
+                    seen.complete(resetSeenBy(r))
+                }
                 val body = ByteChannel()
                 val call = async { runCatching { p.client.request(http3Request("POST", "server.test", "/") { this.body = body }) } }
                 body.writeFully(ByteArray(100))
                 body.flush()
+                withTimeout(5.seconds) { accepted.await() } // as above: the server holds the request first
                 body.cancel(CancellationException("the writer's job was cancelled"))
                 val failure = withTimeout(5.seconds) { call.await() }.exceptionOrNull()
                 assertTrue(failure is IOException, "request failed with $failure") // an IOException is no CancellationException
@@ -99,7 +110,12 @@ class RequestBodyFailureTest {
         h3Test {
             H3Pair.open().useScoped { p ->
                 val seen = CompletableDeferred<Long?>()
-                launch { seen.complete(resetSeenBy(p.server.acceptRequest())) }
+                val accepted = CompletableDeferred<Unit>()
+                launch {
+                    val r = p.server.acceptRequest()
+                    accepted.complete(Unit)
+                    seen.complete(resetSeenBy(r))
+                }
                 val body = ByteChannel()
                 val call =
                     async {
@@ -113,6 +129,8 @@ class RequestBodyFailureTest {
                         }
                     }
                 body.writeFully(ByteArray(100))
+                body.flush()
+                withTimeout(5.seconds) { accepted.await() } // as above: the server holds the request first
                 body.flushAndClose()
                 val failure = withTimeout(5.seconds) { call.await() }.exceptionOrNull()
                 assertTrue(failure.names("no trailers today"), "request failed with $failure")
