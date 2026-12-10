@@ -22,19 +22,67 @@ class QuicExceptionTest {
         assertEquals(0x06L, ft)
     }
 
-    @Test fun createCopyKeepsFieldsAndCause() {
+    @Test fun createCopyKeepsFieldsAndNamesItsOrigin() {
         val cause = IllegalStateException("boom")
         val e = QuicException.ConnectionLost.TransportClosed(0x0130L, 0L, "bad cert", byteArrayOf(1, 2), Initiator.Local, cause)
+        assertSame(cause, e.cause, "an exception that is no copy has the cause it was created with")
         val copy = e.createCopy()
         assertIs<QuicException.ConnectionLost.TransportClosed>(copy)
         assertEquals(0x0130L, copy.code)
         assertEquals("bad cert", copy.reason)
         assertEquals(Initiator.Local, copy.initiator)
-        assertSame(cause, copy.cause)
-        val r = QuicException.StreamError.Reset(4, 7, Initiator.Peer).createCopy()
-        assertIs<QuicException.StreamError.Reset>(r)
-        assertEquals(4, r.streamId)
-        assertEquals(7, r.code)
+        assertSame(e, copy.cause, "the copy's cause is the exception it was made from")
+        assertSame(cause, copy.cause?.cause, "whose cause follows in the chain")
+        assertEquals(e.message, copy.message)
+        val r = QuicException.StreamError.Reset(4, 7, Initiator.Peer)
+        val rc = r.createCopy()
+        assertIs<QuicException.StreamError.Reset>(rc)
+        assertEquals(4, rc.streamId)
+        assertEquals(7, rc.code)
+        assertSame(r, rc.cause, "also for an exception without a cause of its own")
+    }
+
+    /**
+     * Every kind of QuicException: a copy is of the same class, has the same message and names what it was made from; a
+     * copy of a copy names the copy, and none of them takes its origin for the cause it was created with (a message built
+     * from the cause, as NoViablePath's, stays what it was).
+     */
+    @Test fun negative_everyCopyNamesItsOriginAndKeepsItsMessage() {
+        val why = kotlinx.io.IOException("no route to host")
+        val all =
+            listOf<QuicException>(
+                QuicException.ConnectionLost.TransportClosed(0x0130L, 0L, "x", ByteArray(0), Initiator.Peer, why),
+                QuicException.ConnectionLost.ApplicationClosed(3, "bye", Initiator.Local),
+                QuicException.ConnectionLost.Timeout(TimeoutKind.Idle, 30.seconds),
+                QuicException.ConnectionLost.VersionNegotiation(listOf(2), listOf(1)),
+                QuicException.ConnectionLost.NoViablePath(why),
+                QuicException.ConnectionLost.NoViablePath(),
+                QuicException.ConnectionLost.StatelessReset(),
+                QuicException.ConnectionLost.ZeroRttRejected(),
+                QuicException.ConnectionLost.ServerConnectionIdChanged(true),
+                QuicException.ConnectionLost.Internal("bug", why),
+                QuicException.StreamError.Reset(4, 7, Initiator.Peer),
+                QuicException.StreamError.Stopped(4, 7, Initiator.Peer),
+                QuicException.StreamError.EarlyDataRejected(4),
+                QuicException.DatagramTooLarge(2000, 1200),
+                QuicException.DatagramUnsupported(DatagramUnsupportedReason.PeerDoesNotSupport),
+                QuicException.DontFragmentUnavailable(IpFamily.V6, "test", permanent = true),
+                QuicException.EndpointClosing(),
+            )
+        for (e in all) {
+            val own = e.cause
+            val first = e.createCopy()!!
+            val second = first.createCopy()!!
+            assertEquals(e::class, first::class, "$e")
+            assertEquals(e::class, second::class, "$e")
+            assertEquals(e.message, first.message, "$e")
+            assertEquals(e.message, second.message, "a copy of a copy of $e")
+            assertSame(e, first.cause, "$e")
+            assertSame(first, second.cause, "a copy of a copy of $e names the copy")
+            assertSame(own, e.cause, "making copies changes nothing about $e")
+            // the chain ends where the original's ended
+            assertSame(own, generateSequence<Throwable>(second) { it.cause }.first { it !is QuicException || it === e }.cause)
+        }
     }
 
     /** What a layer above attached as suppressed (a client engine's call diagnostics) survives the coroutines' copy. */

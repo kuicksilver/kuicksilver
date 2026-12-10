@@ -1126,6 +1126,7 @@ public final class io/kuicksilver/quic/QuicEndpointConfig$Companion {
 
 public abstract class io/kuicksilver/quic/QuicException : java/io/IOException, kotlinx/coroutines/CopyableThrowable {
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun getCause ()Ljava/lang/Throwable;
 }
 
 public abstract class io/kuicksilver/quic/QuicException$ConnectionLost : io/kuicksilver/quic/QuicException {

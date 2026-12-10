@@ -49,12 +49,35 @@ private fun checkCode(code: Long): Long {
 /**
  * Error model of the QUIC layer (docs/guide/quic.md, "Lifecycle and errors"). Every failure the application sees is a [QuicException]; cancellation is
  * never wrapped in one. Exceptions are copyable so coroutine machinery keeps the stack of the receiving side.
+ *
+ * A copy (`createCopy()`) has the exception it was made from as its `cause`: coroutines re-create a failure to keep the
+ * stack of the coroutine that receives it, and a closed channel throws a copy of its reason per failed operation, so the
+ * exception an application catches is seldom the one that was created where the failure was found. What that one was
+ * caused by follows it in the chain.
  */
 public sealed class QuicException(
     message: String,
     cause: Throwable? = null,
 ) : IOException(message, cause),
     CopyableThrowable<QuicException> {
+    /** The exception this one is a copy of ([copiedTo]); null for one that was created where the failure was found. */
+    private var origin: QuicException? = null
+
+    /** The exception this one was copied from, or else what it was created with. */
+    override val cause: Throwable? get() = origin ?: super.cause
+
+    /** The cause this exception was created with, whether or not it is a copy: what a copy of it is created with again. */
+    internal val ownCause: Throwable? get() = super.cause
+
+    /**
+     * Marks [copy], a new exception with this one's fields, as a copy of this one: this exception becomes its `cause`,
+     * so the stack it was created with is still told, and its suppressed exceptions go along ([withSuppressedOf]).
+     */
+    internal fun <T : QuicException> copiedTo(copy: T): T {
+        copy.origin = this
+        return copy.withSuppressedOf(this)
+    }
+
     /** The connection is gone; the same reason reaches every stream of the connection (on the JVM a copy may carry the receiving stack). */
     public sealed class ConnectionLost(
         message: String,
@@ -89,8 +112,7 @@ public sealed class QuicException(
             }
 
             /** A copy of this exception, for the coroutines stack-trace recovery. */
-            override fun createCopy(): TransportClosed =
-                TransportClosed(code, frameType, reason, wire, initiator, cause).withSuppressedOf(this)
+            override fun createCopy(): TransportClosed = copiedTo(TransportClosed(code, frameType, reason, wire, initiator, ownCause))
         }
 
         /**
@@ -110,7 +132,7 @@ public sealed class QuicException(
             }
 
             /** A copy of this exception, for the coroutines stack-trace recovery. */
-            override fun createCopy(): ApplicationClosed = ApplicationClosed(code, reason, initiator).withSuppressedOf(this)
+            override fun createCopy(): ApplicationClosed = copiedTo(ApplicationClosed(code, reason, initiator))
         }
 
         /**
@@ -124,7 +146,7 @@ public sealed class QuicException(
             public val duration: Duration,
         ) : ConnectionLost("$kind timeout after $duration") {
             /** A copy of this exception, for the coroutines stack-trace recovery. */
-            override fun createCopy(): Timeout = Timeout(kind, duration).withSuppressedOf(this)
+            override fun createCopy(): Timeout = copiedTo(Timeout(kind, duration))
         }
 
         /**
@@ -145,7 +167,7 @@ public sealed class QuicException(
                 }}, we support ${supported.map { "0x" + it.toUInt().toString(16) }}",
             ) {
             /** A copy of this exception, for the coroutines stack-trace recovery. */
-            override fun createCopy(): VersionNegotiation = VersionNegotiation(offered, supported).withSuppressedOf(this)
+            override fun createCopy(): VersionNegotiation = copiedTo(VersionNegotiation(offered, supported))
         }
 
         /**
@@ -158,13 +180,13 @@ public sealed class QuicException(
             cause: Throwable? = null,
         ) : ConnectionLost(if (cause == null) "no viable path" else "no viable path: ${cause.message}", cause) {
             /** A copy of this exception, for the coroutines stack-trace recovery. */
-            override fun createCopy(): NoViablePath = NoViablePath(cause).withSuppressedOf(this)
+            override fun createCopy(): NoViablePath = copiedTo(NoViablePath(ownCause))
         }
 
         /** A Stateless Reset from the peer (RFC 9000 section 10.3): it lost its state; the connection drains without a CONNECTION_CLOSE. */
         public class StatelessReset : ConnectionLost("stateless reset received") {
             /** A copy of this exception, for the coroutines stack-trace recovery. */
-            override fun createCopy(): StatelessReset = StatelessReset().withSuppressedOf(this)
+            override fun createCopy(): StatelessReset = copiedTo(StatelessReset())
         }
 
         /**
@@ -175,7 +197,7 @@ public sealed class QuicException(
         @ExperimentalKuicksilverApi
         public class ZeroRttRejected : ConnectionLost("0-RTT rejected") {
             /** A copy of this exception, for the coroutines stack-trace recovery. */
-            override fun createCopy(): ZeroRttRejected = ZeroRttRejected().withSuppressedOf(this)
+            override fun createCopy(): ZeroRttRejected = copiedTo(ZeroRttRejected())
         }
 
         /**
@@ -201,7 +223,7 @@ public sealed class QuicException(
                     if (resumptionOffered) "; the ClientHello offered resumption" else "",
             ) {
             /** A copy of this exception, for the coroutines stack-trace recovery. */
-            override fun createCopy(): ServerConnectionIdChanged = ServerConnectionIdChanged(resumptionOffered).withSuppressedOf(this)
+            override fun createCopy(): ServerConnectionIdChanged = copiedTo(ServerConnectionIdChanged(resumptionOffered))
         }
 
         /** A bug or an unexpected failure inside the stack: the connection is dropped silently (no CONNECTION_CLOSE leaves, the peer sees an idle timeout) and the cause is kept for the report. */
@@ -210,7 +232,7 @@ public sealed class QuicException(
             cause: Throwable? = null,
         ) : ConnectionLost(message, cause) {
             /** A copy of this exception, for the coroutines stack-trace recovery. */
-            override fun createCopy(): Internal = Internal(message ?: "", cause).withSuppressedOf(this)
+            override fun createCopy(): Internal = copiedTo(Internal(message ?: "", ownCause))
         }
     }
 
@@ -236,7 +258,7 @@ public sealed class QuicException(
             }
 
             /** A copy of this exception, for the coroutines stack-trace recovery. */
-            override fun createCopy(): Reset = Reset(streamId, code, initiator).withSuppressedOf(this)
+            override fun createCopy(): Reset = copiedTo(Reset(streamId, code, initiator))
         }
 
         /**
@@ -257,7 +279,7 @@ public sealed class QuicException(
             }
 
             /** A copy of this exception, for the coroutines stack-trace recovery. */
-            override fun createCopy(): Stopped = Stopped(streamId, code, initiator).withSuppressedOf(this)
+            override fun createCopy(): Stopped = copiedTo(Stopped(streamId, code, initiator))
         }
 
         /**
@@ -272,7 +294,7 @@ public sealed class QuicException(
             public val streamId: Long,
         ) : StreamError("stream $streamId reset: the server rejected 0-RTT") {
             /** A copy of this exception, for the coroutines stack-trace recovery. */
-            override fun createCopy(): EarlyDataRejected = EarlyDataRejected(streamId).withSuppressedOf(this)
+            override fun createCopy(): EarlyDataRejected = copiedTo(EarlyDataRejected(streamId))
         }
     }
 
@@ -288,7 +310,7 @@ public sealed class QuicException(
         public val max: Int,
     ) : QuicException("datagram of $size bytes exceeds the maximum of $max") {
         /** A copy of this exception, for the coroutines stack-trace recovery. */
-        override fun createCopy(): DatagramTooLarge = DatagramTooLarge(size, max).withSuppressedOf(this)
+        override fun createCopy(): DatagramTooLarge = copiedTo(DatagramTooLarge(size, max))
     }
 
     /**
@@ -300,7 +322,7 @@ public sealed class QuicException(
         public val reason: DatagramUnsupportedReason,
     ) : QuicException("datagrams unsupported: $reason") {
         /** A copy of this exception, for the coroutines stack-trace recovery. */
-        override fun createCopy(): DatagramUnsupported = DatagramUnsupported(reason).withSuppressedOf(this)
+        override fun createCopy(): DatagramUnsupported = copiedTo(DatagramUnsupported(reason))
     }
 
     /**
@@ -329,13 +351,13 @@ public sealed class QuicException(
                 "${if (family == null) "on any traffic" else "for ${family.label} destinations"}: $detail",
         ) {
         /** A copy of this exception, for the coroutines stack-trace recovery. */
-        override fun createCopy(): DontFragmentUnavailable = DontFragmentUnavailable(family, detail, permanent).withSuppressedOf(this)
+        override fun createCopy(): DontFragmentUnavailable = copiedTo(DontFragmentUnavailable(family, detail, permanent))
     }
 
     /** The endpoint is closing: `connect` and `accept` after [QuicEndpoint.close] throw it. */
     public class EndpointClosing : QuicException("endpoint is closing") {
         /** A copy of this exception, for the coroutines stack-trace recovery. */
-        override fun createCopy(): EndpointClosing = EndpointClosing().withSuppressedOf(this)
+        override fun createCopy(): EndpointClosing = copiedTo(EndpointClosing())
     }
 }
 

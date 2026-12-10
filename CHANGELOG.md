@@ -105,6 +105,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   section 3 item 7: an update of the PLPMTU must not increase the window in bytes). The floor was counted in the new
   datagram size from the next ACK on, whatever that ACK delivered; it now follows a larger size once the window has
   grown to four such datagrams.
+- QUIC: a copy of a `QuicException` (`createCopy()`: what coroutines' stack-trace recovery and a closed channel
+  throw) has the exception it was made from as its `cause`, so the stack where the failure was found is still told;
+  what that exception was caused by follows it in the chain. A copy had the original's cause, and the original and
+  its stack were gone.
 - QUIC: an ACK frame with more ranges than its packet has room for carries the most recent ranges that fit (RFC 9000
   section 13.2.3). It was left out whole, so beside a large Initial token a client could send Initial packets of
   padding alone, acknowledging nothing; a packet with nothing to carry is no longer built.
