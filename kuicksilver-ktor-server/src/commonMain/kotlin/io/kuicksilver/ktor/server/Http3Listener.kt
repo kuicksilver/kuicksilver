@@ -227,7 +227,7 @@ internal suspend fun KuicksilverApplicationEngine.startHttp3(
 
                             @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
                             val idle = configuration.http3.idleTimeout
-                            val idleClose = idle?.let { launch { runCatching { closeHttp3WhenIdle(conn, it, taken, open) } } }
+                            val idleClose = idle?.let { launch { runCatching { closeHttp3WhenIdle({ conn.goAway() }, it, taken, open) } } }
                             try {
                                 while (true) {
                                     val req =
@@ -327,10 +327,11 @@ internal suspend fun KuicksilverApplicationEngine.startHttp3(
  * a client that only keeps its connection alive held a place among the listener's connections for good.
  *
  * After the GOAWAY the session closes an idle connection itself (the client closes it, or the server does three seconds
- * after the final GOAWAY, `Http3Connection.goAway`); a request that crossed the first GOAWAY runs to its end.
+ * after the final GOAWAY, `Http3Connection.goAway`); a request that crossed the first GOAWAY runs to its end. [goAway]
+ * sends it (the connection's `goAway`; a test's counter).
  */
-private suspend fun closeHttp3WhenIdle(
-    conn: Http3Connection,
+internal suspend fun closeHttp3WhenIdle(
+    goAway: suspend () -> Unit,
     idle: kotlin.time.Duration,
     taken: StateFlow<Long>,
     open: StateFlow<Int>,
@@ -343,7 +344,7 @@ private suspend fun closeHttp3WhenIdle(
         withTimeoutOrNull(idle) { taken.first { it != seen } }
         if (taken.value == seen && open.value == 0) break
     }
-    conn.goAway()
+    goAway()
 }
 
 /**
