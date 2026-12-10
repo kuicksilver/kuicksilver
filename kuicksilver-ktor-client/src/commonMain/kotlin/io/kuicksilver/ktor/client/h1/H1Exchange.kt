@@ -46,6 +46,7 @@ import io.kuicksilver.io.keptCause
 import io.kuicksilver.ktor.client.HeldTransportEnd
 import io.kuicksilver.ktor.client.WEBSOCKET_CLOSE_WAIT_MILLIS
 import io.kuicksilver.ktor.client.WebSocketLifetime
+import io.kuicksilver.ktor.client.bodyLengthMismatch
 import io.kuicksilver.ktor.client.checkWebSocketUpgrade
 import io.kuicksilver.ktor.client.explicitSocketTimeoutMillis
 import io.kuicksilver.ktor.client.h3.KeptRequestBody
@@ -368,11 +369,6 @@ internal fun declaredContentLength(request: HttpRequestData): String? =
         .getUnwrapped()
         .contentLength
         ?.toString()
-
-private fun bodyLengthMismatch(
-    longer: Boolean,
-    declared: Long,
-) = IllegalStateException("The request body has ${if (longer) "more" else "fewer"} bytes than its Content-Length $declared")
 
 /**
  * Writes [body] to [channel]; returns the bytes written. With a [limit] (the Content-Length sent), at most [limit] bytes

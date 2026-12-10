@@ -29,6 +29,7 @@ import io.kuicksilver.io.keptCause
 import io.kuicksilver.ktor.client.Activity
 import io.kuicksilver.ktor.client.CallHeldBody
 import io.kuicksilver.ktor.client.ConsumedBody
+import io.kuicksilver.ktor.client.DeclaredLengthBody
 import io.kuicksilver.ktor.client.EngineEvents
 import io.kuicksilver.ktor.client.ExpectationFailedRepeat
 import io.kuicksilver.ktor.client.KuicksilverEngineConfig
@@ -230,6 +231,10 @@ internal suspend fun h2Exchange(
     val hasBody = body !is OutgoingContent.NoContent
     // the request's own priority: its DATA (RFC 9218 section 9) and the RFC 7540 signal before the server's SETTINGS (2.1.1)
     val local = localPriority(data)
+    val fields = h2Fields(data)
+    // the length the request declares: its body is held to it (RFC 9113 section 8.1.1); a value that is no number is the
+    // codec's to refuse
+    val declaredLength = if (hasBody) fields.lastOrNull { it.first == "content-length" }?.second?.toLongOrNull() else null
     val stream: H2ClientStream =
         try {
             conn.client.open(
@@ -237,7 +242,7 @@ internal suspend fun h2Exchange(
                 url.protocol.name,
                 url.authority(),
                 url.h3Path(),
-                h2Fields(data),
+                fields,
                 endStream = !hasBody,
                 urgency = local.urgency,
                 incremental = local.incremental,
@@ -318,7 +323,9 @@ internal suspend fun h2Exchange(
                         val source = bodyChannel(body, callContext, data.attributes.getOrNull(KeptRequestBodyKey))
                         if (source != null) {
                             if (body.isReplayable()) ownSource = source
-                            val counted = activity?.let { ConsumedBody(source, it) } ?: source
+                            // held to the content-length the request's head carries, as over HTTP/1.1 and HTTP/3
+                            val checked = declaredLength?.let { DeclaredLengthBody(source, it) } ?: source
+                            val counted = activity?.let { ConsumedBody(checked, it) } ?: checked
                             sender =
                                 GlobalScope
                                     .launch(callContext.minusKey(Job) + CoroutineName("kuicksilver-h2-request-body")) {

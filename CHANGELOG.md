@@ -114,6 +114,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - QUIC: an ACK frame with more ranges than its packet has room for carries the most recent ranges that fit (RFC 9000
   section 13.2.3). It was left out whole, so beside a large Initial token a client could send Initial packets of
   padding alone, acknowledging nothing; a packet with nothing to carry is no longer built.
+- Ktor client, HTTP/2: a request body is held to the `content-length` it is sent with, as over HTTP/1.1 and HTTP/3
+  (RFC 9113 section 8.1.1). A body that ends early (a file that shrank, a source that closed without an error, a
+  content whose `contentLength` is wrong) or has more bytes went out as a complete request: a strict server reset it
+  with PROTOCOL_ERROR, which the call reported as the server's failure, and a lenient one could take the cut upload as
+  whole. The call now fails with an `IllegalStateException` that names the length, the stream is reset with CANCEL,
+  and no byte past the declared length is sent.
 - Ktor client, WebSockets over HTTP/2 (RFC 8441) with `pool { coalescing }`: the handshake's `cookie` field is sent
   as a literal that is never indexed, as the fields of every other request on such a connection already are
   (RFC 7541 section 7.1, ADR-0018). The Extended CONNECT built its field list on its own and left the rule out.

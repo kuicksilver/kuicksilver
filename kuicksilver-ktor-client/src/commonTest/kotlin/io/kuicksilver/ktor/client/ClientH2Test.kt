@@ -536,6 +536,80 @@ class ClientH2Test {
             }
         }
 
+    /** A body of [bytes] that declares [length], from the application's channel or from a writer. */
+    private fun declared(
+        length: Long,
+        bytes: String,
+        writer: Boolean,
+    ): io.ktor.http.content.OutgoingContent =
+        if (writer) {
+            object : io.ktor.http.content.OutgoingContent.WriteChannelContent() {
+                override val contentLength: Long = length
+
+                override suspend fun writeTo(channel: io.ktor.utils.io.ByteWriteChannel) {
+                    channel.writeStringUtf8(bytes)
+                }
+            }
+        } else {
+            object : io.ktor.http.content.OutgoingContent.ReadChannelContent() {
+                override val contentLength: Long = length
+
+                override fun readFrom() = ByteReadChannel(bytes.encodeToByteArray())
+            }
+        }
+
+    /**
+     * A request body is held to the `content-length` it was sent with, as over HTTP/1.1 (H1FailedBodyTest) and HTTP/3
+     * (RFC 9113 section 8.1.1: a request whose content-length "does not equal the sum of the DATA frame payload lengths"
+     * is malformed, and a client must not generate one): a body that ends short, or has more, is never sent as complete.
+     * The call fails with the body's own error, the stream is reset with CANCEL, and no byte past the declared length goes
+     * out. Before, the short or long body went out with END_STREAM, and the call failed with the server's PROTOCOL_ERROR
+     * (or succeeded against a server that does not check).
+     */
+    @Test fun negative_aBodyOfAnotherLengthThanItsContentLengthIsNotSentAsComplete() =
+        clientTest {
+            val outcomes = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+            tlsH2WithSilentUdp(onRequest = { _, r ->
+                // the runtime's own check of the declared length is not what is under test: read what comes, and how it ends
+                var n = 0L
+                val end =
+                    try {
+                        n = drain(r)
+                        "ended"
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        if ((e as? Http2Exception.StreamReset)?.code == Http2ErrorCode.CANCEL) "reset with CANCEL" else "failed: $e"
+                    }
+                outcomes.send("${r.contentLength}: $end")
+                if (end == "ended") ok(r, n.toString())
+            }) { port, _ ->
+                testClient().use { c ->
+                    for (writer in listOf(false, true)) {
+                        val short = assertFails { c.post("https://127.0.0.1:$port/") { setBody(declared(5, "abc", writer)) } }
+                        assertIs<IllegalStateException>(short, "writer=$writer")
+                        assertTrue("fewer bytes than its Content-Length 5" in short.message.orEmpty(), "writer=$writer: $short")
+                        assertEquals("5: reset with CANCEL", withTimeout(10.seconds) { outcomes.receive() }, "writer=$writer")
+                        val long = assertFails { c.post("https://127.0.0.1:$port/") { setBody(declared(3, "abcdef", writer)) } }
+                        assertIs<IllegalStateException>(long, "writer=$writer")
+                        assertTrue("more bytes than its Content-Length 3" in long.message.orEmpty(), "writer=$writer: $long")
+                        assertEquals("3: reset with CANCEL", withTimeout(10.seconds) { outcomes.receive() }, "writer=$writer")
+                    }
+                    // the attack on the check: a body of exactly its length, and one without a declared length, go through
+                    assertEquals("3", c.post("https://127.0.0.1:$port/") { setBody(declared(3, "abc", writer = false)) }.bodyAsText())
+                    assertEquals("3: ended", outcomes.receive())
+                    assertEquals("0", c.post("https://127.0.0.1:$port/") { setBody(declared(0, "", writer = true)) }.bodyAsText())
+                    assertEquals("0: ended", outcomes.receive())
+                    val unknown =
+                        object : io.ktor.http.content.OutgoingContent.ReadChannelContent() {
+                            override fun readFrom() = ByteReadChannel("abcdef".encodeToByteArray())
+                        }
+                    assertEquals("6", c.post("https://127.0.0.1:$port/") { setBody(unknown) }.bodyAsText())
+                    assertEquals("-1: ended", outcomes.receive())
+                }
+            }
+        }
+
     /**
      * RFC 9113 section 8.7: a pooled connection that is lost under a reserved stream (the server fails its side: its TLS
      * layer sends internal_error, and the client's TLS layer reports the loss) never carried the request, which is
