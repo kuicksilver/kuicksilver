@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Layer rule for kuicksilver-quic (an approved deviation, ADR-0004): from kuicksilver-native only PacketBuffer and the annotations may be imported,
-# and LeakRegistry, the leak sentinel's bookkeeping of the runtime's owners (pure Kotlin, no native call; docs/process.md),
-# and SpinLock, the library's one lock for short sections of common code (pure Kotlin as well).
+# and LeakRegistry, the leak sentinel's bookkeeping of the runtime's owners (pure Kotlin, no native call; docs/process.md).
 # Copyright 2026 The Kuicksilver Authors
 # SPDX-License-Identifier: Apache-2.0
+# Also allowed: SpinLock, the library's one lock for short sections of common code (pure Kotlin as well).
 set -uo pipefail
 module="${1:-kuicksilver-quic}"; rc=0
 while IFS= read -r f; do
