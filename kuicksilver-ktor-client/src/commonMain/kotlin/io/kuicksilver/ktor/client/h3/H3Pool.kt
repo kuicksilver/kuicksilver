@@ -432,6 +432,9 @@ internal enum class H3Mark {
 
     /** Sets [io.kuicksilver.ktor.client.NoCoalescingKey]. */
     NoCoalescing,
+
+    /** Sets [ExpectationFailedKey]: the repeat after a 417 goes without the expectation. */
+    ExpectationFailed,
 }
 
 /**
@@ -457,6 +460,11 @@ internal fun h3RequestMark(
 
         H3Mark.NoCoalescing -> {
             data.attributes.put(io.kuicksilver.ktor.client.NoCoalescingKey, Unit)
+            null
+        }
+
+        H3Mark.ExpectationFailed -> {
+            data.attributes.put(ExpectationFailedKey, Unit)
             null
         }
     }
@@ -3234,7 +3242,7 @@ internal class H3Pool(
                 }
                 if (e is ExpectationFailedRepeat) {
                     // once: the request no longer expects from here on, so a second 417 is the call's answer
-                    data.attributes.put(ExpectationFailedKey, Unit)
+                    h3RequestMark(data, H3Mark.ExpectationFailed)
                     repeats++
                     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
                     diagnostics?.let { it.attempts++ }

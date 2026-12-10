@@ -147,8 +147,8 @@ published.
 | D8 `--debug`, before | 190 | 917 | 85 | | 832 to judge |
 | D8 `--debug`, after (2026-12-01) | 191 | 886 | 84 | 15 | 787 |
 
-The debug row is as of 2026-12-01. At this commit `tools/check/art7-loops.debug.lock` lists 812 sites in 186 methods
-(1345 call instructions), after the lock changes of 2026-12-02 to 2026-12-04.
+The debug row is as of 2026-12-01. At this commit `tools/check/art7-loops.debug.lock` lists 800 sites in 185 methods
+(1334 call instructions), after the lock changes of 2026-12-02 to 2026-12-10.
 
 "Before" is the tree this audit started from (`4214a86e1`), scanned by the final check without the app stub; with the
 stub R8 also keeps the listener's calls, which the fixes below take out of the loops.
@@ -162,7 +162,7 @@ all of them in its failure path:
 | --- | --- |
 | the listener's `retry` and `connectionReleased`, the logger's `isEnabled` and `log` | fixed: the listener and the logger change class from engine to engine; they are called in `EngineEvents.deliver` now |
 | `Throwable.getCause` (the cause walks `echRejectionIn`, `resumedServerCidChange`, the stall check) | fixed: the loop reads an `H3FailureFacts` that `h3FailureFacts` computes once per failure |
-| `Attributes.getOrNull`, `put`, `contains` and what they inline (`AttributesJvmBase.getMap`, `Map.get`, `Map.put`) | fixed: the diagnostics and the WebSocket flag are read before the loop (the engine sets both before the request reaches the pool and changes neither during it); the loop's other reads and writes go through `h3RequestMark` |
+| `Attributes.getOrNull`, `put`, `contains` and what they inline (`AttributesJvmBase.getMap`, `Map.get`, `Map.put`) | fixed: the diagnostics and the WebSocket flag are read before the loop (the engine sets both before the request reaches the pool and changes neither during it); the loop's other reads and writes go through `h3RequestMark` (the 417 repeat's `ExpectationFailedKey` too, 2026-12-10) |
 | `Set.contains` (`conn in retryOffered`) | fixed, then `one-class java.util.LinkedHashSet`: the set held `emptySet()` until the first change and a `LinkedHashSet` after; it holds a `LinkedHashSet` from the start |
 | `H3Entry.release`'s `released` lambda | fixed: `::noteReleased` was made at two places (two classes); the entry calls its pool now |
 | `Deferred.isCompleted`, `getCompleted` | `one-class kotlinx.coroutines.CompletableDeferredImpl`: `H3Session.closed` and the QUIC connection's `closed` are both `CompletableDeferred()` |
@@ -177,7 +177,7 @@ all of them in its failure path:
 output and 131 in R8's, so ART 7 does not inline it, and the client's consumer rules keep an app's R8 from inlining it into
 its one caller. Every value is the one the loop computed before, from the same exception and the same connection end
 (read only for a failure that is no cancellation, as before). `h3RequestMark` reads the WebSocket lifetime or sets the
-GOAWAY or no-coalescing mark, at the same points as before; it is over 32 code units too, kept by the same block.
+GOAWAY, no-coalescing or expectation-failed mark, at the same points as before; it is over 32 code units too, kept by the same block.
 
 ### The qlog writer
 
@@ -188,7 +188,7 @@ inlining them back (R8 9.3 does without them).
 
 ### The debug dex
 
-The 812 listed sites (787 on 2026-12-01) are what an application's debug build on API 24/25 runs, and what the device tests run. By call, as of 2026-12-01:
+The 800 listed sites (787 on 2026-12-01) are what an application's debug build on API 24/25 runs, and what the device tests run. By call, as of 2026-12-01:
 `java.util` collections and iterators (310), coroutines (`Channel`, `Job`, `Deferred`, `CoroutineContext`, selects,
 flows: 170), the channels of Ktor and kotlinx.io (81), unboxing (`Number`: 62, one class each), Kuicksilver's own types
 (50), lambdas (`Function0` to `Function3`: 54) and 60 others (field updaters, pools, sockets). A debug build does not run
