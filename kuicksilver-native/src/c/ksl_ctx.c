@@ -101,7 +101,7 @@ static void keylog_cb(const SSL *ssl, const char *line) {
     if (!s || !s->owner->keylog)
         return;
     size_t l = strlen(line);
-    /* what the caller has not drained is bounded: every key update adds a line, the peer's as well, for the life of the session */
+    /* the lines the caller has not drained are bounded (KSL_KEYLOG_MAX) */
     if (l + 2 > KSL_KEYLOG_MAX || s->keylog_len > KSL_KEYLOG_MAX - (l + 2))
         return;
     if (s->keylog_len + l + 2 > s->keylog_cap) {

@@ -433,8 +433,6 @@ internal class KslNioSocket(
     @Volatile internal var afterAbortChannelEndForTest: (() -> Unit)? = null
 }
 
-/** How long a client connection's [KslNioSocket.close] waits for the writer to drain: as long as `TlsSocket.close` waits. */
-
 /** A ktor-network JVM listening socket whose accepted sockets are [KslNioSocket]s. */
 internal class KslNioServerSocket(
     private val delegate: ServerSocket,

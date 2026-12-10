@@ -62,11 +62,11 @@ public object KslDns {
     internal var queryForTest: ((name: String, type: Int, server: ByteArray?, timeoutMs: Int) -> ByteArray?)? = null
 
     /**
-     * The records of type [type] of [name] within [timeout] (the wait for one of the [MAX_CONCURRENT] slots included): [KslDnsAnswer.Records] empty when there are none, null when the
-     * lookup failed, timed out or cannot be made here. [server] (`KslConst.UDP_ADDR_LEN` bytes) asks that resolver instead of
-     * the system's (tests; Linux IPv4, Windows IPv4 on port 53). The blocking call runs on [Dispatchers.IO]; a caller that
-     * stops waiting (its timeout, its cancellation) leaves it to end on its own (Windows takes no timeout), still counted
-     * against [MAX_CONCURRENT].
+     * The records of type [type] of [name] within [timeout], the wait for one of the [MAX_CONCURRENT] slots included:
+     * [KslDnsAnswer.Records] empty when there are none, null when the lookup failed, timed out or cannot be made here.
+     * [server] (`KslConst.UDP_ADDR_LEN` bytes) asks that resolver instead of the system's (tests; Linux IPv4, Windows
+     * IPv4 on port 53). The blocking call runs on [Dispatchers.IO]; a caller that stops waiting (its timeout, its
+     * cancellation) leaves it to end on its own (Windows takes no timeout), still counted against [MAX_CONCURRENT].
      */
     public suspend fun query(
         name: String,
