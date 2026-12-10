@@ -73,6 +73,7 @@ import kotlin.concurrent.Volatile
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -472,8 +473,12 @@ class ClientSseTest {
         private val stream: Long,
         private val released: suspend () -> Unit,
     ) : QlogSink {
-        /** Whether the FIN was seen and the server held: false means the qlog no longer matches [FIN] and nothing was held. */
-        @Volatile var engaged = false
+        /**
+         * Whether a received packet carried a FIN (`"fin":true`) that [FIN] did not read: the qlog's format changed, and the
+         * hold could no longer engage. The hold itself need not engage: a FIN the client never sent (the cancel came first,
+         * in "Send") or one that was lost leaves the reset due anyway (RFC 9000 section 3.1).
+         */
+        @Volatile var unreadFin = false
 
         override fun open(
             odcidHex: String,
@@ -481,8 +486,10 @@ class ClientSseTest {
         ): QlogTrace =
             object : QlogTrace {
                 override fun write(record: String) {
-                    if ("packet_received" in record && FIN.findAll(record).any { it.groupValues[1].toLong() == stream }) {
-                        engaged = true
+                    if ("packet_received" !in record) return
+                    val fins = FIN.findAll(record).toList()
+                    if (fins.size != FIN_TRUE.findAll(record).count()) unreadFin = true
+                    if (fins.any { it.groupValues[1].toLong() == stream }) {
                         runBlocking { withTimeoutOrNull(5.seconds) { released() } }
                     }
                 }
@@ -652,7 +659,7 @@ class ClientSseTest {
                     }
                 }
                 // a qlog format change would leave the race open again, silently
-                held?.let { assertTrue(it.engaged, "the server's qlog never showed the FIN of stream $stream") }
+                held?.let { assertFalse(it.unreadFin, "the server's qlog has a FIN that the test no longer reads") }
             } finally {
                 c.close()
             }
@@ -1016,5 +1023,6 @@ class ClientSseTest {
         val STOP_OR_RESET =
             Regex("\"frame_type\":\"(reset_stream|reset_stream_at|stop_sending)\",\"stream_id\":(\\d+),\"error_code\":(\\d+)")
         val FIN = Regex("\"frame_type\":\"stream\",\"stream_id\":(\\d+),\"offset\":\\d+,\"length\":\\d+,\"fin\":true")
+        val FIN_TRUE = Regex("\"fin\":true")
     }
 }
