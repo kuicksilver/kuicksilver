@@ -73,6 +73,9 @@ class ClientH3StallTest {
         val fallbacks = Channel<Throwable>(Channel.UNLIMITED)
         val marked = AtomicInt(0)
 
+        /** One per [altSvcMarkedBroken]: the mark may be the pool's monitor's, made after the call that stalled returned. */
+        val markedEvents = Channel<Unit>(Channel.UNLIMITED)
+
         override fun fallback(
             request: io.ktor.client.request.HttpRequestData,
             cause: Throwable,
@@ -85,6 +88,7 @@ class ClientH3StallTest {
             alternative: String,
         ) {
             marked.addAndFetch(1)
+            markedEvents.trySend(Unit)
         }
     }
 
@@ -247,6 +251,9 @@ class ClientH3StallTest {
                             .getOrNull()
                             ?.stall(),
                     )
+                    // the mark is the request's or the pool's monitor's, whichever claimed the stall first (Stall.claim); the
+                    // monitor's can land after the call returned, so its event is waited for, not read at once
+                    withTimeout(5.seconds) { heard.markedEvents.receive() }
                     assertEquals(1, heard.marked.load())
                     val engine = engineOf(c)
                     assertTrue(engine.brokenAltSvc.isBroken("https://127.0.0.1:${s.port}", "127.0.0.1:${s.port}"))
