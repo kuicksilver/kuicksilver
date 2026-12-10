@@ -492,6 +492,11 @@
             <sha256 value="36cf32dd7160b86d501a0f9004c9407b0275d6d59753206432889271ec185627" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
          </artifact>
       </component>
+      <component group="androidx.compose.runtime" name="runtime-desktop" version="1.7.0">
+         <artifact name="runtime-desktop-1.7.0.module">
+            <sha256 value="0811db42406174bee682606d340d14e7e84e9c4d576d0ac6bef17601cc4790c8" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
+         </artifact>
+      </component>
       <component group="androidx.compose.runtime" name="runtime-iosarm64" version="1.12.1">
          <artifact name="runtime-iosarm64-1.12.1.module">
             <sha256 value="69c114c67ff439d394f47ec193540ecef10cf8b78e7cf652667965e0982a12b0" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
@@ -550,6 +555,11 @@
       <component group="androidx.compose.runtime" name="runtime-saveable-android" version="1.9.2">
          <artifact name="runtime-saveable-android-1.9.2.module">
             <sha256 value="63b8da3a3b743a6c5e5c0732650319e2e33a3aefab0be2133634a3fa75015745" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
+         </artifact>
+      </component>
+      <component group="androidx.compose.runtime" name="runtime-saveable-desktop" version="1.7.0">
+         <artifact name="runtime-saveable-desktop-1.7.0.module">
+            <sha256 value="1743735da40e39b36a2ac1593a10e9d385e8eec8142a67a72a7cb4b1eae9bda2" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
          </artifact>
       </component>
       <component group="androidx.compose.runtime" name="runtime-saveable-iosarm64" version="1.12.1">
@@ -2653,6 +2663,11 @@
       <component group="io.ktor" name="ktor-client-mock" version="3.6.1">
          <artifact name="ktor-client-mock-3.6.1.module">
             <sha256 value="67bb4a176c0b9a4158ebca659de87f9eb97c045aca6fc7a0e4a3d5c40131e91f" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
+         </artifact>
+      </component>
+      <component group="io.ktor" name="ktor-client-mock-iosarm64" version="3.6.1">
+         <artifact name="ktor-client-mock-iosarm64-3.6.1.module">
+            <sha256 value="35f76affff75218a931414abeaa7fa980f3d76afc3bacba58de22e6d4d70fd2b" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
          </artifact>
       </component>
       <component group="io.ktor" name="ktor-client-mock-iossimulatorarm64" version="3.6.1">
@@ -5032,6 +5047,11 @@
             <sha256 value="6e3d3c8d2a375393d64395882ac80c9c3a44e90008801a34fd99a13cbcc96bfd" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
          </artifact>
       </component>
+      <component group="org.jetbrains.kotlin" name="compose-group-mapping" version="2.4.20">
+         <artifact name="compose-group-mapping-2.4.20.pom">
+            <sha256 value="2fba7c50bc1933a70f6ed6d8d3b574a8e97d86912c28caa96fe7ce648a87eb48" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
+         </artifact>
+      </component>
       <component group="org.jetbrains.kotlin" name="fus-statistics-gradle-plugin" version="2.4.0">
          <artifact name="fus-statistics-gradle-plugin-2.4.0.module">
             <sha256 value="bd10954108b8738137edbcd7bcbe6d8dc993eb0c6dcefa806873cfb76e580cc0" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
@@ -6389,6 +6409,11 @@
             <sha256 value="cf861ef1e745d57154af79ae14df340ed5341e5dcd0157cefcd2eb7f1aa05c57" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
          </artifact>
       </component>
+      <component group="org.ow2.asm" name="asm" version="9.9.1">
+         <artifact name="asm-9.9.1.pom">
+            <sha256 value="aca68dee9ba2f6cd90ffde728efdc7e3ebfcf59f3f41fbfe248d2d01d5b866af" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
+         </artifact>
+      </component>
       <component group="org.ow2.asm" name="asm-analysis" version="9.9">
          <artifact name="asm-analysis-9.9.pom">
             <sha256 value="909f24a710c728e0e5d643ec0b4834a63cb3d30022100d583d5dd6a26e35cda6" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
@@ -6402,6 +6427,11 @@
       <component group="org.ow2.asm" name="asm-tree" version="9.9">
          <artifact name="asm-tree-9.9.pom">
             <sha256 value="d01788ed8e6e8e24acaf6cb4a7bdcc2733416252faa00232959e3e2e9df1bf44" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
+         </artifact>
+      </component>
+      <component group="org.ow2.asm" name="asm-tree" version="9.9.1">
+         <artifact name="asm-tree-9.9.1.pom">
+            <sha256 value="67fee446ba512871300738f0f956f61a500a852f6861ff70f0a3c7bf0c0fa405" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
          </artifact>
       </component>
       <component group="org.ow2.asm" name="asm-util" version="9.9">
