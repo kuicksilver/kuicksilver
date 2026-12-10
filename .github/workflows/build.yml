@@ -221,6 +221,27 @@ jobs:
         # so does a request a repository refused (429, 5xx) or could not answer, and a file of a found module that its repository
         # lacks (asked of no other, and recorded as missing in the cache), so that no partial cache is saved below
         run: $G --max-workers=2 -I tools/check/resolve-all.init.gradle.kts -Pkuicksilver.resolveAll.strict=true --continue :build-logic:ksResolveAll ksResolveAll
+      - name: 'check: the samples resolve with verification on, and every signed .pom and .module is pinned'
+        # Gradle takes a signature it cannot fetch (--offline, a 404, 429 or 5xx, one not cached for the repository that serves
+        # the file) as none and then wants a checksum (runs 47201334437, 48373054716, 48644146020), so every signed .pom and
+        # .module carries a SHA-256 besides its key (tools/check/pin-metadata.py, CONTRIBUTING.md "Dependency verification").
+        # The samples this workflow builds on Linux resolve here with verification on (their dependencies and plugin class
+        # paths, the Plugin Portal's included), so their files are in the cache saved below too; then the root build and those
+        # samples list what they resolve, offline from that cache (an eager ksResolveAll under a --dry-run of
+        # --write-verification-metadata), and pin-metadata.py --check checks each listed .pom and .module without a pin against
+        # its .asc and the keyring and fails on it: pin it as CONTRIBUTING.md says. compose-demo and ios are built on macOS
+        # (tools/ci/local-matrix.sh, the apple jobs) and are not resolved here.
+        run: |
+          samples="http3-server kq-cli realtime-telemetry webtransport-chat"
+          init="$PWD/tools/check/resolve-all.init.gradle.kts"
+          for s in $samples; do
+            $G --max-workers=2 -p "samples/$s" -I "$init" -Pkuicksilver.resolveAll.strict=true --continue ksResolveAll
+          done
+          dry=(--offline --max-workers=2 -I "$init" -Pkuicksilver.resolveAll.eager=true --write-verification-metadata sha256 --dry-run help)
+          ./gradlew "${dry[@]}"
+          lists=(gradle/verification-metadata.dryrun.xml)
+          for s in $samples; do ./gradlew -p "samples/$s" "${dry[@]}"; lists+=("samples/$s/gradle/verification-metadata.dryrun.xml"); done
+          python3 -I tools/check/pin-metadata.py --check gradle/verification-metadata.xml "${lists[@]}"
       - name: 'gradle-deps: is this dependency set saved already'
         id: saved
         if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
