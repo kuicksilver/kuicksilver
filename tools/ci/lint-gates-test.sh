@@ -73,8 +73,9 @@ list=$(bash "$here/lint-gates.sh" --list) || { echo "FAIL: lint-gates.sh --list"
 groups=$(awk '{ print $1 }' <<< "$list" | awk '!seen[$0]++' | sort)
 code() { sed -e 's/^[[:space:]]*#.*$//' -e 's/[[:space:]]#[[:space:]].*$//' "$1"; }   # without comments
 # held in variables: grep -q ending a pipe early would fail its writer under pipefail
-# the lint job only: other jobs run some negative controls of the list beside their builds (ar-diff-test.sh)
-wf_code=$(code "$wf" | awk '/^  [A-Za-z0-9_-]+:[[:space:]]*$/ { injob = ($1 == "lint:") } injob'); lm_code=$(code "$lm")
+# the lint job, and the gradle-deps job for the group that needs Gradle's BouncyCastle (deps): other jobs run some negative
+# controls of the list beside their builds (ar-diff-test.sh)
+wf_code=$(code "$wf" | awk '/^  [A-Za-z0-9_-]+:[[:space:]]*$/ { injob = ($1 == "lint:" || $1 == "gradle-deps:") } injob'); lm_code=$(code "$lm")
 called=$(printf '%s\n' "$wf_code" | grep -F 'tools/ci/lint-gates.sh' | grep -oE -- '--group [a-z0-9-]+' | awk '{ print $2 }' | sort -u)
 if [ "$groups" = "$called" ]; then ok "build.yml calls every group of the list, and only those"
 else echo "FAIL: groups of lint-gates.sh and those build.yml calls differ:"; diff <(echo "$groups") <(echo "$called") | sed 's/^/  | /'; rc=1; fi

@@ -288,8 +288,9 @@ commit as the code it records, so the change is in the diff a reviewer reads.
 The list of these checks, and of the other cheap checks of the lint job (the negative controls, fixture and stub tests,
 the generated tables and pages, links, SPDX headers, shell syntax and shellcheck), is kept once, in
 [`tools/ci/lint-gates.sh`](../tools/ci/lint-gates.sh): each step of the CI lint job runs one group of it
-(`--group <name>`), and so do steps 3 and 4 of the local gate, so they cannot drift apart. It needs no Gradle and no
-network, runs every check of the chosen groups even after one failed, prints one line per check (the output of a failed
+(`--group <name>`), and so do steps 3 and 4 of the local gate, so they cannot drift apart (the group `deps`, the negative
+controls of `pin-metadata.py`, needs the BouncyCastle jars of the Gradle distribution and runs in the `gradle-deps` job
+instead). It needs no Gradle and no network, runs every check of the chosen groups even after one failed, prints one line per check (the output of a failed
 one too) and ends with the list of the failed ones. `tools/ci/lint-gates.sh --fast` runs the documentation references
 and the checks of the table below (about half a minute), which is worth running before every commit; without options it
 runs every group (a few minutes), which is worth running before a push. `--list` prints the checks without running them;

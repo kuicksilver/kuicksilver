@@ -242,6 +242,10 @@ jobs:
           lists=(gradle/verification-metadata.dryrun.xml)
           for s in $samples; do ./gradlew -p "samples/$s" "${dry[@]}"; lists+=("samples/$s/gradle/verification-metadata.dryrun.xml"); done
           python3 -I tools/check/pin-metadata.py --check gradle/verification-metadata.xml "${lists[@]}"
+      - name: 'check: pin-metadata.py negative controls'
+        # its signature checks need java and the BouncyCastle jars of the Gradle distribution, which this job has and the lint
+        # job (no Gradle) does not (tools/ci/lint-gates.sh, group deps)
+        run: bash tools/ci/lint-gates.sh --verbose --group deps
       - name: 'gradle-deps: is this dependency set saved already'
         id: saved
         if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
