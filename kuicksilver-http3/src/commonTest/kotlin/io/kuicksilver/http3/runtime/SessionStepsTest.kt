@@ -61,23 +61,27 @@ class SessionStepsTest {
     /**
      * RFC 9114 section 4.1.1: "When a server abandons a response after partial processing, it SHOULD abort its response
      * stream with the error code H3_REQUEST_CANCELLED". A handler cancelled inside `respond` (the engine stops it when the
-     * client abandons, its own timeout) abandons the response: [cancelAt] cancels it at a point of the step.
+     * client abandons, its own timeout) abandons the response: [cancelAt] cancels it at a point of the step, and [held]
+     * says, once the handler ended, whether a hold the test placed was gone through.
      */
-    private fun respondCancelled(cancelAt: (H3Session, cancel: () -> Unit) -> Unit) =
-        h3Test {
-            H3Pair.open().useScoped { p ->
-                val session = p.server.session
-                val call = async { runCatching { p.client.request(get("/")) } }
-                val req = withTimeout(5.seconds) { p.server.acceptRequest() }
-                val handler = launch(start = CoroutineStart.LAZY) { req.respond(200) }
-                cancelAt(session) { handler.cancel() }
-                handler.start()
-                withTimeout(5.seconds) { handler.join() }
-                assertTrue(handler.isCancelled, "respond was cancelled")
-                awaitCondition("the request leaving the session's books") { nothingRegistered(session) }
-                assertCancelledByServer(withTimeout(5.seconds) { call.await() })
-            }
+    private fun respondCancelled(
+        held: () -> Boolean = { true },
+        cancelAt: (H3Session, cancel: () -> Unit) -> Unit,
+    ) = h3Test {
+        H3Pair.open().useScoped { p ->
+            val session = p.server.session
+            val call = async { runCatching { p.client.request(get("/")) } }
+            val req = withTimeout(5.seconds) { p.server.acceptRequest() }
+            val handler = launch(start = CoroutineStart.LAZY) { req.respond(200) }
+            cancelAt(session) { handler.cancel() }
+            handler.start()
+            withTimeout(5.seconds) { handler.join() }
+            assertTrue(handler.isCancelled, "respond was cancelled")
+            assertTrue(held(), "the caller was held until its step was over")
+            awaitCondition("the request leaving the session's books") { nothingRegistered(session) }
+            assertCancelledByServer(withTimeout(5.seconds) { call.await() })
         }
+    }
 
     @Test fun negative_respondCancelledAfterItsHeadersAbandonsTheResponse() =
         respondCancelled { session, cancel -> session.afterResponseHeadersForTest = { cancel() } }
@@ -87,11 +91,17 @@ class SessionStepsTest {
      * there): waiting on a finished step hands back its writer without looking at the caller's cancellation, and the
      * response is abandoned all the same.
      */
-    @Test fun negative_respondCancelledBeforeItWaitsForItsFinishedStepAbandonsTheResponse() =
-        respondCancelled { session, cancel ->
+    @Test fun negative_respondCancelledBeforeItWaitsForItsFinishedStepAbandonsTheResponse() {
+        var held = false
+        respondCancelled({ held }) { session, cancel ->
             session.afterResponseHeadersForTest = { cancel() }
-            session.stepLaunchedForTest = { step -> withContext(NonCancellable) { step.join() } }
+            session.stepLaunchedForTest = { step ->
+                withContext(NonCancellable) { step.join() }
+                // the wait after this hook is the one on a finished step: this caller got here cancelled
+                held = true
+            }
         }
+    }
 
     /** Cancelled as the writer is handed back: the caller never gets it, so nobody else could end the response. */
     @Test fun negative_respondCancelledAsItReturnsAbandonsTheResponse() =
