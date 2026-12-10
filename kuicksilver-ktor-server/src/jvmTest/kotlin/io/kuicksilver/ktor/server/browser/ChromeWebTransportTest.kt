@@ -96,7 +96,14 @@ class ChromeWebTransportTest {
                     tlsServer({
                         http3 { webTransport { enabled = true } }
                         observability { qlog = probe }
-                        if (lbChange) http3 { endpoint { loadBalancer = QuicLbConfig(1, LB_SERVER_ID, 4, lbKeys[0], MemoryNonceReservation()) } }
+                        if (lbChange) {
+                            http3 {
+                                endpoint {
+                                    loadBalancer =
+                                        QuicLbConfig(1, LB_SERVER_ID, 4, lbKeys[0], MemoryNonceReservation())
+                                }
+                            }
+                        }
                     }) {
                         routing {
                             get("/wt/index.html") { call.respondText(page, ContentType.Text.Html) }
@@ -148,7 +155,10 @@ class ChromeWebTransportTest {
                             webTransport("/wt/server-close") { session -> session.close(9, "server-bye") }
                         }
                     }
-                if (lbChange) changeLoadBalancer = { server.engine.updateLoadBalancer(QuicLbConfig(2, LB_SERVER_ID, 4, lbKeys[1], MemoryNonceReservation())) }
+                if (lbChange) {
+                    changeLoadBalancer =
+                        { server.engine.updateLoadBalancer(QuicLbConfig(2, LB_SERVER_ID, 4, lbKeys[1], MemoryNonceReservation())) }
+                }
                 var profile: File? = null
                 var process: Process? = null
                 // Ctrl-C or a stopped Gradle daemon must not leave the browser running

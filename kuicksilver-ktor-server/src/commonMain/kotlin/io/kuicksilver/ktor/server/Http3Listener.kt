@@ -320,7 +320,7 @@ internal suspend fun KuicksilverApplicationEngine.startHttp3(
 }
 
 /**
- * GOAWAY for an HTTP/3 connection without a request for [idle] (`http3 { idleTimeout }`), as [closeWhenIdle] sends it on
+ * GOAWAY for an HTTP/3 connection without a request for [idle] (`http3 { idleTimeout }`), as `closeWhenIdle` sends it on
  * HTTP/2. [taken] counts the requests the engine accepted and [open] those whose handler has not ended, a WebSocket, a
  * WebTransport session and a CONNECT-UDP tunnel among them: a request that arrives restarts the count, and one that is
  * open, however old, is not idleness. QUIC's own idle timeout does not do this: every packet restarts it, a PING too, so
@@ -337,9 +337,11 @@ private suspend fun closeHttp3WhenIdle(
 ) {
     while (true) {
         open.first { it == 0 }
-        // a monotonic count: a request that starts and ends within the wait restarts it too
+        // a monotonic count: a request that starts and ends within the wait restarts it too. The count is read again
+        // after the wait, not taken from its result: a request that arrived as the deadline fired is a request
         val seen = taken.value
-        if (withTimeoutOrNull(idle) { taken.first { it != seen } } == null && open.value == 0) break
+        withTimeoutOrNull(idle) { taken.first { it != seen } }
+        if (taken.value == seen && open.value == 0) break
     }
     conn.goAway()
 }

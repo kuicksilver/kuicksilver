@@ -25,7 +25,8 @@ import kotlin.test.assertTrue
  */
 @OptIn(InternalAPI::class)
 class DeclaredLengthOutputTest {
-    private fun ByteChannel.buffered(): Long = runCatching { (this as io.ktor.utils.io.ByteReadChannel).readBuffer }.getOrNull()?.let { (it as kotlinx.io.Buffer).size } ?: 0
+    private fun ByteChannel.buffered(): Long =
+        runCatching { (this as io.ktor.utils.io.ByteReadChannel).readBuffer }.getOrNull()?.let { (it as kotlinx.io.Buffer).size } ?: 0
 
     @Test fun exactLengthInSeveralFlushesEndsCleanly() =
         runTest {

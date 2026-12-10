@@ -187,9 +187,13 @@ private suspend fun KuicksilverApplicationEngine.bindTcpAndUdp(
             last = e
         }
     }
-    val noPair = "no TCP + UDP pair free on one port number after $EPHEMERAL_PAIR_ATTEMPTS attempts ($last)"
-    http3RequiredFailure(null, IllegalStateException(noPair, last))?.let { throw it }
-    log.warn("HTTP/3 is not served: $noPair")
+    http3RequiredFailure(
+        null,
+        IllegalStateException("no TCP + UDP pair free on one port number after $EPHEMERAL_PAIR_ATTEMPTS attempts", last),
+    )?.let { throw it }
+    log.warn(
+        "HTTP/3 is not served: no TCP + UDP pair free on one port number after $EPHEMERAL_PAIR_ATTEMPTS attempts ($last)",
+    )
     return bindTcp(selector, l.config.host, l.config.port) to null
 }
 

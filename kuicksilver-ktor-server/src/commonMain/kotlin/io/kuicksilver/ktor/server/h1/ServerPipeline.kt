@@ -589,7 +589,13 @@ internal fun CoroutineScope.startH1Pipeline(
                 onUndeliveredElement = { response -> response.cancel(IOException("Response was not delivered")) },
             )
         val input =
-            HeadLimitedInput(connection.input, maxHeadBytes, allowBareLf = allowBareLf, maxLineBytes = maxLineBytes, maxFieldLines = maxFieldLines)
+            HeadLimitedInput(
+                connection.input,
+                maxHeadBytes,
+                allowBareLf = allowBareLf,
+                maxLineBytes = maxLineBytes,
+                maxFieldLines = maxFieldLines,
+            )
         // completed when a request body timed out: the connection ends after that request
         val bodyTimedOut = Job()
         // responses handed to the writer and not yet written: the deadline of the next request head starts at zero

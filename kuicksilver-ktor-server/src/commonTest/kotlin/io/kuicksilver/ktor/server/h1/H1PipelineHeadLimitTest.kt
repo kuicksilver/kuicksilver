@@ -160,7 +160,8 @@ class H1PipelineHeadLimitTest {
     /** Exactly the limit is served (Host counts as a line); one line more is 431, whatever the names and however short the head. */
     @Test fun fieldLinesAtTheLimitAreServed() =
         runTest {
-            fun head(lines: Int) = "GET / HTTP/1.1\r\nHost: s\r\n" + (2..lines).joinToString("") { "X-$it: v\r\n" } + "Connection: close\r\n\r\n"
+            fun head(lines: Int) =
+                "GET / HTTP/1.1\r\nHost: s\r\n" + (2..lines).joinToString("") { "X-$it: v\r\n" } + "Connection: close\r\n\r\n"
             // Host, X-2..X-99 and Connection: 100 lines
             assertEquals(OK, exchange(pipeline(), head(DEFAULT_MAX_FIELD_LINES - 1)))
             val over = exchange(pipeline(), head(DEFAULT_MAX_FIELD_LINES))

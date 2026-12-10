@@ -400,12 +400,22 @@ class GuideSamplesTest {
             val serverConfig = QuicServerConfig.Builder(tlsServerConfig).build()
             val keyBytes = KslCrypto.randomBytes(16)
             val nextKeyBytes = KslCrypto.randomBytes(16)
-            val reservation = io.kuicksilver.quic.endpoint.QuicLbFixtures.memoryReservation() // a guide reader brings a durable one (an fsync'd file per key)
-            val nextReservation = io.kuicksilver.quic.endpoint.QuicLbFixtures.memoryReservation()
+            val reservation =
+                io.kuicksilver.quic.endpoint.QuicLbFixtures
+                    .memoryReservation() // a guide reader brings a durable one (an fsync'd file per key)
+            val nextReservation =
+                io.kuicksilver.quic.endpoint.QuicLbFixtures
+                    .memoryReservation()
             // guide:quic:load-balancer
             val lbKey = KslQuicCrypto.newLoadBalancerKey(keyBytes) // wipes keyBytes; the endpoint takes its own copy
             val lb =
-                QuicLbConfig(configId = 1, serverId = byteArrayOf(0x31, 0x44, 0x1a), nonceLength = 4, key = lbKey, nonceReservation = reservation)
+                QuicLbConfig(
+                    configId = 1,
+                    serverId = byteArrayOf(0x31, 0x44, 0x1a),
+                    nonceLength = 4,
+                    key = lbKey,
+                    nonceReservation = reservation,
+                )
             val behindLb =
                 quicEndpointConfig {
                     server = serverConfig

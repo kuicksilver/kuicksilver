@@ -387,7 +387,10 @@ class ServerH1Test {
                     }
                 }
             // the host is asked, not the server: its start failing is this test's failure
-            if (!ipv6Loopback()) return@serverTest io.kuicksilver.ktor.server.contract.skipTest("needs an IPv6 loopback")
+            if (!ipv6Loopback()) {
+                return@serverTest io.kuicksilver.ktor.server.contract
+                    .skipTest("needs an IPv6 loopback")
+            }
             server.startSuspend(false)
             try {
                 val port =
@@ -414,7 +417,10 @@ class ServerH1Test {
                         port = 0
                     }
                 }) { routing { get("/") { call.respondText("reached") } } }
-            if (!ipv6Loopback()) return@serverTest io.kuicksilver.ktor.server.contract.skipTest("needs an IPv6 loopback")
+            if (!ipv6Loopback()) {
+                return@serverTest io.kuicksilver.ktor.server.contract
+                    .skipTest("needs an IPv6 loopback")
+            }
             server.startSuspend(false)
             try {
                 val port =

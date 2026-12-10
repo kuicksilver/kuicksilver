@@ -1015,7 +1015,12 @@ class LoopGroupTest {
                     val loop0 = group.loopForTest(0)
                     val caller = kotlinx.coroutines.CompletableDeferred<kotlinx.coroutines.Job>()
                     loop0.afterLbCommitForTest = { caller.getCompleted().cancel() }
-                    val job = launch { group.updateLoadBalancer(QuicLbConfig(3, byteArrayOf(1, 2, 3, 4), 4, QuicLbFixtures.key(), QuicLbFixtures.reservation())) }
+                    val job =
+                        launch {
+                            group.updateLoadBalancer(
+                                QuicLbConfig(3, byteArrayOf(1, 2, 3, 4), 4, QuicLbFixtures.key(), QuicLbFixtures.reservation()),
+                            )
+                        }
                     caller.complete(job)
                     job.join()
                     group.fanOutForTest?.join()
@@ -1121,7 +1126,9 @@ class LoopGroupTest {
                     }
                     blocked.await()
                     // returns while loop 1 is stuck: the fan-out runs in the group's scope, not in the caller
-                    group.updateLoadBalancer(QuicLbConfig(3, byteArrayOf(1, 2, 3, 4), 4, QuicLbFixtures.key(), QuicLbFixtures.reservation()))
+                    group.updateLoadBalancer(
+                        QuicLbConfig(3, byteArrayOf(1, 2, 3, 4), 4, QuicLbFixtures.key(), QuicLbFixtures.reservation()),
+                    )
                     // the fan-out gives loop 1 up after its timeout, though loop 1 is still stuck (it waits off the loop)
                     assertNotNull(group.fanOutForTest).join()
                     assertTrue(!moved.isCompleted, "loop 1 has not moved yet")

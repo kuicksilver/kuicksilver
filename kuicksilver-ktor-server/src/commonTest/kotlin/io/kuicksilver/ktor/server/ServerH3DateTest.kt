@@ -133,7 +133,12 @@ class ServerH3DateTest {
             try {
                 h3(port) { c ->
                     val r = withTimeout(10.seconds) { c.request(http3Request("GET", "server.test", "/own")) }
-                    assertEquals(listOf(own), r.headers.fields.filter { it.first == "date" }.map { it.second })
+                    assertEquals(
+                        listOf(own),
+                        r.headers.fields
+                            .filter { it.first == "date" }
+                            .map { it.second },
+                    )
                 }
             } finally {
                 server.stop(100, 500)
@@ -164,7 +169,11 @@ class ServerH3DateTest {
                     assertDateNow(stream.headers, "the WebSocket's 200")
                     stream.reset(io.kuicksilver.http3.Http3ErrorCode.REQUEST_CANCELLED)
 
-                    val wt = http3Request("CONNECT", "server.test", "/wt") { headers = Http3Headers(listOf("origin" to "https://server.test")) }
+                    val wt =
+                        http3Request("CONNECT", "server.test", "/wt") {
+                            headers =
+                                Http3Headers(listOf("origin" to "https://server.test"))
+                        }
                     val session = withTimeout(10.seconds) { c.webTransport(wt) }
                     assertDateNow(session.headers, "the WebTransport session's 200")
                     session.close(0, "done")

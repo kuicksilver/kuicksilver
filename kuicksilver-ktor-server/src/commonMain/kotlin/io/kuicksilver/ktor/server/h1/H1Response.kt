@@ -340,10 +340,14 @@ internal class H1Response(
         // a sender MUST NOT send Content-Length in a message that contains Transfer-Encoding (RFC 9112 section 6.2): an
         // application's Content-Length on content Ktor frames with `chunked` goes, the coding frames the body
         if (headersBuilder.contains(HttpHeaders.TransferEncoding)) headersBuilder.remove(HttpHeaders.ContentLength)
-        // one length, on one line: lines that disagree fail the response before its head goes out ([declaredLength]), and
-        // lines that agree become one (RFC 9110 section 8.6: a sender does not repeat the field)
-        if (!tunnelRefused) {
-            declaredLength()?.let { if (headersBuilder.getAll(HttpHeaders.ContentLength)!!.size > 1) headersBuilder[HttpHeaders.ContentLength] = it.toString() }
+        // a response with content says one length, on one line: lines that disagree fail it before its head goes out
+        // ([declaredLength]), and lines that agree become one (RFC 9110 section 8.6: a sender does not repeat the field). A
+        // response without content keeps its fields as the application set them (a HEAD response's length is the GET's)
+        if (!hasNoContent()) {
+            val length = declaredLength()
+            if (length != null && headersBuilder.getAll(HttpHeaders.ContentLength).orEmpty().size > 1) {
+                headersBuilder[HttpHeaders.ContentLength] = length.toString()
+            }
         }
         // a server that sends the "close" option MUST initiate the close after this response and MUST NOT process any
         // further request on the connection (RFC 9112 section 9.6); a 101 hands the connection to the new protocol
@@ -486,7 +490,12 @@ internal class H1Response(
         if (headersBuilder.contains(HttpHeaders.TransferEncoding)) return null
         val lines = headersBuilder.getAll(HttpHeaders.ContentLength).orEmpty()
         if (lines.isEmpty()) return null
-        val length = lines.first().trim().toLongOrNull()?.takeIf { it >= 0 }
+        val length =
+            lines
+                .first()
+                .trim()
+                .toLongOrNull()
+                ?.takeIf { it >= 0 }
         if (length == null || lines.any { it.trim() != lines.first().trim() }) {
             refuseWrongLength(IllegalStateException("the response's Content-Length lines $lines do not say one length"))
         }

@@ -95,7 +95,17 @@ internal object QuicLbFixtures {
         sid: ByteArray = SID,
         plaintext: Boolean = false,
         keyHex: String = KEY,
-    ) = if (plaintext) QuicLbConfig(configId, sid, 4, null, plainReservation) else QuicLbConfig(configId, sid, 4, key(keyHex), reservation(keyHex))
+    ) = if (plaintext) {
+        QuicLbConfig(
+            configId,
+            sid,
+            4,
+            null,
+            plainReservation,
+        )
+    } else {
+        QuicLbConfig(configId, sid, 4, key(keyHex), reservation(keyHex))
+    }
 
     fun endpointConfig(
         lb: QuicLbConfig?,

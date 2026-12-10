@@ -10,11 +10,13 @@ import io.ktor.network.sockets.openWriteChannel
 import io.ktor.server.application.Application
 import io.ktor.server.engine.connector
 import io.ktor.server.response.header
+import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytes
 import io.ktor.server.response.respondBytesWriter
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
+import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writeStringUtf8
@@ -75,6 +77,17 @@ class ServerH1ContentLengthTest {
             get("/bytes-short") {
                 call.response.header(HttpHeaders.ContentLength, "10")
                 call.respondBytes(ByteArray(3) { 'd'.code.toByte() })
+            }
+            get("/bytes-same") {
+                call.response.header(HttpHeaders.ContentLength, "3")
+                call.respondBytes(ByteArray(3) { 'e'.code.toByte() })
+            }
+            // a response without content keeps the length the application gave it: a HEAD says what the GET would
+            route("/head-length", io.ktor.http.HttpMethod.Head) {
+                handle {
+                    call.response.header(HttpHeaders.ContentLength, "1234")
+                    call.respond(io.ktor.http.HttpStatusCode.OK)
+                }
             }
             get("/next") {
                 nextCalls.incrementAndFetch()
@@ -202,6 +215,26 @@ class ServerH1ContentLengthTest {
                 assertEquals(3, Regex("HTTP/1.1 200 OK\r\n").findAll(got).count(), got)
                 assertTrue("\r\n\r\nabcdefHTTP/1.1 200 OK" in got, got)
                 assertTrue(got.endsWith("next"), got)
+            }
+        }
+
+    /**
+     * The application's own Content-Length next to Ktor's for the same bytes: one line goes out, and the connection goes
+     * on. A response without content is left as it was: the application's length of a HEAD response stays, and it is no
+     * failure that Ktor's `Content-Length: 0` for empty content stands next to it.
+     */
+    @Test fun aLengthSaidTwiceGoesOutOnce() =
+        serverTest {
+            server { port ->
+                val (got, failure) = withTimeout(20.seconds) { exchange(port, get("/bytes-same") + get("/next", close = true)) }
+                assertEquals(null, failure)
+                assertEquals(1, Regex("Content-Length: 3\r\n").findAll(got.substringBefore("\r\n\r\n")).count(), got)
+                assertTrue(got.endsWith("next"), got)
+                val head = "HEAD /head-length HTTP/1.1\r\nHost: s\r\n\r\n"
+                val (h, headFailure) = withTimeout(20.seconds) { exchange(port, head + get("/next", close = true)) }
+                assertEquals(null, headFailure)
+                assertTrue("Content-Length: 1234\r\n" in h.substringBefore("\r\n\r\n"), h)
+                assertTrue(h.endsWith("next"), "the connection went on after the HEAD: $h")
             }
         }
 

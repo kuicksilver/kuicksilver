@@ -80,7 +80,10 @@ class ServerHttp3OptionsTest {
             } finally {
                 a.stop(100, 500)
             }
-            val (b, portB) = tlsServer(configure = { http3 { altSvcMaxAge = 5.minutes } }) { routing { get("/") { call.respondText("ok") } } }
+            val (b, portB) =
+                tlsServer(
+                    configure = { http3 { altSvcMaxAge = 5.minutes } },
+                ) { routing { get("/") { call.respondText("ok") } } }
             try {
                 assertTrue(rawHttp(portB, get).contains("Alt-Svc: h3=\":$portB\"; ma=300\r\n"))
             } finally {
@@ -123,7 +126,14 @@ class ServerHttp3OptionsTest {
         }
         assertEquals(65_535, config { http3 { altSvcPort = 65_535 } }.http3.altSvcPort)
         assertEquals(1, config { http3 { altSvcPort = 1 } }.http3.altSvcPort)
-        for (bad in listOf(kotlin.time.Duration.ZERO, (-1).seconds, kotlin.time.Duration.INFINITE, 1500.let { kotlin.time.Duration.parse("1.5s") })) {
+        for (bad in listOf(
+            kotlin.time.Duration.ZERO,
+            (-1).seconds,
+            kotlin.time.Duration.INFINITE,
+            1500.let {
+                kotlin.time.Duration.parse("1.5s")
+            },
+        )) {
             assertFailsWith<IllegalArgumentException>("altSvcMaxAge = $bad") { config { http3 { altSvcMaxAge = bad } } }
         }
         assertEquals(1.seconds, config { http3 { altSvcMaxAge = 1.seconds } }.http3.altSvcMaxAge)
@@ -198,7 +208,10 @@ class ServerHttp3OptionsTest {
                         }
                     }) { routing { get("/") { call.respondText("ok") } } }.first.stop(100, 500)
                 }
-            assertTrue(generateSequence(disabled) { it.cause }.any { it is IllegalArgumentException && "enabled" in (it.message ?: "") }, "$disabled")
+            assertTrue(
+                generateSequence(disabled) { it.cause }.any { it is IllegalArgumentException && "enabled" in (it.message ?: "") },
+                "$disabled",
+            )
             val plainOnly =
                 assertFails {
                     val server =
@@ -212,7 +225,13 @@ class ServerHttp3OptionsTest {
                     server.startSuspend(false)
                     server.stop(100, 500)
                 }
-            assertTrue(generateSequence(plainOnly) { it.cause }.any { it is IllegalArgumentException && "TLS connector" in (it.message ?: "") }, "$plainOnly")
+            assertTrue(
+                generateSequence(plainOnly) { it.cause }.any {
+                    it is IllegalArgumentException &&
+                        "TLS connector" in (it.message ?: "")
+                },
+                "$plainOnly",
+            )
         }
 
     /** Where HTTP/3 is served, `required` changes nothing. */
@@ -220,7 +239,11 @@ class ServerHttp3OptionsTest {
         h3ServerTest {
             val (server, port) = tlsServer(configure = { http3 { required = true } }) { routing { get("/") { call.respondText("ok") } } }
             try {
-                assertTrue(server.engine.http3Status.single().served)
+                assertTrue(
+                    server.engine.http3Status
+                        .single()
+                        .served,
+                )
                 assertTrue(rawHttp(port, get).contains("Alt-Svc: h3=\":$port\"; ma=86400"))
             } finally {
                 server.stop(100, 500)

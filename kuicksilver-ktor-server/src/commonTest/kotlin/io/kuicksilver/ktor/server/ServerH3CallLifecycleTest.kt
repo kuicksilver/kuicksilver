@@ -197,7 +197,10 @@ class ServerH3CallLifecycleTest {
                     // the response ends the stream: HEADERS, the fixed text, FIN
                     val frames = withTimeout(10.seconds) { rawFrames(st.input.readFullBody()) }
                     assertEquals(1L, frames.first().first, "a HEADERS frame first: ${frames.map { it.first }}")
-                    assertTrue(frames.any { it.first == 0L && it.second.decodeToString() == "Request Timeout" }, "${frames.map { it.first }}")
+                    assertTrue(
+                        frames.any { it.first == 0L && it.second.decodeToString() == "Request Timeout" },
+                        "${frames.map { it.first }}",
+                    )
                     // and the connection serves the next request
                     val r = withTimeout(10.seconds) { c.request(http3Request("GET", "server.test", "/")) }
                     assertEquals(200, r.status)
@@ -260,7 +263,10 @@ class ServerH3CallLifecycleTest {
                 }
                 // and one that never sent a request at all
                 h3(port, keepAlive = true) { c ->
-                    assertNotNull(withTimeout(10.seconds) { c.goAwayReceived.first { it != null } }, "no GOAWAY for a connection without requests")
+                    assertNotNull(
+                        withTimeout(10.seconds) { c.goAwayReceived.first { it != null } },
+                        "no GOAWAY for a connection without requests",
+                    )
                 }
             } finally {
                 server.stop(100, 500)
@@ -302,7 +308,11 @@ class ServerH3CallLifecycleTest {
                     st.input.readFullBody()
                 }
                 h3(port, keepAlive = true) { c ->
-                    val wt = http3Request("CONNECT", "server.test", "/wt") { headers = Http3Headers(listOf("origin" to "https://server.test")) }
+                    val wt =
+                        http3Request("CONNECT", "server.test", "/wt") {
+                            headers =
+                                Http3Headers(listOf("origin" to "https://server.test"))
+                        }
                     val session = withTimeout(10.seconds) { c.webTransport(wt) }
                     assertNull(withTimeoutOrNull(3.seconds) { c.goAwayReceived.first { it != null } }, "GOAWAY under an open session")
                     session.close(0, "done")

@@ -205,7 +205,10 @@ class ManualWebTransportServer {
                     if (ps == null) "none yet" else "$ps unknown=${ps.unknown.entries.joinToString { (k, v) -> "0x${k.toString(16)}=$v" }}"
                 }
         }
-        if (lbChange) changeLoadBalancer = { server.engine.updateLoadBalancer(QuicLbConfig(2, LB_SERVER_ID, 4, lbKeys[1], MemoryNonceReservation())) }
+        if (lbChange) {
+            changeLoadBalancer =
+                { server.engine.updateLoadBalancer(QuicLbConfig(2, LB_SERVER_ID, 4, lbKeys[1], MemoryNonceReservation())) }
+        }
         runBlocking {
             server.startSuspend(wait = false)
             try {
