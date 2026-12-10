@@ -27,6 +27,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /** `ksl_dns_query` through [KslDns]: the bound on lookups at once, the answer forms, and real lookups where they can run. */
@@ -57,6 +58,43 @@ class KslDnsTest {
             release.countDown()
             withTimeout(10.seconds) { calls.awaitAll() }
             assertEquals(KslDns.MAX_CONCURRENT + 1, entered.get())
+        }
+
+    /**
+     * The wait for a slot is inside the caller's timeout: with every slot held by a lookup that hangs, one more query
+     * answers null at its own timeout instead of waiting for as long as the resolver takes. Its place in the queue goes
+     * with it: once the held lookups end, every slot is free again.
+     */
+    @Test fun negative_aQueryWaitingForASlotEndsAtItsTimeout(): Unit =
+        runBlocking {
+            val release = CountDownLatch(1)
+            val entered = AtomicInteger()
+            val allIn = CompletableDeferred<Unit>()
+            KslDns.queryForTest = { _, _, _, _ ->
+                if (entered.incrementAndGet() == KslDns.MAX_CONCURRENT) allIn.complete(Unit)
+                release.await()
+                byteArrayOf()
+            }
+            val held =
+                List(KslDns.MAX_CONCURRENT) {
+                    async(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) { KslDns.query("a.example", 65, 60.seconds) }
+                }
+            try {
+                withTimeout(10.seconds) { allIn.await() }
+                val started = kotlin.time.TimeSource.Monotonic.markNow()
+                // twice, and one of them cancelled by its caller: neither leaves a permit taken
+                assertNull(withTimeout(10.seconds) { KslDns.query("b.example", 65, 300.milliseconds) })
+                assertNull(withTimeout(10.seconds) { KslDns.query("b.example", 65, 1.milliseconds) })
+                assertNull(kotlinx.coroutines.withTimeoutOrNull(100.milliseconds) { KslDns.query("b.example", 65, 60.seconds) })
+                assertTrue(started.elapsedNow() < 8.seconds, "waited ${started.elapsedNow()}")
+                assertEquals(KslDns.MAX_CONCURRENT, entered.get(), "none of them reached the resolver")
+            } finally {
+                release.countDown()
+            }
+            withTimeout(10.seconds) { held.awaitAll() }
+            withTimeout(10.seconds) { while (KslDns.inFlightForTest != 0) kotlinx.coroutines.yield() }
+            KslDns.queryForTest = { _, _, _, _ -> byteArrayOf() }
+            assertIs<KslDnsAnswer.Records>(withTimeout(10.seconds) { KslDns.query("c.example", 65, 5.seconds) })
         }
 
     @Test fun negative_hangingLookupIsLeftBehindAtTheTimeout() =

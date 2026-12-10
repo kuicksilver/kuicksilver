@@ -16,6 +16,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration
+import kotlin.time.TimeSource
 
 /** An answer of [KslDns.query]. */
 @InternalKuicksilverApi
@@ -61,7 +62,7 @@ public object KslDns {
     internal var queryForTest: ((name: String, type: Int, server: ByteArray?, timeoutMs: Int) -> ByteArray?)? = null
 
     /**
-     * The records of type [type] of [name] within [timeout]: [KslDnsAnswer.Records] empty when there are none, null when the
+     * The records of type [type] of [name] within [timeout] (the wait for one of the [MAX_CONCURRENT] slots included): [KslDnsAnswer.Records] empty when there are none, null when the
      * lookup failed, timed out or cannot be made here. [server] (`KslConst.UDP_ADDR_LEN` bytes) asks that resolver instead of
      * the system's (tests; Linux IPv4, Windows IPv4 on port 53). The blocking call runs on [Dispatchers.IO]; a caller that
      * stops waiting (its timeout, its cancellation) leaves it to end on its own (Windows takes no timeout), still counted
@@ -84,8 +85,23 @@ public object KslDns {
     ): KslDnsAnswer? {
         val ms = timeout.inWholeMilliseconds.coerceIn(1, Int.MAX_VALUE.toLong()).toInt()
         val call = queryForTest ?: { n, t, s, m -> KslLoader.ensureLoaded().let { Ksl.dnsQuery(n, t, s, m) } }
-        slots.acquire()
-        // no suspension between acquire and async: the permit always goes back when the lookup ends
+        // the wait for a slot is part of [timeout]: with every slot held by a lookup that hangs, a caller would otherwise wait
+        // for as long as the resolver takes, whatever it asked for. A permit taken as the timeout fires, or as the caller is
+        // cancelled, is kept (completedWithin) or given back here: never lost
+        val started = TimeSource.Monotonic.markNow()
+        var held = false
+        try {
+            completedWithin(timeout) {
+                slots.acquire()
+                held = true
+                true
+            }
+        } catch (e: Throwable) {
+            if (held) slots.release()
+            throw e
+        }
+        if (!held) return null
+        // no suspension between here and async: the permit always goes back when the lookup ends
         val lookup =
             scope.async {
                 try {
@@ -100,7 +116,7 @@ public object KslDns {
             }
         // an answer that came as the timeout fires is the answer: the lookup keeps it, though withTimeoutOrNull drops what
         // the wait returned when its timeout lands after it
-        withTimeoutOrNull(timeout) {
+        withTimeoutOrNull(timeout - started.elapsedNow()) {
             lookup.await()
             answeredForTest?.invoke()
         }
