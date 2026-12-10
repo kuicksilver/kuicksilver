@@ -661,47 +661,69 @@ class ClientH2Test {
      */
     @Test fun negative_aBodyOfAnotherLengthThatFailsBeforeItsHeadersAreWrittenSendsNothing() =
         clientTest {
-            val arrived = kotlinx.coroutines.channels.Channel<Int>(kotlinx.coroutines.channels.Channel.UNLIMITED)
-            val outcomes = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.UNLIMITED)
-            val server = CompletableDeferred<io.kuicksilver.http2.runtime.H2ServerConnection>()
-            tlsH2WithSilentUdp(
-                onConnection = { _, conn -> server.complete(conn) },
-                onRequest = { _, r -> lengthProbe(r, arrived, outcomes) },
-            ) { port, _ ->
-                testClient().use { c ->
-                    val hold = kotlin.concurrent.atomics.AtomicBoolean(false)
-                    var go = CompletableDeferred<Unit>()
-                    engine(c).h1.afterH2StartForTest = { client, _ -> client.writerPassForTest = { if (hold.load()) go.await() } }
-                    assertEquals("3", c.post("https://127.0.0.1:$port/") { setBody(declared(3, "abc", writer = false)) }.bodyAsText())
-                    assertEquals("3: ended", outcomes.receive())
-                    val firstId = arrived.receive()
-                    val pool = engine(c).h1.h2
-                    val connection = pool.connectionsForTest().single()
-                    var dropped = 0
-                    for (writer in listOf(false, true)) {
-                        for ((length, bytes) in listOf(5L to "abc", 3L to "abcdef")) {
-                            // the writer takes nothing until the call failed: the body fails before its request's HEADERS
-                            go = CompletableDeferred()
-                            hold.store(true)
-                            val failed = runCatching { c.post("https://127.0.0.1:$port/") { setBody(declared(length, bytes, writer)) } }
-                            hold.store(false)
-                            go.complete(Unit)
-                            val e = failed.exceptionOrNull()
-                            assertIs<IllegalStateException>(e, "writer=$writer, $length: $e")
-                            assertTrue("bytes than its Content-Length $length" in e.message.orEmpty(), "writer=$writer: $e")
-                            dropped++
+            coroutineScope {
+                val arrived = kotlinx.coroutines.channels.Channel<Int>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+                val outcomes = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+                val server = CompletableDeferred<io.kuicksilver.http2.runtime.H2ServerConnection>()
+                tlsH2WithSilentUdp(
+                    onConnection = { _, conn -> server.complete(conn) },
+                    onRequest = { _, r -> lengthProbe(r, arrived, outcomes) },
+                ) { port, _ ->
+                    testClient().use { c ->
+                        val hold = kotlin.concurrent.atomics.AtomicBoolean(false)
+                        var parked = CompletableDeferred<Unit>()
+                        var go = CompletableDeferred<Unit>()
+                        var h2: io.kuicksilver.http2.runtime.H2ClientConnection? = null
+                        // the hook runs at the start of each writer pass, before the pass takes frames from the core: a pass that
+                        // began before the hold was set still writes what it finds, the request's HEADERS among them (seen on an
+                        // API 35 emulator). So the hold counts only once a pass stopped in it ([parked]).
+                        engine(c).h1.afterH2StartForTest = { client, _ ->
+                            h2 = client
+                            client.writerPassForTest = {
+                                if (hold.load()) {
+                                    parked.complete(Unit)
+                                    go.await()
+                                }
+                            }
                         }
+                        engine(c).h1.h2HealthAfterIdleMillis = Long.MAX_VALUE // no health PING of the pool's waits behind the hold
+                        assertEquals("3", c.post("https://127.0.0.1:$port/") { setBody(declared(3, "abc", writer = false)) }.bodyAsText())
+                        assertEquals("3: ended", outcomes.receive())
+                        val firstId = arrived.receive()
+                        val pool = engine(c).h1.h2
+                        val connection = pool.connectionsForTest().single()
+                        var dropped = 0
+                        for (writer in listOf(false, true)) {
+                            for ((length, bytes) in listOf(5L to "abc", 3L to "abcdef")) {
+                                // the writer takes nothing until the call failed: the body fails before its request's HEADERS
+                                parked = CompletableDeferred()
+                                go = CompletableDeferred()
+                                hold.store(true)
+                                // a PING wakes the writer: a pass under way ends, the next one stops in the hook before it takes
+                                // anything queued after this point (the PING waits too, and is answered after the hold)
+                                val ping = async { h2!!.checkHealth(10_000) }
+                                withTimeout(10.seconds) { parked.await() }
+                                val failed = runCatching { c.post("https://127.0.0.1:$port/") { setBody(declared(length, bytes, writer)) } }
+                                hold.store(false)
+                                go.complete(Unit)
+                                assertTrue(ping.await(), "the held PING is answered: the connection is sound")
+                                val e = failed.exceptionOrNull()
+                                assertIs<IllegalStateException>(e, "writer=$writer, $length: $e")
+                                assertTrue("bytes than its Content-Length $length" in e.message.orEmpty(), "writer=$writer: $e")
+                                dropped++
+                            }
+                        }
+                        // the connection goes on: the next request is the server's next stream, on the same connection
+                        assertEquals("3", c.post("https://127.0.0.1:$port/") { setBody(declared(3, "abc", writer = true)) }.bodyAsText())
+                        assertEquals("3: ended", outcomes.receive(), "the server saw no stream of the failed requests")
+                        assertEquals(firstId + 2 * (dropped + 1), arrived.receive(), "each failed request used up its stream identifier")
+                        // the dropped streams' HEADERS, had they gone out, came before this one's (lower identifiers, in order)
+                        assertEquals(2L, server.await().requestsTaken.value, "the server took only the two whole requests")
+                        val more = arrived.tryReceive().getOrNull() to outcomes.tryReceive().getOrNull()
+                        assertEquals(null to null, more, "nothing else reached the server")
+                        assertFalse(server.await().isClosed, "no connection error: ${server.await().closeCause}")
+                        assertTrue(connection === pool.connectionsForTest().single(), "the request went on the same connection")
                     }
-                    // the connection goes on: the next request is the server's next stream, on the same connection
-                    assertEquals("3", c.post("https://127.0.0.1:$port/") { setBody(declared(3, "abc", writer = true)) }.bodyAsText())
-                    assertEquals("3: ended", outcomes.receive(), "the server saw no stream of the failed requests")
-                    assertEquals(firstId + 2 * (dropped + 1), arrived.receive(), "each failed request used up its stream identifier")
-                    // the dropped streams' HEADERS, had they gone out, came before this one's (lower identifiers, in order)
-                    assertEquals(2L, server.await().requestsTaken.value, "the server took only the two whole requests")
-                    val more = arrived.tryReceive().getOrNull() to outcomes.tryReceive().getOrNull()
-                    assertEquals(null to null, more, "nothing else reached the server")
-                    assertFalse(server.await().isClosed, "no connection error: ${server.await().closeCause}")
-                    assertTrue(connection === pool.connectionsForTest().single(), "the request went on the same connection")
                 }
             }
         }
