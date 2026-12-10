@@ -707,9 +707,21 @@ int ksl_ctx_set_crls(ksl_ctx *c, const uint8_t *crls, size_t crls_len) {
         off += l;
     }
     X509_STORE *st = ok ? ksl_ctx_private_store(c) : NULL;
-    for (int i = 0; st && i < sk_X509_CRL_num(sk); i++)
-        if (X509_STORE_add_crl(st, sk_X509_CRL_value(sk, i)) != 1)
+    int64_t earliest = c->crl_next_update;
+    for (int i = 0; st && i < sk_X509_CRL_num(sk); i++) {
+        X509_CRL *crl = sk_X509_CRL_value(sk, i);
+        /* the earliest nextUpdate bounds the sessions that authenticated a certificate under these CRLs (ksl_ctx.c peer_bound);
+           a CRL without one (RFC 5280 section 5.1.2.5 requires it of conforming issuers) bounds nothing */
+        const ASN1_TIME *nu = X509_CRL_get0_nextUpdate(crl);
+        int days = 0, secs = 0;
+        if (nu != NULL && ASN1_TIME_diff(&days, &secs, NULL, nu) == 1) {
+            int64_t at = (int64_t)time(NULL) + (int64_t)days * 86400 + secs;
+            if (earliest == 0 || at < earliest)
+                earliest = at;
+        }
+        if (X509_STORE_add_crl(st, crl) != 1)
             st = NULL;
+    }
     sk_X509_CRL_pop_free(sk, X509_CRL_free);
     if (st == NULL) {
         ERR_clear_error();
@@ -721,6 +733,7 @@ int ksl_ctx_set_crls(ksl_ctx *c, const uint8_t *crls, size_t crls_len) {
     }
     X509_STORE_set_verify_cb(st, crl_verify_cb);
     c->has_crls = 1;
+    c->crl_next_update = earliest;
     if (X509_VERIFY_PARAM_set_flags(SSL_CTX_get0_param(c->ctx), X509_V_FLAG_CRL_CHECK | X509_V_FLAG_CRL_CHECK_ALL) !=
         1) {
         ksl_ctx_set_error(c, KSL_E_BAD_ARG, "ksl: CRL flags rejected");

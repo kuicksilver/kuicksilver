@@ -191,7 +191,11 @@ static int ticket_cb(SSL *ssl, unsigned char key_name[16], unsigned char iv[EVP_
    SSL_DEFAULT_SESSION_AUTH_TIMEOUT, ssl/ssl_session.cc) after the full handshake, and not past that leaf's notAfter; a renewed ticket
    keeps the original authentication time, and an authentication time up to 60 s ahead of our clock is accepted (another node that
    shares the ticket keys, its clock slightly ahead). The lifetime a ticket announces is cut to what is left of both bounds, and a
-   connection with no time left gets no ticket. The final early-data decision also needs the transport's verdict for this hello (its replay
+   connection with no time left gets no ticket. A session that authenticated the peer (a server's, with a client certificate) is
+   bounded by that certificate as well, "the lifetime of the peer's certificate", and by "the likelihood of intervening
+   revocation" as far as the context knows it: such a ticket ends with the client leaf's notAfter and with the earliest
+   nextUpdate of the CRLs the context checks client certificates against (a full handshake past either fails; a resumption,
+   which carries no Certificate, would not look), both when it is issued and when it is offered (peer_bound). The final early-data decision also needs the transport's verdict for this hello (its replay
    register). Both callbacks are the base (session) context's: OpenSSL keeps them across an SNI override, and they read the settings of
    the session's current owner and the certificate of the context in use. */
 #define KSL_TICKET_AFTER_VERDICT 1
@@ -233,6 +237,22 @@ static int leaf_of(const ksl_ssl *s, const uint8_t **digest, int64_t *not_after)
     *not_after = s->owner->leaf_not_after;
     return 1;
 }
+/* Until when (epoch seconds) a session of `s` that authenticated `peer` may be resumed on the peer's account: the peer leaf's
+   notAfter, and the earliest nextUpdate of the owner's CRLs (crl_next_update, 0 for none). *until is left alone without a peer
+   certificate. 0 when the certificate's notAfter cannot be read: the session is then not resumable. */
+static int peer_bound(const ksl_ssl *s, X509 *peer, int64_t *until) {
+    if (peer == NULL)
+        return 1;
+    int days = 0, secs = 0;
+    if (ASN1_TIME_diff(&days, &secs, NULL, X509_get0_notAfter(peer)) != 1)
+        return 0;
+    int64_t na = (int64_t)time(NULL) + (int64_t)days * 86400 + secs;
+    if (na < *until)
+        *until = na;
+    if (s->owner->has_crls && s->owner->crl_next_update != 0 && s->owner->crl_next_update < *until)
+        *until = s->owner->crl_next_update;
+    return 1;
+}
 static uint32_t ticket_version(const ksl_ssl *s, int issuing) {
     if (s->mode != KSL_MODE_QUIC)
         return 0;
@@ -253,6 +273,11 @@ static int ticket_gen_cb(SSL *ssl, void *arg) {
     s->skip_ticket = 0;
     /* no leaf (no identity): no ticket rather than a failed connection (ticket_cb then issues none) */
     if (!leaf_of(s, &leaf, &not_after)) {
+        s->skip_ticket = 1;
+        return 1;
+    }
+    /* a server's session that authenticated a client ends with that client's certificate too (peer_bound) */
+    if (!peer_bound(s, s->owner->role == KSL_SERVER ? SSL_SESSION_get0_peer(sess) : NULL, &not_after)) {
         s->skip_ticket = 1;
         return 1;
     }
@@ -326,6 +351,12 @@ static SSL_TICKET_RETURN ticket_dec_cb(SSL *ssl, SSL_SESSION *sess, const unsign
         int64_t auth = get64(p + KSL_TICKET_LEAF + 32), expires = get64(p + KSL_TICKET_LEAF + 40);
         int64_t timeout = s->owner->auth_timeout > 0 ? s->owner->auth_timeout : KSL_AUTH_TIMEOUT_DEFAULT;
         /* KSL_AUTH_CLOCK_SKEW: a ticket issued by another node sharing the ticket keys whose clock runs a little ahead */
+        /* the client certificate the session authenticated, as it stands now: a ticket issued before the bound was part of
+           `expires` (another node on an older build sharing the keys), or before the context's CRLs changed */
+        if (!peer_bound(s, s->owner->role == KSL_SERVER ? SSL_SESSION_get0_peer(sess) : NULL, &expires)) {
+            s->early_ctx_match = 0;
+            return SSL_TICKET_RETURN_IGNORE_RENEW;
+        }
         if (now + KSL_AUTH_CLOCK_SKEW < auth || now - auth > timeout || now > expires) {
             s->early_ctx_match = 0;
             return SSL_TICKET_RETURN_IGNORE_RENEW;

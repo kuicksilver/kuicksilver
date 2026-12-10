@@ -54,6 +54,7 @@ struct ksl_ctx {
     int revocation;  /* client: KSL_REVOCATION_* (ksl_ocsp.c) */
     int alpn_policy; /* server: KSL_ALPN_POLICY_*, TCP sessions (ksl_client_hello_cb, ksl_drive) */
     int has_crls;    /* ksl_ctx_set_crls added CRLs to the context's own store */
+    int64_t crl_next_update; /* the earliest nextUpdate of those CRLs (epoch seconds), 0 when none has one (ksl_ctx.c peer_bound) */
     int ech_grease;  /* client: KSL_OPT_ECH_GREASE */
     int abort_ext; /* client: ksl_tcp_abort's ClientHello extension is registered (only on contexts that allow TLS 1.2) */
     /* server: the ECH keys new sessions copy (a reference), replaced whole under ech_lock (ksl_ctx_set_ech_keys) */

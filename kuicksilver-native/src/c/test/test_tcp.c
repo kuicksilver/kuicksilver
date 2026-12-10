@@ -2953,6 +2953,120 @@ static void test_ticket_lifetime_clamped(void) {
     END();
 }
 
+/* RFC 9846 section 4.7.1 ("the lifetime of the peer's certificate, the likelihood of intervening revocation"): a server's session
+   that authenticated a client is resumed no longer than a full handshake would accept that client. The ticket ends with the client
+   leaf's notAfter and with the earliest nextUpdate of the server's CRLs; a ticket that carries a later bound (issued by a build
+   without this one, sharing the keys) is refused when it is offered. The server's own leaf is taken out of the way. */
+static int64_t not_after_of(const char *name) {
+    size_t l;
+    char path[256];
+    snprintf(path, sizeof path, TESTDATA "%s.der", name);
+    uint8_t *d = read_file(path, &l);
+    const unsigned char *p = d;
+    X509 *x = d ? d2i_X509(NULL, &p, (long)l) : NULL;
+    int days = 0, secs = 0;
+    int64_t at = 0;
+    if (x && ASN1_TIME_diff(&days, &secs, NULL, X509_get0_notAfter(x)) == 1)
+        at = (int64_t)time(NULL) + (int64_t)days * 86400 + secs;
+    X509_free(x);
+    free(d);
+    return at;
+}
+static ksl_ctx *mtls_server(const uint8_t *keys, const char *crl) {
+    ksl_ctx *sc = server_ctx("server");
+    ksl_ctx_set_option(sc, KSL_OPT_NUM_TICKETS, 1);
+    ksl_ctx_set_ticket_keys(sc, keys, 1);
+    blob r = chain_of(1, "test-ca");
+    ksl_ctx_set_roots(sc, r.buf, r.len);
+    free(r.buf);
+    if (crl) {
+        blob l = chain_of(1, crl);
+        CHECK(ksl_ctx_set_crls(sc, l.buf, l.len) == KSL_OK, "CRL accepted");
+        free(l.buf);
+    }
+    ksl_ctx_set_option(sc, KSL_OPT_CLIENT_CERT, KSL_CLIENT_CERT_REQUIRED);
+    ksl_ctx_set_session_context(sc, (const uint8_t *)"mtls", 4);
+    sc->auth_timeout = INT64_MAX / 4;
+    sc->leaf_not_after = INT64_MAX / 4;
+    return sc;
+}
+static void test_resumption_bounded_by_the_client_certificate(void) {
+    SECTION("tcp_resumption_bounded_by_the_client_leaf_and_the_crls");
+    uint8_t keys[80];
+    for (int i = 0; i < 80; i++)
+        keys[i] = (uint8_t)(i * 13 + 9);
+    ksl_ctx *cc = client_ctx("test-ca", KSL_VERIFY_OPENSSL);
+    blob ch = chain_of(1, "client");
+    size_t kl;
+    uint8_t *k = key_of("client", &kl);
+    CHECK(ksl_ctx_set_identity(cc, ch.buf, ch.len, k, kl) == KSL_OK, "client identity");
+    free(ch.buf);
+    free(k);
+    const int64_t now = (int64_t)time(NULL), client_na = not_after_of("client");
+    CHECK(client_na > now, "the client fixture's notAfter is read");
+    /* the client leaf's notAfter */
+    ksl_ctx *sc = mtls_server(keys, NULL);
+    ksl_session *sess = NULL;
+    ksl_test_ticket_clock_skew = client_na - now - 100;
+    CHECK(resumed_with(cc, sc, &sess) == 0 && has_ticket(sess) && hint_of(sess) <= 100,
+          "a ticket of a session with a client certificate ends with that certificate's notAfter");
+    CHECK(resumed_with(cc, sc, &sess) == 1, "control: it resumes before that");
+    ksl_test_ticket_clock_skew = client_na - now + 10;
+    CHECK(resumed_with(cc, sc, &sess) == 0, "negative: past the client leaf's notAfter the session is not resumed");
+    CHECK(!has_ticket(sess), "and the full handshake there leaves no ticket");
+    if (sess)
+        ksl_session_free(sess);
+    sess = NULL;
+    ksl_ctx_free(sc);
+    /* the CRLs: the earliest nextUpdate is kept when they are set, and bounds the same way */
+    sc = mtls_server(keys, "revocation/crl-root");
+    size_t cl;
+    uint8_t *cd = read_file(TESTDATA "revocation/crl-root.der", &cl);
+    const unsigned char *cp = cd;
+    X509_CRL *crl = cd ? d2i_X509_CRL(NULL, &cp, (long)cl) : NULL;
+    int days = 0, secs = 0;
+    CHECK(crl && ASN1_TIME_diff(&days, &secs, NULL, X509_CRL_get0_nextUpdate(crl)) == 1, "the CRL fixture's nextUpdate is read");
+    int64_t crl_nu = (int64_t)time(NULL) + (int64_t)days * 86400 + secs;
+    X509_CRL_free(crl);
+    free(cd);
+    CHECK(sc->crl_next_update >= crl_nu - 2 && sc->crl_next_update <= crl_nu + 2,
+          "the context keeps the earliest nextUpdate of its CRLs");
+    /* the fixture's nextUpdate lies past the client leaf's notAfter: the bound is moved to see it act. First a ticket whose own
+       bound is later than the context's is now (issued before the CRLs changed, or by a build without the bound that shares
+       the keys): it is refused when it is offered */
+    ksl_test_ticket_clock_skew = 0;
+    CHECK(resumed_with(cc, sc, &sess) == 0 && has_ticket(sess), "a ticket under the fixture's far nextUpdate");
+    sc->crl_next_update = now + 24 * 3600;
+    ksl_test_ticket_clock_skew = 24 * 3600 + 10;
+    CHECK(resumed_with(cc, sc, &sess) == 0, "negative: offered past the context's nextUpdate, it is refused");
+    if (sess)
+        ksl_session_free(sess);
+    sess = NULL;
+    ksl_test_ticket_clock_skew = 0;
+    CHECK(resumed_with(cc, sc, &sess) == 0 && has_ticket(sess) && hint_of(sess) <= 24 * 3600,
+          "a ticket of a session with a client certificate ends with the CRLs' nextUpdate");
+    CHECK(resumed_with(cc, sc, &sess) == 1, "control: it resumes before that");
+    ksl_test_ticket_clock_skew = 24 * 3600 + 10;
+    CHECK(resumed_with(cc, sc, &sess) == 0, "negative: past the CRLs' nextUpdate the session is not resumed");
+    ksl_test_ticket_clock_skew = 0;
+    if (sess)
+        ksl_session_free(sess);
+    sess = NULL;
+    /* control: a session without a client certificate is not bounded by the CRLs (nothing was checked against them) */
+    ksl_ctx *anon = client_ctx("test-ca", KSL_VERIFY_OPENSSL);
+    ksl_ctx_set_option(sc, KSL_OPT_CLIENT_CERT, KSL_CLIENT_CERT_OPTIONAL);
+    CHECK(resumed_with(anon, sc, &sess) == 0 && has_ticket(sess), "a client without a certificate gets its ticket");
+    ksl_test_ticket_clock_skew = 24 * 3600 + 10;
+    CHECK(resumed_with(anon, sc, &sess) == 1, "control: and resumes past the CRLs' nextUpdate");
+    ksl_test_ticket_clock_skew = 0;
+    if (sess)
+        ksl_session_free(sess);
+    ksl_ctx_free(anon);
+    ksl_ctx_free(cc);
+    ksl_ctx_free(sc);
+    END();
+}
+
 /* The cipher suite a TLS 1.2 handshake of a client offering client_list (NULL: its own list) with server sc settled on; NULL when it
    failed, with the alert the server sent in *alert. The client's list is set on its SSL_CTX directly, past ksl's profile check, to
    play a peer that offers what ksl never would. */
@@ -3351,6 +3465,7 @@ void run_tcp(void) {
     test_no_early_data_over_tcp();
     test_resumption_bounded();
     test_ticket_lifetime_clamped();
+    test_resumption_bounded_by_the_client_certificate();
     test_sni_pause();
     test_sni_override_alpn();
     test_alpn_policy();
