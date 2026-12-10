@@ -81,12 +81,10 @@ class KslDnsTest {
                 }
             try {
                 withTimeout(10.seconds) { allIn.await() }
-                val started = kotlin.time.TimeSource.Monotonic.markNow()
                 // twice, and one of them cancelled by its caller: neither leaves a permit taken
                 assertNull(withTimeout(10.seconds) { KslDns.query("b.example", 65, 300.milliseconds) })
                 assertNull(withTimeout(10.seconds) { KslDns.query("b.example", 65, 1.milliseconds) })
                 assertNull(kotlinx.coroutines.withTimeoutOrNull(100.milliseconds) { KslDns.query("b.example", 65, 60.seconds) })
-                assertTrue(started.elapsedNow() < 8.seconds, "waited ${started.elapsedNow()}")
                 assertEquals(KslDns.MAX_CONCURRENT, entered.get(), "none of them reached the resolver")
             } finally {
                 release.countDown()

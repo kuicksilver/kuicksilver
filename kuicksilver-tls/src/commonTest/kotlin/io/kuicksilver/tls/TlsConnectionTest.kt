@@ -1371,7 +1371,17 @@ class TlsServerTest {
     @Test fun negative_keyUpdateOnTls12IsATlsFailure(): Unit =
         runBlocking {
             val pair = ChannelPair()
-            val sd = testScope.async { TlsConnection.server(pair.serverIn, pair.serverOut, TcpFixtures.server { versions = TlsVersions.Tls12And13 }) }
+            val sd =
+                testScope.async {
+                    TlsConnection.server(
+                        pair.serverIn,
+                        pair.serverOut,
+                        TcpFixtures.server {
+                            versions =
+                                TlsVersions.Tls12And13
+                        },
+                    )
+                }
             val ctx = Ksl.ctxNew(KslConst.CLIENT)
             try {
                 Ksl.ctxSetAlpn(ctx, byteArrayOf(2, 'x'.code.toByte(), '1'.code.toByte()))

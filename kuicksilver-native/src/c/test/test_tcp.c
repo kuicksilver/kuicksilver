@@ -2529,8 +2529,8 @@ static void test_keylog_bounded(void) {
           "negative: the server's undrained lines stay within the bound");
     CHECK(c->keylog_len > 0 && c->keylog_len <= KSL_KEYLOG_MAX && c->keylog_cap <= 2 * KSL_KEYLOG_MAX,
           "negative: and the client's");
-    CHECK(ksl_ssl_get(s, KSL_GET_KEYLOG, (uint8_t *)log, KSL_KEYLOG_MAX, &n) == KSL_OK && n > 0 && n <= KSL_KEYLOG_MAX &&
-              s->keylog_len == 0,
+    CHECK(ksl_ssl_get(s, KSL_GET_KEYLOG, (uint8_t *)log, KSL_KEYLOG_MAX, &n) == KSL_OK && n > 0 &&
+              n <= KSL_KEYLOG_MAX && s->keylog_len == 0,
           "a drain takes them all");
     log[n] = 0;
     CHECK(strncmp(log, "CLIENT_TRAFFIC_SECRET_N ", 24) == 0 && log[n - 1] == '\n',
@@ -3063,7 +3063,8 @@ static void test_resumption_bounded_by_the_client_certificate(void) {
     const unsigned char *cp = cd;
     X509_CRL *crl = cd ? d2i_X509_CRL(NULL, &cp, (long)cl) : NULL;
     int days = 0, secs = 0;
-    CHECK(crl && ASN1_TIME_diff(&days, &secs, NULL, X509_CRL_get0_nextUpdate(crl)) == 1, "the CRL fixture's nextUpdate is read");
+    CHECK(crl && ASN1_TIME_diff(&days, &secs, NULL, X509_CRL_get0_nextUpdate(crl)) == 1,
+          "the CRL fixture's nextUpdate is read");
     int64_t crl_nu = (int64_t)time(NULL) + (int64_t)days * 86400 + secs;
     X509_CRL_free(crl);
     free(cd);

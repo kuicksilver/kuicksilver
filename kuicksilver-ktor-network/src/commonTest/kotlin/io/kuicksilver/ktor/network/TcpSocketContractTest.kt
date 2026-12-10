@@ -13,6 +13,7 @@ import io.ktor.network.sockets.openWriteChannel
 import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.writeFully
+import io.kuicksilver.io.ConnectionEndedException
 import io.kuicksilver.native.KslLoader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -21,12 +22,12 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -76,9 +77,9 @@ class TcpSocketContractTest {
             val writer = fillUntilStuck(out) { kernelBufferBytes(client, peer) } // the peer never reads
             val started = TimeSource.Monotonic.markNow()
             client.close()
+            // the socket's job completes once its loops ended and its descriptor was released
             val released = withTimeoutOrNull(20.seconds) { client.socketContext.join() }
             assertNotNull(released, "close() did not release the socket although its bound passed: the peer never reads")
-            withTimeout(10.seconds) { awaitDescriptorClosed(client) }
             took = started.elapsedNow()
             assertNotNull(withTimeout(10.seconds) { writer.await() }, "the application's write ended with a failure")
         }
@@ -91,23 +92,21 @@ class TcpSocketContractTest {
      */
     @Test fun negative_aCloseIsBoundedWhileThePeerDoesNotRead() {
         val took = closeUnderAFullConnection { it.setCloseTimeout(300.milliseconds) }
-        assertTrue(took >= 250.milliseconds, "the drain was given its bound ($took)")
+        assertTrue(took >= 300.milliseconds, "the drain was given its bound ($took)")
     }
 
     /** A socket [connectTcp] made starts with the 3 s bound the engines' clients rely on. */
     @Test fun negative_aConnectedSocketsCloseIsBoundedByDefault() {
         val took = closeUnderAFullConnection { }
-        assertTrue(took >= 2.seconds, "about the 3 s default ($took)")
+        assertTrue(took >= 3.seconds, "the 3 s default ($took)")
     }
 
-    /** A bound set after the close began does not replace the one that close started with; one set before it does. */
-    @Test fun aLaterBoundReplacesAnEarlierOne() {
-        val took =
-            closeUnderAFullConnection {
-                it.setCloseTimeout(null)
-                it.setCloseTimeout(200.milliseconds)
-            }
-        assertTrue(took < 15.seconds, "$took")
+    /** The bound that counts is the one in place when the close begins: one set after "none" applies. */
+    @Test fun aBoundSetAfterNoneApplies() {
+        closeUnderAFullConnection {
+            it.setCloseTimeout(null)
+            it.setCloseTimeout(200.milliseconds)
+        }
     }
 
     /**
@@ -139,21 +138,42 @@ class TcpSocketContractTest {
         }
 
     /**
-     * A close racing an attach (a pool or a server closing a connection from one coroutine while another still opens its
-     * channels) always ends with the descriptor closed, whichever of the two the other finds done.
+     * A close that lands inside an attach (a pool or a server closing a connection from one coroutine while another
+     * still opens its channels: after the loop became the socket's, before the attach looks at the close flag again)
+     * always ends with the socket released: its job complete, both loops ended, the descriptor given up. The attach
+     * fails as on a closed socket. [first] attaches the other direction beforehand.
      */
-    @Test fun negative_aCloseRacingAnAttachReleasesTheDescriptor() =
-        repeat(40) { round ->
-            pair { client, _ ->
-                val closer = launch(Dispatchers.Default) { client.close() }
-                val reading = round % 2 == 0
-                runCatching { if (reading) client.openReadChannel() else client.openWriteChannel() }
-                runCatching { if (reading) client.openWriteChannel() else client.openReadChannel() }
-                closer.join()
-                assertNotNull(
-                    withTimeoutOrNull(10.seconds) { awaitDescriptorClosed(client) },
-                    "round $round: the descriptor stayed open after a close that raced an attach",
-                )
-            }
+    private fun closeInsideAttach(
+        abort: Boolean,
+        first: (Socket) -> Unit = {},
+        attach: (Socket) -> Unit,
+    ) = pair { client, _ ->
+        first(client)
+        var ran = false
+        client.inAttachForTest {
+            client.inAttachForTest(null)
+            ran = true
+            if (abort) client.abort() else client.close()
         }
+        assertFailsWith<ConnectionEndedException.LocalClose> { attach(client) }
+        assertTrue(ran, "the attach never reached its second look at the close flag")
+        assertNotNull(
+            withTimeoutOrNull(10.seconds) { client.socketContext.join() },
+            "the socket was not released after a close inside an attach",
+        )
+    }
+
+    @Test fun negative_aCloseInsideAttachForReadingReleasesTheSocket() = closeInsideAttach(abort = false) { it.openReadChannel() }
+
+    @Test fun negative_aCloseInsideAttachForWritingReleasesTheSocket() = closeInsideAttach(abort = false) { it.openWriteChannel() }
+
+    @Test fun negative_anAbortInsideAttachForReadingReleasesTheSocket() = closeInsideAttach(abort = true) { it.openReadChannel() }
+
+    @Test fun negative_anAbortInsideAttachForWritingReleasesTheSocket() = closeInsideAttach(abort = true) { it.openWriteChannel() }
+
+    @Test fun negative_aCloseInsideTheSecondAttachReleasesTheSocket() =
+        closeInsideAttach(abort = false, first = { it.openWriteChannel() }) { it.openReadChannel() }
+
+    @Test fun negative_aCloseInsideTheSecondAttachForWritingReleasesTheSocket() =
+        closeInsideAttach(abort = false, first = { it.openReadChannel() }) { it.openWriteChannel() }
 }

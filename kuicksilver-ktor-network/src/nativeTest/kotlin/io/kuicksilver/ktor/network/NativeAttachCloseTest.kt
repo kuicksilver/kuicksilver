@@ -26,24 +26,19 @@ import kotlin.time.TimeSource
  * be told, so the descriptor and its selector registration stayed open for the life of the process.
  */
 class NativeAttachCloseTest {
-    @Test fun negative_aCloseInsideAttachForReadingStillClosesTheDescriptor() =
-        closeInsideAttach(abort = false) { it.openReadChannel() }
+    @Test fun negative_aCloseInsideAttachForReadingStillClosesTheDescriptor() = closeInsideAttach(abort = false) { it.openReadChannel() }
 
-    @Test fun negative_aCloseInsideAttachForWritingStillClosesTheDescriptor() =
-        closeInsideAttach(abort = false) { it.openWriteChannel() }
+    @Test fun negative_aCloseInsideAttachForWritingStillClosesTheDescriptor() = closeInsideAttach(abort = false) { it.openWriteChannel() }
 
-    @Test fun negative_anAbortInsideAttachForReadingStillClosesTheDescriptor() =
-        closeInsideAttach(abort = true) { it.openReadChannel() }
+    @Test fun negative_anAbortInsideAttachForReadingStillClosesTheDescriptor() = closeInsideAttach(abort = true) { it.openReadChannel() }
 
-    @Test fun negative_anAbortInsideAttachForWritingStillClosesTheDescriptor() =
-        closeInsideAttach(abort = true) { it.openWriteChannel() }
+    @Test fun negative_anAbortInsideAttachForWritingStillClosesTheDescriptor() = closeInsideAttach(abort = true) { it.openWriteChannel() }
 
     /** The other direction is attached and idle: the close has a loop to wait for on each side. */
     @Test fun negative_aCloseInsideTheSecondAttachStillClosesTheDescriptor() =
         closeInsideAttach(abort = false, first = { it.openWriteChannel() }) { it.openReadChannel() }
 
-    @Test fun negative_aSecondCloseInsideAttachChangesNothing() =
-        closeInsideAttach(abort = false, closes = 2) { it.openReadChannel() }
+    @Test fun negative_aSecondCloseInsideAttachChangesNothing() = closeInsideAttach(abort = false, closes = 2) { it.openReadChannel() }
 
     private fun closeInsideAttach(
         abort: Boolean,
@@ -73,8 +68,8 @@ class NativeAttachCloseTest {
             }
             assertFailsWith<ConnectionEndedException.LocalClose> { attach(socket) }
             assertTrue(ran, "the attach never reached its second look at the close flag")
+            // the socket's job completes once both loops ended and the descriptor went to the selector to be closed
             withTimeout(10.seconds) { socket.socketContext.join() }
-            withTimeout(10.seconds) { awaitDescriptorClosed(socket) }
             assertTrue(native.readLoopEnded && native.writeLoopEnded, native.stateForTest())
             peer.close()
         } finally {

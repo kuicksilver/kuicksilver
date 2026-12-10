@@ -161,7 +161,14 @@ class OfflineTrustJvmTest {
     @Test fun offlineAcceptsWhatTheManagerAccepts() {
         val v = JvmTrust.evaluate(plain(), chain, TlsRole.Client, offline = true)
         assertIs<VerifyResult.Accepted>(v.result)
-        assertEquals(x509(OfflineTrustCerts.CA).encoded.toList(), v.builtPath!!.last().encoded.toList(), "the path ends at the anchor")
+        assertEquals(
+            x509(OfflineTrustCerts.CA).encoded.toList(),
+            v.builtPath!!
+                .last()
+                .encoded
+                .toList(),
+            "the path ends at the anchor",
+        )
     }
 
     @Test fun offlineKeepsTheAnchors() {

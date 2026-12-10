@@ -166,6 +166,10 @@ internal actual fun Socket.afterAbortChannelEndForTest(hook: (() -> Unit)?) {
 
 internal actual fun Socket.writeLoopEndedForTest(): Boolean? = (this as? KslNioSocket)?.writeLoopEnded
 
+internal actual fun Socket.inAttachForTest(hook: (() -> Unit)?) {
+    if (this is KslNioSocket) inAttachForTest = hook
+}
+
 internal actual fun platformSourceAddress(destination: TcpAddress): TcpAddress? =
     java.net.DatagramSocket(null as java.net.SocketAddress?).use { s ->
         // connect only selects the route and the source address (no packet); without one it throws, or stays unconnected

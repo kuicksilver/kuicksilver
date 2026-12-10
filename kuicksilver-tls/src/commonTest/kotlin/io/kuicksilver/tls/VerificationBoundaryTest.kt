@@ -17,7 +17,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -146,9 +145,9 @@ class VerificationBoundaryTest {
         assertFalse(c.sessionReused)
         s.output.writeFully(byteArrayOf(1))
         s.output.flush()
-        c.input.readExactly(1) // the tickets travel before it
-        val key = SessionCache.key(client.serverName, "server.test", client.trust, client.identity)
-        withTimeout(10.seconds) { while (!cache.peek(key)) delay(10.milliseconds) }
+        // the tickets travel before the byte, and the session stores each before it hands on what follows it
+        withTimeout(10.seconds) { c.input.readExactly(1) }
+        assertTrue(cache.peek(SessionCache.key(client.serverName, "server.test", client.trust, client.identity)), "a ticket is cached")
         c.close()
         s.close()
     }
@@ -213,7 +212,11 @@ class VerificationBoundaryTest {
         runBlocking {
             val own = CancellationException("the store's own")
             val (cd, sd) =
-                connect(TcpFixtures.client { trust = TrustConfig.Tofu(Store { throw own }) }, TcpFixtures.server(), clientCache = caches.new())
+                connect(
+                    TcpFixtures.client { trust = TrustConfig.Tofu(Store { throw own }) },
+                    TcpFixtures.server(),
+                    clientCache = caches.new(),
+                )
             val e = assertFailsWith<TlsException.Protocol> { withTimeout(10.seconds) { cd.await() } }
             assertSame(own, e.cause)
             sd.closeIfMade()

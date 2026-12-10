@@ -990,6 +990,10 @@ internal actual fun Socket.afterAbortChannelEndForTest(hook: (() -> Unit)?) {
 
 internal actual fun Socket.writeLoopEndedForTest(): Boolean? = (this as? NativeTcpSocket)?.writeLoopEnded
 
+internal actual fun Socket.inAttachForTest(hook: (() -> Unit)?) {
+    if (this is NativeTcpSocket) inAttachForTest = hook
+}
+
 internal actual fun platformSourceAddress(destination: TcpAddress): TcpAddress? {
     tcpStartup()
     return udpSourceAddress(Sockaddr.of(destination))?.toTcpAddress()?.let { TcpAddress(it.bytes, 0, it.scopeId) }

@@ -163,6 +163,12 @@ internal class KslNioSocket(
     /** How the read loop fails its channel ([openDeliveringReadChannel]). */
     internal val readDelivery: ReadDelivery = ReadDelivery()
 
+    /**
+     * Called by an attach once its loop is the socket's, before it looks at the close flag again (tests: a close that
+     * lands inside the attach).
+     */
+    @Volatile internal var inAttachForTest: (() -> Unit)? = null
+
     private val readerRef = AtomicReference<WriterJob?>(null)
 
     /** The read loop, once attached. */
@@ -195,6 +201,7 @@ internal class KslNioSocket(
             job.job.cancel()
             throw IllegalStateException("reading channel has already been set")
         }
+        inAttachForTest?.invoke()
         // a close() between the check above and the assignment found no read loop to end: this one ends it
         if (closing.get()) {
             val e = ConnectionEndedException.LocalClose("Socket closed")
@@ -273,6 +280,7 @@ internal class KslNioSocket(
         // cancelled (the socket's job, or close()'s bound): nothing will drain the rest, release the descriptor; a failed writer
         // closed it already (writeLoop), since `reader` completes its job normally after a failure
         job.job.invokeOnCompletion { cause -> if (cause != null) closeDescriptor() }
+        inAttachForTest?.invoke()
         // a close() between the check above and the assignment found no write loop to end (as in attachForReading): this
         // one ends it. Left running, the loop waited on the application's channel for good, and the socket's job, whose
         // child it is, never completed although the descriptor was closed

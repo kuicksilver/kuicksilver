@@ -125,5 +125,11 @@ internal expect fun Socket.sendFailuresForTest(): SendFailures?
  */
 internal expect fun Socket.afterAbortChannelEndForTest(hook: (() -> Unit)?)
 
+/**
+ * Called, when set, by an attach of an engine TCP socket once its loop is the socket's, before it looks at the close flag
+ * again (tests: a close that lands inside the attach, on each platform's socket).
+ */
+internal expect fun Socket.inAttachForTest(hook: (() -> Unit)?)
+
 /** Whether this platform TCP socket's write loop (ktor's reader job) has ended, or null for any other socket (tests). */
 internal expect fun Socket.writeLoopEndedForTest(): Boolean?
