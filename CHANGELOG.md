@@ -189,7 +189,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   connection failed too. `close()` lets such calls finish, but the engine started their HTTP/3 connection setup in a
   background scope that `close()` had ended, and the protocol race took the resulting cancellation for its own and
   waited for a side that never reported. The setup now runs as long as its call is in flight, and a cancellation that
-  one side of the race throws by itself counts as that side's failure.
+  one side of the race throws by itself counts as that side's failure; when both sides fail so, the call fails with
+  an `IOException`, not with a cancellation its caller would take for its own.
 - Ktor client: a call cancelled (a request timeout, a cancelled scope) while HTTP/3 and TCP were still connecting left
   its HTTP/3 connection setup without an owner. A setup that failed afterwards did not mark the alternative broken, so
   with `RaceHeadStart.NoRace` and a request timeout below the connect timeout every call timed out on a network that

@@ -1242,7 +1242,7 @@ internal class KuicksilverEngine(
                 if (conn.quic.isHandshakeComplete) {
                     altSvcLock.withLock { recordQuicWorking(network, origin, alt, conn) }
                 } else {
-                    engineScope.launch {
+                    setupScope.launch {
                         if (runCatching { conn.quic.awaitHandshake() }.isSuccess) {
                             altSvcLock.withLock { recordQuicWorking(network, origin, alt, conn) }
                         }

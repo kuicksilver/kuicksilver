@@ -202,6 +202,37 @@ class ProtocolRaceTest {
         }
 
     /**
+     * Both sides end with a cancellation that is not the caller's: the call fails with an IOException (the TCP side's
+     * cancellation its cause, HTTP/3's reported and suppressed), never with a CancellationException, which the caller's
+     * coroutine would take for its own and end on without a word.
+     */
+    @Test fun negative_foreignCancellationsOnBothSidesFailTheCallWithAnIoException() =
+        runTest {
+            for (race in listOf(race, ProtocolRace(RaceHeadStart.NoRace))) {
+                var reported: Throwable? = null
+                val tcp = CancellationException("the pool had closed")
+                val e =
+                    assertFailsWith<IOException> {
+                        withTimeout(1.minutes) {
+                            race.race<String>(
+                                { throw CancellationException("the setup's scope had ended") },
+                                { throw tcp },
+                                srtt = null,
+                                quicConfirmed = true,
+                                onBothFailed = { reported = it },
+                            )
+                        }
+                    }
+                // the failure thrown may be a copy that carries the original as its cause (coroutine stack-trace recovery)
+                val thrown = if (e.cause is IOException) e.cause!! else e
+                assertTrue(thrown.cause === tcp, "${thrown.cause}")
+                assertTrue(thrown.suppressedExceptions.single() is CancellationException)
+                assertTrue(reported is CancellationException)
+                assertTrue(coroutineContext[kotlinx.coroutines.Job]!!.isActive)
+            }
+        }
+
+    /**
      * The race's own cancellation stays one: a caller cancelled while a side fails with a foreign cancellation ends
      * cancelled, and a side cancelled because the other won is no failure of the call.
      */

@@ -13,6 +13,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
+import kotlinx.io.IOException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -42,7 +43,8 @@ internal class RaceResult<T>(
  * section 2.4: the client SHOULD use the alternative service as soon as it is available), the deviation from RFC 8305
  * section 5's "SHOULD be canceled" the compliance row documents. When both fail, the h1 failure is thrown with the h3
  * one suppressed in it. A side that ends with a cancellation while the race itself is not cancelled has failed
- * (the work it waited for was cancelled by its own owner): the race never waits for a side that cannot report.
+ * (the work it waited for was cancelled by its own owner): the race never waits for a side that cannot report, and when both failed the call fails with an
+ * IOException, never with a cancellation that is not the caller's.
  */
 @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
 internal class ProtocolRace(
@@ -149,7 +151,12 @@ internal class ProtocolRace(
                     if (h3Result != null && h1Result != null) {
                         // the HTTP/1.1 failure is the call's; HTTP/3's goes with it, so a failed call still says why
                         // HTTP/3 failed (ProtocolDiagnostics exist only for answered calls)
-                        val h1Failure = h1Result.exceptionOrNull()!!
+                        // a cancellation the TCP side threw by itself ([side]) must not leave here as one: the caller is
+                        // not cancelled, and would take it for its own (a `launch { client.get() }` ending without a word)
+                        val h1Failure =
+                            h1Result.exceptionOrNull()!!.let {
+                                if (it is CancellationException) IOException("the TCP connection setup was cancelled", it) else it
+                            }
                         h3Result.exceptionOrNull()?.let {
                             if (it !== h1Failure) h1Failure.addSuppressed(it)
                             onBothFailed(it)
