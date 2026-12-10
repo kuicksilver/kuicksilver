@@ -21,6 +21,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.filterNotNull
@@ -80,6 +81,17 @@ class SessionStepsTest {
 
     @Test fun negative_respondCancelledAfterItsHeadersAbandonsTheResponse() =
         respondCancelled { session, cancel -> session.afterResponseHeadersForTest = { cancel() } }
+
+    /**
+     * Cancelled while the step ran, and the step over before the caller came to wait for it (its thread was slow to get
+     * there): waiting on a finished step hands back its writer without looking at the caller's cancellation, and the
+     * response is abandoned all the same.
+     */
+    @Test fun negative_respondCancelledBeforeItWaitsForItsFinishedStepAbandonsTheResponse() =
+        respondCancelled { session, cancel ->
+            session.afterResponseHeadersForTest = { cancel() }
+            session.stepLaunchedForTest = { step -> withContext(NonCancellable) { step.join() } }
+        }
 
     /** Cancelled as the writer is handed back: the caller never gets it, so nobody else could end the response. */
     @Test fun negative_respondCancelledAsItReturnsAbandonsTheResponse() =

@@ -309,6 +309,12 @@ internal class H3Session(
     /** Test hook: the same in [close]. */
     internal var beforeCloseTransportCloseForTest: (suspend () -> Unit)? = null
 
+    /**
+     * Test hook: runs in the caller of a session step ([step]) once the step was launched, before the caller waits for it: a
+     * test holds the caller here to have the step end before that wait begins.
+     */
+    internal var stepLaunchedForTest: (suspend (kotlinx.coroutines.Job) -> Unit)? = null
+
     /** Test hook: runs on a server's request stream as the last thing before its response writer is made and `respond` returns it. */
     internal var responseWriterMadeForTest: (suspend (QuicStream) -> Unit)? = null
 

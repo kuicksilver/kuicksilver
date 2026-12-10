@@ -30,6 +30,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -61,6 +62,7 @@ internal suspend fun H3Session.goAway() {
  * be cut between two of them: here the caller's cancellation ends its wait at once, and the step goes on to its end.
  * [abandoned] then runs on the dispatcher, before the caller's CancellationException leaves, with the step (which may
  * not have started, be anywhere inside, or be done): it disposes of what the step did and of a result nobody will take.
+ * A caller cancelled while the step ran never gets its result, also when the step was over before the wait began.
  */
 internal suspend fun <T> H3Session.step(
     abandoned: (suspend (Deferred<T>) -> Unit)? = null,
@@ -68,7 +70,14 @@ internal suspend fun <T> H3Session.step(
 ): T {
     val step = afterEnd.async { block() }
     try {
-        return step.await()
+        stepLaunchedForTest?.invoke(step)
+        val result = step.await()
+        // a step already over when the caller comes to wait (its thread was slow to get there) hands back its result
+        // without looking at the caller's cancellation, unlike a wait that suspended: a caller cancelled while the step
+        // ran would get a response writer it never finishes, the response left with neither FIN nor reset and the request
+        // in the session's books for good. It is cancelled here, as a return from withContext is, and abandons the step
+        currentCoroutineContext().ensureActive()
+        return result
     } catch (e: CancellationException) {
         // the caller's own cancellation (a step's failure that happens to be one finds the caller active)
         if (abandoned != null && !currentCoroutineContext().isActive) withContext(NonCancellable + dispatcher) { abandoned(step) }
