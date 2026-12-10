@@ -89,7 +89,48 @@ class H1CloseNotifyRuleTest {
      * the alert before the server read it.
      */
     @Test fun negative_aResponseRecordTheClientCannotDecryptEndsWithItsAlertAndAFin() =
+        clientTest { alertOwedThenClosed { tcp, tls -> H1Connection(tcp, tls, tls.input, tls.output, "k").close() } }
+
+    /**
+     * The same end for a connection of a pool, and the pool's close waits for it: when [H1Pool.closeAll] returns, no end of
+     * a session is still running, so the engine closes its selector (the sockets' own) only after the alert and the FIN
+     * were handed on. Before, such an end ran in GlobalScope, which nothing waits for.
+     */
+    @Test fun negative_thePoolsCloseWaitsForTheEndOfASessionThatOwesAnAlert() =
         clientTest {
+            alertOwedThenClosed { tcp, tls ->
+                val pool = H1Pool(KuicksilverEngineConfig(), selector)
+                pool.connectionForTest(tcp, tls, "k").close()
+                withTimeout(20.seconds) { pool.closeAll() }
+                assertEquals(0, pool.endsRunningForTest, "an end of a session outlived the pool's close")
+            }
+        }
+
+    /**
+     * The attack on that scope: a connection that ends after the pool closed (its scope is cancelled by then) still ends
+     * its transport, with a reset at the least: its socket is never left open because nothing would run its end.
+     */
+    @Test fun negative_aSessionEndedAfterThePoolsCloseStillEndsItsTransport() =
+        clientTest {
+            alertOwedThenClosed(ends = "any") { tcp, tls ->
+                val pool = H1Pool(KuicksilverEngineConfig(), selector)
+                val conn = pool.connectionForTest(tcp, tls, "k")
+                withTimeout(20.seconds) { pool.closeAll() }
+                conn.close()
+                assertEquals(0, pool.endsRunningForTest, "the end ran to its finish where it was started")
+            }
+        }
+
+    /**
+     * A TLS connection whose client read a record it cannot decrypt, so that it owes the server a bad_record_mac alert;
+     * [close] ends it. Then the server reads: the client's alert and, with [ends] "fin", a FIN after it ("any": the
+     * transport's end, however it came).
+     */
+    private suspend fun alertOwedThenClosed(
+        ends: String = "fin",
+        close: suspend (Socket, TlsConnection) -> Unit,
+    ) {
+        run {
             val listener = bindTcp(selector, "127.0.0.1", 0)
             val serverScope = kotlinx.coroutines.CoroutineScope(Dispatchers.IO + Job())
             try {
@@ -126,8 +167,12 @@ class H1CloseNotifyRuleTest {
                     st.output.flush()
                     val failure = runCatching { withTimeout(10.seconds) { tls.input.readAvailable(ByteArray(1), 0, 1) } }.exceptionOrNull()
                     assertTrue(failure != null && failure !is CancellationException, "the corrupted record failed the read: $failure")
-                    H1Connection(tcp, tls, tls.input, tls.output, "k").close()
+                    close(tcp, tls)
                     val alert = runCatching { withTimeout(10.seconds) { st.input.readAvailable(ByteArray(1), 0, 1) } }.exceptionOrNull()
+                    if (ends == "any") {
+                        assertTrue(alert != null && alert !is CancellationException, "the server's read ended: $alert")
+                        return
+                    }
                     val received = generateSequence(alert) { it.cause }.filterIsInstance<TlsException.AlertReceived>().firstOrNull()
                     assertEquals("bad_record_mac", received?.description, "the server read the client's alert, not $alert")
                     val buf = ByteArray(64 shl 10)
@@ -154,6 +199,7 @@ class H1CloseNotifyRuleTest {
                 selector.close()
             }
         }
+    }
 
     private fun serverConfig() =
         tlsConfig(TlsRole.Server) {

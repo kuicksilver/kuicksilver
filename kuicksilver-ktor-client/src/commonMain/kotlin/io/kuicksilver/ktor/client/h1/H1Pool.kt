@@ -124,6 +124,8 @@ internal class H1Connection(
     private val tcpIn: ByteReadChannel? = null,
     /** Whether a proxy carries the connection (for the call diagnostics). */
     val viaProxy: Boolean = false,
+    /** Where the end of a session that owes an alert runs ([endTransport]): the pool's, which its close waits for. */
+    private val enders: CoroutineScope = UnpooledEnders,
 ) : PooledConnection(key, createdAt) {
     override val remoteIp: ByteArray? get() = WebSocketConnecting.peerIp(socket.remoteAddress)
 
@@ -246,7 +248,7 @@ internal class H1Connection(
     // a closed connection is watched no longer (a socket's close need not end the channel the watch waits on)
     override fun closeTransport() {
         takeIdleWatch()?.cancel()
-        endTransport(tls, socket)
+        endTransport(tls, socket, enders)
     }
 
     override fun closeTransportOrderly() {
@@ -395,7 +397,7 @@ internal class H1Connection(
             }
         } finally {
             lingering = null
-            endTransport(tls, socket)
+            endTransport(tls, socket, enders)
             slotBack()
         }
     }
@@ -460,7 +462,7 @@ internal class H1Connection(
                 }
             }
         } finally {
-            endTransport(tls, socket)
+            endTransport(tls, socket, enders)
         }
     }
 }
@@ -476,24 +478,35 @@ internal class H1Connection(
  * raised reading the server's records that has not left yet goes out first, and the transport's output is closed under
  * the session's drain lock ([TlsConnection.closeTransportOutput]): the drainer pump, woken for the alert, may still be
  * draining into it, and ktor-io's close of a channel moves its buffer unsynchronized against a write running then.
+ * That coroutine is [enders]' (the pool's, [H1Pool.closeAll] waits for it before the selector the socket is on goes):
+ * started whatever [enders]' state and never cut before the transport ended, so a scope that is cancelled, as the pool's
+ * is at the end of its close, resets the connection instead of leaving its socket open.
  */
 private fun endTransport(
     tls: TlsConnection?,
     socket: Socket,
+    enders: CoroutineScope,
 ) {
     if (tls != null && !tls.closeNotifySent && (tls.alertUnsent || tls.alertSent || tls.peerAlerted)) {
+        // ATOMIC: an end started as its scope is cancelled still runs to its finally block
         @OptIn(DelicateCoroutinesApi::class)
-        GlobalScope.launch(Dispatchers.Default) {
-            tls.sendPendingAlert(PENDING_ALERT_TIMEOUT)
-            // decided on what the close did, not on the bounded call's result: a bound that fires just as the close returned
-            // must not reset a connection whose alert and FIN were handed on already
-            if (tls.mayEndTransport) runCatching { withTimeoutOrNull(PENDING_ALERT_TIMEOUT) { tls.closeTransportOutput() } }
-            if (tls.mayEndTransport && tls.transportOutputClosed) {
-                tls.close()
-                socket.close()
-            } else {
-                socket.abort()
-                tls.close()
+        enders.launch(start = CoroutineStart.ATOMIC) {
+            var ended = false
+            try {
+                tls.sendPendingAlert(PENDING_ALERT_TIMEOUT)
+                // decided on what the close did, not on the bounded call's result: a bound that fires just as the close
+                // returned must not reset a connection whose alert and FIN were handed on already
+                if (tls.mayEndTransport) runCatching { withTimeoutOrNull(PENDING_ALERT_TIMEOUT) { tls.closeTransportOutput() } }
+                if (tls.mayEndTransport && tls.transportOutputClosed) {
+                    ended = true
+                    tls.close()
+                    socket.close()
+                }
+            } finally {
+                if (!ended) {
+                    socket.abort()
+                    tls.close()
+                }
             }
         }
         return
@@ -509,6 +522,9 @@ private fun endTransport(
 
 /** How long [endTransport] waits for a pending alert, and then for the transport's output to close, before it resets. */
 private val PENDING_ALERT_TIMEOUT = 1.seconds
+
+/** Where a connection made without a pool (a test's) ends a session that owes an alert: nothing waits for it. */
+private val UnpooledEnders = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineName("kuicksilver-end"))
 
 /** Reads and drops [input] to its end; a failed input (a reset, a TLS truncation) ends it too. */
 private suspend fun drainToEnd(input: ByteReadChannel) {
@@ -558,6 +574,23 @@ internal class H1Pool(
      * [ORDERLY_CLOSE_TIMEOUT]. Not the engine's request job; [closeAll] waits for them before the selector goes.
      */
     private val closers = CoroutineScope(selector.coroutineContext.minusKey(Job) + SupervisorJob() + CoroutineName("kuicksilver-close"))
+
+    /**
+     * The ends of sessions that owe an alert ([endTransport]), each bounded by twice [PENDING_ALERT_TIMEOUT]: the pool's own,
+     * so [closeAll] waits for them before the selector their sockets are on closes. Before, they ran in GlobalScope, and
+     * the selector could close under an alert or a FIN still on its way.
+     */
+    private val enders = CoroutineScope(Dispatchers.Default + SupervisorJob() + CoroutineName("kuicksilver-end"))
+
+    /** Tests: a connection of this pool over [tls] on [socket], as [connect] makes one (its ends run in [enders]). */
+    internal fun connectionForTest(
+        socket: Socket,
+        tls: TlsConnection,
+        key: String,
+    ): H1Connection = H1Connection(socket, tls, tls.input, tls.output, key, enders = enders)
+
+    /** Tests: the ends of sessions still running ([enders]). */
+    internal val endsRunningForTest: Int get() = enders.coroutineContext[Job]!!.children.count()
 
     /**
      * The bound of [closeOrderly], [ORDERLY_CLOSE_TIMEOUT] (a test hook: a test stretches it to tell a call that waited
@@ -624,7 +657,7 @@ internal class H1Pool(
                     }
                 }
             } finally {
-                endTransport(tls, tcp)
+                endTransport(tls, tcp, enders)
                 orderlyCloseTookForTest?.invoke(started.elapsedNow())
             }
         }
@@ -803,6 +836,11 @@ internal class H1Pool(
                 pool.shutdown() // idempotent; a close cut off before it still frees the idle connections
                 // closes still running end hard (their finally closes TLS and the socket) before the selector goes
                 closers.coroutineContext[Job]!!.cancelAndJoin()
+                // the ends those closes and the pool's shutdown started: each sends its alert and closes within its own
+                // bound, and one that does not is cut (it resets its connection) before the selector goes
+                val ends = enders.coroutineContext[Job]!!
+                withTimeoutOrNull(PENDING_ALERT_TIMEOUT * 3) { ends.children.toList().forEach { it.join() } }
+                ends.cancelAndJoin()
                 h2Scope.cancel()
                 idleWatchers.cancel()
                 sessions.close() // a connection still finishing stores its ticket into a closed cache, which releases it
@@ -2451,7 +2489,7 @@ internal class H1Pool(
                                     h2Settings,
                                     h2Scope,
                                     config.http2.pingInterval ?: kotlin.time.Duration.INFINITE,
-                                    closeTransport = { endTransport(tls, tcp) },
+                                    closeTransport = { endTransport(tls, tcp, enders) },
                                     // the last GOAWAY is in tls.output: it goes out, then close_notify (RFC 9113 sections
                                     // 5.4.1 and 6.8, RFC 9846 section 6.1)
                                     // the read loop has stopped (the connection is closed): what the server still
@@ -2500,7 +2538,7 @@ internal class H1Pool(
                             } catch (e: Throwable) {
                                 // no close_notify went out: the connection is reset, never ended with a FIN (RFC 9846
                                 // section 6.1), and the setup's own close below leaves the socket to this end
-                                endTransport(tls, tcp)
+                                endTransport(tls, tcp, enders)
                                 h2Owned = true
                                 throw e
                             }
@@ -2562,6 +2600,7 @@ internal class H1Pool(
                         orderly = { closeOrderly(tls, rawOut, tcp, dropInput = true) },
                         tcpIn = rawIn,
                         viaProxy = viaProxy,
+                        enders = enders,
                     )
                 } else if (h2Ok) {
                     // RFC 9113 section 3.3: h2c with prior knowledge, for an origin the application listed
@@ -2610,7 +2649,7 @@ internal class H1Pool(
                         throw e
                     }
                 } else {
-                    H1Connection(tcp, null, rawIn, rawOut, key, clock(), viaProxy = viaProxy)
+                    H1Connection(tcp, null, rawIn, rawOut, key, clock(), viaProxy = viaProxy, enders = enders)
                 }
             } catch (e: Throwable) {
                 if (!h2Owned) tcp.close()

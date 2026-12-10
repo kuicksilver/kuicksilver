@@ -114,6 +114,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - QUIC: an ACK frame with more ranges than its packet has room for carries the most recent ranges that fit (RFC 9000
   section 13.2.3). It was left out whole, so beside a large Initial token a client could send Initial packets of
   padding alone, acknowledging nothing; a packet with nothing to carry is no longer built.
+- Ktor client: closing the client waits for TCP connections whose TLS session ended on a fatal alert. Such a
+  connection sends its alert and then its FIN in a short task of its own, which ran outside everything the close
+  waits for, so the engine could close the selector of its sockets while the alert or the FIN was still on its way.
+  The task now belongs to the connection pool, whose close waits for it (within its bound) before the selector goes.
 - Ktor client: the connection pools compare host names without regard to case (RFC 9110 section 4.2.3). A URL that
   spelled its host in another case (`https://EXAMPLE.com/` next to `https://example.com/`) got an HTTP/2 connection
   and an HTTP/3 connection of its own, against RFC 9113 section 9.1 and RFC 9114 section 3.3 (SHOULD NOT), its own
