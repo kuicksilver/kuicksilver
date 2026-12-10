@@ -1136,23 +1136,19 @@ public class TlsConnection private constructor(
         length: Int,
     ): ByteArray = lock.withLock { mapped { Ksl.sslExportKeyingMaterial(s(), label, context, length) } }
 
-    /** RFC 9266 `tls-exporter` channel binding (32 bytes); TLS 1.2 without EMS throws. */
-    public suspend fun channelBinding(): ByteArray =
-        lock.withLock {
-            try {
-                Ksl.sslGet(s(), KslConst.GET_CHANNEL_BINDING)
-            } catch (e: KslException.Internal) {
-                throw TlsException.Protocol(
-                    e.packed,
-                    e.message ?: "channel binding unavailable",
-                    e,
-                )
-            }
-        }
+    /**
+     * RFC 9266 `tls-exporter` channel binding (32 bytes). Throws [TlsException.Protocol] on TLS 1.2 without the extended
+     * master secret, [IllegalStateException] when the binding is unavailable in this state.
+     */
+    public suspend fun channelBinding(): ByteArray = lock.withLock { mapped { Ksl.sslGet(s(), KslConst.GET_CHANNEL_BINDING) } }
 
-    /** RFC 9846 section 4.7.3 key update; takes effect with the next write. */
+    /**
+     * RFC 9846 section 4.7.3 key update; takes effect with the next write. Throws [TlsException.Protocol] where TLS has
+     * no KeyUpdate (TLS 1.2), [IllegalStateException] when none can be made in this state (the connection is closed, the
+     * key epoch reached its bound).
+     */
     public suspend fun keyUpdate(requestPeer: Boolean = false) {
-        lock.withLock { Ksl.sslKeyUpdate(s(), requestPeer) }
+        lock.withLock { mapped { Ksl.sslKeyUpdate(s(), requestPeer) } }
     }
 
     /**

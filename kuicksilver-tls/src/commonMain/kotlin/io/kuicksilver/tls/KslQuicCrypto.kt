@@ -182,7 +182,7 @@ internal class KslPacketProtector(
         payload: PacketBuffer,
         payloadOffset: Int,
         payloadLength: Int,
-    ): Int = Ksl.seal(k(), packetNumber, header, headerOffset, headerLength, payload, payloadOffset, payloadLength)
+    ): Int = mapped { Ksl.seal(k(), packetNumber, header, headerOffset, headerLength, payload, payloadOffset, payloadLength) }
 
     override fun open(
         packetNumber: Long,
@@ -205,9 +205,9 @@ internal class KslPacketProtector(
         sample: PacketBuffer,
         sampleOffset: Int,
         mask: ByteArray,
-    ): Unit = Ksl.headerMask(k(), sample, sampleOffset, mask)
+    ): Unit = mapped { Ksl.headerMask(k(), sample, sampleOffset, mask) }
 
-    override fun next(): PacketProtector = KslPacketProtector(Ksl.keyNext(k()), aead)
+    override fun next(): PacketProtector = KslPacketProtector(mapped { Ksl.keyNext(k()) }, aead)
 
     override fun close() {
         if (key != 0L) {
@@ -479,7 +479,11 @@ internal class KslQuicTlsSession(
         }
     }
 
-    override fun drive(): DriveResult {
+    // the interface's promise, "the native layer's exceptions never escape", for everything a drive or an event reads from
+    // ksl around the handshake's own failure (the peer's chain, the ClientHello, the negotiated values): [mapped]
+    override fun drive(): DriveResult = mapped { driveNative() }
+
+    private fun driveNative(): DriveResult {
         failure?.let { return it }
         val rc =
             try {
@@ -690,7 +694,9 @@ internal class KslQuicTlsSession(
         }
     }
 
-    override fun nextEvent(): TlsEvent? {
+    override fun nextEvent(): TlsEvent? = mapped { nextNativeEvent() }
+
+    private fun nextNativeEvent(): TlsEvent? {
         failure?.let { f ->
             // a failed session hands out nothing, not even keys; except the flight a client whose ECH was rejected wrote
             // before its ech_required (RFC 9849 sections 6.1.6 and 6.1.7: an empty Certificate when asked, the Finished),
@@ -747,7 +753,7 @@ internal class KslQuicTlsSession(
         if (ssl != 0L &&
             presented.isEmpty()
         ) {
-            Ksl.sslPeerChain(s(), KslConst.CHAIN_PRESENTED).map(::Certificate).also { presented = it }
+            mapped { Ksl.sslPeerChain(s(), KslConst.CHAIN_PRESENTED) }.map(::Certificate).also { presented = it }
         } else {
             presented
         }
@@ -764,7 +770,7 @@ internal class KslQuicTlsSession(
     // a server that accepted 0-RTT knows the protocol from the ClientHello, before the handshake completes
     override val negotiatedAlpn: String? get() =
         alpn ?: if (ssl != 0L && failure == null && ctx.config.role == TlsRole.Server) {
-            Ksl.sslGet(ssl, KslConst.GET_ALPN).takeIf { it.isNotEmpty() }?.decodeToString()
+            mapped { Ksl.sslGet(ssl, KslConst.GET_ALPN) }.takeIf { it.isNotEmpty() }?.decodeToString()
         } else {
             null
         }
@@ -819,8 +825,11 @@ internal fun referenceOf(config: TlsConfig): String =
     } ?: throw TlsException.Config("a client needs serverName (or ExpectedName) as the reference identifier")
 
 /**
- * Keeps the native layer's [KslException.Internal] behind the public TLS surface: a call in the wrong state (no verification
- * pending, exporter before the handshake) is an [IllegalStateException], anything else a [TlsException.Protocol].
+ * Keeps the native layer's [KslException.Internal] behind the public TLS surface, in one place for TLS over TCP and over
+ * QUIC: a call in the wrong state (no verification pending, exporter before the handshake, something this session cannot
+ * do) is an [IllegalStateException], anything else a [TlsException.Protocol] with the native failure as its cause. The
+ * state codes are ksl's own (`KSL_E_NOT_PAUSED`, `KSL_E_NOT_SUPPORTED`); a failure the Kotlin facade reports itself, an
+ * allocation that failed and input that does not parse have codes of their own and are never taken for a state error.
  */
 internal inline fun <T> mapped(block: () -> T): T =
     try {

@@ -452,7 +452,10 @@ class PacketProtectorTest {
             assertFailsWith<IndexOutOfBoundsException> { r.open(1, header, 2, payload, 65) }
             assertFailsWith<IndexOutOfBoundsException> { w.headerMask(sample, 1, ByteArray(5)) }
             assertFailsWith<IndexOutOfBoundsException> { w.headerMask(sample, 0, ByteArray(4)) }
-            assertFails { w.seal(1, header, 2, payload, 60) } // no room for the 16-byte tag
+            // no room for the 16-byte tag: the session's protector fails as a TLS failure, never with the native layer's own
+            // exception (QuicTlsSession: "The native layer's exceptions never escape"), nor as a call in the wrong state
+            val e = assertFailsWith<TlsException.Protocol> { w.seal(1, header, 2, payload, 60) }
+            assertTrue(e.cause is io.kuicksilver.native.KslException.Internal, "${e.cause}")
         } finally {
             r.close()
             w.close()

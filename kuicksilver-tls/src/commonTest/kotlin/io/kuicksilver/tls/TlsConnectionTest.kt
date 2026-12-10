@@ -19,6 +19,7 @@ import io.kuicksilver.annotations.DelicateKuicksilverApi
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.native.Ksl
 import io.kuicksilver.native.KslConst
+import io.kuicksilver.native.KslException
 import io.kuicksilver.native.KslLoader
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -1349,6 +1350,44 @@ class TlsServerTest {
                     }
                 }
                 assertEquals(0, SessionCache.Default.size(), "attempt $attempt: no ticket reached the rejected client")
+            }
+        }
+
+    /**
+     * A public operation that fails in the native layer fails as the TLS surface documents it, never with the native
+     * layer's own exception: TLS 1.2 has no KeyUpdate (RFC 5246), so [TlsConnection.keyUpdate] on such a connection is a
+     * [TlsException.Protocol]; on a closed connection it is a call in the wrong state.
+     */
+    @Test fun negative_keyUpdateOnTls12IsATlsFailure(): Unit =
+        runBlocking {
+            val pair = ChannelPair()
+            val sd = testScope.async { TlsConnection.server(pair.serverIn, pair.serverOut, TcpFixtures.server { versions = TlsVersions.Tls12And13 }) }
+            val ctx = Ksl.ctxNew(KslConst.CLIENT)
+            try {
+                Ksl.ctxSetAlpn(ctx, byteArrayOf(2, 'x'.code.toByte(), '1'.code.toByte()))
+                Ksl.ctxSetOption(ctx, KslConst.OPT_MIN_VERSION, KslConst.TLS1_2)
+                Ksl.ctxSetOption(ctx, KslConst.OPT_MAX_VERSION, KslConst.TLS1_2)
+                Ksl.ctxSetOption(ctx, KslConst.OPT_VERIFY_MODE, KslConst.VERIFY_NONE)
+                Ksl.ctxFreeze(ctx)
+                val ssl = Ksl.sslNew(ctx, KslConst.MODE_TCP)
+                try {
+                    assertEquals(KslConst.OK, withTimeout(10.seconds) { rawHandshake(ssl, pair.clientIn, pair.clientOut) })
+                    val s = withTimeout(10.seconds) { sd.await() }
+                    try {
+                        assertEquals(TlsVersion.Tls12, s.protocolVersion)
+                        val e = assertFailsWith<TlsException.Protocol> { s.keyUpdate() }
+                        assertIs<KslException.Internal>(e.cause, "the native failure is the cause")
+                        assertFailsWith<TlsException.Protocol> { s.keyUpdate(requestPeer = true) }
+                    } finally {
+                        s.close()
+                    }
+                    assertFailsWith<IllegalStateException> { s.keyUpdate() }
+                    assertFailsWith<IllegalStateException> { s.channelBinding() }
+                } finally {
+                    Ksl.sslFree(ssl)
+                }
+            } finally {
+                Ksl.ctxFree(ctx)
             }
         }
 
