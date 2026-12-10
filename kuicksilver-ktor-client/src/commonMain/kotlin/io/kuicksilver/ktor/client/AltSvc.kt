@@ -493,8 +493,6 @@ internal class AltSvcCache(
             if (store.networkId != value) store.networkId = value
         }
 
-    /** Forgets the alternatives of [origin] (an [originOf] key), or of every origin when null (RFC 7838 section 9.4). */
-
     /**
      * Forgets the alternatives of [origin] (an [originOf] key), or of every origin when null (RFC 7838 section 9.4); false
      * when the store has no `clear()` of its own ([AltSvcStore.clear]) and only the origins seen during this run were removed.

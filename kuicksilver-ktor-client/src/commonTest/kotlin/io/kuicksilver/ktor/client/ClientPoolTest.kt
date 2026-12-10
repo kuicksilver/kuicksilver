@@ -163,6 +163,40 @@ class ClientPoolTest {
             }
         }
 
+    /**
+     * The attack on the host-case rule: state the HTTP/3 pool keeps per host under a name the engine passes in from the
+     * URL, not from a target, is keyed the same way. The resumption backoff after a server's connection ID change is
+     * marked from the call's failure path with the URL's host and read back for the target's.
+     */
+    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+    @Test
+    fun negative_theResumptionBackoffOfAHostIgnoresItsCase() =
+        clientTest {
+            testClient(Http3Discovery.H3Only).use { c ->
+                val h3 = (c.engine as KuicksilverEngine).h3
+                val marked = ArrayList<String>()
+                h3.noResumptionMarkedForTest = { marked += it }
+                h3.onResumedServerCidChange(
+                    "SERVER.Test",
+                    io.kuicksilver.quic.QuicException.ConnectionLost
+                        .ServerConnectionIdChanged(resumptionOffered = true),
+                )
+                assertEquals(listOf("server.test"), marked)
+                assertEquals(
+                    "server.test",
+                    io.kuicksilver.ktor.client.h3
+                        .H3Target("SERVER.Test", "Alt.Example", 443)
+                        .originHost,
+                )
+                assertEquals(
+                    "server.test|alt.example:443",
+                    io.kuicksilver.ktor.client.h3
+                        .H3Target("SERVER.Test", "Alt.Example", 443)
+                        .key,
+                )
+            }
+        }
+
     @Test fun perRouteLimitHoldsAndEveryRequestCompletes() =
         clientTest {
             val c = Concurrency(limit = 3)

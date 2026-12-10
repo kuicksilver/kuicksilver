@@ -2466,7 +2466,11 @@ internal class H3Pool(
             io.kuicksilver.ktor.client
                 .resumedServerCidChange(connectionEnd)
         ) {
-            onServerCidChange(host)
+            // as an [H3Target] names the host (lower case): the mark is read back for a target's originHost
+            onServerCidChange(
+                io.kuicksilver.ktor.client
+                    .asciiLowercase(host),
+            )
         }
     }
 
@@ -2476,7 +2480,12 @@ internal class H3Pool(
      */
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
     internal suspend fun clearResumptionBackoff(host: String?) {
-        val hosts = if (host == null) noResumption.onNetworkChanged() else listOfNotNull(host.takeIf { noResumption.clear(it) })
+        val named =
+            host?.let {
+                io.kuicksilver.ktor.client
+                    .asciiLowercase(it)
+            } // as an [H3Target] names it
+        val hosts = if (named == null) noResumption.onNetworkChanged() else listOfNotNull(named.takeIf { noResumption.clear(it) })
         if (hosts.isNotEmpty()) settleLock.withLock { for (h in hosts) runCatching { tickets.dropQuic(h) } }
     }
 
