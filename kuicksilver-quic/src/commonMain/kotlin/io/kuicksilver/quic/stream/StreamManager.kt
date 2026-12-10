@@ -290,6 +290,7 @@ internal class StreamManager(
         // a RESET_STREAM of a dropped stream is dropped with it (below), and nothing of it is reported finished any more
         resetsUnacked?.removeAll { StreamIds.isLocal(it, role) }
         resetAtSuperseded?.removeAll { StreamIds.isLocal(it, role) }
+        retiredFinal?.removeIf { StreamIds.isLocal(it, role) } // our stream IDs are used again
         finishedAwaitingResetAck?.removeAll { StreamIds.isLocal(it, role) }
         retiredAwaitingAck?.removeAll { StreamIds.isLocal(it, role) }
         dropEmptyResetSets()
@@ -797,7 +798,7 @@ internal class StreamManager(
         len: Int,
         fin: Boolean,
     ) {
-        val e = peerStream(id, 0x08, receiving = true) ?: return
+        val e = peerStream(id, 0x08, receiving = true) ?: return retiredData(id, offset + len, fin)
         val r = e.recv ?: throw QuicWireException(TransportError.STREAM_STATE_ERROR, 0x08, "STREAM frame on our send-only stream $id")
         val before = r.readable
         val wasWhole = r.state == RecvState.DataRecvd
@@ -828,7 +829,7 @@ internal class StreamManager(
         finalSize: Long,
     ) {
         val e =
-            peerStream(id, 0x04, receiving = true) ?: return
+            peerStream(id, 0x04, receiving = true) ?: return retiredReset(id, finalSize, 0x04)
         val r =
             e.recv ?: throw QuicWireException(TransportError.STREAM_STATE_ERROR, 0x04, "RESET_STREAM on our send-only stream $id")
         val was = r.state
@@ -848,7 +849,7 @@ internal class StreamManager(
         finalSize: Long,
         reliableSize: Long,
     ) {
-        val e = peerStream(id, 0x24, receiving = true) ?: return
+        val e = peerStream(id, 0x24, receiving = true) ?: return retiredReset(id, finalSize, 0x24)
         val r =
             e.recv ?: throw QuicWireException(TransportError.STREAM_STATE_ERROR, 0x24, "RESET_STREAM_AT on our send-only stream $id")
         val finalBefore = r.finalSize
@@ -858,6 +859,51 @@ internal class StreamManager(
             resetAtSurfaced(e, r)
         } else if (r.readable > 0) {
             events += e.readable
+        }
+    }
+
+    /**
+     * The final sizes of the streams retired most recently ([RetiredFinalSizes]); made by the first retirement of a stream
+     * with a receiving half.
+     */
+    private var retiredFinal: RetiredFinalSizes? = null
+
+    /** Probe: how many retired streams' final sizes are kept. */
+    internal val retiredFinalSizesForTest: Int get() = retiredFinal?.size ?: 0
+
+    /**
+     * A STREAM frame ending at [end] for the retired stream [id]: within the final size it retired with it is a late
+     * retransmission and ignored; beyond it, or with a FIN elsewhere, it is FINAL_SIZE_ERROR "even after a stream is
+     * closed" (RFC 9000 section 4.5). A stream retired too long ago to be remembered is ignored.
+     */
+    private fun retiredData(
+        id: Long,
+        end: Long,
+        fin: Boolean,
+    ) {
+        val final = retiredFinal?.finalSizeOf(id) ?: return
+        if (final >= 0 && (end > final || (fin && end != final))) {
+            throw QuicWireException(
+                TransportError.FINAL_SIZE_ERROR,
+                0x08,
+                "closed stream $id: data beyond its final size $final, or the size changed",
+            )
+        }
+    }
+
+    /** A RESET_STREAM or RESET_STREAM_AT ([frameType]) for the retired stream [id]: its final size cannot change (section 4.5). */
+    private fun retiredReset(
+        id: Long,
+        finalSize: Long,
+        frameType: Long,
+    ) {
+        val final = retiredFinal?.finalSizeOf(id) ?: return
+        if (final >= 0 && finalSize != final) {
+            throw QuicWireException(
+                TransportError.FINAL_SIZE_ERROR,
+                frameType,
+                "closed stream $id: reset final size $finalSize, it was $final",
+            )
         }
     }
 
@@ -1313,6 +1359,7 @@ internal class StreamManager(
             // ([onResetAcked]): a peer that leaves our resets unacknowledged cannot have more of them than it may open
             if (resetsUnacked?.contains(id) != true) countClosed(e)
             e.recv?.discardBuffered() // nothing is left to read: its kept buffer leaves the idle budget
+            e.recv?.let { r -> if (r.finalSize >= 0) (retiredFinal ?: RetiredFinalSizes().also { retiredFinal = it }).add(id, r.finalSize) }
             streams.remove(id)
             sendLimit.remove(id)
             e.send?.let {

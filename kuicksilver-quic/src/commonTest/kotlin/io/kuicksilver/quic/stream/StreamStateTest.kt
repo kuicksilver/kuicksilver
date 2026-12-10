@@ -514,6 +514,115 @@ class StreamStateTest {
         assertEquals(0x15L, e4.frameType)
     }
 
+    /**
+     * RFC 9000 section 4.5: "A receiver SHOULD treat receipt of data at or beyond the final size as an error of type
+     * FINAL_SIZE_ERROR, even after a stream is closed", and a final size "cannot change": a STREAM frame beyond the final
+     * size a stream retired with, a FIN elsewhere and a RESET_STREAM or RESET_STREAM_AT with another final size are
+     * FINAL_SIZE_ERROR; they used to be ignored like the late retransmissions, which still are.
+     */
+    @Test fun negative_dataBeyondTheFinalSizeOfARetiredStreamIsFinalSizeError() {
+        fun retired(): StreamManager {
+            val server = manager(TlsRole.Server)
+            recv(server, 2, 0, ByteArray(100), fin = true)
+            assertEquals(100, server.read(2, ByteArray(100), 0, 100))
+            assertEquals(-1, server.read(2, ByteArray(1), 0, 1))
+            assertTrue(!server.isOpen(2), "the client's uni stream is retired")
+            return server
+        }
+        // late retransmissions within the final size change nothing
+        retired().let { m ->
+            recv(m, 2, 0, ByteArray(100), fin = true)
+            recv(m, 2, 40, ByteArray(60))
+            recv(m, 2, 100, ByteArray(0), fin = true)
+            recv(m, 2, 100, ByteArray(0))
+            m.onResetStream(2, 7, 100)
+            m.onResetStreamAt(2, 7, 100, 50)
+            assertTrue(!m.isOpen(2), "the stream is not opened again")
+        }
+        assertEquals(0x06L, code { recv(retired(), 2, 100, ByteArray(10)) }, "data at the final size")
+        assertEquals(0x06L, code { recv(retired(), 2, 0, ByteArray(200), fin = true) }, "the whole stream again, longer")
+        assertEquals(0x06L, code { recv(retired(), 2, 95, ByteArray(6)) }, "one byte beyond")
+        assertEquals(0x06L, code { recv(retired(), 2, 0, ByteArray(50), fin = true) }, "a FIN below the final size")
+        assertEquals(0x06L, code { recv(retired(), 2, 5000, ByteArray(1)) }, "far beyond")
+        val e1 = assertFailsWith<QuicWireException> { retired().onResetStream(2, 7, 99) }
+        assertEquals(0x06L, e1.code)
+        assertEquals(0x04L, e1.frameType)
+        val e2 = assertFailsWith<QuicWireException> { retired().onResetStream(2, 7, 101) }
+        assertEquals(0x06L, e2.code)
+        val e3 = assertFailsWith<QuicWireException> { retired().onResetStreamAt(2, 7, 150, 20) }
+        assertEquals(0x06L, e3.code)
+        assertEquals(0x24L, e3.frameType)
+    }
+
+    /** The same for a stream that ended with a reset, for one of ours (bidirectional), and for one with a final size of zero. */
+    @Test fun negative_theFinalSizeOfARetiredStreamHoldsHoweverItEnded() {
+        val server = manager(TlsRole.Server)
+        server.onResetStream(2, 9, 300) // nothing received, reset at 300
+        assertEquals(-1, server.read(2, ByteArray(1), 0, 1))
+        assertTrue(!server.isOpen(2))
+        server.onResetStream(2, 9, 300)
+        recv(server, 2, 0, ByteArray(300))
+        assertEquals(0x06L, code { recv(server, 2, 300, ByteArray(1)) })
+        assertEquals(0x06L, assertFailsWith<QuicWireException> { server.onResetStream(2, 9, 0) }.code)
+
+        recv(server, 6, 0, ByteArray(0), fin = true)
+        assertEquals(-1, server.read(6, ByteArray(1), 0, 1))
+        assertTrue(!server.isOpen(6))
+        recv(server, 6, 0, ByteArray(0), fin = true)
+        assertEquals(0x06L, code { recv(server, 6, 0, ByteArray(1)) }, "one byte on a stream that ended empty")
+
+        val client = manager(TlsRole.Client)
+        val id = client.open(bidi = true, StreamPriority.Default)
+        client.write(id, ByteArray(10), 0, 10, fin = true)
+        client.onFramesAcked(sendOnce(client)!!)
+        recv(client, id, 0, ByteArray(20), fin = true)
+        assertEquals(20, client.read(id, ByteArray(20), 0, 20))
+        assertEquals(-1, client.read(id, ByteArray(1), 0, 1))
+        assertTrue(!client.isOpen(id), "our bidirectional stream is retired")
+        recv(client, id, 0, ByteArray(20), fin = true)
+        assertEquals(0x06L, code { recv(client, id, 20, ByteArray(1)) })
+    }
+
+    /**
+     * The record is bounded ([RetiredFinalSizes.MAX] streams): section 4.5 itself notes the "significant state commitment".
+     * A frame for a stream retired longer ago is ignored, as before; the peer cannot make the record grow.
+     */
+    @Test fun negative_theRecordOfRetiredFinalSizesIsBounded() {
+        val server = manager(TlsRole.Server, maxStreams = 1000)
+        val n = RetiredFinalSizes.MAX + 10
+        for (i in 0 until n.toLong()) {
+            val id = 2 + 4 * i
+            recv(server, id, 0, ByteArray(1), fin = true)
+            assertEquals(1, server.read(id, ByteArray(1), 0, 1))
+            assertEquals(-1, server.read(id, ByteArray(1), 0, 1))
+        }
+        assertEquals(RetiredFinalSizes.MAX, server.retiredFinalSizesForTest)
+        recv(server, 2, 0, ByteArray(50)) // the first one retired: no longer remembered, ignored
+        assertEquals(0x06L, code { recv(server, 2 + 4 * (n - 1L), 0, ByteArray(50)) }, "the last one retired is")
+    }
+
+    /** A client's stream IDs are used again after a rejected 0-RTT: the new stream is not judged by the old one's size. */
+    @Test fun negative_aRejectedZeroRttForgetsTheFinalSizesOfOurStreams() {
+        val client = manager(TlsRole.Client)
+        val id = client.open(bidi = true, StreamPriority.Default)
+        client.write(id, ByteArray(10), 0, 10, fin = true)
+        client.onFramesAcked(sendOnce(client)!!)
+        recv(client, id, 0, ByteArray(5), fin = true)
+        assertEquals(5, client.read(id, ByteArray(5), 0, 5))
+        assertEquals(-1, client.read(id, ByteArray(1), 0, 1))
+        assertTrue(!client.isOpen(id))
+        recv(client, 3, 0, ByteArray(4), fin = true) // a stream of the server's, retired too
+        assertEquals(4, client.read(3, ByteArray(4), 0, 4))
+        assertEquals(-1, client.read(3, ByteArray(1), 0, 1))
+        assertEquals(2, client.retiredFinalSizesForTest)
+        client.resetForRejectedZeroRtt(1L shl 40, 100, 100)
+        assertEquals(1, client.retiredFinalSizesForTest, "the server's stream stays")
+        val again = client.open(bidi = true, StreamPriority.Default)
+        assertEquals(id, again, "the ID is used again")
+        recv(client, again, 0, ByteArray(500)) // far beyond the old stream's 5 bytes: fine
+        assertEquals(0x06L, code { recv(client, 3, 4, ByteArray(1)) })
+    }
+
     /** Review finding 21, RFC 9000 section 19.19: the Frame Type of a stream error names the frame that caused it. */
     @Test fun unopenedLocalStreamErrorNamesItsFrame() {
         val m = manager(TlsRole.Client)

@@ -67,6 +67,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - QUIC: a RESET_STREAM or RESET_STREAM_AT is not sent again once a copy of it was acknowledged (RFC 9000 section 3.1:
   no such frame from "Reset Recvd"). A copy that a PTO probe had repeated and whose first packet was declared lost
   after the acknowledgment went out a third time.
+- QUIC: data beyond the final size of a stream, or a reset with another final size, is FINAL_SIZE_ERROR also after
+  the stream was closed (RFC 9000 section 4.5 SHOULD), for the 64 streams retired most recently; such frames were
+  ignored. Late retransmissions within the final size are still ignored.
 - QUIC: an ACK frame with more ranges than its packet has room for carries the most recent ranges that fit (RFC 9000
   section 13.2.3). It was left out whole, so beside a large Initial token a client could send Initial packets of
   padding alone, acknowledging nothing; a packet with nothing to carry is no longer built.
