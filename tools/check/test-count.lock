@@ -259,6 +259,7 @@ kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.StreamStateTest.negat
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.StreamStateTest.negative_status101IsMalformed
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.StreamStateTest.negative_streamErrorInsideAFieldBlockIsAConnectionError
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.StreamStateTest.negative_streamIdDecreasingIsProtocolError
+kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.StreamStateTest.negative_thePeersResetOfAStreamWeResetDoesNotMakeUsResetItAgain
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.StreamStateTest.pingAnswerGoesFirst
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.StreamStateTest.priorityOnIdleStreamIsAllowedAndIgnored
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.StreamStateTest.releasedRequestStillSendingIsStoppedWithNoErrorAfterTheResponse

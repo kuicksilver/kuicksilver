@@ -328,7 +328,9 @@ internal fun H2ConnectionCore.onRstStream(
     if (s.state == StreamState.CLOSED) {
         // closed on our side by an END_STREAM still in the queue: nothing more goes out on a reset stream (section 6.4)
         dropQueued(s)
-        rememberClosed(id, weReset = false)
+        // a stream we reset stays one we reset (the peer's RST_STREAM crossed ours): its late frames are still discarded,
+        // never answered with a second RST_STREAM (section 5.4.2: ours was "the last frame" we can send on it)
+        if (recentlyClosed[id] != true) rememberClosed(id, weReset = false)
         if (s.released) removeStream(s)
         return
     }

@@ -136,6 +136,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   reported as a connection the peer or the network lost (`byPeer = true`), which a caller that repeats requests after a
   loss acts on; on the timer's coroutine it was an uncaught exception (a crash on Android, the end of the process on
   Kotlin/Native).
+- HTTP/2: a stream this side reset is not reset a second time when the peer's own `RST_STREAM` crosses ours and more of
+  its frames follow: they are discarded like every late frame on a stream we reset (RFC 9113 section 5.4.2: a
+  `RST_STREAM` is the last frame an endpoint sends on a stream). The peer's reset used to make the core forget that it
+  had reset the stream, and the next frame on it was answered with `RST_STREAM` `STREAM_CLOSED`.
 
 ## [0.3.0-rc1] - 2026-12-08
 

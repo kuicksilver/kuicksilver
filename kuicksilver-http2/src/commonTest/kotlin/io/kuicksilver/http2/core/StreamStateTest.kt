@@ -764,4 +764,30 @@ class StreamStateTest {
             c.assertStreamError(1, code)
         }
     }
+
+    /**
+     * RFC 9113 section 5.4.2: "A RST_STREAM is the last frame that an endpoint can send on a stream". A stream we reset
+     * stays reset when the peer's own RST_STREAM crosses ours: what the peer sent after it is discarded like every late
+     * frame on a stream we reset (same section: "The peer that sends the RST_STREAM frame MUST be prepared to receive any
+     * frames that were sent or enqueued for sending by the remote peer. These frames can be ignored"), not answered with a
+     * second RST_STREAM. Found by http2.connectionServer.
+     */
+    @Test
+    fun negative_thePeersResetOfAStreamWeResetDoesNotMakeUsResetItAgain() {
+        val peer = RawH2Peer(Role.SERVER)
+        peer.handshake()
+        peer.send(peer.headers(1, endStream = false))
+        peer.send(FrameEncoder.windowUpdate(1, 0)) // a stream error (section 6.9): our RST_STREAM
+        peer.assertStreamError(1, Http2ErrorCode.PROTOCOL_ERROR)
+        peer.send(FrameEncoder.rstStream(1, Http2ErrorCode.CANCEL.code)) // the peer's own, crossing ours
+        peer.send(peer.data(1, 0, endStream = true)) // and what it sent before it saw ours
+        peer.read()
+        assertEquals(1, peer.resets().count { it.streamId == 1 }, "RST_STREAM frames on stream 1")
+        assertEquals(false, peer.core.isClosed)
+        // also once the application let go of the stream
+        peer.core.release(1)
+        peer.send(peer.data(1, 0, endStream = true))
+        peer.read()
+        assertEquals(1, peer.resets().count { it.streamId == 1 }, "RST_STREAM frames on stream 1 after its release")
+    }
 }
