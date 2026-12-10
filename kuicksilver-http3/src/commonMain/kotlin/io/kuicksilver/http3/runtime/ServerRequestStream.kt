@@ -925,56 +925,48 @@ internal class ServerRequestImpl(
             checkResponseOpen()
             responseStarted = true
             tunnel = method == "CONNECT" && status in 200..299
-            // an explicit priority wins; else the response's own `priority` field merged into the stream's current schedule
-            // (RFC 9218 section 8: a parameter it leaves out keeps that value), as h2o does: the client's signal, else the
-            // defaults
-            // (a field that fails to parse is no choice of the server's: RFC 8941 section 4.2, "as if the field were not present")
-            val field = headers.priorityFieldValue()
-            (priority ?: field?.takeIf { PriorityField.isSignal(it) }?.let { PriorityField.merge(st.priority, it) })?.let {
-                serverPriority = it
-                st.priority = it
-            }
+            // from the claim on, whatever fails abandons the response (RFC 9114 section 4.1.1), a CancellationException too:
+            // this coroutine is the session's and is never cancelled, so one here is a failure like any other (a channel
+            // closed with one), not a reason to leave the response claimed with neither FIN nor reset
             try {
+                // an explicit priority wins; else the response's own `priority` field merged into the stream's current
+                // schedule (RFC 9218 section 8: a parameter it leaves out keeps that value), as h2o does: the client's
+                // signal, else the defaults (a field that fails to parse is no choice of the server's: RFC 8941 section
+                // 4.2, "as if the field were not present")
+                val field = headers.priorityFieldValue()
+                (priority ?: field?.takeIf { PriorityField.isSignal(it) }?.let { PriorityField.merge(st.priority, it) })?.let {
+                    serverPriority = it
+                    st.priority = it
+                }
                 writeHeaders(status, headers)
-            } catch (
-                e: CancellationException,
-            ) {
-                throw e
+                session.afterResponseHeadersForTest?.invoke(st)
+                try {
+                    st.output.flush()
+                } catch (e: Throwable) {
+                    // every write already handed the HEADERS frame to the transport: a client that stopped the stream once it
+                    // had the response (one abandoning a rejected CONNECT) ends the body, which the writer reports, not the
+                    // response
+                    if (!stoppedByPeer(e)) throw session.map(e)
+                }
+                // HEAD, 204 and 304 carry no content (RFC 9110 sections 9.3.2, 15.3.5, 15.4.5): what the application writes is
+                // dropped
+                val discard = method == "HEAD" || status == 204 || status == 304
+                // the content must match its content-length (RFC 9114 section 4.1.2); a tunnel's says nothing about its bytes
+                val declared =
+                    if (discard || tunnel) {
+                        null
+                    } else {
+                        headers["content-length"]?.let {
+                            parseContentLength(it) ?: throw IllegalArgumentException("invalid content-length '$it'")
+                        }
+                    }
+                session.responseWriterMadeForTest?.invoke(st)
+                // last: nothing fails once the writer and its pump exist
+                ResponseWriterImpl(session, st, this@ServerRequestImpl, discardBody = discard, declaredLength = declared, tunnel = tunnel)
             } catch (e: Throwable) {
                 abortInternal()
                 throw e
             }
-            session.afterResponseHeadersForTest?.invoke(st)
-            try {
-                st.output.flush()
-            } catch (
-                e: CancellationException,
-            ) {
-                throw e
-            } catch (e: Throwable) {
-                // every write already handed the HEADERS frame to the transport: a client that stopped the stream once it had
-                // the response (one abandoning a rejected CONNECT) ends the body, which the writer reports, not the response
-                if (!stoppedByPeer(e)) {
-                    abortInternal()
-                    throw session.map(e)
-                }
-            }
-            // HEAD, 204 and 304 carry no content (RFC 9110 sections 9.3.2, 15.3.5, 15.4.5): what the application writes is dropped
-            val discard = method == "HEAD" || status == 204 || status == 304
-            // the content must match its content-length (RFC 9114 section 4.1.2); a tunnel's says nothing about its bytes
-            val declared =
-                if (discard ||
-                    tunnel
-                ) {
-                    null
-                } else {
-                    headers["content-length"]?.let {
-                        parseContentLength(it)
-                            ?: throw IllegalArgumentException("invalid content-length '$it'")
-                    }
-                }
-            ResponseWriterImpl(session, st, this@ServerRequestImpl, discardBody = discard, declaredLength = declared, tunnel = tunnel)
-                .also { session.responseWriterMadeForTest?.invoke(st) }
         }
     }
 

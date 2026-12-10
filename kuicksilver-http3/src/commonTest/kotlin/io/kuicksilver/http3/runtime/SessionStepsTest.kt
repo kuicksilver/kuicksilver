@@ -16,13 +16,16 @@ import io.kuicksilver.http3.useScoped
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -81,6 +84,25 @@ class SessionStepsTest {
     /** Cancelled as the writer is handed back: the caller never gets it, so nobody else could end the response. */
     @Test fun negative_respondCancelledAsItReturnsAbandonsTheResponse() =
         respondCancelled { session, cancel -> session.responseWriterMadeForTest = { cancel() } }
+
+    /**
+     * A CancellationException that is not the handler's own cancellation (ktor-io closes channels with them) fails the
+     * step once the response was claimed: it abandons the response like any other failure, and the caller gets it.
+     */
+    @Test fun negative_aForeignCancellationInsideRespondAbandonsTheResponse() =
+        h3Test {
+            H3Pair.open().useScoped { p ->
+                val session = p.server.session
+                val call = async { runCatching { p.client.request(get("/")) } }
+                val req = withTimeout(5.seconds) { p.server.acceptRequest() }
+                session.afterResponseHeadersForTest = { throw CancellationException("not the handler's") }
+                val failure = runCatching { req.respond(200) }.exceptionOrNull()
+                assertTrue(failure is CancellationException, "respond failed with $failure")
+                assertTrue(currentCoroutineContext().isActive, "the caller itself was not cancelled")
+                awaitCondition("the request leaving the session's books") { nothingRegistered(session) }
+                assertCancelledByServer(withTimeout(5.seconds) { call.await() })
+            }
+        }
 
     /** Cancelled before the step ran at all (the session's dispatcher was busy): the request is over all the same. */
     @Test fun negative_respondCancelledBeforeItRanAbandonsTheResponse() =

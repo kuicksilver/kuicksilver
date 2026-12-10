@@ -309,7 +309,7 @@ internal class H3Session(
     /** Test hook: the same in [close]. */
     internal var beforeCloseTransportCloseForTest: (suspend () -> Unit)? = null
 
-    /** Test hook: runs on a server's request stream once its response writer was made, before `respond` returns it. */
+    /** Test hook: runs on a server's request stream as the last thing before its response writer is made and `respond` returns it. */
     internal var responseWriterMadeForTest: (suspend (QuicStream) -> Unit)? = null
 
     /** Test hook: spends [n] tokens of the request-reset budget at [glitchClock]'s time. Session dispatcher only. */
