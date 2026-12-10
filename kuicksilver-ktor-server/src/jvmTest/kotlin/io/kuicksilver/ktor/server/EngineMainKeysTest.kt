@@ -105,6 +105,7 @@ class EngineMainKeysTest {
             Row("kuicksilver.http2.repeatOffenderPenalty", "30s") { assertEquals(30.seconds, it.http2.repeatOffenderPenalty) },
             Row("kuicksilver.http3.enabled", "false") { assertEquals(false, it.http3.enabled) },
             Row("kuicksilver.http3.altSvc", "false") { assertEquals(false, it.http3.altSvc) },
+            Row("kuicksilver.http3.idleTimeout", "2m") { assertEquals(2.minutes, it.http3.idleTimeout) },
             Row("kuicksilver.http3.earlyData.enabled", "true") { assertTrue(it.http3.earlyData.enabled) },
             Row("kuicksilver.http3.endpoint.loops", "2") { assertEquals(2, it.http3.endpoint.loops) },
             Row("kuicksilver.http3.endpoint.maxConnections", "500") { assertEquals(500, it.http3.endpoint.maxConnections) },

@@ -120,6 +120,9 @@ final class io.kuicksilver.ktor.server/Http3ServerConfig { // io.kuicksilver.kto
     final var enabled // io.kuicksilver.ktor.server/Http3ServerConfig.enabled|{}enabled[0]
         final fun <get-enabled>(): kotlin/Boolean // io.kuicksilver.ktor.server/Http3ServerConfig.enabled.<get-enabled>|<get-enabled>(){}[0]
         final fun <set-enabled>(kotlin/Boolean) // io.kuicksilver.ktor.server/Http3ServerConfig.enabled.<set-enabled>|<set-enabled>(kotlin.Boolean){}[0]
+    final var idleTimeout // io.kuicksilver.ktor.server/Http3ServerConfig.idleTimeout|{}idleTimeout[0]
+        final fun <get-idleTimeout>(): kotlin.time/Duration? // io.kuicksilver.ktor.server/Http3ServerConfig.idleTimeout.<get-idleTimeout>|<get-idleTimeout>(){}[0]
+        final fun <set-idleTimeout>(kotlin.time/Duration?) // io.kuicksilver.ktor.server/Http3ServerConfig.idleTimeout.<set-idleTimeout>|<set-idleTimeout>(kotlin.time.Duration?){}[0]
 
     final fun earlyData(kotlin/Function1<io.kuicksilver.ktor.server/ServerEarlyDataConfig, kotlin/Unit>) // io.kuicksilver.ktor.server/Http3ServerConfig.earlyData|earlyData(kotlin.Function1<io.kuicksilver.ktor.server.ServerEarlyDataConfig,kotlin.Unit>){}[0]
     final fun endpoint(kotlin/Function1<io.kuicksilver.ktor.server/ServerEndpointConfig, kotlin/Unit>) // io.kuicksilver.ktor.server/Http3ServerConfig.endpoint|endpoint(kotlin.Function1<io.kuicksilver.ktor.server.ServerEndpointConfig,kotlin.Unit>){}[0]

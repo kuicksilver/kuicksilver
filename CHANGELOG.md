@@ -252,6 +252,22 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   connection is lost, readers of the peer's streams get one second to finish what arrived, and the session's capsule
   readers were cut by it when they had not run by then (a loaded host, a paused VM). They wait for nothing but the
   CONNECT stream's input, so they now read it to its end with no deadline.
+- Ktor server, HTTP/3: a connection without a request gets GOAWAY and is closed after `http3 { idleTimeout }`, 45 s by
+  default, as an idle HTTP/2 connection is after `tcp { idleTimeout }`. QUIC's idle timeout does not end such a
+  connection when the client keeps it alive: every PING restarts it, so a client that never sent a request held its
+  connection, and its place under `http3 { endpoint { maxConnections } }`, for as long as it liked. A request in flight
+  is never idleness: a long response, a WebSocket, a WebTransport session or a CONNECT-UDP tunnel keeps its connection.
+  **Behaviour change**: a client that kept an HTTP/3 connection warm with PINGs alone is now asked to go away after
+  45 s without a request; `http3 { idleTimeout = null }` (`kuicksilver.http3.idleTimeout = off`) keeps the old
+  behaviour. The option is experimental.
+- Ktor server, HTTP/3: a request body that sends no byte for `http3 { idleTimeout }` fails the handler's read, and the
+  client gets `408 Request Timeout` when no response has started, as over HTTP/1.1 and HTTP/2. Before, the handler
+  waited for as long as the client kept the connection. A slow upload that keeps moving is read in full.
+- Ktor server, HTTP/3: a call the client abandoned (STOP_SENDING or a reset), or that the connection's end or the
+  server's stop cancelled, ends with that cancellation as its failure (`requestEnded` reports it) and is logged at
+  debug, as over HTTP/1.1 and HTTP/2; no error response is tried on its stream. HTTP/3 calls ran Ktor's own engine
+  phase until now, where such a call ended as if it had succeeded, and where a handler's unread request body was read
+  to its end after the response, however long the client took to send it.
 - Ktor server, HTTP/1.1: a response is held to the Content-Length it declares, as an HTTP/2 or HTTP/3 one is (RFC 9110
   section 8.6: a sender MUST NOT forward a message with a Content-Length known to be incorrect). A writer
   (`respondBytesWriter(contentLength = …)`, `respondOutputStream`, a handler that copies an upstream body) that wrote

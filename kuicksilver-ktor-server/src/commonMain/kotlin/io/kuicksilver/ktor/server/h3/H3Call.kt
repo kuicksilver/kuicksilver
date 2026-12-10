@@ -73,6 +73,8 @@ internal class H3Call(
     connectUdp: Boolean = false,
     /** The engine's stop request (KuicksilverApplicationEngine.stopping), for an Extended CONNECT for `websocket`. */
     stopping: kotlinx.coroutines.Job? = null,
+    /** The engine's `http3 { idleTimeout }`: the longest wait for a byte of the request body; null for no bound. */
+    bodyIdle: kotlin.time.Duration? = null,
 ) : BaseApplicationCall(application),
     CoroutineScope {
     override val request =
@@ -82,6 +84,8 @@ internal class H3Call(
             local,
             if (webSocket) WebSocketOverH3.upgradeHeaders(h3) else toKtorHeaders(h3),
             if (webSocket) HttpMethod.Get else HttpMethod.parse(h3.method),
+            // a CONNECT has no request body: its stream carries the tunnel, which has its own life
+            if (webSocket || webTransport || connectUdp) null else bodyIdle,
         )
     override val response: H3Response =
         if (webTransport) {
@@ -166,9 +170,24 @@ internal class H3Request(
     local: InetSocketAddress,
     override var engineHeaders: Headers,
     method: HttpMethod,
+    /** The longest wait for a byte of the body (the engine's `http3 { idleTimeout }`); null for no bound. */
+    bodyIdle: kotlin.time.Duration? = null,
 ) : BaseApplicationRequest(call) {
     override val cookies: RequestCookies by lazy { RequestCookies(this) }
-    override val engineReceiveChannel: ByteReadChannel get() = h3.body
+
+    /**
+     * The request body, each wait for its content bounded as on HTTP/1.1 and HTTP/2: a client that stops sending fails the
+     * read with `RequestBodyTimeout`, which the engine's call phase answers 408 when no response has started. The stream
+     * stays for that answer; a complete response then stops the client's sending (H3_NO_ERROR, RFC 9114 section 4.1).
+     */
+    private val body: ByteReadChannel =
+        if (bodyIdle == null) {
+            h3.body
+        } else {
+            io.kuicksilver.ktor.server.h2
+                .IdleBoundedBody(h3.body, bodyIdle)
+        }
+    override val engineReceiveChannel: ByteReadChannel get() = body
     override val rawQueryParameters: Parameters by lazy {
         val uri =
             h3.path ?: ""

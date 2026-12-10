@@ -23,8 +23,9 @@ import kotlinx.coroutines.withContext
 private val H1CallPhase = PipelinePhase("KuicksilverH1Call")
 
 /**
- * Runs the application for an HTTP/1.1 or HTTP/2 call in place of Ktor's default engine phase (`defaultEnginePipeline`),
- * which it follows with two differences; HTTP/3 calls go on to Ktor's.
+ * Runs the application for a call of this engine (HTTP/1.1, HTTP/2 or HTTP/3) in place of Ktor's default engine phase
+ * (`defaultEnginePipeline`), which it follows with two differences. One phase for the three protocols: until 0.3.0-rc1
+ * HTTP/3 calls went on to Ktor's, so a fix made here (the 408, the quiet end of a cancelled call) never reached them.
  *
  * - A request whose body stopped arriving ([RequestBodyTimeout] in the failure's causes) is answered `408 Request
  *   Timeout` with a fixed body and `Connection: close`, when nothing has answered it yet: the application, StatusPages
@@ -32,7 +33,8 @@ private val H1CallPhase = PipelinePhase("KuicksilverH1Call")
  *   the exception's message; doing it per call also leaves any other request's 500 alone.
  * - The request body is not read to its end after the application (Ktor discards whatever is left, of any size): the
  *   connection's pipeline settles a body the handler left unread (it drains up to a cap or ends the connection); on
- *   HTTP/2 the released stream is reset (CANCEL), or stopped with NO_ERROR after a complete response.
+ *   HTTP/2 the released stream is reset (CANCEL), or stopped with NO_ERROR after a complete response; on HTTP/3 the
+ *   request stream is stopped with H3_NO_ERROR once the response is complete (RFC 9114 section 4.1).
  *
  * As in Ktor's phase, a failure that is the connection's own (a `ChannelIOException`: the client went away) is only
  * logged (`logError`), and every other one goes to `handleFailure` with the routing call when there is one (logging, then
@@ -41,12 +43,14 @@ private val H1CallPhase = PipelinePhase("KuicksilverH1Call")
  * the phase without throwing: past this phase Ktor's last-resort handler would log it as an unhandled server error at
  * ERROR (with its stack trace, per cancelled request) and try a 500 on the dead stream. The engine's call sites go on with
  * that failure after the pipeline ([failureAfterPipeline]). The phase ends with `finish()`, so interceptors that someone else added to
- * `EnginePipeline.Call` do not run for HTTP/1.1 calls.
+ * `EnginePipeline.Call` do not run for this engine's calls.
  */
 internal fun EnginePipeline.installH1CallHandling() {
     insertPhaseBefore(EnginePipeline.Call, H1CallPhase)
     intercept(H1CallPhase) {
-        val call = context as? H1Call ?: context as? io.kuicksilver.ktor.server.h2.H2Call ?: return@intercept
+        val call =
+            context as? H1Call ?: context as? io.kuicksilver.ktor.server.h2.H2Call
+                ?: context as? io.kuicksilver.ktor.server.h3.H3Call ?: return@intercept
         try {
             call.application.execute(call)
         } catch (error: Throwable) {

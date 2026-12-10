@@ -791,6 +791,32 @@ public class Http3ServerConfig internal constructor() {
     public var altSvc: Boolean = true
 
     /**
+     * How long an HTTP/3 connection stays open without a request, and how long a request body may send no byte; 45 s by
+     * default, as `tcp { idleTimeout }` for HTTP/1.1 and HTTP/2. Null turns both bounds off.
+     *
+     * - A connection that has had no request open for this long gets GOAWAY (RFC 9114 section 5.2) and is closed once
+     *   the client has closed it or three seconds have passed. A request in flight is never idleness, whatever its age: a
+     *   long download, a WebSocket, a WebTransport session or a CONNECT-UDP tunnel keeps its connection. This is not the
+     *   QUIC idle timeout (`http3 { quic { maxIdleTimeout } }`), which ends a connection that receives nothing at all:
+     *   a client that keeps its connection alive with PINGs never reaches that one, and without this bound it held its
+     *   place among `endpoint { maxConnections }` for as long as it liked. A client that wants a warm connection opens a
+     *   new one, or resumes with 0-RTT.
+     * - A request body that sends no byte for this long fails the handler's read; the client gets `408 Request Timeout`
+     *   when no response has started. Each wait for body bytes has its own deadline, so a slow but moving upload is
+     *   read in full.
+     *
+     * @throws IllegalArgumentException when set to zero, a negative duration or [Duration.INFINITE] (null is "off").
+     */
+    @ExperimentalKuicksilverApi
+    public var idleTimeout: Duration? = 45.seconds
+        set(value) {
+            require(value == null || (value.isPositive() && value.isFinite())) {
+                "http3 { idleTimeout } must be a positive duration, or null (off)"
+            }
+            field = value
+        }
+
+    /**
      * Serve CONNECT-UDP (RFC 9298) over HTTP/3 to `connectUdp(proxy)` routes (ADR-0024); false by default. Only HTTP/3
      * carries it. The proxy's target filter, limits and template are the `UdpProxy`'s the route is given; there is no
      * configuration-file key, since a filter or a resolver is code.

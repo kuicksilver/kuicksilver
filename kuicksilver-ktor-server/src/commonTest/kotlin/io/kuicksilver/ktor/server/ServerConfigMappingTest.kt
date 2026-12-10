@@ -67,6 +67,7 @@ class ServerConfigMappingTest {
         assertNull(c.http2.repeatOffenderPenalty)
         assertEquals(true, c.http3.enabled)
         assertEquals(true, c.http3.altSvc)
+        assertEquals(45.seconds, c.http3.idleTimeout)
         assertEquals(false, c.http3.connectUdp)
         assertEquals(false, c.http3.earlyData.enabled)
         assertTrue(c.http3.earlyData.policy is Http3EarlyDataPolicy.WaitForHandshake)
@@ -522,6 +523,15 @@ class ServerConfigMappingTest {
         assertEquals(8443, tls.port)
         assertEquals(true, tls.allowMisdirectedHosts)
         assertEquals(listOf("192.0.2.7"), tls.proxyProtocol!!.trustedSources)
+    }
+
+    /** `http3 { idleTimeout }`: a positive time, or null for no bound; never zero, negative or infinite. */
+    @Test fun http3IdleTimeoutReachesTheConfiguration() {
+        assertEquals(2.minutes, config { http3 { idleTimeout = 2.minutes } }.http3.idleTimeout)
+        assertNull(config { http3 { idleTimeout = null } }.http3.idleTimeout)
+        for (bad in listOf(kotlin.time.Duration.ZERO, (-1).seconds, kotlin.time.Duration.INFINITE)) {
+            assertFailsWith<IllegalArgumentException>("idleTimeout = $bad") { config { http3 { idleTimeout = bad } } }
+        }
     }
 
     /** The HTTP/1.1 head limits take values of their ranges only: a limit set to nothing, or past what the parser reads, is refused. */

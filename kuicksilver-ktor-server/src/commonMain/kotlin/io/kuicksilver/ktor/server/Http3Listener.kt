@@ -18,6 +18,8 @@ import io.kuicksilver.http3.awaitAbandoned
 import io.kuicksilver.http3.handlerEnded
 import io.kuicksilver.http3.holdStreamUntilHandled
 import io.kuicksilver.http3.resetIfUnanswered
+import io.kuicksilver.ktor.server.h1.cancelledCallFailure
+import io.kuicksilver.ktor.server.h1.failureAfterPipeline
 import io.kuicksilver.ktor.server.h1.httpDateNow
 import io.kuicksilver.ktor.server.h3.H3Call
 import io.kuicksilver.ktor.server.h3.WebSocketOverH3
@@ -39,10 +41,15 @@ import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration.Companion.seconds
 
 /** One HTTP/3 port: its accept loop, the supervisor of its connection handlers and the connections themselves (for GOAWAY at stop). */
@@ -209,6 +216,14 @@ internal suspend fun KuicksilverApplicationEngine.startHttp3(
                                     tls.allowMisdirectedHosts,
                                     if (tls.sniSelector != null) SniChoice(conn.quic.sniSelectedFor) else null,
                                 )
+                            // the requests the engine took from this connection, and those whose handler has not ended:
+                            // what the idle close counts ([closeHttp3WhenIdle])
+                            val taken = MutableStateFlow(0L)
+                            val open = MutableStateFlow(0)
+
+                            @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+                            val idle = configuration.http3.idleTimeout
+                            val idleClose = idle?.let { launch { runCatching { closeHttp3WhenIdle(conn, it, taken, open) } } }
                             try {
                                 while (true) {
                                     val req =
@@ -225,6 +240,8 @@ internal suspend fun KuicksilverApplicationEngine.startHttp3(
                                     // also when the client reset it meanwhile (Rapid Reset, CVE-2023-44487; RFC 9114 section 10.5)
                                     @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
                                     req.holdStreamUntilHandled()
+                                    open.update { it + 1 }
+                                    taken.update { it + 1 }
                                     launch {
                                         val handler =
                                             launch {
@@ -273,10 +290,13 @@ internal suspend fun KuicksilverApplicationEngine.startHttp3(
                                             req.resetIfUnanswered(Http3ErrorCode.REQUEST_CANCELLED)
                                             @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
                                             req.handlerEnded()
+                                            open.update { it - 1 }
                                         }
                                     }
                                 }
                             } finally {
+                                // a child of this connection's job: left running, the connection would never count as ended
+                                idleClose?.cancel()
                                 afterH3RequestsAcceptedForTest?.invoke()
                                 listener.remove(conn)
                                 conn.close()
@@ -293,6 +313,31 @@ internal suspend fun KuicksilverApplicationEngine.startHttp3(
         h3ListenersForProbe += listener
         return listener
     }
+}
+
+/**
+ * GOAWAY for an HTTP/3 connection without a request for [idle] (`http3 { idleTimeout }`), as [closeWhenIdle] sends it on
+ * HTTP/2. [taken] counts the requests the engine accepted and [open] those whose handler has not ended, a WebSocket, a
+ * WebTransport session and a CONNECT-UDP tunnel among them: a request that arrives restarts the count, and one that is
+ * open, however old, is not idleness. QUIC's own idle timeout does not do this: every packet restarts it, a PING too, so
+ * a client that only keeps its connection alive held a place among the listener's connections for good.
+ *
+ * After the GOAWAY the session closes an idle connection itself (the client closes it, or the server does three seconds
+ * after the final GOAWAY, `Http3Connection.goAway`); a request that crossed the first GOAWAY runs to its end.
+ */
+private suspend fun closeHttp3WhenIdle(
+    conn: Http3Connection,
+    idle: kotlin.time.Duration,
+    taken: StateFlow<Long>,
+    open: StateFlow<Int>,
+) {
+    while (true) {
+        open.first { it == 0 }
+        // a monotonic count: a request that starts and ends within the wait restarts it too
+        val seen = taken.value
+        if (withTimeoutOrNull(idle) { taken.first { it != seen } } == null && open.value == 0) break
+    }
+    conn.goAway()
 }
 
 /**
@@ -364,6 +409,8 @@ private suspend fun KuicksilverApplicationEngine.handleHttp3(
                 configuration.webSockets.maxMessageSize,
                 connectUdp,
                 this@handleHttp3.stopping,
+                @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+                configuration.http3.idleTimeout,
             )
         events.emit("requestStarted") { requestStarted(HttpProtocolVersion.HTTP_3_0, call) }
         // RFC 9110 section 10.1.1: `Expect: 100-continue` with content to follow gets an immediate 100 (Continue) as the call
@@ -375,9 +422,23 @@ private suspend fun KuicksilverApplicationEngine.handleHttp3(
         var failure: Throwable? = null
         try {
             pipeline.execute(call)
+            // what the call phase ended quietly under the call's cancellation (the client abandoned the request, its
+            // connection is gone, the engine is stopping) is still the call's failure, and so is the cancellation of a call
+            // its handler left unanswered (h1/H1CallPhase.kt), as on HTTP/1.1 and HTTP/2
+            call.failureAfterPipeline()?.let { throw it }
         } catch (error: Throwable) {
             failure = error
-            handleFailure(call, error)
+            // a call cancelled under its handler takes no answer, and the call phase logged it: Ktor's error response
+            // would only fail in turn, and its last-resort handler would log the cancellation as an unhandled server error
+            if (error !== call.cancelledCallFailure()) {
+                try {
+                    handleFailure(call, error)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    log.debug("HTTP/3 request: the error response failed too: $e")
+                }
+            }
         } finally {
             // a call that failed after Ktor committed its response (an upgrade that failed before its answer went out)
             // cannot get the 500 any more: the response is abandoned after partial processing, so the stream is reset with

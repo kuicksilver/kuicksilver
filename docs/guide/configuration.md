@@ -477,6 +477,7 @@ UDP port open.
 |---|---|---|---|---|---|---|
 | `enabled` | `Boolean` | `true` | 0.3.0 | stable | | serve HTTP/3 on every TLS connector |
 | `altSvc` | `Boolean` | `true` | 0.3.0 | stable | | add `Alt-Svc: h3=":<port>"; ma=86400` to HTTP/1.1 and HTTP/2 responses over TLS, and on HTTP/2 also send it as an ALTSVC frame per origin, refreshed every 12 hours (RFC 7838 sections 3, 4; not when the application set its own, not on 421); `engine.http3Advertising` changes it at run time |
+| `idleTimeout` | `Duration?` | 45 s | 0.3.0 | experimental | | how long an HTTP/3 connection stays open without a request before it gets GOAWAY and is closed (a request in flight, a WebSocket, a WebTransport session or a tunnel is never idle), and how long a request body may send no byte before the handler's read fails and the client gets 408; `null` turns both off. Not the QUIC idle timeout (`quic { maxIdleTimeout }`), which a client's PINGs keep from firing |
 | `connectUdp` | `Boolean` | `false` | 0.3.0 | experimental | 🔒 | take CONNECT-UDP requests (RFC 9298, ADR-0024) into the pipeline for `connectUdp(proxy)` routes; without it they are answered 501 ([CONNECT-UDP over HTTP/3](server.md#connect-udp-over-http3-experimental)) |
 
 ### `configure { http3 { earlyData { } } }`
@@ -618,6 +619,7 @@ and a key of 0.2.x or of an earlier 0.3.0 snapshot names the key that replaced i
 | `kuicksilver.http2.repeatOffenderPenalty` | a duration, or `off` | `off` | 0.3.0 | `http2 { repeatOffenderPenalty }` |
 | `kuicksilver.http3.enabled` | `true`/`false` | `true` | 0.3.0 | `http3 { enabled }` |
 | `kuicksilver.http3.altSvc` | `true`/`false` | `true` | 0.3.0 | `http3 { altSvc }` |
+| `kuicksilver.http3.idleTimeout` | a duration, or `off` | 45 s | 0.3.0 | `http3 { idleTimeout }` |
 | `kuicksilver.http3.earlyData.enabled` | `true`/`false` | `false` | 0.3.0 | `http3 { earlyData { enabled } }` (the policy is code only) |
 | `kuicksilver.http3.endpoint.loops` | 1..255 | 1 | 0.3.0 | `http3 { endpoint { loops } }` |
 | `kuicksilver.http3.endpoint.maxConnections` | at least 1 | 10 000 | 0.3.0 | `http3 { endpoint { maxConnections } }` |
