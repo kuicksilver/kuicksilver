@@ -200,8 +200,8 @@ internal class AckTracker(
     var unserved = false
 
     /**
-     * [ackDeadline] as the connection's timer reports it: none while the ACK is [unserved]. A deadline only a poll can
-     * serve, reported while the poll cannot send, would stay in the past and wake the connection without pause.
+     * [ackDeadline] as the connection's timer reports it: none while the ACK is [unserved]. Only a poll serves this
+     * deadline, so it is reported while a poll can.
      */
     fun timerDeadline(maxAckDelay: Duration): TimeMark = if (unserved) TimeMark.NEVER else ackDeadline(maxAckDelay)
 
@@ -209,9 +209,10 @@ internal class AckTracker(
     val hasRanges: Boolean get() = count > 0
 
     /**
-     * Writes the ACK frame with its [rangeCount] most recent ranges ([rangesThatFit]; all of them by default). Ranges left
-     * out for lack of room stay tracked: RFC 9000 section 13.2.3 has a receiver "limit the number of ACK Ranges it sends" to
-     * what a packet holds, and the frame with the largest ones settles what was owed (section 13.2.1).
+     * Writes the ACK frame with its [rangeCount] most recent ranges ([rangesThatFit]; all of them by default). RFC 9000
+     * section 13.2.3: "An ACK frame is expected to fit within a single QUIC packet. If it does not, then older ranges
+     * (those with the smallest packet numbers) are omitted." The ranges left out stay tracked, and the frame with the
+     * largest ones settles what was owed (section 13.2.1).
      */
     fun writeAck(
         w: WireWriter,

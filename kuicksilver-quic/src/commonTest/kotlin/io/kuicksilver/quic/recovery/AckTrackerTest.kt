@@ -357,9 +357,9 @@ class AckTrackerTest {
     }
 
     /**
-     * RFC 9000 section 13.2.3: "a receiver SHOULD ... limit the number of ACK Ranges it sends", the most recent first. A frame
-     * with more ranges than the packet has room for carries those that fit; it used to be left out whole, and an ACK that
-     * never fits was never sent.
+     * RFC 9000 section 13.2.3: "An ACK frame is expected to fit within a single QUIC packet. If it does not, then older
+     * ranges (those with the smallest packet numbers) are omitted." A frame with more ranges than the packet has room for
+     * carries those that fit; it used to be left out whole, and an ACK that never fits was never sent.
      */
     @Test fun anAckLargerThanTheRoomCarriesTheMostRecentRangesThatFit() {
         val a = AckTracker(64)
