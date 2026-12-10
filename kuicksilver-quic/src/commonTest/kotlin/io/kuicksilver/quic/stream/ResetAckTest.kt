@@ -305,8 +305,9 @@ class ResetAckTest {
         m.write(id, ByteArray(100), 0, 100, fin = false)
         send(m)
         m.resetAt(id, 5, 100)
+        assertEquals(listOf(ControlKind.ResetStreamAt), m.queuedKinds(), "the RESET_STREAM_AT left")
         m.reset(id, 9)
-        assertEquals(listOf(ControlKind.ResetStreamAt, ControlKind.ResetStream), m.queuedKinds())
+        assertEquals(listOf(ControlKind.ResetStream), m.queuedKinds())
         m.onFramesAcked(ackAt(id, 100))
         assertFalse(m.finished(id), "the RESET_STREAM is still unacknowledged")
         m.onFramesLost(ackAt(id, 100))
@@ -319,6 +320,38 @@ class ResetAckTest {
         assertEquals(emptyList(), m.queuedKinds())
         m.takeRetiredAwaitingAck()
         assertEquals(0, m.resetSetsHeldForTest(), "nothing pending: no set kept")
+    }
+
+    /**
+     * draft-ietf-quic-reliable-stream-reset section 5.2: the Reliable Size is never increased. A RESET_STREAM_AT that has
+     * not left when a RESET_STREAM of ours follows it (a Reliable Size of zero) is dropped: sent after all, in a later packet
+     * or one that arrives later, it would raise the size again. One queued again for a loss goes the same way.
+     */
+    @Test fun negative_aQueuedResetAtIsDroppedByTheResetThatFollowsIt() {
+        val m = manager(TlsRole.Client)
+        m.peerResetStreamAt = true
+        val id = m.open(bidi = false, StreamPriority.Default)
+        val other = m.open(bidi = false, StreamPriority.Default)
+        m.write(id, ByteArray(100), 0, 100, fin = false)
+        m.write(other, ByteArray(100), 0, 100, fin = false)
+        send(m)
+        send(m)
+        m.resetAt(id, 5, 100)
+        m.resetAt(other, 5, 100)
+        m.reset(id, 9) // before the RESET_STREAM_AT was written
+        val queued = generateSequence { m.takeControlFrame() }.map { it.kind to it.id }.toList()
+        assertEquals(listOf(ControlKind.ResetStreamAt to other, ControlKind.ResetStream to id), queued, "the other stream's is untouched")
+        // sent, lost and queued again, then superseded: dropped from the queue as well
+        m.onFramesLost(ackAt(other, 100))
+        m.reset(other, 9)
+        assertEquals(listOf(ControlKind.ResetStream), m.queuedKinds())
+        // the answer to STOP_SENDING supersedes the same way
+        val third = m.open(bidi = true, StreamPriority.Default)
+        m.write(third, ByteArray(100), 0, 100, fin = false)
+        send(m)
+        m.resetAt(third, 5, 100)
+        m.onStopSending(third, 3)
+        assertEquals(listOf(ControlKind.ResetStream), m.queuedKinds())
     }
 
     /** A reset never sent before (no packet carried it) is not invented by a loss report naming the stream. */

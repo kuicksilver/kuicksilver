@@ -696,7 +696,8 @@ class StreamManagerGapsTest {
         m.resetAt(id, 6, 40)
         m.reset(id, 9)
         val frames = controlKinds(m)
-        assertEquals(listOf(5L), frames.filter { it.kind == ControlKind.ResetStreamAt }.map { it.a })
+        // the RESET_STREAM_AT that had not left yet is dropped by the RESET_STREAM that follows it, which keeps its code
+        assertEquals(emptyList(), frames.filter { it.kind == ControlKind.ResetStreamAt }.map { it.a })
         assertEquals(listOf(5L), frames.filter { it.kind == ControlKind.ResetStream }.map { it.a })
     }
 

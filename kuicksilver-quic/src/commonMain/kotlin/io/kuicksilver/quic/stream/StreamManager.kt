@@ -1698,12 +1698,22 @@ internal class StreamManager(
      */
     private var resetAtSuperseded: HashSet<Long>? = null
 
-    /** A RESET_STREAM is about to follow the RESET_STREAM_AT of [s] ([resetAtSuperseded]); nothing for any other stream. */
+    /**
+     * A RESET_STREAM is about to follow the RESET_STREAM_AT of [s] ([resetAtSuperseded]); nothing for any other stream. A
+     * RESET_STREAM_AT still waiting in the queue is dropped: sent after all, in another packet than the RESET_STREAM and
+     * arriving behind it, it would name a larger Reliable Size than the reset before it (draft-ietf-quic-reliable-stream-reset
+     * section 5.2: the Reliable Size is never increased).
+     */
     private fun supersedeResetAt(
         id: Long,
         s: SendStream,
     ) {
-        if (s.state == SendState.ResetAt) (resetAtSuperseded ?: HashSet<Long>().also { resetAtSuperseded = it }) += id
+        if (s.state != SendState.ResetAt) return
+        (resetAtSuperseded ?: HashSet<Long>().also { resetAtSuperseded = it }) += id
+        for (i in control.indices.reversed()) {
+            val c = control[i]
+            if (c.id == id && c.kind == ControlKind.ResetStreamAt) releaseControlFrame(control.removeAt(i))
+        }
     }
 
     /**
