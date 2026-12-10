@@ -190,6 +190,11 @@ internal class H1Response(
     }
 
     override suspend fun respondFromBytes(bytes: ByteArray) {
+        // bytes in hand that do not match the Content-Length the response declares: nothing of it goes out
+        // ([refuseWrongLength]); a 2xx to CONNECT is replaced whole by the engine's 501, whatever it declared
+        if (!hasNoContent() && !(call.request.local.method.value == "CONNECT" && statusCode.value in 200..299)) {
+            declaredLength(bytes.size.toLong())
+        }
         sendResponseMessage(contentReady = true)
         if (hasNoContent()) return output.flushAndClose()
         val channel = preparedBodyChannel()
@@ -335,6 +340,11 @@ internal class H1Response(
         // a sender MUST NOT send Content-Length in a message that contains Transfer-Encoding (RFC 9112 section 6.2): an
         // application's Content-Length on content Ktor frames with `chunked` goes, the coding frames the body
         if (headersBuilder.contains(HttpHeaders.TransferEncoding)) headersBuilder.remove(HttpHeaders.ContentLength)
+        // one length, on one line: lines that disagree fail the response before its head goes out ([declaredLength]), and
+        // lines that agree become one (RFC 9110 section 8.6: a sender does not repeat the field)
+        if (!tunnelRefused) {
+            declaredLength()?.let { if (headersBuilder.getAll(HttpHeaders.ContentLength)!!.size > 1) headersBuilder[HttpHeaders.ContentLength] = it.toString() }
+        }
         // a server that sends the "close" option MUST initiate the close after this response and MUST NOT process any
         // further request on the connection (RFC 9112 section 9.6); a 101 hands the connection to the new protocol
         endsConnection?.complete(statusCode != HttpStatusCode.SwitchingProtocols && saysClose())
@@ -465,6 +475,45 @@ internal class H1Response(
         output.close(keptCause(cause))
     }
 
+    /**
+     * The Content-Length this response declares for its content, or null when it declares none or frames its content with
+     * Transfer-Encoding (the head then goes out without Content-Length, RFC 9112 section 6.2). A response whose
+     * Content-Length lines do not say one length (two different values: the application's own next to the one Ktor adds
+     * for content of a known size; or a value that is no number), or do not say [known] when the content's size is known
+     * in hand, cannot go out as declared: [refuseWrongLength].
+     */
+    private fun declaredLength(known: Long? = null): Long? {
+        if (headersBuilder.contains(HttpHeaders.TransferEncoding)) return null
+        val lines = headersBuilder.getAll(HttpHeaders.ContentLength).orEmpty()
+        if (lines.isEmpty()) return null
+        val length = lines.first().trim().toLongOrNull()?.takeIf { it >= 0 }
+        if (length == null || lines.any { it.trim() != lines.first().trim() }) {
+            refuseWrongLength(IllegalStateException("the response's Content-Length lines $lines do not say one length"))
+        }
+        if (known != null && known != length) {
+            refuseWrongLength(
+                if (known > length) {
+                    BaseApplicationResponse.BodyLengthIsTooLong(length)
+                } else {
+                    BaseApplicationResponse.BodyLengthIsTooSmall(length, known)
+                },
+            )
+        }
+        return length
+    }
+
+    /**
+     * Fails a response that would go out with a Content-Length its content does not have (RFC 9110 section 8.6: a sender
+     * MUST NOT forward a message with a Content-Length known to be incorrect), before or after its head: [output] is
+     * failed, so the connection ends with the responses before this one (a close when nothing of this one went out, a
+     * reset after), never with this one taken for whole and the next response read in its place. Ktor has committed the
+     * response by now, so no error response can take its place; the application sees [why].
+     */
+    private fun refuseWrongLength(why: Throwable): Nothing {
+        output.close(why)
+        throw why
+    }
+
     /** Set once the response head is in [output]: from then on a failed response can only be cut short ([failResponse]). */
     private var headWritten = false
 
@@ -481,7 +530,8 @@ internal class H1Response(
             return discardingSink().asByteWriteChannel()
         }
         val chunked = headers[HttpHeaders.TransferEncoding] == "chunked"
-        if (!chunked) return output
+        // content delimited by its Content-Length is held to it; without one the close delimits it (RFC 9112 section 6.3)
+        if (!chunked) return declaredLength()?.let { DeclaredLengthOutput(output, it) } ?: output
 
         val encoderJob = encodeChunked(output, Dispatchers.Unconfined)
         val chunkedOutput = encoderJob.channel

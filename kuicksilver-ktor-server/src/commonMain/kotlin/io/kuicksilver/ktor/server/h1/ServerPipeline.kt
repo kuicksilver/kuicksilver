@@ -785,6 +785,10 @@ internal fun CoroutineScope.startH1Pipeline(
                                 response.close(keptCause(cause))
                             }
                         } finally {
+                            // a response the engine failed under a handler that then returned normally (content that did
+                            // not match its Content-Length, a content channel that failed: Ktor's call phase handled the
+                            // exception) is a failed response all the same: no later request is processed
+                            if (!responseLeftToPipeline && response.closedCause != null) responseFailed.complete()
                             if (!responseLeftToPipeline) response.close()
                             upgraded?.complete(false)
                             endsConnection.complete(false)

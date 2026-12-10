@@ -252,6 +252,16 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   connection is lost, readers of the peer's streams get one second to finish what arrived, and the session's capsule
   readers were cut by it when they had not run by then (a loaded host, a paused VM). They wait for nothing but the
   CONNECT stream's input, so they now read it to its end with no deadline.
+- Ktor server, HTTP/1.1: a response is held to the Content-Length it declares, as an HTTP/2 or HTTP/3 one is (RFC 9110
+  section 8.6: a sender MUST NOT forward a message with a Content-Length known to be incorrect). A writer
+  (`respondBytesWriter(contentLength = …)`, `respondOutputStream`, a handler that copies an upstream body) that wrote
+  fewer bytes than declared left the keep-alive connection open, and the client read the start of the next response as
+  the rest of the body; with more bytes, the extra ones went out as the start of the next response. Now nothing past
+  the declared length is sent, an end before it fails the response, and the connection is cut there (a reset, or a
+  close when nothing of the response went out); the application gets Ktor's `BodyLengthIsTooSmall` or
+  `BodyLengthIsTooLong`, as for a channel of the wrong length. A response whose Content-Length lines disagree (the
+  application's own header next to the one Ktor adds for `respondBytes`) is not sent; lines that agree go out as one.
+  After a response that failed, no later request of the connection is processed.
 - Ktor server, HTTP/1.1: a request head has a limit on the number of its field lines, 100 by default, next to the limit
   on its bytes; a head with more gets `431 Request Header Fields Too Large` and the connection closes (RFC 9110 section
   5.4, RFC 6585 section 5). The limits are options now: `http1 { maxFieldLines }`, `http1 { maxRequestHeadSize }` (64 KiB
