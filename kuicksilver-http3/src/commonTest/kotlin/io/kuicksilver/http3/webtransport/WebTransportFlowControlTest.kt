@@ -24,6 +24,7 @@ import io.kuicksilver.http3.frame.VarInt
 import io.kuicksilver.http3.readAllBytes
 import io.kuicksilver.http3.runtime.RawPeer
 import io.kuicksilver.http3.runtime.StoredSettings
+import io.kuicksilver.http3.runtime.awaitCondition
 import io.kuicksilver.http3.runtime.h3Test
 import io.kuicksilver.http3.runtime.peerMayHaveClosed
 import io.kuicksilver.http3.useScoped
@@ -33,6 +34,8 @@ import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicStream
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
@@ -460,6 +463,54 @@ class WebTransportFlowControlTest {
                         .decodeToString(),
                 )
                 assertEquals(1L, withContext(p.server.session.dispatcher) { assertNotNull(s.flow).openedForTest(false).second })
+            }
+        }
+
+    /**
+     * Section 5.3: both sides count the same streams. An open whose caller was cancelled while its stream was opened, the
+     * opening over before the caller came to wait for it (its thread was slow to get there), hands nobody the stream:
+     * waiting on a finished opening returns it without looking at the caller's cancellation, so the open ends it as when
+     * it was given up earlier, reset and stopped with code 0 keeping its header (section 4.4), and its slot comes back.
+     */
+    @Test fun negative_openCancelledBeforeItWaitsForItsFinishedOpeningEndsTheStream() =
+        h3Test {
+            H3Pair.open(clientSettings = wtOn, serverSettings = wtLimits(bidi = 1)).useScoped { p ->
+                val serverSide = CompletableDeferred<WebTransportSession>()
+                launch { serverSide.complete(p.server.acceptRequest().acceptWebTransport()) }
+                val session = p.client.webTransport(wtReq())
+                val s = withTimeout(5.seconds) { serverSide.await() }
+                val impl = session as WtSessionImpl
+                var held = false
+                val opener = launch(start = CoroutineStart.LAZY) { session.openBidi() }
+                impl.openLaunchedForTest = { opening ->
+                    impl.openLaunchedForTest = null
+                    opener.cancel()
+                    withContext(NonCancellable) { opening.join() }
+                    // the wait below is the one on a finished opening: this caller got here cancelled
+                    held = true
+                }
+                opener.start()
+                withTimeout(5.seconds) { opener.join() }
+                assertTrue(held, "the caller was held until its opening was over")
+                assertTrue(opener.isCancelled, "the open was cancelled")
+                val peer = withTimeout(5.seconds) { s.acceptBidi() }
+                val reset = causeOf<WebTransportException.StreamReset> { withTimeout(5.seconds) { peer.input.readAllBytes() } }
+                assertEquals(0L, reset.code)
+                val stopped =
+                    causeOf<WebTransportException.StreamStopped> {
+                        withTimeout(5.seconds) {
+                            while (true) {
+                                peer.output.writeFully(ByteArray(1024))
+                                peer.output.flush()
+                            }
+                        }
+                    }
+                assertEquals(0L, stopped.code)
+                awaitCondition("the stream leaving the session's books") {
+                    withContext(p.client.session.dispatcher) { impl.trackedForTest == 0 }
+                }
+                // its slot came back: the session's only one
+                withTimeout(5.seconds) { session.openBidi() }.output.flushAndClose()
             }
         }
 

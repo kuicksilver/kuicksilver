@@ -50,6 +50,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -579,6 +580,15 @@ internal class WtSessionImpl(
         }
     }
 
+    /**
+     * Test hook: runs in the caller of an open ([openBidi], [openUni]) once the opening was launched, before the caller
+     * waits for it: a test holds the caller here to have the opening end before that wait begins.
+     */
+    internal var openLaunchedForTest: (suspend (kotlinx.coroutines.Job) -> Unit)? = null
+
+    /** The streams of this session still tracked (a test hook). Session dispatcher only. */
+    internal val trackedForTest: Int get() = streams.size
+
     /** The peer's streams waiting for an accept (a test hook). */
     internal val waitingForTest: Int get() = bidiIn.size + uniIn.size
 
@@ -709,10 +719,18 @@ internal class WtSessionImpl(
                 track(st, readable = bidi, writable = true, headerLength = header.size)
             }
         try {
-            return select {
-                unit.onAwait { it }
-                closedInfo.onAwait { throw sessionClosed() }
-            }
+            openLaunchedForTest?.invoke(unit)
+            val opened =
+                select {
+                    unit.onAwait { it }
+                    closedInfo.onAwait { throw sessionClosed() }
+                }
+            // an opening already over when the caller comes to wait (its thread was slow to get there) is selected without
+            // a look at the caller's cancellation, unlike a wait that suspended: a caller cancelled meanwhile would get a
+            // stream it never uses, tracked with no owner and holding a slot of the session (section 5.3). It is cancelled
+            // here and the stream ended below, as for a caller that gave up earlier
+            currentCoroutineContext().ensureActive()
+            return opened
         } catch (e: Throwable) {
             // the caller gave up, or the session closed: an opening still waiting stops; a stream it opened is ended, keeping
             // its header (section 4.4), with application code 0
