@@ -143,6 +143,7 @@ private suspend fun H3Session.handleArmedRequestStream(
 ) {
     val firstSized =
         if (settings.webTransport) {
+            unstartedBidi[st.id] = st to reader
             try {
                 st.input.readVarIntSizedOrNull()
             } catch (_: IncompleteFrame) {
@@ -161,6 +162,12 @@ private suspend fun H3Session.handleArmedRequestStream(
                     return
                 }
                 null // a reset or a lost connection: the request path below meets it again and handles it as before
+            } finally {
+                // its type is known, or it never will be (ended, reset, rejected at a deadline). A request is counted from
+                // here on by requestStarted below, with no suspension in between; anything else no longer holds the idle
+                // close after GOAWAY, which is looked at again
+                unstartedBidi.remove(st.id)
+                if (goAwayPhase == 2) scope.launch { closeIfIdle() }
             }
         } else {
             null

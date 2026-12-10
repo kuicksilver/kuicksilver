@@ -4,6 +4,7 @@ package io.kuicksilver.http3.runtime
 
 import io.ktor.utils.io.readByteArray
 import io.ktor.utils.io.writeFully
+import io.kuicksilver.http3.H3Fixtures
 import io.kuicksilver.http3.H3Pair
 import io.kuicksilver.http3.Http3Connection
 import io.kuicksilver.http3.Http3ErrorCode
@@ -16,16 +17,21 @@ import io.kuicksilver.http3.frame.StreamType
 import io.kuicksilver.http3.message.GlitchLimiter
 import io.kuicksilver.http3.readAllBytes
 import io.kuicksilver.http3.useScoped
+import io.kuicksilver.http3.webtransport.readHeaders
+import io.kuicksilver.http3.webtransport.wtClientSettings
+import io.kuicksilver.http3.webtransport.wtOn
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicStream
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
@@ -332,6 +338,106 @@ class GoAwayTest {
                 val e = runCatching { st.input.readAllBytes() }.exceptionOrNull()
                 val reset = generateSequence(e) { it.cause }.filterIsInstance<QuicException.StreamError.Reset>().firstOrNull()
                 if (reset != null) assertEquals(Http3ErrorCode.REQUEST_REJECTED, reset.code)
+            }
+        }
+
+    /**
+     * A server with WebTransport on reads a stream's first frame type before it knows whether the stream is a request.
+     * The client's streams 0 and 4, as with stream 0's first packet lost: the transport hands out both, 4 is answered,
+     * and 0 waits for its first byte. Returns the raw client, its stream 0 and the server.
+     */
+    private suspend fun CoroutineScope.unstartedStreamZero(q: QuicPair): Triple<RawPeer, QuicStream, Http3Connection> {
+        val (c, s) = q.connect(H3Fixtures.quic)
+        val server = Http3Connection.server(s, wtOn)
+        val session = server.session
+        val raw = RawPeer(c)
+        raw.openControl(wtClientSettings)
+        val zero = c.openBidi() // nothing of it leaves yet
+        val four = c.openBidi()
+        four.output.writeFully(raw.headers(four.id, GET))
+        four.output.flushAndClose()
+        val r = withTimeout(5.seconds) { server.acceptRequest() }
+        assertEquals(4L, r.streamId)
+        r.respond(200).finish()
+        four.input.readAllBytes()
+        awaitCondition("stream 0 handed out with its first byte still to come") {
+            withContext(session.dispatcher) { session.requestOpenWithoutHeaders(0) }
+        }
+        awaitCondition("the answered request settled") {
+            withContext(session.dispatcher) { session.settling == 0 && session.activeRequestsForTest.value == 0 }
+        }
+        return Triple(raw, zero, server)
+    }
+
+    /**
+     * RFC 9114 section 5.2: requests on streams below the final GOAWAY id "might still be completed successfully", and the
+     * server closes only once they are. A stream below that id that the transport handed out before any of its bytes
+     * arrived (its first packet lost, a later stream's delivered) may still bring a request: it keeps the idle close
+     * away, and its request, when the retransmission comes, is served. Counted only from its first byte, as before, the
+     * connection was closed under it, and the client could not tell whether the request had been processed.
+     */
+    @Test fun negative_anUnstartedStreamBelowTheGoAwayIdKeepsTheIdleCloseAway() =
+        h3Test {
+            QuicPair.open(H3Fixtures.quic).useScoped { q ->
+                val (raw, zero, server) = unstartedStreamZero(q)
+                val session = server.session
+                session.goAwayCloseFallback = 50.milliseconds
+                withTimeout(5.seconds) { server.goAway() }
+                assertEquals(8L, withContext(session.dispatcher) { session.goAwaySentId })
+                assertFalse(
+                    withContext(session.dispatcher) { session.idleAfterGoAway() },
+                    "stream 0 is below the GOAWAY id and may still bring a request",
+                )
+                zero.output.writeFully(raw.headers(zero.id, GET))
+                zero.output.flushAndClose()
+                val late = withTimeout(5.seconds) { server.acceptRequest() }
+                assertEquals(0L, late.streamId)
+                late.respond(200).finish()
+                assertEquals("200", readHeaders(zero)[":status"])
+                // and with nothing left in flight the server closes
+                assertEquals(Http3ErrorCode.NO_ERROR, withTimeoutOrNull(5.seconds) { peerSawClose(raw.quic) })
+            }
+        }
+
+    /**
+     * Such a stream does not hold the connection for good: at the header deadline after GOAWAY it is rejected like a
+     * request whose HEADERS are incomplete (H3_REQUEST_REJECTED: nothing of it was processed, RFC 9114 section 4.1.1),
+     * and the idle close follows.
+     */
+    @Test fun negative_anUnstartedStreamBelowTheGoAwayIdIsRejectedAtTheHeaderDeadline() =
+        h3Test {
+            QuicPair.open(H3Fixtures.quic).useScoped { q ->
+                val (raw, zero, server) = unstartedStreamZero(q)
+                val session = server.session
+                session.goAwayCloseFallback = 50.milliseconds
+                session.headerDeadlineAfterGoAway = 100.milliseconds
+                withTimeout(5.seconds) { server.goAway() }
+                assertEquals(Http3ErrorCode.REQUEST_REJECTED, withTimeoutOrNull(5.seconds) { awaitOutputStopped(zero) })
+                assertEquals(Http3ErrorCode.NO_ERROR, withTimeoutOrNull(5.seconds) { peerSawClose(raw.quic) })
+            }
+        }
+
+    /** A stream at or above the final GOAWAY id will be rejected whatever it brings: it does not hold the idle close. */
+    @Test fun negative_anUnstartedStreamAboveTheGoAwayIdDoesNotHoldTheIdleClose() =
+        h3Test {
+            QuicPair.open(H3Fixtures.quic).useScoped { q ->
+                val (c, s) = q.connect(H3Fixtures.quic)
+                val server = Http3Connection.server(s, wtOn)
+                val session = server.session
+                val raw = RawPeer(c)
+                raw.openControl(wtClientSettings)
+                c.openBidi() // stream 0: never used
+                val four = c.openBidi()
+                // only the frame type's first byte of a two-byte variable-length integer: handed out, its type not yet read
+                four.output.writeFully(byteArrayOf(0x40))
+                four.output.flush()
+                awaitCondition("streams 0 and 4 handed out") { withContext(session.dispatcher) { session.requestOpenWithoutHeaders(4) } }
+                session.goAwayCloseFallback = 50.milliseconds
+                session.headerDeadlineAfterGoAway = 100.milliseconds
+                withTimeout(5.seconds) { server.goAway() }
+                assertEquals(0L, withContext(session.dispatcher) { session.goAwaySentId }, "no request was ever read")
+                assertTrue(withContext(session.dispatcher) { session.idleAfterGoAway() })
+                assertEquals(Http3ErrorCode.NO_ERROR, withTimeoutOrNull(5.seconds) { peerSawClose(c) })
             }
         }
 

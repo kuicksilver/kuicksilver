@@ -877,6 +877,9 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.GoAwayTest.goAwayR
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.GoAwayTest.inFlightRequestsCompleteBeforeIdleClose
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.GoAwayTest.incompleteRequestHeadersRejectedAfterGoAwayDeadline
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.GoAwayTest.increasingGoAwayIdIsIdError
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.GoAwayTest.negative_anUnstartedStreamAboveTheGoAwayIdDoesNotHoldTheIdleClose
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.GoAwayTest.negative_anUnstartedStreamBelowTheGoAwayIdIsRejectedAtTheHeaderDeadline
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.GoAwayTest.negative_anUnstartedStreamBelowTheGoAwayIdKeepsTheIdleCloseAway
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.GoAwayTest.rejectedResetIsRetrySafe
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.GoAwayTest.requestAfterGoAwayNotProcessed
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.GoAwayTest.requestAfterOwnGoAwayNotProcessed

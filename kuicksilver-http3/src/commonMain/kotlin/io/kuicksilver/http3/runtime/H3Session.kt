@@ -583,6 +583,15 @@ internal class H3Session(
     /** Server: request streams still reading their HEADERS, with the coroutine reading them. */
     val pendingHeaders = HashMap<Long, Pair<QuicStream, Job>>()
 
+    /**
+     * Server with WebTransport: client bidirectional streams the transport handed out whose first frame type is still
+     * being read, with the coroutine reading it. Such a stream is not yet a request (it may be a WebTransport stream, which
+     * GOAWAY's request ids leave out) and is not counted as one; below the final GOAWAY id it still keeps the idle close
+     * away ([idleAfterGoAway]): the transport hands a stream out as soon as a later one's bytes arrive, before its own
+     * first packet was retransmitted. Session dispatcher only.
+     */
+    internal val unstartedBidi = HashMap<Long, Pair<QuicStream, Job>>()
+
     /** Server: request streams rejected because their head missed `maxHeaderBlockTime` (a test hook; dispatcher only). */
     internal var headDeadlinesPassedForTest = 0
 

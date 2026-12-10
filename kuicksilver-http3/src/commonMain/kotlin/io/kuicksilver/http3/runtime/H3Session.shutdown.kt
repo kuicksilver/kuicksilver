@@ -101,6 +101,11 @@ private suspend fun H3Session.goAwayConfined() {
             // one rejected before may have suspended: a head read meanwhile is the application's now, never rejected
             if (pendingHeaders[st.id]?.second === reader) rejectUnfinishedHead(st, reader, Http3ErrorCode.REQUEST_REJECTED)
         }
+        // and a stream below the id that has not even sent its first frame type (WebTransport on): it held the idle
+        // close as a request that may still come, and is rejected as one, unprocessed
+        for ((st, reader) in unstartedBidi.values.toList()) {
+            if (st.id < id && unstartedBidi[st.id]?.second === reader) rejectUnfinishedHead(st, reader, Http3ErrorCode.REQUEST_REJECTED)
+        }
     }
     scope.launch { closeIfIdle() }
 }
@@ -147,10 +152,18 @@ internal suspend fun H3Session.sendGoAway(id: Long): Boolean =
  * closed after `goAwayCloseFallback`, so a slow reader of an acknowledged response still has that long.
  */
 internal suspend fun H3Session.closeIfIdle() {
-    if (activeRequests > 0 || settling > 0 || closed.isCompleted) return
+    if (!idleAfterGoAway() || closed.isCompleted) return
     delay(maxOf(quic.stats.smoothedRtt * 4, goAwayCloseFallback))
-    if (activeRequests == 0 && settling == 0) close(Http3ErrorCode.NO_ERROR, "")
+    if (idleAfterGoAway()) close(Http3ErrorCode.NO_ERROR, "")
 }
+
+/**
+ * Server: nothing the final GOAWAY covers is in flight any more: no request, no response still on its way, and no
+ * stream below the GOAWAY id whose first frame type is still to come ([H3Session.unstartedBidi]: it may yet be a
+ * request the client counts as covered, RFC 9114 section 5.2). Session dispatcher only.
+ */
+internal fun H3Session.idleAfterGoAway(): Boolean =
+    activeRequests == 0 && settling == 0 && goAwaySentId?.let { id -> unstartedBidi.keys.none { it < id } } != false
 
 /**
  * Client: a GOAWAY was received and no exchange is left, so this connection carries nothing more (no new request may

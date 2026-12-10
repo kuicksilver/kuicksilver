@@ -201,6 +201,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   with `RaceHeadStart.NoRace` and a request timeout below the connect timeout every call timed out on a network that
   drops UDP and TCP was never tried; and `close()` waited for the setup, up to the connect timeout. The setup is now
   settled like one that lost its race (QUIC confirmed, or the alternative marked broken), and `close()` ends it.
+- HTTP/3 server with WebTransport enabled, graceful shutdown: a request stream below the final GOAWAY id whose first
+  packet was lost (the transport had opened it for a later stream that arrived) did not count as in flight, so the
+  connection could close on idle before the request's retransmission arrived, and the client could not tell whether
+  it had been processed (RFC 9114 section 5.2). Such a stream now keeps the idle close away until its request is
+  answered, or until the header deadline after GOAWAY rejects it with `H3_REQUEST_REJECTED`.
 - HTTP/3 server: a handler cancelled inside `respond` (or `acceptConnect`) after the response was claimed (the engine
   stops it when the client abandons the request; its own timeout) left the request registered and its stream with
   neither FIN nor reset until the connection ended, and a connection with such a request never closed on idle after
