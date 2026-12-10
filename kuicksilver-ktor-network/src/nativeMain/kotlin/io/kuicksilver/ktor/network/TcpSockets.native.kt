@@ -618,13 +618,30 @@ internal class NativeTcpSocket(
         attachFor("reading", channel, writerJob, attachJob = false) { readLoop(it) }
 
     override fun attachForWriting(channel: ByteChannel): ReaderJob =
-        attachFor("writing", channel, readerJob) { writeLoop(it) }.also { writeChannel.store(channel) }
+        attachFor("writing", channel, readerJob, attached = { writeChannel.store(channel) }) { writeLoop(it) }
 
+    /**
+     * Called by an attach once its loop is the socket's, before it looks at the close flag again (tests: a close that
+     * lands inside the attach).
+     */
+    @Volatile internal var inAttachForTest: (() -> Unit)? = null
+
+    /** The read loop was cancelled, whether it has ended yet or not (tests). */
+    internal val readLoopCancelledForTest: Boolean get() = writerJob.load()?.isCancelled ?: false
+
+    /**
+     * Makes the loop [producer] starts the socket's. A loop that became the socket's ends in [checkChannels] whatever
+     * happens next: a [close] that lands between the two looks at the close flag finds the loop set and waits for its
+     * end, so the attach that then cancels the loop and throws must not be the only one who knew about it (the descriptor
+     * and its selector registration stayed open for good). [attached] runs before the second look as well, so that close
+     * finds what it needs to end the loop (the write channel).
+     */
     private inline fun <J : ChannelJob> attachFor(
         name: String,
         channel: ByteChannel,
         ref: AtomicReference<J?>,
         attachJob: Boolean = true,
+        attached: () -> Unit = {},
         producer: (ByteChannel) -> J,
     ): J {
         if (closeFlag.load()) {
@@ -637,6 +654,9 @@ internal class NativeTcpSocket(
             j.cancel()
             throw IllegalStateException("$name channel has already been set")
         }
+        attached()
+        j.invokeOnCompletion { checkChannels() }
+        inAttachForTest?.invoke()
         if (closeFlag.load()) {
             val e = ConnectionEndedException.LocalClose("Socket closed")
             j.cancel()
@@ -644,7 +664,6 @@ internal class NativeTcpSocket(
             throw e
         }
         if (attachJob) channel.attachJob(j)
-        j.invokeOnCompletion { checkChannels() }
         return j
     }
 
