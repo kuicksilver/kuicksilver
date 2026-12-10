@@ -3794,6 +3794,8 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.H2cPrefaceChec
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.H2cPrefaceCheckTest.thePrefaceAndWhatFollowsStayUnread
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.Http3HeaderDeadlineTest.aShorterDeadlineIsKept
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.Http3HeaderDeadlineTest.negative_aLongerFieldSectionDeadlineIsCutToTheRequestHeadDeadline
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.Http3IdleCloseTest.openRequestHoldsTheGoAwayOff
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.Http3IdleCloseTest.requestAtTheDeadlineRestartsTheIdleTime
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.IdentityFileWatcherTest.chainCompletedAfterReloadIsAppliedOneSettleLater
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.IdentityFileWatcherTest.chainCutBetweenCertificatesIsNotServed
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.IdentityFileWatcherTest.chainWrittenBeforeKeyRetriesUntilPairMatches
@@ -4045,6 +4047,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2FloodT
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2FloodTest.sustainedCancellationsBelowTheRefillRateAreNotPunished
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2ResponseTest.connectionPointSchemeIsTheConnections
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2ResponseTest.earlyResponseStopsTheRequestWithNoError
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2ResponseTest.headAnd304KeepTheApplicationsLengthAlone
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2ResponseTest.idleConnectionGetsGoAwayAndCloses
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2ResponseTest.largeBytesResponseGoesOutWhole
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2ResponseTest.negative_bytesNotMatchingTheirLengthSendNoData
@@ -4143,6 +4146,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH3Test.e
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH3Test.getOverH3
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH3Test.h3ResponseHeadersAreLowercase
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH3Test.headAnd204And304SendNoData
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH3Test.headAnd304KeepTheApplicationsLengthAlone
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH3Test.headerWithTrailingSpaceDoesNotHang
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH3Test.hundredRequestsOneConnection
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH3Test.negative_clientWithoutUniStreamCreditDoesNotStopAccepting
