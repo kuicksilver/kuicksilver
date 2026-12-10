@@ -15,7 +15,8 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  * The rules every section keeps:
  * - nothing inside suspends, blocks, does I/O or sets up a key;
  * - nothing inside takes the lock again: it is not reentrant, and a second [withLock] on the same thread never returns.
- *   Code handed in from outside (an engine's callback) runs after the section, not in it;
+ *   Code handed in from outside runs after the section where it can call back into the lock's owner; code that runs
+ *   inside (the HTTP/2 server's priority parser) is quick and never calls back;
  * - an exception leaves the section and releases the lock.
  *
  * One implementation for every module, so that a change of how the library waits (a backoff, a holder check in tests) is

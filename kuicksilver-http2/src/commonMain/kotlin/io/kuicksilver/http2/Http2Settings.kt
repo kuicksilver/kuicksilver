@@ -112,7 +112,8 @@ public class Http2Settings private constructor(
 
         /**
          * How long our SETTINGS may go unacknowledged before the connection ends with SETTINGS_TIMEOUT; default 10 s.
-         * `Duration.INFINITE`: never (RFC 9113 section 6.5.3 leaves the time to the endpoint).
+         * `Duration.INFINITE`: never (RFC 9113 section 6.5.3 leaves the time to the endpoint). It also bounds the wait for the
+         * PING of a graceful GOAWAY's first step, which with `Duration.INFINITE` waits until the engine's stop ends it.
          */
         public var settingsAckTimeout: Duration = 10.seconds
 

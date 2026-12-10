@@ -43,6 +43,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 /**
  * HTTP semantics between one Ktor client engine and one Ktor server engine, at least one of them Kuicksilver's, over one
@@ -372,15 +373,20 @@ internal abstract class HttpPairSuite(
                         call.onAwait { r -> throw AssertionError("the call ended before the first piece arrived: $r") }
                     }
                     // Ktor's Netty and CIO engines wait out the whole grace period (Netty's quiet period): a short one
+                    val stopped = TimeSource.Monotonic.markNow()
                     val stop = launch { s.stop(3_000, 6_000) }
                     s.probe.stopping.await()
                     hold.release.complete(Unit)
                     val r = call.await()
                     r.getOrNull()?.let { assertEquals("first;second", it) }
                     // ours ends once its last call has: no wait for idle clients; Ktor's Netty and CIO engines wait out
-                    // the grace period (3 s). The bound tells the two apart with room for a loaded machine: a stop that
-                    // takes tens of milliseconds against one that takes the 3 s
-                    withTimeout(if (serverEngine == ServerEngine.Kuicksilver) 2_500.milliseconds else 5.seconds) { stop.join() }
+                    // the grace period (3 s). Measured from the stop's start, the bound tells the two apart with room for
+                    // a loaded machine: a stop that takes tens of milliseconds against one that takes the 3 s
+                    withTimeout(5.seconds) { stop.join() }
+                    if (serverEngine == ServerEngine.Kuicksilver) {
+                        val took = stopped.elapsedNow()
+                        assertTrue(took < 2_500.milliseconds, "the stop waited $took, as for the grace period")
+                    }
                     r.exceptionOrNull()
                 }
             val after = runCatching { c.get(s.url("/hello")) }
