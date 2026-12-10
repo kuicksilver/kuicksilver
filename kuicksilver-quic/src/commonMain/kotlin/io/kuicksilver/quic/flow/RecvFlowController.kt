@@ -25,6 +25,9 @@ internal class RecvFlowController(
         private set
     private var consumed: Long = 0
 
+    /** The bytes credited back so far, read or abandoned (a probe: they never exceed what the peer was charged). */
+    internal val consumedForTest: Long get() = consumed
+
     /** A lower bound of the window set from outside the auto-tuning ([setFloor]); 0 by default. */
     private var floor: Long = 0
 

@@ -337,6 +337,9 @@ internal class StreamManager(
 
     internal val connWindowForTest: Long get() = connFlow.window
 
+    /** Probe: the bytes credited back to the connection's window so far ([connReceivedForTest]: what the peer was charged). */
+    internal val connCreditedForTest: Long get() = connFlow.consumedForTest
+
     /** Test hook: the reassembly buffer bytes allocated across the receiving halves of every stream. */
     internal fun receiveCapacityForTest(): Long = streams.values.sumOf { (it.recv?.capacityForTest ?: 0).toLong() }
 
@@ -375,6 +378,15 @@ internal class StreamManager(
         var streamsReceived = 0L
         for (e in streams.values) streamsReceived += e.recv?.highest ?: 0L
         if (streamsReceived > connReceived) return "streams received $streamsReceived, the connection was charged $connReceived"
+        // conservation of the connection's credit (RFC 9000 section 4.1): no byte is credited back that the peer was not
+        // charged, and none twice; both totals count from the start of the connection, so retired streams stay in them
+        if (connFlow.consumedForTest > connReceived) {
+            return "connection credited ${connFlow.consumedForTest} bytes back, the peer was charged $connReceived"
+        }
+        for ((id, e) in streams) {
+            val r = e.recv ?: continue
+            if (r.connCredited > r.highest) return "stream $id credited ${r.connCredited} bytes back of ${r.highest} received"
+        }
         if (connSend.used > connSend.maxLimit) return "connection sent ${connSend.used} beyond the peer's ${connSend.maxLimit}"
         // each stream may hold one range beyond the gap limit: the readable one at its read offset
         if (budget.used < 0 || budget.used > budget.max + streams.size) return "reassembly ranges ${budget.used} outside 0..${budget.max}"
@@ -1215,7 +1227,6 @@ internal class StreamManager(
         val wasReset = r.state == RecvState.ResetRecvd || r.state == RecvState.ResetRead
         val n = r.read(into, off, len)
         lastReadResetCode = if (n < 0 && wasReset) r.resetCode else null
-        if (r.takeResetAtReached()) resetAtSurfaced(e, r)
         if (n > 0) {
             r.connCredited += n
             creditConnection(n.toLong())
@@ -1229,6 +1240,8 @@ internal class StreamManager(
                 }
             } // connection window ≥ 1.5 × stream window
         }
+        // after the bytes of this read were credited: what the reset abandons is the rest, each byte credited once
+        if (r.takeResetAtReached()) resetAtSurfaced(e, r)
         if (n < 0) maybeClose(id)
         return n
     }

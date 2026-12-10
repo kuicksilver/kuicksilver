@@ -282,4 +282,59 @@ class ResetStreamAtTest {
             assertEquals(TransportError.STREAM_STATE_ERROR, reason.code)
         }
     }
+
+    /**
+     * RFC 9000 section 4.1: the connection's limit follows what was consumed, each byte once. A read that reaches the
+     * Reliable Size credits the bytes it returned, and the reset then abandons only the rest; over many streams the bytes
+     * credited back equal the bytes received, and the advertised limit stays one window above them. Every way a stream
+     * reset with RESET_STREAM_AT can be read: in one read up to the Reliable Size, in small reads, with bytes beyond the
+     * Reliable Size, with none reliable, and stopped by the reader.
+     */
+    @Test fun aStreamResetAtIsCreditedToTheConnectionOnce() {
+        val p = CorePair(clientQuic = on, serverQuic = on)
+        p.use { _ ->
+            p.established()
+            val s = p.server!!
+            val size = 8_000
+            var round = 0
+            for (reliable in longArrayOf(size.toLong(), 4_000, 1, 0)) {
+                for (chunk in intArrayOf(16_384, size, 4_000, 333)) {
+                    for (stop in booleanArrayOf(false, true)) {
+                        round++
+                        val what = "round $round (reliable $reliable, reads of $chunk, stopped $stop)"
+                        val id = p.client.openStream(bidi = false, StreamPriority.Default)
+                        assertEquals(size, p.client.writeStream(id, ByteArray(size), 0, size, fin = false))
+                        p.client.resetStreamAt(id, 9, reliable)
+                        // the data and the reset are there before the first read, so a read can reach the Reliable Size
+                        assertTrue(
+                            p.runUntil { p.serverEvents.any { it is ConnectionEvent.StreamFinalSize && it.id == id && !it.sending } },
+                            "$what: the reset arrived",
+                        )
+                        val buf = ByteArray(chunk)
+                        var reads = 0
+                        while (true) {
+                            val n = s.readStream(id, buf, 0, buf.size)
+                            assertNull(s.streams.invariantViolationForTest(), "$what, after read ${++reads}")
+                            if (n <= 0) break
+                            if (stop && reads == 1) s.stopSending(id, 3)
+                        }
+                        assertNull(s.streams.invariantViolationForTest(), what)
+                        assertEquals(
+                            s.streams.connReceivedForTest,
+                            s.streams.connCreditedForTest,
+                            "$what: every byte received was read or abandoned, and credited once",
+                        )
+                        assertTrue(p.runUntil { p.clientEvents.any { it is ConnectionEvent.StreamFinished && it.id == id } }, what)
+                    }
+                }
+            }
+            assertNull(p.closedReason(p.serverEvents))
+            assertNull(p.closedReason(p.clientEvents))
+            val ahead = s.streams.connectionLimit - s.streams.connReceivedForTest
+            assertTrue(
+                ahead <= s.streams.connWindowForTest,
+                "the limit is $ahead ahead of what was received, the window ${s.streams.connWindowForTest}",
+            )
+        }
+    }
 }
