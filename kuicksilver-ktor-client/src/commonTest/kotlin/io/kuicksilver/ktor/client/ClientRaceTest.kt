@@ -95,7 +95,8 @@ class ClientRaceTest {
      * failing too, the call never returned (and the engine's cleanup with it).
      */
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-    @Test fun negative_aCallInFlightAtCloseStillSetsUpHttp3() =
+    @Test
+    fun negative_aCallInFlightAtCloseStillSetsUpHttp3() =
         h3Test {
             val (server, port) = testServer { routing { get("/") { call.respondText("ok") } } }
             try {
@@ -149,7 +150,8 @@ class ClientRaceTest {
      * drops UDP, TCP never tried.
      */
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-    @Test fun negative_aCancelledCallsQuicSetupStillMarksTheAlternative() =
+    @Test
+    fun negative_aCancelledCallsQuicSetupStillMarksTheAlternative() =
         clientTest {
             tlsH1WithSilentUdp(handler = { _, input, output ->
                 readRequest(input)
@@ -185,7 +187,8 @@ class ClientRaceTest {
      * Before, the cleanup waited for that setup's own bound, here the connect timeout.
      */
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-    @Test fun negative_closeEndsTheQuicSetupOfACancelledCall() =
+    @Test
+    fun negative_closeEndsTheQuicSetupOfACancelledCall() =
         clientTest {
             tlsH1WithSilentUdp(handler = { _, input, _ -> readRequest(input) }) { port ->
                 val c =
