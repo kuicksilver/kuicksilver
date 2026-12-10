@@ -169,17 +169,20 @@ internal suspend fun H3Session.close(
  * [job] reads a peer's stream (a message body, a unidirectional stream): when the connection is lost it goes on until
  * its input ends, which it does once it has read what the peer sent before the loss (`QuicStream.input`), so a
  * response whose last bytes came with the peer's CONNECTION_CLOSE is still read whole. [stream] is the stream of the
- * message it reads: one that came whole is never cut ([onTransportClosed]). Any thread (a capsule reader starts on the
- * application's).
+ * message it reads: one that came whole is never cut ([onTransportClosed]). [endsWithItsInput]: the reader takes what
+ * another [drains] reader hands on and gives it to the runtime itself, never to the application (the capsule readers of
+ * a WebTransport session); it ends when that reader does, so it is never cut either. Any thread (a capsule reader starts
+ * on the application's).
  */
 internal fun H3Session.drains(
     job: Job,
     stream: QuicStream? = null,
+    endsWithItsInput: Boolean = false,
 ): Job {
     while (true) {
         val now = drainers.load()
         val kept = if (now.size >= DRAINERS_PRUNE_MIN) now.filter { !it.job.isCompleted } else now
-        if (drainers.compareAndSet(now, kept + Drainer(job, stream))) return job
+        if (drainers.compareAndSet(now, kept + Drainer(job, stream, endsWithItsInput))) return job
     }
 }
 
@@ -190,9 +193,12 @@ internal fun H3Session.drains(
  * handed all of it over: that is the peer's complete message (it ends with its stream, RFC 9114 section 4.1), and
  * the close does not take back what had arrived. Reading it needs nothing more from the network, and the reader does
  * not wait for the application either ([handOver]): it moves the rest into the body and ends, so the session ends
- * whether or not the application reads, and the bytes live only as long as the application keeps the body. Every
- * other reader gets at most [DRAIN_GRACE] (one the application does not keep up with is cut there, never holding the
- * session for a message that cannot complete).
+ * whether or not the application reads, and the bytes live only as long as the application keeps the body. A reader
+ * that only passes on what another reader hands it, to the runtime itself ([H3Session.Drainer.endsWithItsInput]), goes
+ * on until that input ends: nothing it waits for is the application's or the network's, and a deadline would only
+ * measure how late this host ran it (a WebTransport session then reported a lost connection in place of the
+ * WT_CLOSE_SESSION it held unread). Every other reader gets at most [DRAIN_GRACE] (one the application does not keep
+ * up with is cut there, never holding the session for a message that cannot complete).
  */
 internal fun H3Session.onTransportClosed(e: QuicException.ConnectionLost) {
     if (closed.complete(Http3Exception.fromQuic(e))) requests.close(closed.getCompleted())
@@ -213,7 +219,7 @@ internal fun H3Session.onTransportClosed(e: QuicException.ConnectionLost) {
     val readers = draining.map { it.job }.toSet()
     for (c in job.children.toList()) if (c !in readers) c.cancel()
     // read once the transport reported the end, which it does after it settled which streams came whole
-    val partial = draining.filter { it.stream?.receivedAll != true }.map { it.job }
+    val partial = draining.filter { !it.endsWithItsInput && it.stream?.receivedAll != true }.map { it.job }
     scope.launch {
         if (partial.isNotEmpty()) {
             launch(start = CoroutineStart.UNDISPATCHED) {

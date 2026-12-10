@@ -154,6 +154,13 @@ Original row: draft-ietf-webtrans-http3-16 §4.4, §4.5, §4.7, §6 (session); d
   where the local close used to report code 0, also for a Ktor route whose handler the connection's end cancelled
   (`webtransport.WtDraftVersionsTest.negative_aLocalCloseAfterTheConnectionEndedLeavesThePeersCloseCapsule`,
   `.negative_theClientsCloseCapsuleReachesTheServerAlsoWithTheConnectionsCloseBehindIt`)
+- the capsule readers of a session have no deadline once the connection is lost: they wait only for the CONNECT
+  stream's input and for each other, never for the application, so the WT_CLOSE_SESSION that arrived before the peer's
+  CONNECTION_CLOSE is reported however late the host runs them (the one-second grace other readers of the peer's
+  streams get ended a session on a loaded host as a lost connection, code 0, with the capsule unread)
+  (`webtransport.WebTransportCloseTest.negative_closeCapsuleReadAfterTheDrainGraceKeepsItsCode`,
+  `.negative_closeCapsuleWithoutFinReadAfterTheDrainGraceKeepsItsCode`,
+  `.negative_capsuleReadersEndWithTheLostConnectionByThemselves`)
 - an ended session is no longer referenced by its connection: a peer that opens and closes sessions on one connection
   grows nothing (`WebTransportRetentionTest.aClosedSessionIsNotHeldByItsConnection`, JVM)
 - an application that cancels a stream's `output` resets it, one that cancels its `input` stops it, both with code 0

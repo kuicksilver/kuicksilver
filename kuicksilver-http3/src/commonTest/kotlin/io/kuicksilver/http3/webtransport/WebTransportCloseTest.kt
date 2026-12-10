@@ -31,10 +31,12 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -320,6 +322,77 @@ class WebTransportCloseTest {
                 for ((from, to, bytes) in held) q.net.deliver(from, to, bytes) // back to back, in the order sent
                 val seen = withTimeout(5.seconds) { r.server.closed.await() }
                 assertEquals(7L to "bye", seen.code to seen.reason, "closed with $seen")
+            }
+        }
+
+    /**
+     * The capsule readers of a session run late (a loaded host, a paused VM): the grace that readers of the peer's streams
+     * get once the connection is lost (`H3Session.DRAIN_GRACE`) is over before they reach the WT_CLOSE_SESSION that arrived
+     * ahead of the CONNECTION_CLOSE. They wait for nothing but the stream's input and each other, so the grace is not
+     * theirs: the session still ends with the capsule's code. Seen as (0, "", H3_NO_ERROR from Peer) on a Windows VM
+     * under load.
+     */
+    @Test fun negative_closeCapsuleReadAfterTheDrainGraceKeepsItsCode() = h3Test { closeCapsuleReadAfterTheGrace(fin = true) }
+
+    /**
+     * The same with the CONNECT stream cut short: the capsule came, its FIN did not. The stream's own reader is under the
+     * grace then (its message can no longer complete); the capsule it handed on before the grace ran out is still read.
+     */
+    @Test fun negative_closeCapsuleWithoutFinReadAfterTheDrainGraceKeepsItsCode() =
+        h3Test { closeCapsuleReadAfterTheGrace(fin = false) }
+
+    private suspend fun CoroutineScope.closeCapsuleReadAfterTheGrace(fin: Boolean) {
+        QuicPair.open(H3Fixtures.quic).useScoped { q ->
+            val r = rawSession(q)
+            val session = r.serverConnection.session
+            var graces = 0
+            val atCapsule = CompletableDeferred<Unit>()
+            // the grace is over as soon as the capsule reader holds the close capsule
+            session.drainTimer = {
+                graces++
+                atCapsule.await()
+            }
+            // and the reader is held there until the session took note of the lost connection and, a turn of its
+            // dispatcher later, the grace ran out and cut the readers it covers
+            (r.server as WtSessionImpl).beforeCapsuleForTest = { type ->
+                if (type == 0x2843L) {
+                    atCapsule.complete(Unit)
+                    session.closed.join()
+                    yield()
+                    yield()
+                }
+            }
+            val held = ArrayList<Triple<InetSocketAddress, InetSocketAddress, ByteArray>>()
+            q.net.drop = { from, to, bytes -> to == q.server.localAddress && held.add(Triple(from, to, bytes)) }
+            r.connect.output.writeFully(r.raw.data(capsule(0x2843, closeValue(7, "bye".encodeToByteArray()))))
+            if (fin) r.connect.output.flushAndClose()
+            r.raw.quic.close(Http3ErrorCode.NO_ERROR, "")
+            q.net.drop = null
+            for ((from, to, bytes) in held) q.net.deliver(from, to, bytes)
+            val seen = withTimeout(5.seconds) { r.server.closed.await() }
+            assertEquals(7L to "bye", seen.code to seen.reason, "closed with $seen")
+            assertNull(seen.cause)
+            // the premise: a grace did run out meanwhile (the control and QPACK stream readers are under it)
+            assertEquals(1, withContext(session.dispatcher) { graces })
+        }
+    }
+
+    /**
+     * The capsule readers have no deadline once the connection is lost: they must end by themselves, with the CONNECT
+     * stream's input, or the session's coroutines would never end. With a grace that never runs out and no capsule at
+     * all, the session still reports the lost connection and all of its coroutines end.
+     */
+    @Test fun negative_capsuleReadersEndWithTheLostConnectionByThemselves() =
+        h3Test {
+            QuicPair.open(H3Fixtures.quic).useScoped { q ->
+                val r = rawSession(q)
+                val session = r.serverConnection.session
+                session.drainTimer = { awaitCancellation() }
+                r.raw.quic.close(Http3ErrorCode.NO_ERROR, "")
+                val seen = withTimeout(5.seconds) { r.server.closed.await() }
+                assertEquals(0L to "", seen.code to seen.reason)
+                assertTrue(seen.cause != null, "closed with $seen")
+                withTimeout(5.seconds) { session.job.join() }
             }
         }
 

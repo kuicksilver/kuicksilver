@@ -360,8 +360,14 @@ internal class Http3StreamImpl(
     /** The connection's scope, on its dispatcher: the capsule reader and writer run there. */
     internal val scope: CoroutineScope get() = session.scope
 
-    /** [job] reads this stream: it may finish what the peer sent when the connection is lost (`H3Session.drains`). */
-    internal fun drains(job: Job): Job = session.drains(job)
+    /**
+     * [job] reads this stream: it may finish what the peer sent when the connection is lost (`H3Session.drains`).
+     * [endsWithItsInput]: what it reads goes to the runtime, not to the application, so it ends with [input].
+     */
+    internal fun drains(
+        job: Job,
+        endsWithItsInput: Boolean = false,
+    ): Job = session.drains(job, endsWithItsInput = endsWithItsInput)
 
     /** The QUIC stream this HTTP/3 stream is on (a WebTransport session watches its CONNECT stream's STOP_SENDING). */
     internal val quicStream: QuicStream get() = st
@@ -381,11 +387,16 @@ internal class Http3StreamImpl(
     @ExperimentalKuicksilverApi
     override fun useCapsuleProtocol(config: CapsuleConfig): CapsuleStream = useCapsuleProtocol(config, null)
 
-    /** [useCapsuleProtocol] with HTTP datagrams judged by their Context ID ([DatagramFilter]; RFC 9298 sections 4 and 5). */
+    /**
+     * [useCapsuleProtocol] with HTTP datagrams judged by their Context ID ([DatagramFilter]; RFC 9298 sections 4 and 5).
+     * [collectedByRuntime]: the capsules are collected by the runtime itself, at once (a WebTransport session), never by
+     * the application ([CapsuleStreamImpl]).
+     */
     @ExperimentalKuicksilverApi
     internal fun useCapsuleProtocol(
         config: CapsuleConfig,
         datagramFilter: DatagramFilter?,
+        collectedByRuntime: Boolean = false,
     ): CapsuleStreamImpl {
         // RFC 9297 section 3.2: no upgrade token that uses capsules, so no capsules either (and no DATAGRAM capsules, the
         // HTTP datagrams section 2 forbids on a request without datagram semantics)
@@ -402,7 +413,7 @@ internal class Http3StreamImpl(
             stopSending(Http3ErrorCode.MESSAGE_ERROR)
             throw Http3Exception.MessageError(streamId, reason)
         }
-        return CapsuleStreamImpl(this, config, datagramFilter).also { it.start() }
+        return CapsuleStreamImpl(this, config, datagramFilter, collectedByRuntime).also { it.start() }
     }
 
     override val streamId: Long get() = st.id

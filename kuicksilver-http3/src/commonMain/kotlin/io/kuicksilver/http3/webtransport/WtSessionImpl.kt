@@ -116,7 +116,12 @@ internal class WtSessionImpl(
     private val flowEnabled = WtFlow.enabled(h3, version)
 
     /** The CONNECT stream as capsules; built first, so a peer message that cannot carry capsules fails the accept. */
-    internal val capsules: CapsuleStream = stream.useCapsuleProtocol(capsuleConfig(flowEnabled, version))
+    internal val capsules: CapsuleStream =
+        capsuleConfig(flowEnabled, version).let { config ->
+            // collected by [readCapsules], which never waits for the application: no deadline once the connection is lost
+            (stream as? io.kuicksilver.http3.runtime.Http3StreamImpl)?.useCapsuleProtocol(config, null, collectedByRuntime = true)
+                ?: stream.useCapsuleProtocol(config)
+        }
 
     /** Capsules flow control sends, written in order by one writer ([start]): a later limit never overtakes an earlier one. */
     private val capsulesOut = Channel<Capsule>(Channel.UNLIMITED)
@@ -226,8 +231,9 @@ internal class WtSessionImpl(
             flowCounted = true
         }
         // the capsule reader finishes what the peer sent when the connection is lost: a WT_CLOSE_SESSION right before the peer's
-        // CONNECTION_CLOSE (Firefox) still ends the session with its code
-        watchers += h3.drains(h3.scope.launch { readCapsules() })
+        // CONNECTION_CLOSE (Firefox) still ends the session with its code. It ends with the capsule stream's reader, which
+        // ends with the CONNECT stream's: no deadline of its own, however late this host runs it
+        watchers += h3.drains(h3.scope.launch { readCapsules() }, endsWithItsInput = true)
         watchers += h3.scope.launch { watchConnectStopped() }
         if (flow != null) {
             watchers +=

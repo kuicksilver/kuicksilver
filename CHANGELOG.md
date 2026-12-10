@@ -201,6 +201,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   with `RaceHeadStart.NoRace` and a request timeout below the connect timeout every call timed out on a network that
   drops UDP and TCP was never tried; and `close()` waited for the setup, up to the connect timeout. The setup is now
   settled like one that lost its race (QUIC confirmed, or the alternative marked broken), and `close()` ends it.
+- WebTransport: a session whose peer sent WT_CLOSE_SESSION and closed the connection right after (Firefox does) ends
+  with the capsule's code and reason also when the host is slow to read it. `closed` could complete as a lost connection
+  (code 0, no reason, the connection's `H3_NO_ERROR` as the cause) with the capsule received and unread: once a
+  connection is lost, readers of the peer's streams get one second to finish what arrived, and the session's capsule
+  readers were cut by it when they had not run by then (a loaded host, a paused VM). They wait for nothing but the
+  CONNECT stream's input, so they now read it to its end with no deadline.
 - Ktor client, WebSockets over TLS on HTTP/1.1 (`wss://`): a session's `close()` could wait for the whole close wait
   (5 s) although its Close frame had reached the server at once, and the session was then cut and its connection reset
   instead of closed in order. The engine waits for the Close to reach the kernel by comparing what the socket took

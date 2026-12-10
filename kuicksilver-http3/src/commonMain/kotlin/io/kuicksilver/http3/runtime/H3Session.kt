@@ -110,10 +110,14 @@ internal class H3Session(
     /** Coroutines reading what the peer sent, which may finish it when the connection is lost ([drains]). */
     internal val drainers = kotlin.concurrent.atomics.AtomicReference<List<Drainer>>(emptyList())
 
-    /** A [drains] reader, and the stream whose message it reads, if any. */
+    /**
+     * A [drains] reader, and the stream whose message it reads, if any. [endsWithItsInput]: it waits for nothing but its
+     * input, which another reader feeds and ends, so it needs no deadline of its own once the connection is lost.
+     */
     internal class Drainer(
         val job: Job,
         val stream: QuicStream?,
+        val endsWithItsInput: Boolean = false,
     )
 
     /**

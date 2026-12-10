@@ -51,6 +51,13 @@ internal class CapsuleStreamImpl(
      * every datagram is delivered.
      */
     private val datagramFilter: DatagramFilter? = null,
+    /**
+     * The runtime itself collects [capsules], without waiting for the application (a WebTransport session): the reader
+     * then waits only for the stream's input and that collector, so once the connection is lost it reads on to the end of
+     * what arrived with no deadline (`H3Session.drains`). A collector of the application's may never come: its reader
+     * keeps the deadline.
+     */
+    private val collectedByRuntime: Boolean = false,
 ) : CapsuleStream {
     private val parser =
         CapsuleParser(
@@ -88,7 +95,7 @@ internal class CapsuleStreamImpl(
         writer = stream.scope.launch { writeLoop() }
         writer.invokeOnCompletion { fail(it?.let { e -> connectionClosed(e) } ?: return@invokeOnCompletion) }
         // read to the end of what the peer sent even when the connection is lost: its last capsule may come with its close
-        reader = stream.drains(stream.scope.launch { readLoop() })
+        reader = stream.drains(stream.scope.launch { readLoop() }, endsWithItsInput = collectedByRuntime)
         reader.invokeOnCompletion {
             incoming.close(IOException("the stream's input was stopped or the connection closed", it))
             datagramSourceEnded()
