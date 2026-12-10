@@ -16,9 +16,9 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 /**
  * The content of one HTTP/2 stream as the application reads it. Bytes move from the stream to this channel only when the
- * application waits for content ([awaitContent]), and only then are they credited to the peer
- * (`H2ConnectionCore.consumed`): the peer's sending follows the application's reading (RFC 9113 section 5.2), and the
- * memory a stream holds stays within its receive window.
+ * application waits for content ([awaitContent]), as many as it waits for or [READ_AHEAD] at a time, and only then are
+ * they credited to the peer (`H2ConnectionCore.consumed`): the peer's sending follows the application's reading (RFC 9113
+ * section 5.2), and the memory a stream holds stays within its receive window plus that read-ahead.
  *
  * Only the peer's END_STREAM, after a message that passed its checks, is the end (`isClosedForRead`, -1 from
  * `readAvailable`); a reset, a lost connection or a malformed message fails every read with its cause instead, as
@@ -56,7 +56,8 @@ internal class H2BodyChannel(
         while (true) {
             if (buffer.size >= min) return true
             if (eof) return false
-            for (c in s.conn.pull(s)) buffer.write(c)
+            // what the application waits for, or a small read-ahead: the rest stays with the stream, not credited
+            for (c in s.conn.pull(s, maxOf(min.toLong(), READ_AHEAD) - buffer.size)) buffer.write(c.bytes, c.from, c.to)
             failIfClosed() // a cancel that landed meanwhile: what was pulled is dropped with the rest
             if (buffer.size >= min) return true
             val (ended, more, streamFailure) = s.conn.lock.withLock { Triple(s.remoteEnded, s.chunks.isNotEmpty(), s.failure) }
@@ -98,3 +99,6 @@ internal class H2BodyChannel(
         s.conn.cancelRead(s, c as? CancellationException ?: CancellationException("the response body was cancelled", c))
     }
 }
+
+/** How much content a body takes off its stream ahead of the application's reading: one DATA frame of the default size. */
+internal const val READ_AHEAD = 16_384L

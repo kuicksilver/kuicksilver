@@ -92,8 +92,14 @@ internal class StreamRt(
     /** Completed with true at the peer's END_STREAM (after its content), with false when the stream fails first. */
     val remoteEnd = CompletableDeferred<Boolean>()
 
-    /** Content delivered by the core and not yet pulled by [body]. */
+    /**
+     * Content delivered by the core and not yet pulled by [body]: not credited to the peer yet, so never more than the
+     * stream's receive window. Dropped when the stream fails before its message is complete ([H2Runtime.fail]).
+     */
     val chunks = ArrayDeque<ByteArray>()
+
+    /** How many bytes of the first of [chunks] were pulled already. */
+    var chunkOffset = 0
 
     /** The peer's END_STREAM arrived and the message passed its checks: [chunks] hold the rest of the content. */
     var remoteEnded = false
@@ -766,6 +772,13 @@ internal class H2Runtime(
                     false
                 } else {
                     s.failure = cause
+                    // content of a message that will never be complete is not read (the body fails with the cause): it
+                    // is not held until the application lets go of the stream. The core gave its window back to the
+                    // connection when the stream was reset, so the peer may already be filling that window again
+                    if (!s.remoteEnded) {
+                        s.chunks.clear()
+                        s.chunkOffset = 0
+                    }
                     true
                 }
             }
@@ -1056,6 +1069,10 @@ internal class H2Runtime(
     /** Streams reserved and not released. */
     val reservedStreams: Int get() = lock.withLock { reserved }
 
+    /** Bytes of content the streams hold for their bodies, delivered and not yet pulled (tests: the memory a connection holds). */
+    internal val contentHeld: Long
+        get() = lock.withLock { streams.values.sumOf { s -> s.chunks.sumOf { it.size.toLong() } - s.chunkOffset } }
+
     /** The peer's SETTINGS_MAX_CONCURRENT_STREAMS. */
     val peerMaxConcurrentStreams: Long get() = lock.withLock { core.peerMaxConcurrentStreams }
 
@@ -1321,15 +1338,33 @@ internal class H2Runtime(
     /** Test hook: runs once a wait under the send-stall bound saw progress, still inside the bound. */
     internal var stallWaitedForTest: (suspend () -> Unit)? = null
 
-    /** The content [s] holds: taken off the stream and credited to the peer (the application is reading it). */
-    fun pull(s: StreamRt): List<ByteArray> {
+    /**
+     * Up to [max] bytes of the content [s] holds, in order: taken off the stream and credited to the peer (the
+     * application is reading them, RFC 9113 section 5.2). What is beyond [max] stays with the stream, not credited: the
+     * peer's sending follows the application's reading, not this side's buffering.
+     */
+    fun pull(
+        s: StreamRt,
+        max: Long,
+    ): List<ContentPiece> {
         var n = 0L
         val taken =
             lock.withLock {
                 if (s.chunks.isEmpty()) return emptyList()
-                val l = s.chunks.toList()
-                s.chunks.clear()
-                for (c in l) n += c.size
+                val l = ArrayList<ContentPiece>(minOf(s.chunks.size, 8))
+                while (n < max) {
+                    val c = s.chunks.firstOrNull() ?: break
+                    val from = s.chunkOffset
+                    val k = minOf((c.size - from).toLong(), max - n).toInt()
+                    l += ContentPiece(c, from, from + k)
+                    n += k
+                    if (from + k == c.size) {
+                        s.chunks.removeFirst()
+                        s.chunkOffset = 0
+                    } else {
+                        s.chunkOffset = from + k
+                    }
+                }
                 l
             }
         withCore { consumed(s.id, n, clock()) }
@@ -1375,6 +1410,7 @@ internal class H2Runtime(
                 lock.withLock {
                     streams.remove(s.id)
                     s.chunks.clear()
+                    s.chunkOffset = 0
                 }
             }
         if (client) failures = step(failures) { unreserve() }
@@ -1693,6 +1729,13 @@ internal class H2Runtime(
         const val WRITE_BUFFER = 65_536
     }
 }
+
+/** Bytes [from] until [to] of [bytes]: content a body pulled off its stream ([H2Runtime.pull]). */
+internal class ContentPiece(
+    val bytes: ByteArray,
+    val from: Int,
+    val to: Int,
+)
 
 /** Whether a request field section is a CONNECT (classic or Extended): its `:method` pseudo-header field. */
 private fun isConnect(fields: List<Pair<String, String>>): Boolean = fields.firstOrNull { it.first == ":method" }?.second == "CONNECT"
