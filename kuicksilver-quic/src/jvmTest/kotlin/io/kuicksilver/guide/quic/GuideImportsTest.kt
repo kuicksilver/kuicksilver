@@ -90,6 +90,9 @@ suspend fun everyQuicImport(dir: String) {
             versions = listOf(VersionProfile.V1)
             qlog = AsyncQlogSink(DirectoryQlogSink("qlog"))
         }
+    val reservation =
+        io.kuicksilver.quic.endpoint.QuicLbFixtures
+            .memoryReservation()
     val config =
         quicEndpointConfig {
             server = quicServerConfig(serverTls) { this.quic = quic }
@@ -97,7 +100,13 @@ suspend fun everyQuicImport(dir: String) {
             maxConnectionLifetime = 12.hours
             observability { logger = KuicksilverLogger.stderr(LogLevel.Debug) }
             loadBalancer =
-                QuicLbConfig(configId = 1, serverId = byteArrayOf(1, 2, 3), nonceLength = 4, key = KslQuicCrypto.newLoadBalancerKey(null))
+                QuicLbConfig(
+                    configId = 1,
+                    serverId = byteArrayOf(1, 2, 3),
+                    nonceLength = 4,
+                    key = KslQuicCrypto.newLoadBalancerKey(null),
+                    nonceReservation = reservation,
+                )
             observability {
                 connectionListener =
                     object : ConnectionListener {

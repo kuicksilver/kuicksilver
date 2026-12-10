@@ -9,7 +9,7 @@ Details of the rows of the [RFC compliance summary](../rfc-compliance.md) for th
 
 ## <a id="quic-lb"></a>QUIC-LB
 
-Status: 🔶 since 0.3.0 (experimental); the section 9.6 MUST NOT on nonce reuse is not enforced for an encrypted configuration without a nonce reservation, to be fixed in 0.3.0 final · [summary](../rfc-compliance.md#quic)
+Status: ✅ since 0.3.0 (experimental) · [summary](../rfc-compliance.md#quic)
 
 Original row: draft-ietf-quic-load-balancers.
 
@@ -53,8 +53,8 @@ Stateless Resets.
 - `QuicLbConfig` (public, experimental): config rotation codepoint 0..6, server ID of 1..15 bytes, nonce of at least 4,
   both at most 19 bytes, an optional AES key as a `LoadBalancerKey` (the bytes go into `ksl` once through
   `QuicCrypto.newLoadBalancerKey`, which wipes them; Kotlin keeps a handle and a keyed fingerprint, and every endpoint
-  that takes the configuration holds its own copy, `ksl_key_lb_dup`, so the caller's close never reaches it), an optional
-  `QuicLbNonceReservation`. `quicEndpointConfig { loadBalancer }` needs a server, a `connectionIdLength` equal to
+  that takes the configuration holds its own copy, `ksl_key_lb_dup`, so the caller's close never reaches it), and a
+  `QuicLbNonceReservation`, which every configuration must bring. `quicEndpointConfig { loadBalancer }` needs a server, a `connectionIdLength` equal to
   `1 + server ID + nonce` and at least 8, and a key when a `preferredAddress` is offered. The Ktor engine's
   `http3 { endpoint { loadBalancer } }` and `updateLoadBalancer` (every listener checked before any changes), `Http3Endpoint.updateLoadBalancer`
   and the sans-IO `EndpointCore.updateLoadBalancer` reach the same code.
@@ -65,9 +65,9 @@ Stateless Resets.
 - Nonces (5.4, 9.6): `QuicLbNonceSpaces` holds, for the life of the process, one counter per key fingerprint and nonce
   length (per nonce length in clear), shared by every endpoint and server ID that uses it. Each value is permuted
   (`QuicLbCipher` over the nonce length) with a key derived in `ksl` from the configuration key (`ksl_key_lb_derive`), or
-  in clear with a key of the process, so nonces show no relation to each other and none repeats while the process runs.
-  The counter starts at a random point. With a `QuicLbNonceReservation` (every configuration of a nonce space must bring
-  the same one, or none) the start and the permutation are fixed (derived from the key, or in clear from the
+  in clear with a key made from the reservation's stored secret, so nonces show no relation to each other and none
+  repeats while the process runs. With the configuration's `QuicLbNonceReservation` (every configuration of a nonce
+  space must bring the same one) the start and the permutation are fixed (derived from the key, or in clear from the
   reservation's stored `secret()`), and the counter goes on past the mark the last process stored: nonces are used only
   below the stored mark, the next block of 65,536 is stored ahead of need outside any lock, and a crash skips, never
   reuses. Only the space instance the registry keeps ever stores, so the stored mark only moves up; the first block is
@@ -115,7 +115,8 @@ output, round trips of lengths 4..19, `nonceCounterNeverRepeats`, `noncesArePerm
 `nonceSpaceSharedByKeyAcrossServerIdsAndEndpoints`, `nonceReservationSurvivesARestart`,
 `negative_reservationFailureGoesUnroutable`, `reservationStoreBacksOff`, `negative_reservationMustMatchTheNonceSpace`,
 `plaintextReservationSurvivesARestart`, `negative_configIdSevenRejected`, `negative_sidPlusNonceOver19Rejected`,
-`negative_nonceUnder4Rejected`), `EndpointCoreTest.quicLbIssuedCidsDecodeToServerId`,
+`negative_nonceUnder4Rejected`, `negative_plaintextWithoutReservationRejected`,
+`negative_encryptedWithoutReservationRejected`), `EndpointCoreTest.quicLbIssuedCidsDecodeToServerId`,
 `.quicLbOwnerLoopMatchesIssuingLoop`, `.quicLbOwnerOfAnOlderConfigurationsId`, `.quicLbRotationKeepsOldConnectionsRouting`,
 `.quicLbBackToBackUpdatesWaitForRetirements`, `.quicLbExhaustionGoesUnroutable`, `.quicLbExhaustionAfterHandshakeStopsIssuing`,
 `.quicLbPlaintextHandsOutOneCid`, `.quicLbUnroutableUpdateStopsIssuing`, `.negative_lengthMismatchWithEndpointRejected`,
@@ -151,11 +152,14 @@ output, round trips of lengths 4..19, `nonceCounterNeverRepeats`, `noncesArePerm
   only on a configuration change (draft section 9). The reset token is HMAC(per-loop key, ID), and no ID repeats while
   the process runs, so "the combination of connection ID and static key MUST NOT be used for another connection"
   (section 10.3.2) holds; the endpoint's ID length is fixed, as that section requires of a stateless token design.
-- 9.6 across processes: with a `QuicLbNonceReservation` the endpoint keeps it itself, keyed or in clear; a plaintext
-  configuration must have one (`QuicLbConfig` throws IllegalArgumentException otherwise). An encrypted configuration can
-  run without one (`QuicLbConfig.kt:56` requires only a key or a reservation); then the MUST NOT holds only if every
-  process start uses a key no earlier process used, as `QuicLbConfig.key` and the guide state. Nothing enforces that,
-  hence 🔶 (open items).
+- 9.6 across processes: a process knows nothing of the nonces the last one drew under the same key, so the endpoint
+  keeps the counter itself in the configuration's `QuicLbNonceReservation`, keyed or in clear, and `QuicLbConfig` refuses
+  a configuration without one (IllegalArgumentException). Until 0.3.0-rc1 an encrypted configuration could run without
+  one, on the operator's word that every process start used a key no earlier process had used; nothing enforced that.
+- 9.6, "servers SHOULD start with a random nonce value": the sentence is about a counter that goes out as it is. Here the
+  counter is permuted before use (section 5.4 asks for nonces that show no relation), under a key derived from the
+  configuration key, so the first nonce of a configuration is as unpredictable as a random one, and a fixed start is
+  what lets the stored mark mean the same nonces in the next process.
 - When the configuration goes away (`updateLoadBalancer(null)`), live connections keep the IDs they have: section 3.1's
   "update the client with CIDs [...] using the new configuration" names a configuration, and the IDs of the last one keep
   routing wherever the load balancer still has it.
@@ -163,7 +167,4 @@ output, round trips of lengths 4..19, `nonceCounterNeverRepeats`, `noncesArePerm
 - Owner by hash costs one copy between loops for about 1 in 32 new connections (a random 8-byte first Initial DCID whose
   first octet encodes our length is taken for one of ours and forwarded, consistently, to the loop it hashes to).
 
-**Open items.**
-
-- Section 9.6 (🔶): an encrypted configuration without a `QuicLbNonceReservation` can reuse nonces after a restart with
-  the same key (the random start makes it unlikely, nothing prevents it). To be fixed in 0.3.0 final.
+**Open items.** None.

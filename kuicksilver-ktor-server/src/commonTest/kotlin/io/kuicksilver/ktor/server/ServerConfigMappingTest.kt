@@ -121,7 +121,7 @@ class ServerConfigMappingTest {
     }
 
     @Test fun http3BlocksReachTheListeners() {
-        val lb = QuicLbConfig(1, byteArrayOf(1, 2, 3, 4, 5), 4, KslQuicCrypto.newLoadBalancerKey(KslCrypto.randomBytes(16)))
+        val lb = QuicLbConfig(1, byteArrayOf(1, 2, 3, 4, 5), 4, KslQuicCrypto.newLoadBalancerKey(KslCrypto.randomBytes(16)), MemoryNonceReservation())
         val admission = ConnectionAdmission.default()
         val c =
             config {
@@ -220,7 +220,7 @@ class ServerConfigMappingTest {
             val e = assertFailsWith<IllegalArgumentException> { config { http3 { endpoint { expert { connectionIdLength = bad } } } } }
             assertEquals("http3 { endpoint { expert { connectionIdLength } } } must be 4..20, not $bad", e.message)
         }
-        val lb = QuicLbConfig(1, byteArrayOf(1, 2, 3, 4, 5), 4, KslQuicCrypto.newLoadBalancerKey(KslCrypto.randomBytes(16)))
+        val lb = QuicLbConfig(1, byteArrayOf(1, 2, 3, 4, 5), 4, KslQuicCrypto.newLoadBalancerKey(KslCrypto.randomBytes(16)), MemoryNonceReservation())
         try {
             // even the length the load balancer has: the QUIC-LB configuration is the one place for it then
             for (n in listOf(8, lb.connectionIdLength)) {
@@ -249,7 +249,7 @@ class ServerConfigMappingTest {
     /** The refusal comes at the start, before anything binds. */
     @Test fun negative_connectionIdLengthNextToALoadBalancerFailsTheStart() =
         serverTest {
-            val lb = QuicLbConfig(1, byteArrayOf(1, 2, 3, 4, 5), 4, KslQuicCrypto.newLoadBalancerKey(KslCrypto.randomBytes(16)))
+            val lb = QuicLbConfig(1, byteArrayOf(1, 2, 3, 4, 5), 4, KslQuicCrypto.newLoadBalancerKey(KslCrypto.randomBytes(16)), MemoryNonceReservation())
             try {
                 val server =
                     kuicksilverServer(null, configure = {

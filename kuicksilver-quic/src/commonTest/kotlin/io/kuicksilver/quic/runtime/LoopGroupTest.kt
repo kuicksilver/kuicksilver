@@ -874,7 +874,7 @@ class LoopGroupTest {
                             connectionIdLength = 9
                             runtime { crypto = LbNullCrypto }
                             loops = 4
-                            loadBalancer = QuicLbConfig(2, byteArrayOf(1, 2, 3, 4), 4, QuicLbFixtures.key())
+                            loadBalancer = QuicLbConfig(2, byteArrayOf(1, 2, 3, 4), 4, QuicLbFixtures.key(), QuicLbFixtures.reservation())
                         }.build()
                 val ios = List(4) { net.open(if (it == 0) serverAddr else InetSocketAddress("10.0.0.${10 + it}", 2222)) }
                 val group = LoopGroup.create(lbConfig, ios)
@@ -1006,7 +1006,7 @@ class LoopGroupTest {
         runBlocking {
             withTimeout(30.seconds) {
                 val net = MemoryNetwork()
-                val group = lbGroup(net, QuicLbConfig(2, byteArrayOf(1, 2, 3, 4), 4, QuicLbFixtures.key()))
+                val group = lbGroup(net, QuicLbConfig(2, byteArrayOf(1, 2, 3, 4), 4, QuicLbFixtures.key(), QuicLbFixtures.reservation()))
                 val client = QuicEndpoint.bind(clientAddr, client(net.open(clientAddr)))
                 try {
                     val accepted = async { group.accept() }
@@ -1015,7 +1015,7 @@ class LoopGroupTest {
                     val loop0 = group.loopForTest(0)
                     val caller = kotlinx.coroutines.CompletableDeferred<kotlinx.coroutines.Job>()
                     loop0.afterLbCommitForTest = { caller.getCompleted().cancel() }
-                    val job = launch { group.updateLoadBalancer(QuicLbConfig(3, byteArrayOf(1, 2, 3, 4), 4, QuicLbFixtures.key())) }
+                    val job = launch { group.updateLoadBalancer(QuicLbConfig(3, byteArrayOf(1, 2, 3, 4), 4, QuicLbFixtures.key(), QuicLbFixtures.reservation())) }
                     caller.complete(job)
                     job.join()
                     group.fanOutForTest?.join()
@@ -1093,7 +1093,7 @@ class LoopGroupTest {
         runBlocking {
             withTimeout(30.seconds) {
                 val net = MemoryNetwork()
-                val group = lbGroup(net, QuicLbConfig(2, byteArrayOf(1, 2, 3, 4), 4, QuicLbFixtures.key()))
+                val group = lbGroup(net, QuicLbConfig(2, byteArrayOf(1, 2, 3, 4), 4, QuicLbFixtures.key(), QuicLbFixtures.reservation()))
                 val client = QuicEndpoint.bind(clientAddr, client(net.open(clientAddr)))
                 val release = kotlinx.coroutines.CompletableDeferred<Unit>()
                 try {
@@ -1121,7 +1121,7 @@ class LoopGroupTest {
                     }
                     blocked.await()
                     // returns while loop 1 is stuck: the fan-out runs in the group's scope, not in the caller
-                    group.updateLoadBalancer(QuicLbConfig(3, byteArrayOf(1, 2, 3, 4), 4, QuicLbFixtures.key()))
+                    group.updateLoadBalancer(QuicLbConfig(3, byteArrayOf(1, 2, 3, 4), 4, QuicLbFixtures.key(), QuicLbFixtures.reservation()))
                     // the fan-out gives loop 1 up after its timeout, though loop 1 is still stuck (it waits off the loop)
                     assertNotNull(group.fanOutForTest).join()
                     assertTrue(!moved.isCompleted, "loop 1 has not moved yet")

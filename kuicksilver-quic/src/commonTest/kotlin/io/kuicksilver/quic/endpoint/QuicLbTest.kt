@@ -47,13 +47,7 @@ class QuicLbTest {
                         hex(sid),
                         nonceLength,
                         k,
-                        if (k ==
-                            null
-                        ) {
-                            QuicLbFixtures.plainReservation
-                        } else {
-                            null
-                        },
+                        if (k == null) QuicLbFixtures.plainReservation else QuicLbFixtures.memoryReservation(),
                     ),
                 ),
             )
@@ -221,8 +215,9 @@ class QuicLbTest {
         val keyBytes = "00112233445566778899aabbccddee01"
         KslQuicCrypto.newLoadBalancerKey(hex(keyBytes)).use { k1 ->
             KslQuicCrypto.newLoadBalancerKey(hex(keyBytes)).use { k2 ->
-                val a = QuicLbConfig(1, hex("0a0b0c"), 4, k1)
-                val b = QuicLbConfig(2, hex("0d0e0f"), 4, k2) // the same key through another handle
+                val shared = MemoryReservation()
+                val a = QuicLbConfig(1, hex("0a0b0c"), 4, k1, shared)
+                val b = QuicLbConfig(2, hex("0d0e0f"), 4, k2, shared) // the same key through another handle
                 val sa = QuicLbState(LbNullCrypto, kotlin.random.Random(1), a, 1, 8)
                 val sb = QuicLbState(LbNullCrypto, kotlin.random.Random(2), b, 1, 8)
                 try {
@@ -414,9 +409,6 @@ class QuicLbTest {
         KslQuicCrypto.newLoadBalancerKey(hex("00112233445566778899aabbccddee04")).use { k ->
             val s = QuicLbState(LbNullCrypto, kotlin.random.Random(1), QuicLbConfig(1, hex("0a0b0c"), 4, k, MemoryReservation()), 1, 8)
             try {
-                assertFailsWith<IllegalArgumentException>("no reservation where the space has one") {
-                    QuicLbState(LbNullCrypto, kotlin.random.Random(2), QuicLbConfig(2, hex("0a0b0d"), 4, k), 1, 8)
-                }
                 assertFailsWith<IllegalArgumentException>("another reservation") {
                     s.update(QuicLbConfig(3, hex("0a0b0c"), 4, k, MemoryReservation()))
                 }
@@ -471,13 +463,26 @@ class QuicLbTest {
         assertFailsWith<IllegalArgumentException> { QuicLbConfig(0, ByteArray(3), 4, null) }
     }
 
+    /**
+     * Section 9.6 with a key: "the server MUST NOT reuse a nonce until it switches to a configuration with new keys". A
+     * process knows nothing of the nonces the last one drew, so an encrypted configuration needs the stored counter too.
+     */
+    @Test fun negative_encryptedWithoutReservationRejected() {
+        KslQuicCrypto.newLoadBalancerKey(hex("00112233445566778899aabbccddee06")).use { k ->
+            val e = assertFailsWith<IllegalArgumentException> { QuicLbConfig(0, ByteArray(3), 4, k) }
+            assertTrue("nonceReservation" in e.message.orEmpty(), e.message)
+            assertFailsWith<IllegalArgumentException> { QuicLbConfig(0, ByteArray(3), 4, k, null) }
+            QuicLbConfig(0, ByteArray(3), 4, k, MemoryReservation())
+        }
+    }
+
     @Test fun negative_nonceUnder4Rejected() {
         assertFailsWith<IllegalArgumentException> { QuicLbConfig(0, ByteArray(3), 3, null, QuicLbFixtures.plainReservation) }
     }
 
     @Test fun negative_configNeverPrintsTheKey() {
         KslQuicCrypto.newLoadBalancerKey(hex(b2Key)).use { k ->
-            val c = QuicLbConfig(1, hex("ed793a"), 4, k)
+            val c = QuicLbConfig(1, hex("ed793a"), 4, k, MemoryReservation())
             assertFalse(c.toString().contains("8f95"), c.toString())
             assertFalse(c.toString().contains("ed793a"), c.toString())
             assertFalse(assertNotNull(c.keyFingerprint).contains("8f95f092"), "the fingerprint is not the key")

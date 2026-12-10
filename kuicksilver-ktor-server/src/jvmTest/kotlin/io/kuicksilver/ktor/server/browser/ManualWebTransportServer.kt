@@ -16,6 +16,7 @@ import io.ktor.utils.io.writeFully
 import io.kuicksilver.http3.WebTransportCloseInfo
 import io.kuicksilver.http3.WebTransportSession
 import io.kuicksilver.ktor.server.Kuicksilver
+import io.kuicksilver.ktor.server.MemoryNonceReservation
 import io.kuicksilver.ktor.server.webTransport
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.ConnectionInfo
@@ -132,7 +133,7 @@ class ManualWebTransportServer {
                     this.port = port
                 }
                 http3 { webTransport { enabled = true } }
-                if (lbChange) http3 { endpoint { loadBalancer = QuicLbConfig(1, LB_SERVER_ID, 4, lbKeys[0]) } }
+                if (lbChange) http3 { endpoint { loadBalancer = QuicLbConfig(1, LB_SERVER_ID, 4, lbKeys[0], MemoryNonceReservation()) } }
                 observability {
                     qlog = probe
                     connectionListener = events
@@ -204,7 +205,7 @@ class ManualWebTransportServer {
                     if (ps == null) "none yet" else "$ps unknown=${ps.unknown.entries.joinToString { (k, v) -> "0x${k.toString(16)}=$v" }}"
                 }
         }
-        if (lbChange) changeLoadBalancer = { server.engine.updateLoadBalancer(QuicLbConfig(2, LB_SERVER_ID, 4, lbKeys[1])) }
+        if (lbChange) changeLoadBalancer = { server.engine.updateLoadBalancer(QuicLbConfig(2, LB_SERVER_ID, 4, lbKeys[1], MemoryNonceReservation())) }
         runBlocking {
             server.startSuspend(wait = false)
             try {

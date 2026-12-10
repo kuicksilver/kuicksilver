@@ -266,6 +266,8 @@ class ConfigGroupsTest {
                 4,
                 io.kuicksilver.quic.endpoint.QuicLbFixtures
                     .key(),
+                io.kuicksilver.quic.endpoint.QuicLbFixtures
+                    .reservation(),
             )
         val e =
             quicEndpointConfig {

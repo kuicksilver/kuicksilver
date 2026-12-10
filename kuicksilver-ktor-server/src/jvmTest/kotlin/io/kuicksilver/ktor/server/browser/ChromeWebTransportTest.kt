@@ -13,6 +13,7 @@ import io.ktor.server.routing.routing
 import io.ktor.utils.io.copyTo
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.http3.WebTransportCloseInfo
+import io.kuicksilver.ktor.server.MemoryNonceReservation
 import io.kuicksilver.ktor.server.TestCerts
 import io.kuicksilver.ktor.server.tlsServer
 import io.kuicksilver.ktor.server.webTransport
@@ -95,7 +96,7 @@ class ChromeWebTransportTest {
                     tlsServer({
                         http3 { webTransport { enabled = true } }
                         observability { qlog = probe }
-                        if (lbChange) http3 { endpoint { loadBalancer = QuicLbConfig(1, LB_SERVER_ID, 4, lbKeys[0]) } }
+                        if (lbChange) http3 { endpoint { loadBalancer = QuicLbConfig(1, LB_SERVER_ID, 4, lbKeys[0], MemoryNonceReservation()) } }
                     }) {
                         routing {
                             get("/wt/index.html") { call.respondText(page, ContentType.Text.Html) }
@@ -147,7 +148,7 @@ class ChromeWebTransportTest {
                             webTransport("/wt/server-close") { session -> session.close(9, "server-bye") }
                         }
                     }
-                if (lbChange) changeLoadBalancer = { server.engine.updateLoadBalancer(QuicLbConfig(2, LB_SERVER_ID, 4, lbKeys[1])) }
+                if (lbChange) changeLoadBalancer = { server.engine.updateLoadBalancer(QuicLbConfig(2, LB_SERVER_ID, 4, lbKeys[1], MemoryNonceReservation())) }
                 var profile: File? = null
                 var process: Process? = null
                 // Ctrl-C or a stopped Gradle daemon must not leave the browser running

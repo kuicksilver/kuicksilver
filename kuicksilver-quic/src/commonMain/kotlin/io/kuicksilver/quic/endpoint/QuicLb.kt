@@ -398,7 +398,8 @@ internal class QuicLbNonceSpace(
  * only its counter and seed: its permutation key is derived from the configuration key by each user. A plaintext space
  * keeps its permutation key (one per nonce length, at most 15, never freed): random, or with a reservation made from the
  * reservation's stored secret. All configurations of one space must bring the same [QuicLbConfig.nonceReservation]
- * instance (or none): the first one decides how the counter survives a restart.
+ * instance: the first one decides how the counter survives a restart. (A space without a reservation is one a test of
+ * this package makes: [QuicLbConfig] refuses a configuration without.)
  */
 internal object QuicLbNonceSpaces {
     private val lock = SpinLock()
@@ -412,7 +413,7 @@ internal object QuicLbNonceSpaces {
         config: QuicLbConfig,
     ): QuicLbNonceSpace {
         require(space.reservation === config.nonceReservation) {
-            "every configuration with this key (or, in clear, this nonce length) must bring the same nonceReservation, or none: " +
+            "every configuration with this key (or, in clear, this nonce length) must bring the same nonceReservation: " +
                 "the first one decides where the nonce counter survives a restart"
         }
         return space

@@ -59,6 +59,29 @@ internal object QuicLbFixtures {
             override fun secret(): ByteArray = ByteArray(16) { (it * 13 + 5).toByte() }
         }
 
+    private val reservations = HashMap<String, io.kuicksilver.quic.QuicLbNonceReservation>()
+
+    /** A reservation that lives in memory: what a test gives a configuration whose restarts it does not look at. */
+    fun memoryReservation(): io.kuicksilver.quic.QuicLbNonceReservation =
+        object : io.kuicksilver.quic.QuicLbNonceReservation {
+            @kotlin.concurrent.Volatile private var mark = 0L
+
+            override fun load(): Long = mark
+
+            override fun store(mark: Long) {
+                this.mark = mark
+            }
+
+            override fun secret(): ByteArray = ByteArray(16) { (it * 11 + 3).toByte() }
+        }
+
+    /**
+     * The one reservation of the nonce space of [hexKey] and a 4-byte nonce, for the test process: every configuration of a
+     * nonce space must bring the same instance.
+     */
+    fun reservation(hexKey: String = KEY): io.kuicksilver.quic.QuicLbNonceReservation =
+        reservations.getOrPut(hexKey) { memoryReservation() }
+
     /**
      * One native key per hex string for the test process (never closed: configurations may outlive a test's endpoints);
      * the leak sentinel counts it as the process's, not as the test's that happened to need it first.
@@ -72,7 +95,7 @@ internal object QuicLbFixtures {
         sid: ByteArray = SID,
         plaintext: Boolean = false,
         keyHex: String = KEY,
-    ) = if (plaintext) QuicLbConfig(configId, sid, 4, null, plainReservation) else QuicLbConfig(configId, sid, 4, key(keyHex))
+    ) = if (plaintext) QuicLbConfig(configId, sid, 4, null, plainReservation) else QuicLbConfig(configId, sid, 4, key(keyHex), reservation(keyHex))
 
     fun endpointConfig(
         lb: QuicLbConfig?,

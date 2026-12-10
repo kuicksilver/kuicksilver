@@ -29,12 +29,12 @@ import io.kuicksilver.tls.LoadBalancerKey
  * when it is given this configuration (at build or [QuicEndpoint.updateLoadBalancer]), so the caller may close it after
  * that. Draft section 9.6: "the server MUST NOT reuse a nonce until it switches to a configuration with new keys". Within
  * a process no nonce of a key and nonce length (in clear: of a nonce length) is ever used twice, whatever the endpoints
- * and server IDs that share them. Across processes that holds only with [nonceReservation][QuicLbConfig.nonceReservation]; without one, the operator
- * must give every process start a key no earlier process used (a fresh key per process start and per instance). A
- * plaintext configuration (no key) must have a [nonceReservation][QuicLbConfig.nonceReservation]: IllegalArgumentException otherwise.
+ * and server IDs that share them. Across processes that holds through [nonceReservation][QuicLbConfig.nonceReservation],
+ * which every configuration must have, with a key or in clear: IllegalArgumentException otherwise.
  * @param nonceReservation Where the nonce counter of this key and nonce length (in clear: of this nonce length, with a
- * stored permutation secret) survives a restart; see [QuicLbNonceReservation]. Every configuration that shares the nonce
- * space must bring the same instance, or none. Null (with a key only): nonces start at a random point in each process.
+ * stored permutation secret) survives a restart; see [QuicLbNonceReservation]. Required: a configuration without one is
+ * refused with IllegalArgumentException (the parameter keeps its default so that the refusal names the reason). Every
+ * configuration that shares the nonce space must bring the same instance.
  */
 @ExperimentalKuicksilverApi
 public class QuicLbConfig(
@@ -56,6 +56,10 @@ public class QuicLbConfig(
         require(key != null || nonceReservation != null) {
             "a plaintext configuration needs a nonceReservation: its nonces are in clear, and without a stored counter a restart " +
                 "could repeat them (draft-ietf-quic-load-balancers-21 section 9.6)"
+        }
+        require(nonceReservation != null) {
+            "an encrypted configuration needs a nonceReservation too: without a stored counter a restart could repeat the " +
+                "nonces of its key (draft-ietf-quic-load-balancers-21 section 9.6)"
         }
     }
 

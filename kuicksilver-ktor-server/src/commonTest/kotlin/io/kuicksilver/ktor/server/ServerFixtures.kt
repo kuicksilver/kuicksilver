@@ -36,6 +36,23 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
+/**
+ * A QUIC-LB nonce reservation that lives in memory: what a test gives a `QuicLbConfig` whose restarts it does not look at
+ * (every configuration must bring one; draft-ietf-quic-load-balancers-21 section 9.6).
+ */
+@OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+internal class MemoryNonceReservation : io.kuicksilver.quic.QuicLbNonceReservation {
+    @kotlin.concurrent.Volatile private var mark = 0L
+
+    override fun load(): Long = mark
+
+    override fun store(mark: Long) {
+        this.mark = mark
+    }
+
+    override fun secret(): ByteArray = ByteArray(16) { (it * 5 + 9).toByte() }
+}
+
 // Every test selector of this module runs on Dispatchers.IO, as ktor-network wants it: an ActorSelectorManager blocks its
 // thread in select() (up to 500 ms) while a read is pending, and on Dispatchers.Default (two threads on a two-core device,
 // the CI emulators) a few of them starve the QUIC loops and TLS pumps that run there.

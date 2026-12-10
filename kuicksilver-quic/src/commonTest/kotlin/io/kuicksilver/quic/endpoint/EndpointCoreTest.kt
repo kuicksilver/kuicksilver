@@ -1535,11 +1535,12 @@ class EndpointCoreTest {
         val old =
             io.kuicksilver.tls.KslQuicCrypto
                 .newLoadBalancerKey(QuicLbFixtures.hex("0f0e0d0c0b0a09080706050403020104"))
-        val oldConfig = QuicLbConfig(2, QuicLbFixtures.SID, 4, old)
+        val oldReservation = QuicLbFixtures.memoryReservation()
+        val oldConfig = QuicLbConfig(2, QuicLbFixtures.SID, 4, old, oldReservation)
         val p = LbPair(oldConfig)
         try {
             val oldCid = QuicLbFixtures.cidOf(oldConfig, byteArrayOf(9, 9, 9, 9))
-            val stranger = QuicLbFixtures.cidOf(QuicLbConfig(2, byteArrayOf(1, 1, 1), 4, old), byteArrayOf(9, 9, 9, 9))
+            val stranger = QuicLbFixtures.cidOf(QuicLbConfig(2, byteArrayOf(1, 1, 1), 4, old, oldReservation), byteArrayOf(9, 9, 9, 9))
             p.server.updateLoadBalancer(QuicLbFixtures.config(configId = 3))
             old.close()
             assertNull(p.feed(p.server, QuicLbFixtures.shortTo(stranger)), "another server ID under the old codepoint")

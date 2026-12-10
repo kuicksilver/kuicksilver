@@ -32,14 +32,14 @@ class ServerQuicLoadBalancerTest {
             val first = KslQuicCrypto.newLoadBalancerKey(KslCrypto.randomBytes(16))
             val second = KslQuicCrypto.newLoadBalancerKey(KslCrypto.randomBytes(16))
             val (server, port) =
-                tlsServer(configure = { http3 { endpoint { loadBalancer = QuicLbConfig(1, sid, 4, first) } } }) {
+                tlsServer(configure = { http3 { endpoint { loadBalancer = QuicLbConfig(1, sid, 4, first, MemoryNonceReservation()) } } }) {
                     routing { get("/") { call.respondText("ok") } }
                 }
             val ep = Http3Endpoint.bind(InetSocketAddress("127.0.0.1", 0))
             try {
                 val c = ep.connect(InetSocketAddress("127.0.0.1", port), ServerFixtures.clientTls(alpn = listOf("h3")))
                 assertEquals(200, withTimeout(10.seconds) { c.request(http3Request("GET", "server.test", "/")) }.status)
-                server.engine.updateLoadBalancer(QuicLbConfig(2, sid, 4, second))
+                server.engine.updateLoadBalancer(QuicLbConfig(2, sid, 4, second, MemoryNonceReservation()))
                 assertEquals(200, withTimeout(10.seconds) { c.request(http3Request("GET", "server.test", "/")) }.status, "after the change")
                 c.close()
             } finally {

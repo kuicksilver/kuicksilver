@@ -252,6 +252,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   connection is lost, readers of the peer's streams get one second to finish what arrived, and the session's capsule
   readers were cut by it when they had not run by then (a loaded host, a paused VM). They wait for nothing but the
   CONNECT stream's input, so they now read it to its end with no deadline.
+- QUIC-LB (experimental): `QuicLbConfig` refuses a configuration without a `nonceReservation`, with a key as well as
+  in clear (IllegalArgumentException). draft-ietf-quic-load-balancers-21 section 9.6: "the server MUST NOT reuse a
+  nonce until it switches to a configuration with new keys", and a process knows nothing of the nonces the last one drew
+  under the same key. Until now an encrypted configuration could run without one, and the rule then held only if every
+  process start was given a key no earlier one had used. **Breaking** for a configuration that relied on that: give it
+  a `QuicLbNonceReservation` (a durable high-water mark, one store per key).
 - Ktor client, WebSockets over TLS on HTTP/1.1 (`wss://`): a session's `close()` could wait for the whole close wait
   (5 s) although its Close frame had reached the server at once, and the session was then cut and its connection reset
   instead of closed in order. The engine waits for the Close to reach the kernel by comparing what the socket took
