@@ -603,7 +603,8 @@ public class TlsConnection private constructor(
      * before `transportOut` gets them, so at any moment the transport has taken no more than this count says, and a
      * count of what the transport took, read before this one, is never ahead of it. An engine that compares the growth of
      * the two from a moment on relies on that: with the transport's count ahead at that moment, its growth from then on
-     * stays short of this one's by that much, however long the engine waits.
+     * stays short of this one's by that much, however long the engine waits. A piece is counted even if its write then
+     * fails: the count may run ahead of a transport that failed, never behind one that took the bytes.
      */
     @InternalKuicksilverApi
     public val ciphertextSent: Long get() = cipherSent

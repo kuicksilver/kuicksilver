@@ -200,7 +200,7 @@ sdk_id=""
 case "$target" in
   macos-*) sdk=macosx ;; ios-arm64) sdk=iphoneos ;; ios-sim-*) sdk=iphonesimulator ;; *) sdk="" ;;
 esac
-[ -z "$sdk" ] || sdk_id="$sdk $(xcrun --sdk "$sdk" --show-sdk-version 2>/dev/null || echo unknown) $(xcrun --sdk "$sdk" --show-sdk-build-version 2>/dev/null || echo unknown)"
+[ -z "$sdk" ] || sdk_id="${SDKROOT:+sdkroot=$SDKROOT }$sdk $(xcrun --sdk "$sdk" --show-sdk-version 2>/dev/null || echo unknown) $(xcrun --sdk "$sdk" --show-sdk-build-version 2>/dev/null || echo unknown)"
 # Cache key: the compiler that will actually run (Configure resolves it per target), this script, the flags, the source.
 case "$cfg" in android-*) realcc=$(command -v clang) ;; ios*) realcc=$(xcrun -f clang 2>/dev/null || echo clang) ;; mingw64) realcc=$(command -v x86_64-w64-mingw32-gcc || echo unknown) ;; *) realcc=${CC:-cc} ;; esac
 ccid="$realcc|$("$realcc" --version 2>/dev/null | head -1 || echo unknown)|$(shasum -a 256 < "$0" | cut -c1-16)|$(shasum -a 256 < "$here/compression.mk" | cut -c1-16)|$(cat "$here"/brotli/*.c | shasum -a 256 | cut -c1-16)|$zlib_sha|$brotli_sha|$brotli_encoder${ar_id:+|$ar_id}${sdk_id:+|$sdk_id}"

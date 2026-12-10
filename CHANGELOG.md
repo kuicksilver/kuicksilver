@@ -20,8 +20,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   since the upgrade with the TLS records written since, and the TLS session counted a record only after it had flushed
   it to the socket: when the server's `101` was read and the two counts were taken in between (the thread that sent
   the upgrade request held up for that moment, as on a loaded host with few cores), the socket's count started one
-  record ahead and could never catch up with the other. The TLS session now counts a record before the socket gets it,
-  and the engine reads the socket's count first.
+  record ahead and could never catch up with the other. The TLS session now counts a record before the socket gets it.
 - Ktor client, the resumption backoff after `ServerConnectionIdChanged`: a call that found the resumed connection ended
   before the pool had marked its host could set up a resumable connection, whose full handshake then stored a session
   ticket during the backoff. A connection setup now takes a resumed connection that ended so for the mark itself.
