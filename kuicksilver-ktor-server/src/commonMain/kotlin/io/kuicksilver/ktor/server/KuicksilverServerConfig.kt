@@ -498,8 +498,7 @@ public class Http1ServerConfig internal constructor() {
      * The most field lines an HTTP/1.1 request head may have. A head with more gets `431 Request Header Fields Too Large`
      * (RFC 6585 section 5; RFC 9110 section 5.4: a server that receives a set of fields larger than it wishes to process
      * MUST respond with an appropriate 4xx) and the connection closes. 100 by default, as Apache httpd and Tomcat; a
-     * browser sends a few dozen. The work a head costs grows with the number of its lines faster than with its bytes, so
-     * [maxRequestHeadSize] alone does not bound it: raise this only as far as the clients need. 1..1,000.
+     * browser sends a few dozen. Raise it only as far as your clients need. 1..1,000.
      *
      * @throws IllegalArgumentException when set outside 1..1,000.
      */

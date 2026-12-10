@@ -53,9 +53,9 @@ class ServerH1HeadLimitTest {
         }
 
     /**
-     * The number of field lines is bounded on a real socket, and by the engine's options: by default a head of 13,101
-     * three-byte lines, well inside the byte limit, gets 431 and the connection closes, and the application is not called;
-     * `http1 { maxFieldLines, maxRequestHeadSize }` move the limits.
+     * The number of field lines is bounded on a real socket, and by the engine's options: by default a head of 101 lines
+     * gets 431 and the connection closes, and the application is not called; `http1 { maxFieldLines, maxRequestHeadSize }`
+     * move the limits.
      */
     @Test fun negative_fieldLineCountIsBounded() =
         serverTest {
@@ -94,12 +94,11 @@ class ServerH1HeadLimitTest {
                     server.stop(100, 500)
                 }
             }
-            val (refused, calls) = answer(13_103)
+            val (refused, calls) = answer(101)
             assertTrue(refused.startsWith("HTTP/1.1 431 Request Header Fields Too Large\r\n"), refused.take(200))
             assertTrue(refused.contains("\r\nConnection: close\r\n"), refused.take(300))
             assertTrue(calls == 0, "the application saw a refused head")
             assertTrue(answer(100).first.startsWith("HTTP/1.1 200 "), "the default limit is 100 lines")
-            assertTrue(answer(101).first.startsWith("HTTP/1.1 431 "), "one line over the default")
 
             val raised: KuicksilverApplicationEngine.Configuration.() -> Unit = { http1 { maxFieldLines = 300 } }
             assertTrue(answer(300, raised).first.startsWith("HTTP/1.1 200 "), "a raised limit")

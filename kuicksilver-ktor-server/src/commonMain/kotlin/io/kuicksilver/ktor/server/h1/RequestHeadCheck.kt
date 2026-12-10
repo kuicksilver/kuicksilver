@@ -27,8 +27,7 @@ internal const val MAX_REQUEST_LINE_BYTES: Int = 8_192
 /**
  * The most field lines a request head has by default (`http1 { maxFieldLines }`): 100, as Apache httpd
  * (`LimitRequestFields`) and Tomcat (`maxHeaderCount`); HAProxy takes 101, Node.js 2,000. A browser sends a few dozen.
- * Above it: 431 (RFC 6585 section 5). The byte limit alone does not bound the work of a head: the cost of looking a name
- * up grows with the number of lines, not with their bytes.
+ * Above it: 431 (RFC 6585 section 5).
  */
 internal const val DEFAULT_MAX_FIELD_LINES: Int = 100
 

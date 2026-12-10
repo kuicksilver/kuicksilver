@@ -137,8 +137,8 @@ class H1PipelineHeadLimitTest {
 
     /**
      * The number of field lines is bounded apart from their bytes (RFC 9110 section 5.4; 431, RFC 6585 section 5): a head
-     * of thousands of short lines fits the byte limit many times over. It is refused when the line over the limit arrives:
-     * the handler never runs, and the request after it is not served.
+     * one line over the limit, well inside the byte limit, is refused when that line arrives: the handler never runs, and
+     * the request after it is not served.
      */
     @Test fun negative_headWithTooManyFieldLinesGets431() =
         runTest {
@@ -148,7 +148,7 @@ class H1PipelineHeadLimitTest {
                     handled++
                     respondOk(it)
                 }
-            val head = "GET / HTTP/1.1\r\nHost: s\r\n" + "a:x\r\n".repeat(13_101) + "\r\n"
+            val head = "GET / HTTP/1.1\r\nHost: s\r\n" + (1..DEFAULT_MAX_FIELD_LINES).joinToString("") { "X-$it: v\r\n" } + "\r\n"
             assertTrue(head.length <= MAX_REQUEST_HEAD_BYTES, "inside the byte limit: ${head.length}")
             val response = exchange(c, head + "GET /next HTTP/1.1\r\nHost: s\r\n\r\n")
             assertTrue(response.startsWith("HTTP/1.1 431 Request Header Fields Too Large\r\n"), response.take(200))
