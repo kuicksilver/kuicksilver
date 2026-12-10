@@ -836,13 +836,15 @@ internal class H1Pool(
                 pool.shutdown() // idempotent; a close cut off before it still frees the idle connections
                 // closes still running end hard (their finally closes TLS and the socket) before the selector goes
                 closers.coroutineContext[Job]!!.cancelAndJoin()
-                // the ends those closes and the pool's shutdown started: each sends its alert and closes within its own
-                // bound, and one that does not is cut (it resets its connection) before the selector goes
+                // before the ends are waited for: an HTTP/2 connection or an idle watch cancelled here ends its transport
+                // too, and an end that started after the wait below would not be joined
+                h2Scope.cancel()
+                idleWatchers.cancel()
+                // the ends those closes, the pool's shutdown and the two scopes started: each sends its alert and closes
+                // within its own bound, and one that does not is cut (it resets its connection) before the selector goes
                 val ends = enders.coroutineContext[Job]!!
                 withTimeoutOrNull(PENDING_ALERT_TIMEOUT * 3) { ends.children.toList().forEach { it.join() } }
                 ends.cancelAndJoin()
-                h2Scope.cancel()
-                idleWatchers.cancel()
                 sessions.close() // a connection still finishing stores its ticket into a closed cache, which releases it
                 proxySessions.close()
             }
