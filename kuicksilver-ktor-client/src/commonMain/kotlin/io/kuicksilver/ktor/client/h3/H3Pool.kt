@@ -922,6 +922,89 @@ internal class H3Pool(
         return chosen to if (local != null && !v6) remote.unmappedLiteral() else remote
     }
 
+    /**
+     * Endpoints the pool no longer connects from because their own socket is gone ([forgetLostEndpoint]), until their last
+     * connection ended: a connection on one may still move to a new socket (`http3 { migration }`). Each is closed at the
+     * first sweep that finds it without connections ([evictExpired]), or with the pool.
+     */
+    private val lostEndpoints = kotlin.concurrent.atomics.AtomicReference(emptyList<Http3Endpoint>())
+
+    /** Test hook: how many endpoints with a lost socket the pool still keeps for their connections. */
+    internal fun lostEndpointsForTest(): Int = lostEndpoints.load().size
+
+    /**
+     * Whether [e], from a connect, says that the endpoint it left from can make no connection any more: its own socket is
+     * gone (`SocketDefunctException`: the system took it away, as iOS does to the sockets of a suspended app), or the
+     * endpoint ended (`EndpointClosing`: its socket failed for good) while the pool is open.
+     */
+    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+    private fun endpointIsLost(e: Throwable): Boolean =
+        generateSequence(e) { it.cause }
+            .take(MAX_CAUSE_DEPTH)
+            .any { it is io.kuicksilver.quic.SocketDefunctException || it is QuicException.EndpointClosing }
+
+    /**
+     * [connect] from the endpoint for [remote] ([endpointFor]). When that endpoint is lost ([endpointIsLost]), the pool
+     * forgets it and [connect] runs once more, from the endpoint bound in its place: the pool lives as long as the client,
+     * and an endpoint kept past its socket failed every later connection (on iOS, every HTTP/3 connection after the app
+     * came back from a suspension, until the process restarted). A second failure is the attempt's.
+     */
+    private suspend fun <T> connectFrom(
+        remote: InetSocketAddress,
+        set: Endpoints = direct,
+        connect: suspend (Http3Endpoint, InetSocketAddress) -> T,
+    ): T {
+        val (ep, to) = endpointFor(remote, set)
+        try {
+            return connect(ep, to)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            if (closed || !endpointIsLost(e)) throw e
+            forgetLostEndpoint(set, ep, e)
+        }
+        val (fresh, again) = endpointFor(remote, set)
+        return connect(fresh, again)
+    }
+
+    /**
+     * Takes [ep] out of [set], unless another attempt that met the same loss already did: the next [endpointFor] binds a
+     * new one. An endpoint that ended is closed for good now; one that only lost its socket is kept for the connections
+     * still on it ([lostEndpoints]).
+     */
+    private suspend fun forgetLostEndpoint(
+        set: Endpoints,
+        ep: Http3Endpoint,
+        cause: Throwable,
+    ) {
+        val forgotten =
+            lock.withLock {
+                when {
+                    set.wildcard === ep -> set.wildcard = null
+                    set.loopback4 === ep -> set.loopback4 = null
+                    set.loopback6 === ep -> set.loopback6 = null
+                    else -> return@withLock false
+                }
+                true
+            }
+        if (!forgotten) return
+        if (generateSequence(cause) { it.cause }.take(MAX_CAUSE_DEPTH).any { it is QuicException.EndpointClosing }) {
+            closeTunnelEndpoint(ep)
+        } else {
+            lostEndpoints.update { it + ep }
+            if (closed) ep.close() // close() may have read the list before this endpoint was in it; it is joined as bound
+        }
+        runCatching {
+            if (events.logger.isEnabled(io.kuicksilver.quic.LogLevel.Info)) {
+                events.logger.log(
+                    io.kuicksilver.quic.LogLevel.Info,
+                    "the socket of the HTTP/3 endpoint on ${ep.localAddress} is gone; new connections leave from a new endpoint",
+                    cause,
+                )
+            }
+        }
+    }
+
     /** Test hook: the open connections, then forgets them so the next request connects again (a 0-RTT resumption). */
     internal suspend fun dropConnectionsForTest(): List<Http3Connection> =
         lock.withLock {
@@ -1261,17 +1344,18 @@ internal class H3Pool(
                 extraConnectForTest?.invoke()
                 made =
                     raceQuic(originHost, port, dns, failures) { remote ->
-                        val (ep, to) = endpointFor(remote)
-                        // ECH (RFC 9849), retried once on a new connection after a rejection (section 6.1.6)
-                        withEchRetry(
-                            route,
-                        ) { offer ->
-                            ep.connect(
-                                to,
-                                config.tlsConfigFor(originHost, listOf(Http3Endpoint.H3), quic = true, ech = offer),
-                                q,
-                                wtSettings,
-                            )
+                        connectFrom(remote) { ep, to ->
+                            // ECH (RFC 9849), retried once on a new connection after a rejection (section 6.1.6)
+                            withEchRetry(
+                                route,
+                            ) { offer ->
+                                ep.connect(
+                                    to,
+                                    config.tlsConfigFor(originHost, listOf(Http3Endpoint.H3), quic = true, ech = offer),
+                                    q,
+                                    wtSettings,
+                                )
+                            }
                         }
                     }
             }
@@ -1477,7 +1561,8 @@ internal class H3Pool(
         closed = true
         direct.close()
         proxyHop.close()
-        for (ep in endpoints.load()) ep.close() // the tunnels' (one per connection through a CONNECT-UDP proxy)
+        // the tunnels' (one per connection through a CONNECT-UDP proxy), and the ones kept past their socket ([lostEndpoints])
+        for (ep in endpoints.load()) ep.close()
     }
 
     /**
@@ -2135,17 +2220,17 @@ internal class H3Pool(
                 val at = InetSocketAddress(a.hostText, a.port)
                 reached.update { it + (c to at) }
             }, chooseFailure = ::proxyRaceFailure) { destination ->
-                val (ep, remote) = endpointFor(destination, proxyHop)
                 val step = QuicAttemptProgress(destination, viaProxy = true).also { a -> raced.update { it + a } }
                 proxyStep(step, data, started) { a ->
-                    connectNoting(a) {
-                        try {
-                            ep.connect(remote, proxyTls, quic, h3Settings)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Throwable) {
-                            throw proxyTlsFailure(p, e) ?: e
-                        }
+                    try {
+                        connectFrom(
+                            destination,
+                            proxyHop,
+                        ) { ep, remote -> connectNoting(a) { ep.connect(remote, proxyTls, quic, h3Settings) } }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        throw proxyTlsFailure(p, e) ?: e
                     }
                 }
             }
@@ -2412,15 +2497,15 @@ internal class H3Pool(
         data: HttpRequestData,
         wt: Boolean,
         route: EchRoute,
-    ): Http3Connection {
-        val (ep, remote) = endpointFor(checkNotNull(a.destination) { "a direct attempt has its address" })
-        return connectNoting(a) {
-            // ECH (RFC 9849): the endpoint's configuration (RFC 9848) or the origin's; a rejection is retried once on a new
-            // connection to the same address with the retry configurations, or without ECH when the server sent none
-            // (section 6.1.6)
-            withEchRetry(route) { offer -> connectAttempt(t, ep, remote, data, wt, route, offer) }
+    ): Http3Connection =
+        connectFrom(checkNotNull(a.destination) { "a direct attempt has its address" }) { ep, remote ->
+            connectNoting(a) {
+                // ECH (RFC 9849): the endpoint's configuration (RFC 9848) or the origin's; a rejection is retried once on a
+                // new connection to the same address with the retry configurations, or without ECH when the server sent
+                // none (section 6.1.6)
+                withEchRetry(route) { offer -> connectAttempt(t, ep, remote, data, wt, route, offer) }
+            }
         }
-    }
 
     /**
      * [connect] with the connection it creates telling [a] its handle (by identity, not by address: two setups to one
@@ -2846,6 +2931,13 @@ internal class H3Pool(
             }
         }
         toClose.distinct().forEach { it.close() }
+        // an endpoint whose socket is gone goes once nothing is left on it
+        @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+        for (ep in lostEndpoints.load()) {
+            if (ep.stats.connectionsActive != 0L) continue
+            lostEndpoints.update { it - ep }
+            closeTunnelEndpoint(ep)
+        }
         return next
     }
 
@@ -3592,6 +3684,9 @@ internal class H3Pool(
     internal companion object {
         /** Rounds of [shareSameAddress] a filing of another origin made meanwhile may cost a request. */
         const val MAX_SHARE_ROUNDS = 3
+
+        /** How far down a failure's causes [endpointIsLost] looks. */
+        const val MAX_CAUSE_DEPTH = 16
 
         /**
          * The longest wait in [closeOrderly] before a closing connection repeats its CONNECTION_CLOSE (one probe timeout,

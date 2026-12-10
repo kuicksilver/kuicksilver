@@ -114,6 +114,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - QUIC: an ACK frame with more ranges than its packet has room for carries the most recent ranges that fit (RFC 9000
   section 13.2.3). It was left out whole, so beside a large Initial token a client could send Initial packets of
   padding alone, acknowledging nothing; a packet with nothing to carry is no longer built.
+- Ktor client, iOS: `HttpClient(Kuicksilver)` lost HTTP/3 for good once iOS had taken away the sockets of a
+  suspended app. The engine binds its UDP endpoint once and kept it for its lifetime; after the suspension the pooled
+  connections had idled out and the endpoint's socket was gone, so every new HTTP/3 connection failed at once with
+  `SocketDefunctException`: an `H3Only` client failed every request, and an `Auto` client marked the alternative
+  broken and stayed on TCP until the process restarted. A connection attempt that finds its endpoint's socket gone
+  (or the endpoint ended) now makes the pool drop that endpoint, bind a new one and try once more, on every platform;
+  the old endpoint is closed once no connection is left on it. Nothing needs to be done when the app returns to the
+  foreground. `http3 { migration }` still moves the connections that are alive.
 - Ktor client: a `Host` header the application set on a request is no longer sent over HTTP/1.1. The request's host
   is its URL's on every protocol: the `Host` line of HTTP/1.1 (RFC 9112 section 3.2: it MUST be identical to the
   target URI's authority) as the `:authority` of HTTP/2 and HTTP/3. Before, HTTP/1.1 sent the application's value
