@@ -30,6 +30,7 @@ import io.kuicksilver.ktor.client.Activity
 import io.kuicksilver.ktor.client.CallHeldBody
 import io.kuicksilver.ktor.client.ConsumedBody
 import io.kuicksilver.ktor.client.EngineEvents
+import io.kuicksilver.ktor.client.ExpectationFailedRepeat
 import io.kuicksilver.ktor.client.KuicksilverEngineConfig
 import io.kuicksilver.ktor.client.NeverIndexKey
 import io.kuicksilver.ktor.client.NeverIndexedReceivedKey
@@ -344,6 +345,10 @@ internal suspend fun h2Exchange(
         // the server is not authoritative for the request here (RFC 9110 section 7.4): its answer is dropped, and the catch
         // below gives the stream back (reset with CANCEL when unfinished) before the repeat, which then does not wait for it
         if (misdirectedFails && head.status == 421) throw H2Misdirected(bodyStarted && !body.isReplayable())
+        // a 417 to the expectation, while the request can still be sent whole (its content not started, or made anew): it
+        // goes again without the expectation (RFC 9110 section 10.1.1, SHOULD), as over HTTP/1.1; the catch below gives
+        // the stream back first
+        if (head.status == 417 && expectsContinue(data) && (!bodyStarted || body.isReplayable())) throw ExpectationFailedRepeat()
         val headers = HeadersBuilder().apply { for ((n, v) in head.fields) append(n, v) }.build()
         if (head.neverIndexed.isNotEmpty()) data.attributes.put(NeverIndexedReceivedKey, head.neverIndexed)
         val noBody = data.method == HttpMethod.Head || status == HttpStatusCode.NoContent || status == HttpStatusCode.NotModified

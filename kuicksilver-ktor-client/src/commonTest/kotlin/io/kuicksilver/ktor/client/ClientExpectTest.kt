@@ -1,0 +1,256 @@
+// Copyright 2026 The Kuicksilver Authors
+// SPDX-License-Identifier: Apache-2.0
+package io.kuicksilver.ktor.client
+
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpProtocolVersion
+import io.ktor.http.content.OutgoingContent
+import io.ktor.network.sockets.InetSocketAddress
+import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.readAvailable
+import io.ktor.utils.io.writeStringUtf8
+import io.kuicksilver.http3.Http3Endpoint
+import io.kuicksilver.http3.Http3Headers
+import io.kuicksilver.native.KslLoader
+import io.kuicksilver.quic.QuicEndpointConfig
+import io.kuicksilver.quic.QuicServerConfig
+import io.kuicksilver.tls.TlsRole
+import io.kuicksilver.tls.tlsConfig
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.concurrent.atomics.update
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/**
+ * `Expect: 100-continue` over HTTP/2 and HTTP/3 (RFC 9110 section 10.1.1), as over HTTP/1.1 (ClientH1Test): never on a
+ * request without content, and a 417 to it is answered by the same request without the expectation.
+ */
+@OptIn(ExperimentalAtomicApi::class, io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+class ClientExpectTest {
+    @BeforeTest fun load() = KslLoader.ensureLoaded()
+
+    /** What a server saw of each request: its method, its `expect` fields and its body's length. */
+    private class Seen {
+        private val all = AtomicReference(emptyList<String>())
+
+        fun add(
+            method: String,
+            expect: List<String>,
+            body: Long,
+        ) = all.update { it + "$method expect=$expect body=$body" }
+
+        fun list(): List<String> = all.load()
+    }
+
+    private suspend fun ByteReadChannel.length(): Long {
+        val b = ByteArray(4096)
+        var n = 0L
+        while (true) {
+            val k = readAvailable(b, 0, b.size)
+            if (k < 0) return n
+            n += k
+        }
+    }
+
+    /** A body the engine can make again (a writer), and one it cannot (the application's channel). */
+    private fun writer(text: String) =
+        object : OutgoingContent.WriteChannelContent() {
+            override suspend fun writeTo(channel: io.ktor.utils.io.ByteWriteChannel) {
+                channel.writeStringUtf8(text)
+            }
+        }
+
+    private fun streamed(text: String) =
+        object : OutgoingContent.ReadChannelContent() {
+            override fun readFrom() = ByteReadChannel(text.encodeToByteArray())
+        }
+
+    /**
+     * HTTP/2: a request with an expectation gets 417 while its body waits for the answer; it goes again without the
+     * expectation, whatever the body (none of it was sent). A request without content carries no expectation at all.
+     * Before, the 417 was the call's answer, and the GET went out with `expect: 100-continue`.
+     */
+    @Test fun negative_h2RepeatsWithoutTheExpectationAfterA417() =
+        clientTest {
+            val seen = Seen()
+            tlsH2WithSilentUdp(onRequest = { _, r ->
+                val expect = r.fields.filter { it.first == "expect" }.map { it.second }
+                if (expect.isNotEmpty()) {
+                    seen.add(r.method, expect, -1)
+                    r.respond(417, emptyList())
+                    r.sendBody(ByteReadChannel("no expectations here".encodeToByteArray()))
+                } else {
+                    seen.add(r.method, expect, r.body.length())
+                    r.respond(200, listOf("content-type" to "text/plain"))
+                    r.sendBody(ByteReadChannel("ok".encodeToByteArray()))
+                }
+            }) { port, _ ->
+                testClient().use { c ->
+                    val url = "https://127.0.0.1:$port/"
+                    for (body in listOf(writer("hello"), streamed("hello"), "hello")) {
+                        val r =
+                            c.post(url) {
+                                header(HttpHeaders.Expect, "100-continue")
+                                setBody(body)
+                            }
+                        assertEquals(HttpProtocolVersion.HTTP_2_0, r.version)
+                        assertEquals(200, r.status.value, "$body")
+                        assertEquals("ok", r.bodyAsText())
+                        assertEquals(2, r.kuicksilverDiagnostics?.attempts, "the 417 and the repeat")
+                    }
+                    val get = c.get(url) { header(HttpHeaders.Expect, "100-continue") }
+                    assertEquals(200, get.status.value)
+                    assertEquals(1, get.kuicksilverDiagnostics?.attempts)
+                }
+            }
+            val post = listOf("POST expect=[100-continue] body=-1", "POST expect=[] body=5")
+            assertEquals(post + post + post + "GET expect=[] body=0", seen.list())
+        }
+
+    /** A server that answers 417 to every request: the one repeat does not loop, its 417 is the call's answer. */
+    @Test fun negative_h2A417ToTheRepeatIsTheAnswer() =
+        clientTest {
+            val seen = Seen()
+            tlsH2WithSilentUdp(onRequest = { _, r ->
+                seen.add(r.method, r.fields.filter { it.first == "expect" }.map { it.second }, -1)
+                r.respond(417, emptyList())
+                r.sendBody(ByteReadChannel(ByteArray(0)))
+            }) { port, _ ->
+                testClient().use { c ->
+                    val r =
+                        c.post("https://127.0.0.1:$port/") {
+                            header(HttpHeaders.Expect, "100-continue")
+                            setBody("hello")
+                        }
+                    assertEquals(417, r.status.value)
+                    assertEquals(2, r.kuicksilverDiagnostics?.attempts)
+                }
+            }
+            assertEquals(listOf("POST expect=[100-continue] body=-1", "POST expect=[] body=-1"), seen.list())
+        }
+
+    /** An HTTP/3 server on loopback that records each request and answers 417 to one with an expectation, else 200 "ok". */
+    private suspend fun CoroutineScope.expectingH3(
+        seen: Seen,
+        always417: Boolean = false,
+    ): Http3Endpoint {
+        val tls =
+            tlsConfig(TlsRole.Server) {
+                alpn = listOf(Http3Endpoint.H3)
+                identity = ClientFixtures.identity()
+            }
+        val ep =
+            Http3Endpoint.bind(
+                InetSocketAddress("127.0.0.1", 0),
+                QuicEndpointConfig.Builder().apply { server = QuicServerConfig.Builder(tls).build() }.build(),
+            )
+        launch {
+            runCatching {
+                while (true) {
+                    val conn = ep.accept()
+                    launch {
+                        runCatching {
+                            while (true) {
+                                val r = conn.acceptRequest()
+                                launch {
+                                    runCatching {
+                                        val expect =
+                                            r.headers.fields
+                                                .filter { it.first == "expect" }
+                                                .map { it.second }
+                                        val refuse = always417 || expect.isNotEmpty()
+                                        // a refused request is answered before its body is read (the client does not wait)
+                                        seen.add(r.method, expect, if (refuse) -1 else r.body.length())
+                                        val w = r.respond(if (refuse) 417 else 200, Http3Headers.Empty)
+                                        w.output.writeStringUtf8(if (refuse) "" else "ok")
+                                        w.finish()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return ep
+    }
+
+    /**
+     * HTTP/3, the same: a request whose body can be made again goes once more without the expectation; one without content
+     * carries none. A streamed body is on its way when the 417 comes (over HTTP/3 the body does not wait for the answer,
+     * which the section allows), so that 417 is the call's answer. Before, HTTP/3 had no handling of the expectation.
+     */
+    @Test fun negative_h3RepeatsWithoutTheExpectationAfterA417() =
+        h3Test {
+            coroutineScope {
+                val seen = Seen()
+                val ep = expectingH3(seen)
+                try {
+                    testClient(Http3Discovery.H3Only).use { c ->
+                        val url = "https://127.0.0.1:${ep.localAddress.port}/"
+                        for (body in listOf(writer("hello"), "hello")) {
+                            val r =
+                                c.post(url) {
+                                    header(HttpHeaders.Expect, "100-continue")
+                                    setBody(body)
+                                }
+                            assertEquals(HttpProtocolVersion.HTTP_3_0, r.version)
+                            assertEquals(200, r.status.value, "$body")
+                            assertEquals("ok", r.bodyAsText())
+                            assertEquals(2, r.kuicksilverDiagnostics?.attempts, "the 417 and the repeat")
+                        }
+                        val get = c.get(url) { header(HttpHeaders.Expect, "100-continue") }
+                        assertEquals(200, get.status.value)
+                        assertEquals(1, get.kuicksilverDiagnostics?.attempts)
+                        val once =
+                            c.post(url) {
+                                header(HttpHeaders.Expect, "100-continue")
+                                setBody(streamed("hello"))
+                            }
+                        assertEquals(417, once.status.value, "a body that exists once is not sent again")
+                        assertEquals(1, once.kuicksilverDiagnostics?.attempts)
+                    }
+                    val post = listOf("POST expect=[100-continue] body=-1", "POST expect=[] body=5")
+                    assertEquals(post + post + "GET expect=[] body=0" + "POST expect=[100-continue] body=-1", seen.list())
+                } finally {
+                    ep.close()
+                    coroutineContext.job.children.forEach { it.cancel() }
+                }
+            }
+        }
+
+    /** The one repeat does not loop over HTTP/3 either. */
+    @Test fun negative_h3A417ToTheRepeatIsTheAnswer() =
+        h3Test {
+            coroutineScope {
+                val seen = Seen()
+                val ep = expectingH3(seen, always417 = true)
+                try {
+                    testClient(Http3Discovery.H3Only).use { c ->
+                        val r =
+                            c.post("https://127.0.0.1:${ep.localAddress.port}/") {
+                                header(HttpHeaders.Expect, "100-continue")
+                                setBody("hello")
+                            }
+                        assertEquals(417, r.status.value)
+                        assertEquals(2, r.kuicksilverDiagnostics?.attempts)
+                    }
+                    assertEquals(listOf("POST expect=[100-continue] body=-1", "POST expect=[] body=-1"), seen.list())
+                } finally {
+                    ep.close()
+                    coroutineContext.job.children.forEach { it.cancel() }
+                }
+            }
+        }
+}

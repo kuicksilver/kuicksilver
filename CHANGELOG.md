@@ -114,6 +114,17 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - QUIC: an ACK frame with more ranges than its packet has room for carries the most recent ranges that fit (RFC 9000
   section 13.2.3). It was left out whole, so beside a large Initial token a client could send Initial packets of
   padding alone, acknowledging nothing; a packet with nothing to carry is no longer built.
+- Ktor client: a request field whose name the application spelled in another case than the engine expects went out
+  twice, or next to a field it excludes (RFC 9110 section 5.3, RFC 9112 section 6.2). With `content-length` in lower
+  case, as in the fields a gateway copies from an HTTP/2 or HTTP/3 request, an HTTP/1.1 request carried two
+  Content-Length lines, or Content-Length next to `Transfer-Encoding: chunked`, and an HTTP/2 or HTTP/3 request two
+  `content-length` fields; a lower-case `content-type` came next to the body's own type, and a lower-case `expect`
+  next to the engine's. Content-Length, Content-Type and Expect now go out once, whatever the case of the name.
+- Ktor client, `Expect: 100-continue` over HTTP/2 and HTTP/3 (RFC 9110 section 10.1.1): the field is no longer sent
+  on a request without content (a GET, an empty POST, a `defaultRequest` header), as over HTTP/1.1, and a
+  `417 Expectation Failed` is answered by sending the request once more without the expectation when its content had
+  not started (HTTP/2) or can be made again (bytes or a writer, HTTP/2 and HTTP/3). Before, the 417 was returned to the
+  application, and HTTP/3 had no handling of the expectation at all.
 - Ktor client, HTTP/2: a request whose body comes from a writer (`ChannelWriterContent`, multipart form data,
   `OutputStreamContent`) and is larger than a channel buffers did not end when the server stopped taking the body
   before all of it was sent: a refused stream (REFUSED_STREAM, a GOAWAY below the stream, a coalesced 421,

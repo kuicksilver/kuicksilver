@@ -8,7 +8,6 @@
 package io.kuicksilver.ktor.client.h1
 
 import io.ktor.client.call.UnsupportedContentTypeException
-import io.ktor.client.engine.mergeHeaders
 import io.ktor.client.plugins.websocket.WEBSOCKETS_KEY
 import io.ktor.client.request.HttpRequestData
 import io.ktor.client.request.HttpResponseData
@@ -51,6 +50,7 @@ import io.kuicksilver.ktor.client.checkWebSocketUpgrade
 import io.kuicksilver.ktor.client.explicitSocketTimeoutMillis
 import io.kuicksilver.ktor.client.h3.KeptRequestBody
 import io.kuicksilver.ktor.client.h3.KeptRequestBodyKey
+import io.kuicksilver.ktor.client.mergeRequestFields
 import io.kuicksilver.ktor.client.priority
 import io.kuicksilver.ktor.client.webSocketAfterHandshake
 import io.kuicksilver.ktor.client.withSocketTimeout
@@ -124,15 +124,17 @@ internal suspend fun writeHeaders(
         if (overProxy && proxyAuthorization != null && headers[HttpHeaders.ProxyAuthorization] == null) {
             builder.headerLine(HttpHeaders.ProxyAuthorization, proxyAuthorization)
         }
-        mergeHeaders(headers, body) { key, value ->
-            if (key == HttpHeaders.ContentLength || key == HttpHeaders.Expect) return@mergeHeaders
-            if (key.equals(HttpHeaders.TransferEncoding, true)) return@mergeHeaders // the framing below
-            if (ownPriority != null && key.equals("Priority", true)) return@mergeHeaders
+        mergeRequestFields(headers, body) { key, value ->
+            // the engine's own lines (above and below), whatever case the application spelled the name in (RFC 9110
+            // section 5.1): one line each, and never Content-Length next to Transfer-Encoding (RFC 9112 section 6.2)
+            if (key.equals(HttpHeaders.ContentLength, true) || key.equals(HttpHeaders.Expect, true)) return@mergeRequestFields
+            if (key.equals(HttpHeaders.TransferEncoding, true)) return@mergeRequestFields // the framing below
+            if (ownPriority != null && key.equals("Priority", true)) return@mergeRequestFields
             // Proxy-Authorization goes only on a hop to a proxy (the CONNECT, or this absolute-form request), never on one to
             // the origin, directly or inside a tunnel (RFC 9110 section 11.7.2), as HTTP/2 and HTTP/3 drop it (HOP_BY_HOP)
-            if (!overProxy && key.equals(HttpHeaders.ProxyAuthorization, true)) return@mergeHeaders
-            if (tunneled && key.equals("Proxy-Connection", true)) return@mergeHeaders
-            if (webSocketKey != null && key.equals(HttpHeaders.SecWebSocketKey, true)) return@mergeHeaders
+            if (!overProxy && key.equals(HttpHeaders.ProxyAuthorization, true)) return@mergeRequestFields
+            if (tunneled && key.equals("Proxy-Connection", true)) return@mergeRequestFields
+            if (webSocketKey != null && key.equals(HttpHeaders.SecWebSocketKey, true)) return@mergeRequestFields
             builder.headerLine(key, value)
         }
         webSocketKey?.let { builder.headerLine(HttpHeaders.SecWebSocketKey, it) }
@@ -152,7 +154,7 @@ internal suspend fun writeHeaders(
 
 /** Whether the request goes out with its Expect field: only with a body, which then waits for the server's answer. */
 internal fun expectsContinue(request: HttpRequestData): Boolean =
-    request.headers[HttpHeaders.Expect] != null && request.body !is OutgoingContent.NoContent &&
+    request.headers[HttpHeaders.Expect] != null && request.body.getUnwrapped() !is OutgoingContent.NoContent &&
         !request.attributes.contains(ExpectationFailedKey)
 
 /** Set on a request answered with 417 to its `Expect: 100-continue`: it is sent again without the field. */

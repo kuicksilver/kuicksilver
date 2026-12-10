@@ -1852,6 +1852,10 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEventLis
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEventListenerTest.h1CallsReportPoolAcquireAndRelease
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEventListenerTest.h3OnlyCallsReportProtocolAndPoolReuse
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEventListenerTest.loggerQlogAndConnectionListenerReachTheQuicEndpoint
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientExpectTest.negative_h2A417ToTheRepeatIsTheAnswer
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientExpectTest.negative_h2RepeatsWithoutTheExpectationAfterA417
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientExpectTest.negative_h3A417ToTheRepeatIsTheAnswer
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientExpectTest.negative_h3RepeatsWithoutTheExpectationAfterA417
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientFallbackTest.blockedUdpFallsBackAfterHardDelayAndMarksBroken
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientFallbackTest.closeAfterGoAwayDoesNotMarkBroken
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientFallbackTest.connectionRefusedFallsBackWithoutMarkingBroken
@@ -1900,6 +1904,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1Framin
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1FramingTest.probeGoesInAbsoluteFormThroughAnHttpProxy
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1FramingTest.probeThenExpectContinue
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1FramingTest.requestConnectionCloseEndsTheConnection
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1Test.aRedirectAfterA417ExpectsAgain
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1Test.alpnHttp11AllowsChunkedOnFirstContact
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1Test.cleartextThePolicyIsAskedAboutTheAddressANumericHostNames
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1Test.cleartextThePolicyRefusesNeverConnects
@@ -2732,6 +2737,11 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.seededBothFamiliesNeedNoLookupAndAreSorted
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.seededIpv4IsUsedAndIpv6StillLookedUp
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.seededIpv6AloneIsUsedOnADns64Network
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_aLowerCaseContentLengthIsSentOnce
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_aLowerCaseContentLengthNeverComesWithTransferEncoding
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_aLowerCaseContentTypeIsSentOnce
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_aLowerCaseExpectIsSentOnce
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_expectWithoutContentIsNotSent
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.SocketHostTest.altUsedHostIsBracketedForIpv6
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.SocketHostTest.ipv6LiteralLosesItsBrackets
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.SocketHostTest.namesAndIpv4StayAsTheyAre

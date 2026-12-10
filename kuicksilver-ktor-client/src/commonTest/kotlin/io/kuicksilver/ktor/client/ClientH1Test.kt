@@ -683,6 +683,66 @@ class ClientH1Test {
             }
         }
 
+    /**
+     * The 417 drops the expectation for the repeat of that request only (RFC 9110 section 10.1.1): the request a redirect
+     * makes of it is a new one, to another resource or server, and expects again: the engine's mark of the 417 lives in
+     * the attributes of the request it was given, a copy Ktor makes per send, and so does not reach the redirected one.
+     */
+    @Test fun aRedirectAfterA417ExpectsAgain() =
+        clientTest {
+            val heads = kotlinx.coroutines.channels.Channel<List<String>>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+            rawServerPerConnection({ _, input, output ->
+                while (true) {
+                    val head = ArrayList<String>()
+                    while (true) {
+                        val l = input.readLine(LineEnding.Lenient) ?: break
+                        if (l.isEmpty()) break
+                        head += l
+                    }
+                    if (head.isEmpty()) break
+                    heads.send(head)
+                    val expects = head.any { it.startsWith("Expect:", ignoreCase = true) }
+                    when {
+                        // the origin does not support expectations; its repeat is redirected
+                        head[0].startsWith("POST / ") && expects -> {
+                            output.writeStringUtf8("HTTP/1.1 417 Expectation Failed\r\nContent-Length: 0\r\n\r\n")
+                            output.flush()
+                            break
+                        }
+
+                        head[0].startsWith("POST / ") -> {
+                            input.readByteArray(3)
+                            output.writeStringUtf8("HTTP/1.1 307 Temporary Redirect\r\nLocation: /next\r\nContent-Length: 0\r\n\r\n")
+                        }
+
+                        else -> {
+                            if (expects) {
+                                output.writeStringUtf8("HTTP/1.1 100 Continue\r\n\r\n")
+                                output.flush()
+                            }
+                            input.readByteArray(3)
+                            output.writeStringUtf8("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                        }
+                    }
+                    output.flush()
+                }
+            }) { port ->
+                testClient(block = { install(io.ktor.client.plugins.HttpRedirect) { checkHttpMethod = false } }).use { c ->
+                    val r =
+                        c.post("http://127.0.0.1:$port/") {
+                            header(HttpHeaders.Expect, "100-continue")
+                            setBody("abc")
+                        }
+                    assertEquals(200, r.status.value)
+                    assertEquals("ok", r.bodyAsText())
+                }
+            }
+            heads.close()
+            val seen = ArrayList<String>()
+            for (h in heads) seen += h[0].substringBeforeLast(' ') + " expect=" + h.any { it.startsWith("Expect:", ignoreCase = true) }
+            assertEquals(listOf("POST / expect=true", "POST / expect=false", "POST /next expect=true"), seen)
+        }
+
     /** With `Expect: 100-continue` the body goes out after the server's 100 Continue, not before. */
     @Test fun expectContinueBodyWaitsForContinue() =
         clientTest {

@@ -524,7 +524,9 @@ class ClientH2Test {
                 r.reset(Http2ErrorCode.REFUSED_STREAM)
             }) { port, _ ->
                 testClient().use { c ->
-                    val channel = io.ktor.utils.io.ByteChannel()
+                    val channel =
+                        io.ktor.utils.io
+                            .ByteChannel()
                     channel.writeFully(ByteArray(16))
                     channel.flush()
                     assertFails { c.post("https://127.0.0.1:$port/") { setBody(channel) } }

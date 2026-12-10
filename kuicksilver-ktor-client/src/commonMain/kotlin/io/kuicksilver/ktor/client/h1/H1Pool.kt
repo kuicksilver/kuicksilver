@@ -1707,6 +1707,15 @@ internal class H1Pool(
                     attempt++
                     events.emit("retry") { retry(data, attempt, e.cause) }
                     continue
+                } catch (e: io.kuicksilver.ktor.client.ExpectationFailedRepeat) {
+                    // RFC 9110 section 10.1.1: the request goes once more without its expectation, as below over HTTP/1.1
+                    // (after this one repeat the request no longer expects, so a second 417 is the call's answer)
+                    data.attributes.put(ExpectationFailedKey, Unit)
+                    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+                    diagnostics?.let { it.attempts++ }
+                    attempt++
+                    events.emit("retry") { retry(data, attempt, e) }
+                    continue
                 } catch (e: H2Misdirected) {
                     // RFC 9110 section 15.5.20: "A client that receives a 421 (Misdirected Request) response MAY retry the
                     // request, whether or not the request method is idempotent, over a different connection, such as a

@@ -5,7 +5,6 @@
 package io.kuicksilver.ktor.client.h3
 
 import io.ktor.client.call.UnsupportedContentTypeException
-import io.ktor.client.engine.mergeHeaders
 import io.ktor.client.plugins.ConnectTimeoutException
 import io.ktor.client.plugins.websocket.WEBSOCKETS_KEY
 import io.ktor.client.request.HttpRequestData
@@ -50,6 +49,7 @@ import io.kuicksilver.ktor.client.CallHeldBody
 import io.kuicksilver.ktor.client.ConsumedBody
 import io.kuicksilver.ktor.client.EchRoute
 import io.kuicksilver.ktor.client.EngineEvents
+import io.kuicksilver.ktor.client.ExpectationFailedRepeat
 import io.kuicksilver.ktor.client.H3BodyConsumed
 import io.kuicksilver.ktor.client.HeldTransportEnd
 import io.kuicksilver.ktor.client.Http3Discovery
@@ -66,12 +66,15 @@ import io.kuicksilver.ktor.client.coalescingRetired
 import io.kuicksilver.ktor.client.connectTimeoutException
 import io.kuicksilver.ktor.client.connectTimeoutMillis
 import io.kuicksilver.ktor.client.echRejectionIn
+import io.kuicksilver.ktor.client.h1.ExpectationFailedKey
 import io.kuicksilver.ktor.client.h1.ORDERLY_CLOSE_TIMEOUT
 import io.kuicksilver.ktor.client.h1.WebSocketConnecting
+import io.kuicksilver.ktor.client.h1.expectsContinue
 import io.kuicksilver.ktor.client.h1.toMillisOrMax
 import io.kuicksilver.ktor.client.isIdempotent
 import io.kuicksilver.ktor.client.isTransientRefusal
 import io.kuicksilver.ktor.client.mayCoalesce
+import io.kuicksilver.ktor.client.mergeRequestFields
 import io.kuicksilver.ktor.client.newRequestDns
 import io.kuicksilver.ktor.client.originKeyOf
 import io.kuicksilver.ktor.client.priority
@@ -3116,6 +3119,15 @@ internal class H3Pool(
                     events.emit("retry") { retry(data, repeats + 1, e) }
                     continue
                 }
+                if (e is ExpectationFailedRepeat) {
+                    // once: the request no longer expects from here on, so a second 417 is the call's answer
+                    data.attributes.put(ExpectationFailedKey, Unit)
+                    repeats++
+                    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+                    diagnostics?.let { it.attempts++ }
+                    events.emit("retry") { retry(data, repeats + 1, e) }
+                    continue
+                }
                 if (e !is Http3Exception.RequestNotProcessed) throw e
                 lock.withLock {
                     connections[t.key]?.let {
@@ -3215,6 +3227,18 @@ internal class H3Pool(
                 }
             }
             throw H3Misdirected(touch != null && !kept)
+        }
+        // a 417 to the expectation of a request whose body can be made again: it goes once more without the expectation
+        // (RFC 9110 section 10.1.1, SHOULD; execute). Over HTTP/3 the body does not wait for the server's answer (the
+        // section lets a client send it at once), so a streamed body, which exists once, has gone out by now and its 417
+        // is the call's answer. The answer is dropped and the attempt's sender stopped and waited for (bounded, as for a
+        // 421), and its own channel ended, so no writer of this attempt is left behind
+        if (response.status == 417 && expectsContinue(data) && body.isReplayable()) {
+            val repeat = ExpectationFailedRepeat()
+            response.body.cancel(repeat)
+            io.kuicksilver.tls.completedWithin(data.connectTimeoutMillis(config).milliseconds) { response.cancelAndJoinSender() }
+            sent?.channel?.cancel(repeat)
+            throw repeat
         }
         // a final head other than the 421's: a cancel the server's stop put off ends the application's writer now, not only
         // at the call's end, so a long response does not hold it
@@ -3611,8 +3635,13 @@ internal class H3Pool(
         ): Http3Headers {
             val out = ArrayList<Pair<String, String>>()
             val ownPriority = data.priority != null // HttpRequestBuilder.priority replaces a raw field: one signal
-            mergeHeaders(data.headers, data.body) { k, v ->
+            // a 100-continue expectation only with content, and not on the request sent again after a 417 (RFC 9110 section
+            // 10.1.1: "A client MUST NOT generate a 100-continue expectation in a request that does not include content"),
+            // as over HTTP/1.1
+            val expects = expectsContinue(data)
+            mergeRequestFields(data.headers, data.body) { k, v ->
                 val n = k.lowercase()
+                if (n == "expect" && !expects) return@mergeRequestFields
                 // Ktor allows OWS around a value (its WebSocket plugin writes `Sec-WebSocket-Extensions: x-test `); an
                 // HTTP/3 field value carries none (RFC 9110 section 5.5), as on the server side
                 if (n !in HOP_BY_HOP && !(ownPriority && n == "priority")) out += n to v.trim { it == ' ' || it == '\t' }
