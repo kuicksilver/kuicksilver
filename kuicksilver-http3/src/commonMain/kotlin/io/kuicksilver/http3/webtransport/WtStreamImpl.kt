@@ -102,6 +102,9 @@ internal class WtStreamImpl(
 
     @Volatile private var pendingReset: PendingReset? = null
 
+    /** [pumped] (a test hook). */
+    internal val pumpedForTest: Long get() = pumped
+
     /** Test hook: the output pump ended (the FIN went, or a reset). */
     internal val outputEndedForTest: Boolean get() = outPump?.isCompleted ?: true
 
@@ -196,15 +199,24 @@ internal class WtStreamImpl(
                 if (room() <= 0) break // a pending reset's reliable bytes are all handed over
                 val read = outCh.readAvailable(buf, 0, buf.size)
                 if (read < 0) break
-                val n = minOf(read.toLong(), room()).toInt()
+                // a reset with a reliable offset may have come during any wait of this loop, with an offset at or below
+                // what was already sent: the room is asked again after each of them, and nothing goes once it is used up.
+                // Taken as it stood before the wait, a room below zero became a negative length, the write threw, and the
+                // stream was reset with code 0 in place of the application's (section 4.4: the code "MUST be delivered
+                // unchanged")
+                val r = room()
+                if (r <= 0) break
+                val n = minOf(read.toLong(), r).toInt()
                 if (credit == null) {
                     st.output.writeFully(buf, 0, n)
                     pumped += n
                 } else {
                     var off = 0
                     while (off < n) {
+                        val want = minOf((n - off).toLong(), room())
+                        if (want <= 0) break
                         // counted before the write: a reset that cuts the write short is settled by the final size
-                        val k = credit.take(minOf((n - off).toLong(), room()).toInt())
+                        val k = credit.take(want.toInt())
                         // the sending half is over (reset, or stopped by the peer): its own failure tells why
                         if (k == 0) throw st.output.closedCause ?: IOException("WebTransport stream $streamId: sending ended")
                         outCounted += k
@@ -214,17 +226,20 @@ internal class WtStreamImpl(
                         // stream the peer stopped reading waits outside the turn, never holding it ([WtSendTurns.run])
                         var sent = 0
                         while (sent < k) {
+                            // what a reset that came meanwhile still lets through; credit taken for more stays unsent
+                            val left = minOf((k - sent).toLong(), room()).toInt()
+                            if (left <= 0) break
                             val from = off + sent
                             val wrote =
                                 if (turns != null && account != null) {
-                                    turns.run(account, (k - sent).toLong(), { st.sendCredit() }, { st.awaitSendCredit() }) { m ->
+                                    turns.run(account, left.toLong(), { st.sendCredit() }, { st.awaitSendCredit() }) { m ->
                                         st.output.writeFully(buf, from, from + m) // start and end index
                                         st.output.flush()
                                     }
                                 } else {
-                                    st.output.writeFully(buf, from, off + k)
+                                    st.output.writeFully(buf, from, from + left)
                                     st.output.flush()
-                                    k - sent
+                                    left
                                 }
                             sent += wrote
                             pumped += wrote
@@ -304,6 +319,17 @@ internal class WtStreamImpl(
         val p = PendingReset(h, reliableOffset)
         pendingReset = p
         outCh.close()
+        if (pumped >= reliableOffset) {
+            // every reliable byte is with the transport already, so the reset needs nothing more from the pump: it goes
+            // now. The pump may be waiting for the peer's credit (the session's, or QUIC's) for bytes beyond the offset
+            // that will never be sent; left to the pump's end, the reset waited for credit the peer might never give,
+            // with the stream, its slots and the credit it held all kept meanwhile. The pending reset stays set: a pump
+            // that is not waiting stops at its next look at the room, and sends neither a FIN nor a reset of its own
+            runCatching { st.resetAt(h, headerLength + reliableOffset) }
+            outPump!!.cancel()
+            outCh.cancel(IOException("WebTransport stream $streamId reset locally with $code"))
+            return
+        }
         outPump!!.invokeOnCompletion {
             if (pendingReset === p) runCatching { st.resetAt(p.code, headerLength + minOf(p.reliableOffset, pumped)) }
         }

@@ -12,6 +12,7 @@ import io.kuicksilver.http3.WebTransportException
 import io.kuicksilver.http3.WebTransportReceiveStream
 import io.kuicksilver.http3.frame.SettingsId
 import io.kuicksilver.http3.runtime.H3Session
+import io.kuicksilver.http3.runtime.awaitCondition
 import io.kuicksilver.http3.runtime.h3Test
 import io.kuicksilver.http3.useScoped
 import io.kuicksilver.native.KslLoader
@@ -208,6 +209,116 @@ class WtReliableResetTest {
                     assertContentEquals("ab".encodeToByteArray(), got)
                     withTimeout(10.seconds) { while (sizes.sizes.isEmpty()) kotlinx.coroutines.yield() }
                     assertEquals(listOf(3L + 2), sizes.sizes.distinct())
+                }
+        }
+
+    /**
+     * Section 4.4: "The error code from a WebTransport stream reset MUST be delivered unchanged". On a session without
+     * WebTransport flow control: 11 bytes are with the transport, 3 more are written and the stream is reset with an
+     * offset of 5, below what was sent, before the pump took the 3 (the two calls run on the session's dispatcher, so the
+     * pump cannot run between them). The pump then found room for -6 bytes, its write threw, and the stream was reset
+     * with code 0 in place of the application's 5.
+     */
+    @Test fun negative_aReliableResetBelowTheBytesSentKeepsItsCodeWithOutputStillBuffered() =
+        h3Test {
+            val sizes = SentReliableSizes()
+            H3Pair
+                .open(
+                    clientSettings = wtOn,
+                    serverSettings = wtLimits(bidi = 0, uni = 0, data = 0), // no flow control declared: the session has none
+                    clientQlog = sizes,
+                ).useScoped { p ->
+                    val (client, server) = sessions(p)
+                    val c = client as WtSessionImpl
+                    assertEquals(null, c.flow, "the session runs without flow control")
+                    val out = client.openUni() as WtStreamImpl
+                    out.output.writeFully("hello world".encodeToByteArray())
+                    out.output.flush()
+                    awaitCondition("the 11 bytes handed to the transport") { out.pumpedForTest == 11L }
+                    kotlinx.coroutines.withContext(c.dispatcherForTest) {
+                        out.output.writeFully("abc".encodeToByteArray())
+                        out.output.flush()
+                        out.reset(5, reliableOffset = 5)
+                    }
+                    val (got, code) = prefixAndReset(withTimeout(10.seconds) { server.acceptUni() })
+                    assertEquals(5L, code)
+                    assertContentEquals("hello".encodeToByteArray(), got.copyOf(minOf(got.size, 5)))
+                    withTimeout(10.seconds) { while (sizes.sizes.isEmpty()) kotlinx.coroutines.yield() }
+                    assertEquals(listOf(3L + 5), sizes.sizes.distinct())
+                }
+        }
+
+    /**
+     * Section 4.4: the reset "MUST use the RESET_STREAM_AT frame ... with a Reliable Size set to the size of the
+     * WebTransport header on that stream plus any offset provided by the application". The peer grants 2 bytes and reads
+     * nothing; of 10 written, 2 are sent and the pump waits for credit. A reset keeping 1 byte needs nothing more from
+     * the peer: it goes at once, with its code, without any new credit. It used to wait for the pump, which waited for
+     * credit the peer may never give.
+     */
+    @Test fun negative_aReliableResetWhoseBytesWereSentDoesNotWaitForCredit() =
+        h3Test {
+            val sizes = SentReliableSizes()
+            H3Pair
+                .open(
+                    clientSettings = wtOn,
+                    serverSettings = wtLimits(data = 2),
+                    clientQlog = sizes,
+                ).useScoped { p ->
+                    val (client, server) = sessions(p)
+                    val out = client.openUni() as WtStreamImpl
+                    out.output.writeFully("abcdefghij".encodeToByteArray())
+                    out.output.flush()
+                    val c = client as WtSessionImpl
+                    awaitCondition("the pump blocked on the session's data credit") {
+                        kotlinx.coroutines.withContext(c.dispatcherForTest) { c.flow!!.sentForTest[WtFlow.DATA_BLOCKED] ?: 0 } != 0
+                    }
+                    assertEquals(2L, out.pumpedForTest)
+                    out.reset(5, reliableOffset = 1)
+                    // sent before the server's application takes the stream, whose reading is what gives credit back
+                    awaitCondition("the RESET_STREAM_AT leaving without new credit") { sizes.sizes.isNotEmpty() }
+                    assertEquals(listOf(3L + 1), sizes.sizes.distinct())
+                    val (got, code) = prefixAndReset(withTimeout(10.seconds) { server.acceptUni() })
+                    assertEquals(5L, code)
+                    assertContentEquals("a".encodeToByteArray(), got.copyOf(minOf(got.size, 1)))
+                    awaitCondition("the output pump ending") { out.outputEndedForTest }
+                    // the same call again, and a plain reset after it: the stream is reset already, nothing changes
+                    out.reset(5, reliableOffset = 1)
+                    out.reset(9)
+                    assertEquals(listOf(3L + 1), sizes.sizes.distinct())
+                }
+        }
+
+    /**
+     * The other side of the credit wait: the offset lies beyond what the peer's credit let through, so the reset has to
+     * wait, and when the credit comes the pump sends up to the offset and no further (it had asked for all 10 bytes before
+     * the reset; what it is granted beyond the offset stays unsent).
+     */
+    @Test fun negative_aReliableResetWaitingForCreditSendsNothingBeyondItsOffset() =
+        h3Test {
+            val sizes = SentReliableSizes()
+            H3Pair
+                .open(
+                    clientSettings = wtOn,
+                    serverSettings = wtLimits(data = 2),
+                    clientQlog = sizes,
+                ).useScoped { p ->
+                    val (client, server) = sessions(p)
+                    val out = client.openUni() as WtStreamImpl
+                    out.output.writeFully("abcdefghij".encodeToByteArray())
+                    out.output.flush()
+                    val c = client as WtSessionImpl
+                    awaitCondition("the pump blocked on the session's data credit") {
+                        kotlinx.coroutines.withContext(c.dispatcherForTest) { c.flow!!.sentForTest[WtFlow.DATA_BLOCKED] ?: 0 } != 0
+                    }
+                    out.reset(5, reliableOffset = 4)
+                    // the server's application reads: its credit comes back, far more than the two bytes still owed
+                    val st = withTimeout(10.seconds) { server.acceptUni() }
+                    val (got, code) = prefixAndReset(st)
+                    assertEquals(5L, code)
+                    assertContentEquals("abcd".encodeToByteArray(), got)
+                    assertEquals(4L, out.pumpedForTest, "bytes handed to the transport")
+                    withTimeout(10.seconds) { while (sizes.sizes.isEmpty()) kotlinx.coroutines.yield() }
+                    assertEquals(listOf(3L + 4), sizes.sizes.distinct())
                 }
         }
 

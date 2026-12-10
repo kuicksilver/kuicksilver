@@ -201,6 +201,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   with `RaceHeadStart.NoRace` and a request timeout below the connect timeout every call timed out on a network that
   drops UDP and TCP was never tried; and `close()` waited for the setup, up to the connect timeout. The setup is now
   settled like one that lost its race (QUIC confirmed, or the alternative marked broken), and `close()` ends it.
+- WebTransport, `reset(code, reliableOffset)` with an offset at or below the bytes already sent: on a session without
+  WebTransport flow control, with output still buffered, the stream was reset with code 0 in place of the
+  application's code and the output failed with an `IllegalArgumentException`; with flow control, the reset was not
+  sent while the stream waited for the peer's credit for bytes beyond the offset, which the peer might never give, so
+  the stream and the credit it held stayed taken. The reset now goes at once with its code and Reliable Size.
 - HTTP/3 server with WebTransport enabled, graceful shutdown: a request stream below the final GOAWAY id whose first
   packet was lost (the transport had opened it for a later stream that arrived) did not count as in flight, so the
   connection could close on idle before the request's retransmission arrived, and the client could not tell whether
