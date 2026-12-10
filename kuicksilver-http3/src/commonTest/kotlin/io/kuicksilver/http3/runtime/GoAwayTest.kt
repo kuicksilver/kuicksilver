@@ -24,10 +24,10 @@ import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicStream
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -334,10 +334,12 @@ class GoAwayTest {
                 st.output.flush()
                 withTimeout(5.seconds) { while (server.session.maxRequestId < st.id) yield() }
                 server.goAway()
-                withTimeout(5.seconds) { server.closed.await() }
-                val e = runCatching { st.input.readAllBytes() }.exceptionOrNull()
+                // the stream is reset with H3_REQUEST_REJECTED (it was not processed: RFC 9114 section 5.2), and then the
+                // connection, idle, closes
+                val e = withTimeout(5.seconds) { runCatching { st.input.readAllBytes() }.exceptionOrNull() }
                 val reset = generateSequence(e) { it.cause }.filterIsInstance<QuicException.StreamError.Reset>().firstOrNull()
-                if (reset != null) assertEquals(Http3ErrorCode.REQUEST_REJECTED, reset.code)
+                assertEquals(Http3ErrorCode.REQUEST_REJECTED, reset?.code, "the stream's end: $e")
+                withTimeout(5.seconds) { server.closed.await() }
             }
         }
 
@@ -444,17 +446,24 @@ class GoAwayTest {
     @Test fun inFlightRequestsCompleteBeforeIdleClose() =
         h3Test {
             H3Pair.open().useScoped { p ->
+                val accepted = CompletableDeferred<Unit>()
+                val finalGoAwaySent = CompletableDeferred<Unit>()
                 val serving =
                     launch {
                         val r = p.server.acceptRequest()
-                        delay(300)
+                        accepted.complete(Unit)
+                        // answered only once the final GOAWAY went out: the request is in flight through both phases
+                        finalGoAwaySent.await()
                         val w = r.respond(200)
                         w.output.writeFully("late".encodeToByteArray())
                         w.finish()
                     }
                 val resp = async { p.client.request(get()) }
-                delay(100)
-                launch { p.server.goAway() }
+                withTimeout(5.seconds) { accepted.await() } // the request reached the server before its GOAWAY
+                p.server.goAway()
+                assertEquals(4L, withContext(p.server.session.dispatcher) { p.server.session.goAwaySentId }, "the final GOAWAY covers it")
+                assertFalse(p.server.closed.isCompleted, "the unanswered request keeps the connection open")
+                finalGoAwaySent.complete(Unit)
                 assertEquals(
                     "late",
                     resp
@@ -505,8 +514,15 @@ class GlitchLimiterTest {
                         b
                     },
                 )
+                // a frame after them that the session counts: read only once all 100 were read and paid for (the control
+                // stream is read in order, and a bucket that ran dry ends its reader there)
+                raw.control.output.writeFully(
+                    raw.frame(FrameType.PRIORITY_UPDATE_REQUEST, ControlFrames.priorityUpdatePayload(0, "u=1")),
+                )
                 raw.control.output.flush()
-                delay(300)
+                awaitCondition("the control frame after the 100 unknown ones read") {
+                    withContext(server.session.dispatcher) { server.session.priorityUpdatesForTest } == 1
+                }
                 assertFalse(server.closed.isCompleted)
                 raw.control.output.writeFully(
                     ByteArray(0).let {

@@ -134,14 +134,23 @@ class QpackDynamicTest {
                         r.respond(200).finish()
                     }
                 }
-                for (h in listOf(other, headers, other)) p.client.request(get("/next", h)).body.readAllBytesQuietly()
+                for (h in listOf(other, headers, other)) {
+                    p.client
+                        .request(get("/next", h))
+                        .body
+                        .readAllBytesQuietly()
+                }
                 assertEquals(
                     listOf(other, headers, other).map { it.fields.toSet() },
                     seen.map { s -> s.fields.filter { f -> f.first.startsWith("x-") || f.first == "user-agent" }.toSet() },
                 )
                 awaitCondition("the server's table holding every insert the client made") {
                     val ours = withContext(session.dispatcher) { session.qpack.encoderTableForTest() }
-                    val theirs = withContext(p.server.session.dispatcher) { p.server.session.qpack.decoderTableForTest() }
+                    val theirs =
+                        withContext(p.server.session.dispatcher) {
+                            p.server.session.qpack
+                                .decoderTableForTest()
+                        }
                     ours.first == theirs.first && ours.third == theirs.third
                 }
                 assertFalse(session.closed.isCompleted, "the connection is open")
@@ -175,7 +184,12 @@ class QpackDynamicTest {
                 val late =
                     runCatching {
                         withTimeout(5.seconds) {
-                            withContext(session.dispatcher) { session.qpack.encode(8, listOf("x-late" to "an insert after the connection's end")) }
+                            withContext(session.dispatcher) {
+                                session.qpack.encode(
+                                    8,
+                                    listOf("x-late" to "an insert after the connection's end"),
+                                )
+                            }
                         }
                     }.exceptionOrNull()
                 assertTrue(late is Http3Exception, "an encode with an insert after the end fails with the connection's reason: $late")
@@ -581,7 +595,7 @@ class QpackDynamicTest {
                 st.output.flushAndClose()
                 assertContentEquals(body, withTimeout(5.seconds) { read.await() })
                 // blocked on its prefix: nothing of the section beyond it was taken from the stream's window
-                delay(100)
+                awaitBlocked(server, 1)
                 assertTrue(!req.trailers.isCompleted, "the trailers wait for the insert")
                 assertEquals(0L, req.stream.readAhead, "read ahead past the section's prefix")
                 // what the transport gave up: the request's HEADERS, the DATA, the trailers' frame header and their one-byte
@@ -609,7 +623,7 @@ class QpackDynamicTest {
                 st.output.flushAndClose()
                 val accepted = CompletableDeferred<String?>()
                 launch { accepted.complete(server.acceptRequest().headers["x-custom"]) }
-                delay(200)
+                awaitBlocked(server, 1)
                 assertTrue(!accepted.isCompleted) // blocked: the entry is not there yet
                 dc.sendEncoder(ins)
                 assertEquals("late-insert-value", withTimeout(5.seconds) { accepted.await() })
@@ -664,6 +678,14 @@ class QpackDynamicTest {
                 served.await()
             }
         }
+
+    /** Waits until [n] streams of [server] wait for QPACK inserts: the condition a blocked section is tested under. */
+    private suspend fun awaitBlocked(
+        server: Http3Connection,
+        n: Int,
+    ) = awaitCondition(
+        "$n blocked stream(s)",
+    ) { withContext(server.session.dispatcher) { server.session.qpack.blockedStreamsForTest } == n }
 
     /** A field section that references dynamic entry 0 (RIC = 1, Base = 1) with nothing ever inserted. */
     private fun blockedSection(): ByteArray = byteArrayOf(0x02, 0x00, 0x80.toByte())
@@ -757,7 +779,7 @@ class QpackDynamicTest {
                     st.output.writeFully(FrameHeaders.frame(FrameType.HEADERS, blockedSection()))
                     st.output.flush()
                 }
-                delay(300)
+                awaitBlocked(server, 16) // every one of them was read and counted
                 assertTrue(!server.closed.isCompleted)
             }
         }
@@ -766,13 +788,13 @@ class QpackDynamicTest {
         h3Test {
             QuicPair.open().use { q ->
                 val (c, s) = q.connect()
-                Http3Connection.server(s, dyn)
+                val server = Http3Connection.server(s, dyn)
                 RawPeer(c).openControl()
                 val decoderBytes = serverDecoderStream(c)
                 val st = c.openBidi()
                 st.output.writeFully(FrameHeaders.frame(FrameType.HEADERS, blockedSection()))
                 st.output.flush()
-                delay(100)
+                awaitBlocked(server, 1) // reset while it is blocked, not before its HEADERS were read
                 st.reset(Http3ErrorCode.REQUEST_CANCELLED)
                 // Stream Cancellation
                 withTimeout(5.seconds) { while (!decoderBytes.value.contains((0x40 or st.id.toInt()).toByte())) delay(20) }
@@ -798,7 +820,7 @@ class QpackDynamicTest {
                 st.output.writeFully(FrameHeaders.frame(FrameType.HEADERS, blockedSection()))
                 st.output.flush()
                 val req = server.acceptRequest()
-                delay(150) // the trailers are blocked
+                awaitBlocked(server, 1) // the trailers are blocked
                 st.reset(Http3ErrorCode.REQUEST_CANCELLED)
                 val failure = withTimeout(5.seconds) { runCatching { req.body.readAllBytes() }.exceptionOrNull() }
                 val chain = generateSequence(failure) { it.cause }.toList()
@@ -806,7 +828,10 @@ class QpackDynamicTest {
                 assertTrue(chain.any { it is Http3Exception }, "no Http3Exception in $chain")
                 val cancellation = (0x40 or st.id.toInt()).toByte()
                 withTimeout(5.seconds) { while (!decoderBytes.value.contains(cancellation)) delay(20) }
-                delay(200)
+                // one cancellation was made, and none is made after it: counted where they are made, with the stream over
+                // (unblocked) and the session's dispatcher run past the reset's handling, not after a fixed wait
+                awaitBlocked(server, 0)
+                assertEquals(1L, withContext(server.session.dispatcher) { server.session.qpack.streamCancellationsMade }, "made")
                 assertEquals(1, decoderBytes.value.count { it == cancellation }, "Stream Cancellations: ${decoderBytes.value.toList()}")
             }
         }

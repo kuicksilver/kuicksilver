@@ -488,7 +488,12 @@ class LimitsTest {
             }
         }
 
-    /** A HEADERS frame's declared length reserves no memory; only the bytes that arrived are held. */
+    /**
+     * A HEADERS frame's declared length reserves no memory; only the bytes that arrived are held. Every one of the 100
+     * streams is either reading its section (granted by the connection's header budget) or waiting for the budget, and
+     * each reader holds exactly the payload bytes that arrived after the QPACK prefix: a reader that allocated the
+     * declared length and read into it would hold nothing counted, one that counted the declaration would hold more.
+     */
     @Test fun negative_headersDeclaredLengthNotPreallocated() =
         h3Test {
             QuicPair.open().use { q ->
@@ -503,8 +508,17 @@ class LimitsTest {
                     st.output.writeFully(hdr.copyOf(n) + ByteArray(5))
                     st.output.flush()
                 }
-                kotlinx.coroutines.delay(500)
+                val budget = server.session.headerBudget
+                val each = 128L * 1024 - 1 // the payload after its one-byte Required Insert Count prefix
+                var granted = 0L
+                awaitCondition("100 HEADERS read as far as they arrived, or waiting for the header budget") {
+                    withContext(server.session.dispatcher) {
+                        granted = budget.reserved / each
+                        granted > 0 && granted + budget.waiting == 100L && server.session.bufferedHeaderBytes == 4 * granted
+                    }
+                }
                 val held = withContext(server.session.dispatcher) { server.session.bufferedHeaderBytes }
+                assertEquals(4 * granted, held, "each reader holds the 4 bytes that arrived after the prefix")
                 assertTrue(held < 100L * 4096, "the server holds $held bytes for 100 streams that sent 5 payload bytes each")
                 assertTrue(!server.closed.isCompleted)
             }

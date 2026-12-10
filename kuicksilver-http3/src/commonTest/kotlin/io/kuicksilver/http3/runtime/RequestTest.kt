@@ -5,6 +5,7 @@ package io.kuicksilver.http3.runtime
 import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readAvailable
+import io.ktor.utils.io.readFully
 import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writeStringUtf8
 import io.kuicksilver.http3.H3Pair
@@ -27,6 +28,7 @@ import io.kuicksilver.quic.quicConfig
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -209,31 +211,58 @@ class RequestTest {
             }
         }
 
-    @Test fun postBodyBackpressure() =
+    /**
+     * A request body is never buffered without bound: the application's writer is held back by the peer's flow control
+     * through every stage between the two applications (its channel, the DATA pump, the transport's send buffer and the
+     * stream's window, the server's body channel). What the writer has handed over and the server's application has not
+     * read yet stays within what those stages hold, a few megabytes, all through a 24 MiB upload; a stage that buffered
+     * everything would let the writer finish while the server had read almost nothing. The content arrives intact.
+     */
+    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+    @Test
+    fun postBodyBackpressure() =
         h3Test {
-            val size = 5 * 1024 * 1024
-            val payload = ByteArray(size) { (it % 251).toByte() }
+            val piece = ByteArray(64 * 1024) { (it % 251).toByte() }
+            val pieces = 384 // 24 MiB
+            val offered = kotlin.concurrent.atomics.AtomicLong(0)
+            val read = kotlin.concurrent.atomics.AtomicLong(0)
+            val mostOutstanding = kotlin.concurrent.atomics.AtomicLong(0)
             H3Pair.open().useScoped { p ->
                 launch {
                     val r = p.server.acceptRequest()
-                    delay(200) // the client must wait on flow control, not buffer everything
-                    val got = r.body.readAllBytes()
-                    val w = r.respond(200)
-                    w.output.writeFully(got)
-                    w.finish()
+                    val buf = ByteArray(piece.size)
+                    var total = 0L
+                    var intact = true
+                    while (true) {
+                        val n = r.body.readAvailable(buf, 0, buf.size)
+                        if (n < 0) break
+                        for (i in 0 until n) if (buf[i] != piece[((total + i) % piece.size).toInt()]) intact = false
+                        total += n
+                        read.store(total)
+                    }
+                    r.respond(200, Http3Headers.of("x-received" to total.toString(), "x-intact" to intact.toString())).finish()
                 }
                 val body = ByteChannel()
                 launch {
-                    body.writeFully(payload)
+                    repeat(pieces) {
+                        body.writeFully(piece)
+                        val outstanding = offered.addAndFetch(piece.size.toLong()) - read.load()
+                        if (outstanding > mostOutstanding.load()) mostOutstanding.store(outstanding)
+                    }
                     body.flushAndClose()
                 }
                 val resp =
                     p.client.request(
-                        http3Request("POST", "server.test", "/echo") {
+                        http3Request("POST", "server.test", "/upload") {
                             this.body = body
                         },
                     )
-                assertContentEquals(payload, resp.body.readAllBytes())
+                assertEquals((pieces.toLong() * piece.size).toString(), resp.headers["x-received"])
+                assertEquals("true", resp.headers["x-intact"])
+                // the stream's window (up to 6 MiB), the two body channels and the pumps' chunks: well under 16 MiB, and
+                // far from the 24 MiB a writer that was never held back would have outstanding
+                val bound = 16L * 1024 * 1024
+                assertTrue(mostOutstanding.load() <= bound, "the writer was ${mostOutstanding.load()} bytes ahead of the server's reader")
             }
         }
 
@@ -680,11 +709,14 @@ class RequestTest {
         h3Test {
             H3Pair.open().useScoped { p ->
                 val serverSaw = CompletableDeferred<Throwable>()
+                val serverReading = CompletableDeferred<Unit>()
                 launch {
                     val r = p.server.acceptRequest()
                     try {
+                        r.body.readFully(ByteArray(100), 0, 100)
+                        serverReading.complete(Unit)
                         r.body.readAllBytes()
-                        delay(10_000)
+                        awaitCancellation() // unreachable: the body never ends cleanly
                     } catch (
                         e: Throwable,
                     ) {
@@ -702,7 +734,8 @@ class RequestTest {
                     }
                 body.writeFully(ByteArray(100))
                 body.flush()
-                delay(200)
+                // cancelled once the server's application holds the request and its first bytes, not after a fixed wait
+                withTimeout(5.seconds) { serverReading.await() }
                 job.cancel()
                 val e = withTimeout(5.seconds) { serverSaw.await() }
                 assertEquals(

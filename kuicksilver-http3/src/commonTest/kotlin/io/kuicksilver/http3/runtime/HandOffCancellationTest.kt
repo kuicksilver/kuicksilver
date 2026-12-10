@@ -322,8 +322,10 @@ internal class Killer(
                 while (true) {
                     repeat(rnd.nextInt(200)) { yield() }
                     current.load()?.let {
+                        // a kill is a run cancelled while it ran: not one already over and only waiting to be cleared
+                        val running = it.isActive
                         it.cancel()
-                        killCount.incrementAndFetch()
+                        if (running && it.isCancelled) killCount.incrementAndFetch()
                     }
                 }
             }

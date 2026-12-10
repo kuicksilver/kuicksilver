@@ -493,7 +493,15 @@ class H3DatagramTest {
                 tunnel.input.readAllBytes()
                 withTimeout(5.seconds) { collector.join() } // the flow ended with the receive side
                 c.sendDatagram(quarter + "b".encodeToByteArray())
-                delay(100)
+                // "b" was handled (dropped) once the datagram sent after it reached the session: they are read in order
+                c.sendDatagram(quarter + "c".encodeToByteArray())
+                awaitCondition("the datagrams after the receive side's end read") {
+                    withContext(server.session.dispatcher) { server.session.datagrams.receivedCount } == 3
+                }
+                // dropped: not kept for a stream that may still open, and not queued for the flow, which a second
+                // collector finds ended and empty (the first is gone, so what it got says nothing about "b")
+                assertEquals(0, withContext(server.session.dispatcher) { server.session.datagrams.pendingCount })
+                assertEquals(emptyList(), withTimeout(5.seconds) { tunnel.datagrams.toList() }.map { it.decodeToString() })
                 assertEquals(listOf("a"), got.value)
                 assertFalse(server.closed.isCompleted)
             }
@@ -533,7 +541,11 @@ class H3DatagramTest {
                 val server = Http3Connection.server(s)
                 RawPeer(c).openControl(listOf(SettingsId.H3_DATAGRAM to 1L))
                 c.sendDatagram(VarInt.encode(50) + byteArrayOf(1, 2, 3))
-                delay(300)
+                // the first was handled once the second reached the session: datagrams are read one after the other
+                c.sendDatagram(VarInt.encode(50) + byteArrayOf(4))
+                awaitCondition("both datagrams read") {
+                    withContext(server.session.dispatcher) { server.session.datagrams.receivedCount } == 2
+                }
                 assertFalse(server.closed.isCompleted)
             }
         }

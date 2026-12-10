@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -137,7 +138,10 @@ class PriorityTest {
                 val raw = RawPeer(c)
                 raw.openControl()
                 raw.priorityUpdate(8, "u=1")
-                delay(100)
+                // the control stream is read before the request streams are sent: the update is early for stream 8
+                awaitCondition("the early PRIORITY_UPDATE read") {
+                    withContext(server.session.dispatcher) { server.session.priorityUpdatesForTest } == 1
+                }
                 repeat(3) { raw.request(GET + ("priority" to "u=6")) } // streams 0, 4, 8: the header of 8 is ignored, the early update wins
                 val got = (0 until 3).map { server.acceptRequest() }.associate { it.streamId to it.priority.value }
                 assertEquals(mapOf(0L to StreamPriority(6), 4L to StreamPriority(6), 8L to u1), got)
@@ -152,7 +156,9 @@ class PriorityTest {
                 val raw = RawPeer(c)
                 raw.openControl()
                 for (k in 1..40) raw.priorityUpdate(4L * k, "u=1") // 40 updates for streams not open yet: 32 are kept
-                delay(200)
+                awaitCondition("the 40 early PRIORITY_UPDATE frames read") {
+                    withContext(server.session.dispatcher) { server.session.priorityUpdatesForTest } == 40
+                }
                 repeat(41) { raw.request() }
                 val got = (0 until 41).map { server.acceptRequest() }.associate { it.streamId to it.priority.value }
                 assertEquals((1..32).map { 4L * it }.toSet(), got.filterValues { it == u1 }.keys)
