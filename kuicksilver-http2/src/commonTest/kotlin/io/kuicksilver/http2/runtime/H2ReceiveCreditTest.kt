@@ -5,9 +5,9 @@
 package io.kuicksilver.http2.runtime
 
 import io.ktor.utils.io.ByteChannel
+import io.ktor.utils.io.readBuffer
 import io.ktor.utils.io.readByte
 import io.ktor.utils.io.readByteArray
-import io.ktor.utils.io.readBuffer
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.annotations.InternalKuicksilverApi
@@ -92,7 +92,12 @@ class H2ReceiveCreditTest {
         }
     }
 
-    private fun H2ClientConnection.notCredited(s: H2ClientStream): Long = rt.lock.withLock { rt.core.streams.getValue(s.id).unconsumed }
+    private fun H2ClientConnection.notCredited(s: H2ClientStream): Long =
+        rt.lock.withLock {
+            rt.core.streams
+                .getValue(s.id)
+                .unconsumed
+        }
 
     /**
      * Several responses arrive whole and each reader takes one byte: only what each body took off its stream (the

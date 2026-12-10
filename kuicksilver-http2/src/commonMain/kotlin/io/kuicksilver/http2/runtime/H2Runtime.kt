@@ -978,7 +978,11 @@ internal class H2Runtime(
             if (t <= now) {
                 // a deadline that is still due after its timeout was handled would be handled again at once, for as long
                 // as it stays: whatever the reason, the loop then goes round at its granularity, never as fast as a thread can
-                val stillDue = withCore { onTimeout(now); !isClosed && (nextTimeout() ?: Long.MAX_VALUE) <= now }
+                val stillDue =
+                    withCore {
+                        onTimeout(now)
+                        !isClosed && (nextTimeout() ?: Long.MAX_VALUE) <= now
+                    }
                 if (stillDue) delay(LOOP_PAUSE_MILLIS)
                 continue
             }
