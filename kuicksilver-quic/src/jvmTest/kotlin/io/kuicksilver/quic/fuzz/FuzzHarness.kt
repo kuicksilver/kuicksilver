@@ -20,6 +20,7 @@ import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicServerConfig
 import io.kuicksilver.quic.TimeMark
+import io.kuicksilver.quic.core.earliestDeadlineName
 import io.kuicksilver.quic.wire.QuicWireException
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.milliseconds
@@ -135,15 +136,30 @@ internal class CoreDriver : AutoCloseable {
     /** Events, sending and due timers for one connection; returns the datagrams it sent. */
     fun service(core: ConnectionCore): List<ByteArray> {
         drain(core)
-        batch.clear()
-        val n = core.poll(batch, now)
-        val sent =
-            List(n) {
-                val l = batch.length(it)
-                ByteArray(l).also { a -> batch.buffer(it).copyTo(a, 0, 0, l) }
+        val sent = ArrayList<ByteArray>()
+        // timers before the poll, as a loop runs them, and again while the deadline stays due and nothing was sent: one
+        // timer may uncover another (lost packets declared, then the PTO), but a deadline still due after DEADLINE_ROUNDS
+        // is one nothing serves, on which a loop driven by nextTimeout would spin for as long as the state lasts
+        var rounds = 0
+        while (true) {
+            val timed = core.nextTimeoutOrNever() <= now
+            if (timed) {
+                core.onTimeout(now)
+                drain(core)
             }
-        core.nextTimeout()?.let { if (it <= now) core.onTimeout(now) }
-        drain(core)
+            batch.clear()
+            val n = core.poll(batch, now)
+            for (i in 0 until n) {
+                val l = batch.length(i)
+                sent += ByteArray(l).also { a -> batch.buffer(i).copyTo(a, 0, 0, l) }
+            }
+            drain(core)
+            if (!timed || n > 0 || core.state == ConnectionState.Closed || core.nextTimeoutOrNever() > now) break
+            check(++rounds < DEADLINE_ROUNDS) {
+                "${core.role.name}: deadline ${now - core.nextTimeoutOrNever()} in the past after $DEADLINE_ROUNDS rounds of timers " +
+                    "and polls that sent nothing (timer: ${core.earliestDeadlineName()}, state ${core.state})"
+            }
+        }
         return sent
     }
 
@@ -181,3 +197,6 @@ internal class CoreDriver : AutoCloseable {
         batch.close()
     }
 }
+
+/** Rounds of timers and poll [CoreDriver.service] gives a due deadline: a chain of timers ends well within them. */
+private const val DEADLINE_ROUNDS = 16

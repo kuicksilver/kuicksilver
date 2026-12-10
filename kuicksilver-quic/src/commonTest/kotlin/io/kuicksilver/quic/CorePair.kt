@@ -10,6 +10,7 @@ import io.kuicksilver.native.of
 import io.kuicksilver.native.packetBuffersOpenOnThisThread
 import io.kuicksilver.native.toByteArray
 import io.kuicksilver.quic.VersionProfile
+import io.kuicksilver.quic.core.earliestDeadlineName
 import io.kuicksilver.quic.core.release
 import io.kuicksilver.quic.core.serverWithKeys
 import io.kuicksilver.tls.Certificate
@@ -175,7 +176,7 @@ internal class CorePair(
         queue: ArrayDeque<Dgram>,
         from: InetSocketAddress,
         toServer: Boolean,
-    ) {
+    ): Int {
         batch.clear()
         val n = core.poll(batch, now)
         for (i in 0 until n) {
@@ -183,6 +184,45 @@ internal class CorePair(
             if (toServer && bytes[0].toInt() and 0xf0 == 0xc0) lastClientInitial = bytes
             val keep = if (toServer) filterToServer(sentToServer++, bytes) else filterToClient(sentToClient++, bytes)
             if (keep) queue += Dgram(bytes, from)
+        }
+        return n
+    }
+
+    /**
+     * The liveness rule every [step] checks ([settleDeadline]): a deadline a core reports can be served. Off only in a test
+     * of the rule itself, which then reads [stuckDeadlines].
+     */
+    var checkDeadlines = true
+
+    /** The deadlines [step] found stuck while [checkDeadlines] was off. */
+    val stuckDeadlines = ArrayList<String>()
+
+    /**
+     * [core]'s timers ran at [now], it took no datagram since and its poll sent nothing ([sent] is 0): it must not ask to be
+     * woken at or before [now] again. A loop driven by [ConnectionCore.nextTimeout] calls it at once then, as this does:
+     * timers and [poll] again, until it sends or its deadline lies ahead. One timer may uncover another that is due (lost
+     * packets declared, then the PTO), so a few rounds are in order; a deadline still due after [DEADLINE_ROUNDS] of them is
+     * one nothing serves, and the loop would spin on it for as long as the state lasts.
+     */
+    private fun settleDeadline(
+        core: ConnectionCore,
+        sent: Int,
+        poll: () -> Int,
+    ) {
+        var n = sent
+        var rounds = 0
+        while (n == 0 && core.state != ConnectionState.Closed && core.nextTimeoutOrNever() <= now) {
+            if (++rounds > DEADLINE_ROUNDS) {
+                val late = now - core.nextTimeoutOrNever()
+                val what =
+                    "${core.role.name}: deadline $late in the past after $DEADLINE_ROUNDS rounds of timers and polls that sent " +
+                        "nothing (timer: ${core.earliestDeadlineName()}, state ${core.state})"
+                if (checkDeadlines) throw AssertionError(what)
+                stuckDeadlines += what
+                return
+            }
+            core.onTimeout(now)
+            n = poll()
         }
     }
 
@@ -251,21 +291,39 @@ internal class CorePair(
      * so the RTT is two ticks), then both cores are polled into the queues for the next round.
      */
     fun step() {
-        client.nextTimeout()?.let { if (it <= now) client.onTimeout(now) }
-        server?.nextTimeout()?.let { if (it <= now) server!!.onTimeout(now) }
+        val clientTimed = client.nextTimeoutOrNever() <= now
+        if (clientTimed) client.onTimeout(now)
+        val timedServer = server?.takeIf { it.nextTimeoutOrNever() <= now }
+        timedServer?.onTimeout(now)
+        val clientHad = client.bytesReceived
+        val serverHad = timedServer?.bytesReceived ?: 0
         server?.let {
             deliver(it, toServer)
             drainEvents(it, serverEvents)
         }
         deliver(client, toClient)
         drainEvents(client, clientEvents)
-        poll(client, toServer, CoreFixtures.clientAddr, toServer = true)
+        val clientSent = poll(client, toServer, CoreFixtures.clientAddr, toServer = true)
         if (server == null) serverFromFirstInitial()
+        var serverSent = 0
         server?.let {
-            poll(it, toClient, CoreFixtures.serverAddr, toServer = false)
+            serverSent = poll(it, toClient, CoreFixtures.serverAddr, toServer = false)
             drainEvents(it, serverEvents)
         }
         drainEvents(client, clientEvents)
+        // a datagram taken since the timers ran may have armed one that is due already: the next step's timers serve it
+        if (clientTimed && client.bytesReceived == clientHad) {
+            settleDeadline(client, clientSent) {
+                poll(client, toServer, CoreFixtures.clientAddr, toServer = true).also { drainEvents(client, clientEvents) }
+            }
+        }
+        timedServer?.let {
+            if (it.bytesReceived == serverHad) {
+                settleDeadline(it, serverSent) {
+                    poll(it, toClient, CoreFixtures.serverAddr, toServer = false).also { _ -> drainEvents(it, serverEvents) }
+                }
+            }
+        }
     }
 
     fun advance(d: Duration) {
@@ -320,6 +378,11 @@ internal class CorePair(
     }
 
     private var closed = false
+
+    private companion object {
+        /** Rounds of timers and poll [settleDeadline] gives a due deadline: a chain of timers ends well within them. */
+        const val DEADLINE_ROUNDS = 16
+    }
 
     /** Tickets of [clientEvents] the test takes past [close] (and closes itself). */
     private val kept = HashSet<io.kuicksilver.tls.QuicSessionTicket>()

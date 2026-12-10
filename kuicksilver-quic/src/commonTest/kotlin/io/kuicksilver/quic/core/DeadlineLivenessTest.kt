@@ -241,4 +241,20 @@ class DeadlineLivenessTest {
             }
         }
     }
+
+    /** The rule's own control: a deadline nothing serves is found by [CorePair.step] (and reported, not thrown, when asked). */
+    @Test fun negative_aDeadlineNothingServesIsFound() {
+        confirmedPair().use { p ->
+            p.checkDeadlines = false
+            p.client.testStuckDeadline = true
+            p.step()
+            assertEquals(1, p.stuckDeadlines.size, "found once in the step: ${p.stuckDeadlines}")
+            assertTrue("test hook" in p.stuckDeadlines.single(), p.stuckDeadlines.single())
+            p.client.testStuckDeadline = false
+            p.stuckDeadlines.clear()
+            p.advance(5.milliseconds)
+            p.step()
+            assertTrue(p.stuckDeadlines.isEmpty(), "gone with its cause")
+        }
+    }
 }

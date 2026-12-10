@@ -56,4 +56,18 @@ internal class SimInvariants {
             lastProgress = now
         }
     }
+
+    /**
+     * A deadline nothing serves: [core] still asks to be woken at or before [now] after [rounds] rounds of its timers and a
+     * poll that sent nothing. A loop driven by [ConnectionCore.nextTimeout] would call it without pause for as long as the
+     * state lasts.
+     */
+    fun stuckDeadline(
+        core: ConnectionCore,
+        now: TimeMark,
+        rounds: Int,
+    ) {
+        val late = now - core.nextTimeoutOrNever()
+        violations += "${core.role.name}: deadline $late in the past after $rounds rounds of timers and polls that sent nothing"
+    }
 }

@@ -28,6 +28,7 @@ import io.kuicksilver.quic.QuicConfig
 import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicServerConfig
 import io.kuicksilver.quic.TimeMark
+import io.kuicksilver.quic.core.earliestDeadlineName
 import io.kuicksilver.quic.core.preferredSocketDown
 import io.kuicksilver.quic.core.release
 import io.kuicksilver.tls.QuicCrypto
@@ -385,10 +386,36 @@ internal class EndpointNet(
     }
 
     /** Polls [c] of [side] into the queue towards the other side through the link (MTU, ICMP, ECN path, the filter). */
+
+    /**
+     * Polls [c]. When its timers ran in this step and it took no datagram since ([timedThisStep]), a poll that sends nothing
+     * must leave its deadline ahead: a loop driven by nextTimeout calls it at once otherwise, as this does, timers and poll
+     * again. One timer may uncover another that is due (lost packets declared, then the PTO); a deadline still due after
+     * [DEADLINE_ROUNDS] is one nothing serves, on which the loop would spin for as long as the state lasts.
+     */
     private fun poll(
         side: Int,
         c: ConnectionCore,
     ) {
+        var rounds = 0
+        while (pollOnce(side, c) == 0 && timedThisStep[c] == c.bytesReceived && c.state != ConnectionState.Closed &&
+            c.nextTimeoutOrNever() <= now
+        ) {
+            check(++rounds <= DEADLINE_ROUNDS) {
+                "${c.role.name}: deadline ${now - c.nextTimeoutOrNever()} in the past after $DEADLINE_ROUNDS rounds of timers and " +
+                    "polls that sent nothing (timer: ${c.earliestDeadlineName()}, state ${c.state})"
+            }
+            c.onTimeout(now)
+        }
+    }
+
+    /** The connections whose timers ran in the current step, each with the bytes it had received by then. */
+    private val timedThisStep = HashMap<ConnectionCore, Long>()
+
+    private fun pollOnce(
+        side: Int,
+        c: ConnectionCore,
+    ): Int {
         batch.clear()
         val n = c.poll(batch, now)
         for (i in 0 until n) {
@@ -408,6 +435,7 @@ internal class EndpointNet(
             lastSent[side] = f
             send(side, f, socket)
         }
+        return n
     }
 
     /** The network between the sockets: [side]'s datagram [f] towards the other side. */
@@ -468,8 +496,14 @@ internal class EndpointNet(
      * polled; closed connections leave their endpoint.
      */
     fun step() {
+        timedThisStep.clear()
         for (ep in arrayOf(clientEp, server)) {
-            for (c in ep.connections().toList()) if (c.nextTimeoutOrNever() <= now) c.onTimeout(now)
+            for (c in ep.connections().toList()) {
+                if (c.nextTimeoutOrNever() <= now) {
+                    c.onTimeout(now)
+                    timedThisStep[c] = c.bytesReceived
+                }
+            }
         }
         val forServer = ArrayList(toServer)
         toServer.clear()
@@ -549,6 +583,9 @@ internal class EndpointNet(
         /** What a router quotes of the datagram (IPv4 ICMP: 576 bytes in all, less the IP and ICMP headers and the quoted IP and UDP headers). */
         const val ICMP_QUOTE = 520
         const val QUEUE_CAP = 256
+
+        /** Rounds of timers and poll a due deadline gets ([poll]): a chain of timers ends well within them. */
+        const val DEADLINE_ROUNDS = 16
         const val VERSION_2 = 0x6b3343cf
     }
 }

@@ -9,6 +9,7 @@ import io.kuicksilver.native.PacketBuffer
 import io.kuicksilver.native.toByteArray
 import io.kuicksilver.quic.ConnectionCore
 import io.kuicksilver.quic.ConnectionEvent
+import io.kuicksilver.quic.ConnectionState
 import io.kuicksilver.quic.Ecn
 import io.kuicksilver.quic.EndpointCore
 import io.kuicksilver.quic.NullCryptoProvider
@@ -300,6 +301,33 @@ public class Simulator(
         }
     }
 
+    /** Datagrams the connection under test sent in the current step, per side ([settleDeadline]). */
+    private var clientSent = 0
+    private var serverSent = 0
+
+    /**
+     * [core]'s timers ran in this step, it took no datagram since and its poll sent nothing ([sent] is 0): it must not ask
+     * to be woken at or before now again. A loop driven by [ConnectionCore.nextTimeout] calls it at once then, as this does:
+     * timers and [poll] again, until it sends or its deadline lies ahead. One timer may uncover another that is due (lost
+     * packets declared, then the PTO), so a few rounds are in order; a deadline still due after [DEADLINE_ROUNDS] of them is
+     * one nothing serves, on which the loop would spin for as long as the state lasts: a violation.
+     */
+    private inline fun settleDeadline(
+        core: ConnectionCore,
+        sent: () -> Int,
+        poll: () -> Unit,
+    ) {
+        var rounds = 0
+        while (sent() == 0 && core.state != ConnectionState.Closed && core.nextTimeoutOrNever() <= now) {
+            if (++rounds > DEADLINE_ROUNDS) {
+                invariants.stuckDeadline(core, now, DEADLINE_ROUNDS)
+                return
+            }
+            core.onTimeout(now)
+            poll()
+        }
+    }
+
     private fun pollEndpoint(
         ep: EndpointCore,
         link: SimLink,
@@ -307,6 +335,7 @@ public class Simulator(
         for (core in ep.connections()) {
             batch.clear()
             val n = core.poll(batch, now)
+            if (core === conn?.client) clientSent += n
             for (i in 0 until n) {
                 val bytes = batch.buffer(i).toByteArray(batch.length(i))
                 // a client datagram to the server's preferred address takes that address's link
@@ -327,6 +356,7 @@ public class Simulator(
         for (core in ep.connections()) {
             batch.clear()
             val n = core.poll(batch, now)
+            if (core === conn?.server) serverSent += n
             for (i in 0 until n) {
                 val bytes = batch.buffer(i).toByteArray(batch.length(i))
                 if (batch.path(i) == preferredSocket) {
@@ -380,8 +410,14 @@ public class Simulator(
     /** One virtual step: fire due timers, deliver due datagrams, poll both cores, check invariants. */
     private fun step() {
         val c = conn ?: return
-        c.client.nextTimeout()?.let { if (it <= now) c.client.onTimeout(now) }
-        c.server?.nextTimeout()?.let { if (it <= now) c.server!!.onTimeout(now) }
+        clientSent = 0
+        serverSent = 0
+        val clientTimed = c.client.nextTimeoutOrNever() <= now
+        if (clientTimed) c.client.onTimeout(now)
+        val timedServer = c.server?.takeIf { it.nextTimeoutOrNever() <= now }
+        timedServer?.onTimeout(now)
+        val clientHad = if (clientTimed) c.client.stats.bytesReceived else 0
+        val serverHad = timedServer?.stats?.bytesReceived ?: 0
         val sep = serverEndpoint!!
         deliver(sep, c2s, clientAddress, 1)?.let {
             if (c.server ==
@@ -402,6 +438,21 @@ public class Simulator(
         pollServer(sep)
         c.server?.let { drain(it, c.serverEvents) }
         drain(c.client, c.clientEvents)
+        // a datagram taken since the timers ran may have armed one that is due already: the next step's timers serve it
+        if (clientTimed && c.client.stats.bytesReceived == clientHad) {
+            settleDeadline(c.client, { clientSent }) {
+                pollEndpoint(clientEndpoint, c2s)
+                drain(c.client, c.clientEvents)
+            }
+        }
+        timedServer?.let {
+            if (it.stats.bytesReceived == serverHad) {
+                settleDeadline(it, { serverSent }) {
+                    pollServer(sep)
+                    drain(it, c.serverEvents)
+                }
+            }
+        }
         c.maxPtoCount = maxOf(c.maxPtoCount, c.client.stats.ptoCount, c.server?.stats?.ptoCount ?: 0)
         val alive = c.closed() == null
         invariants.check(c.client, now, progress, alive, c.handshakeDone)
@@ -446,6 +497,9 @@ public class Simulator(
         return SimResult(done(), now - start, traceHash, invariants.violations.toList())
     }
 }
+
+/** Rounds of timers and poll the simulator gives a due deadline: a chain of timers ends well within them. */
+private const val DEADLINE_ROUNDS = 16
 
 /**
  * FNV-1a 64 (Fowler, Noll, Vo): offset basis 14695981039346656037 (0xcbf29ce484222325), prime 1099511628211. Reference values:
