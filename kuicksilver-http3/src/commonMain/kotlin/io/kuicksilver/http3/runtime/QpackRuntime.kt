@@ -121,8 +121,9 @@ internal class QpackRuntime(
                 lastEncodedSize = block.size + ins.size
                 block
             }
-        // the section goes out after the instructions it needs, as before (a decoder that has them does not block); a
-        // caller cancelled here stops waiting, and the instructions are written all the same
+        // the section goes out after its own instructions (a section that only refers to another caller's inserts may
+        // overtake them; the encoder counts it as possibly blocking, RFC 9204 section 2.1.2); a caller cancelled here stops
+        // waiting, and the instructions are written all the same
         written?.await()
         return block
     }
