@@ -1597,8 +1597,8 @@ final value class io.kuicksilver.quic/TimeMark : kotlin/Comparable<io.kuicksilve
 }
 
 sealed class io.kuicksilver.quic/QuicException : kotlinx.coroutines/CopyableThrowable<io.kuicksilver.quic/QuicException>, kotlinx.io/IOException { // io.kuicksilver.quic/QuicException|null[0]
-    open val cause // io.kuicksilver.quic/QuicException.cause|{}cause[0]
-        open fun <get-cause>(): kotlin/Throwable? // io.kuicksilver.quic/QuicException.cause.<get-cause>|<get-cause>(){}[0]
+    final var copiedFrom // io.kuicksilver.quic/QuicException.copiedFrom|{}copiedFrom[0]
+        final fun <get-copiedFrom>(): io.kuicksilver.quic/QuicException? // io.kuicksilver.quic/QuicException.copiedFrom.<get-copiedFrom>|<get-copiedFrom>(){}[0]
 
     final class DatagramTooLarge : io.kuicksilver.quic/QuicException { // io.kuicksilver.quic/QuicException.DatagramTooLarge|null[0]
         constructor <init>(kotlin/Int, kotlin/Int) // io.kuicksilver.quic/QuicException.DatagramTooLarge.<init>|<init>(kotlin.Int;kotlin.Int){}[0]

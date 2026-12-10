@@ -6,6 +6,7 @@ import kotlinx.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.time.Duration.Companion.seconds
 
@@ -25,29 +26,29 @@ class QuicExceptionTest {
     @Test fun createCopyKeepsFieldsAndNamesItsOrigin() {
         val cause = IllegalStateException("boom")
         val e = QuicException.ConnectionLost.TransportClosed(0x0130L, 0L, "bad cert", byteArrayOf(1, 2), Initiator.Local, cause)
-        assertSame(cause, e.cause, "an exception that is no copy has the cause it was created with")
+        assertNull(e.copiedFrom, "an exception that is no copy names none")
         val copy = e.createCopy()
         assertIs<QuicException.ConnectionLost.TransportClosed>(copy)
         assertEquals(0x0130L, copy.code)
         assertEquals("bad cert", copy.reason)
         assertEquals(Initiator.Local, copy.initiator)
-        assertSame(e, copy.cause, "the copy's cause is the exception it was made from")
-        assertSame(cause, copy.cause?.cause, "whose cause follows in the chain")
+        assertSame(cause, copy.cause, "the copy has the cause its original was created with")
+        assertSame(e, copy.copiedFrom, "and names the exception it was made from")
         assertEquals(e.message, copy.message)
         val r = QuicException.StreamError.Reset(4, 7, Initiator.Peer)
         val rc = r.createCopy()
         assertIs<QuicException.StreamError.Reset>(rc)
         assertEquals(4, rc.streamId)
         assertEquals(7, rc.code)
-        assertSame(r, rc.cause, "also for an exception without a cause of its own")
+        assertNull(rc.cause)
+        assertSame(r, rc.copiedFrom, "also for an exception without a cause")
     }
 
     /**
-     * Every kind of QuicException: a copy is of the same class, has the same message and names what it was made from; a
-     * copy of a copy names the copy, and none of them takes its origin for the cause it was created with (a message built
-     * from the cause, as NoViablePath's, stays what it was).
+     * Every kind of QuicException: a copy is of the same class, has the same message and cause and names what it was made
+     * from; a copy of a copy names the copy; nothing is added to the suppressed exceptions.
      */
-    @Test fun negative_everyCopyNamesItsOriginAndKeepsItsMessage() {
+    @Test fun negative_everyCopyNamesItsOriginAndKeepsItsCause() {
         val why = kotlinx.io.IOException("no route to host")
         val all =
             listOf<QuicException>(
@@ -77,11 +78,12 @@ class QuicExceptionTest {
             assertEquals(e::class, second::class, "$e")
             assertEquals(e.message, first.message, "$e")
             assertEquals(e.message, second.message, "a copy of a copy of $e")
-            assertSame(e, first.cause, "$e")
-            assertSame(first, second.cause, "a copy of a copy of $e names the copy")
-            assertSame(own, e.cause, "making copies changes nothing about $e")
-            // the chain ends where the original's ended
-            assertSame(own, generateSequence<Throwable>(second) { it.cause }.first { it !is QuicException || it === e }.cause)
+            assertSame(own, first.cause, "$e: the cause is unchanged")
+            assertSame(own, second.cause, "a copy of a copy of $e")
+            assertSame(e, first.copiedFrom, "$e")
+            assertSame(first, second.copiedFrom, "a copy of a copy of $e names the copy")
+            assertNull(e.copiedFrom, "making copies changes nothing about $e")
+            assertEquals(emptyList(), first.suppressedExceptions, "$e: nothing is attached")
         }
     }
 

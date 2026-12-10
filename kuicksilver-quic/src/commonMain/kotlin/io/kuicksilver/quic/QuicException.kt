@@ -50,31 +50,26 @@ private fun checkCode(code: Long): Long {
  * Error model of the QUIC layer (docs/guide/quic.md, "Lifecycle and errors"). Every failure the application sees is a [QuicException]; cancellation is
  * never wrapped in one. Exceptions are copyable so coroutine machinery keeps the stack of the receiving side.
  *
- * A copy (`createCopy()`) has the exception it was made from as its `cause`: coroutines re-create a failure to keep the
- * stack of the coroutine that receives it, and a closed channel throws a copy of its reason per failed operation, so the
- * exception an application catches is seldom the one that was created where the failure was found. What that one was
- * caused by follows it in the chain.
+ * A copy (`createCopy()`) names the exception it was made from in [copiedFrom]: coroutines re-create a failure to keep
+ * the stack of the coroutine that receives it, and a closed channel throws a copy of its reason per failed operation, so
+ * the exception an application catches is seldom the one that was created where the failure was found. Its `cause` is
+ * the cause the original was created with, as before: what a failure was caused by reads the same on a copy.
  */
 public sealed class QuicException(
     message: String,
     cause: Throwable? = null,
 ) : IOException(message, cause),
     CopyableThrowable<QuicException> {
-    /** The exception this one is a copy of ([copiedTo]); null for one that was created where the failure was found. */
-    private var origin: QuicException? = null
-
-    /** The exception this one was copied from, or else what it was created with. */
-    override val cause: Throwable? get() = origin ?: super.cause
-
-    /** The cause this exception was created with, whether or not it is a copy: what a copy of it is created with again. */
-    internal val ownCause: Throwable? get() = super.cause
-
     /**
-     * Marks [copy], a new exception with this one's fields, as a copy of this one: this exception becomes its `cause`,
-     * so the stack it was created with is still told, and its suppressed exceptions go along ([withSuppressedOf]).
+     * The exception this one is a copy of (`createCopy()`), with the stack of the place where the failure was found; null
+     * for an exception that is no copy. A copy of a copy names the copy it was made from.
      */
+    public var copiedFrom: QuicException? = null
+        private set
+
+    /** Marks [copy], a new exception with this one's fields and cause, as a copy of this one ([copiedFrom]); its suppressed exceptions go along ([withSuppressedOf]). */
     internal fun <T : QuicException> copiedTo(copy: T): T {
-        copy.origin = this
+        copy.copiedFrom = this
         return copy.withSuppressedOf(this)
     }
 
@@ -112,7 +107,7 @@ public sealed class QuicException(
             }
 
             /** A copy of this exception, for the coroutines stack-trace recovery. */
-            override fun createCopy(): TransportClosed = copiedTo(TransportClosed(code, frameType, reason, wire, initiator, ownCause))
+            override fun createCopy(): TransportClosed = copiedTo(TransportClosed(code, frameType, reason, wire, initiator, cause))
         }
 
         /**
@@ -180,7 +175,7 @@ public sealed class QuicException(
             cause: Throwable? = null,
         ) : ConnectionLost(if (cause == null) "no viable path" else "no viable path: ${cause.message}", cause) {
             /** A copy of this exception, for the coroutines stack-trace recovery. */
-            override fun createCopy(): NoViablePath = copiedTo(NoViablePath(ownCause))
+            override fun createCopy(): NoViablePath = copiedTo(NoViablePath(cause))
         }
 
         /** A Stateless Reset from the peer (RFC 9000 section 10.3): it lost its state; the connection drains without a CONNECTION_CLOSE. */
@@ -232,7 +227,7 @@ public sealed class QuicException(
             cause: Throwable? = null,
         ) : ConnectionLost(message, cause) {
             /** A copy of this exception, for the coroutines stack-trace recovery. */
-            override fun createCopy(): Internal = copiedTo(Internal(message ?: "", ownCause))
+            override fun createCopy(): Internal = copiedTo(Internal(message ?: "", cause))
         }
     }
 
