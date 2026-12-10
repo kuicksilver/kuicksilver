@@ -247,6 +247,9 @@ public final class io/kuicksilver/ktor/client/FileAltSvcStore_jvmCommonKt {
 	public static synthetic fun FileAltSvcStore$default (Ljava/io/File;Lkotlin/jvm/functions/Function0;ILjava/lang/Object;)Lio/kuicksilver/ktor/client/FileAltSvcStore;
 }
 
+public class io/kuicksilver/ktor/client/H3BodyConsumed : java/lang/IllegalStateException {
+}
+
 public final class io/kuicksilver/ktor/client/HostPinsConfig {
 	public fun <init> ()V
 	public final fun add (Ljava/lang/String;[Lio/kuicksilver/tls/SpkiSha256;)V
@@ -661,7 +664,7 @@ public final class io/kuicksilver/ktor/client/RaceHeadStart$NoRace : io/kuicksil
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class io/kuicksilver/ktor/client/RequestBodyConsumedException : java/lang/IllegalStateException {
+public final class io/kuicksilver/ktor/client/RequestBodyConsumedException : io/kuicksilver/ktor/client/H3BodyConsumed {
 }
 
 public final class io/kuicksilver/ktor/client/ResolvedProxy {

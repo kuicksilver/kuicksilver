@@ -730,7 +730,7 @@ final class io.kuicksilver.ktor.client/QuicStalledException : kotlinx.io/IOExcep
         final fun <get-silence>(): kotlin.time/Duration // io.kuicksilver.ktor.client/QuicStalledException.silence.<get-silence>|<get-silence>(){}[0]
 }
 
-final class io.kuicksilver.ktor.client/RequestBodyConsumedException : kotlin/IllegalStateException // io.kuicksilver.ktor.client/RequestBodyConsumedException|null[0]
+final class io.kuicksilver.ktor.client/RequestBodyConsumedException : io.kuicksilver.ktor.client/H3BodyConsumed // io.kuicksilver.ktor.client/RequestBodyConsumedException|null[0]
 
 final class io.kuicksilver.ktor.client/ResolvedProxy { // io.kuicksilver.ktor.client/ResolvedProxy|null[0]
     final val credentials // io.kuicksilver.ktor.client/ResolvedProxy.credentials|{}credentials[0]
@@ -796,6 +796,8 @@ final class io.kuicksilver.ktor.client/TcpConnectionSnapshot : io.kuicksilver.kt
 
     final fun toString(): kotlin/String // io.kuicksilver.ktor.client/TcpConnectionSnapshot.toString|toString(){}[0]
 }
+
+open class io.kuicksilver.ktor.client/H3BodyConsumed : kotlin/IllegalStateException // io.kuicksilver.ktor.client/H3BodyConsumed|null[0]
 
 open class io.kuicksilver.ktor.client/ProxyException : kotlinx.io/IOException { // io.kuicksilver.ktor.client/ProxyException|null[0]
     constructor <init>(kotlin/String, kotlin/Int?, kotlin/Throwable? = ...) // io.kuicksilver.ktor.client/ProxyException.<init>|<init>(kotlin.String;kotlin.Int?;kotlin.Throwable?){}[0]

@@ -269,21 +269,28 @@ public class Http11RequiredException(
  * or on a new connection: the application decides whether to send it again with a body it can produce again. Bodies
  * from bytes, from a writer or without content are sent again by the engine and never fail so.
  *
- * Only the engine makes one. Named `H3BodyConsumed` until 0.3.0, when HTTP/2 came to throw it too.
+ * Only the engine makes one. It is an [H3BodyConsumed], the name it had while only HTTP/3 threw it, so code that catches
+ * that one keeps working.
  */
-@io.kuicksilver.annotations.ExperimentalKuicksilverApi
+@Suppress("DEPRECATION")
 public class RequestBodyConsumedException internal constructor(
     message: String,
     cause: Throwable? = null,
-) : IllegalStateException(message, cause)
+) : H3BodyConsumed(message, cause)
 
-/** The name of [RequestBodyConsumedException] before 0.3.0, when only HTTP/3 threw it. */
-@io.kuicksilver.annotations.ExperimentalKuicksilverApi
+/**
+ * The name of [RequestBodyConsumedException] before 0.3.0, when only HTTP/3 threw it: kept as its supertype, so a
+ * `catch (e: H3BodyConsumed)`, also one compiled against 0.2, still catches what the engine throws.
+ */
 @Deprecated(
     "Renamed: the exception is thrown for HTTP/2 requests as well",
     ReplaceWith("RequestBodyConsumedException", "io.kuicksilver.ktor.client.RequestBodyConsumedException"),
+    DeprecationLevel.WARNING,
 )
-public typealias H3BodyConsumed = RequestBodyConsumedException
+public open class H3BodyConsumed internal constructor(
+    message: String,
+    cause: Throwable? = null,
+) : IllegalStateException(message, cause)
 
 /**
  * An HTTP/3 request's connection stalled (docs/guide/client-http3.md, "Stalled HTTP/3 connections"; `http3 { stall { enabled

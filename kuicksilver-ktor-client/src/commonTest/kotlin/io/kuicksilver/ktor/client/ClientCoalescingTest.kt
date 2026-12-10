@@ -342,9 +342,13 @@ class ClientCoalescingTest {
             try {
                 client().use { c ->
                     c.text("https://a.wild.test:$port/")
-                    assertFailsWith<RequestBodyConsumedException> {
-                        c.post("https://b.wild.test:$port/consumed") { setBody(ByteReadChannel("streamed".encodeToByteArray())) }
-                    }
+                    val consumed =
+                        assertFailsWith<RequestBodyConsumedException> {
+                            c.post("https://b.wild.test:$port/consumed") { setBody(ByteReadChannel("streamed".encodeToByteArray())) }
+                        }
+                    // the name the exception had before 0.3.0 still catches it (a `catch (e: H3BodyConsumed)` of 0.2 code)
+                    @Suppress("DEPRECATION")
+                    assertTrue((consumed as Throwable) is H3BodyConsumed)
                     assertEquals(1, received.load(), "the body went once, on the coalesced connection, and not again")
                 }
             } finally {
