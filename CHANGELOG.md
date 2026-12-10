@@ -201,6 +201,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   with `RaceHeadStart.NoRace` and a request timeout below the connect timeout every call timed out on a network that
   drops UDP and TCP was never tried; and `close()` waited for the setup, up to the connect timeout. The setup is now
   settled like one that lost its race (QUIC confirmed, or the alternative marked broken), and `close()` ends it.
+- HTTP/3, QPACK with the dynamic table on: a request or response cancelled right after its header section was encoded
+  (a caller's timeout, a handler the engine stopped) could lose the encoder-stream instructions of the inserts that
+  section had made, or leave them unsent behind it. Our table then held entries the peer never got, every later insert
+  had another index there (RFC 9204 section 3.2.4), and later messages decoded to wrong fields, stayed blocked or
+  closed the connection with `QPACK_DECOMPRESSION_FAILED`. The instructions now belong to the connection from the
+  moment the inserts are made: they are queued without suspending and written by one writer of the session, and the
+  caller only waits for that write (so a section still follows the instructions it needs).
 - HTTP/3: a cancelled request sends its STOP_SENDING and its RESET_STREAM in one packet (RFC 9114 section 4.1.1:
   both directions of the stream are abandoned). `Http3Response.cancel`, a cancelled `request` call and the aborts the
   runtime decides itself handed the two frames to the transport one after the other, and each left in a packet of its

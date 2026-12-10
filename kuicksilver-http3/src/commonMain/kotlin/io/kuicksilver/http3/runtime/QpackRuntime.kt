@@ -9,6 +9,7 @@ import io.kuicksilver.http3.Http3Settings
 import io.kuicksilver.http3.qpack.DecodeResult
 import io.kuicksilver.http3.qpack.QpackDecoder
 import io.kuicksilver.http3.qpack.QpackEncoder
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -27,7 +28,11 @@ internal class StreamAbandoned : Exception("stream abandoned while blocked")
  */
 internal class QpackRuntime(
     settings: Http3Settings,
-    private val encoderOut: suspend (ByteArray) -> Unit,
+    /**
+     * Takes encoder-stream instructions without suspending; the result completes once they were written. From this call
+     * on they are the session's to send, whatever becomes of the coroutine that encoded.
+     */
+    private val encoderOut: (ByteArray) -> Deferred<Unit>,
     private val decoderOut: (ByteArray) -> Unit,
     /** The connection's qlog events (`qpack:state_updated`, `qpack:stream_state_updated`); null when it is not traced. */
     private val qlog: H3Qlog? = null,
@@ -90,6 +95,7 @@ internal class QpackRuntime(
         encoder.onPeerSettings(peerMaxTableCapacity, peerBlockedStreams)
         val b = encoder.drainEncoderStream()
         logLocalState()
+        // queued, in order ahead of every insert made after it; the reader of the peer's control stream does not wait for it
         if (b.isNotEmpty()) encoderOut(b)
     }
 
@@ -97,17 +103,29 @@ internal class QpackRuntime(
         streamId: Long,
         fields: List<Pair<String, String>>,
         neverIndexed: Set<String> = emptySet(),
-    ): ByteArray =
-        encLock.withLock {
-            // the credit is asked of the transport (a hop onto its loop) only when an insert is possible at all
-            val budget = if (encoder.capacity == 0L) 0L else encoderCredit()
-            val block = encoder.encode(streamId, fields, budget, neverIndexed)
-            val ins = encoder.drainEncoderStream()
-            if (ins.isNotEmpty()) logLocalState()
-            if (ins.isNotEmpty()) encoderOut(ins)
-            lastEncodedSize = block.size + ins.size
-            block
-        }
+    ): ByteArray {
+        var written: Deferred<Unit>? = null
+        val block =
+            encLock.withLock {
+                // the credit is asked of the transport (a hop onto its loop) only when an insert is possible at all
+                val budget = if (encoder.capacity == 0L) 0L else encoderCredit()
+                // from here to the hand-over nothing suspends: a cancellation cannot come between an insert into our table
+                // and its instruction's place in the encoder stream's queue (RFC 9204 section 3.2.4: both tables must hold
+                // every insert, in order)
+                val block = encoder.encode(streamId, fields, budget, neverIndexed)
+                val ins = encoder.drainEncoderStream()
+                if (ins.isNotEmpty()) {
+                    logLocalState()
+                    written = encoderOut(ins)
+                }
+                lastEncodedSize = block.size + ins.size
+                block
+            }
+        // the section goes out after the instructions it needs, as before (a decoder that has them does not block); a
+        // caller cancelled here stops waiting, and the instructions are written all the same
+        written?.await()
+        return block
+    }
 
     /**
      * Decoded or TooLarge; a blocked section waits for the encoder stream (QpackError when the blocked-stream budget is

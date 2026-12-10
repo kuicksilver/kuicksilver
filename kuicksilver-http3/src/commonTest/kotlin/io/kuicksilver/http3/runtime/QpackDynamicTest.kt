@@ -94,6 +94,95 @@ class QpackDynamicTest {
         }
 
     /**
+     * RFC 9204 section 3.2.4 indexes the dynamic table by the count of inserts, so both ends must have every insert in
+     * the order it was made. An insert is in our encoder's table the moment a field section is encoded; its instruction
+     * then goes out on the encoder stream whatever becomes of the caller. Here the caller is cancelled while the
+     * instructions of its request wait to be written: they are still written, and the requests after it, which use the
+     * entries, decode at the server to the same fields. Lost with the caller, every later insert had the wrong index at
+     * the server.
+     */
+    @Test fun negative_aCallerCancelledWithItsInsertsUnwrittenStillSendsThem() =
+        h3Test {
+            H3Pair.open(clientSettings = dyn, serverSettings = dyn).useScoped { p ->
+                p.client.peerSettings
+                    .filterNotNull()
+                    .first()
+                p.server.peerSettings
+                    .filterNotNull()
+                    .first()
+                val session = p.client.session
+                val held = CompletableDeferred<Unit>()
+                val release = CompletableDeferred<Unit>()
+                session.beforeEncoderInstructionsForTest = {
+                    held.complete(Unit)
+                    release.await()
+                }
+                val call = launch(start = CoroutineStart.UNDISPATCHED) { p.client.request(get("/cancelled", headers)) }
+                withTimeout(5.seconds) { held.await() }
+                val made = withContext(session.dispatcher) { session.qpack.encoderInserts }
+                assertTrue(made > 0, "the request made inserts")
+                call.cancel()
+                call.join()
+                session.beforeEncoderInstructionsForTest = null
+                release.complete(Unit)
+                val other = Http3Headers.of("x-other" to "a second value that is inserted after the first ones")
+                val seen = ArrayList<Http3Headers>()
+                launch {
+                    repeat(3) {
+                        val r = p.server.acceptRequest()
+                        seen += r.headers
+                        r.respond(200).finish()
+                    }
+                }
+                for (h in listOf(other, headers, other)) p.client.request(get("/next", h)).body.readAllBytesQuietly()
+                assertEquals(
+                    listOf(other, headers, other).map { it.fields.toSet() },
+                    seen.map { s -> s.fields.filter { f -> f.first.startsWith("x-") || f.first == "user-agent" }.toSet() },
+                )
+                awaitCondition("the server's table holding every insert the client made") {
+                    val ours = withContext(session.dispatcher) { session.qpack.encoderTableForTest() }
+                    val theirs = withContext(p.server.session.dispatcher) { p.server.session.qpack.decoderTableForTest() }
+                    ours.first == theirs.first && ours.third == theirs.third
+                }
+                assertFalse(session.closed.isCompleted, "the connection is open")
+            }
+        }
+
+    /**
+     * The connection ends while an encode waits for its instructions to be written, and an encode comes after the writer
+     * is gone: neither waits for a write that cannot happen any more; both fail with the connection's reason.
+     */
+    @Test fun negative_encodesWaitingForTheEncoderStreamEndWithTheConnection() =
+        h3Test {
+            H3Pair.open(clientSettings = dyn, serverSettings = dyn).useScoped { p ->
+                p.client.peerSettings
+                    .filterNotNull()
+                    .first()
+                val session = p.client.session
+                val held = CompletableDeferred<Unit>()
+                session.beforeEncoderInstructionsForTest = {
+                    held.complete(Unit)
+                    awaitCancellation() // the writer never gets to write
+                }
+                val call = async(start = CoroutineStart.UNDISPATCHED) { runCatching { p.client.request(get("/held", headers)) } }
+                withTimeout(5.seconds) { held.await() }
+                assertTrue(session.encoderQueuedForTest > 0, "instructions wait in the queue")
+                p.client.close()
+                val failure = withTimeout(5.seconds) { call.await() }.exceptionOrNull()
+                assertTrue(failure is Http3Exception, "the waiting request failed with $failure")
+                withTimeout(5.seconds) { session.job.join() }
+                assertEquals(0L, session.encoderQueuedForTest, "nothing is left queued")
+                val late =
+                    runCatching {
+                        withTimeout(5.seconds) {
+                            withContext(session.dispatcher) { session.qpack.encode(8, listOf("x-late" to "an insert after the connection's end")) }
+                        }
+                    }.exceptionOrNull()
+                assertTrue(late is Http3Exception, "an encode with an insert after the end fails with the connection's reason: $late")
+            }
+        }
+
+    /**
      * A Stream Cancellation made by a coroutine that is already cancelled still goes out (review 2026-10-28 quic-h3.md R1): a
      * body pump whose own cancellation brought it to its catch (a request whose trailers were refused cancels it) is such a
      * coroutine, and withContext's entry check threw there, which runCatching hid. The peer's encoder then kept the stream's

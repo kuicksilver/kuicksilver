@@ -45,6 +45,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -387,18 +388,97 @@ internal class H3Session(
     /** Where an [openCriticalStreams] attempt is ([criticalAttemptHookForTest]). */
     internal enum class AttemptStep { Started, Opened, ControlWritten, Done }
 
+    /** Test hook: runs in [encoderWriter] before it writes queued QPACK instructions on our encoder stream. */
+    internal var beforeEncoderInstructionsForTest: (suspend () -> Unit)? = null
+
     internal val controlLock = Mutex()
     internal val encoderLock = Mutex()
     internal val decoderLock = Mutex()
     val qpack =
         QpackRuntime(
             settings,
-            { b -> writeCritical(encoderLock, { it.encoder }, b, mustArrive = true) },
+            { b -> queueEncoderBytes(b) },
             { b -> queueDecoderBytes(b) },
             qlog,
-            // no encoder stream yet: no credit known, so no insert
-            { critical?.encoder?.sendCredit() ?: 0L },
+            // no encoder stream yet: no credit known, so no insert; what is queued for the stream has its credit taken
+            // already (RFC 9204 section 2.1.3: no instruction without the credit for all of it)
+            { ((critical?.encoder?.sendCredit() ?: 0L) - encoderQueued.load()).coerceAtLeast(0L) },
         )
+
+    /** QPACK encoder instructions waiting for [encoderWriter]: the bytes, the generation they were made for, their writing. */
+    private class EncoderBytes(
+        val gen: Int,
+        val bytes: ByteArray,
+        val written: CompletableDeferred<Unit>,
+    )
+
+    /**
+     * Encoder-stream bytes waiting for [encoderWriter]. Our encoder's table has an insert from the moment a field section
+     * was encoded, and the peer's must get every one of them, in order (RFC 9204 section 3.2.4 indexes by their count):
+     * the instructions belong to the session from here on, not to the request or response that made them. Written by
+     * the coroutine that encoded, a caller cancelled before or in that write (a request given up, a handler stopped) lost
+     * or stranded them, and every later insert had another index at the peer. The queue needs no bound of its own: the
+     * encoder makes an insert only within the stream's credit less what waits here.
+     */
+    private val encoderQueue = Channel<EncoderBytes>(Channel.UNLIMITED)
+    private val encoderQueued = AtomicLong(0)
+
+    /** Encoder-stream bytes queued and not written yet (a test hook). */
+    internal val encoderQueuedForTest: Long get() = encoderQueued.load()
+
+    /**
+     * Queues [b] for our encoder stream without waiting; the result completes once [encoderWriter] wrote it, or fails with
+     * what kept it from being written (the connection ended; the peer closed the stream). A caller waits for it before
+     * it writes the field section that needs the instructions, so the peer's decoder is not blocked for no reason; a
+     * caller that is cancelled meanwhile only stops waiting. Session dispatcher only, as the encoder is.
+     */
+    private fun queueEncoderBytes(b: ByteArray): Deferred<Unit> {
+        val item = EncoderBytes(criticalGen, b, CompletableDeferred())
+        encoderQueued.addAndFetch(b.size.toLong())
+        if (encoderQueue.trySend(item).isFailure) {
+            encoderQueued.addAndFetch(-b.size.toLong())
+            item.written.completeExceptionally(encoderStreamOver(null))
+        }
+        return item.written
+    }
+
+    /** Why queued encoder instructions are not written any more: the connection's end, else [e]. */
+    private fun encoderStreamOver(e: Throwable?): Throwable =
+        when {
+            closed.isCompleted -> closed.getCompleted()
+            e != null && e !is CancellationException -> e
+            else -> IllegalStateException("the HTTP/3 connection ended before QPACK encoder instructions were written", e)
+        }
+
+    /**
+     * Writes the queued encoder-stream bytes in order, each on the encoder stream of the generation it was made for. The
+     * first write that fails ends it: nothing after a gap may reach the peer's decoder. Whatever is queued then, or later,
+     * fails with the same reason ([start] arranges that for a writer that ends by cancellation too).
+     */
+    private suspend fun encoderWriter() {
+        for (item in encoderQueue) {
+            try {
+                beforeEncoderInstructionsForTest?.invoke()
+                writeCritical(encoderLock, { it.encoder }, item.bytes, madeFor = item.gen, mustArrive = true)
+                item.written.complete(Unit)
+            } catch (e: Throwable) {
+                item.written.completeExceptionally(encoderStreamOver(e))
+                throw e
+            } finally {
+                encoderQueued.addAndFetch(-item.bytes.size.toLong())
+            }
+        }
+    }
+
+    /** [encoderWriter] is over: the queue takes nothing more, and what it holds fails. Any thread. */
+    private fun encoderWriterEnded(cause: Throwable?) {
+        encoderQueue.close()
+        while (true) {
+            val item = encoderQueue.tryReceive().getOrNull() ?: break
+            encoderQueued.addAndFetch(-item.bytes.size.toLong())
+            item.written.completeExceptionally(encoderStreamOver(cause))
+        }
+    }
 
     /**
      * Decoder-stream bytes waiting for [decoderWriter], each with the critical-stream generation it was made for. The decoder
@@ -584,6 +664,9 @@ internal class H3Session(
         }
         scope.launch { guarded { criticalStreamsLoop(criticalStreamsDeadlineForTest ?: criticalStreamsDeadline) } }
         scope.launch { guarded { decoderWriter() } }
+        // ends with the connection, or with its first failed write (which `guarded` makes the connection's error): either
+        // way nobody is left waiting for instructions that will not be written, also when it was cancelled before it ran
+        scope.launch { guarded { encoderWriter() } }.invokeOnCompletion { encoderWriterEnded(it) }
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             quic.pathEvents.collect { if (it is PathEvent.Changed) currentPath = it.new }
         }
