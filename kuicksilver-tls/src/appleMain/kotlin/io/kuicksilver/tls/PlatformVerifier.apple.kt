@@ -90,6 +90,21 @@ internal actual object PlatformVerifier {
      */
     internal var extraAnchorsForTest: List<ByteArray> = emptyList()
 
+    /** Test hook: told how many objects an evaluation released, each time it releases what it made. */
+    internal var releasedForTest: ((Int) -> Unit)? = null
+
+    /** Releases what an evaluation made ([createTrust]'s `owned`). */
+    private fun release(owned: List<CFTypeRef?>) {
+        var n = 0
+        for (o in owned) {
+            if (o != null) {
+                CFRelease(o)
+                n++
+            }
+        }
+        releasedForTest?.invoke(n)
+    }
+
     /** Test hook: evaluate as of this time (seconds since 1970, `SecTrustSetVerifyDate`) instead of now, so a fixture never expires. */
     internal var verifyDateForTest: Long? = null
 
@@ -99,39 +114,46 @@ internal actual object PlatformVerifier {
         role: TlsRole,
         offline: Boolean,
     ): PlatformVerdict {
-        val owned = ArrayList<CFTypeRef?>() // released once the evaluation answered (or could not start)
-        val trust =
-            try {
-                createTrust(chain, host, role, owned, offline)
-                    ?: return PlatformVerdict(VerifyResult.Rejected(VerifyReason.BadEncoding), null)
-            } catch (e: IllegalStateException) {
-                owned.forEach { it?.let(::CFRelease) }
-                return PlatformVerdict(
-                    VerifyResult.Rejected(VerifyReason.Custom(e.message ?: "SecTrustCreateWithCertificates failed")),
-                    null,
-                )
-            }
-        return suspendCancellableCoroutine { cont ->
-            val q = queue
-            dispatch_async(q) {
-                evaluator(trust, q, host.value) { ok, error ->
-                    // runs on the queue: read the outcome, then release everything; a cancelled caller's resume is ignored
-                    val r =
-                        try {
-                            // the chain SecTrust built, leaf first and its anchor last; when it cannot be read, pins see the leaf
-                            // alone (as on the JDK) and the level holds on the presented chain (platformLevel)
-                            if (ok) {
-                                val built = validatedChain(trust)
-                                PlatformVerdict(VerifyResult.Accepted(built ?: chain.take(1)), built)
-                            } else {
-                                PlatformVerdict(rejection(error, host, chain), null)
+        // What createTrust made is released exactly once: by the evaluation's answer once one was started, else here,
+        // whichever way this leaves (a certificate that does not parse, a trust that cannot be made, anything thrown)
+        val owned = ArrayList<CFTypeRef?>()
+        var started = false
+        try {
+            val trust =
+                try {
+                    createTrust(chain, host, role, owned, offline)
+                        ?: return PlatformVerdict(VerifyResult.Rejected(VerifyReason.BadEncoding), null)
+                } catch (e: IllegalStateException) {
+                    return PlatformVerdict(
+                        VerifyResult.Rejected(VerifyReason.Custom(e.message ?: "SecTrustCreateWithCertificates failed")),
+                        null,
+                    )
+                }
+            return suspendCancellableCoroutine { cont ->
+                val q = queue
+                started = true
+                dispatch_async(q) {
+                    evaluator(trust, q, host.value) { ok, error ->
+                        // runs on the queue: read the outcome, then release everything; a cancelled caller's resume is ignored
+                        val r =
+                            try {
+                                // the chain SecTrust built, leaf first and its anchor last; when it cannot be read, pins see the
+                                // leaf alone (as on the JDK) and the level holds on the presented chain (platformLevel)
+                                if (ok) {
+                                    val built = validatedChain(trust)
+                                    PlatformVerdict(VerifyResult.Accepted(built ?: chain.take(1)), built)
+                                } else {
+                                    PlatformVerdict(rejection(error, host, chain), null)
+                                }
+                            } finally {
+                                release(owned)
                             }
-                        } finally {
-                            owned.forEach { it?.let(::CFRelease) }
-                        }
-                    cont.resume(r)
+                        cont.resume(r)
+                    }
                 }
             }
+        } finally {
+            if (!started) release(owned)
         }
     }
 
