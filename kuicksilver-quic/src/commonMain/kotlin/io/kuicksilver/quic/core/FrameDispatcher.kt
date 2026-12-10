@@ -8,6 +8,7 @@ import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.native.PacketBuffer
 import io.kuicksilver.quic.ConnectionCore
+import io.kuicksilver.quic.ConnectionState
 import io.kuicksilver.quic.TransportError
 import io.kuicksilver.quic.recovery.SpaceId
 import io.kuicksilver.quic.wire.AckFrameView
@@ -265,6 +266,11 @@ internal class FrameDispatcher(
 
     override fun handshakeDone() {
         if (c.role == TlsRole.Server) violation("HANDSHAKE_DONE from a client")
+        // RFC 9000 section 19.20: "Servers MUST NOT send a HANDSHAKE_DONE frame before completing the handshake", which for
+        // a server is the client's Finished (RFC 9001 section 4.1.2). While our own handshake has not completed we have sent
+        // no Finished, so the frame cannot be true. Taken, it confirmed a handshake that then never completed: the connection
+        // left the handshake state and its timer with no event for the application. ngtcp2 and picoquic close the same way
+        if (c.state == ConnectionState.Handshaking) violation("HANDSHAKE_DONE before the handshake completed")
         if (!c.handshakeDoneReceived) {
             c.handshakeDoneReceived = true
             c.confirmHandshake()

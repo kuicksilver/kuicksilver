@@ -15,6 +15,7 @@ import io.kuicksilver.quic.CoreFixtures
 import io.kuicksilver.quic.CorePair
 import io.kuicksilver.quic.Dgram
 import io.kuicksilver.quic.Ecn
+import io.kuicksilver.quic.NullCryptoProvider
 import io.kuicksilver.quic.PacketBatch
 import io.kuicksilver.quic.PathId
 import io.kuicksilver.quic.QuicConfig
@@ -299,6 +300,42 @@ class ReceivePathTest {
             val r = p.closedReason(p.serverEvents)
             assertIs<QuicException.ConnectionLost.TransportClosed>(r)
             assertEquals(0x0aL, r.code)
+        }
+    }
+
+    /**
+     * RFC 9000 section 19.20: "Servers MUST NOT send a HANDSHAKE_DONE frame before completing the handshake" (for a server,
+     * the client's Finished: RFC 9001 section 4.1.2). A server that puts it into its first flight, in a 1-RTT packet behind
+     * its Handshake packets, is refused with PROTOCOL_VIOLATION when the client reads the frame, as ngtcp2 and picoquic do.
+     * The frame used to confirm a handshake that then never completed: no HandshakeCompleted, no timer, a connect that hung.
+     */
+    @Test fun negative_handshakeDoneBeforeTheHandshakeCompleted() {
+        for (crypto in listOf(NullCryptoProvider, ksl)) {
+            val p = CorePair(crypto = crypto)
+            p.onServerCreated = { it.testInjectHandshakeDone = true }
+            p.use { _ ->
+                assertTrue(
+                    p.runUntil(limit = 5.seconds) { p.closedReason(p.clientEvents) != null },
+                    "the client ends the connection, at once: state ${p.client.state}",
+                )
+                val r = p.closedReason(p.clientEvents)
+                assertIs<QuicException.ConnectionLost.TransportClosed>(r)
+                assertEquals(0x0aL, r.code, "PROTOCOL_VIOLATION")
+                assertTrue(p.clientEvents.none { it is ConnectionEvent.HandshakeCompleted }, "and reports no handshake")
+            }
+        }
+    }
+
+    /** The control: HANDSHAKE_DONE after the handshake completed confirms it, repeated or not. */
+    @Test fun handshakeDoneAfterTheHandshakeConfirmsIt() {
+        val p = CorePair(crypto = ksl)
+        p.use { _ ->
+            assertTrue(p.handshake())
+            assertTrue(p.runUntil { p.client.state == ConnectionState.Confirmed })
+            p.server!!.testInjectHandshakeDone = true // a second copy, as after a loss
+            p.runUntil(limit = 200.milliseconds) { false }
+            assertNull(p.closedReason(p.clientEvents))
+            assertEquals(ConnectionState.Confirmed, p.client.state)
         }
     }
 
