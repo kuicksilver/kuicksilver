@@ -227,4 +227,124 @@ class ResetAckTest {
         m.releasePeerCredit(0)
         assertEquals(listOf(5L), m.maxStreamsBidi(), "announced at once")
     }
+
+    private fun StreamManager.queuedKinds(): List<ControlKind> = generateSequence { takeControlFrame() }.map { it.kind }.toList()
+
+    private fun ackAt(
+        id: Long,
+        reliable: Long,
+    ) = SentFrames().also { it.addId(SentFrames.ID_RESET_STREAM_AT, id, 5, 100, reliable) }
+
+    /**
+     * RFC 9000 section 3.1: "A sender MUST NOT send any of these frames from a terminal state ("Data Recvd" or "Reset
+     * Recvd")"; section 13.3: a reset "is sent until acknowledged". The RESET_STREAM went in one packet, a PTO probe sent
+     * it again, the probe's copy was acknowledged, and only then was the first packet declared lost: no third copy.
+     */
+    @Test fun negative_aResetLostAfterItsCopyWasAcknowledgedIsNotSentAgain() {
+        val m = manager(TlsRole.Client)
+        val id = m.open(bidi = false, StreamPriority.Default)
+        m.reset(id, 0x10c)
+        assertEquals(listOf(ControlKind.ResetStream), m.queuedKinds(), "the first copy")
+        m.onFramesLost(ack(id)) // what a probe does with the frames of the packet it takes over
+        assertEquals(listOf(ControlKind.ResetStream), m.queuedKinds(), "unacknowledged: the probe's copy goes")
+        m.onFramesAcked(ack(id))
+        assertTrue(m.finished(id), "Reset Recvd")
+        m.onFramesLost(ack(id)) // the first packet, declared lost by the same ACK
+        assertEquals(emptyList(), m.queuedKinds(), "no RESET_STREAM from Reset Recvd")
+        m.onFramesLost(ack(id))
+        assertEquals(emptyList(), m.queuedKinds(), "nor for any later loss")
+        m.takeRetiredAwaitingAck()
+        assertEquals(0, m.resetSetsHeldForTest())
+    }
+
+    /** A copy queued again and not yet written when the acknowledgment of another arrives is dropped with it. */
+    @Test fun negative_aResetQueuedAgainIsDroppedByTheAcknowledgment() {
+        val m = manager(TlsRole.Client)
+        val id = m.open(bidi = false, StreamPriority.Default)
+        val other = m.open(bidi = false, StreamPriority.Default)
+        m.reset(id, 0x10c)
+        m.reset(other, 0x10c)
+        assertEquals(2, m.queuedKinds().size)
+        m.onFramesLost(ack(id))
+        m.onFramesLost(ack(other))
+        m.onFramesAcked(ack(id)) // before the queued copies were written
+        assertEquals(
+            listOf(other),
+            generateSequence { m.takeControlFrame() }.map { it.id }.toList(),
+            "only the other stream's copy is left",
+        )
+    }
+
+    /** The same for RESET_STREAM_AT (draft-ietf-quic-reliable-stream-reset): sent until acknowledged, not after. */
+    @Test fun negative_aResetAtLostAfterItsCopyWasAcknowledgedIsNotSentAgain() {
+        val m = manager(TlsRole.Client)
+        m.peerResetStreamAt = true
+        val id = m.open(bidi = false, StreamPriority.Default)
+        m.write(id, ByteArray(100), 0, 100, fin = false)
+        val data = send(m)
+        m.resetAt(id, 5, 100)
+        assertEquals(listOf(ControlKind.ResetStreamAt), m.queuedKinds())
+        m.onFramesLost(ackAt(id, 100))
+        assertEquals(listOf(ControlKind.ResetStreamAt), m.queuedKinds(), "unacknowledged: sent again")
+        m.onFramesAcked(ackAt(id, 100))
+        m.onFramesLost(ackAt(id, 100))
+        assertEquals(emptyList(), m.queuedKinds(), "acknowledged: not sent again")
+        m.onFramesAcked(data)
+        assertTrue(m.finished(id))
+    }
+
+    /**
+     * A RESET_STREAM that followed our RESET_STREAM_AT drops the reliable bytes, so only its own acknowledgment ends the
+     * stream: the acknowledgment of the earlier RESET_STREAM_AT neither reports the stream finished nor stops the
+     * RESET_STREAM from being sent again when it is lost; the RESET_STREAM_AT itself is not sent again.
+     */
+    @Test fun negative_theAcknowledgmentOfASupersededResetAtSettlesNothing() {
+        val m = manager(TlsRole.Client)
+        m.peerResetStreamAt = true
+        val id = m.open(bidi = false, StreamPriority.Default)
+        m.write(id, ByteArray(100), 0, 100, fin = false)
+        send(m)
+        m.resetAt(id, 5, 100)
+        m.reset(id, 9)
+        assertEquals(listOf(ControlKind.ResetStreamAt, ControlKind.ResetStream), m.queuedKinds())
+        m.onFramesAcked(ackAt(id, 100))
+        assertFalse(m.finished(id), "the RESET_STREAM is still unacknowledged")
+        m.onFramesLost(ackAt(id, 100))
+        assertEquals(emptyList(), m.queuedKinds(), "the RESET_STREAM_AT a RESET_STREAM followed is not sent again")
+        m.onFramesLost(SentFrames().also { it.addId(SentFrames.ID_RESET_STREAM, id, 5, 100) })
+        assertEquals(listOf(ControlKind.ResetStream), m.queuedKinds(), "the lost RESET_STREAM is")
+        m.onFramesAcked(SentFrames().also { it.addId(SentFrames.ID_RESET_STREAM, id, 5, 100) })
+        assertTrue(m.finished(id))
+        m.onFramesLost(SentFrames().also { it.addId(SentFrames.ID_RESET_STREAM, id, 5, 100) })
+        assertEquals(emptyList(), m.queuedKinds())
+        m.takeRetiredAwaitingAck()
+        assertEquals(0, m.resetSetsHeldForTest(), "nothing pending: no set kept")
+    }
+
+    /** A reset never sent before (no packet carried it) is not invented by a loss report naming the stream. */
+    @Test fun negative_aLossReportForAStreamThatWasNeverResetQueuesNothing() {
+        val m = manager(TlsRole.Client)
+        val id = m.open(bidi = false, StreamPriority.Default)
+        m.onFramesLost(ack(id))
+        assertEquals(emptyList(), m.queuedKinds())
+    }
+
+    private fun send(m: StreamManager): SentFrames {
+        val f = SentFrames()
+        val b =
+            io.kuicksilver.native.PacketBuffer
+                .allocate(1200)
+        try {
+            assertTrue(
+                m.writeStreamFrame(
+                    io.kuicksilver.quic.wire
+                        .WireWriter(b, 0, 1200),
+                    f,
+                ),
+            )
+        } finally {
+            b.close()
+        }
+        return f
+    }
 }

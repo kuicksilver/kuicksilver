@@ -289,6 +289,7 @@ internal class StreamManager(
         connBlocked.clear()
         // a RESET_STREAM of a dropped stream is dropped with it (below), and nothing of it is reported finished any more
         resetsUnacked?.removeAll { StreamIds.isLocal(it, role) }
+        resetAtSuperseded?.removeAll { StreamIds.isLocal(it, role) }
         finishedAwaitingResetAck?.removeAll { StreamIds.isLocal(it, role) }
         retiredAwaitingAck?.removeAll { StreamIds.isLocal(it, role) }
         dropEmptyResetSets()
@@ -881,6 +882,7 @@ internal class StreamManager(
         if (s.state == SendState.ResetSent || s.state == SendState.DataRecvd) return
         val finalSize = s.finalSizeForReset
         val resetCode = codeAfterResetAt(s, code)
+        supersedeResetAt(id, s)
         abandonSend(id, s)
         queueControl(ControlKind.ResetStream, id, resetCode, finalSize)
         // the stop before the final size it fixes: whoever follows the events ends the stream's output with the peer's code
@@ -1334,6 +1336,7 @@ internal class StreamManager(
         if (s.state == SendState.ResetSent || s.state == SendState.DataRecvd) return
         val finalSize = s.finalSizeForReset
         val resetCode = codeAfterResetAt(s, code)
+        supersedeResetAt(id, s)
         abandonSend(id, s)
         queueControl(ControlKind.ResetStream, id, resetCode, finalSize)
         reportSentFinal(s, finalSize)
@@ -1642,6 +1645,21 @@ internal class StreamManager(
     }
 
     /**
+     * Streams whose RESET_STREAM_AT a RESET_STREAM of ours followed ([reset], the answer to STOP_SENDING): the reliable
+     * bytes are dropped, so only the RESET_STREAM ends the stream at the peer. The acknowledgment of the earlier
+     * RESET_STREAM_AT settles nothing for them, and a lost copy of it is not sent again.
+     */
+    private var resetAtSuperseded: HashSet<Long>? = null
+
+    /** A RESET_STREAM is about to follow the RESET_STREAM_AT of [s] ([resetAtSuperseded]); nothing for any other stream. */
+    private fun supersedeResetAt(
+        id: Long,
+        s: SendStream,
+    ) {
+        if (s.state == SendState.ResetAt) (resetAtSuperseded ?: HashSet<Long>().also { resetAtSuperseded = it }) += id
+    }
+
+    /**
      * Streams retired with a StreamFinished still to come (their reset unacknowledged): the runtime lets go of their
      * channels and ticker now and keeps only the completion of `done` for the StreamFinished. Null when there are none.
      */
@@ -1654,6 +1672,7 @@ internal class StreamManager(
     /** The three sets above once they are empty: let go, so a connection that reset a stream once keeps none of them. */
     private fun dropEmptyResetSets() {
         if (resetsUnacked?.isEmpty() == true) resetsUnacked = null
+        if (resetAtSuperseded?.isEmpty() == true) resetAtSuperseded = null
         if (finishedAwaitingResetAck?.isEmpty() == true) finishedAwaitingResetAck = null
         if (retiredAwaitingAck?.isEmpty() == true) retiredAwaitingAck = null
     }
@@ -1669,7 +1688,8 @@ internal class StreamManager(
     internal fun resetAcksPendingForTest(): IntArray = intArrayOf(resetsUnacked?.size ?: 0, finishedAwaitingResetAck?.size ?: 0)
 
     /** How many of the three reset-tracking sets are allocated now, a probe. */
-    internal fun resetSetsHeldForTest(): Int = listOfNotNull(resetsUnacked, finishedAwaitingResetAck, retiredAwaitingAck).size
+    internal fun resetSetsHeldForTest(): Int =
+        listOfNotNull(resetsUnacked, finishedAwaitingResetAck, retiredAwaitingAck, resetAtSuperseded).size
 
     /**
      * The one place StreamFinished is raised, from retirement ([maybeClose]) and from a reset's acknowledgment
@@ -1692,6 +1712,15 @@ internal class StreamManager(
     /** Our RESET_STREAM or RESET_STREAM_AT of [id] was acknowledged: a stream retired meanwhile counts as closed and is reported. */
     private fun onResetAcked(id: Long) {
         if (resetsUnacked?.remove(id) != true) return
+        resetAtSuperseded?.remove(id)
+        // the sending part is in "Reset Recvd": a copy queued again for a packet declared lost meanwhile is not sent
+        // (RFC 9000 section 3.1: "A sender MUST NOT send any of these frames from a terminal state")
+        for (i in control.indices.reversed()) {
+            val c = control[i]
+            if (c.id == id && (c.kind == ControlKind.ResetStream || c.kind == ControlKind.ResetStreamAt)) {
+                releaseControlFrame(control.removeAt(i))
+            }
+        }
         val retired = finishedAwaitingResetAck?.remove(id) == true
         dropEmptyResetSets()
         if (!retired) return
@@ -1708,7 +1737,11 @@ internal class StreamManager(
     fun onFramesAcked(f: SentFrames) {
         for (i in 0 until f.idCount) {
             val kind = f.idKind[i]
-            if (kind == SentFrames.ID_RESET_STREAM || kind == SentFrames.ID_RESET_STREAM_AT) onResetAcked(f.idValue[i])
+            if (kind == SentFrames.ID_RESET_STREAM) {
+                onResetAcked(f.idValue[i])
+            } else if (kind == SentFrames.ID_RESET_STREAM_AT && resetAtSuperseded?.contains(f.idValue[i]) != true) {
+                onResetAcked(f.idValue[i])
+            }
         }
         val bufferedBefore = sendBufferedBytes
         for (i in 0 until f.streamCount) {
@@ -1780,13 +1813,21 @@ internal class StreamManager(
                     }
                 }
 
+                // RFC 9000 section 13.3: a reset "is sent until acknowledged". Once one copy was acknowledged the sending part
+                // is in "Reset Recvd", from which no RESET_STREAM is sent (section 3.1): an earlier copy declared lost after
+                // that (the probe's copy was acknowledged first) is not queued again
                 SentFrames.ID_RESET_STREAM -> {
-                    queueOnce(ControlKind.ResetStream, f.idValue[i], f.idExtra[i], f.idExtra2[i])
+                    if (resetsUnacked?.contains(f.idValue[i]) == true) {
+                        queueOnce(ControlKind.ResetStream, f.idValue[i], f.idExtra[i], f.idExtra2[i])
+                    }
                 }
 
-                // a lost RESET_STREAM_AT goes again with its reliable size (a RESET_STREAM sent since then wins at the peer)
+                // a lost RESET_STREAM_AT goes again with its reliable size, under the same rule, and not once a RESET_STREAM
+                // of ours followed it: that one ends the stream at the peer whichever arrives first
                 SentFrames.ID_RESET_STREAM_AT -> {
-                    queueOnce(ControlKind.ResetStreamAt, f.idValue[i], f.idExtra[i], f.idExtra2[i], f.idExtra3[i])
+                    if (resetsUnacked?.contains(f.idValue[i]) == true && resetAtSuperseded?.contains(f.idValue[i]) != true) {
+                        queueOnce(ControlKind.ResetStreamAt, f.idValue[i], f.idExtra[i], f.idExtra2[i], f.idExtra3[i])
+                    }
                 }
 
                 // final size travels with the frame: the stream may be retired by now

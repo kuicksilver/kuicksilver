@@ -64,6 +64,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - QUIC, `expert { resetStreamAt }`: the bytes of a stream reset with RESET_STREAM_AT are credited to the connection's
   flow-control window once. The read that reached the Reliable Size counted its bytes twice, so the advertised
   MAX_DATA ran ahead of what was consumed.
+- QUIC: a RESET_STREAM or RESET_STREAM_AT is not sent again once a copy of it was acknowledged (RFC 9000 section 3.1:
+  no such frame from "Reset Recvd"). A copy that a PTO probe had repeated and whose first packet was declared lost
+  after the acknowledgment went out a third time.
 - QUIC: an ACK frame with more ranges than its packet has room for carries the most recent ranges that fit (RFC 9000
   section 13.2.3). It was left out whole, so beside a large Initial token a client could send Initial packets of
   padding alone, acknowledging nothing; a packet with nothing to carry is no longer built.
