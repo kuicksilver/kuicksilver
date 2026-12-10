@@ -42,57 +42,81 @@ import io.kuicksilver.quic.recovery.SpaceId
 
 /** [ConnectionCore.nextTimeoutOrNever]: the earliest deadline of any timer, [TimeMark.NEVER] when none is armed. */
 internal fun ConnectionCore.earliestDeadline(): TimeMark {
-    if (state == ConnectionState.Closed) return TimeMark.NEVER
-    if (state == ConnectionState.Closing || state == ConnectionState.Draining) return timers.closeDeadline ?: TimeMark.NEVER
-    var t: TimeMark = loss.timeout()
+    var t: TimeMark = TimeMark.NEVER
+    eachDeadline { _, d -> if (d < t) t = d }
+    return t
+}
+
+/**
+ * Names the timer [ConnectionCore.nextTimeoutOrNever] reports (the first of the earliest ones) with its deadline: what a
+ * harness prints when a deadline cannot be served.
+ */
+internal fun ConnectionCore.earliestDeadlineName(): String {
+    var t: TimeMark = TimeMark.NEVER
+    var name = "none"
+    eachDeadline { n, d ->
+        if (d < t) {
+            t = d
+            name = n
+        }
+    }
+    return name
+}
+
+/**
+ * Every timer of the connection with its deadline ([TimeMark.NEVER]: not armed), the one list both functions above read.
+ * A deadline is reported only while [ConnectionCore.onTimeout] or the [ConnectionCore.poll] after it can serve it: one that
+ * neither moves stays in the past, and a loop driven by it would run without pause (the ACK and keep-alive entries).
+ */
+private inline fun ConnectionCore.eachDeadline(visit: (name: String, deadline: TimeMark) -> Unit) {
+    if (state == ConnectionState.Closed) return
+    if (state == ConnectionState.Closing || state == ConnectionState.Draining) {
+        visit("close", timers.closeDeadline ?: TimeMark.NEVER)
+        return
+    }
+    visit("loss", loss.timeout())
     for (i in 0 until 3) {
         if (spaceDiscarded[i]) continue
-        val d = loss.space(SpaceId.entries[i]).ack.ackDeadline(config.maxAckDelay)
-        if (d <
-            t
-        ) {
-            t = d
-        }
+        visit("ack", loss.space(SpaceId.entries[i]).ack.timerDeadline(config.maxAckDelay))
     }
-    if (builder.pacerWakeup < t) t = builder.pacerWakeup
-    if (state == ConnectionState.Handshaking) timers.handshakeDeadline?.let { if (it < t) t = it }
-    handshakeFallback?.let { if (it.deadline < t) t = it.deadline }
-    val idle = idleDeadline()
-    if (idle < t) t = idle
-    val keep = keepAliveDeadline()
-    if (keep < t) t = keep
-    if (timers.blockedRepeatAt < t) t = timers.blockedRepeatAt
-    if (lifetimeDeadline < t) t = lifetimeDeadline
-    keyPhase?.let { if (it.discardAt < t) t = it.discardAt }
-    if (keyUpdateRetryAt < t) t = keyUpdateRetryAt
-    if (zeroRttReadDiscardAt < t) t = zeroRttReadDiscardAt
+    visit("pacer", builder.pacerWakeup)
+    if (state == ConnectionState.Handshaking) timers.handshakeDeadline?.let { visit("handshake", it) }
+    handshakeFallback?.let { visit("handshake fallback", it.deadline) }
+    visit("idle", idleDeadline())
+    visit("keep-alive", keepAliveDeadline())
+    visit("blocked repeat", timers.blockedRepeatAt)
+    visit("lifetime", lifetimeDeadline)
+    keyPhase?.let { visit("key discard", it.discardAt) }
+    visit("key update retry", keyUpdateRetryAt)
+    visit("0-RTT key discard", zeroRttReadDiscardAt)
     for (i in 0 until paths.all.size) {
         val p = paths.all[i]
-        if (p.state ==
-            PathState.Validating
-        ) {
-            if (p.challengeDeadline <
-                t
-            ) {
-                t = p.challengeDeadline
-            }
-            if (p.nextChallengeAt <
-                t
-            ) {
-                t = p.nextChallengeAt
-            }
+        if (p.state == PathState.Validating) {
+            visit("path validation", p.challengeDeadline)
+            visit("path challenge", p.nextChallengeAt)
         }
-        if (p.revalidateAt < t) t = p.revalidateAt
-        p.pmtud?.let { m ->
-            val mt = m.timeout()
-            if (mt < t) t = mt
-        }
+        visit("path revalidation", p.revalidateAt)
+        p.pmtud?.let { m -> visit("pmtud", m.timeout()) }
     }
-    val retired = cids.nextRetiredExpiry()
-    if (retired < t) t = retired
-    val settle = loss.settleDeadline()
-    if (settle < t) t = settle
-    return t
+    visit("retired connection ID", cids.nextRetiredExpiry())
+    visit("loss settle", loss.settleDeadline())
+}
+
+/**
+ * After a [ConnectionCore.poll] that put [sent] datagrams out at [now]: an ACK that was due and did not leave although
+ * nothing else did is [io.kuicksilver.quic.recovery.AckTracker.unserved] (the frame found no room, the anti-amplification
+ * budget is spent, the path waits for a connection ID of the peer, the key is exhausted). RFC 9000 section 13.2.1 still has
+ * it sent: every later poll tries again, and the next packet of its space carries it.
+ */
+internal fun ConnectionCore.noteUnservedAcks(
+    sent: Int,
+    now: TimeMark,
+) {
+    for (i in 0 until 3) {
+        if (spaceDiscarded[i]) continue
+        val a = loss.space(SpaceId.entries[i]).ack
+        a.unserved = sent == 0 && a.ackDeadline(config.maxAckDelay) <= now
+    }
 }
 
 /** [ConnectionCore.onTimeout]: runs every timer due at [now]. */

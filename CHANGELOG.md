@@ -55,6 +55,15 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   `close()` that lands while a channel is being opened no longer leaves the descriptor open.
 - TCP sockets on the JVM: a `close()` that lands while the write channel is being opened ends the write loop; the
   socket's job never completed before.
+- QUIC: the connection's timers report no deadline that neither a timer nor a packet can settle. An acknowledgement
+  owed while no packet can be sent (the anti-amplification limit of an unvalidated path is reached, the path waits for
+  a connection ID of the peer, the frame finds no room) and a keep-alive PING owed while the congestion window is full
+  kept their deadline, which then lay in the past until the state changed; both are sent with the next packet that can
+  go, as before, and are no timer's work meanwhile. The pacer never names "now" as the time to come back (a refill time
+  below a nanosecond rounded down to it), and a path MTU probe larger than the pacer's burst is no longer held for ever.
+- QUIC: an ACK frame with more ranges than its packet has room for carries the most recent ranges that fit (RFC 9000
+  section 13.2.3). It was left out whole, so beside a large Initial token a client could send Initial packets of
+  padding alone, acknowledging nothing; a packet with nothing to carry is no longer built.
 - Ktor client, WebSockets over TLS on HTTP/1.1 (`wss://`): a session's `close()` could wait for the whole close wait
   (5 s) although its Close frame had reached the server at once, and the session was then cut and its connection reset
   instead of closed in order. The engine waits for the Close to reach the kernel by comparing what the socket took

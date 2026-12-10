@@ -116,6 +116,7 @@ internal class AckTracker(
             largestTime = now
         }
         if (ackEliciting) {
+            unserved = false // a new packet to acknowledge: the timer asks the poll again
             pending++
             if (pending == 1) firstPendingTime = now
             if (immediate || pending >= 2 || reordered || ce || atOnce) required = true
@@ -191,19 +192,51 @@ internal class AckTracker(
             firstPendingTime + maxAckDelay
         }
 
+    /**
+     * The last poll sent nothing although this ACK was due: no room for the frame, no budget, no connection ID or key to
+     * send with. Until something changes (a new ack-eliciting packet, a poll that sends) the timer has nothing to do for
+     * it, so [timerDeadline] does not report it; every poll still tries to send it.
+     */
+    var unserved = false
+
+    /**
+     * [ackDeadline] as the connection's timer reports it: none while the ACK is [unserved]. A deadline only a poll can
+     * serve, reported while the poll cannot send, would stay in the past and wake the connection without pause.
+     */
+    fun timerDeadline(maxAckDelay: Duration): TimeMark = if (unserved) TimeMark.NEVER else ackDeadline(maxAckDelay)
+
     /** True when an ACK frame can be written (anything received and not yet reported). */
     val hasRanges: Boolean get() = count > 0
 
+    /**
+     * Writes the ACK frame with its [rangeCount] most recent ranges ([rangesThatFit]; all of them by default). Ranges left
+     * out for lack of room stay tracked: RFC 9000 section 13.2.3 has a receiver "limit the number of ACK Ranges it sends" to
+     * what a packet holds, and the frame with the largest ones settles what was owed (section 13.2.1).
+     */
     fun writeAck(
         w: WireWriter,
         now: TimeMark,
         ackDelayExponent: Int,
+        rangeCount: Int = count,
     ) {
         val delay = (now - largestTime).inWholeMicroseconds ushr ackDelayExponent
-        FrameEncoder.ack(w, ranges, count, delay, ecnCounts)
+        FrameEncoder.ack(w, ranges, rangeCount, delay, ecnCounts)
         pending = 0
         required = false
+        unserved = false
     }
+
+    /** How many ranges, the most recent first, an ACK frame of at most [room] bytes carries now; 0: not even one. */
+    fun rangesThatFit(
+        now: TimeMark,
+        ackDelayExponent: Int,
+        room: Int,
+    ): Int =
+        if (count == 0) {
+            0
+        } else {
+            FrameEncoder.ackRangesThatFit(ranges, count, (now - largestTime).inWholeMicroseconds ushr ackDelayExponent, ecnCounts, room)
+        }
 
     fun ackOverhead(
         now: TimeMark,

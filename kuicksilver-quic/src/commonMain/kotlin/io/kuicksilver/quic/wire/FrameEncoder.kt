@@ -44,6 +44,29 @@ internal object FrameEncoder {
         }
     }
 
+    /**
+     * How many of the [count] ranges, newest first, an ACK frame of at most [room] bytes carries: [count] when the whole
+     * frame fits, 0 when not even the newest range does (RFC 9000 section 13.2.3: a receiver limits the ranges it sends to
+     * what a packet holds, the most recent ones first).
+     */
+    fun ackRangesThatFit(
+        ranges: LongArray,
+        count: Int,
+        ackDelayEncoded: Long,
+        ecn: LongArray?,
+        room: Int,
+    ): Int {
+        var n = 1 + VarInt.size(ranges[1]) + VarInt.size(ackDelayEncoded) + VarInt.size(ranges[1] - ranges[0])
+        if (ecn != null) n += VarInt.size(ecn[0]) + VarInt.size(ecn[1]) + VarInt.size(ecn[2])
+        var fit = 0
+        for (i in 0 until count) {
+            if (i > 0) n += VarInt.size(ranges[2 * (i - 1)] - ranges[2 * i + 1] - 2) + VarInt.size(ranges[2 * i + 1] - ranges[2 * i])
+            if (n + VarInt.size(i.toLong()) > room) break
+            fit = i + 1
+        }
+        return fit
+    }
+
     fun ackOverhead(
         ranges: LongArray,
         count: Int,

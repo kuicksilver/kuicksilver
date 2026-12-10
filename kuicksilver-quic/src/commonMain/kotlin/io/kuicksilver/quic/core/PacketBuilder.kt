@@ -241,7 +241,9 @@ internal class PacketBuilder(
                     } else if (c.cc.bytesInFlight + size > c.cc.cwnd) {
                         true // the next send opportunity asks again
                     } else {
-                        val t = c.pacer.nextSendTime(now, size, c.cc, c.rtt.smoothed)
+                        // a probe is one datagram: the pacer is asked for no more than its burst, which a probe above it
+                        // (a large search range on a fast path) could never collect, so it would wait at every poll
+                        val t = c.pacer.nextSendTime(now, minOf(size, c.cc.sendQuantum), c.cc, c.rtt.smoothed)
                         if (t != TimeMark.NEVER) pacerWakeup = t
                         t != TimeMark.NEVER
                     }
@@ -528,7 +530,7 @@ internal class PacketBuilder(
         // the space expected to close the datagram sent nothing after all: one more packet of the last long-header space, padded
         // to the end; the packet before it left room for it ([MIN_COALESCED_PACKET]). A 1-RTT packet is always the last one
         if (needPad && pos in 1 until 1200 && maxLen >= 1200 && lastBuilt != null && lastBuilt != SpaceId.Application) {
-            pos += buildPacket(buf, pos, maxLen, lastBuilt, now, padToEnd = true)
+            pos += buildPacket(buf, pos, maxLen, lastBuilt, now, padToEnd = true, fill = true)
         }
         return pos
     }
@@ -631,6 +633,8 @@ internal class PacketBuilder(
         target: Path = c.path,
         dcid: io.kuicksilver.quic.wire.ConnectionId = c.remoteCid,
         padIfNoRoomAfter: Boolean = false,
+        /** The packet may consist of padding alone: the one that fills a datagram behind its last long-header packet. */
+        fill: Boolean = false,
     ): Int {
         var padToEnd = padToEnd
         var ackFrom = -1 // where this packet's ACK frame starts and ends ([stretchAck])
@@ -792,12 +796,12 @@ internal class PacketBuilder(
                 c.testInjectPathChallenges == 0 && type != PacketType.ZeroRtt &&
                 (!c.testAckOnlyAfterAckEliciting || a.ackElicitingPending)
             ) {
-                val o = a.ackOverhead(now, c.config.ackDelayExponent)
-                if (o <=
-                    w.remaining
-                ) {
+                // the most recent ranges that fit when not all do (a large Initial token, a small anti-amplification budget):
+                // RFC 9000 section 13.2.3 limits the ranges, it does not drop the frame, and an ACK that never fits is never sent
+                val fit = a.rangesThatFit(now, c.config.ackDelayExponent, w.remaining)
+                if (fit > 0) {
                     ackFrom = w.pos
-                    a.writeAck(w, now, c.config.ackDelayExponent)
+                    a.writeAck(w, now, c.config.ackDelayExponent, fit)
                     ackTo = w.pos
                     frames.ackLargest = a.largestReceived
                     if (space ==
@@ -1071,7 +1075,10 @@ internal class PacketBuilder(
             }
         }
         val payloadBytes = w.pos - payloadStart
-        if (payloadBytes == 0 && close == null && !padToEnd) {
+        // nothing to carry: no packet, unless it is the one that only fills its datagram ([fill]). Padding asked for a frame
+        // that then found no room (an ACK beside a large token in a datagram the window cut short) is not sent in its place:
+        // such a packet acknowledges nothing, counts against no window and would be built again by every poll
+        if (payloadBytes == 0 && close == null && !fill) {
             sp.release(p)
             return 0
         }

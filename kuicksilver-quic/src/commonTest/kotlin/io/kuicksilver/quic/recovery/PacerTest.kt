@@ -205,4 +205,32 @@ class PacerTest {
             assertTrue(next > t && next <= t + 1.milliseconds, "${cc::class.simpleName}: next datagram at ${next - t} after a full burst")
         }
     }
+
+    /**
+     * A refill time below one nanosecond (a window-based rate at a sub-millisecond RTT, here a fixed 2^50 bytes a second) used to round
+     * down to "now": the caller came back at once, no time had passed, the bucket was as it was, and so on until the clock
+     * moved. The time a datagram may leave is always after now, or it may leave now.
+     */
+    @Test fun negative_theNextSendTimeIsNeverNow() {
+        val cc =
+            object : CongestionController by NewReno(1200) {
+                override fun pacingRate(smoothedRtt: Duration): Long = 1L shl 50
+            }
+        val p = Pacer()
+        var now = t0
+        var waits = 0
+        repeat(200) {
+            val t = p.nextSendTime(now, 1200, cc, 1.milliseconds)
+            if (t == TimeMark.NEVER) {
+                p.onSent(now, 1200)
+            } else {
+                assertTrue(t > now, "wait $waits: asked to come back at $t, which is now")
+                waits++
+                now = t
+                assertEquals(TimeMark.NEVER, p.nextSendTime(now, 1200, cc, 1.milliseconds), "at that time the datagram may leave")
+                p.onSent(now, 1200)
+            }
+        }
+        assertTrue(waits > 0, "the burst ran out and the pacer made the sender wait")
+    }
 }

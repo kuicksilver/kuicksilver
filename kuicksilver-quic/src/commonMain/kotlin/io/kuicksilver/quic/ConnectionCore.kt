@@ -52,6 +52,7 @@ import io.kuicksilver.quic.core.largestDatagramPayload
 import io.kuicksilver.quic.core.localTpForTls
 import io.kuicksilver.quic.core.memoryCeiling
 import io.kuicksilver.quic.core.newPmtud
+import io.kuicksilver.quic.core.noteUnservedAcks
 import io.kuicksilver.quic.core.probePreferredFrom
 import io.kuicksilver.quic.core.pto
 import io.kuicksilver.quic.core.refreshLocalTp
@@ -1130,6 +1131,15 @@ public class ConnectionCore internal constructor(
     ): Int {
         releaseCryptoIfDraining() // RFC 9000 section 10.2.2: a draining connection needs no keys
         if (state == ConnectionState.Closed || state == ConnectionState.Draining) return 0
+        val n = pollOpen(out, now)
+        if (state != ConnectionState.Closed) noteUnservedAcks(n, now)
+        return n
+    }
+
+    private fun pollOpen(
+        out: PacketBatch,
+        now: TimeMark,
+    ): Int {
         // past the idle deadline the connection is idle whatever is queued (RFC 9000 section 10.1): a packet sent now would
         // restart the timer ("when sending an ack-eliciting packet if no other ack-eliciting packets have been sent since
         // last receiving and processing a packet") and keep it; onTimeout closes it. NEVER while closing: the close goes out

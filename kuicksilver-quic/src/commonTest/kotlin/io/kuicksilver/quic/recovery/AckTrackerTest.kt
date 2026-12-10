@@ -355,4 +355,92 @@ class AckTrackerTest {
             b.close()
         }
     }
+
+    /**
+     * RFC 9000 section 13.2.3: "a receiver SHOULD ... limit the number of ACK Ranges it sends", the most recent first. A frame
+     * with more ranges than the packet has room for carries those that fit; it used to be left out whole, and an ACK that
+     * never fits was never sent.
+     */
+    @Test fun anAckLargerThanTheRoomCarriesTheMostRecentRangesThatFit() {
+        val a = AckTracker(64)
+        for (i in 0 until 40) a.onPacketReceived(i * 100L, true, t0)
+        val whole = a.ackOverhead(t0, 3)
+        assertEquals(40, a.rangesThatFit(t0, 3, whole), "the whole frame fits its own size")
+        assertEquals(39, a.rangesThatFit(t0, 3, whole - 1), "one byte less: one range less")
+        val room = 60
+        val fit = a.rangesThatFit(t0, 3, room)
+        assertTrue(fit in 1 until 40, "$fit of 40 ranges fit $room bytes")
+        val b = PacketBuffer.allocate(512)
+        try {
+            val w = WireWriter(b, 0, room)
+            a.writeAck(w, t0, 3, fit)
+            assertTrue(w.pos <= room, "the frame stays within the room: ${w.pos}")
+            val h = CollectingHandler()
+            FrameDecoder.decode(WireReader(b, 0, w.pos), PacketType.OneRtt, h)
+            val f = h.frames.single() as TestFrame.Ack
+            assertEquals(3900L, f.largest, "the largest packet is always reported")
+            assertEquals(fit, f.ranges.size, "the most recent ranges")
+            // one more range would not have fitted
+            val w2 = WireWriter(b, 0, b.capacity)
+            a.writeAck(w2, t0, 3, fit + 1)
+            assertTrue(w2.pos > room)
+        } finally {
+            b.close()
+        }
+        assertEquals(TimeMark.NEVER, a.ackDeadline(25.milliseconds), "the frame with the largest ranges settles what was owed")
+        assertEquals(40, a.rangeCount, "ranges left out stay tracked for a later frame")
+    }
+
+    /** No room for even the most recent range: nothing can be written. */
+    @Test fun negative_noRangeFitsARoomBelowTheSmallestFrame() {
+        val a = AckTracker(64)
+        assertEquals(0, a.rangesThatFit(t0, 3, 100), "nothing received: nothing to write")
+        a.onPacketReceived(70_000L, true, t0)
+        val smallest = a.ackOverhead(t0, 3)
+        assertEquals(1, a.rangesThatFit(t0, 3, smallest))
+        assertEquals(0, a.rangesThatFit(t0, 3, smallest - 1))
+        assertEquals(0, a.rangesThatFit(t0, 3, 0))
+        assertEquals(0, a.rangesThatFit(t0, 3, -5), "a negative room is no room")
+    }
+
+    /** ECN counts are part of every frame, cut or not (RFC 9000 section 13.4.1). */
+    @Test fun aCutAckKeepsItsEcnCounts() {
+        val a = AckTracker(64)
+        a.onEcn(io.kuicksilver.quic.Ecn.Ect0)
+        for (i in 0 until 10) a.onPacketReceived(i * 100L, true, t0)
+        val fit = a.rangesThatFit(t0, 3, 20)
+        assertTrue(fit in 1 until 10)
+        val b = PacketBuffer.allocate(64)
+        try {
+            val w = WireWriter(b, 0, 20)
+            a.writeAck(w, t0, 3, fit)
+            val h = CollectingHandler()
+            FrameDecoder.decode(WireReader(b, 0, w.pos), PacketType.OneRtt, h)
+            assertEquals(listOf(1L, 0L, 0L), (h.frames.single() as TestFrame.Ack).ecn)
+        } finally {
+            b.close()
+        }
+    }
+
+    /**
+     * An ACK a poll could not send ([AckTracker.unserved]) is no timer's work until a new ack-eliciting packet arrives or
+     * the frame is written: its deadline, which only a poll serves, would otherwise stay in the past.
+     */
+    @Test fun anUnservedAckHasNoTimerDeadlineUntilSomethingChanges() {
+        val a = AckTracker(64)
+        a.onPacketReceived(1, true, t0)
+        a.onPacketReceived(2, true, t0)
+        assertEquals(t0, a.timerDeadline(25.milliseconds), "owed at once")
+        a.unserved = true
+        assertEquals(TimeMark.NEVER, a.timerDeadline(25.milliseconds))
+        assertEquals(t0, a.ackDeadline(25.milliseconds), "still owed: every poll tries")
+        a.onPacketReceived(3, false, t0)
+        assertEquals(TimeMark.NEVER, a.timerDeadline(25.milliseconds), "a packet that elicits no ACK changes nothing")
+        a.onPacketReceived(4, true, t0 + 5.milliseconds)
+        assertEquals(t0, a.timerDeadline(25.milliseconds), "a new packet to acknowledge: the timer asks the poll again")
+        a.unserved = true
+        ackFrame(a, t0 + 6.milliseconds)
+        assertFalse(a.unserved, "written: nothing is unserved")
+        assertEquals(TimeMark.NEVER, a.timerDeadline(25.milliseconds))
+    }
 }

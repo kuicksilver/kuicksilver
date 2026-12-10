@@ -59,7 +59,9 @@ internal class Pacer {
         refill(now, cc, smoothedRtt)
         if (credit >= bytes) return TimeMark.NEVER
         val rate = cc.pacingRate(smoothedRtt).coerceIn(1L, MAX_RATE)
-        return now + ((bytes - credit) * 1_000_000_000L / rate).nanoseconds
+        // rounded up: at a rate that refills the missing bytes within a nanosecond the time must still lie after now, or the
+        // caller is asked to come back at once and finds the same bucket (no time passed, nothing refilled)
+        return now + (((bytes - credit) * 1_000_000_000L + rate - 1) / rate).nanoseconds
     }
 
     fun onSent(
