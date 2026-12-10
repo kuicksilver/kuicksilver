@@ -165,6 +165,15 @@ internal class EndpointLoop private constructor(
     /** Late timer wake-ups that let the loop's queued work run first ([timerLoop]); loop dispatcher only. */
     internal var lateTimerYieldsForTest = 0L
 
+    /** Passes of the timer coroutine over the heap, one per wake-up ([timerLoop]): a test bounds them. */
+    @Volatile internal var timerRoundsForTest = 0L
+
+    /** Times a connection's deadline stayed due after rounds of timers and polls that sent nothing and was delayed (the flush's net). */
+    @Volatile internal var stuckDeadlinesForTest = 0L
+
+    /** Test hook: called on the loop each time [stuckDeadlinesForTest] counts. */
+    @Volatile internal var onStuckDeadlineForTest: (() -> Unit)? = null
+
     /** Drain rounds asked of the receivers before an idle close (test hook). */
     @Volatile internal var idleDrainRoundsForTest = 0L
 

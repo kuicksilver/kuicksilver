@@ -30,6 +30,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.withLock
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.coroutines.CoroutineContext
+import kotlin.time.Duration
 
 // Sending: the flush of every connection that has something to write, and what a send error or a full socket does to the datagram.
 
@@ -267,6 +268,40 @@ private suspend fun EndpointLoop.flushSuspending(
     }
 }
 
+/**
+ * The deadline [c] goes back into the timer heap with after a flush polled it at [now]: its own next one, with one
+ * exception, the net under every timer of the core. A deadline is a function of the connection's state, so one that
+ * neither the timers nor the poll after them can serve stays in the past, and the timer coroutine would run this
+ * connection again at once, for as long as that state lasts, on the thread every connection of the loop shares. The core
+ * reports no such deadline (its harnesses check that); should one ever get through, the connection is woken again only
+ * [STUCK_DEADLINE_DELAY] later, and [EndpointLoop.stuckDeadlinesForTest] counts it. One timer may uncover another that is
+ * due (lost packets declared, then the PTO): up to [DUE_ROUNDS] rounds in a row that send nothing run at once.
+ */
+private fun EndpointLoop.rearmAfterFlush(
+    c: ConnectionCore,
+    now: TimeMark,
+): TimeMark {
+    val next = c.nextTimeoutOrNever()
+    val ran = c.timersRan
+    c.timersRan = false
+    if (next > now) {
+        c.dueRoundsUnsent = 0
+        return next
+    }
+    // still due. Before its timers ran the timer coroutine takes it next; after them, a poll that sent nothing makes this
+    // a round without effect (one that sent reset the count)
+    if (!ran || ++c.dueRoundsUnsent <= DUE_ROUNDS) return next
+    stuckDeadlinesForTest++
+    onStuckDeadlineForTest?.invoke()
+    return now + STUCK_DEADLINE_DELAY
+}
+
+/** Rounds of timers and a poll that sent nothing a due deadline gets before [rearmAfterFlush] delays it. */
+private const val DUE_ROUNDS = 16
+
+/** How much later a connection whose deadline nothing serves is woken again ([rearmAfterFlush]). */
+private val STUCK_DEADLINE_DELAY: Duration = Duration.parse("1ms")
+
 /** What a flush does, with its two kinds of send passed in; `flushLock` held. */
 private inline fun EndpointLoop.flushBody(
     touched: ConnectionCore?,
@@ -303,7 +338,10 @@ private inline fun EndpointLoop.flushBody(
                     outBatch.clear()
                     // held for a drain past its idle deadline: nothing goes out (an application write would restart the timer,
                     // RFC 9000 section 10.1; the core's poll refuses it too) until the drain decides
-                    if (!(c.idleHeld && c.idleDeadline() <= now) && c.poll(outBatch, now) > 0) sendOut(rt, outBatch)
+                    if (!(c.idleHeld && c.idleDeadline() <= now) && c.poll(outBatch, now) > 0) {
+                        sendOut(rt, outBatch)
+                        c.dueRoundsUnsent = 0
+                    }
                     rt.drainEvents()
                     rt.tick()
                 } catch (e: Throwable) {
@@ -324,7 +362,7 @@ private inline fun EndpointLoop.flushBody(
                     if (shuttingDown && runtimes.isEmpty()) drained.complete(Unit)
                 } else {
                     // held for a drain while its idle deadline stays passed: no timer of it runs until the drain decides
-                    timers.update(c, if (c.idleHeld && c.idleDeadline() <= now) TimeMark.NEVER else c.nextTimeoutOrNever())
+                    timers.update(c, if (c.idleHeld && c.idleDeadline() <= now) TimeMark.NEVER else rearmAfterFlush(c, now))
                 }
             }
         }

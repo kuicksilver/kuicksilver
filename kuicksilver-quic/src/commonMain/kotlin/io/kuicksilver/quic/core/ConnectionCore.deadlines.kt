@@ -74,6 +74,7 @@ private inline fun ConnectionCore.eachDeadline(visit: (name: String, deadline: T
         visit("close", timers.closeDeadline ?: TimeMark.NEVER)
         return
     }
+    if (testStuckDeadline) visit("test hook", TimeMark(0))
     visit("loss", loss.timeout())
     for (i in 0 until 3) {
         if (spaceDiscarded[i]) continue

@@ -666,6 +666,14 @@ public class ConnectionCore internal constructor(
      * drained (RFC 9000 section 10.1; `runtime/EndpointLoop.idle.kt`). The core itself never reads it.
      */
     internal var idleHeld: Boolean = false
+
+    /**
+     * Endpoint bookkeeping: the loop ran this connection's timers and has not polled it since; and how many times in a row
+     * that poll then sent nothing while a deadline stayed due (`runtime/EndpointLoop.send.kt`, the stuck-deadline net). The
+     * core itself never reads them.
+     */
+    internal var timersRan: Boolean = false
+    internal var dueRoundsUnsent: Int = 0
     internal val cids =
         ConnectionIdManager(
             config.activeConnectionIdLimit,
@@ -1060,6 +1068,9 @@ public class ConnectionCore internal constructor(
      * connection's loop (a runtime test: `ConnectionRuntime.loopDispatcherForTest`) or from the one thread of a sans-IO test.
      */
     internal var testInjectFailure: Throwable? = null
+
+    /** Test hook: a deadline in the past that neither the timers nor a poll serve (the loop's stuck-deadline net). */
+    internal var testStuckDeadline: Boolean = false
 
     /** Feeds one received datagram; the buffer is only read during the call. */
     public fun handleDatagram(

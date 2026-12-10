@@ -215,6 +215,7 @@ private suspend fun EndpointLoop.timerTicks() {
             yield()
         }
         val now = now()
+        timerRoundsForTest++
         releaseHeld(now)
         while (true) {
             val c = timers.peek() ?: break
@@ -222,6 +223,7 @@ private suspend fun EndpointLoop.timerTicks() {
             timers.remove(c)
             if (holdForDrain(c, now)) continue // its idle deadline passed: none of its timers runs before the drain
             core.markDirty(c)
+            c.timersRan = true // the flush below polls it and then looks at its next deadline ([rearmAfterFlush])
             try {
                 c.onTimeout(now)
             } catch (e: Throwable) {
