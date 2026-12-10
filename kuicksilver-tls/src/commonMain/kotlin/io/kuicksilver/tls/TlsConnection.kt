@@ -731,7 +731,8 @@ public class TlsConnection private constructor(
                 val r =
                     try {
                         // at most one record per call (SSL_read): offering more only makes the JNI layer copy and wipe more
-                        lock.withLock { Ksl.tcpRead(s(), plain, have, MAX_PLAINTEXT_RECORD) }
+                        // a read may have taken the peer's KeyUpdate and written ours in answer: their secrets go to the sink now
+                        lock.withLock { Ksl.tcpRead(s(), plain, have, MAX_PLAINTEXT_RECORD).also { deliverKeylog() } }
                     } catch (
                         e: KslException.Internal,
                     ) {
@@ -903,7 +904,8 @@ public class TlsConnection private constructor(
                     val ask = minOf(n - off, recordBytes)
                     val w =
                         try {
-                            lock.withLock { Ksl.tcpWrite(s(), buf, off, ask) }
+                            // a write carries a pending KeyUpdate (ours, or the one due at the record limit)
+                            lock.withLock { Ksl.tcpWrite(s(), buf, off, ask).also { deliverKeylog() } }
                         } catch (
                             e: KslException.Internal,
                         ) {
@@ -1337,6 +1339,12 @@ public class TlsConnection private constructor(
     /** True when this connection resumed a previous session (no Certificate was exchanged). */
     public val sessionReused: Boolean get() = reused
 
+    /**
+     * Hands the lines ksl collected since the last call to the sink; called under [lock] after every native call that can
+     * make a secret: the handshake's drives, and after it each read and write (a KeyUpdate of either side, RFC 9846
+     * section 4.7.3, changes the traffic secrets for the life of the connection). What stayed in the native session
+     * until the connection's end never reached the sink, and grew with every update.
+     */
     private fun deliverKeylog() {
         val sink = config.keylog ?: return
         sink.deliver(Ksl.sslGet(s(), KslConst.GET_KEYLOG).decodeToString())

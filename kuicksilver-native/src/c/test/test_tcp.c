@@ -2508,6 +2508,44 @@ static int send_one(ksl_ssl *c, ksl_ssl *s) { /* one byte client -> server: carr
     shuttle(c, s);
     return ksl_tcp_read(s, r, sizeof r, &n) == KSL_OK && n == 1;
 }
+/* The lines a session collects for its key log wait in native memory until the caller drains them (KSL_GET_KEYLOG). Every key
+   update adds one, so what a caller leaves undrained is bounded (KSL_KEYLOG_MAX): past it no line is added until the next drain. */
+static void test_keylog_bounded(void) {
+    SECTION("tcp_keylog_lines_bounded_until_drained");
+    ksl_ctx *cc = client_ctx("test-ca", KSL_VERIFY_OPENSSL), *sc = server_ctx("server");
+    ksl_ctx_set_option(sc, KSL_OPT_KEYLOG, 1);
+    ksl_ctx_set_option(cc, KSL_OPT_KEYLOG, 1);
+    ksl_ssl *c = tcp_client(cc, "server.test"), *s = ksl_ssl_new(sc, KSL_MODE_TCP);
+    CHECK(tcp_pump(c, s, NULL, NULL) == KSL_OK, "handshake");
+    char *log = malloc(KSL_KEYLOG_MAX + 1);
+    size_t n = 0;
+    CHECK(ksl_ssl_get(s, KSL_GET_KEYLOG, (uint8_t *)log, KSL_KEYLOG_MAX, &n) == KSL_OK && n > 0 && s->keylog_len == 0,
+          "the handshake's lines are drained");
+    int ok = 1;
+    for (int i = 0; ok && i < 1000; i++)
+        ok = ksl_ssl_key_update(c, 0) == KSL_OK && send_one(c, s);
+    CHECK(ok, "1000 key updates of the client, each read by the server");
+    CHECK(s->keylog_len > 0 && s->keylog_len <= KSL_KEYLOG_MAX && s->keylog_cap <= 2 * KSL_KEYLOG_MAX,
+          "negative: the server's undrained lines stay within the bound");
+    CHECK(c->keylog_len > 0 && c->keylog_len <= KSL_KEYLOG_MAX && c->keylog_cap <= 2 * KSL_KEYLOG_MAX,
+          "negative: and the client's");
+    CHECK(ksl_ssl_get(s, KSL_GET_KEYLOG, (uint8_t *)log, KSL_KEYLOG_MAX, &n) == KSL_OK && n > 0 && n <= KSL_KEYLOG_MAX &&
+              s->keylog_len == 0,
+          "a drain takes them all");
+    log[n] = 0;
+    CHECK(strncmp(log, "CLIENT_TRAFFIC_SECRET_N ", 24) == 0 && log[n - 1] == '\n',
+          "whole lines, from the first update on (OpenSSL's label for every later secret)");
+    CHECK(ksl_ssl_key_update(c, 0) == KSL_OK && send_one(c, s) &&
+              ksl_ssl_get(s, KSL_GET_KEYLOG, (uint8_t *)log, KSL_KEYLOG_MAX, &n) == KSL_OK && n > 0,
+          "after a drain the lines are collected again");
+    CHECK(echo_bytes(c, s, 5000), "the stream is intact");
+    free(log);
+    ksl_ssl_free(c);
+    ksl_ssl_free(s);
+    ksl_ctx_free(cc);
+    ksl_ctx_free(sc);
+    END();
+}
 static void test_key_update_request_waits_for_the_peer(void) {
     SECTION("tcp_second_update_requested_waits_for_the_peer");
     /* RFC 9846 section 4.7.3: "Until receiving a subsequent KeyUpdate from the peer, the sender MUST NOT send another KeyUpdate with
@@ -3482,6 +3520,7 @@ void run_tcp(void) {
     test_record_limits_per_cipher();
     test_legacy_version_must_be_0303();
     test_key_update_request_waits_for_the_peer();
+    test_keylog_bounded();
     test_key_update_epoch_is_bounded();
     test_read_waiting_for_room_says_so();
     test_shutdown_without_room_says_so();

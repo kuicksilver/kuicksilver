@@ -8,9 +8,12 @@
 
 package io.kuicksilver.tls
 
+import io.ktor.utils.io.writeFully
 import io.kuicksilver.annotations.DelicateKuicksilverApi
 import io.kuicksilver.native.KslLoader
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -18,6 +21,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 class KeylogTest {
     @BeforeTest fun load() {
@@ -63,6 +67,61 @@ class KeylogTest {
             val s = sd.await()
             try {
                 assertTrue(cs.lines.size >= 4 && ss.lines.size >= 4, "${cs.lines.size}/${ss.lines.size}")
+            } finally {
+                c.close()
+                s.close()
+            }
+        }
+}
+
+/**
+ * The secrets of a key update (RFC 9846 section 4.7.3: ours, the peer's, the automatic one at the record limit) reach
+ * the sink like the handshake's, when they are made: a capture stays readable past the first update, and nothing waits
+ * in the native session for the connection's end.
+ */
+class KeylogKeyUpdateTest {
+    private val caches = TestCaches()
+
+    @BeforeTest fun load() = KslLoader.ensureLoaded()
+
+    @AfterTest fun close() = caches.close()
+
+    /** OpenSSL labels every traffic secret after the first `_N` (the SSLKEYLOGFILE format's name for them). */
+    private fun updates(sink: InMemoryKeylog) =
+        sink.lines.count { it.startsWith("CLIENT_TRAFFIC_SECRET_N ") || it.startsWith("SERVER_TRAFFIC_SECRET_N ") }
+
+    private suspend fun oneByte(
+        from: TlsConnection,
+        to: TlsConnection,
+    ) {
+        from.output.writeFully(byteArrayOf(1))
+        from.output.flush()
+        withTimeout(10.seconds) { to.input.readExactly(1) }
+    }
+
+    @Test fun negative_keyUpdateSecretsReachTheSinkOnBothSides(): Unit =
+        runBlocking {
+            val cs = KeylogSink.inMemory()
+            val ss = KeylogSink.inMemory()
+            val (cd, sd) = connect(TcpFixtures.client { keylog = cs }, TcpFixtures.server { keylog = ss }, clientCache = caches.new())
+            val c = cd.await()
+            val s = sd.await()
+            try {
+                assertEquals(0, updates(cs) + updates(ss), "none before an update")
+                val rounds = 40
+                repeat(rounds) {
+                    c.keyUpdate()
+                    oneByte(c, s) // the update travels with the next write
+                }
+                assertEquals(rounds, updates(cs), "the client's own updates, when it wrote them")
+                assertEquals(rounds, updates(ss), "the peer's updates, when the server read them")
+                // an update that asks for the peer's: both directions change, on both sides
+                c.keyUpdate(requestPeer = true)
+                oneByte(c, s)
+                oneByte(s, c)
+                assertEquals(rounds + 2, updates(cs))
+                assertEquals(rounds + 2, updates(ss))
+                assertTrue(cs.lines.all { it.split(' ').size == 3 }, "whole lines")
             } finally {
                 c.close()
                 s.close()

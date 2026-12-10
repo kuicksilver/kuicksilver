@@ -15,8 +15,9 @@ import io.kuicksilver.annotations.DelicateKuicksilverApi
 public fun interface KeylogSink {
     /**
      * Receives one line without its newline, e.g. `CLIENT_HANDSHAKE_TRAFFIC_SECRET <client random> <secret>`. It is called
-     * inside the handshake, possibly from several connections at once, so it must be quick, thread-safe and must not throw:
-     * an exception propagates into the handshake.
+     * inside the handshake and, over TCP, whenever a key update changes the traffic secrets afterwards
+     * (`CLIENT_TRAFFIC_SECRET_N`, `SERVER_TRAFFIC_SECRET_N`), possibly from several connections at once, so it must be quick,
+     * thread-safe and must not throw: an exception propagates into the handshake, or fails the connection's read or write.
      */
     public fun log(line: String)
 

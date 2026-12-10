@@ -101,8 +101,13 @@ static void keylog_cb(const SSL *ssl, const char *line) {
     if (!s || !s->owner->keylog)
         return;
     size_t l = strlen(line);
+    /* what the caller has not drained is bounded: every key update adds a line, the peer's as well, for the life of the session */
+    if (l + 2 > KSL_KEYLOG_MAX || s->keylog_len > KSL_KEYLOG_MAX - (l + 2))
+        return;
     if (s->keylog_len + l + 2 > s->keylog_cap) {
         size_t nc = (s->keylog_len + l + 2) * 2;
+        if (nc > KSL_KEYLOG_MAX)
+            nc = KSL_KEYLOG_MAX;
         char *nb = malloc(nc);
         if (!nb)
             return;

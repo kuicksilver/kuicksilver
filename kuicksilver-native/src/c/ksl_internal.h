@@ -92,6 +92,10 @@ struct ksl_ctx {
     char last_msg[KSL_MSG];
 };
 
+/* The key log lines a session keeps until its caller drains them: about 340 lines of a TLS 1.3 session (a handshake writes 5). A
+   line that would pass the bound is not kept (keylog_cb): what is not drained must not grow with the key updates. */
+#define KSL_KEYLOG_MAX (64u * 1024u)
+
 struct ksl_ssl {
     ksl_ctx *owner;
     SSL *ssl;
@@ -175,7 +179,7 @@ struct ksl_ssl {
     uint32_t
         renegotiations; /* TCP, TLS 1.2: renegotiations the peer attempted on the established session (ksl_msg_cb) */
     uint16_t peer_cert_comp; /* the algorithm of the peer's CompressedCertificate (RFC 8879), 0 for none (ksl_msg_cb) */
-    /* keylog lines */
+    /* keylog lines, at most KSL_KEYLOG_MAX bytes until they are drained (KSL_GET_KEYLOG) */
     char *keylog;
     size_t keylog_len, keylog_cap;
 #ifdef KSL_TEST
