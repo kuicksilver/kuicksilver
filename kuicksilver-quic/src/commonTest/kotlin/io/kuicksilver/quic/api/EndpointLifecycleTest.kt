@@ -19,11 +19,17 @@ import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicServerConfig
 import io.kuicksilver.quic.TransportError
+import io.kuicksilver.quic.ksl
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.quic.runtime.EndpointLoop
+import io.kuicksilver.tls.TrustConfig
+import io.kuicksilver.tls.VerifyResult
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -33,6 +39,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
@@ -91,6 +98,90 @@ class EndpointLifecycleTest {
                     }
                     withTimeoutOrNull(5.seconds) { while (loop.core.connectionCount > 0) delay(20) }
                     assertEquals(0, loop.core.connectionCount, "no cancelled connection was kept")
+                }
+            }
+        }
+
+    /** A trust configuration whose verifier tells when it was entered and how it ended, and never answers by itself. */
+    private class HeldVerifier {
+        val entered = CompletableDeferred<Unit>()
+        val ended = CompletableDeferred<Throwable>()
+        val trust =
+            TrustConfig.Custom { _, _, _ ->
+                entered.complete(Unit)
+                try {
+                    awaitCancellation()
+                } catch (e: Throwable) {
+                    ended.complete(e)
+                    throw e
+                }
+            }
+    }
+
+    /**
+     * The verifier of the peer's certificate chain runs off the loop and may wait on the network. A connection that ends
+     * while it runs (here: its connect is cancelled) cancels it; it used to run on, holding the chain and the TLS session,
+     * for a verdict nothing would take.
+     */
+    @Test fun aVerifierStillRunningWhenItsConnectIsCancelledIsCancelled(): Unit =
+        runBlocking {
+            ApiPair.open(crypto = ksl).use { p ->
+                withTimeout(30.seconds) {
+                    val v = HeldVerifier()
+                    val config = QuicClientConfig.Builder(CoreFixtures.client(trust = v.trust)).build()
+                    val job = launch { runCatching { p.client.connect(p.server.localAddress, config) } }
+                    v.entered.await() // the handshake waits for the verdict
+                    assertTrue(!v.ended.isCompleted)
+                    job.cancel()
+                    job.join()
+                    val end = withTimeoutOrNull(10.seconds) { v.ended.await() }
+                    assertIs<CancellationException>(end, "the verifier of a connection that ended keeps running")
+                }
+            }
+        }
+
+    /** The same when the handshake runs into its timeout while the verifier has not answered. */
+    @Test fun aVerifierStillRunningAtTheHandshakeTimeoutIsCancelled(): Unit =
+        runBlocking {
+            ApiPair.open(crypto = ksl).use { p ->
+                withTimeout(30.seconds) {
+                    val v = HeldVerifier()
+                    val config =
+                        QuicClientConfig
+                            .Builder(CoreFixtures.client(trust = v.trust))
+                            .apply { quic = quicConfig { handshakeTimeout = 1.seconds } }
+                            .build()
+                    val failure = assertFailsWith<QuicException.ConnectionLost.Timeout> { p.client.connect(p.server.localAddress, config) }
+                    assertEquals(io.kuicksilver.quic.TimeoutKind.Handshake, failure.kind)
+                    assertTrue(v.entered.isCompleted, "the handshake reached the verifier")
+                    val end = withTimeoutOrNull(10.seconds) { v.ended.await() }
+                    assertIs<CancellationException>(end, "the verifier of a handshake that timed out keeps running")
+                }
+            }
+        }
+
+    /** The control: a verifier that answers is not cancelled, and its verdict is applied. */
+    @Test fun aVerifierThatAnswersIsNotCancelled() =
+        runBlocking {
+            ApiPair.open(crypto = ksl).use { p ->
+                withTimeout(30.seconds) {
+                    var cancelled = false
+                    val trust =
+                        TrustConfig.Custom { chain, _, _ ->
+                            try {
+                                kotlinx.coroutines.yield()
+                                VerifyResult.Accepted(chain)
+                            } catch (e: CancellationException) {
+                                cancelled = true
+                                throw e
+                            }
+                        }
+                    val accepted = async { p.server.accept() }
+                    val c = p.client.connect(p.server.localAddress, QuicClientConfig.Builder(CoreFixtures.client(trust = trust)).build())
+                    accepted.await()
+                    assertTrue(!cancelled)
+                    assertTrue((c as io.kuicksilver.quic.runtime.ConnectionRuntime).verifyJobForTest?.isCancelled == false)
+                    c.close()
                 }
             }
         }

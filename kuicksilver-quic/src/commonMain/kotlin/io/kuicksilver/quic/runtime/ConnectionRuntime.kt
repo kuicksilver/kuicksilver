@@ -894,7 +894,11 @@ internal class ConnectionRuntime(
                 }
 
                 is ConnectionEvent.VerifyRequested -> {
-                    loop.scope.launch(Dispatchers.Default) { verify(e) }
+                    // one verification at a time: a second request (the attempt restarted after Version Negotiation) is for a
+                    // new TLS session, and nothing would take the answer of the first
+                    verifyJob?.cancel()
+                    verifyJob = loop.scope.launch(Dispatchers.Default) { verify(e) }
+                    if (finished) verifyJob?.cancel() // ended while this event waited: nothing will apply the verdict
                 }
 
                 is ConnectionEvent.SniRequested -> {
@@ -1135,6 +1139,16 @@ internal class ConnectionRuntime(
     /** The server's `sniSelector` running for this connection's handshake, cancelled when the connection ends first. */
     @Volatile private var sniJob: Job? = null
 
+    /**
+     * The peer's certificate chain being verified for this connection's handshake ([verify]: the trust configuration's
+     * verifier, which may suspend for a network call), cancelled when the connection ends first: a handshake that timed
+     * out, was closed by the peer or whose `connect` was cancelled leaves no verifier running for a verdict nobody takes.
+     */
+    @Volatile private var verifyJob: Job? = null
+
+    /** Test hook: the verification coroutine of this connection's handshake, if one was started. */
+    internal val verifyJobForTest: Job? get() = verifyJob
+
     @Volatile private var sniChosenFor: String? = null
 
     /**
@@ -1194,6 +1208,7 @@ internal class ConnectionRuntime(
         if (finished) return
         finished = true
         sniJob?.cancel()
+        verifyJob?.cancel()
         val handshakeDone = handshake.isCompleted && !handshake.isCancelled
         // the observer (application callbacks) runs last, once every waiter can see the end: whatever it does, `closed`,
         // the handshake and the streams are complete
