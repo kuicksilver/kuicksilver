@@ -55,7 +55,8 @@ class OfflineTrustJvmTest {
             assertIs<VerifyResult.Rejected>(online).reason,
             "the online manager tried the URLs",
         )
-        val offline = JvmTrust.evaluate(base, chain, TlsRole.Client, offline = true).result
+        // as the process's switch says of the default manager (JvmTrust.mayFetch): this one was built with revocation on
+        val offline = JvmTrust.evaluate(base, chain, TlsRole.Client, offline = true, baseMayFetch = true).result
         assertIs<VerifyResult.Accepted>(offline, "the offline manager decided without them")
     }
 
@@ -93,6 +94,74 @@ class OfflineTrustJvmTest {
         val offline = probe(offline = true)
         assertTrue(offline.none { it.startsWith("fetched") }, "offline fetches nothing: $offline")
         assertTrue(offline.any { it == "done Rejected" }, "an issuer not among the anchors is still refused: $offline")
+    }
+
+    /** A PKIX manager under the test CA that checks no revocation and fetches nothing: the default one of a plain process. */
+    private fun plain(): X509TrustManager {
+        val params = PKIXBuilderParameters(setOf(TrustAnchor(x509(OfflineTrustCerts.CA), null)), null)
+        params.isRevocationEnabled = false
+        val tmf = TrustManagerFactory.getInstance("PKIX")
+        tmf.init(CertPathTrustManagerParameters(params))
+        return tmf.trustManagers.filterIsInstance<X509TrustManager>().first()
+    }
+
+    /**
+     * Staying offline is no weaker trust decision: the manager still decides, on the path built here, wherever asking it
+     * makes no network request. What it checks beyond the path's validity (the JDK's end-entity checks, among them
+     * `jdk.security.caDistrustPolicies`; a provider's manager: its own policy) used to be skipped for a hidden name.
+     */
+    @Test fun negative_offlineStillAsksTheManagerForItsOwnChecks() {
+        val pkix = plain()
+        val asked = ArrayList<List<X509Certificate>>()
+        val policy =
+            object : X509TrustManager {
+                override fun checkClientTrusted(
+                    chain: Array<X509Certificate>,
+                    authType: String,
+                ) = throw java.security.cert.CertificateException("not asked for a server")
+
+                override fun checkServerTrusted(
+                    chain: Array<X509Certificate>,
+                    authType: String,
+                ) {
+                    asked += chain.toList()
+                    throw java.security.cert.CertificateException("refused by the manager's own policy")
+                }
+
+                override fun getAcceptedIssuers(): Array<X509Certificate> = pkix.acceptedIssuers
+            }
+        val r = JvmTrust.evaluate(policy, chain, TlsRole.Client, offline = true).result
+        assertIs<VerifyResult.Rejected>(r, "the manager's refusal stands")
+        assertEquals(1, asked.size, "asked once")
+        assertEquals(x509(OfflineTrustCerts.LEAF), asked[0][0], "about the path built from the presented chain")
+    }
+
+    /** The process's switches decide whether the JDK's manager is asked; another provider's manager always is. */
+    @Test fun theJdkManagerMayFetchOnlyWhenTheProcessSaysSo() {
+        val jdk = plain()
+        val keys = listOf("com.sun.net.ssl.checkRevocation", "com.sun.security.enableAIAcaIssuers")
+        val before = keys.map { System.getProperty(it) }
+        try {
+            keys.forEach { System.clearProperty(it) }
+            assertEquals(false, JvmTrust.mayFetch(jdk))
+            for (k in keys) {
+                System.setProperty(k, "true")
+                assertEquals(true, JvmTrust.mayFetch(jdk), k)
+                val foreign =
+                    object : X509TrustManager by jdk {
+                    }
+                assertEquals(false, JvmTrust.mayFetch(foreign), "a manager that is not the JDK's decides itself")
+                System.clearProperty(k)
+            }
+        } finally {
+            keys.zip(before).forEach { (k, v) -> if (v == null) System.clearProperty(k) else System.setProperty(k, v) }
+        }
+    }
+
+    @Test fun offlineAcceptsWhatTheManagerAccepts() {
+        val v = JvmTrust.evaluate(plain(), chain, TlsRole.Client, offline = true)
+        assertIs<VerifyResult.Accepted>(v.result)
+        assertEquals(x509(OfflineTrustCerts.CA).encoded.toList(), v.builtPath!!.last().encoded.toList(), "the path ends at the anchor")
     }
 
     @Test fun offlineKeepsTheAnchors() {

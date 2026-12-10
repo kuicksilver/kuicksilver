@@ -38,13 +38,34 @@ internal actual object PlatformVerifier {
 }
 
 internal object JvmTrust {
-    /** [evaluateWith] under [base], or [offline] under its anchors when [offline] is set. */
+    /**
+     * [evaluateWith] under [base], or [offline] under its anchors when [offline] is set. [baseMayFetch]: asking [base]
+     * could make a network request ([mayFetch]; tests say it for a manager they built).
+     */
     fun evaluate(
         base: X509TrustManager,
         chain: List<Certificate>,
         role: TlsRole,
         offline: Boolean,
-    ): PlatformVerdict = (if (offline) offline(base, chain, role) else null) ?: evaluateWith(base, chain, role)
+        baseMayFetch: Boolean = mayFetch(base),
+    ): PlatformVerdict = (if (offline) offline(base, chain, role, baseMayFetch) else null) ?: evaluateWith(base, chain, role)
+
+    /**
+     * Whether asking [base] about a complete path could make a network request. The JDK's own manager does when the
+     * process turned revocation checking on (`com.sun.net.ssl.checkRevocation`, with it `ocsp.enable`) or lets the path
+     * builder fetch issuers (`com.sun.security.enableAIAcaIssuers`). A manager that is not the JDK's (a security
+     * provider replaced the default one) is taken not to: what it adds is the application's trust policy, which a hidden
+     * name must not switch off, and what it fetches is that provider's to configure.
+     */
+    fun mayFetch(base: X509TrustManager): Boolean =
+        base.javaClass.name.startsWith("sun.security.ssl.") &&
+            (
+                System.getProperty("com.sun.net.ssl.checkRevocation").toBoolean() ||
+                    System.getProperty("com.sun.security.enableAIAcaIssuers").toBoolean() ||
+                    java.security.Security
+                        .getProperty("ocsp.enable")
+                        .toBoolean()
+            )
 
     /**
      * The verdict of [base]'s anchors (its accepted issuers: the default manager's trust store) on [chain], reached without
@@ -58,11 +79,19 @@ internal object JvmTrust {
      * set `com.sun.net.ssl.checkRevocation`. A chain that needs an intermediate the peer did not send is refused here
      * (`UnknownIssuer`). Null (the caller asks [base]) when the default algorithm is not PKIX (`SunX509` checks no
      * revocation and fetches nothing anyway).
+     *
+     * Staying offline must not make the trust decision weaker (section 10.7 asks to "minimize or protect such requests",
+     * not for less checking): the manager checks more than the path's validity (the JDK's end-entity checks: the leaf's
+     * key usage, the TLS variant of the algorithm constraints, `jdk.security.caDistrustPolicies`; a provider's manager:
+     * its own policy). So unless asking it could make a request ([baseMayFetch]), [base] also decides, on exactly the
+     * path built here, and its refusal stands. Where it could (the process turned revocation checking or AIA fetching
+     * on), those extra checks are not made for a hidden name: docs/spec/rfc/9849.md, section 10.7.
      */
     fun offline(
         base: X509TrustManager,
         chain: List<Certificate>,
         role: TlsRole,
+        baseMayFetch: Boolean = mayFetch(base),
     ): PlatformVerdict? {
         if (TrustManagerFactory.getDefaultAlgorithm() != "PKIX") return null
         val rejected = { r: VerifyReason -> PlatformVerdict(VerifyResult.Rejected(r), null) }
@@ -92,6 +121,15 @@ internal object JvmTrust {
             params.isRevocationEnabled = false
             CertPathValidator.getInstance("PKIX").validate(cf.generateCertPath(path), params)
             if (!ekuAllows(x509[0], role)) return rejected(VerifyReason.UnknownIssuer)
+            if (!baseMayFetch) {
+                val authType = if (x509[0].publicKey.algorithm == "EC") "ECDHE_ECDSA" else "ECDHE_RSA"
+                try {
+                    val asked = path.toTypedArray()
+                    if (role == TlsRole.Client) base.checkServerTrusted(asked, authType) else base.checkClientTrusted(asked, authType)
+                } catch (e: CertificateException) {
+                    return rejected(reasonOf(e))
+                }
+            }
             val built = path.map { Certificate(it.encoded) } + Certificate(anchor.trustedCert.encoded)
             PlatformVerdict(VerifyResult.Accepted(built), built)
         } catch (e: CertPathValidatorException) {
