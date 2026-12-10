@@ -112,6 +112,30 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   the peer read it (Windows discards received data on a reset). The close is now staged as RFC 9112 section 9.6
   describes: `close_notify` and the FIN, then the peer's rest is read and dropped until it closes (2 s and 256 KiB at
   most), then the socket closes.
+- HTTP/2: the timer and the frame writer of a connection always wait when nothing is due. In some states of a
+  connection one of them went on without a pause until the connection ended, and a connection that had ended
+  gracefully in such a state was closed hard instead of in order behind its last frames. The stateful fuzz targets and
+  the runtime's tests now check that both can sleep.
+- HTTP/2: `http2Settings { settingsAckTimeout }` and `maxHeaderBlockTime` of `Duration.INFINITE` (or of centuries) mean
+  no deadline. The deadline's sum overflowed: the connection ended with `SETTINGS_TIMEOUT` as soon as its SETTINGS were
+  written, or kept a deadline that never moved while a field block was open (RFC 9113 section 6.5.3 leaves the time to
+  the endpoint).
+- HTTP/2 client: an invalid `PRIORITY` frame from the server on a request whose `HEADERS` were still queued (a frame of
+  the wrong length, a stream that depends on itself) no longer makes the client send `RST_STREAM` for a stream the
+  server has not seen, which RFC 9113 section 6.4 forbids and a conforming server answers by closing the connection
+  with `PROTOCOL_ERROR`. It is a connection error with the frame's own code now, as on any idle stream, and the request
+  is reported as not processed (`Http2Exception.notProcessed`), so it can be sent again.
+- HTTP/2 flow control: received content is credited to the peer as the application reads it, 16 KiB ahead at most, not
+  when the body's reader first takes it. One read used to credit everything a stream held, so a reader that took one
+  byte and paused let the peer send a whole further window: a connection could hold a stream window (512 KiB by
+  default) per paused body beyond its connection window (768 KiB). Content of a stream that fails before its message is
+  complete (a reset by either side, a malformed message) is dropped at once instead of being held until the call ends.
+- HTTP/2: an exception out of the library's own code or out of an engine callback in one of a connection's loops ends
+  the connection as this side's error: `GOAWAY` `INTERNAL_ERROR`, and the calls fail with
+  `Http2Exception.ConnectionClosed(code = INTERNAL_ERROR, byPeer = false)` and the exception as the cause. It was
+  reported as a connection the peer or the network lost (`byPeer = true`), which a caller that repeats requests after a
+  loss acts on; on the timer's coroutine it was an uncaught exception (a crash on Android, the end of the process on
+  Kotlin/Native).
 
 ## [0.3.0-rc1] - 2026-12-08
 
