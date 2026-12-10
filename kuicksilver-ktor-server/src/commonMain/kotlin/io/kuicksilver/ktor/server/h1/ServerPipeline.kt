@@ -270,7 +270,7 @@ internal class H1RequestScope(
 
 /**
  * The largest request head (request line, header section, their line ends and any empty lines before it) the server
- * reads: 64 KiB, the default `maxFieldSectionSize` of our HTTP/3 server (`Http3Settings`), so both protocols take the
+ * reads by default (`http1 { maxRequestHeadSize }`): 64 KiB, the default `maxFieldSectionSize` of our HTTP/3 server (`Http3Settings`), so both protocols take the
  * same headers. Above it: 431 (RFC 6585 section 5). Comparable limits: Node.js 16 KiB, nginx 4 x 8 KiB buffers, Netty
  * and Tomcat 8 KiB, Go 1 MiB.
  */
@@ -501,15 +501,17 @@ internal fun requestFields(
     if (kept.isEmpty() && !dropUpgrade) return parsed
     // names() lists each spelling of a name (`X-A`, `x-a`), getAll() ignores case: one pass per name
     val seen = HashSet<String>()
+    // one look-up per value, whatever the number of kept values (their names are lower case already)
+    val keptAt = HashMap<Pair<String, Int>, String>(kept.size * 2)
+    for (k in kept) keptAt[k.name to k.occurrence] = k.value
     return HeadersBuilder()
         .apply {
             for (name in parsed.names()) {
                 if (!seen.add(name.lowercase())) continue
                 if (dropUpgrade && name.equals("Upgrade", ignoreCase = true)) continue
                 val values = parsed.getAll(name).orEmpty()
-                for ((index, value) in values.withIndex()) {
-                    append(name, kept.firstOrNull { it.name.equals(name, ignoreCase = true) && it.occurrence == index }?.value ?: value)
-                }
+                val lower = name.lowercase()
+                for ((index, value) in values.withIndex()) append(name, keptAt[lower to index] ?: value)
             }
         }.build()
 }
@@ -560,6 +562,10 @@ internal class MalformedRequestBody(
  *
  * [allowBareLf] (the engine's `http1 { allowBareLf }`) lets a bare LF end a line of a request head and of a trailer section (RFC
  * 9112 section 2.2 MAY); without it such a request gets 400 and the connection closes.
+ *
+ * A request head is at most [maxHeadBytes] long, its request line at most [maxLineBytes], and it has at most
+ * [maxFieldLines] field lines (the engine's `http1 { maxRequestHeadSize, maxRequestLineSize, maxFieldLines }`): 431 for the
+ * first and the last, 414 (or 501, for a method that long) for the line, and the connection closes.
  */
 @OptIn(InternalAPI::class)
 internal fun CoroutineScope.startH1Pipeline(
@@ -572,6 +578,8 @@ internal fun CoroutineScope.startH1Pipeline(
     sendTimeout: Duration = sendStallTimeout(timeout),
     newConnectionUntil: TimeMark? = null,
     allowBareLf: Boolean = false,
+    maxLineBytes: Int = MAX_REQUEST_LINE_BYTES,
+    maxFieldLines: Int = DEFAULT_MAX_FIELD_LINES,
     handler: suspend H1RequestScope.(request: Request) -> Unit,
 ): Job =
     launch(PipelineName) {
@@ -580,7 +588,8 @@ internal fun CoroutineScope.startH1Pipeline(
                 capacity = 3,
                 onUndeliveredElement = { response -> response.cancel(IOException("Response was not delivered")) },
             )
-        val input = HeadLimitedInput(connection.input, maxHeadBytes, allowBareLf = allowBareLf)
+        val input =
+            HeadLimitedInput(connection.input, maxHeadBytes, allowBareLf = allowBareLf, maxLineBytes = maxLineBytes, maxFieldLines = maxFieldLines)
         // completed when a request body timed out: the connection ends after that request
         val bodyTimedOut = Job()
         // responses handed to the writer and not yet written: the deadline of the next request head starts at zero

@@ -553,6 +553,9 @@ internal fun KuicksilverApplicationEngine.startTcp(
                                         allowBareLf = @OptIn(
                                             io.kuicksilver.annotations.DelicateKuicksilverApi::class,
                                         ) configuration.http1.allowBareLf,
+                                        maxHeadBytes = configuration.http1.maxRequestHeadSize,
+                                        maxLineBytes = configuration.http1.maxRequestLineSize,
+                                        maxFieldLines = configuration.http1.maxFieldLines,
                                     ) { request -> handleRequest(this, request, scheme, peer, authorityCheck, altSvc, proxy) }.join()
                                 } finally {
                                     // a client cut for not reading has had the stall deadline already: no second one for the close

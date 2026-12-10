@@ -34,9 +34,18 @@ internal class HeadLimitedInput(
     private val maxHeadBytes: Int,
     /** Whether a bare LF ends a line of a head or a trailer section (the engine's `http1 { allowBareLf }`, RFC 9112 section 2.2). */
     val allowBareLf: Boolean = false,
+    /** The longest request line (without its line end) of a head, at most [MAX_REQUEST_LINE_BYTES], which is the parser's. */
+    val maxLineBytes: Int = MAX_REQUEST_LINE_BYTES,
+    /** The most field lines of a head ([checkRequestHead]). */
+    val maxFieldLines: Int = DEFAULT_MAX_FIELD_LINES,
     /** Test hook: runs once a wait for body bytes under the body deadline returned, still inside the deadline. */
     private val bodyContentForTest: (suspend () -> Unit)? = null,
 ) : ByteReadChannel {
+    init {
+        require(maxLineBytes in 1..MAX_REQUEST_LINE_BYTES) { "maxLineBytes must be 1..$MAX_REQUEST_LINE_BYTES, was $maxLineBytes" }
+        require(maxFieldLines >= 0) { "maxFieldLines must not be negative, was $maxFieldLines" }
+    }
+
     /** The connection's input this reads from (tests tell their connection's hooks apart by it). */
     internal val sourceForTest: ByteReadChannel get() = source
 

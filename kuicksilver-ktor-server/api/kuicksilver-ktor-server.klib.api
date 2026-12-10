@@ -81,6 +81,15 @@ final class io.kuicksilver.ktor.server/Http1ServerConfig { // io.kuicksilver.kto
     final var allowBareLf // io.kuicksilver.ktor.server/Http1ServerConfig.allowBareLf|{}allowBareLf[0]
         final fun <get-allowBareLf>(): kotlin/Boolean // io.kuicksilver.ktor.server/Http1ServerConfig.allowBareLf.<get-allowBareLf>|<get-allowBareLf>(){}[0]
         final fun <set-allowBareLf>(kotlin/Boolean) // io.kuicksilver.ktor.server/Http1ServerConfig.allowBareLf.<set-allowBareLf>|<set-allowBareLf>(kotlin.Boolean){}[0]
+    final var maxFieldLines // io.kuicksilver.ktor.server/Http1ServerConfig.maxFieldLines|{}maxFieldLines[0]
+        final fun <get-maxFieldLines>(): kotlin/Int // io.kuicksilver.ktor.server/Http1ServerConfig.maxFieldLines.<get-maxFieldLines>|<get-maxFieldLines>(){}[0]
+        final fun <set-maxFieldLines>(kotlin/Int) // io.kuicksilver.ktor.server/Http1ServerConfig.maxFieldLines.<set-maxFieldLines>|<set-maxFieldLines>(kotlin.Int){}[0]
+    final var maxRequestHeadSize // io.kuicksilver.ktor.server/Http1ServerConfig.maxRequestHeadSize|{}maxRequestHeadSize[0]
+        final fun <get-maxRequestHeadSize>(): kotlin/Int // io.kuicksilver.ktor.server/Http1ServerConfig.maxRequestHeadSize.<get-maxRequestHeadSize>|<get-maxRequestHeadSize>(){}[0]
+        final fun <set-maxRequestHeadSize>(kotlin/Int) // io.kuicksilver.ktor.server/Http1ServerConfig.maxRequestHeadSize.<set-maxRequestHeadSize>|<set-maxRequestHeadSize>(kotlin.Int){}[0]
+    final var maxRequestLineSize // io.kuicksilver.ktor.server/Http1ServerConfig.maxRequestLineSize|{}maxRequestLineSize[0]
+        final fun <get-maxRequestLineSize>(): kotlin/Int // io.kuicksilver.ktor.server/Http1ServerConfig.maxRequestLineSize.<get-maxRequestLineSize>|<get-maxRequestLineSize>(){}[0]
+        final fun <set-maxRequestLineSize>(kotlin/Int) // io.kuicksilver.ktor.server/Http1ServerConfig.maxRequestLineSize.<set-maxRequestLineSize>|<set-maxRequestLineSize>(kotlin.Int){}[0]
 }
 
 final class io.kuicksilver.ktor.server/Http2ServerConfig { // io.kuicksilver.ktor.server/Http2ServerConfig|null[0]

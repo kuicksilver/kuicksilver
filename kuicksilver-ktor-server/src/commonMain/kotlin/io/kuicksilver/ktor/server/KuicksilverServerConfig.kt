@@ -460,6 +460,54 @@ public class Http1ServerConfig internal constructor() {
     @DelicateKuicksilverApi
     @SecuritySensitive
     public var allowBareLf: Boolean = false
+
+    /**
+     * The largest HTTP/1.1 request head the server reads, in bytes: the request line, the field lines, their line ends and
+     * any empty lines before the request line. A larger head gets `431 Request Header Fields Too Large` (RFC 6585 section
+     * 5) and the connection closes. 65,536 by default, the default `maxFieldSectionSize` of `http2 { settings { } }` and
+     * `http3 { settings { } }`: an application that raises those for large cookies or tokens raises this one with them. A
+     * connection holds up to this many bytes while its head arrives. One line of a head, the request line or a field line,
+     * is at most 8,192 bytes whatever this says (the limit of Ktor's parser; see [maxRequestLineSize]). 1,024..1,048,576.
+     *
+     * @throws IllegalArgumentException when set outside 1,024..1,048,576.
+     */
+    @SecuritySensitive
+    public var maxRequestHeadSize: Int = 65_536
+        set(value) {
+            require(value in 1_024..1_048_576) { "http1 { maxRequestHeadSize } must be 1024..1048576, was $value" }
+            field = value
+        }
+
+    /**
+     * The longest HTTP/1.1 request line the server parses, in bytes without its line end. A longer one gets `414 URI Too
+     * Long` (RFC 9112 section 3: the server MUST respond with 414 to a request-target longer than any it parses), or 501
+     * when its method alone is that long, and the connection closes. 8,192 by default, which is also the most: Ktor's
+     * request parser reads no line longer than that, so this option only lowers the limit. 256..8,192.
+     *
+     * @throws IllegalArgumentException when set outside 256..8,192.
+     */
+    @SecuritySensitive
+    public var maxRequestLineSize: Int = 8_192
+        set(value) {
+            require(value in 256..8_192) { "http1 { maxRequestLineSize } must be 256..8192, was $value" }
+            field = value
+        }
+
+    /**
+     * The most field lines an HTTP/1.1 request head may have. A head with more gets `431 Request Header Fields Too Large`
+     * (RFC 6585 section 5; RFC 9110 section 5.4: a server that receives a set of fields larger than it wishes to process
+     * MUST respond with an appropriate 4xx) and the connection closes. 100 by default, as Apache httpd and Tomcat; a
+     * browser sends a few dozen. The work a head costs grows with the number of its lines faster than with its bytes, so
+     * [maxRequestHeadSize] alone does not bound it: raise this only as far as the clients need. 1..1,000.
+     *
+     * @throws IllegalArgumentException when set outside 1..1,000.
+     */
+    @SecuritySensitive
+    public var maxFieldLines: Int = 100
+        set(value) {
+            require(value in 1..1_000) { "http1 { maxFieldLines } must be 1..1000, was $value" }
+            field = value
+        }
 }
 
 /**

@@ -92,6 +92,9 @@ public object EngineMain {
             "kuicksilver.connector.proxyProtocol.headerTimeout",
             "kuicksilver.connector.proxyProtocol.maxHeaderSize",
             "kuicksilver.http1.allowBareLf",
+            "kuicksilver.http1.maxRequestHeadSize",
+            "kuicksilver.http1.maxRequestLineSize",
+            "kuicksilver.http1.maxFieldLines",
             "kuicksilver.http2.enabled",
             "kuicksilver.http2.repeatOffenderPenalty",
             "kuicksilver.http3.enabled",
@@ -254,6 +257,9 @@ public object EngineMain {
         }
         deploymentProxyProtocol = parseProxyProtocol(config, k)
         k.boolean("kuicksilver.http1.allowBareLf") { http1.allowBareLf = it }
+        k.int("kuicksilver.http1.maxRequestHeadSize") { http1.maxRequestHeadSize = it }
+        k.int("kuicksilver.http1.maxRequestLineSize") { http1.maxRequestLineSize = it }
+        k.int("kuicksilver.http1.maxFieldLines") { http1.maxFieldLines = it }
         k.boolean("kuicksilver.http2.enabled") { http2.enabled = it }
         k.durationOrOff("kuicksilver.http2.repeatOffenderPenalty") { http2.repeatOffenderPenalty = it }
         k.boolean("kuicksilver.http3.enabled") { http3.enabled = it }

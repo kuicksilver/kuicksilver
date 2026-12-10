@@ -32,10 +32,24 @@ class H1PipelineHeadLimitTest {
         val job: Job,
     )
 
-    private fun TestScope.pipeline(handler: suspend H1RequestScope.(Request) -> Unit = { respondOk(it) }): Conn {
+    private fun TestScope.pipeline(
+        maxHeadBytes: Int = MAX_REQUEST_HEAD_BYTES,
+        maxLineBytes: Int = MAX_REQUEST_LINE_BYTES,
+        maxFieldLines: Int = DEFAULT_MAX_FIELD_LINES,
+        handler: suspend H1RequestScope.(Request) -> Unit = { respondOk(it) },
+    ): Conn {
         val toServer = ByteChannel()
         val fromServer = ByteChannel()
-        val job = backgroundScope.startH1Pipeline(H1Connection(toServer, fromServer, null, null), 45.seconds, 30.seconds, handler = handler)
+        val job =
+            backgroundScope.startH1Pipeline(
+                H1Connection(toServer, fromServer, null, null),
+                45.seconds,
+                30.seconds,
+                maxHeadBytes = maxHeadBytes,
+                maxLineBytes = maxLineBytes,
+                maxFieldLines = maxFieldLines,
+                handler = handler,
+            )
         return Conn(toServer, fromServer, job)
     }
 
@@ -66,7 +80,7 @@ class H1PipelineHeadLimitTest {
     /** Megabytes of header fields are refused after the limit, not buffered. */
     @Test fun negative_hugeHeaderSectionGets431() =
         runTest {
-            val c = pipeline()
+            val c = pipeline(maxFieldLines = 1_000) // 525 lines of 8 KiB: the bytes are what refuses them
             val response = exchange(c, headOfSize(4 * 1024 * 1024))
             assertTrue(response.startsWith("HTTP/1.1 431 "), response.take(200))
         }
@@ -119,6 +133,93 @@ class H1PipelineHeadLimitTest {
         runTest {
             val c = pipeline()
             assertEquals(OK, exchange(c, headOfSize(MAX_REQUEST_HEAD_BYTES, close = true)))
+        }
+
+    /**
+     * The number of field lines is bounded apart from their bytes (RFC 9110 section 5.4; 431, RFC 6585 section 5): a head
+     * of thousands of short lines fits the byte limit many times over. It is refused when the line over the limit arrives:
+     * the handler never runs, and the request after it is not served.
+     */
+    @Test fun negative_headWithTooManyFieldLinesGets431() =
+        runTest {
+            var handled = 0
+            val c =
+                pipeline {
+                    handled++
+                    respondOk(it)
+                }
+            val head = "GET / HTTP/1.1\r\nHost: s\r\n" + "a:x\r\n".repeat(13_101) + "\r\n"
+            assertTrue(head.length <= MAX_REQUEST_HEAD_BYTES, "inside the byte limit: ${head.length}")
+            val response = exchange(c, head + "GET /next HTTP/1.1\r\nHost: s\r\n\r\n")
+            assertTrue(response.startsWith("HTTP/1.1 431 Request Header Fields Too Large\r\n"), response.take(200))
+            assertTrue(response.contains("\r\nConnection: close\r\n"), response)
+            assertEquals(1, Regex("HTTP/1.1 ").findAll(response).count(), "the request after the refused head was served: $response")
+            assertEquals(0, handled, "no handler for a refused head")
+        }
+
+    /** Exactly the limit is served (Host counts as a line); one line more is 431, whatever the names and however short the head. */
+    @Test fun fieldLinesAtTheLimitAreServed() =
+        runTest {
+            fun head(lines: Int) = "GET / HTTP/1.1\r\nHost: s\r\n" + (2..lines).joinToString("") { "X-$it: v\r\n" } + "Connection: close\r\n\r\n"
+            // Host, X-2..X-99 and Connection: 100 lines
+            assertEquals(OK, exchange(pipeline(), head(DEFAULT_MAX_FIELD_LINES - 1)))
+            val over = exchange(pipeline(), head(DEFAULT_MAX_FIELD_LINES))
+            assertTrue(over.startsWith("HTTP/1.1 431 "), over.take(200))
+            // a configured limit: 3 lines pass, 4 do not; and 0 field lines are always fine
+            assertEquals(OK, exchange(pipeline(maxFieldLines = 3), head(2)))
+            assertTrue(exchange(pipeline(maxFieldLines = 3), head(3)).startsWith("HTTP/1.1 431 "))
+            assertTrue(exchange(pipeline(maxFieldLines = 1), "GET / HTTP/1.0\r\n\r\n").startsWith("HTTP/1.1 200 "))
+        }
+
+    /** The refusal does not wait for the rest of the head: the line over the limit is enough, with the head still open. */
+    @Test fun negative_tooManyFieldLinesAreRefusedBeforeTheHeadEnds() =
+        runTest {
+            val c = pipeline(maxFieldLines = 2)
+            backgroundScope.launch {
+                c.toServer.writeStringUtf8("GET / HTTP/1.1\r\nHost: s\r\nA: 1\r\nB: 2\r\n") // no empty line, and the client stays
+                c.toServer.flush()
+            }
+            advanceTimeBy(1.seconds)
+            val response = c.fromServer.readBuffer().readString()
+            assertTrue(response.startsWith("HTTP/1.1 431 "), response.take(200))
+        }
+
+    /** An empty line before the request line, and the head's own empty line, are no field lines. */
+    @Test fun emptyLinesDoNotCountAsFieldLines() =
+        runTest {
+            assertEquals(OK, exchange(pipeline(maxFieldLines = 2), "\r\n\r\nGET / HTTP/1.1\r\nHost: s\r\nConnection: close\r\n\r\n"))
+        }
+
+    /** The limit is per head: the lines of the request before do not count against the next one. */
+    @Test fun fieldLinesDoNotCountAgainstTheNextHead() =
+        runTest {
+            val one = "GET / HTTP/1.1\r\nHost: s\r\nA: 1\r\n\r\n"
+            val last = "GET / HTTP/1.1\r\nHost: s\r\nConnection: close\r\n\r\n"
+            assertEquals(OK + OK + OK, exchange(pipeline(maxFieldLines = 2), one + one + last))
+        }
+
+    /** `http1 { maxRequestHeadSize }` and `maxRequestLineSize`: the configured limits decide, in both directions. */
+    @Test fun configuredHeadAndLineLimitsDecide() =
+        runTest {
+            // a smaller head limit: 2 KiB pass, one byte more is 431
+            assertEquals(OK, exchange(pipeline(maxHeadBytes = 2_048), headOfSize(2_048, close = true)))
+            assertTrue(exchange(pipeline(maxHeadBytes = 2_048), headOfSize(2_049)).startsWith("HTTP/1.1 431 "))
+            // a larger one: 128 KiB, in lines under 8 KiB each
+            assertEquals(OK, exchange(pipeline(maxHeadBytes = 131_072), headOfSize(131_072, close = true)))
+            assertTrue(exchange(pipeline(maxHeadBytes = 131_072), headOfSize(131_073)).startsWith("HTTP/1.1 431 "))
+            // a shorter request line: 300 bytes pass, 301 are 414; a method that long is 501
+            val line = "GET /" + "a".repeat(300 - "GET / HTTP/1.1".length) + " HTTP/1.1"
+            assertEquals(300, line.length)
+            assertEquals(OK, exchange(pipeline(maxLineBytes = 300), "$line\r\nHost: s\r\nConnection: close\r\n\r\n"))
+            val long = exchange(pipeline(maxLineBytes = 300), "${line.replace("/a", "/aa")}\r\nHost: s\r\n\r\n")
+            assertTrue(long.startsWith("HTTP/1.1 414 URI Too Long\r\n"), long.take(200))
+            val method = exchange(pipeline(maxLineBytes = 300), "G".repeat(400) + " / HTTP/1.1\r\nHost: s\r\n\r\n")
+            assertTrue(method.startsWith("HTTP/1.1 501 "), method.take(200))
+            // the line limit is the request line's: a field line longer than it is served
+            assertEquals(
+                OK,
+                exchange(pipeline(maxLineBytes = 300), "GET / HTTP/1.1\r\nHost: s\r\nX: ${"v".repeat(2_000)}\r\nConnection: close\r\n\r\n"),
+            )
         }
 
     /** The limit is per head: a large body before the next head does not count against it. */

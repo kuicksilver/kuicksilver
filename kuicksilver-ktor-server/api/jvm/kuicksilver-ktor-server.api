@@ -24,7 +24,13 @@ public final class io/kuicksilver/ktor/server/H2cMode : java/lang/Enum {
 
 public final class io/kuicksilver/ktor/server/Http1ServerConfig {
 	public final fun getAllowBareLf ()Z
+	public final fun getMaxFieldLines ()I
+	public final fun getMaxRequestHeadSize ()I
+	public final fun getMaxRequestLineSize ()I
 	public final fun setAllowBareLf (Z)V
+	public final fun setMaxFieldLines (I)V
+	public final fun setMaxRequestHeadSize (I)V
+	public final fun setMaxRequestLineSize (I)V
 }
 
 public final class io/kuicksilver/ktor/server/Http2ServerConfig {

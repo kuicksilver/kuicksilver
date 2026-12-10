@@ -443,6 +443,9 @@ start with a PROXY protocol header (v1 or v2) from one of the trusted sources, b
 | Option | Type | Default | Since | Status | 🔒 | Description |
 |---|---|---|---|---|---|---|
 | `allowBareLf` | `Boolean` | `false` | 0.3.0 | delicate | 🔒 | let a bare LF (no CR before it) end a line of an HTTP/1.1 request head or trailer section (RFC 9112 section 2.2 MAY); by default such a request gets 400 and the connection closes, since a proxy in front that reads the LF as part of a line would frame the request otherwise (section 11.2) |
+| `maxRequestHeadSize` | `Int` | `65_536` | 0.3.0 | stable | 🔒 | the largest HTTP/1.1 request head in bytes (request line, field lines, line ends); a larger one gets 431 and the connection closes; 1,024..1,048,576. Raise it together with `maxFieldSectionSize` of `http2 { settings { } }` and `http3 { settings { } }`; one line is at most 8,192 bytes whatever this says |
+| `maxRequestLineSize` | `Int` | `8_192` | 0.3.0 | stable | 🔒 | the longest HTTP/1.1 request line in bytes; a longer one gets 414 (501 when the method alone is that long) and the connection closes; 256..8,192, and 8,192 is the most the parser reads, so this only lowers the limit |
+| `maxFieldLines` | `Int` | `100` | 0.3.0 | stable | 🔒 | the most field lines of an HTTP/1.1 request head; a head with more gets 431 and the connection closes; 1..1,000 |
 
 ### `configure { http2 { } }`
 
@@ -608,6 +611,9 @@ and a key of 0.2.x or of an earlier 0.3.0 snapshot names the key that replaced i
 | `kuicksilver.connector.proxyProtocol.headerTimeout` | a duration | 5 s | 0.3.0 | `proxyProtocol { headerTimeout }`; needs `trustedSources` |
 | `kuicksilver.connector.proxyProtocol.maxHeaderSize` | bytes, 232..65 551 | 4096 | 0.3.0 | `proxyProtocol { maxHeaderSize }`; needs `trustedSources` |
 | `kuicksilver.http1.allowBareLf` | `true`/`false` | `false` | 0.3.0 | `http1 { allowBareLf }` |
+| `kuicksilver.http1.maxRequestHeadSize` | bytes, 1024..1 048 576 | 65 536 | 0.3.0 | `http1 { maxRequestHeadSize }` |
+| `kuicksilver.http1.maxRequestLineSize` | bytes, 256..8192 | 8192 | 0.3.0 | `http1 { maxRequestLineSize }` |
+| `kuicksilver.http1.maxFieldLines` | 1..1000 | 100 | 0.3.0 | `http1 { maxFieldLines }` |
 | `kuicksilver.http2.enabled` | `true`/`false` | `true` | 0.3.0 | `http2 { enabled }` |
 | `kuicksilver.http2.repeatOffenderPenalty` | a duration, or `off` | `off` | 0.3.0 | `http2 { repeatOffenderPenalty }` |
 | `kuicksilver.http3.enabled` | `true`/`false` | `true` | 0.3.0 | `http3 { enabled }` |

@@ -25,6 +25,14 @@ internal class KeptFieldValue(
 internal const val MAX_REQUEST_LINE_BYTES: Int = 8_192
 
 /**
+ * The most field lines a request head has by default (`http1 { maxFieldLines }`): 100, as Apache httpd
+ * (`LimitRequestFields`) and Tomcat (`maxHeaderCount`); HAProxy takes 101, Node.js 2,000. A browser sends a few dozen.
+ * Above it: 431 (RFC 6585 section 5). The byte limit alone does not bound the work of a head: the cost of looking a name
+ * up grows with the number of lines, not with their bytes.
+ */
+internal const val DEFAULT_MAX_FIELD_LINES: Int = 100
+
+/**
  * A request head the server refuses before Ktor's parser sees it: [status] with [reason], then the connection closes; a
  * 301 carries the [location] to send, a refusal with a [body] sends it as `text/plain`.
  */
@@ -47,10 +55,13 @@ internal const val VERSION_NOT_SUPPORTED_BODY: String =
 
 /**
  * Checks the request head at the start of [this] input (empty lines before it already skipped) before Ktor's parser reads
- * it, and throws [RequestHeadRefused] for one the server refuses. A request line longer than [MAX_REQUEST_LINE_BYTES]
- * is a request-target longer than the server parses: 414 (RFC 9112 section 3: the server MUST respond with 414), or a
+ * it, and throws [RequestHeadRefused] for one the server refuses. A request line longer than
+ * [HeadLimitedInput.maxLineBytes] is a request-target longer than the server parses: 414 (RFC 9112 section 3: the server MUST respond with 414), or a
  * method longer than any the server implements (501), see [refuseLongLine]. The request line itself is checked by
- * [checkRequestLine] as soon as it is there, the field lines by [checkFieldSection] once the whole head is. A 301 the
+ * [checkRequestLine] as soon as it is there, the field lines by [checkFieldSection] once the whole head is; a head with
+ * more field lines than [HeadLimitedInput.maxFieldLines] is refused with 431 (RFC 9110 section 5.4: a server that receives
+ * a set of fields larger than it wishes to process MUST respond with an appropriate 4xx; RFC 6585 section 5) as soon as
+ * the line over the limit is there, before anything looks at the lines. A 301 the
  * target earned goes out only after that, and only when the head's Host and framing fields are valid too (their
  * refusal wins, see [RequestFraming.of]). A line ends with CRLF; a bare LF ends one only with [HeadLimitedInput.allowBareLf]
  * (RFC 9112 section 2.2 MAY), else 400. Returns without a verdict when the input ends or the head limit is reached
@@ -66,15 +77,17 @@ internal suspend fun HeadLimitedInput.checkRequestHead() {
     var redirect: String? = null
     var http10 = false
     val headScan = HeadMethodScan()
+    val maxLine = maxLineBytes
+    var fieldLines = 0
     while (true) {
         if (fieldsStart < 0 && !headScan.decided) {
             headScan.update(buffer)
             headMethod = headScan.head
         }
-        val limit = if (fieldsStart < 0) minOf(buffer.size, MAX_REQUEST_LINE_BYTES + 2L) else buffer.size
+        val limit = if (fieldsStart < 0) minOf(buffer.size, maxLine + 2L) else buffer.size
         val lf = if (scanned < limit) buffer.indexOf(LF_BYTE, scanned, limit) else -1L
         if (lf < 0) {
-            if (fieldsStart < 0 && buffer.size >= MAX_REQUEST_LINE_BYTES + 2L) refuseLongLine(buffer)
+            if (fieldsStart < 0 && buffer.size >= maxLine + 2L) refuseLongLine(buffer, maxLine)
             scanned = limit
             if (!awaitContent((buffer.size + 1).toInt())) {
                 // the head ended or outgrew its limit before its end: the parser reports that, but never gets a target
@@ -88,7 +101,7 @@ internal suspend fun HeadLimitedInput.checkRequestHead() {
         // RFC 9112 section 2.2: a bare LF is a line end only where the server allows it (`http1 { allowBareLf }`)
         if (end == lf && !allowBareLf) refuse("A bare LF ends a line of the request head (RFC 9112 section 2.2)")
         if (fieldsStart < 0) {
-            if (end > MAX_REQUEST_LINE_BYTES) refuseLongLine(buffer)
+            if (end > maxLine) refuseLongLine(buffer, maxLine)
             val line = buffer.peek().readByteArray(end.toInt())
             val checkedLine = checkRequestLine(line)
             val minor = checkedLine.minor
@@ -120,6 +133,12 @@ internal suspend fun HeadLimitedInput.checkRequestHead() {
             for (colon in checked.emptyPortColons) replaceBufferedByte(fieldsStart + colon, SP_BYTE)
             keptFieldValues = checked.keptValues
             return
+        } else if (++fieldLines > maxFieldLines) {
+            throw RequestHeadRefused(
+                431,
+                "Request Header Fields Too Large",
+                "The request head has more than $maxFieldLines field lines",
+            )
         }
         lineStart = lf + 1
         scanned = lf + 1
@@ -503,16 +522,19 @@ internal fun unicodeSpaceLength(
 }
 
 /**
- * The answer to a request line longer than [MAX_REQUEST_LINE_BYTES]: 501 when its method alone is that long (RFC 9112
+ * The answer to a request line longer than [maxLine] bytes: 501 when its method alone is that long (RFC 9112
  * section 3: a server that receives a method longer than any that it implements SHOULD respond with 501), 414 when a
  * method and its SP start it, so the request-target is what is too long (section 3: MUST respond with 414), else
  * 400 (not a request line).
  */
-private fun refuseLongLine(buffer: kotlinx.io.Buffer): Nothing {
+private fun refuseLongLine(
+    buffer: kotlinx.io.Buffer,
+    maxLine: Int,
+): Nothing {
     var i = 0L
     while (i < buffer.size && isTcharByte(buffer[i])) i++
-    val message = "The request line is longer than $MAX_REQUEST_LINE_BYTES bytes"
-    if (i > MAX_REQUEST_LINE_BYTES) throw RequestHeadRefused(501, "Not Implemented", message)
+    val message = "The request line is longer than $maxLine bytes"
+    if (i > maxLine) throw RequestHeadRefused(501, "Not Implemented", message)
     if (i > 0 && i < buffer.size && buffer[i] == SP_BYTE) throw RequestHeadRefused(414, "URI Too Long", message)
     throw RequestHeadRefused(400, "Bad Request", message)
 }

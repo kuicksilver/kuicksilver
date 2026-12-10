@@ -60,6 +60,9 @@ class ServerConfigMappingTest {
         assertNull(c.tls.keylog)
         assertEquals(45.seconds, c.tcp.idleTimeout)
         assertEquals(false, c.http1.allowBareLf)
+        assertEquals(65_536, c.http1.maxRequestHeadSize)
+        assertEquals(8_192, c.http1.maxRequestLineSize)
+        assertEquals(100, c.http1.maxFieldLines)
         assertEquals(true, c.http2.enabled, "on by default since 0.3.0")
         assertNull(c.http2.repeatOffenderPenalty)
         assertEquals(true, c.http3.enabled)
@@ -521,10 +524,48 @@ class ServerConfigMappingTest {
         assertEquals(listOf("192.0.2.7"), tls.proxyProtocol!!.trustedSources)
     }
 
+    /** The HTTP/1.1 head limits take values of their ranges only: a limit set to nothing, or past what the parser reads, is refused. */
+    @Test fun negative_http1HeadLimitsOutOfRangeAreRefused() {
+        for (bad in listOf(0, -1, 1_023, 1_048_577, Int.MAX_VALUE)) {
+            assertFailsWith<IllegalArgumentException>("maxRequestHeadSize = $bad") { config { http1 { maxRequestHeadSize = bad } } }
+        }
+        for (bad in listOf(0, -1, 255, 8_193, Int.MAX_VALUE)) {
+            assertFailsWith<IllegalArgumentException>("maxRequestLineSize = $bad") { config { http1 { maxRequestLineSize = bad } } }
+        }
+        for (bad in listOf(0, -1, 1_001, Int.MAX_VALUE)) {
+            assertFailsWith<IllegalArgumentException>("maxFieldLines = $bad") { config { http1 { maxFieldLines = bad } } }
+        }
+        val edges =
+            config {
+                http1 {
+                    maxRequestHeadSize = 1_024
+                    maxRequestLineSize = 256
+                    maxFieldLines = 1
+                }
+            }
+        assertEquals(1_024, edges.http1.maxRequestHeadSize)
+        assertEquals(1, edges.http1.maxFieldLines)
+        val top =
+            config {
+                http1 {
+                    maxRequestHeadSize = 1_048_576
+                    maxRequestLineSize = 8_192
+                    maxFieldLines = 1_000
+                }
+            }
+        assertEquals(1_048_576, top.http1.maxRequestHeadSize)
+        assertEquals(1_000, top.http1.maxFieldLines)
+    }
+
     @Test fun tcpAndWebSocketOptionsReachTheConfiguration() {
         val c =
             config {
-                http1 { allowBareLf = true }
+                http1 {
+                    allowBareLf = true
+                    maxRequestHeadSize = 131_072
+                    maxRequestLineSize = 4_096
+                    maxFieldLines = 250
+                }
                 tcp {
                     idleTimeout = 2.minutes
                     maxConnections = 5
@@ -537,6 +578,9 @@ class ServerConfigMappingTest {
             }
         assertEquals(2.minutes, c.tcp.idleTimeout)
         assertEquals(true, c.http1.allowBareLf)
+        assertEquals(131_072, c.http1.maxRequestHeadSize)
+        assertEquals(4_096, c.http1.maxRequestLineSize)
+        assertEquals(250, c.http1.maxFieldLines)
         assertEquals(5, c.tcp.maxConnections)
         assertEquals(2, c.tcp.maxConnectionsPerIp)
         assertEquals(false, c.webSockets.overHttp2)
