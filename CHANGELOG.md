@@ -76,6 +76,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   within its credit failed the connection with INTERNAL_ERROR. `maxConnectionWindow` keeps its bound of 2^60.
 - QUIC server: an Initial packet whose Source Connection ID differs from the one of the connection's first Initial is
   discarded (RFC 9000 section 7.2 MUST); it was decrypted and processed.
+- QUIC: a client connection made from an endpoint that also has a server configuration (every endpoint of several
+  loops) acts on a Version Negotiation packet. The endpoint dropped all such packets, so the connection neither
+  restarted in a version the server offers nor failed with `ConnectionLost.VersionNegotiation`; it ended by the
+  handshake timeout.
 - QUIC: an ACK frame with more ranges than its packet has room for carries the most recent ranges that fit (RFC 9000
   section 13.2.3). It was left out whole, so beside a large Initial token a client could send Initial packets of
   padding alone, acknowledging nothing; a packet with nothing to carry is no longer built.

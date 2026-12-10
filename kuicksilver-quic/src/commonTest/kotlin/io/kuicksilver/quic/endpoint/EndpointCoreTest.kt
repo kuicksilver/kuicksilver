@@ -20,6 +20,7 @@ import io.kuicksilver.quic.PacketBatch
 import io.kuicksilver.quic.QuicClientConfig
 import io.kuicksilver.quic.QuicConfig
 import io.kuicksilver.quic.QuicEndpointConfig
+import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicLbConfig
 import io.kuicksilver.quic.QuicServerConfig
 import io.kuicksilver.quic.TimeMark
@@ -450,6 +451,86 @@ class EndpointCoreTest {
         assertEquals(0, srv.connectionCount)
     }
 
+    /** A Version Negotiation packet for [initial] (a client's Initial datagram) that offers [versions]. */
+    private fun versionNegotiationFor(
+        initial: ByteArray,
+        vararg versions: Int,
+    ): ByteArray {
+        val b = PacketBuffer.of(initial)
+        val out = PacketBuffer.allocate(1200)
+        try {
+            val v =
+                io.kuicksilver.quic.wire
+                    .PacketHeaderView()
+            check(
+                io.kuicksilver.quic.wire.PacketHeaderCodec
+                    .parse(b, 0, initial.size, 8, v),
+            )
+            val n =
+                io.kuicksilver.quic.wire.VersionNegotiationPacket
+                    .write(out, b, v.scidOff, v.scidLen, b, v.dcidOff, v.dcidLen, versions, 0x12, 1200)
+            return out.toByteArray(n)
+        } finally {
+            b.close()
+            out.close()
+        }
+    }
+
+    /**
+     * RFC 9000 section 6.2: a client that receives a Version Negotiation packet for its connection acts on it. An endpoint
+     * with a server configuration (every endpoint of several loops has one) dropped every such packet before it looked for
+     * the connection, so its client connections neither restarted in a version the server offers (RFC 9368 section 2.1)
+     * nor failed with what the server supports: they ran into the handshake timeout.
+     */
+    @Test fun aClientConnectionOfAServerEndpointActsOnVersionNegotiation() {
+        val ep = server()
+        val c = ep.connect(clientConfig(quicConfig { versions = listOf(VersionProfile.V2, VersionProfile.V1) }), a2, now)
+        assertEquals(VersionProfile.V2, c.version)
+        val initial = firstInitial(c)
+        assertSame(c, feed(ep, versionNegotiationFor(initial, 0x00000001), a2), "the packet reaches the connection its DCID names")
+        assertEquals(VersionProfile.V1, c.version, "the client restarted in the version the server offers")
+        assertNull(c.closedReason)
+        assertEquals(0, stateless(ep).size, "and the endpoint answers nothing")
+
+        // none of the client's versions offered: the connection fails with the versions the server named
+        val ep2 = server()
+        val c2 = ep2.connect(clientConfig(), a2, now)
+        assertSame(c2, feed(ep2, versionNegotiationFor(firstInitial(c2), 0x0a0a0a0a), a2))
+        val reason = assertIs<QuicException.ConnectionLost.VersionNegotiation>(c2.closedReason)
+        assertEquals(listOf(0x0a0a0a0a), reason.offered)
+    }
+
+    /** A Version Negotiation packet that names no connection of the endpoint is dropped, with a server configuration or without. */
+    @Test fun negative_versionNegotiationForNoConnectionIsDropped() {
+        for (ep in listOf(server(), clientEndpoint())) {
+            val c = ep.connect(clientConfig(), a2, now)
+            val initial = firstInitial(c)
+            val vn = versionNegotiationFor(initial, 0x0a0a0a0a)
+            vn[6] = (vn[6].toInt() xor 0x55).toByte() // another DCID: nobody's, although its SCID is the client's original DCID
+            val dropped = ep.stats.datagramsDroppedStateless
+            assertNull(feed(ep, vn, a2))
+            assertEquals(dropped + 1, ep.stats.datagramsDroppedStateless)
+            assertNull(c.closedReason, "the connection is untouched")
+            assertEquals(1, ep.connectionCount)
+            assertTrue(stateless(ep).isEmpty())
+        }
+    }
+
+    /** A server connection ignores a Version Negotiation packet addressed to it (only a client acts on one). */
+    @Test fun negative_aServerConnectionIgnoresVersionNegotiation() {
+        val srv = server()
+        val c = clientEndpoint().connect(clientConfig(), a2, now)
+        val s = feed(srv, firstInitial(c), a1)!!
+        // DCID: the server connection's own ID; SCID: anything
+        val cid = s.localCid.toByteArray()
+        val vn = byteArrayOf(0x80.toByte(), 0, 0, 0, 0, cid.size.toByte()) + cid + byteArrayOf(8) + ByteArray(8) + byteArrayOf(0, 0, 0, 1)
+        val version = s.version
+        feed(srv, vn, a1)
+        assertEquals(version, s.version)
+        assertNull(s.closedReason)
+        assertEquals(1, srv.connectionCount)
+    }
+
     @Test fun shortHeaderUnknownDcidDropped() {
         val srv = server()
         val d = ByteArray(100) { 0x40 }
@@ -729,6 +810,25 @@ class EndpointCoreTest {
         } finally {
             b.close()
         }
+    }
+
+    /**
+     * In a group the kernel may hash a server's Version Negotiation packet onto another loop's socket than the client
+     * connection's: that loop names the owner by the packet's DCID, as for the server's Initial, and the owner's connection
+     * acts on it.
+     */
+    @Test fun groupClientConnectionGetsItsVersionNegotiationFromAnotherLoop() {
+        val loop0 = groupLoop(0)
+        val loop1 = groupLoop(1)
+        val c = loop1.connect(clientConfig(quicConfig { versions = listOf(VersionProfile.V2, VersionProfile.V1) }), a2, now)
+        val vn = versionNegotiationFor(firstInitial(c), 0x00000001)
+        val dropped = loop0.stats.datagramsDroppedStateless
+        assertNull(feed(loop0, vn, a2), "loop 0 has no such connection")
+        assertEquals(dropped, loop0.stats.datagramsDroppedStateless, "it is not dropped there: the group forwards it")
+        assertEquals(1, owner(loop0, vn), "loop 0 names loop 1 as the owner")
+        assertSame(c, feed(loop1, vn, a2))
+        assertEquals(VersionProfile.V1, c.version, "the client restarted in the offered version")
+        assertEquals(-1, owner(loop1, vn), "on its own loop there is nowhere to forward to")
     }
 
     /**

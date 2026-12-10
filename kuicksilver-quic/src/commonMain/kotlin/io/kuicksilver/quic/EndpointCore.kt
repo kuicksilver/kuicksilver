@@ -664,16 +664,16 @@ public class EndpointCore internal constructor(
 
     /**
      * The loop that owns the connection a datagram belongs to, from its DCID in our format ([CidRoute.ownerLoop]: the routing
-     * byte, or with a QUIC-LB configuration the loop the ID hashes to), or -1: Version Negotiation, a client endpoint, a DCID
+     * byte, or with a QUIC-LB configuration the loop the ID hashes to), or -1: a client endpoint, a DCID
      * not in our format, or a long header naming this loop or no loop of the group (an Initial is then admitted where it lands). The endpoint runtime forwards a datagram whose owner is another
      * loop: a flow the kernel hashed onto this socket after a rebind, or the answer to a group's client connection ([connect]),
-     * which the kernel hashes onto any loop's socket from the first Initial on.
+     * which the kernel hashes onto any loop's socket from the first Initial on, a Version Negotiation packet included.
      */
     public fun ownerLoop(
         data: PacketBuffer,
         length: Int,
     ): Int {
-        if (config.server == null || !PacketHeaderCodec.parse(data, 0, length, cidLength, hv) || hv.isVersionNegotiation) return -1
+        if (config.server == null || !PacketHeaderCodec.parse(data, 0, length, cidLength, hv)) return -1
         val owner = route.ownerLoop(data, hv.dcidOff, hv.dcidLen)
         if (hv.type != PacketType.OneRtt) return if (routedElsewhere(owner)) owner else -1
         return owner
@@ -735,10 +735,8 @@ public class EndpointCore internal constructor(
             droppedUndecryptable++
             return null
         }
-        if (hv.isVersionNegotiation && config.server != null) {
-            droppedStateless++
-            return null
-        } // a server never acts on Version Negotiation
+        // a Version Negotiation packet goes to the connection its DCID names, like any packet: a client connection acts on it
+        // (RFC 9000 section 6.2), also on an endpoint that has a server configuration; a server connection ignores it
         registry.lookup(data, hv.dcidOff, hv.dcidLen)?.let {
             deliver(it, data, length, from, ecn, now, socket)
             return it
@@ -758,11 +756,10 @@ public class EndpointCore internal constructor(
             return null
         }
         if (hv.isVersionNegotiation) {
-            connections.firstOrNull { it.odcid.contentEquals(data, hv.scidOff, hv.scidLen) }?.let {
-                deliver(it, data, length, from, ecn, now)
-                return it
-            }
-            droppedStateless++
+            // for no connection here: nothing acts on it (section 6.2 has a client take one only for its own connection
+            // IDs, and no server answers one). In a group it may be another loop's client connection's: the group forwards
+            // it by its DCID (ownerLoop), and that loop counts it if it is nobody's
+            if (!(grouped && routedElsewhere(route.ownerLoop(data, hv.dcidOff, hv.dcidLen)))) droppedStateless++
             return null
         }
         // RFC 9000 section 10.3: an unknown DCID is either a Stateless Reset for one of our connections to that peer (any header
