@@ -1870,14 +1870,14 @@ internal fun KslContext.cachedChainStillTrusted(
 /**
  * A session whose full handshake checked a stapled OCSP response resumes only while that response is fresh (its nextUpdate,
  * RFC 6960 section 4.2.2.1): a resumed handshake carries no Certificate and no staple, so after it the next handshake is a
- * full one that gets a fresh response. A session without one resumes under [RevocationPolicy.StapledIfPresent] (none was
- * required), never under [RevocationPolicy.RequireStapled].
+ * full one that gets a fresh response (RFC 9846 section 4.7.1: the limits on a session "should take into account ... the
+ * likelihood of intervening revocation"). That holds whoever decides trust: `ksl` checks the staple before the pause for the
+ * platform's and the application's verifiers as well. A session without one resumes under
+ * [RevocationPolicy.StapledIfPresent] (none was required), never under [RevocationPolicy.RequireStapled] nor for a
+ * must-staple leaf (RFC 7633 section 4.3.3). One rule with [verifyForReuse] ([stapleStillFresh]).
  */
-internal fun KslContext.cachedStapleStillFresh(entry: SessionCache.Entry): Boolean {
-    if (verifyMode != KslConst.VERIFY_OPENSSL || config.revocation == RevocationPolicy.Off) return true
-    if (entry.stapleUntil == 0L) return config.revocation != RevocationPolicy.RequireStapled
-    return nowSeconds() + resumptionClockSkewForTest <= entry.stapleUntil
-}
+internal fun KslContext.cachedStapleStillFresh(entry: SessionCache.Entry): Boolean =
+    config.stapleStillFresh(entry.chain.firstOrNull(), entry.stapleUntil)
 
 /** Until when the stapled response this client handshake accepted is fresh (epoch seconds), 0 for none (`KSL_GET_OCSP_STATUS`). */
 internal fun stapleUntilOf(ssl: Long): Long {

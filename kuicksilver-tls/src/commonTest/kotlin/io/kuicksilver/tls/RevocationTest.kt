@@ -7,6 +7,7 @@ package io.kuicksilver.tls
 import io.kuicksilver.annotations.DelicateKuicksilverApi
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.annotations.InternalKuicksilverApi
+import io.kuicksilver.native.KslConst
 import io.kuicksilver.native.KslLoader
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -689,6 +690,46 @@ class RevocationTest {
         assertTrue(fresh(RevocationPolicy.StapledIfPresent, 0), "none was required")
         assertFalse(fresh(RevocationPolicy.RequireStapled, 0))
         assertTrue(fresh(RevocationPolicy.Off, now - 1))
+    }
+
+    /**
+     * The same on the pause path (the platform's verifier, a custom one, Tofu), where `ksl` checks the staple as well:
+     * a session resumes only while the response its full handshake accepted is fresh. It used to resume for the whole
+     * life of the cached session there, while a full handshake needed a fresh response.
+     */
+    @Test fun negative_staleCachedStapleIsNotResumedOnThePausePath() {
+        val now = nowSeconds()
+        val custom = TrustConfig.Custom { chain, _, _ -> VerifyResult.Accepted(chain) }
+
+        fun fresh(
+            policy: RevocationPolicy,
+            until: Long,
+            chain: List<Certificate> = listOf(Certificate(RevocationCerts.rvLeaf)),
+        ): Boolean {
+            val lease = KslContext.create(client(policy, custom), quic = false)
+            try {
+                assertEquals(KslConst.VERIFY_PAUSE, lease.ctx.verifyMode)
+                return lease.ctx.cachedStapleStillFresh(SessionCache.Entry(0L, chain, emptyList(), stapleUntil = until))
+            } finally {
+                lease.close()
+            }
+        }
+        assertTrue(fresh(RevocationPolicy.StapledIfPresent, now + 3600))
+        assertFalse(fresh(RevocationPolicy.StapledIfPresent, now - 1), "past nextUpdate: a full handshake fetches a fresh one")
+        assertFalse(fresh(RevocationPolicy.StapledIfPresent, 1), "long past")
+        assertTrue(fresh(RevocationPolicy.StapledIfPresent, 0), "none was there, none was required")
+        assertTrue(fresh(RevocationPolicy.StapledIfPresent, 0, emptyList()), "nor without a cached chain")
+        assertFalse(
+            fresh(RevocationPolicy.StapledIfPresent, 0, listOf(Certificate(RevocationCerts.rvLeafMustStaple))),
+            "a must-staple leaf without a response is never resumed (RFC 7633 section 4.3.3)",
+        )
+        assertTrue(fresh(RevocationPolicy.Off, now - 1), "Off checks nothing")
+        resumptionClockSkewForTest = 7200
+        try {
+            assertFalse(fresh(RevocationPolicy.StapledIfPresent, now + 3600), "the clock a resumption uses")
+        } finally {
+            resumptionClockSkewForTest = 0L
+        }
     }
 
     // ---- CRLs ----

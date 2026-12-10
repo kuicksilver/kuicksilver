@@ -60,13 +60,16 @@ public suspend fun TlsConfig.verifyForReuse(
     return verdict
 }
 
-/** The staple rule of [verifyForReuse], as a resumption keeps it (`cachedStapleStillFresh`), must-staple leaves included. */
-private fun TlsConfig.stapleStillFresh(
-    leaf: Certificate,
+/**
+ * The staple rule of [verifyForReuse] and of a resumption (`cachedStapleStillFresh`), must-staple leaves included; [leaf]
+ * is null when no chain was kept.
+ */
+internal fun TlsConfig.stapleStillFresh(
+    leaf: Certificate?,
     stapleUntil: Long,
 ): Boolean {
     if (revocation == RevocationPolicy.Off) return true
-    if (stapleUntil == 0L) return revocation != RevocationPolicy.RequireStapled && !leaf.mustStaple
+    if (stapleUntil == 0L) return revocation != RevocationPolicy.RequireStapled && leaf?.mustStaple != true
     return nowSeconds() + resumptionClockSkewForTest <= stapleUntil
 }
 
