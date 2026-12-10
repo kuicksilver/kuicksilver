@@ -279,7 +279,7 @@ private fun EndpointCore.admitValidated(
     if (tokens.newTokenLifetime != null) {
         core.newTokenMinter = { client ->
             newTokensIssued++
-            tokens.mintNewToken(client, core.now)
+            tokens.mintNewToken(client, core.version.version, core.now) // the negotiated version (RFC 9369 section 5)
         }
     }
     config.maxConnectionLifetime?.let { core.lifetimeDeadline = now + it }

@@ -18,6 +18,7 @@ import io.kuicksilver.quic.EndpointCore
 import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicServerConfig
 import io.kuicksilver.quic.TimeMark
+import io.kuicksilver.quic.VersionProfile
 import io.kuicksilver.quic.wire.ConnectionId
 import io.kuicksilver.quic.wire.PacketHeaderCodec
 import io.kuicksilver.quic.wire.PacketHeaderView
@@ -297,7 +298,7 @@ class NewTokenTest {
         val t0 = TimeMark(1_000_000_000L)
         try {
             val retry = assertNotNull(tokens.mint(ConnectionId(ByteArray(8) { 1 }), ConnectionId(ByteArray(8) { 2 }), client, 1, t0))
-            val newToken = assertNotNull(tokens.mintNewToken(client, t0))
+            val newToken = assertNotNull(tokens.mintNewToken(client, 1, t0))
 
             fun check(t: ByteArray): TokenCheck {
                 val b = PacketBuffer.of(t)
@@ -318,6 +319,43 @@ class NewTokenTest {
         }
     }
 
+    /**
+     * RFC 9369 section 5: "Servers MUST validate the originating version of any session ticket or token and not accept one
+     * issued from a different version." A token a version 2 connection issued does not validate in a version 1 Initial, nor
+     * the other way round; it is then treated as no token (RFC 9000 section 8.1.3), never as a reason to refuse.
+     */
+    @Test fun negative_newTokenFromOtherVersionIsNotAccepted() {
+        val tokens = AddressTokens(KslQuicCrypto, Random(1))
+        val client = InetSocketAddress("10.0.0.1", 40000)
+        val t0 = TimeMark(1_000_000_000L)
+        val v1 = VersionProfile.V1.version
+        val v2 = VersionProfile.V2.version
+        try {
+            fun check(
+                t: ByteArray,
+                version: Int,
+            ): TokenCheck {
+                val b = PacketBuffer.of(t)
+                try {
+                    return tokens.check(b, 0, t.size, client, version, t0 + 1.seconds)
+                } finally {
+                    b.close()
+                }
+            }
+            val fromV2 = assertNotNull(tokens.mintNewToken(client, v2, t0))
+            val fromV1 = assertNotNull(tokens.mintNewToken(client, v1, t0))
+            assertEquals(TokenCheck.NewTokenRejected, check(fromV2, v1), "a version 2 token in a version 1 Initial")
+            assertEquals(TokenCheck.NewTokenRejected, check(fromV1, v2), "a version 1 token in a version 2 Initial")
+            assertEquals(TokenCheck.NewTokenRejected, check(fromV1, 0), "nor under any other version number")
+            assertEquals(TokenCheck.NewTokenRejected, check(fromV2, v2 xor 1))
+            assertIs<TokenCheck.NewTokenValid>(check(fromV2, v2), "in its own version it validates")
+            assertIs<TokenCheck.NewTokenValid>(check(fromV1, v1))
+            assertEquals(fromV1.size, fromV2.size, "the version is bound, not carried: the token is no longer")
+        } finally {
+            tokens.close()
+        }
+    }
+
     @Test fun negative_fullReplayRegisterFailsClosed() {
         // a register at its load limit admits nothing more: the token holder is treated as a client without a token (at worst a Retry)
         val r = Random(4)
@@ -327,7 +365,7 @@ class NewTokenTest {
         try {
             val admitted =
                 List(4) {
-                    val t = assertNotNull(tokens.mintNewToken(client, t0))
+                    val t = assertNotNull(tokens.mintNewToken(client, 1, t0))
                     val b = PacketBuffer.of(t)
                     val check =
                         try {
@@ -367,7 +405,7 @@ class NewTokenTest {
                             assertNotNull(tokens.mint(ConnectionId(ByteArray(8) { 1 }), ConnectionId(ByteArray(8) { 2 }), client, 1, t0)),
                         )
                 } else {
-                    newToken += nonceOf(assertNotNull(tokens.mintNewToken(client, t0)))
+                    newToken += nonceOf(assertNotNull(tokens.mintNewToken(client, 1, t0)))
                 }
             }
             for (l in listOf(retry, newToken)) {
@@ -382,7 +420,7 @@ class NewTokenTest {
             }
             assertTrue(newToken.size > (1 shl 16), "over 2^16 NEW_TOKEN nonces, all distinct")
             // the next generation: new keys and counters, named in the top byte
-            val later = nonceOf(assertNotNull(tokens.mintNewToken(client, t0 + 1.hours + 1.seconds)))
+            val later = nonceOf(assertNotNull(tokens.mintNewToken(client, 1, t0 + 1.hours + 1.seconds)))
             assertEquals(1L, later ushr 56)
         } finally {
             tokens.close()
@@ -395,14 +433,14 @@ class NewTokenTest {
         val client = InetSocketAddress("10.0.0.1", 40000)
         val t0 = TimeMark(1_000_000_000L)
         try {
-            assertNotNull(tokens.mintNewToken(client, t0))
+            assertNotNull(tokens.mintNewToken(client, 1, t0))
             tokens.setCounterForTest(AddressTokens.NEW_TOKEN_KIND, AddressTokens.COUNTER_LIMIT - 1)
             tokens.setCounterForTest(AddressTokens.RETRY_KIND, AddressTokens.COUNTER_LIMIT - 1)
-            assertNotNull(tokens.mintNewToken(client, t0))
+            assertNotNull(tokens.mintNewToken(client, 1, t0))
             assertNotNull(tokens.mint(ConnectionId(ByteArray(8) { 1 }), ConnectionId(ByteArray(8) { 2 }), client, 1, t0))
-            assertNull(tokens.mintNewToken(client, t0), "the NEW_TOKEN counter is spent")
+            assertNull(tokens.mintNewToken(client, 1, t0), "the NEW_TOKEN counter is spent")
             assertNull(tokens.mint(ConnectionId(ByteArray(8) { 1 }), ConnectionId(ByteArray(8) { 2 }), client, 1, t0), "and the Retry one")
-            assertNotNull(tokens.mintNewToken(client, t0 + 1.hours + 1.seconds), "a new key, a new counter")
+            assertNotNull(tokens.mintNewToken(client, 1, t0 + 1.hours + 1.seconds), "a new key, a new counter")
         } finally {
             tokens.close()
         }
@@ -448,7 +486,7 @@ class NewTokenTest {
         val client = InetSocketAddress("10.0.0.1", 40000)
         try {
             val seen = HashSet<String>()
-            repeat(200) { seen += assertNotNull(tokens.mintNewToken(client, TimeMark(1_000_000_000L))).toHexForTest() }
+            repeat(200) { seen += assertNotNull(tokens.mintNewToken(client, 1, TimeMark(1_000_000_000L))).toHexForTest() }
             assertEquals(200, seen.size)
         } finally {
             tokens.close()

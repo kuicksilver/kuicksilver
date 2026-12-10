@@ -115,6 +115,47 @@ class ClientVersionNegotiationTest {
         }
     }
 
+    /**
+     * RFC 9369 section 5: "Clients MUST NOT use a session ticket or token from a QUIC version 1 connection to initiate a
+     * QUIC version 2 connection, and vice versa." The attempt restarted after Version Negotiation is in another version than
+     * the one the token was kept for: its Initials carry no token.
+     */
+    @Test fun negative_theRestartedAttemptPresentsNoTokenOfTheFirstVersion() {
+        val p = CorePair(clientQuic = quicConfig { versions = listOf(VersionProfile.V2, VersionProfile.V1) }, crypto = ksl)
+        p.use { _ ->
+            p.client.initialToken = ByteArray(40) { 9 } // kept from a version 2 connection to this server
+
+            fun tokenLength(initial: ByteArray): Int {
+                val b = PacketBuffer.of(initial)
+                try {
+                    val v = PacketHeaderView()
+                    check(PacketHeaderCodec.parse(b, 0, initial.size, 8, v))
+                    return v.tokenLen
+                } finally {
+                    b.close()
+                }
+            }
+            var first: ByteArray? = null
+            p.filterToServer = { _, b ->
+                if (first == null) first = b
+                false
+            }
+            p.step()
+            val v2Initial = first!!
+            assertEquals(40, tokenLength(v2Initial), "the version 2 attempt presents its token")
+            feed(p, vn(v2Initial, 0x00000001))
+            assertEquals(VersionProfile.V1, p.client.version)
+            var restarted: ByteArray? = null
+            p.filterToServer = { _, b ->
+                if (restarted == null) restarted = b
+                true
+            }
+            p.step()
+            assertEquals(0, tokenLength(restarted!!), "the version 1 attempt presents none")
+            assertTrue(p.handshake())
+        }
+    }
+
     @Test fun negative_vnListsOwnVersion() {
         val p = CorePair(crypto = ksl)
         p.use { _ ->

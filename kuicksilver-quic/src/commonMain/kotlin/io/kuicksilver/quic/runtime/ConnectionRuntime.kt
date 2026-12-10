@@ -1018,16 +1018,25 @@ internal class ConnectionRuntime(
         if (core.receivedTokens != null) {
             val tokens = core.takeReceivedTokens()
             val store = tokenStore
-            val key = tokenKey
-            if (store != null && key != null) for (t in tokens) loop.storeToken(store, key, t)
+            val remote = tokenRemote
+            if (store != null && remote != null) {
+                // NEW_TOKEN comes in 1-RTT packets, after the handshake: the version is the negotiated one, which is the
+                // version the token originates from (RFC 9369 section 5), whatever version the connection started in
+                val key = io.kuicksilver.quic.tokenStoreKey(tokenServerName, remote, core.version)
+                for (t in tokens) loop.storeToken(store, key, t)
+            }
         }
         forgetDroppedRemotes()
         refreshPathInfos()
     }
 
-    /** Client: where NEW_TOKEN tokens of this connection go (`QuicClientConfig.tokenStore`) and under which key; null: dropped. */
+    /**
+     * Client: where NEW_TOKEN tokens of this connection go (`QuicClientConfig.tokenStore`; null: dropped), and what
+     * their key names: the server name (null: none) and the address the connection was made to.
+     */
     internal var tokenStore: io.kuicksilver.quic.QuicTokenStore? = null
-    internal var tokenKey: String? = null
+    internal var tokenServerName: String? = null
+    internal var tokenRemote: io.ktor.network.sockets.InetSocketAddress? = null
 
     /** The handshake completed and what it had to remember is stored: the application gets the connection. Loop dispatcher only. */
     private fun completeHandshake() {

@@ -80,6 +80,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   loops) acts on a Version Negotiation packet. The endpoint dropped all such packets, so the connection neither
   restarted in a version the server offers nor failed with `ConnectionLost.VersionNegotiation`; it ended by the
   handshake timeout.
+- QUIC version 2: NEW_TOKEN tokens are bound to the QUIC version (RFC 9369 section 5 MUSTs). A server accepted a
+  token that a connection of the other version had issued, and a client presented it. The server now authenticates
+  the issuing connection's negotiated version with the token and checks it against the Initial's version; a token of
+  another version counts as no token. The client keeps a token in its `QuicTokenStore` under a key that names the
+  version for any version but 1 (`"<server name>:<port>/quic-6b3343cf"` for version 2; version 1 keeps
+  `"<server name>:<port>"`), takes one only for the version a connection starts in, and drops it when Version
+  Negotiation restarts the attempt in another version. Tokens a server issued before the upgrade no longer validate
+  (they are treated as no token); a store that keys on the exact string needs no change.
 - QUIC: an ACK frame with more ranges than its packet has room for carries the most recent ranges that fit (RFC 9000
   section 13.2.3). It was left out whole, so beside a large Initial token a client could send Initial packets of
   padding alone, acknowledging nothing; a packet with nothing to carry is no longer built.

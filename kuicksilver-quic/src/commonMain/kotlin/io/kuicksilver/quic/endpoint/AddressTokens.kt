@@ -257,11 +257,21 @@ internal class AddressTokens(
         return out
     }
 
-    private fun newTokenAad(client: InetSocketAddress): ByteArray {
+    /**
+     * What a NEW_TOKEN token is bound to: the client's IP (RFC 9000 section 8.1.3) and the QUIC version of the connection
+     * that issued it (RFC 9369 section 5: "Servers MUST validate the originating version of any session ticket or token and
+     * not accept one issued from a different version"). Both are the AEAD's associated data, so a token shown from another
+     * address or in an Initial of another version does not open, and is treated as no token.
+     */
+    private fun newTokenAad(
+        client: InetSocketAddress,
+        version: Int,
+    ): ByteArray {
         val ip = AddressClass.ipBytes(client)
-        val out = ByteArray(1 + ip.size)
+        val out = ByteArray(1 + 4 + ip.size)
         out[0] = NEW_TOKEN
-        ip.copyInto(out, 1)
+        for (i in 0 until 4) out[1 + i] = (version ushr (8 * (3 - i))).toByte()
+        ip.copyInto(out, 5)
         return out
     }
 
@@ -311,16 +321,21 @@ internal class AddressTokens(
         }
     }
 
-    /** A NEW_TOKEN token for [client]'s IP (RFC 9000 section 19.7), or null when the key's nonces are spent; only when [newTokenLifetime] is set. */
+    /**
+     * A NEW_TOKEN token for [client]'s IP (RFC 9000 section 19.7) issued by a connection of QUIC [version], its negotiated
+     * one (RFC 9369 section 5: "any issued server tokens are considered to originate from the negotiated version, not the
+     * original one"); null when the key's nonces are spent. Only when [newTokenLifetime] is set.
+     */
     fun mintNewToken(
         client: InetSocketAddress,
+        version: Int,
         now: TimeMark,
     ): ByteArray? {
         checkNotNull(newTokenLifetime) { "this server issues no NEW_TOKEN tokens" }
         rotate(now)
         return locked {
             val nonce = nextNonce(NEW_TOKEN_KIND) ?: return@locked null
-            token(NEW_TOKEN, nonce, key(NEW_TOKEN_KIND, current)!!.seal(nonce, newTokenAad(client), issuedAt(now)))
+            token(NEW_TOKEN, nonce, key(NEW_TOKEN_KIND, current)!!.seal(nonce, newTokenAad(client, version), issuedAt(now)))
         }
     }
 
@@ -335,7 +350,7 @@ internal class AddressTokens(
         if (len == 0) return TokenCheck.Absent
         return when (token[off]) {
             RETRY -> checkRetry(token, off, len, client, version, now)
-            NEW_TOKEN -> checkNewToken(token, off, len, client, now)
+            NEW_TOKEN -> checkNewToken(token, off, len, client, version, now)
             else -> TokenCheck.NotRetry
         }
     }
@@ -391,6 +406,7 @@ internal class AddressTokens(
         off: Int,
         len: Int,
         client: InetSocketAddress,
+        version: Int,
         now: TimeMark,
     ): TokenCheck {
         val lifetime = newTokenLifetime ?: return TokenCheck.NewTokenRejected
@@ -401,7 +417,7 @@ internal class AddressTokens(
         rotate(now)
         val plain =
             locked {
-                key(NEW_TOKEN_KIND, generationOf(nonce))?.open(nonce, newTokenAad(client), sealed)
+                key(NEW_TOKEN_KIND, generationOf(nonce))?.open(nonce, newTokenAad(client, version), sealed)
             } ?: return TokenCheck.NewTokenRejected
         if (plain.size != 8) return TokenCheck.NewTokenRejected
         val issued = readLong(plain)

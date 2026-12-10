@@ -17,12 +17,15 @@ import io.kuicksilver.quic.LogLevel
 import io.kuicksilver.quic.MemoryNetwork
 import io.kuicksilver.quic.MemoryTokenStore
 import io.kuicksilver.quic.QuicClientConfig
+import io.kuicksilver.quic.QuicConfig
 import io.kuicksilver.quic.QuicEndpoint
 import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicServerConfig
 import io.kuicksilver.quic.QuicTokenStore
+import io.kuicksilver.quic.VersionProfile
 import io.kuicksilver.quic.core.takeReceivedTokens
 import io.kuicksilver.quic.endpoint.EndpointPair
+import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.quic.runtime.LoopGroup
 import io.kuicksilver.quic.tokenStoreKey
 import io.kuicksilver.quic.wire.FrameEncoder
@@ -283,6 +286,78 @@ class TokenStoreTest {
         assertEquals("[fd00::1]:443", tokenStoreKey(null, InetSocketAddress("fd00::1", 443)))
         assertEquals("server.test:443", tokenStoreKey("server.test", InetSocketAddress("fd00::1", 443)))
     }
+
+    /** A token is kept and looked up under its QUIC version (RFC 9369 section 5); version 1 keeps the plain key. */
+    @Test fun keyedByVersionBeyondVersionOne() {
+        assertEquals(
+            "server.test:443",
+            tokenStoreKey("server.test", serverAddr.let { InetSocketAddress("fd00::1", 443) }, VersionProfile.V1),
+        )
+        assertEquals("server.test:443/quic-6b3343cf", tokenStoreKey("server.test", InetSocketAddress("fd00::1", 443), VersionProfile.V2))
+        assertEquals("10.0.0.2:2222/quic-6b3343cf", tokenStoreKey(null, serverAddr, VersionProfile.V2))
+        assertEquals("[fd00::1]:443/quic-6b3343cf", tokenStoreKey(null, InetSocketAddress("fd00::1", 443), VersionProfile.V2))
+    }
+
+    /**
+     * RFC 9369 section 5: "Clients MUST NOT use a session ticket or token from a QUIC version 1 connection to initiate a
+     * QUIC version 2 connection, and vice versa. When a connection includes compatible version negotiation, any issued
+     * server tokens are considered to originate from the negotiated version, not the original one." A client that starts
+     * in version 1 and is upgraded to version 2 holds a version 2 token: its next connection, which starts in version 1
+     * again, does not present it; a connection that starts in version 2 does, and the server takes it.
+     */
+    @Test fun negative_tokenOfOtherVersionIsNotSent(): Unit =
+        runBlocking {
+            val both = quicConfig { versions = listOf(VersionProfile.V2, VersionProfile.V1) }
+            setup(serverBlock = { quic = both }).use { s ->
+                withTimeout(30.seconds) {
+                    val store = RecordingStore()
+                    val startsInV1 =
+                        quicConfig {
+                            versions = listOf(VersionProfile.V2, VersionProfile.V1)
+                            expert { initialVersion = VersionProfile.V1 }
+                        }
+
+                    suspend fun connect(quic: QuicConfig): VersionProfile? =
+                        kotlinx.coroutines.coroutineScope {
+                            val accepted = async { s.server.accept() }
+                            val c =
+                                s.client.connect(
+                                    serverAddr,
+                                    QuicClientConfig
+                                        .Builder(CoreFixtures.client(name = "server.test"))
+                                        .apply {
+                                            tokenStore = store
+                                            this.quic = quic
+                                        }.build(),
+                                )
+                            accepted.await()
+                            c.version.also { c.close() }
+                        }
+                    assertEquals(VersionProfile.V2, connect(startsInV1), "the server upgraded the connection to version 2")
+                    val (key, token) = store.puts.receive()
+                    assertEquals("server.test:2222/quic-6b3343cf", key, "the token originates from the negotiated version")
+                    val tap = InitialTap(s.net, clientAddr)
+                    var retries = s.server.stats.retriesSent
+                    connect(startsInV1)
+                    assertEquals("server.test:2222", store.takes.last(), "a connection that starts in version 1 asks for a version 1 token")
+                    // its first Initial has no token; the later ones carry the token of the Retry this server answers with
+                    assertTrue(tap.tokens.isNotEmpty() && tap.tokens.first() == null, "it presents none")
+                    assertTrue(tap.tokens.none { it != null && it.contentEquals(token) }, "the version 2 token is in no Initial")
+                    assertTrue(s.server.stats.retriesSent > retries, "the server validates its address with a Retry")
+                    assertEquals(0L, s.server.stats.newTokensAccepted)
+                    assertEquals(0L, s.server.stats.newTokensRejected)
+                    val (_, newest) = store.puts.receive() // the second connection's own token, version 2 again
+                    tap.tokens.clear()
+                    retries = s.server.stats.retriesSent
+                    connect(both) // starts in version 2
+                    assertEquals("server.test:2222/quic-6b3343cf", store.takes.last())
+                    assertTrue(tap.tokens.isNotEmpty())
+                    for (t in tap.tokens) assertContentEquals(newest, t, "a connection that starts in version 2 presents the token")
+                    assertEquals(retries, s.server.stats.retriesSent, "no Retry for the token holder")
+                    assertEquals(1L, s.server.stats.newTokensAccepted, "the server takes a token of the version it issued it in")
+                }
+            }
+        }
 
     @Test fun negative_oversizedOrFloodedTokensBounded() {
         // a server that floods NEW_TOKEN frames or sends one too large: the client keeps eight per connection, at most 1024 bytes

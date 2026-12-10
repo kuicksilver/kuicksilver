@@ -331,6 +331,9 @@ internal fun ConnectionCore.onVersionNegotiation(offered: IntArray) {
         return
     }
     receivedVnVersions = offered
+    // RFC 9369 section 5: "Clients MUST NOT use a session ticket or token from a QUIC version 1 connection to initiate a QUIC
+    // version 2 connection, and vice versa": the token was kept for the version this attempt started in
+    initialToken = null
     // the restarted handshake has no ticket left (RFC 9369 section 5), so its completion settles our 0-RTT as rejected
     discardZeroRttPackets { p -> streams.onFramesLost(p.frames) }
     // the new attempt numbers its packets from 0 again (a new LossDetection below): the abandoned 0-RTT packets are no packets of

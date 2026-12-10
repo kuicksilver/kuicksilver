@@ -25,7 +25,11 @@ import kotlinx.coroutines.sync.withLock
  * store. An exception from either is logged and the connection goes on without a token. Keys are
  * `"<server name>:<port>"`, or `"<IP literal>:<port>"` without a server name (an IPv6 literal in brackets), so a token is
  * never sent to another server name on the same address (RFC 9000 section 8.1.3: "MUST NOT include a token that is not
- * applicable to the server").
+ * applicable to the server"). A token of a connection in another QUIC version than 1 has that version in its key as well,
+ * `"<server name>:<port>/quic-<version in hex>"` (`.../quic-6b3343cf` for version 2), and only a connection that starts
+ * in that version takes it (RFC 9369 section 5: a token is "specific to the QUIC version of the connection that provided"
+ * it, the negotiated one). A client that starts in version 1 and is upgraded to version 2 by the server therefore keeps
+ * its tokens for connections that start in version 2.
  */
 @ExperimentalKuicksilverApi
 public interface QuicTokenStore {
@@ -92,13 +96,25 @@ public class MemoryTokenStore(
     }
 }
 
-/** The [QuicTokenStore] key of a connection to [remote] (an IP literal) with SNI [serverName]. */
+/**
+ * The [QuicTokenStore] key of a connection to [remote] (an IP literal) with SNI [serverName] in QUIC [version]: the
+ * version a new connection starts in when a token is taken, the negotiated one when a token is kept. RFC 9369 section 5:
+ * "Clients MUST NOT use a session ticket or token from a QUIC version 1 connection to initiate a QUIC version 2
+ * connection, and vice versa", and "any issued server tokens are considered to originate from the negotiated version".
+ * Version 1 keeps the plain key; any other version adds its number.
+ */
 @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
 internal fun tokenStoreKey(
     serverName: String?,
     remote: InetSocketAddress,
+    version: VersionProfile = VersionProfile.V1,
 ): String {
-    if (serverName != null) return "$serverName:${remote.port}"
-    val ip = remote.ipLiteral()
-    return if (':' in ip) "[$ip]:${remote.port}" else "$ip:${remote.port}"
+    val ip = if (serverName == null) remote.ipLiteral() else ""
+    val server =
+        when {
+            serverName != null -> "$serverName:${remote.port}"
+            ':' in ip -> "[$ip]:${remote.port}"
+            else -> "$ip:${remote.port}"
+        }
+    return if (version == VersionProfile.V1) server else "$server/quic-${version.version.toUInt().toString(16)}"
 }

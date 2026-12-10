@@ -604,8 +604,8 @@ internal class EndpointLoop private constructor(
         var adopted: ConnectionRuntime? = null // set on the loop; a cancellation at the withContext exit must not lose it
         try {
             // an address-validation token from an earlier connection to this server (RFC 9000 section 8.1.3; single use)
-            val tokenKey = config.tokenStore?.let { tokenStoreKey(config.tls.serverName, remote) }
-            val token = config.tokenStore?.let { takeToken(it, tokenKey!!) }
+            // kept under the version it came from, taken for the version this connection starts in (RFC 9369 section 5)
+            val token = config.tokenStore?.let { takeToken(it, tokenStoreKey(config.tls.serverName, remote, config.quic.firstVersion)) }
             // a resumable ticket of this TLS configuration whose chain still passes the current trust (single use)
             val ticket = if (config.earlyData == EarlyDataState.Disabled) null else sessions.takeQuic(config.tls)
             if (early && ticket == null && config.earlyData == EarlyDataState.Required) {
@@ -631,7 +631,8 @@ internal class EndpointLoop private constructor(
                         @OptIn(InternalKuicksilverApi::class)
                         coroutineContext[ConnectionCreated]?.let { h -> runCatching { h.onCreated(rt.info) } }
                         rt.tokenStore = config.tokenStore
-                        rt.tokenKey = tokenKey
+                        rt.tokenServerName = config.tls.serverName
+                        rt.tokenRemote = remote
                         adopted = rt
                         flush()
                         zeroRtt = c.zeroRttWritable // the first poll drove TLS: the 0-RTT key exists when the ticket allowed it
