@@ -1,10 +1,10 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
+@file:OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+
 package io.kuicksilver.quic.endpoint
 
 import io.kuicksilver.quic.TimeMark
-import kotlin.concurrent.atomics.AtomicInt
-import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -22,7 +22,6 @@ import kotlin.time.Duration.Companion.seconds
  * Memory: at most [CAPACITY] × 2 × 8 bytes = 1 MiB, grown on demand (a NEW_TOKEN register of a million tokens would otherwise
  * take 32 MiB at its first token).
  */
-@OptIn(ExperimentalAtomicApi::class)
 internal class ZeroRttReplayRegister(
     /** The SipHash key of the fingerprints, from a CSPRNG. */
     private val k0: Long,
@@ -54,7 +53,7 @@ internal class ZeroRttReplayRegister(
     private class Stripe(
         slots: Int,
     ) {
-        val lock = AtomicInt(0)
+        val lock = SpinLock() // a few instructions per holder
         var current = LongArray(slots)
         var previous = LongArray(slots)
 
@@ -90,14 +89,7 @@ internal class ZeroRttReplayRegister(
     private inline fun <T> locked(
         s: Stripe,
         block: () -> T,
-    ): T {
-        while (!s.lock.compareAndSet(0, 1)) { /* a few instructions per holder: spin */ }
-        try {
-            return block()
-        } finally {
-            s.lock.store(0)
-        }
-    }
+    ): T = s.lock.withLock(block)
 
     private fun stripeOf(fp: Long) = stripes[((fp ushr 58).toInt()) and (stripeCount - 1)]
 

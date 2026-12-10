@@ -1,10 +1,11 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
+@file:OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+
 package io.kuicksilver.quic.runtime
 
+import io.kuicksilver.native.SpinLock
 import io.kuicksilver.tls.KslCrypto
-import kotlin.concurrent.atomics.AtomicInt
-import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.random.Random
 
 /**
@@ -68,22 +69,14 @@ internal class KslRandomSource : Random() {
  * its own. Endpoint loops take a private [newSource] instead (several loops drew from one unsynchronised
  * buffer and could read the same bytes or overrun it).
  */
-@OptIn(ExperimentalAtomicApi::class)
 internal object KslRandom : Random() {
-    private val lock = AtomicInt(0)
+    private val lock = SpinLock() // the critical section is a few array reads, a refill at most
     private val source = KslRandomSource()
 
     /** A private CSPRNG stream for one endpoint loop (single-threaded use only). */
     fun newSource(): Random = KslRandomSource()
 
-    private inline fun <T> locked(block: () -> T): T {
-        while (!lock.compareAndSet(0, 1)) { /* spin: the critical section is a few array reads, a refill at most */ }
-        try {
-            return block()
-        } finally {
-            lock.store(0)
-        }
-    }
+    private inline fun <T> locked(block: () -> T): T = lock.withLock(block)
 
     override fun nextBits(bitCount: Int): Int = locked { source.nextBits(bitCount) }
 

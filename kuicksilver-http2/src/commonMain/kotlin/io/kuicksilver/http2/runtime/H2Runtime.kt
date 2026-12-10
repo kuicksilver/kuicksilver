@@ -24,6 +24,7 @@ import io.kuicksilver.http2.message.H2Messages
 import io.kuicksilver.http2.message.MalformedMessage
 import io.kuicksilver.io.ConnectionEndedException
 import io.kuicksilver.native.LeakRegistry
+import io.kuicksilver.native.SpinLock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineName
@@ -42,25 +43,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicBoolean
-import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.time.Duration.Companion.seconds
-
-/** A lock for the short, non-suspending sections around the core: it is also taken from completion handlers. */
-internal class SpinLock {
-    @PublishedApi internal val held: AtomicInt = AtomicInt(0)
-
-    inline fun <T> withLock(block: () -> T): T {
-        while (!held.compareAndSet(0, 1)) {
-            // the holder runs one core call and leaves; nothing in a section suspends or blocks
-        }
-        try {
-            return block()
-        } finally {
-            held.store(0)
-        }
-    }
-}
 
 /** The size of a stream's send buffer: one DATA frame of the default size. */
 private const val SEND_BUFFER = 16_384
@@ -199,6 +183,8 @@ internal class H2Runtime(
     private val onAltSvc: ((origin: String?, value: String) -> Unit)? = null,
 ) {
     private val client = role == Role.CLIENT
+
+    /** The lock of the short, non-suspending sections around the core: it is also taken from completion handlers. */
     val lock = SpinLock()
     val core = H2ConnectionCore(role, settings, clock(), enableConnectProtocol)
     private val streams = HashMap<Int, StreamRt>()

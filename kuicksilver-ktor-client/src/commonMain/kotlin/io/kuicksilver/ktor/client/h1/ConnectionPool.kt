@@ -1,6 +1,10 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
-@file:OptIn(ExperimentalAtomicApi::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+@file:OptIn(
+    ExperimentalAtomicApi::class,
+    kotlinx.coroutines.ExperimentalCoroutinesApi::class,
+    io.kuicksilver.annotations.InternalKuicksilverApi::class,
+)
 
 package io.kuicksilver.ktor.client.h1
 
@@ -16,21 +20,11 @@ import kotlinx.coroutines.withContext
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
-/** A lock for short sections that never suspend: the pool is also entered from completion handlers, which cannot suspend. */
-internal class SpinLock {
-    @PublishedApi internal val held: AtomicInt = AtomicInt(0)
-
-    inline fun <T> withLock(block: () -> T): T {
-        while (!held.compareAndSet(0, 1)) {
-            // the holder runs a few map operations and leaves; nothing in a section suspends or blocks
-        }
-        try {
-            return block()
-        } finally {
-            held.store(0)
-        }
-    }
-}
+/**
+ * The library's lock for short sections that never suspend (`io.kuicksilver.native.SpinLock`): the pool is also entered
+ * from completion handlers, which cannot suspend.
+ */
+internal typealias SpinLock = io.kuicksilver.native.SpinLock
 
 /**
  * A connection a [ConnectionPool] accounts for: it holds one slot of its route and of the pool from [ConnectionPool.adopt]

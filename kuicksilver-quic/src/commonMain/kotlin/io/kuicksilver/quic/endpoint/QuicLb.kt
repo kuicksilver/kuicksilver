@@ -1,6 +1,6 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
-@file:OptIn(ExperimentalKuicksilverApi::class, ExperimentalAtomicApi::class)
+@file:OptIn(ExperimentalKuicksilverApi::class, ExperimentalAtomicApi::class, io.kuicksilver.annotations.InternalKuicksilverApi::class)
 
 package io.kuicksilver.quic.endpoint
 
@@ -228,19 +228,14 @@ internal object QuicLbDerivation {
         }
 }
 
-/** A spin lock for the few places loops meet: held for a few field or collection writes, never across I/O or a key setup. */
-internal class SpinLock {
-    private val held = AtomicInt(0)
+/**
+ * The library's spin lock (`io.kuicksilver.native.SpinLock`) for the few places loops meet: held for a few field or
+ * collection writes, never across I/O or a key setup.
+ */
+internal typealias SpinLock = io.kuicksilver.native.SpinLock
 
-    inline fun <T> locked(block: () -> T): T {
-        while (!held.compareAndSet(0, 1)) { /* spin */ }
-        try {
-            return block()
-        } finally {
-            held.store(0)
-        }
-    }
-}
+/** Runs [block] under the lock. */
+internal inline fun <T> SpinLock.locked(block: () -> T): T = withLock(block)
 
 /**
  * The nonces of one QUIC-LB nonce space: one key and nonce length (or, in clear, one nonce length), shared by every

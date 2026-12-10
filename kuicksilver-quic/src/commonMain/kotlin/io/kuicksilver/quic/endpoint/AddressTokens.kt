@@ -1,5 +1,7 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
+@file:OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+
 package io.kuicksilver.quic.endpoint
 
 import io.ktor.network.sockets.InetSocketAddress
@@ -109,7 +111,7 @@ internal class AddressTokens(
         newTokenLifetime?.let { require(it.isPositive() && it <= MAX_NEW_TOKEN_LIFETIME) { "newTokenLifetime must be in (0, 7 days]" } }
     }
 
-    private val lock = AtomicInt(0)
+    private val lock = SpinLock()
     private val owners = AtomicInt(owners)
 
     /** Generations kept: enough for a NEW_TOKEN token sealed just before a rotation to open until it expires; never more than the generation byte tells apart. */
@@ -157,12 +159,9 @@ internal class AddressTokens(
         // held for one AEAD seal or open (a microsecond) and a few array writes, never across a suspension or a key setup, and
         // contended by at most `loops` threads (one per core or fewer, docs/guide/quic.md "Several loops on one port"): a
         // blocking lock would cost more than the wait
-        while (!lock.compareAndSet(0, 1)) { /* spin */ }
-        try {
+        return lock.withLock {
             check(!closed) { "address tokens closed" }
-            return block()
-        } finally {
-            lock.store(0)
+            block()
         }
     }
 
