@@ -30,12 +30,14 @@ import io.kuicksilver.http2.runtime.Http2Exception
 import io.kuicksilver.io.ConnectionEndedException
 import io.kuicksilver.native.KslLoader
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.readByteArray
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -45,8 +47,10 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.test.fail
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -414,6 +418,118 @@ class ClientH2Test {
                     // RFC 9113 section 8.7: REFUSED_STREAM means nothing was processed, so even a POST goes again
                     assertEquals(2, r.kuicksilverDiagnostics!!.attempts)
                     assertEquals(1, listener.retries.size)
+                }
+            }
+        }
+
+    /** A 4 MiB body from a writer: far more than a channel buffers, so a writer nobody reads from suspends. */
+    private class WriterBody(
+        val firstEnded: CompletableDeferred<Unit> = CompletableDeferred(),
+    ) : io.ktor.http.content.OutgoingContent.WriteChannelContent() {
+        val started = AtomicInt(0)
+
+        override val contentLength: Long = SIZE.toLong()
+
+        override suspend fun writeTo(channel: io.ktor.utils.io.ByteWriteChannel) {
+            val attempt = started.addAndFetch(1)
+            try {
+                val chunk = ByteArray(64 * 1024) { 'a'.code.toByte() }
+                repeat(SIZE / chunk.size) { channel.writeFully(chunk) }
+            } finally {
+                if (attempt == 1) firstEnded.complete(Unit)
+            }
+        }
+
+        companion object {
+            const val SIZE = 4 * 1024 * 1024
+        }
+    }
+
+    /** Reads and drops [r]'s body; returns its length. */
+    private suspend fun drain(r: io.kuicksilver.http2.runtime.H2ServerStream): Long {
+        var n = 0L
+        val buf = ByteArray(64 * 1024)
+        while (true) {
+            val k = r.body.readAvailable(buf, 0, buf.size)
+            if (k < 0) return n
+            n += k
+        }
+    }
+
+    /**
+     * A body from a writer (replayable: each attempt runs its own writer into its own channel) whose stream the server
+     * refuses after the body started: the request goes again with a new writer, and the first attempt's writer ends
+     * instead of waiting for ever on a channel nobody reads. It runs in the call's context, so it held the call's Job open:
+     * the call did not end, and the stream of the attempt that answered was not released. The HTTP/2 twin of
+     * ClientKillSwitchTest.writerBodyOfARefusedAttemptEndsAndTheConnectionIsReleased.
+     */
+    @Test fun negative_writerBodyOfARefusedAttemptEnds() =
+        clientTest {
+            val n = AtomicInt(0)
+            tlsH2WithSilentUdp(onRequest = { _, r ->
+                if (n.addAndFetch(1) == 1) {
+                    r.body.readByteArray(64 * 1024) // the body is on its way
+                    r.reset(Http2ErrorCode.REFUSED_STREAM)
+                } else {
+                    ok(r, drain(r).toString())
+                }
+            }) { port, _ ->
+                testClient().use { c ->
+                    val body = WriterBody()
+                    val r =
+                        withTimeoutOrNull(20.seconds) { c.post("https://127.0.0.1:$port/") { setBody(body) } }
+                            ?: fail("the call never ended (writers started: ${body.started.load()})")
+                    assertEquals(WriterBody.SIZE.toString(), r.bodyAsText(), "the repeated request carried the whole body")
+                    assertEquals(2, body.started.load(), "each attempt ran its own writer")
+                    withTimeoutOrNull(5.seconds) { body.firstEnded.await() } ?: fail("the refused attempt's writer never ended")
+                    // the call's Job, which gives the answering attempt's stream back, completes
+                    withTimeoutOrNull(5.seconds) { r.call.coroutineContext[Job]!!.join() } ?: fail("the call's Job never completed")
+                }
+            }
+        }
+
+    /**
+     * The same for an attempt that got its answer: a final response that comes before the body was sent (RFC 9113 section
+     * 8.1: the server may then stop the request with RST_STREAM NO_ERROR) ends the sending, and with it the writer.
+     */
+    @Test fun negative_writerBodyOfAnEarlyAnswerEnds() =
+        clientTest {
+            tlsH2WithSilentUdp(onRequest = { _, r ->
+                r.respond(413, listOf("content-type" to "text/plain"))
+                r.sendBody(ByteReadChannel("too large".encodeToByteArray()))
+                r.reset(Http2ErrorCode.NO_ERROR)
+            }) { port, _ ->
+                testClient().use { c ->
+                    val body = WriterBody()
+                    val r =
+                        withTimeoutOrNull(20.seconds) { c.post("https://127.0.0.1:$port/") { setBody(body) } }
+                            ?: fail("the call never ended")
+                    assertEquals(413, r.status.value)
+                    assertEquals("too large", r.bodyAsText())
+                    assertEquals(1, body.started.load())
+                    withTimeoutOrNull(5.seconds) { body.firstEnded.await() } ?: fail("the answered attempt's writer never ended")
+                    withTimeoutOrNull(5.seconds) { r.call.coroutineContext[Job]!!.join() } ?: fail("the call's Job never completed")
+                }
+            }
+        }
+
+    /**
+     * The attack on the rule: a streamed body's channel is the application's, not the attempt's, so the same refusal leaves
+     * it open (the engine cannot send it again, and the application may still want what is left of it).
+     */
+    @Test fun negative_aStreamedBodysChannelIsNotEndedByARefusedAttempt() =
+        clientTest {
+            tlsH2WithSilentUdp(onRequest = { _, r ->
+                r.body.readByteArray(16)
+                r.reset(Http2ErrorCode.REFUSED_STREAM)
+            }) { port, _ ->
+                testClient().use { c ->
+                    val channel = io.ktor.utils.io.ByteChannel()
+                    channel.writeFully(ByteArray(16))
+                    channel.flush()
+                    assertFails { c.post("https://127.0.0.1:$port/") { setBody(channel) } }
+                    assertFalse(channel.isClosedForWrite, "the application's channel was ended: ${channel.closedCause}")
+                    channel.cancel(null)
                 }
             }
         }

@@ -114,6 +114,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - QUIC: an ACK frame with more ranges than its packet has room for carries the most recent ranges that fit (RFC 9000
   section 13.2.3). It was left out whole, so beside a large Initial token a client could send Initial packets of
   padding alone, acknowledging nothing; a packet with nothing to carry is no longer built.
+- Ktor client, HTTP/2: a request whose body comes from a writer (`ChannelWriterContent`, multipart form data,
+  `OutputStreamContent`) and is larger than a channel buffers did not end when the server stopped taking the body
+  before all of it was sent: a refused stream (REFUSED_STREAM, a GOAWAY below the stream, a coalesced 421,
+  HTTP_1_1_REQUIRED) that the engine repeats, or a final response that came before the body. The attempt's writer
+  stayed suspended in the call's context, so the call's Job never completed: the call did not return, and the stream
+  of the attempt that answered was not released. An HTTP/2 attempt now ends its own body channel whenever it stops
+  reading it, as HTTP/3 does; a streamed body's channel is the application's and is left alone.
 - Ktor client: a call that was already running when the client was closed could wait for ever instead of finishing,
   when it still had to connect and both HTTP/3 and TCP were candidates: with `RaceHeadStart.NoRace`, or when the TCP
   connection failed too. `close()` lets such calls finish, but the engine started their HTTP/3 connection setup in a
