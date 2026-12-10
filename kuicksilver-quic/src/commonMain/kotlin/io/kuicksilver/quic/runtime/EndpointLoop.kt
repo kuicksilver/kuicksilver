@@ -908,6 +908,26 @@ internal class EndpointLoop private constructor(
         @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
         internal fun ownDispatcher(): CoroutineDispatcher = LoopDispatcher(Dispatchers.Default.limitedParallelism(1))
 
+        /**
+         * The caller's `runtime { dispatcher }` as the loop uses it: through a view that runs one task at a time
+         * (`limitedParallelism(1)`), or null without one. The loop's state is confined to its dispatcher (no locks on
+         * connection state, one scratch buffer per loop), which holds on any dispatcher only while no two of its tasks run
+         * at once; a multi-threaded dispatcher handed in as it is would run the receive loop, the timers and the
+         * application's calls in parallel. For a single-threaded dispatcher the view changes nothing, and a main-thread
+         * dispatcher is its own view. One that cannot be limited (`Dispatchers.Unconfined`) is refused.
+         */
+        internal fun suppliedDispatcher(config: QuicEndpointConfig): CoroutineDispatcher? {
+            val supplied = config.dispatcher ?: return null
+            return try {
+                supplied.limitedParallelism(1)
+            } catch (e: UnsupportedOperationException) {
+                throw IllegalArgumentException(
+                    "runtime { dispatcher } must be able to run one task at a time (limitedParallelism(1)); $supplied cannot",
+                    e,
+                )
+            }
+        }
+
         suspend fun bind(
             local: InetSocketAddress,
             config: QuicEndpointConfig,
@@ -938,7 +958,7 @@ internal class EndpointLoop private constructor(
                 }
             val loop =
                 try {
-                    EndpointLoop(config, io, config.dispatcher ?: ownDispatcher(), preferredIos = preferred, allocate = allocate)
+                    EndpointLoop(config, io, suppliedDispatcher(config) ?: ownDispatcher(), preferredIos = preferred, allocate = allocate)
                 } catch (e: Throwable) {
                     val r = Releaser(e) // the loop freed its own part; the sockets are bind's
                     r.release { io.close() }

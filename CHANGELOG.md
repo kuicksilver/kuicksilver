@@ -97,6 +97,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - QUIC: the verifier of the peer's certificate chain (`TrustConfig.Custom`, a platform verifier that waits on the
   network) is cancelled when its connection ends while it runs: a handshake that timed out, a `connect` that was
   cancelled, a close by the peer. It ran on, holding the chain and the TLS session, for a verdict nothing took.
+- QUIC, `runtime { dispatcher }`: a dispatcher supplied for the endpoint loop is used through
+  `limitedParallelism(1)`. It was taken on trust as single-threaded; on one with several threads the loop's tasks ran
+  in parallel over state that has no locks. `Dispatchers.Unconfined` is now refused at bind with an
+  IllegalArgumentException.
 - QUIC: an ACK frame with more ranges than its packet has room for carries the most recent ranges that fit (RFC 9000
   section 13.2.3). It was left out whole, so beside a large Initial token a client could send Initial packets of
   padding alone, acknowledging nothing; a packet with nothing to carry is no longer built.

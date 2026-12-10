@@ -779,7 +779,7 @@ client-only endpoint), `toBuilder()`. The one place for the connection ID length
 
 | Option | Type | Default | Since | Status | 🔒 | Description |
 |---|---|---|---|---|---|---|
-| `dispatcher` | `CoroutineDispatcher?` | `null` (`Dispatchers.Default.limitedParallelism(1)`) | 0.3.0 | stable | | the single-threaded dispatcher of the endpoint loop; must stay `null` with `loops > 1`. Only on its own dispatcher does the loop also wait up to 1 ms for the next datagrams (not on Windows) |
+| `dispatcher` | `CoroutineDispatcher?` | `null` (`Dispatchers.Default.limitedParallelism(1)`) | 0.3.0 | stable | | the single-threaded dispatcher of the endpoint loop; must stay `null` with `loops > 1`. Only on its own dispatcher does the loop also wait up to 1 ms for the next datagrams (not on Windows). A supplied dispatcher is used through `limitedParallelism(1)`, so the loop's tasks never run two at a time on one with several threads; `Dispatchers.Unconfined` is refused at bind |
 | `io` | `(suspend (InetSocketAddress) -> DatagramIo)?` | `null` (`DatagramIo.open`) | 0.3.0 | experimental | | how the loop opens its socket; `MemoryNetwork.open` runs the endpoint in memory ([Testing](quic.md#testing-your-application)) |
 | `crypto` | `QuicCrypto` | `KslQuicCrypto` | 0.3.0 | experimental | | TLS and packet protection (OpenSSL through `ksl`) |
 

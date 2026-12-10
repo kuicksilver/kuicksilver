@@ -295,7 +295,9 @@ public class QuicEndpointConfig private constructor(
      * datagrams keep coming, the loop reads the ones already queued at the socket on this dispatcher's thread. On its own
      * dispatcher (null here) it also waits there for the next ones, at most 1 ms at a time and never past its next timer (not
      * on Windows); on a dispatcher supplied here it never waits, as other work shares the thread (a UI, or a second endpoint
-     * whose datagram it would be waiting for).
+     * whose datagram it would be waiting for). The loop uses a supplied dispatcher through `limitedParallelism(1)`, so its
+     * tasks never run two at a time on a dispatcher with several threads either; one that cannot be limited
+     * (`Dispatchers.Unconfined`) is refused at bind with an IllegalArgumentException.
      */
     @property:InternalKuicksilverApi
     public val dispatcher: CoroutineDispatcher?,
@@ -496,6 +498,9 @@ public class QuicEndpointConfig private constructor(
              * queued at the socket on this dispatcher's thread. On its own dispatcher (null here) it also waits there for the
              * next ones, at most 1 ms at a time and never past its next timer (not on Windows); on a dispatcher supplied here it
              * never waits, as other work shares the thread (a UI, or a second endpoint whose datagram it would be waiting for).
+             * The loop uses a supplied dispatcher through `limitedParallelism(1)`, so its tasks never run two at a time on a
+             * dispatcher with several threads either; one that cannot be limited (`Dispatchers.Unconfined`) is refused at
+             * bind with an IllegalArgumentException.
              */
             public var dispatcher: CoroutineDispatcher? = null
 
