@@ -30,6 +30,7 @@ import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
@@ -547,10 +548,12 @@ class RapidResetTest {
 
     /**
      * A stop that empties the reset budget while the response's FIN is being handed over: the watch closes the connection
-     * with H3_EXCESSIVE_LOAD, and the response completing meanwhile cancels the watch. That cancel must not cut the close
-     * short: fail had completed `closed` and was inside the transport's close, and the CONNECTION_CLOSE was never sent (the
-     * client learnt of the end only from its idle timeout). The hooks hold the writer before its FIN until the stop spent
-     * the last token, and fail before the transport's close until the response is complete.
+     * with H3_EXCESSIVE_LOAD, and is cancelled meanwhile (a response that completed used to cancel it; one whose FIN the
+     * stop refused is over without being complete, and the watch is cancelled here by hand). That cancel must not cut
+     * the close short: fail had completed `closed` and was inside the transport's close, and the CONNECTION_CLOSE was
+     * never sent (the client learnt of the end only from its idle timeout). The hooks hold the writer before its FIN
+     * until the stop spent the last token, and fail before the transport's close until the response is over and the
+     * watch cancelled.
      */
     @Test fun negative_aStopThatEmptiesTheBudgetAsTheResponseCompletesStillClosesTheConnection() =
         h3Test {
@@ -568,8 +571,10 @@ class RapidResetTest {
                 }
                 var request: ServerRequestImpl? = null
                 session.beforeFailTransportCloseForTest = {
-                    releaseFin.complete(Unit) // the writer hands its FIN over and completes the response, which cancels the watch
-                    awaitCondition("the complete response") { request!!.respondedInFull }
+                    releaseFin.complete(Unit) // the writer goes on to its FIN, which the stop refuses: the response is over
+                    awaitCondition("the response's end") { request!!.streamId !in session.activeServerRequests }
+                    assertFalse(request!!.respondedInFull, "a response whose FIN was refused is not complete")
+                    request!!.stopWatch!!.cancel() // this coroutine: it is inside fail, before the transport's close
                 }
                 val raw = RawPeer(c)
                 raw.openControl()

@@ -46,6 +46,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.ContinuationInterceptor
@@ -378,8 +379,11 @@ private suspend fun H3Session.exchange(
     callbacks: ContinuationInterceptor,
 ): ResponseImpl {
     var sender: Job? = null
-    // a request the sender had to abandon (trailers above the peer's limit): that failure is the exchange's result
+    // a request the sender had to abandon (trailers above the peer's limit, a body source or trailers callback that
+    // failed): that failure is the exchange's result
     val sendFailure = CompletableDeferred<Unit>()
+    // the response head was handed to the caller: from then on the response is the caller's, whatever the sender meets
+    var responseReturned = false
     try {
         try {
             writeHeadersFrame(st, PseudoHeaders.buildRequest(r), r.headers.neverIndexNames())
@@ -391,7 +395,7 @@ private suspend fun H3Session.exchange(
             } else {
                 st.output.flush()
                 sender =
-                    scope.launch { sendBody(st, r, callbacks, sendFailure) }.also { j ->
+                    scope.launch { sendBody(st, r, callbacks, sendFailure) { responseReturned } }.also { j ->
                         // the application writing the request body is released, whether the sender started or not
                         onCancelled(j) { e -> r.body?.cancel(keptCause(e)) }
                     }
@@ -474,6 +478,7 @@ private suspend fun H3Session.exchange(
                         continue
                     }
                     sendFailure.getFailureOrNull()?.let { throw it } // the request was abandoned before the response came
+                    responseReturned = true // no suspension from here to the return: the sender sees it, or failed before
                     return ResponseImpl(
                         this,
                         st,
@@ -558,12 +563,20 @@ private fun stoppedByPeer(e: Throwable): QuicException.StreamError.Stopped? =
 /**
  * Request body as DATA frames, then trailers, then FIN. A server that stops reading (with H3_NO_ERROR, or abruptly) ends
  * this quietly: the response is still read (RFC 9114 section 4.1).
+ *
+ * The application's own side failing (the body's source, the trailers callback) cancels the request, which can no
+ * longer be completed. Before its response head was returned ([responseReturned], read on the session's dispatcher) the
+ * exchange is abandoned both ways with that failure as its result, like trailers the peer's limit refuses (section
+ * 4.1.1: "Implementations SHOULD cancel requests by abruptly terminating any directions of a stream that are still
+ * open"). After it, only the sending half is reset: the response is the caller's already and may be complete (section
+ * 4.1: a server may answer before the request ended), so it is not taken away.
  */
 private suspend fun H3Session.sendBody(
     st: QuicStream,
     r: Http3Request,
     callbacks: ContinuationInterceptor,
     sendFailure: CompletableDeferred<Unit>,
+    responseReturned: () -> Boolean,
 ) {
     val buf = ByteArray(CHUNK)
     // the content must match its content-length (RFC 9114 section 4.1.2): else the request is abandoned, not sent malformed
@@ -571,8 +584,7 @@ private suspend fun H3Session.sendBody(
 
     fun abandon(e: Throwable) {
         sendFailure.completeExceptionally(e)
-        runCatching { st.reset(Http3ErrorCode.REQUEST_CANCELLED) }
-        runCatching { st.stopSending(Http3ErrorCode.REQUEST_CANCELLED) }
+        runCatching { st.stopSendingAndReset(Http3ErrorCode.REQUEST_CANCELLED) } // both directions, in one packet
         r.body?.cancel(e)
     }
     try {
@@ -616,12 +628,21 @@ private suspend fun H3Session.sendBody(
             writeHeadersFrame(st, t.fields, t.neverIndexNames())
         }
         st.output.flushAndClose()
-    } catch (e: CancellationException) {
-        runCatching { st.reset(Http3ErrorCode.REQUEST_CANCELLED) }
-        throw e
     } catch (e: Throwable) {
+        if (e is CancellationException && !currentCoroutineContext().isActive) {
+            // the sender itself was cancelled (the response was, or the connection ended): whoever did that ends the rest
+            runCatching { st.reset(Http3ErrorCode.REQUEST_CANCELLED) }
+            throw e
+        }
         val q = H3Session.transportCause(e)
-        if (q == null) runCatching { st.reset(Http3ErrorCode.REQUEST_CANCELLED) }
+        if (q == null) {
+            // the application's source or callback failed, not the transport. A CancellationException that is not this
+            // coroutine's own (a body channel cancelled with its writer's job) is such a failure too, told as an
+            // IOException: handed on as it is, it would read as the caller's own cancellation
+            val failure = if (e is CancellationException) kotlinx.io.IOException("the request's body or trailers were cancelled", e) else e
+            if (!responseReturned()) return abandon(failure)
+            runCatching { st.reset(Http3ErrorCode.REQUEST_CANCELLED) }
+        }
         // the transport reason itself: ktor-io drops a cancel cause that is a ClosedWriteChannelException (its copy is null)
         r.body?.cancel(q ?: e)
     }

@@ -201,6 +201,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   with `RaceHeadStart.NoRace` and a request timeout below the connect timeout every call timed out on a network that
   drops UDP and TCP was never tried; and `close()` waited for the setup, up to the connect timeout. The setup is now
   settled like one that lost its race (QUIC confirmed, or the alternative marked broken), and `close()` ends it.
+- HTTP/3 client: a request whose body source failed (its channel closed with a cause, or cancelled with its writer's
+  job) or whose `trailers` callback threw, before the response came, now fails at once with that failure, and its
+  stream is abandoned in both directions with `H3_REQUEST_CANCELLED` (RFC 9114 section 4.1.1). The request used to
+  reset only its sending half and go on waiting for a response: the caller got whatever the server made of the reset,
+  or nothing until its own timeout, and an exception from the trailers callback disappeared. A response already
+  returned to the caller is left to it, as before.
+- HTTP/3 server: a response whose FIN could not be sent because the client had stopped or reset the stream no longer
+  counts as sent in full, so that abandonment is counted (RFC 9114 section 10.5) and told to the handler.
 - WebTransport, `reset(code, reliableOffset)` with an offset at or below the bytes already sent: on a session without
   WebTransport flow control, with output still buffered, the stream was reset with code 0 in place of the
   application's code and the output failed with an `IllegalArgumentException`; with flow control, the reset was not

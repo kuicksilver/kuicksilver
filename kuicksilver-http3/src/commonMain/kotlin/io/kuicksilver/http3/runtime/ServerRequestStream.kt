@@ -691,6 +691,20 @@ internal class ServerRequestImpl(
         }
     }
 
+    /**
+     * The response's sending ended without its FIN (a write the transport refused): the exchange is over as far as our
+     * direction goes, and the response was not sent in full ([respondedInFull] stays false). A tunnel's other direction
+     * goes on to its own end, as after a FIN. Session dispatcher only.
+     */
+    fun responseFailed() {
+        if (tunnel) {
+            sendEnded = true
+            if (receiveEnded) done()
+            return
+        }
+        done()
+    }
+
     private val datagramChannel = if (hasDatagramSemantics(method, protocol)) session.datagrams.register(st.id) else null
 
     /** This host's addresses the request's connection shows ([io.kuicksilver.quic.ownAddresses]): a proxy refuses them as targets. */
@@ -1279,7 +1293,6 @@ internal class ResponseWriterImpl(
             }
             // a caller cancelled before the FIN went out is abandoned ([abandonCancelledFinish]): its response is never marked
             // complete first, so neither respondedInFull nor a STOP_SENDING with H3_NO_ERROR comes ahead of the reset
-            var cancelled = false
             try {
                 if (trailers != null) {
                     session.writeHeadersFrame(st, trailers.fields, trailers.neverIndexNames())
@@ -1290,13 +1303,15 @@ internal class ResponseWriterImpl(
             } catch (
                 e: CancellationException,
             ) {
-                cancelled = true
                 throw e
             } catch (e: Throwable) {
+                // the FIN did not go out (the client stopped or reset the stream, the connection is gone, the trailers
+                // could not be written): the response is over and not complete. Marked complete, a client's stop or reset
+                // of it would count as free and never be told to the handler
+                request?.responseFailed()
                 throw session.map(e)
-            } finally {
-                if (!cancelled) request?.responseComplete()
             }
+            request?.responseComplete()
         }
     }
 }
