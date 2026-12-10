@@ -204,6 +204,20 @@ public class Cubic(
     /** RFC 9002 appendix B.5 InCongestionRecovery: [sentTime] is not after the start of the current recovery period. */
     internal fun inCongestionRecovery(sentTime: TimeMark): Boolean = recoveryStart != TimeMark.NEVER && sentTime <= recoveryStart
 
+    /**
+     * The minimum window, 2 datagrams (RFC 9002 section 7.2), in the datagram size it is counted in: that follows a
+     * smaller size at once ([onMtuUpdate]) and a larger one only when the window holds two such datagrams by its own
+     * growth. RFC 8899 section 3 item 7: "An update to the PLPMTU (or MPS) MUST NOT increase the congestion window measured
+     * in bytes ... Therefore, an increase in the packet size does not cause an increase in the data rate in bytes per
+     * second." A minimum counted in the larger size at once would lift a smaller window at its next reduction
+     * (`max(cwnd / 2, minimum)`, the collapse of persistent congestion): an increase in bytes that only the update caused.
+     */
+    private fun minimumWindow(): Long {
+        val wanted = 2L * mss
+        if (minWindow < wanted && cwnd >= wanted) minWindow = wanted
+        return minWindow
+    }
+
     private fun congestionEvent(
         now: TimeMark,
         sentTime: TimeMark,
@@ -214,7 +228,7 @@ public class Cubic(
         alpha = ALPHA
         // fast convergence (section 4.7): W_max = cwnd (1 + beta) / 2
         wMax = if (cwnd < wMax) cwnd * (BETA_DEN + BETA_NUM) / (2 * BETA_DEN) else cwnd
-        cwnd = maxOf(cwnd * BETA_NUM / BETA_DEN, minWindow)
+        cwnd = maxOf(cwnd * BETA_NUM / BETA_DEN, minimumWindow())
         ssthresh = cwnd
         epochStart = now
         pausedSince = TimeMark.NEVER
@@ -233,7 +247,7 @@ public class Cubic(
         bytesInFlight -= lostBytes
         congestionEvent(now, largestLostSentTime)
         if (persistentCongestion) {
-            cwnd = minWindow
+            cwnd = minimumWindow()
             recoveryStart = TimeMark.NEVER
             epochStart = TimeMark.NEVER
         }
@@ -258,12 +272,13 @@ public class Cubic(
     /**
      * RFC 9002 section 7.2: the initial window is recalculated with the new size, and a window still at the initial one (slow
      * start, never grown or reduced) shrinks with a smaller size. A larger size never raises the window in bytes (RFC 8899
-     * section 3 item 7: "An update to the PLPMTU (or MPS) MUST NOT increase the congestion window measured in bytes").
+     * section 3 item 7: "An update to the PLPMTU (or MPS) MUST NOT increase the congestion window measured in bytes"),
+     * neither here nor at the next reduction ([minimumWindow]).
      */
     override fun onMtuUpdate(maxDatagramSize: Int) {
         val initial = cwnd == initialWindow(mss) && ssthresh == Long.MAX_VALUE
         mss = maxDatagramSize
-        minWindow = 2L * maxDatagramSize
+        if (2L * maxDatagramSize < minWindow) minWindow = 2L * maxDatagramSize // down at once; up with the window ([minimumWindow])
         if (initial) cwnd = minOf(cwnd, initialWindow(maxDatagramSize))
     }
 

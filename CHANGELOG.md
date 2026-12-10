@@ -101,10 +101,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   `limitedParallelism(1)`. It was taken on trust as single-threaded; on one with several threads the loop's tasks ran
   in parallel over state that has no locks. `Dispatchers.Unconfined` is now refused at bind with an
   IllegalArgumentException.
-- QUIC, BBR: a larger path MTU no longer lifts a congestion window that sits at its 4-datagram floor (RFC 8899
-  section 3 item 7: an update of the PLPMTU must not increase the window in bytes). The floor was counted in the new
-  datagram size from the next ACK on, whatever that ACK delivered; it now follows a larger size once the window has
-  grown to four such datagrams.
+- QUIC congestion control: a larger path MTU no longer lifts a congestion window that sits below the minimum window
+  of the new datagram size (RFC 8899 section 3 item 7: an update of the PLPMTU must not increase the window in
+  bytes). BBR counted its 4-datagram floor in the new size from the next ACK on, and NewReno and CUBIC their
+  2-datagram minimum from the next loss on, which raised such a window; the minimum now follows a larger size once
+  the window has grown to it.
 - QUIC server: a client's Initial that repeats CRYPTO data the server already has (the client did not get the
   server's flight) is answered with the unacknowledged handshake data at once, once per connection and within the
   anti-amplification limit (RFC 9002 section 6.2.3), not with an ACK alone until the server's PTO. Under repeated

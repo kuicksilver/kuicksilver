@@ -68,6 +68,20 @@ public class NewReno(
         return rs != null && sentTime <= rs
     }
 
+    /**
+     * The minimum window, 2 datagrams (RFC 9002 section 7.2), in the datagram size it is counted in: that follows a
+     * smaller size at once ([onMtuUpdate]) and a larger one only when the window holds two such datagrams by its own
+     * growth. RFC 8899 section 3 item 7: "An update to the PLPMTU (or MPS) MUST NOT increase the congestion window measured
+     * in bytes ... Therefore, an increase in the packet size does not cause an increase in the data rate in bytes per
+     * second." A minimum counted in the larger size at once would lift a smaller window at its next reduction
+     * (`max(cwnd / 2, minimum)`, the collapse of persistent congestion): an increase in bytes that only the update caused.
+     */
+    private fun minimumWindow(): Long {
+        val wanted = 2L * maxDatagramSize
+        if (minWindow < wanted && cwnd >= wanted) minWindow = wanted
+        return minWindow
+    }
+
     private fun congestionEvent(
         now: TimeMark,
         sentTime: TimeMark,
@@ -75,7 +89,7 @@ public class NewReno(
         if (inCongestionRecovery(sentTime)) return
         recoveryStart = now
         caAcked = 0
-        cwnd = maxOf(cwnd / 2, minWindow)
+        cwnd = maxOf(cwnd / 2, minimumWindow())
         ssthresh = cwnd
     }
 
@@ -88,7 +102,7 @@ public class NewReno(
         bytesInFlight -= lostBytes
         congestionEvent(now, largestLostSentTime)
         if (persistentCongestion) {
-            cwnd = minWindow
+            cwnd = minimumWindow()
             recoveryStart = null
         }
     }
@@ -107,12 +121,13 @@ public class NewReno(
     /**
      * RFC 9002 section 7.2: the initial window is recalculated with the new size, and a window still at the initial one (slow
      * start, never grown or reduced) shrinks with a smaller size. A larger size never raises the window in bytes (RFC 8899
-     * section 3 item 7: "An update to the PLPMTU (or MPS) MUST NOT increase the congestion window measured in bytes").
+     * section 3 item 7: "An update to the PLPMTU (or MPS) MUST NOT increase the congestion window measured in bytes"),
+     * neither here nor at the next reduction ([minimumWindow]).
      */
     override fun onMtuUpdate(maxDatagramSize: Int) {
         val initial = cwnd == initialWindow(this.maxDatagramSize) && ssthresh == Long.MAX_VALUE
         this.maxDatagramSize = maxDatagramSize
-        minWindow = 2L * maxDatagramSize
+        if (2L * maxDatagramSize < minWindow) minWindow = 2L * maxDatagramSize // down at once; up with the window ([minimumWindow])
         if (initial) cwnd = minOf(cwnd, initialWindow(maxDatagramSize))
     }
 

@@ -154,12 +154,14 @@ class NewRenoTest {
     }
 
     /**
-     * After a collapse to 2 x 1200 bytes, DPLPMTUD raises the datagram size to 1452: the update itself raises nothing (RFC 8899
-     * section 3 item 7), but the next congestion event is a reduction of RFC 9002 like any other, to the minimum window of the
-     * new size: ssthresh and cwnd become max(cwnd / 2, 2 x 1452) (section 7.3.2, appendix B.6), and persistent congestion collapses
-     * to 2 x 1452 (section 7.6.2). A floor capped at the window used to leave both unchanged and ssthresh at the window.
+     * RFC 8899 section 3 item 7: "An update to the PLPMTU (or MPS) MUST NOT increase the congestion window measured in
+     * bytes ... Therefore, an increase in the packet size does not cause an increase in the data rate in bytes per second."
+     * After a collapse to 2 x 1200 bytes DPLPMTUD raises the datagram size to 1452. The update raises nothing, and neither
+     * does the next reduction: a congestion event and persistent congestion leave the window at 2400, where
+     * `max(cwnd / 2, 2 x 1452)` lifted it to 2904, an increase only the update had caused. The minimum window (RFC 9002
+     * section 7.2, RECOMMENDED 2 datagrams) is counted in the larger size once the window holds two such datagrams.
      */
-    @Test fun aReductionAfterTheDatagramSizeGrewLandsOnTheNewMinimumWindow() {
+    @Test fun negative_aReductionAfterTheDatagramSizeGrewNeverRaisesTheWindow() {
         val newReno = NewReno(1200)
         val cubic = io.kuicksilver.quic.Cubic(1200)
         for ((cc, ssthresh) in listOf<Pair<io.kuicksilver.quic.CongestionController, () -> Long>>(
@@ -174,11 +176,43 @@ class NewRenoTest {
             assertEquals(2400L, cc.cwnd, "$name: the MTU update does not raise the window")
             cc.onPacketSent(t0 + 2.milliseconds, 1452)
             cc.onLoss(t0 + 3.milliseconds, 1452, t0 + 2.milliseconds, false)
-            assertEquals(2904L, cc.cwnd, "$name: a loss reduces to the new minimum window")
-            assertEquals(2904L, ssthresh(), "$name: ssthresh too")
+            assertEquals(2400L, cc.cwnd, "$name: a loss after the update does not raise the window")
+            assertEquals(2400L, ssthresh(), "$name: nor ssthresh above it")
             cc.onPacketSent(t0 + 4.milliseconds, 1452)
             cc.onLoss(t0 + 5.milliseconds, 1452, t0 + 4.milliseconds, persistentCongestion = true)
+            assertEquals(2400L, cc.cwnd, "$name: nor does persistent congestion")
+            // an update to a jumbo size and back changes nothing either
+            cc.onMtuUpdate(9000)
+            cc.onPacketSent(t0 + 6.milliseconds, 1200)
+            cc.onLoss(t0 + 7.milliseconds, 1200, t0 + 6.milliseconds, persistentCongestion = true)
+            assertEquals(2400L, cc.cwnd, "$name: 9000-byte datagrams")
+            cc.onMtuUpdate(1452)
+        }
+    }
+
+    /** Once the window holds two datagrams of the larger size by its own growth, the minimum window is counted in that size. */
+    @Test fun theMinimumWindowFollowsALargerDatagramSizeOnceTheWindowHoldsTwoOfThem() {
+        val newReno = NewReno(1200)
+        val cubic = io.kuicksilver.quic.Cubic(1200)
+        for (cc in listOf<io.kuicksilver.quic.CongestionController>(newReno, cubic)) {
+            val name = cc::class.simpleName
+            cc.onMtuUpdate(1452) // the initial window, 12 000 bytes, holds far more than two
+            var t = t0
+            repeat(40) {
+                // one loss after another, each outside the last recovery: the window halves down to its minimum
+                t += 10.milliseconds
+                cc.onPacketSent(t, 1452)
+                cc.onLoss(t + 1.milliseconds, 1452, t, false)
+            }
+            assertEquals(2904L, cc.cwnd, "$name: reductions stop at 2 x 1452")
+            cc.onPacketSent(t + 5.milliseconds, 1452)
+            cc.onLoss(t + 6.milliseconds, 1452, t + 5.milliseconds, persistentCongestion = true)
             assertEquals(2904L, cc.cwnd, "$name: persistent congestion collapses to 2 x 1452")
+            // a smaller size lowers the minimum at once
+            cc.onMtuUpdate(1200)
+            cc.onPacketSent(t + 20.milliseconds, 1200)
+            cc.onLoss(t + 21.milliseconds, 1200, t + 20.milliseconds, persistentCongestion = true)
+            assertEquals(2400L, cc.cwnd, "$name: back at 1200")
         }
     }
 }
