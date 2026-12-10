@@ -631,7 +631,7 @@ internal class H2ConnectionCore(
             sendGoAway(H2.MAX_STREAM_ID, code, debug)
             if (closed) return // the control queue was full: ENHANCE_YOUR_CALM went out instead
             gracefulPing = ping(now)
-            gracefulDeadline = now + settings.settingsAckTimeout.inWholeNanoseconds
+            gracefulDeadline = deadlineAfter(now, settings.settingsAckTimeout.inWholeNanoseconds)
         } else {
             sendGoAway(lastPeerStreamId, code, debug)
             maybeFinished()
@@ -665,12 +665,18 @@ internal class H2ConnectionCore(
         return p - off
     }
 
-    /** True when [poll] has something to write. */
+    /**
+     * True when [poll] has something to write. A driver's writer sleeps while this is false and polls while it is true, so
+     * the two agree: once [poll] returned 0 this is false until something new is queued. After the connection's end only
+     * what [poll] still writes then counts (a frame under way, the preface, control frames: the last GOAWAY), never a
+     * stream's credit, field block or DATA.
+     */
     val wantsWrite: Boolean
-        get() =
-            partial != null || initial.isNotEmpty() || pingAnswers.isNotEmpty() || control.isNotEmpty() || creditReady.isNotEmpty() ||
-                headerReady.isNotEmpty() ||
-                nextData(lastNow) != null
+        get() {
+            if (partial != null || initial.isNotEmpty() || pingAnswers.isNotEmpty() || control.isNotEmpty()) return true
+            if (closed) return false
+            return creditReady.isNotEmpty() || headerReady.isNotEmpty() || nextData(lastNow) != null
+        }
 
     /**
      * Ends the connection with SETTINGS_TIMEOUT (RFC 9113 section 6.5.3) when the peer's preface (section 3.4: its SETTINGS,
@@ -692,22 +698,31 @@ internal class H2ConnectionCore(
     private fun settingsAckDeadline(): Long? {
         if (settingsUnacked <= 0 || settingsSentAt < 0) return null
         val timeout = settings.settingsAckTimeout.inWholeNanoseconds
-        if (peerPrefaceDeadline < 0) return settingsSentAt + timeout
-        if (!peerSettingsSeen) return null
-        return maxOf(settingsSentAt, peerPrefaceAt) + timeout
+        val from =
+            when {
+                peerPrefaceDeadline < 0 -> settingsSentAt
+                !peerSettingsSeen -> return null
+                else -> maxOf(settingsSentAt, peerPrefaceAt)
+            }
+        return deadlineAfter(from, timeout).takeIf { it != Long.MAX_VALUE } // an infinite timeout: no deadline
     }
 
-    /** The next deadline (nanoseconds) for [onTimeout], or null. */
+    /**
+     * The next deadline (nanoseconds) for [onTimeout], or null. A driver's timer sleeps until it, so [onTimeout] at or
+     * after it always moves it: no deadline it reports is still at or before that call's time afterwards. A deadline that
+     * does not fit the clock (an infinite or very long time in the settings) is none.
+     */
     fun nextTimeout(): Long? {
         if (closed) return null
         var t: Long? = null
 
         fun at(v: Long) {
+            if (v == Long.MAX_VALUE) return
             t = t?.let { minOf(it, v) } ?: v
         }
         settingsAckDeadline()?.let { at(it) }
         if (!peerSettingsSeen && peerPrefaceDeadline >= 0) at(peerPrefaceDeadline)
-        if (inBlock) at(blockStartedAt + settings.maxHeaderBlockTime.inWholeNanoseconds)
+        if (inBlock) at(deadlineAfter(blockStartedAt, settings.maxHeaderBlockTime.inWholeNanoseconds))
         if (gracefulPing >= 0) at(gracefulDeadline)
         if (refillWaitUntil >= 0) at(refillWaitUntil)
         return t
@@ -716,6 +731,9 @@ internal class H2ConnectionCore(
     fun onTimeout(now: Long) {
         lastNow = now
         if (closed) return
+        // the moment a writer had to hand over its next frame is over: the streams behind it go on. A look at what to write
+        // ends the wait as well, but only when it comes as far as the DATA, and a driver's timer does not wait for its writer
+        if (refillWaitUntil in 0..now) nextData(now)
         if (!peerSettingsSeen && peerPrefaceDeadline >= 0 && now >= peerPrefaceDeadline) {
             peerPrefaceMissed = true
             return connectionError(Http2ErrorCode.SETTINGS_TIMEOUT, "no connection preface (SETTINGS) from the peer in time")
@@ -727,7 +745,7 @@ internal class H2ConnectionCore(
             slowFieldBlock = true
             return connectionError(Http2ErrorCode.ENHANCE_YOUR_CALM, "field block not finished within ${settings.maxHeaderBlockTime}")
         }
-        if (gracefulPing >= 0 && now >= gracefulDeadline) finishGracefulGoAway()
+        if (gracefulPing >= 0 && gracefulDeadline != Long.MAX_VALUE && now >= gracefulDeadline) finishGracefulGoAway()
     }
 
     fun nextEvent(): H2Event? = events.removeFirstOrNull()
@@ -1227,6 +1245,19 @@ internal class H2ConnectionCore(
         const val REFILL_GRACE_NANOS = 2_000_000L
         private val EMPTY = ByteArray(0)
     }
+}
+
+/**
+ * The deadline [nanos] after [from] (nanoseconds of the driver's clock), or [Long.MAX_VALUE], which no clock reaches, when
+ * the sum does not fit: an infinite time in the settings (`Duration.INFINITE` is [Long.MAX_VALUE] nanoseconds) or one of
+ * centuries is no deadline, never one that has passed.
+ */
+internal fun deadlineAfter(
+    from: Long,
+    nanos: Long,
+): Long {
+    val t = from + nanos
+    return if (nanos > 0 && t < from) Long.MAX_VALUE else t
 }
 
 /**

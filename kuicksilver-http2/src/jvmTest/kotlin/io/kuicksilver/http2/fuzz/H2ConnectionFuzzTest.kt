@@ -12,6 +12,8 @@ import io.kuicksilver.http2.core.H2Event
 import io.kuicksilver.http2.core.H2HeaderListTooLarge
 import io.kuicksilver.http2.core.H2StreamLimit
 import io.kuicksilver.http2.core.Role
+import io.kuicksilver.http2.core.assertTimerCanSleep
+import io.kuicksilver.http2.core.assertWriterCanSleep
 import io.kuicksilver.http2.frame.FrameEncoder
 import io.kuicksilver.http2.frame.H2
 import io.kuicksilver.http2.http2Settings
@@ -152,10 +154,26 @@ private fun drain(
     val out = ByteArray(minOf(max, 4_096))
     while (true) {
         val k = core.poll(out, 0, now)
-        if (k == 0) return
+        if (k == 0) {
+            // liveness: a driver's writer sleeps on this, so the core must not still want a write
+            core.assertWriterCanSleep()
+            return
+        }
         mirror.ours(out, 0, k)
         if (max != Int.MAX_VALUE) return
     }
+}
+
+/**
+ * Fires the timeouts that are due, as a driver's timer does, and checks its liveness rule: no deadline is left in the
+ * past, whether or not the output was read (the timer does not wait for the writer).
+ */
+private fun fireTimeouts(
+    core: H2ConnectionCore,
+    now: Long,
+) {
+    core.nextTimeout()?.let { if (it <= now) core.onTimeout(now) }
+    core.assertTimerCanSleep(now)
 }
 
 private fun Mode.drainAfter(
@@ -199,7 +217,8 @@ private fun H2ConnectionCore.checkBounds() {
  * checks it against the client's frames. Nothing may escape the core but the mirror's and these findings; its state stays
  * within its settings; handlers that have not returned, reset ones included, never pass SETTINGS_MAX_CONCURRENT_STREAMS
  * (Rapid Reset, CVE-2023-44487; MadeYouReset, CVE-2025-8671); the connection send window is conserved (credit = window
- * left + DATA queued + DATA written: dropped DATA gives its window back).
+ * left + DATA queued + DATA written: dropped DATA gives its window back); and a driver's loops can sleep (liveness: once
+ * everything was read the core wants no write, and after the timeouts fired no deadline is left in the past).
  */
 class H2ConnectionFuzzTest {
     @BeforeEach fun nameTheCase(case: TestInfo) = fuzzCase(case)
@@ -238,7 +257,7 @@ class H2ConnectionFuzzTest {
             assertTrue(core.activeStreams <= settings.maxConcurrentStreams, "streams ${core.activeStreams}")
             core.checkBounds()
             mode.drainAfter(pieces, core, mirror, now)
-            core.nextTimeout()?.let { if (it <= now) core.onTimeout(now) }
+            fireTimeouts(core, now)
         }
         d.drive(now, 1)
         drain(core, mirror, now)
@@ -446,7 +465,7 @@ class H2ConnectionFuzzTest {
  * as an error of the peer's, a too large one with CANCEL), content is consumed, finished and reset streams are released,
  * timeouts fire when due, and the output is read as the mode says by a [WireMirror], which checks it against the
  * server's frames. Nothing may escape the core or the checks but their own errors; its state stays within its settings,
- * and the connection send window is conserved.
+ * the connection send window is conserved, and a driver's loops can sleep (liveness, as for `connectionServer`).
  */
 class H2ClientConnectionFuzzTest {
     @BeforeEach fun nameTheCase(case: TestInfo) = fuzzCase(case)
@@ -489,7 +508,7 @@ class H2ClientConnectionFuzzTest {
             assertTrue(core.activeStreams <= d.opened, "streams ${core.activeStreams} of ${d.opened} opened")
             core.checkBounds()
             mode.drainAfter(pieces, core, mirror, now)
-            core.nextTimeout()?.let { if (it <= now) core.onTimeout(now) }
+            fireTimeouts(core, now)
         }
         d.drive(now)
         drain(core, mirror, now)

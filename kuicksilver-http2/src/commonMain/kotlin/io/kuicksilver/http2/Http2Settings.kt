@@ -110,12 +110,16 @@ public class Http2Settings private constructor(
         @SecuritySensitive
         public var maxFieldSectionSize: Long = 65_536
 
-        /** How long our SETTINGS may go unacknowledged before the connection ends with SETTINGS_TIMEOUT; default 10 s. */
+        /**
+         * How long our SETTINGS may go unacknowledged before the connection ends with SETTINGS_TIMEOUT; default 10 s.
+         * `Duration.INFINITE`: never (RFC 9113 section 6.5.3 leaves the time to the endpoint).
+         */
         public var settingsAckTimeout: Duration = 10.seconds
 
         /**
          * How long one field block (HEADERS and its CONTINUATION frames) may take to arrive; default 10 s. A Ktor server bounds
-         * it by its `requestHeaderTimeout`.
+         * it by its `requestHeaderTimeout`. `Duration.INFINITE`: no limit, so a peer can hold a connection with a field block
+         * it never finishes.
          */
         @SecuritySensitive
         public var maxHeaderBlockTime: Duration = 10.seconds

@@ -18,6 +18,7 @@ import io.kuicksilver.http2.core.H2Event
 import io.kuicksilver.http2.core.H2HeaderListTooLarge
 import io.kuicksilver.http2.core.H2StreamLimit
 import io.kuicksilver.http2.core.Role
+import io.kuicksilver.http2.core.deadlineAfter
 import io.kuicksilver.http2.message.H2Fields
 import io.kuicksilver.http2.message.H2Messages
 import io.kuicksilver.http2.message.MalformedMessage
@@ -32,6 +33,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -826,17 +828,31 @@ internal class H2Runtime(
     /** Why this side ended the connection with a connection error the transport reported ([transportFailed]), and its reason. */
     @Volatile private var localError: Pair<Throwable, String>? = null
 
+    /**
+     * How many times the writer asked the core for output and how many times the timer looked at its deadline, since the
+     * connection started: loops that sleep when there is nothing to do go round a few times per frame or deadline, a loop
+     * that does not shows here (the tests' liveness check).
+     */
+    @Volatile internal var writerPasses = 0L
+        private set
+
+    @Volatile internal var timerPasses = 0L
+        private set
+
     private suspend fun writeLoop() {
         val buf = ByteArray(WRITE_BUFFER)
         var drained = false
+        var emptyPolls = 0
         try {
             while (true) {
                 // a hard close cancelled the writer ([closeTransportHard]): writes into an output with room never suspend, so
                 // the cancellation is looked at here, not only at the next wait
                 currentCoroutineContext().ensureActive()
                 writerPassForTest?.invoke()
+                writerPasses++ // one writer coroutine writes it
                 val n = withCore { poll(buf, 0, clock()) }
                 if (n > 0) {
+                    emptyPolls = 0
                     output.writeFully(buf, 0, n)
                     written.update { it + 1 }
                     continue
@@ -846,6 +862,9 @@ internal class H2Runtime(
                     drained = true
                     break
                 }
+                // woken again and again with nothing to write: the core and this loop disagree about what is due. Whatever
+                // the reason, the loop then goes round at the timer's granularity, never as fast as a thread can
+                if (++emptyPolls > EMPTY_POLLS_BEFORE_PAUSE) delay(LOOP_PAUSE_MILLIS)
                 kick.receive()
             }
         } catch (e: CancellationException) {
@@ -866,12 +885,16 @@ internal class H2Runtime(
     }
 
     private suspend fun timerLoop() {
-        var nextPing = if (pingIntervalNanos == Long.MAX_VALUE) Long.MAX_VALUE else clock() + pingIntervalNanos
+        var nextPing = deadlineAfter(clock(), pingIntervalNanos)
         while (true) {
+            timerPasses++ // one timer coroutine writes it
             val now = clock()
             val t = lock.withLock { if (core.isClosed) null else core.nextTimeout() ?: Long.MAX_VALUE } ?: return
             if (t <= now) {
-                withCore { onTimeout(now) }
+                // a deadline that is still due after its timeout was handled would be handled again at once, for as long
+                // as it stays: whatever the reason, the loop then goes round at its granularity, never as fast as a thread can
+                val stillDue = withCore { onTimeout(now); !isClosed && (nextTimeout() ?: Long.MAX_VALUE) <= now }
+                if (stillDue) delay(LOOP_PAUSE_MILLIS)
                 continue
             }
             if (nextPing <= now) {
@@ -886,11 +909,12 @@ internal class H2Runtime(
                     return
                 }
                 withCore { awaitingPong = ping(now) }
-                nextPing = now + pingIntervalNanos
+                nextPing = deadlineAfter(now, pingIntervalNanos)
                 continue
             }
             val deadline = minOf(t, nextPing)
-            val waitMs = if (deadline == Long.MAX_VALUE) Long.MAX_VALUE else ((deadline - now + 999_999) / 1_000_000).coerceAtLeast(1)
+            // rounded up to the next millisecond (deadline > now here; no sum that a far deadline could overflow)
+            val waitMs = if (deadline == Long.MAX_VALUE) Long.MAX_VALUE else (deadline - now - 1) / 1_000_000 + 1
             withTimeoutOrNull(waitMs) { timerKick.receive() }
         }
     }
@@ -1656,6 +1680,15 @@ internal class H2Runtime(
          * ([closeTransportHard]); a cancelled writer ends at its next write or wait, at once.
          */
         val WRITER_STOP_BOUND = 2.seconds
+
+        /** The pause of a loop that found nothing to do where it expected something ([writeLoop], [timerLoop]). */
+        const val LOOP_PAUSE_MILLIS = 1L
+
+        /**
+         * How many times in a row the writer may be woken to find nothing to write before it pauses between looks. A wake
+         * that crossed the writer's own poll is stale once; a few in a row happen under load, this many do not.
+         */
+        const val EMPTY_POLLS_BEFORE_PAUSE = 64
         const val READ_BUFFER = 16_384
         const val WRITE_BUFFER = 65_536
     }

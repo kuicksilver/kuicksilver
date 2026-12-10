@@ -165,6 +165,12 @@ internal fun H2ConnectionCore.maybeFinished() {
     val drainingOut = goAwaySentLastId >= 0 && goAwaySentLastId != H2.MAX_STREAM_ID
     if (goAwayReceived || drainingOut) {
         closed = true
+        // no stream is left, so whatever these still name is stale (a stream's credit or field block queued before it
+        // ended or was reset): nothing of a stream is written after the end, as for a connection error
+        stalled.clear()
+        creditReady.clear()
+        headerReady.clear()
+        dataReady.clear()
         report(Http2ErrorCode.NO_ERROR, byPeer = goAwayReceived && !drainingOut, "GOAWAY and no streams left")
     }
 }
