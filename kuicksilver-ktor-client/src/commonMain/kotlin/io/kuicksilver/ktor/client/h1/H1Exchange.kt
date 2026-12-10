@@ -127,6 +127,10 @@ internal suspend fun writeHeaders(
         if (overProxy && proxyAuthorization != null && headers[HttpHeaders.ProxyAuthorization] == null) {
             builder.headerLine(HttpHeaders.ProxyAuthorization, proxyAuthorization)
         }
+        // RFC 9110 section 10.1.4: "A sender of TE MUST also send a "TE" connection option within the Connection header
+        // field": the Connection line is written after the fields, with the option added when a TE field went out
+        var connection: String? = null
+        var sendsTe = false
         mergeRequestFields(headers, body) { key, value ->
             // the engine's own lines (above and below), whatever case the application spelled the name in (RFC 9110
             // section 5.1): one line each, and never Content-Length next to Transfer-Encoding (RFC 9112 section 6.2)
@@ -139,7 +143,18 @@ internal suspend fun writeHeaders(
             if (!overProxy && key.equals(HttpHeaders.ProxyAuthorization, true)) return@mergeRequestFields
             if (tunneled && key.equals("Proxy-Connection", true)) return@mergeRequestFields
             if (webSocketKey != null && key.equals(HttpHeaders.SecWebSocketKey, true)) return@mergeRequestFields
+            if (key.equals(HttpHeaders.Connection, true)) {
+                connection = connection?.let { "$it, $value" } ?: value
+                return@mergeRequestFields
+            }
+            if (key.equals(HttpHeaders.TE, true)) sendsTe = true
             builder.headerLine(key, value)
+        }
+        val options = connection
+        val namesTe = options != null && options.split(',').any { it.trim { c -> c == ' ' || c == '\t' }.equals("TE", true) }
+        when {
+            sendsTe && !namesTe -> builder.headerLine(HttpHeaders.Connection, if (options.isNullOrBlank()) "TE" else "$options, TE")
+            options != null -> builder.headerLine(HttpHeaders.Connection, options)
         }
         webSocketKey?.let { builder.headerLine(HttpHeaders.SecWebSocketKey, it) }
 

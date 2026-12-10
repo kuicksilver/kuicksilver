@@ -202,6 +202,38 @@ class RequestFieldsTest {
             }
         }
 
+    /**
+     * RFC 9110 section 10.1.4: "A sender of TE MUST also send a "TE" connection option within the Connection header
+     * field to inform intermediaries not to forward this field." Over HTTP/1.1 the engine adds the option to the
+     * application's Connection field, or sends one, whenever a TE field goes out, and never twice. Before, `TE` went out
+     * without it.
+     */
+    @Test fun negative_teOverHttp1ComesWithItsConnectionOption() =
+        runTest {
+            fun connectionOf(block: HttpRequestBuilder.() -> Unit) = request(method = HttpMethod.Get, block = block)
+            assertEquals(listOf("TE"), h1(connectionOf { headers.append("TE", "trailers") }).of("connection"))
+            assertEquals(listOf("TE"), h1(connectionOf { headers.append("te", "gzip;q=0.5") }).of("connection"))
+            val close =
+                connectionOf {
+                    headers.append("TE", "trailers")
+                    headers.append("Connection", "close")
+                }
+            assertEquals(listOf("close, TE"), h1(close).of("connection"))
+            for (given in listOf("TE", "te, close", "keep-alive,Te")) {
+                val named =
+                    connectionOf {
+                        headers.append("TE", "trailers")
+                        headers.append("connection", given)
+                    }
+                assertEquals(listOf(given), h1(named).of("connection"), given)
+            }
+            // without a TE field the Connection field is the application's, or none
+            assertEquals(listOf("close"), h1(connectionOf { headers.append("Connection", "close") }).of("connection"))
+            assertEquals(emptyList(), h1(connectionOf { }).of("connection"))
+            // HTTP/2 and HTTP/3 have no Connection field (RFC 9113 section 8.2.2, RFC 9114 section 4.2)
+            assertEquals(emptyList(), h23(close).of("connection"))
+        }
+
     /** Whether an application's Host field names another authority than the URL's: what the engine warns about once. */
     @Test fun hostFieldDiffersComparesAuthorities() {
         fun differs(

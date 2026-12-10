@@ -2676,6 +2676,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProtocolRaceTe
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProtocolRaceTest.negative_aForeignCancellationOnTheTcpSideIsItsFailure
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProtocolRaceTest.negative_anH1WinnerTheCallerNeverGotIsHandedToOnLoser
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProtocolRaceTest.negative_fixedHeadStartOutsideRfc8305BoundsIsRefused
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProtocolRaceTest.negative_foreignCancellationsOnBothSidesFailTheCallWithAnIoException
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProtocolRaceTest.negative_theCallersCancellationIsNotASidesFailure
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProtocolRaceTest.noRaceWaitsForHttp3OnAnUnconfirmedNetwork
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyBasicCredentialsTest.colonInASocks5UserNameIsAccepted
@@ -2756,6 +2757,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsT
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_anApplicationsHostFieldIsNotSent
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_expectWithoutContentIsNotSent
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_teGoesOutOnlyAsTrailers
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_teOverHttp1ComesWithItsConnectionOption
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.SocketHostTest.altUsedHostIsBracketedForIpv6
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.SocketHostTest.ipv6LiteralLosesItsBrackets
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.SocketHostTest.namesAndIpv4StayAsTheyAre

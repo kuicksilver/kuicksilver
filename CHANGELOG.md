@@ -131,7 +131,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor client: `TE: trailers` set by the application is sent over HTTP/2 and HTTP/3 too (RFC 9113 section 8.2.2,
   RFC 9114 section 4.2 allow that one value). The engine dropped the field over both, so a server that reads it as
   "trailers arrive unharmed", as gRPC servers do, took the client for an intermediary that drops them. Other values
-  of `TE` belong to HTTP/1.1 and are still left out there.
+  of `TE` belong to HTTP/1.1 and are left out over HTTP/2 and HTTP/3. Over HTTP/1.1 a request with a `TE` field
+  now names `TE` in its `Connection` field too (RFC 9110 section 10.1.4, MUST), added to the application's own
+  `Connection` options when it set some.
 - Ktor client: closing the client waits for TCP connections whose TLS session ended on a fatal alert. Such a
   connection sends its alert and then its FIN in a short task of its own, which ran outside everything the close
   waits for, so the engine could close the selector of its sockets while the alert or the FIN was still on its way.
