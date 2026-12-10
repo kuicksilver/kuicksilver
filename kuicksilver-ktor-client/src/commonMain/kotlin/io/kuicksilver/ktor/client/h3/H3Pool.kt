@@ -3716,7 +3716,8 @@ internal class H3Pool(
          * Connection-specific fields (RFC 9114 section 4.2, RFC 9113 section 8.2.2), and `proxy-authorization`: HTTP/2 and
          * HTTP/3 requests go to the origin only (directly, or inside a proxy's tunnel, the CONNECT having carried the
          * field), and the field is for the proxy that asked for it (RFC 9110 section 11.7.2), as HTTP/1.1 drops it inside a
-         * tunnel. [WS_HOP_BY_HOP]: HTTP/1.1 WebSocket handshake fields RFC 9220 drops.
+         * tunnel. `te` is among them for every value but `trailers`, which [headersOf] lets through. [WS_HOP_BY_HOP]:
+         * HTTP/1.1 WebSocket handshake fields RFC 9220 drops.
          */
         val HOP_BY_HOP =
             setOf("connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade", "host", "te", "proxy-authorization")
@@ -3749,6 +3750,13 @@ internal class H3Pool(
             mergeRequestFields(data.headers, data.body) { k, v ->
                 val n = k.lowercase()
                 if (n == "expect" && !expects) return@mergeRequestFields
+                // RFC 9113 section 8.2.2, RFC 9114 section 4.2: TE "MAY be present" in a request and "MUST NOT contain any
+                // value other than "trailers"": that one value goes out (gRPC sends it, and a server reads from it that no
+                // intermediary dropped trailers), any other is HTTP/1.1's
+                if (n == "te") {
+                    if (v.trim { it == ' ' || it == '\t' }.equals("trailers", ignoreCase = true)) out += "te" to "trailers"
+                    return@mergeRequestFields
+                }
                 // Ktor allows OWS around a value (its WebSocket plugin writes `Sec-WebSocket-Extensions: x-test `); an
                 // HTTP/3 field value carries none (RFC 9110 section 5.5), as on the server side
                 if (n !in HOP_BY_HOP && !(ownPriority && n == "priority")) out += n to v.trim { it == ' ' || it == '\t' }

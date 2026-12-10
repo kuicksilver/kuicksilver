@@ -1856,6 +1856,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientExpectTe
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientExpectTest.negative_h2RepeatsWithoutTheExpectationAfterA417
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientExpectTest.negative_h3A417ToTheRepeatIsTheAnswer
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientExpectTest.negative_h3RepeatsWithoutTheExpectationAfterA417
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientExpectTest.negative_teTrailersReachesTheServer
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientFallbackTest.blockedUdpFallsBackAfterHardDelayAndMarksBroken
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientFallbackTest.closeAfterGoAwayDoesNotMarkBroken
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientFallbackTest.connectionRefusedFallsBackWithoutMarkingBroken
@@ -2752,6 +2753,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsT
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_aLowerCaseExpectIsSentOnce
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_anApplicationsHostFieldIsNotSent
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_expectWithoutContentIsNotSent
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_teGoesOutOnlyAsTrailers
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.SocketHostTest.altUsedHostIsBracketedForIpv6
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.SocketHostTest.ipv6LiteralLosesItsBrackets
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.SocketHostTest.namesAndIpv4StayAsTheyAre

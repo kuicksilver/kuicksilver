@@ -114,6 +114,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - QUIC: an ACK frame with more ranges than its packet has room for carries the most recent ranges that fit (RFC 9000
   section 13.2.3). It was left out whole, so beside a large Initial token a client could send Initial packets of
   padding alone, acknowledging nothing; a packet with nothing to carry is no longer built.
+- Ktor client: `TE: trailers` set by the application is sent over HTTP/2 and HTTP/3 too (RFC 9113 section 8.2.2,
+  RFC 9114 section 4.2 allow that one value). The engine dropped the field over both, so a server that reads it as
+  "trailers arrive unharmed", as gRPC servers do, took the client for an intermediary that drops them. Other values
+  of `TE` belong to HTTP/1.1 and are still left out there.
 - Ktor client: closing the client waits for TCP connections whose TLS session ended on a fatal alert. Such a
   connection sends its alert and then its FIN in a short task of its own, which ran outside everything the close
   waits for, so the engine could close the selector of its sockets while the alert or the FIN was still on its way.

@@ -173,6 +173,35 @@ class RequestFieldsTest {
             assertEquals(listOf("example.test"), h1(plain).of("host"))
         }
 
+    /**
+     * RFC 9113 section 8.2.2 and RFC 9114 section 4.2: "The only exception to this is the TE header field, which MAY be
+     * present in an HTTP/2 request; when it is, it MUST NOT contain any value other than "trailers"". An application's
+     * `TE: trailers` (gRPC clients send it, and servers read from it that no intermediary dropped trailers) goes out over
+     * HTTP/2 and HTTP/3 as over HTTP/1.1; any other value is HTTP/1.1's and stays out. Before, the field was dropped
+     * whatever its value.
+     */
+    @Test fun negative_teGoesOutOnlyAsTrailers() =
+        runTest {
+            for (name in listOf("TE", "te")) {
+                for (value in listOf("trailers", "Trailers", " trailers ")) {
+                    val r = request(method = HttpMethod.Get) { headers.append(name, value) }
+                    assertEquals(listOf("trailers"), h23(r).of("te"), "HTTP/2 and HTTP/3, $name: '$value'")
+                    assertEquals(listOf(value.trim()), h1(r).of("te"), "HTTP/1.1, $name: '$value'")
+                }
+                for (value in listOf("gzip", "trailers, deflate;q=0.5", "", "trailers;q=1")) {
+                    val r = request(method = HttpMethod.Get) { headers.append(name, value) }
+                    assertEquals(emptyList(), h23(r).of("te"), "HTTP/2 and HTTP/3, $name: '$value'")
+                }
+                // two field lines are one list (RFC 9110 section 5.3): not "trailers" alone
+                val twice =
+                    request(method = HttpMethod.Get) {
+                        headers.append(name, "trailers")
+                        headers.append(name, "gzip")
+                    }
+                assertEquals(emptyList(), h23(twice).of("te"))
+            }
+        }
+
     /** Whether an application's Host field names another authority than the URL's: what the engine warns about once. */
     @Test fun hostFieldDiffersComparesAuthorities() {
         fun differs(

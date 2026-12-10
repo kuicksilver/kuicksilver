@@ -144,6 +144,7 @@ class ClientExpectTest {
     private suspend fun CoroutineScope.expectingH3(
         seen: Seen,
         always417: Boolean = false,
+        teInto: AtomicReference<List<String>>? = null,
     ): Http3Endpoint {
         val tls =
             tlsConfig(TlsRole.Server) {
@@ -165,6 +166,14 @@ class ClientExpectTest {
                                 val r = conn.acceptRequest()
                                 launch {
                                     runCatching {
+                                        teInto?.update { l ->
+                                            l + (
+                                                "h3 " +
+                                                    r.headers.fields
+                                                        .filter { it.first == "te" }
+                                                        .map { it.second }
+                                            )
+                                        }
                                         val expect =
                                             r.headers.fields
                                                 .filter { it.first == "expect" }
@@ -251,6 +260,44 @@ class ClientExpectTest {
                     ep.close()
                     coroutineContext.job.children.forEach { it.cancel() }
                 }
+            }
+        }
+
+    /**
+     * `TE: trailers` reaches the server over HTTP/2 and HTTP/3 (RFC 9113 section 8.2.2, RFC 9114 section 4.2: the one
+     * value the field may have there), and another value does not: the request goes out without the field instead of
+     * failing in the codec. Before, the engine dropped the field whatever it said.
+     */
+    @Test fun negative_teTrailersReachesTheServer() =
+        clientTest {
+            val te = AtomicReference(emptyList<String>())
+            tlsH2WithSilentUdp(onRequest = { _, r ->
+                te.update { l -> l + ("h2 " + r.fields.filter { it.first == "te" }.map { it.second }) }
+                r.respond(200, emptyList())
+                r.sendBody(ByteReadChannel("ok".encodeToByteArray()))
+            }) { port, _ ->
+                testClient().use { c ->
+                    assertEquals("ok", c.get("https://127.0.0.1:$port/") { header("TE", "trailers") }.bodyAsText())
+                    assertEquals("ok", c.get("https://127.0.0.1:$port/") { header("TE", "gzip") }.bodyAsText())
+                }
+            }
+            if (quicServerSupported()) {
+                coroutineScope {
+                    val ep = expectingH3(Seen(), teInto = te)
+                    try {
+                        testClient(Http3Discovery.H3Only).use { c ->
+                            val url = "https://127.0.0.1:${ep.localAddress.port}/"
+                            assertEquals("ok", c.get(url) { header("TE", "trailers") }.bodyAsText())
+                            assertEquals("ok", c.get(url) { header("TE", "gzip") }.bodyAsText())
+                        }
+                    } finally {
+                        ep.close()
+                        coroutineContext.job.children.forEach { it.cancel() }
+                    }
+                }
+                assertEquals(listOf("h2 [trailers]", "h2 []", "h3 [trailers]", "h3 []"), te.load())
+            } else {
+                assertEquals(listOf("h2 [trailers]", "h2 []"), te.load())
             }
         }
 }
