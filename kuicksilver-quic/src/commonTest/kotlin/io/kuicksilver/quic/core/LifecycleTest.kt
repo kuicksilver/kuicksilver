@@ -8,18 +8,24 @@ import io.kuicksilver.native.KslLoader
 import io.kuicksilver.native.PacketBuffer
 import io.kuicksilver.native.of
 import io.kuicksilver.native.toByteArray
+import io.kuicksilver.quic.ConnectionEvent
 import io.kuicksilver.quic.ConnectionState
+import io.kuicksilver.quic.CoreFixtures
 import io.kuicksilver.quic.CorePair
+import io.kuicksilver.quic.Ecn
 import io.kuicksilver.quic.Initiator
+import io.kuicksilver.quic.PacketBatch
 import io.kuicksilver.quic.QuicConfig
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.TimeoutKind
 import io.kuicksilver.quic.ksl
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.quic.recovery.SpaceId
+import io.kuicksilver.quic.wire.FrameEncoder
 import io.kuicksilver.quic.wire.PacketHeaderCodec
 import io.kuicksilver.quic.wire.PacketHeaderView
 import io.kuicksilver.quic.wire.PacketType
+import io.kuicksilver.quic.wire.WireWriter
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -347,6 +353,116 @@ class LifecycleTest {
             val sent = p.sentToClient
             silence(p, 2.seconds)
             assertEquals(sent, p.sentToClient)
+        }
+    }
+
+    /**
+     * RFC 9000 section 10.2.2: an endpoint that received the peer's CONNECTION_CLOSE is draining and acts on nothing
+     * more. The frames behind the CONNECTION_CLOSE in the same packet are not applied: no stream is opened, nothing is
+     * readable, and no event follows the Closed one. They used to go through the dispatcher as on an open connection.
+     */
+    @Test fun negative_framesBehindTheClosingFrameAreNotApplied() {
+        val p = CorePair()
+        p.use { _ ->
+            assertTrue(p.handshake())
+            assertTrue(p.runUntil { p.client.state == ConnectionState.Confirmed && p.server!!.state == ConnectionState.Confirmed })
+            val b = PacketBuffer.allocate(128)
+            val frames =
+                try {
+                    val w = WireWriter(b, 0, 128)
+                    FrameEncoder.connectionClose(w, application = true, code = 7, frameType = 0, reason = ByteArray(0))
+                    // a STREAM frame (with length and FIN) on a new unidirectional stream of the client's, and a PING
+                    w.u8(0x0b)
+                    w.varint(2)
+                    w.varint(3)
+                    w.bytes(byteArrayOf(1, 2, 3), 0, 3)
+                    w.u8(0x01)
+                    b.toByteArray(w.pos)
+                } finally {
+                    b.close()
+                }
+            p.client.testInjectFrames += 3 to frames
+            val before = p.serverEvents.size
+            assertTrue(p.runUntil(limit = 200.milliseconds) { p.closedReason(p.serverEvents) != null })
+            val s = p.server!!
+            assertEquals(ConnectionState.Draining, s.state)
+            val after = p.serverEvents.drop(before)
+            assertTrue(after.last() is ConnectionEvent.Closed, "nothing follows the Closed event: $after")
+            assertTrue(
+                after.none { it is ConnectionEvent.StreamOpened || it is ConnectionEvent.StreamReadable },
+                "no stream of the packet: $after",
+            )
+            assertEquals(0, s.readStream(2, ByteArray(8), 0, 8), "and nothing to read")
+            val sent = p.sentToClient
+            silence(p, 2.seconds)
+            assertEquals(sent, p.sentToClient, "a draining connection sends nothing")
+            assertTrue(p.serverEvents.last() is ConnectionEvent.Closed)
+        }
+    }
+
+    /**
+     * The same for the packets coalesced behind the one that carried the CONNECTION_CLOSE (a server's Handshake packet
+     * with the close, then a 1-RTT packet with stream data, in one datagram): they are not processed.
+     */
+    @Test fun negative_packetsBehindTheClosingPacketAreNotProcessed() {
+        val p = CorePair()
+        p.use { _ ->
+            // the client's second flight never arrives: the server keeps its Handshake keys and has 1-RTT keys to write with
+            p.step()
+            p.step()
+            val s = assertNotNull(p.server)
+            p.filterToServer = { _, _ -> false }
+            assertTrue(p.runUntil { p.clientEvents.any { it is ConnectionEvent.HandshakeCompleted } }, "the client completed")
+            p.filterToClient = { _, _ -> false }
+            val batch = PacketBatch(16)
+            try {
+                fun packets(dgram: ByteArray): List<Pair<PacketType?, ByteArray>> {
+                    val out = ArrayList<Pair<PacketType?, ByteArray>>()
+                    val buf = PacketBuffer.of(dgram)
+                    try {
+                        val v = PacketHeaderView()
+                        var off = 0
+                        while (off < dgram.size && PacketHeaderCodec.parse(buf, off, dgram.size, 8, v)) {
+                            val end = if (v.type == PacketType.OneRtt) dgram.size else v.packetEnd
+                            out += v.type to dgram.copyOfRange(off, end)
+                            if (end <= off) break
+                            off = end
+                        }
+                    } finally {
+                        buf.close()
+                    }
+                    return out
+                }
+
+                fun poll(): List<Pair<PacketType?, ByteArray>> {
+                    batch.clear()
+                    val n = s.poll(batch, p.now)
+                    return (0 until n).flatMap { packets(batch.buffer(it).toByteArray(batch.length(it))) }
+                }
+                poll() // whatever the server still had to send
+                val id = s.openStream(false)
+                s.writeStream(id, byteArrayOf(1, 2, 3), 0, 3, true)
+                val data = poll().firstOrNull { it.first == PacketType.OneRtt }?.second
+                assertNotNull(data, "a 1-RTT packet with the stream data")
+                s.close(7, "", p.now)
+                val close = poll().firstOrNull { it.first == PacketType.Handshake }?.second
+                assertNotNull(close, "the CONNECTION_CLOSE in a Handshake packet")
+                val before = p.clientEvents.size
+                val dgram = close + data
+                val buf = PacketBuffer.of(dgram)
+                try {
+                    p.client.handleDatagram(buf, dgram.size, CoreFixtures.serverAddr, Ecn.NotEct, p.now)
+                } finally {
+                    buf.close()
+                }
+                p.drainEvents(p.client, p.clientEvents)
+                assertEquals(ConnectionState.Draining, p.client.state)
+                val after = p.clientEvents.drop(before)
+                assertTrue(after.last() is ConnectionEvent.Closed, "nothing follows the Closed event: $after")
+                assertTrue(after.none { it is ConnectionEvent.StreamOpened || it is ConnectionEvent.StreamReadable }, "$after")
+            } finally {
+                batch.close()
+            }
         }
     }
 

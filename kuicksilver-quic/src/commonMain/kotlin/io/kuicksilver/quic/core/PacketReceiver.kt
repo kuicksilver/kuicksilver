@@ -149,6 +149,9 @@ internal class PacketReceiver(
         var firstDcidOff = -1
         var firstDcidLen = 0
         while (off < length) {
+            // the peer's CONNECTION_CLOSE in an earlier packet of this datagram ended the connection (RFC 9000 section
+            // 10.2.2: a draining endpoint only waits out its period): the packets coalesced behind it are not processed
+            if (c.state == ConnectionState.Draining || c.state == ConnectionState.Closed) break
             if (!PacketHeaderCodec.parse(data, off, length, c.localCid.length, hv)) break
             if (firstDcidOff < 0) {
                 firstDcidOff = hv.dcidOff
@@ -531,7 +534,8 @@ internal class PacketReceiver(
             }
         c.packetsReceived++
         c.qlog?.packetReceived(type, pn, hv.packetEnd - headerStart(), now)
-        if (closing) return true
+        // closing, or draining since a CONNECTION_CLOSE in this very packet: no acknowledgment is owed and nothing is tracked
+        if (closing || c.state == ConnectionState.Draining || c.state == ConnectionState.Closed) return true
         sp.ack.onEcn(datagramEcn) // RFC 9000 section 13.4.1 / 21.10: only processed packets move the ECN counts
         // PING-only packets beyond a PTO pair (RFC 9002 section 6.2.4: two probes, both PING when nothing is left to resend) within one RTT
         // are a glitch

@@ -321,6 +321,11 @@ internal object FrameDecoder {
                     val p = r.pos
                     r.pos += len
                     h.connectionClose(app, code, ft, r.buf, p, len)
+                    // the peer closed: its connection is over where this frame stands, and so is the packet for us. A
+                    // draining endpoint acts on nothing more (RFC 9000 section 10.2.2), the frames behind this one included
+                    r.pingOnly = false
+                    r.probingOnly = false
+                    return ackEliciting
                 }
 
                 FrameType.HANDSHAKE_DONE -> {

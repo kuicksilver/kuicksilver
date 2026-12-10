@@ -91,6 +91,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - QUIC client: a HANDSHAKE_DONE frame that arrives before the client's handshake completed (a server must not send it
   before it has the client's Finished, RFC 9000 section 19.20) closes the connection with PROTOCOL_VIOLATION. It
   confirmed a handshake that then never completed, and `connect` waited for the idle timeout.
+- QUIC: after the peer's CONNECTION_CLOSE nothing more of that datagram is applied (RFC 9000 section 10.2.2): frames
+  behind it in the packet and packets coalesced behind that packet raised stream and datagram events after the
+  connection had reported its end.
 - QUIC: an ACK frame with more ranges than its packet has room for carries the most recent ranges that fit (RFC 9000
   section 13.2.3). It was left out whole, so beside a large Initial token a client could send Initial packets of
   padding alone, acknowledging nothing; a packet with nothing to carry is no longer built.

@@ -3,6 +3,7 @@
 package io.kuicksilver.quic.core
 
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
+import io.kuicksilver.native.of
 import io.kuicksilver.quic.CoreFixtures
 import io.kuicksilver.quic.CorePair
 import io.kuicksilver.quic.EchTestKeys
@@ -57,6 +58,15 @@ class EchRejectionFlightTest {
                 var drive: io.kuicksilver.tls.DriveResult? = null
                 var emptyCertificate = false
                 p.runUntil { p.server != null }
+                // the client's closing datagram is the Initial copy of its CONNECTION_CLOSE, then the Handshake packet with
+                // the flight and its own copy. A server acts on nothing behind the first CONNECTION_CLOSE it reads (RFC 9000
+                // section 10.2.2), so the flight is read here from the Handshake packet alone, as by a server that no longer
+                // has its Initial keys
+                p.filterToServer = { _, b ->
+                    val tail = if (p.client.closeFrame != null) behindTheInitial(b) else null
+                    if (tail != null) p.toServer += io.kuicksilver.quic.Dgram(tail, CoreFixtures.clientAddr)
+                    tail == null
+                }
                 p.server!!.beforeCryptoReleaseForTest = {
                     val session = p.server!!.handshake.session
                     drive = session.drive()
@@ -79,6 +89,27 @@ class EchRejectionFlightTest {
                 assertTrue(done, "the server read the client's Finished before the close (askForCertificate=$askForCertificate)")
                 assertTrue(emptyCertificate, "the client sent an empty Certificate")
             }
+        }
+    }
+
+    /** What follows the Initial packet a datagram starts with, or null when it starts with none or holds nothing more. */
+    private fun behindTheInitial(datagram: ByteArray): ByteArray? {
+        val b =
+            io.kuicksilver.native.PacketBuffer
+                .of(datagram)
+        try {
+            val v =
+                io.kuicksilver.quic.wire
+                    .PacketHeaderView()
+            if (!io.kuicksilver.quic.wire.PacketHeaderCodec
+                    .parse(b, 0, datagram.size, 8, v)
+            ) {
+                return null
+            }
+            if (v.type != io.kuicksilver.quic.wire.PacketType.Initial || v.packetEnd >= datagram.size) return null
+            return datagram.copyOfRange(v.packetEnd, datagram.size)
+        } finally {
+            b.close()
         }
     }
 }
