@@ -276,7 +276,13 @@ internal class H1Connection(
      * NativeTcpSocket (Kotlin/Native), and both count.
      */
     fun outputTakenFromNow(): suspend (handed: Long) -> Unit {
-        val at = SentAtHandOver(socket.bytesSent, tls?.plaintextSent ?: 0, tls?.ciphertextSent ?: 0)
+        // the socket's count first, the session's ciphertext count after it: the session counts a record before the
+        // socket gets it, so the kernel's count read first is never ahead of the ciphertext count read after it. Ahead
+        // by the request's record (taken by the kernel, not yet counted by a session that counted after its flush), the
+        // kernel's count since the hand-over stayed that record short of the ciphertext's for good, and the wait below
+        // ended only with the session's close wait
+        val raw = socket.bytesSent
+        val at = SentAtHandOver(raw, tls?.plaintextSent ?: 0, tls?.ciphertextSent ?: 0)
         sentAtHandOver = at
         return { handed ->
             // the socket's writer usually takes the last bytes within a millisecond: short steps first

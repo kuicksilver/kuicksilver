@@ -14,6 +14,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client, WebSockets over TLS on HTTP/1.1 (`wss://`): a session's `close()` could wait for the whole close wait
+  (5 s) although its Close frame had reached the server at once, and the session was then cut and its connection reset
+  instead of closed in order. The engine waits for the Close to reach the kernel by comparing what the socket took
+  since the upgrade with the TLS records written since, and the TLS session counted a record only after it had flushed
+  it to the socket: when the server's `101` was read and the two counts were taken in between (the thread that sent
+  the upgrade request held up for that moment, as on a loaded host with few cores), the socket's count started one
+  record ahead and could never catch up with the other. The TLS session now counts a record before the socket gets it,
+  and the engine reads the socket's count first.
 - Ktor client, the resumption backoff after `ServerConnectionIdChanged`: a call that found the resumed connection ended
   before the pool had marked its host could set up a resumable connection, whose full handshake then stored a session
   ticket during the backoff. A connection setup now takes a resumed connection that ended so for the mark itself.

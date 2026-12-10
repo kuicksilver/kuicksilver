@@ -578,12 +578,15 @@ public class TlsConnection private constructor(
             while (true) {
                 val n = lock.withLock { if (ssl == 0L) 0 else Ksl.tcpDrain(ssl, drainBuffer, 0, drainBuffer.size) }
                 if (n <= 0) break
+                // counted before the transport has them (under drainLock: one drain at a time): once they are flushed,
+                // whoever reads the transport takes them on another thread, and a count made after the flush was for a
+                // moment behind the transport's own ([ciphertextSent])
+                cipherSent += n
                 transportOut.writeFully(drainBuffer, 0, n)
                 sent += n
             }
             transportOut.flush()
             if (alertQueued) alertSent = true
-            cipherSent += sent // under drainLock: one drain at a time
         }
         drained.trySend(Unit)
         return sent
@@ -594,9 +597,13 @@ public class TlsConnection private constructor(
     @Volatile private var plainSent = 0L
 
     /**
-     * The ciphertext bytes this session has written to `transportOut` and flushed so far: records of [output], alerts,
-     * handshake and post-handshake messages. With [plaintextSent], it tells an engine what must still reach the kernel
-     * before the plaintext written up to some point has left it: the transport's own count against this one.
+     * The ciphertext bytes this session has given to `transportOut` so far: records of [output], alerts, handshake and
+     * post-handshake messages. With [plaintextSent], it tells an engine what must still reach the kernel before the
+     * plaintext written up to some point has left it: the transport's own count against this one. Bytes are counted
+     * before `transportOut` gets them, so at any moment the transport has taken no more than this count says, and a
+     * count of what the transport took, read before this one, is never ahead of it. An engine that compares the growth of
+     * the two from a moment on relies on that: with the transport's count ahead at that moment, its growth from then on
+     * stays short of this one's by that much, however long the engine waits.
      */
     @InternalKuicksilverApi
     public val ciphertextSent: Long get() = cipherSent
