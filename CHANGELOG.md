@@ -201,6 +201,17 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   with `RaceHeadStart.NoRace` and a request timeout below the connect timeout every call timed out on a network that
   drops UDP and TCP was never tried; and `close()` waited for the setup, up to the connect timeout. The setup is now
   settled like one that lost its race (QUIC confirmed, or the alternative marked broken), and `close()` ends it.
+- HTTP/3 server: a handler cancelled inside `respond` (or `acceptConnect`) after the response was claimed (the engine
+  stops it when the client abandons the request; its own timeout) left the request registered and its stream with
+  neither FIN nor reset until the connection ended, and a connection with such a request never closed on idle after
+  `goAway()`. The response is now abandoned: the stream is reset with `H3_REQUEST_CANCELLED` (RFC 9114 section 4.1.1)
+  and the request ends.
+- HTTP/3: `goAway()` finishes its shutdown whatever becomes of its caller. A server's caller cancelled between the two
+  GOAWAY frames (a stop with a deadline) left the connection taking requests with no final GOAWAY and no idle close,
+  and calling `goAway()` again did nothing; a client's GOAWAY could be recorded as sent and never sent.
+- HTTP/3: a connection error, and a close, always reach the peer as CONNECTION_CLOSE once the connection counts as
+  closed. A coroutine cancelled between the two steps left the connection closed on our side only, and the peer learnt
+  of it from its idle timeout.
 - HTTP/3, QPACK: a header section that had waited for dynamic-table inserts stayed counted as a blocked stream after
   the inserts arrived, until all of it was read and decoded. With several large header sections still arriving, a
   peer that kept within `SETTINGS_QPACK_BLOCKED_STREAMS` (RFC 9204 section 2.1.2) could have its next blocked stream

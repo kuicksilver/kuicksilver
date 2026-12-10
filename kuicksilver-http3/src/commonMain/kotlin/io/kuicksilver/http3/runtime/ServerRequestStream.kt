@@ -355,9 +355,9 @@ private suspend fun H3Session.handleArmedRequestStream(
                         try {
                             countClientStop(req)
                         } catch (e: H3ProtocolError) {
-                            // not cancellable: the complete response cancels this watch, and once fail completed `closed` it
-                            // must still send the CONNECTION_CLOSE (a cancel inside quic.close dropped it)
-                            withContext(NonCancellable) { fail(e.code, e.message ?: "") }
+                            // the complete response cancels this watch meanwhile: fail still sends its CONNECTION_CLOSE
+                            // (its transport close is not cancellable)
+                            fail(e.code, e.message ?: "")
                         }
                     }
                 }
@@ -915,7 +915,12 @@ internal class ServerRequestImpl(
             withContext(session.dispatcher) { abortInternal() }
             throw e
         } // done() touches session state: on its dispatcher
-        return withContext(session.dispatcher) {
+        // a step of the session's: claiming the response, its HEADERS and its writer are one move for the request's state,
+        // and the handler calling this can be cancelled at each suspension in between (the engine stops it when the client
+        // abandons the request, its own timeout). Cut there, the response was claimed with no one left to finish or reset
+        // it, and the engine's reset of an unanswered request skipped it. The handler's cancellation abandons the response
+        // instead ([respondAbandoned])
+        return session.step(abandoned = { respondAbandoned(it) }) {
             // claimed here, where the runtime's own 431 claims it ([claimResponseFor431]) and the body pump reads [tunnel]
             checkResponseOpen()
             responseStarted = true
@@ -969,7 +974,21 @@ internal class ServerRequestImpl(
                     }
                 }
             ResponseWriterImpl(session, st, this@ServerRequestImpl, discardBody = discard, declaredLength = declared, tunnel = tunnel)
+                .also { session.responseWriterMadeForTest?.invoke(st) }
         }
+    }
+
+    /**
+     * The caller of [respond] was cancelled while its [step] had not started, was writing, or had just made the writer:
+     * the response is abandoned after partial processing, RFC 9114 section 4.1.1 ("it SHOULD abort its response stream
+     * with the error code H3_REQUEST_CANCELLED"), and the request ends. The reset fails a write the step still waits in,
+     * which ends it through its own failure path; a step that starts only now finds the request finished; a writer it
+     * made all the same has nobody to write or finish it, so its pump ends here. Session dispatcher only.
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class) // getCompleted of a step that completed
+    private fun respondAbandoned(step: Deferred<ResponseWriterImpl>) {
+        abortInternal()
+        step.invokeOnCompletion { failure -> if (failure == null) step.getCompleted().sendSideReset() }
     }
 
     /** The client's STOP_SENDING behind a failed write. */

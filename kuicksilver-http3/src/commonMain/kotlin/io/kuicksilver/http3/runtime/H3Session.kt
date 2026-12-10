@@ -306,6 +306,12 @@ internal class H3Session(
     /** Test hook: runs in [fail] once [closed] is complete, before the transport is closed (the CONNECTION_CLOSE). */
     internal var beforeFailTransportCloseForTest: (suspend () -> Unit)? = null
 
+    /** Test hook: the same in [close]. */
+    internal var beforeCloseTransportCloseForTest: (suspend () -> Unit)? = null
+
+    /** Test hook: runs on a server's request stream once its response writer was made, before `respond` returns it. */
+    internal var responseWriterMadeForTest: (suspend (QuicStream) -> Unit)? = null
+
     /** Test hook: spends [n] tokens of the request-reset budget at [glitchClock]'s time. Session dispatcher only. */
     internal fun spendResetBudgetForTest(n: Int) {
         resetBudget?.spend(glitchClock(), n)
@@ -538,6 +544,9 @@ internal class H3Session(
 
     // GOAWAY (RFC 9114 section 5.2)
     internal var goAwayPhase = 0 // 0 none, 1 first (2^62-4) sent, 2 final sent
+
+    /** The one round of [goAway], in the session's scope; every caller waits for it. Session dispatcher only. */
+    internal var goAwayRound: Deferred<Unit>? = null
 
     /** Server: requests with ids from here on are rejected; client: 0 once we sent ours. */
     var goAwaySentId: Long? = null

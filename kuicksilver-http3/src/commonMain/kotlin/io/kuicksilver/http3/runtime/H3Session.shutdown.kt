@@ -24,9 +24,13 @@ import io.kuicksilver.quic.receivedAll
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
@@ -40,7 +44,37 @@ import kotlin.time.Duration.Companion.milliseconds
  * flight, then GOAWAY with the first id it will not process, and closes with H3_NO_ERROR once its accepted requests
  * are answered. A client sends GOAWAY(0) (no push) and stops issuing requests.
  */
-internal suspend fun H3Session.goAway(): Unit = withContext(dispatcher) { goAwayConfined() }
+internal suspend fun H3Session.goAway() {
+    // one round, the session's own: it goes through both GOAWAYs and arms the idle close whatever becomes of the caller
+    // (a stop with a deadline, a shutdown scope that ends), who only waits for it; a round cut after its first GOAWAY
+    // left the server taking requests with no final id and no idle close, and a second call did nothing. It ends with
+    // the connection (the scope's), which is the one thing that makes the rest of it moot
+    val round = withContext(dispatcher) { goAwayRound ?: scope.async { goAwayConfined() }.also { goAwayRound = it } }
+    round.join()
+    if (!round.isCancelled) round.getCompletionExceptionOrNull()?.let { throw it }
+}
+
+/**
+ * Runs [block] as a step of the session: in a coroutine of the session's own (`afterEnd`: on its dispatcher, never
+ * cancelled, running also once the connection ended) that the caller only waits for. The application's or an engine's
+ * coroutine can be cancelled at every suspension, and a step that changes the session's state in several moves must not
+ * be cut between two of them: here the caller's cancellation ends its wait at once, and the step goes on to its end.
+ * [abandoned] then runs on the dispatcher, before the caller's CancellationException leaves, with the step (which may
+ * not have started, be anywhere inside, or be done): it disposes of what the step did and of a result nobody will take.
+ */
+internal suspend fun <T> H3Session.step(
+    abandoned: (suspend (Deferred<T>) -> Unit)? = null,
+    block: suspend () -> T,
+): T {
+    val step = afterEnd.async { block() }
+    try {
+        return step.await()
+    } catch (e: CancellationException) {
+        // the caller's own cancellation (a step's failure that happens to be one finds the caller active)
+        if (abandoned != null && !currentCoroutineContext().isActive) withContext(NonCancellable + dispatcher) { abandoned(step) }
+        throw e
+    }
+}
 
 private suspend fun H3Session.goAwayConfined() {
     goAwayContextForTest?.invoke(currentCoroutineContext())
@@ -138,12 +172,25 @@ internal suspend fun H3Session.fail(
 ) {
     if (!closed.complete(Http3Exception.Protocol(code, Initiator.Local, null, "${Http3ErrorCode.name(code)}: $reason"))) return
     requests.close(closed.getCompleted())
-    try {
-        beforeFailTransportCloseForTest?.invoke()
-        quic.close(code, reason.take(200))
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Throwable) {
+    closeTransport(code, reason.take(200), beforeFailTransportCloseForTest)
+}
+
+/**
+ * The transport's close that follows a completed `closed`. Not cancellable: the session counts as closed from that
+ * completion on, so no later [fail] or [close] would send the CONNECTION_CLOSE a cancelled caller left unsent (RFC 9114
+ * section 8: a connection error is told to the peer), and the peer would learn of the end from its idle timeout.
+ */
+private suspend fun H3Session.closeTransport(
+    code: Long,
+    reason: String,
+    before: (suspend () -> Unit)?,
+) {
+    withContext(NonCancellable) {
+        try {
+            before?.invoke()
+            quic.close(code, reason)
+        } catch (_: Throwable) {
+        }
     }
 }
 
@@ -157,12 +204,7 @@ internal suspend fun H3Session.close(
     ) {
         requests.close(closed.getCompleted())
     }
-    try {
-        quic.close(code, reason)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Throwable) {
-    }
+    closeTransport(code, reason, beforeCloseTransportCloseForTest)
 }
 
 /**
