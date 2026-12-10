@@ -4505,7 +4505,7 @@ the 4-tuple does not know this:
 
 QUIC-LB (draft-ietf-quic-load-balancers-21) lets a load balancer route by a server ID encoded in the connection ID. Since
 0.3.0 the engine offers it, experimentally: `http3 { endpoint { loadBalancer = QuicLbConfig(...) } }` with the values your load balancer's
-configuration agent assigned each instance, and `engine.updateLoadBalancer(next)` to roll out a new configuration
+configuration agent assigned each instance and a `nonceReservation` (a durable counter, required with a key as well as in clear), and `engine.updateLoadBalancer(next)` to roll out a new configuration
 ([QUIC: Behind a load balancer](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/quic.md#behind-a-load-balancer)). Without a QUIC-LB load balancer, put one instance behind
 each address, or accept that a client that changes address while connected to a multi-instance pool reconnects. The engine does not offer a QUIC
 preferred address (`QuicServerConfig.preferredAddress`, [QUIC: Migration and paths](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/quic.md#migration-and-paths)) either;
@@ -6773,8 +6773,8 @@ above 0, with the `Warn` line "QUIC-LB: the nonces of configuration … are spen
 roll out a configuration with a new key. `loadBalancerReservationFailures` above 0, with the `Warn` line "QUIC-LB: the nonce
 reservation could not be stored", means `QuicLbNonceReservation.store` threw (a full disk, say): fix the store; it is
 retried after a back-off. `IllegalArgumentException` "every configuration with this key … must bring the same
-nonceReservation" means two configurations of one key (or, in clear, one nonce length) disagree about the reservation. "a plaintext configuration needs a nonceReservation" means a `QuicLbConfig` without a key and without a reservation:
-plaintext nonces must survive a restart (draft section 9.6), so give it a `QuicLbNonceReservation`, or a key. See [QUIC: Behind a load balancer](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/quic.md#behind-a-load-balancer).
+nonceReservation" means two configurations of one key (or, in clear, one nonce length) disagree about the reservation. "a plaintext configuration needs a nonceReservation" and "an encrypted configuration needs a nonceReservation too" mean a `QuicLbConfig` without a reservation:
+no nonce may repeat across restarts (draft section 9.6), so give it a `QuicLbNonceReservation`. See [QUIC: Behind a load balancer](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/quic.md#behind-a-load-balancer).
 
 #### `UnsupportedOperationException` for `loops > 1`
 
@@ -8346,7 +8346,14 @@ assigned this server:
 @file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
 // guide:quic:load-balancer
 val lbKey = KslQuicCrypto.newLoadBalancerKey(keyBytes) // wipes keyBytes; the endpoint takes its own copy
-val lb = QuicLbConfig(configId = 1, serverId = byteArrayOf(0x31, 0x44, 0x1a), nonceLength = 4, key = lbKey)
+val lb =
+    QuicLbConfig(
+        configId = 1,
+        serverId = byteArrayOf(0x31, 0x44, 0x1a),
+        nonceLength = 4,
+        key = lbKey,
+        nonceReservation = reservation,
+    )
 val behindLb =
     quicEndpointConfig {
         server = serverConfig
@@ -8363,13 +8370,12 @@ native layer once (`newLoadBalancerKey` wipes your array); an endpoint takes its
 configuration, so you may close your handle after `bind` or `updateLoadBalancer`. The endpoint's `connectionIdLength` must equal `1 + serverId + nonceLength` and be at least 8; a plaintext configuration
 cannot be combined with a `preferredAddress`.
 
-Nonces come from a counter, permuted with a key derived from the configuration key (in clear, a key of the process),
+Nonces come from a counter, permuted with a key derived from the configuration key (in clear, from the reservation's `secret()`),
 so they show no pattern and none repeats: every endpoint of the process that uses the same key and nonce length (in
 clear, the same nonce length), with any server ID, draws from one counter. These counters live as long as the process.
-The draft forbids reusing a nonce (section 9.6), and a new process knows nothing of the last one's counter, so either
-give the configuration a `nonceReservation`, or give each process start a key no earlier process used (a fresh key per
-start and per instance). A plaintext configuration (no key) must have a reservation: its nonces travel in clear, and
-`QuicLbConfig` refuses one without. A reservation stores a high-water mark durably (`load()`, `store(mark)`, for instance an fsync'd file per key),
+The draft forbids reusing a nonce (section 9.6), and a new process knows nothing of the last one's counter, so every
+configuration brings a `nonceReservation` (`reservation` above: your implementation of `QuicLbNonceReservation`), with a
+key as well as in clear: `QuicLbConfig` refuses one without. A reservation stores a high-water mark durably (`load()`, `store(mark)`, for instance an fsync'd file per key),
 one block of 65,536 nonces ahead of need, and the next process starts past it; in clear it also keeps a 16-byte random
 `secret()` that keys the permutation. A crash skips the rest of a block and never reuses one. A failed `store` is
 retried after a back-off counted in receive batches (one, doubling to 1,024, times the loops; about one store a round, nothing drawn
@@ -8381,7 +8387,14 @@ To roll out a new configuration (a new key, say), give it to the load balancers 
 ```kotlin
 // guide:quic:load-balancer-update
 val nextKey = KslQuicCrypto.newLoadBalancerKey(nextKeyBytes)
-val next = QuicLbConfig(configId = 2, serverId = byteArrayOf(0x31, 0x44, 0x1a), nonceLength = 4, key = nextKey)
+val next =
+    QuicLbConfig(
+        configId = 2,
+        serverId = byteArrayOf(0x31, 0x44, 0x1a),
+        nonceLength = 4,
+        key = nextKey,
+        nonceReservation = nextReservation, // a new key is a new nonce space: its own store
+    )
 endpoint.updateLoadBalancer(next)
 ```
 

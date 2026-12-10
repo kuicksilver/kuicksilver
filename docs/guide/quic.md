@@ -943,7 +943,14 @@ assigned this server:
 @file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
 // guide:quic:load-balancer
 val lbKey = KslQuicCrypto.newLoadBalancerKey(keyBytes) // wipes keyBytes; the endpoint takes its own copy
-val lb = QuicLbConfig(configId = 1, serverId = byteArrayOf(0x31, 0x44, 0x1a), nonceLength = 4, key = lbKey)
+val lb =
+    QuicLbConfig(
+        configId = 1,
+        serverId = byteArrayOf(0x31, 0x44, 0x1a),
+        nonceLength = 4,
+        key = lbKey,
+        nonceReservation = reservation,
+    )
 val behindLb =
     quicEndpointConfig {
         server = serverConfig
@@ -960,13 +967,12 @@ native layer once (`newLoadBalancerKey` wipes your array); an endpoint takes its
 configuration, so you may close your handle after `bind` or `updateLoadBalancer`. The endpoint's `connectionIdLength` must equal `1 + serverId + nonceLength` and be at least 8; a plaintext configuration
 cannot be combined with a `preferredAddress`.
 
-Nonces come from a counter, permuted with a key derived from the configuration key (in clear, a key of the process),
+Nonces come from a counter, permuted with a key derived from the configuration key (in clear, from the reservation's `secret()`),
 so they show no pattern and none repeats: every endpoint of the process that uses the same key and nonce length (in
 clear, the same nonce length), with any server ID, draws from one counter. These counters live as long as the process.
-The draft forbids reusing a nonce (section 9.6), and a new process knows nothing of the last one's counter, so either
-give the configuration a `nonceReservation`, or give each process start a key no earlier process used (a fresh key per
-start and per instance). A plaintext configuration (no key) must have a reservation: its nonces travel in clear, and
-`QuicLbConfig` refuses one without. A reservation stores a high-water mark durably (`load()`, `store(mark)`, for instance an fsync'd file per key),
+The draft forbids reusing a nonce (section 9.6), and a new process knows nothing of the last one's counter, so every
+configuration brings a `nonceReservation` (`reservation` above: your implementation of `QuicLbNonceReservation`), with a
+key as well as in clear: `QuicLbConfig` refuses one without. A reservation stores a high-water mark durably (`load()`, `store(mark)`, for instance an fsync'd file per key),
 one block of 65,536 nonces ahead of need, and the next process starts past it; in clear it also keeps a 16-byte random
 `secret()` that keys the permutation. A crash skips the rest of a block and never reuses one. A failed `store` is
 retried after a back-off counted in receive batches (one, doubling to 1,024, times the loops; about one store a round, nothing drawn
@@ -978,7 +984,14 @@ To roll out a new configuration (a new key, say), give it to the load balancers 
 ```kotlin
 // guide:quic:load-balancer-update
 val nextKey = KslQuicCrypto.newLoadBalancerKey(nextKeyBytes)
-val next = QuicLbConfig(configId = 2, serverId = byteArrayOf(0x31, 0x44, 0x1a), nonceLength = 4, key = nextKey)
+val next =
+    QuicLbConfig(
+        configId = 2,
+        serverId = byteArrayOf(0x31, 0x44, 0x1a),
+        nonceLength = 4,
+        key = nextKey,
+        nonceReservation = nextReservation, // a new key is a new nonce space: its own store
+    )
 endpoint.updateLoadBalancer(next)
 ```
 

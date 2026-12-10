@@ -477,7 +477,7 @@ the 4-tuple does not know this:
 
 QUIC-LB (draft-ietf-quic-load-balancers-21) lets a load balancer route by a server ID encoded in the connection ID. Since
 0.3.0 the engine offers it, experimentally: `http3 { endpoint { loadBalancer = QuicLbConfig(...) } }` with the values your load balancer's
-configuration agent assigned each instance, and `engine.updateLoadBalancer(next)` to roll out a new configuration
+configuration agent assigned each instance and a `nonceReservation` (a durable counter, required with a key as well as in clear), and `engine.updateLoadBalancer(next)` to roll out a new configuration
 ([QUIC: Behind a load balancer](quic.md#behind-a-load-balancer)). Without a QUIC-LB load balancer, put one instance behind
 each address, or accept that a client that changes address while connected to a multi-instance pool reconnects. The engine does not offer a QUIC
 preferred address (`QuicServerConfig.preferredAddress`, [QUIC: Migration and paths](quic.md#migration-and-paths)) either;
