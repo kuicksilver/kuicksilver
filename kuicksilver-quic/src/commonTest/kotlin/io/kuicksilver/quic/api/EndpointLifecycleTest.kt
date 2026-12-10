@@ -27,6 +27,7 @@ import io.kuicksilver.tls.VerifyResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
@@ -99,6 +100,45 @@ class EndpointLifecycleTest {
                     }
                     withTimeoutOrNull(5.seconds) { while (loop.core.connectionCount > 0) delay(20) }
                     assertEquals(0, loop.core.connectionCount, "no cancelled connection was kept")
+                }
+            }
+        }
+
+    /**
+     * A connect whose caller was cancelled while the handshake ran, the handshake over before the caller came to wait for
+     * it (its thread was slow to get there, a timeout around the connect): waiting on a finished handshake returns without
+     * looking at the caller's cancellation, and the connection must not go to a caller that is gone. It is closed at once
+     * (CONNECTION_CLOSE, RFC 9000 section 10.2), not left to the idle timeout.
+     */
+    @Test fun negative_connectCancelledBeforeItWaitsForItsFinishedHandshakeClosesTheConnection() =
+        runBlocking {
+            ApiPair.open().use { p ->
+                withTimeout(30.seconds) {
+                    val loop = p.client as EndpointLoop
+                    val accepted = async { p.server.accept() }
+                    var held = false
+                    val job =
+                        launch(start = CoroutineStart.LAZY) {
+                            p.client.connect(p.server.localAddress, QuicClientConfig.Builder(CoreFixtures.client()).build())
+                        }
+                    loop.connectAdoptedForTest = { handshake ->
+                        loop.connectAdoptedForTest = null
+                        job.cancel()
+                        withContext(NonCancellable) { handshake.join() }
+                        // the wait below is the one on a finished handshake: this caller got here cancelled
+                        held = true
+                    }
+                    job.start()
+                    job.join()
+                    assertTrue(held, "the caller was held until its handshake was over")
+                    assertTrue(job.isCancelled, "the connect was cancelled")
+                    val s = withTimeout(5.seconds) { accepted.await() }
+                    val lost = withTimeoutOrNull(5.seconds) { s.closed.await() }
+                    val closedByClient = lost as? QuicException.ConnectionLost.ApplicationClosed
+                    assertTrue(
+                        closedByClient?.initiator == io.kuicksilver.quic.Initiator.Peer && closedByClient.reason == "connect cancelled",
+                        "the client closed the connection of its cancelled connect: $lost",
+                    )
                 }
             }
         }

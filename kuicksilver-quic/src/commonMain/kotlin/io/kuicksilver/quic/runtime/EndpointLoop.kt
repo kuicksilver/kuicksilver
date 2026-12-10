@@ -171,6 +171,13 @@ internal class EndpointLoop private constructor(
     /** Times a connection's deadline stayed due after rounds of timers and polls that sent nothing and was delayed (the flush's net). */
     @Volatile internal var stuckDeadlinesForTest = 0L
 
+    /**
+     * Test hook: runs in the caller of a connect once the loop adopted its connection, before the caller waits for the
+     * handshake (the connection's handshake given): a test holds the caller here to have the handshake end before that
+     * wait begins.
+     */
+    @Volatile internal var connectAdoptedForTest: (suspend (kotlinx.coroutines.Job) -> Unit)? = null
+
     /** Test hook: called on the loop each time [stuckDeadlinesForTest] counts. */
     @Volatile internal var onStuckDeadlineForTest: (() -> Unit)? = null
 
@@ -647,7 +654,12 @@ internal class EndpointLoop private constructor(
                     throw t
                 }
             if (early && zeroRtt) return rt
-            rt.handshake.await() // ConnectionLost on failure; a cancelled caller sees its CancellationException
+            connectAdoptedForTest?.invoke(rt.handshake)
+            rt.handshake.await() // ConnectionLost on failure
+            // a cancelled caller sees its CancellationException: a handshake already over when the caller came to wait (its
+            // thread was slow to get there) returns without a look at the caller's cancellation, unlike a wait that
+            // suspended, and the live connection would go to a caller that is gone, open until its idle timeout
+            currentCoroutineContext().ensureActive()
             if (early && config.earlyData == EarlyDataState.Required && rt.earlyDataAccepted != true) {
                 rt.close()
                 throw QuicException.ConnectionLost.ZeroRttRejected()
