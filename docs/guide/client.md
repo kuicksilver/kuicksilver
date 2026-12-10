@@ -165,7 +165,7 @@ switch does not turn HTTP/2 off. `http2 { enabled = false }` offers only `http/1
   field, with an RFC 7540 weight in the HEADERS until the server says it ignores those (RFC 9218 section 2.1.1).
 - **Repeats.** A request the server did not process, a stream above a GOAWAY's last stream or refused with
   REFUSED_STREAM (RFC 9113 section 8.7), goes again on another stream or connection, at most twice, whatever its
-  method; a streamed body already consumed fails the call with `H3BodyConsumed` instead. A server that answers
+  method; a streamed body already consumed fails the call with `RequestBodyConsumedException` instead. A server that answers
   HTTP_1_1_REQUIRED makes its route offer only `http/1.1` for 5 minutes (doubling up to 2 days at each new refusal):
   `ProtocolDiagnostics.fallback` says `H2Refused`. The request itself goes again over HTTP/1.1 only when the server did
   not process it, or when it is idempotent with a body that can be sent again (a GET, say); a POST the server may have
@@ -372,7 +372,7 @@ A server that does not serve the host on that connection answers 421 (Misdirecte
 its certificate does not name, and for any name but the SNI on a connection an `sniSelector` set up). The request then
 goes once more, whatever its method, on a connection of its own origin (RFC 9110 section 15.5.20), and the connection
 takes no further request of that host; a streamed body that the first attempt consumed fails the call with
-`H3BodyConsumed` instead. A 421 on the origin's own connection is the call's answer. `ProtocolDiagnostics.attempts` counts
+`RequestBodyConsumedException` instead. A 421 on the origin's own connection is the call's answer. `ProtocolDiagnostics.attempts` counts
 both attempts and the listener gets `retry`.
 
 Never coalesced: requests through a proxy and connections through one (`proxy`, `proxies { resolver }`,

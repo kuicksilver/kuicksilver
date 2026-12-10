@@ -50,12 +50,12 @@ import io.kuicksilver.ktor.client.ConsumedBody
 import io.kuicksilver.ktor.client.EchRoute
 import io.kuicksilver.ktor.client.EngineEvents
 import io.kuicksilver.ktor.client.ExpectationFailedRepeat
-import io.kuicksilver.ktor.client.H3BodyConsumed
 import io.kuicksilver.ktor.client.HeldTransportEnd
 import io.kuicksilver.ktor.client.Http3Discovery
 import io.kuicksilver.ktor.client.KuicksilverEngineConfig
 import io.kuicksilver.ktor.client.PriorityUpdaterKey
 import io.kuicksilver.ktor.client.QuicStalledException
+import io.kuicksilver.ktor.client.RequestBodyConsumedException
 import io.kuicksilver.ktor.client.RequestDns
 import io.kuicksilver.ktor.client.WEBSOCKET_NOT_CONNECTED
 import io.kuicksilver.ktor.client.WebSocketLifetime
@@ -3211,7 +3211,7 @@ internal class H3Pool(
                     lock.withLock { connections.entries.removeAll { (k, v) -> v === entry && originOfKey(k) == t.originHost } }
                     h3RequestMark(data, H3Mark.NoCoalescing)
                     if (e.bodyConsumed) {
-                        throw H3BodyConsumed(
+                        throw RequestBodyConsumedException(
                             "421 Misdirected Request on a connection of another origin (connection coalescing), and the " +
                                 "request's streamed body was already consumed",
                             e,
@@ -3242,7 +3242,7 @@ internal class H3Pool(
                 // its body unread: it goes again whatever the body
                 @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
                 if (!data.body.isReplayable() && !e.neverSent) {
-                    throw H3BodyConsumed(
+                    throw RequestBodyConsumedException(
                         "the server did not process the request and its streamed body was already consumed",
                         e,
                     )

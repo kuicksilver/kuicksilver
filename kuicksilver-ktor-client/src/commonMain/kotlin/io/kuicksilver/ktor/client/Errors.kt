@@ -262,15 +262,28 @@ public class Http11RequiredException(
 ) : kotlinx.io.IOException(message, cause)
 
 /**
- * The HTTP/3 attempt failed (or the alternative answered 421), or the server did not process an HTTP/2 request (GOAWAY,
- * REFUSED_STREAM) or asked for HTTP/1.1 (HTTP_1_1_REQUIRED), after the request's streamed body was consumed, so the
- * request cannot be repeated over HTTP/1.1 or on a new connection: the application decides whether to retry
- * with a body it can produce again. Bodies from bytes, from a writer or without content are replayed automatically.
+ * The engine would have sent the request again, but its streamed body was already consumed by the attempt that did not
+ * count: over HTTP/3 the attempt failed before the server processed it, or an alternative or another origin's connection
+ * answered 421; over HTTP/2 the server did not process the request (GOAWAY, REFUSED_STREAM), answered 421 on another
+ * origin's connection, or asked for HTTP/1.1 (HTTP_1_1_REQUIRED). The request cannot be repeated over another protocol
+ * or on a new connection: the application decides whether to send it again with a body it can produce again. Bodies
+ * from bytes, from a writer or without content are sent again by the engine and never fail so.
+ *
+ * Only the engine makes one. Named `H3BodyConsumed` until 0.3.0, when HTTP/2 came to throw it too.
  */
-public class H3BodyConsumed(
+@io.kuicksilver.annotations.ExperimentalKuicksilverApi
+public class RequestBodyConsumedException internal constructor(
     message: String,
     cause: Throwable? = null,
 ) : IllegalStateException(message, cause)
+
+/** The name of [RequestBodyConsumedException] before 0.3.0, when only HTTP/3 threw it. */
+@io.kuicksilver.annotations.ExperimentalKuicksilverApi
+@Deprecated(
+    "Renamed: the exception is thrown for HTTP/2 requests as well",
+    ReplaceWith("RequestBodyConsumedException", "io.kuicksilver.ktor.client.RequestBodyConsumedException"),
+)
+public typealias H3BodyConsumed = RequestBodyConsumedException
 
 /**
  * An HTTP/3 request's connection stalled (docs/guide/client-http3.md, "Stalled HTTP/3 connections"; `http3 { stall { enabled

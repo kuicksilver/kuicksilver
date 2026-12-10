@@ -417,7 +417,7 @@ without the application noticing. When HTTP/3 fails before the response headers,
 — always if it cannot have reached the server, otherwise only for idempotent methods whose body can be sent again
 (bytes, a `WriteChannelContent` writer, or no body). A streamed `ReadChannelContent` body that HTTP/3 already consumed
 is never replayed, neither on the fallback nor after a 421 or a `RequestNotProcessed`: the call fails with
-`H3BodyConsumed` and the application decides. The fallback uses the same `tls { }`: trust, pins and TLS settings. When a call ends before its body was read, the rest of the stream is abandoned
+`RequestBodyConsumedException` and the application decides. The fallback uses the same `tls { }`: trust, pins and TLS settings. When a call ends before its body was read, the rest of the stream is abandoned
 with `STOP_SENDING`. A response body the connection cut short (a reset, a lost connection) never looks complete:
 `bodyAsText`, `bodyAsBytes`, `readRemaining` and the other whole-body reads throw the cause, and the engine's own channel
 (`rawContent`, the server's request body) throws it from `readAvailable` instead of answering -1. `bodyAsChannel()`

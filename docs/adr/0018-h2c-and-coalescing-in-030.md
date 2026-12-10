@@ -123,7 +123,7 @@ implementation, with the RFC text they rest on ([RFC 9113 §9.1.1](../spec/rfc/9
 - **421: once, on the origin's own connection, whatever the method.** RFC 9110 section 15.5.20: the client "MAY retry
   the request, whether or not the request method is idempotent, over a different connection, such as a fresh connection
   specific to the target resource's origin". The repeat and every later attempt of the call do not coalesce; a streamed
-  body the first attempt consumed fails the call with `H3BodyConsumed`, as after the other 421s. A 421 on the origin's own
+  body the first attempt consumed fails the call with `RequestBodyConsumedException`, as after the other 421s. A 421 on the origin's own
   connection is returned. OkHttp does not retry a 421 by itself.
 - **What is never coalesced.** A connection or request through a proxy (any kind: the application's choice of route
   is kept both ways), h2c (no certificate), WebSockets and WebTransport (a session takes a connection of its own origin),

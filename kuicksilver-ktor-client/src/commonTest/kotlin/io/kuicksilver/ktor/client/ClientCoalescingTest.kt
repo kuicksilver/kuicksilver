@@ -323,7 +323,7 @@ class ClientCoalescingTest {
         }
 
     /**
-     * A streamed body the 421'd attempt consumed cannot go again: the call fails with H3BodyConsumed, as after other 421s.
+     * A streamed body the 421'd attempt consumed cannot go again: the call fails with RequestBodyConsumedException, as after other 421s.
      * The 421 comes after the server read the body, so the body has started whatever the timing: the engine's own 421 for
      * the SNI's other name answers the request's head at once, and a client slower than the server there (an Android 7
      * emulator) sees it before its body starts, which leaves the body whole for the repeat (the next test).
@@ -342,7 +342,7 @@ class ClientCoalescingTest {
             try {
                 client().use { c ->
                     c.text("https://a.wild.test:$port/")
-                    assertFailsWith<H3BodyConsumed> {
+                    assertFailsWith<RequestBodyConsumedException> {
                         c.post("https://b.wild.test:$port/consumed") { setBody(ByteReadChannel("streamed".encodeToByteArray())) }
                     }
                     assertEquals(1, received.load(), "the body went once, on the coalesced connection, and not again")
@@ -355,9 +355,9 @@ class ClientCoalescingTest {
     /**
      * The 421 came before the streamed body started (the engine's own 421 for the SNI's other name, which `Expect:
      * 100-continue` waits for): no byte of it was taken, so the repeat on b's own connection sends all of it (RFC 9110
-     * section 15.5.20), and the call does not fail with H3BodyConsumed. The coalesced attempt's wait is the answer itself
+     * section 15.5.20), and the call does not fail with RequestBodyConsumedException. The coalesced attempt's wait is the answer itself
      * ([io.kuicksilver.ktor.client.h2.H2Pool.continueWaitForTest]), not CONTINUE_TIMEOUT's 1 s, which a loaded runner's
-     * 421 missed (on a loaded runner): the body then started first and the call rightly failed with H3BodyConsumed.
+     * 421 missed (on a loaded runner): the body then started first and the call rightly failed with RequestBodyConsumedException.
      */
     @Test fun h2MisdirectedBeforeTheStreamedBodyStartedSendsItInFull() =
         clientTest {
@@ -902,7 +902,7 @@ class ClientCoalescingTest {
             }
         }
 
-    /** A streamed body the coalesced attempt sent cannot go again over HTTP/3 either: H3BodyConsumed, no repeat. */
+    /** A streamed body the coalesced attempt sent cannot go again over HTTP/3 either: RequestBodyConsumedException, no repeat. */
     @Test fun negative_h3MisdirectedStreamedBodyIsNotReplayed() =
         h3Test {
             val asked = AtomicInt(0)
@@ -910,7 +910,7 @@ class ClientCoalescingTest {
             try {
                 client(discovery = Http3Discovery.H3Only).use { c ->
                     c.h3("https://a.wild.test:$port/")
-                    assertFailsWith<H3BodyConsumed> {
+                    assertFailsWith<RequestBodyConsumedException> {
                         c.post("https://b.wild.test:$port/always") { setBody(ByteReadChannel("streamed".encodeToByteArray())) }
                     }
                     assertEquals(1, asked.load())
@@ -1311,7 +1311,7 @@ class ClientCoalescingTest {
 
     /**
      * The 421's decision races the old attempt's sender: the application writes its whole body exactly while the 421 is
-     * handled. The sender either took a byte first (the body is consumed: H3BodyConsumed) or the channel was kept before it
+     * handled. The sender either took a byte first (the body is consumed: RequestBodyConsumedException) or the channel was kept before it
      * could (the repeat sends all of it): never a repeat that lost the start of the body. Each order is forced in turn,
      * five rounds each, instead of hoping that free-running rounds reach both (under load the sender always won the race:
      * the write resumes it, and it ran during the hook's yield before the decision): the sender's side by waiting, in the
@@ -1350,7 +1350,7 @@ class ClientCoalescingTest {
                             assertEquals(HttpStatusCode.OK, r.status)
                             assertEquals("b.wild.test|$payload", r.bodyAsText(), "the repeat sent the whole body")
                             assertEquals(2, r.kuicksilverDiagnostics!!.attempts, "the 421 and the repeat")
-                        } catch (e: H3BodyConsumed) {
+                        } catch (e: RequestBodyConsumedException) {
                             assertTrue(senderFirst, "round $round: a body kept before the sender took a byte failed: $e")
                         } finally {
                             gate.complete(Unit)
@@ -1366,7 +1366,7 @@ class ClientCoalescingTest {
      * 421's head, found its body consumed and failed the call, and the test closed it, all before the raw server's handler
      * went on after respond(); the client's close (H3_NO_ERROR, RFC 9114 section 5.2) had ended the response's channel by
      * then. Forced here: the handler waits after the head until the server saw the client's close and the response's
-     * channel ended with it. The handler still runs to its end, and the test passes: the call failed with H3BodyConsumed,
+     * channel ended with it. The handler still runs to its end, and the test passes: the call failed with RequestBodyConsumedException,
      * which is all the client is asked for. Before, the handler's flush of the response's channel threw the connection's
      * end into the test.
      */
@@ -1395,7 +1395,7 @@ class ClientCoalescingTest {
                     // the sender takes a byte before the decision: the body is consumed, and the call fails without a repeat
                     withTimeout(10.seconds) { assertNotNull(assertNotNull(mark).touchedForTest).await() }
                 }
-                assertFailsWith<H3BodyConsumed> { c.post("https://b.wild.test:$port/echo") { setBody(body) } }
+                assertFailsWith<RequestBodyConsumedException> { c.post("https://b.wild.test:$port/echo") { setBody(body) } }
             }
             val end = withTimeout(20.seconds) { seen.await() }
             assertTrue(
@@ -1414,7 +1414,7 @@ class ClientCoalescingTest {
      * a's connection ([h3StopOnAnotherOriginsConnection] holds the flush until the stop closed the stream's output), so no
      * sender is started; the application then writes its whole body while the 421 is handled. Not a byte was taken (no
      * sender took one, before or after the decision), so the repeat on b's own connection sends all of it (RFC 9110 section
-     * 15.5.20) and the call does not fail with H3BodyConsumed.
+     * 15.5.20) and the call does not fail with RequestBodyConsumedException.
      */
     @Test fun h3AStopThatMetTheHeadsFlushLeavesABodyWrittenAtThe421Whole() {
         val dropped = kotlinx.coroutines.CompletableDeferred<Unit>()

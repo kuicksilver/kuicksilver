@@ -1471,7 +1471,7 @@ internal class KuicksilverEngine(
                 r.drop(data)
                 altSvcUpdate { altSvc.removeAlternative(url, alt) }
                 if (!data.body.isReplayable()) {
-                    throw H3BodyConsumed(
+                    throw RequestBodyConsumedException(
                         "421 Misdirected Request from the alternative, and the request body was already consumed",
                     )
                 }
@@ -1692,7 +1692,9 @@ internal class KuicksilverEngine(
                 r.drop(data)
                 altSvcUpdate { altSvc.removeAlternative(url, alt) }
                 if (!data.body.isReplayable()) {
-                    throw H3BodyConsumed("421 Misdirected Request from the alternative, and the request body was already consumed")
+                    throw RequestBodyConsumedException(
+                        "421 Misdirected Request from the alternative, and the request body was already consumed",
+                    )
                 }
                 d.attempts++
                 misdirected = true

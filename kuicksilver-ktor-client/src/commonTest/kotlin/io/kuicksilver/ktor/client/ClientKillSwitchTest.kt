@@ -514,7 +514,7 @@ class ClientKillSwitchTest {
 
     /**
      * A streamed (non-replayable) body: a request refused by this client's own GOAWAY before anything went out is repeated
-     * on a new connection with its body intact, instead of failing with H3BodyConsumed.
+     * on a new connection with its body intact, instead of failing with RequestBodyConsumedException.
      */
     @Test fun streamedBodyRefusedByOwnGoAwayIsRepeated() =
         h3Test {

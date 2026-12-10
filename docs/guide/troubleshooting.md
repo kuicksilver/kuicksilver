@@ -985,9 +985,9 @@ any other (the server with 400, the client by failing the response), because a r
 otherwise than an intermediary is open to request smuggling. Fix the peer: it is out of the grammar, even where other
 implementations tolerate it.
 
-### `H3BodyConsumed`
+### `RequestBodyConsumedException`
 
-"421 Misdirected Request from the alternative, and the request body was already consumed": a streamed
+(`H3BodyConsumed` before 0.3.0.) "421 Misdirected Request from the alternative, and the request body was already consumed": a streamed
 `ReadChannelContent` body that HTTP/3 already read cannot be replayed on another connection. The same holds over HTTP/2
 for a request the server did not process (GOAWAY, REFUSED_STREAM) or answered with HTTP_1_1_REQUIRED. Send bodies the
 engine can replay (bytes, a `WriteChannelContent` writer) when such retries matter.

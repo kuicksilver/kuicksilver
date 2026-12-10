@@ -423,10 +423,6 @@ final class io.kuicksilver.ktor.client/FileAltSvcStore : io.kuicksilver.ktor.cli
     final fun remove(kotlin/String) // io.kuicksilver.ktor.client/FileAltSvcStore.remove|remove(kotlin.String){}[0]
 }
 
-final class io.kuicksilver.ktor.client/H3BodyConsumed : kotlin/IllegalStateException { // io.kuicksilver.ktor.client/H3BodyConsumed|null[0]
-    constructor <init>(kotlin/String, kotlin/Throwable? = ...) // io.kuicksilver.ktor.client/H3BodyConsumed.<init>|<init>(kotlin.String;kotlin.Throwable?){}[0]
-}
-
 final class io.kuicksilver.ktor.client/HostPinsConfig { // io.kuicksilver.ktor.client/HostPinsConfig|null[0]
     constructor <init>() // io.kuicksilver.ktor.client/HostPinsConfig.<init>|<init>(){}[0]
 
@@ -733,6 +729,8 @@ final class io.kuicksilver.ktor.client/QuicStalledException : kotlinx.io/IOExcep
     final val silence // io.kuicksilver.ktor.client/QuicStalledException.silence|{}silence[0]
         final fun <get-silence>(): kotlin.time/Duration // io.kuicksilver.ktor.client/QuicStalledException.silence.<get-silence>|<get-silence>(){}[0]
 }
+
+final class io.kuicksilver.ktor.client/RequestBodyConsumedException : kotlin/IllegalStateException // io.kuicksilver.ktor.client/RequestBodyConsumedException|null[0]
 
 final class io.kuicksilver.ktor.client/ResolvedProxy { // io.kuicksilver.ktor.client/ResolvedProxy|null[0]
     final val credentials // io.kuicksilver.ktor.client/ResolvedProxy.credentials|{}credentials[0]

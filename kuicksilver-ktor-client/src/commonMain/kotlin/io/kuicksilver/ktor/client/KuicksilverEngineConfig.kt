@@ -648,7 +648,7 @@ public class PoolConfig {
      * check a new connection to the request's host would make (the trust, pins and name, validity) and the host resolves to
      * the address and port the connection is connected to (RFC 9110 section 4.3.3), checked per request. A 421 (Misdirected
      * Request) to such a request is answered by sending it once more on a connection of its own origin (RFC 9110 section
-     * 15.5.20), whatever its method; a streamed body already consumed fails the call with [H3BodyConsumed] instead. Never
+     * 15.5.20), whatever its method; a streamed body already consumed fails the call with [RequestBodyConsumedException] instead. Never
      * through a proxy, never for a WebSocket or WebTransport, never over h2c, never under `TrustConfig.Tofu` or
      * `TrustConfig.ExpectedName`, and over HTTP/3 only where the request has an HTTP/3 endpoint of its own at the
      * connection's address. False (the default): every origin gets connections of its own; the one certificate then speaks

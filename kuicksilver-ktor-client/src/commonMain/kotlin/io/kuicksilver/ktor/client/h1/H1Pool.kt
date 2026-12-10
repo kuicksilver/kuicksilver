@@ -1728,7 +1728,7 @@ internal class H1Pool(
                     // RFC 9113 section 8.7: not processed, so safe to repeat whatever the method, on another stream or
                     // connection; at most twice, as over HTTP/3
                     if (e.bodyConsumed) {
-                        throw io.kuicksilver.ktor.client.H3BodyConsumed(
+                        throw io.kuicksilver.ktor.client.RequestBodyConsumedException(
                             "the server did not process the HTTP/2 request and its streamed body was already consumed",
                             e.cause,
                         )
@@ -1765,7 +1765,7 @@ internal class H1Pool(
                     h2c.hosts.record(url.host, accepted = false)
                     data.attributes.put(NoCoalescingKey, Unit)
                     if (e.bodyConsumed) {
-                        throw io.kuicksilver.ktor.client.H3BodyConsumed(
+                        throw io.kuicksilver.ktor.client.RequestBodyConsumedException(
                             "421 Misdirected Request on a connection of another origin (connection coalescing), and the " +
                                 "request's streamed body was already consumed",
                             e,
@@ -1795,7 +1795,7 @@ internal class H1Pool(
                         it.attempts++
                     }
                     if (e.bodyConsumed) {
-                        throw io.kuicksilver.ktor.client.H3BodyConsumed(
+                        throw io.kuicksilver.ktor.client.RequestBodyConsumedException(
                             "the server asked for HTTP/1.1 (HTTP_1_1_REQUIRED) and the request's streamed body was already consumed",
                             e.cause,
                         )
