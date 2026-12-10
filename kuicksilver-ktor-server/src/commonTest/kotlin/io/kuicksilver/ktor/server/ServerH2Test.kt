@@ -266,21 +266,16 @@ class ServerH2Test {
      */
     @Test fun serverHostWithoutAuthorityIsBracketedIpv6() =
         serverTest {
-            val started =
-                runCatching {
-                    h2TlsServer(connector = { host = "::1" }) {
-                        routing {
-                            get("/") {
-                                val l = call.request.local
-                                call.respondText("${l.serverHost}|${l.localHost}|${l.remoteHost}")
-                            }
+            // the host is asked, not the server: its start failing is this test's failure
+            if (!ipv6Loopback()) return@serverTest io.kuicksilver.ktor.server.contract.skipTest("needs an IPv6 loopback")
+            val (server, port) =
+                h2TlsServer(connector = { host = "::1" }) {
+                    routing {
+                        get("/") {
+                            val l = call.request.local
+                            call.respondText("${l.serverHost}|${l.localHost}|${l.remoteHost}")
                         }
                     }
-                }
-            val (server, port) =
-                started.getOrElse {
-                    println("serverHostWithoutAuthorityIsBracketedIpv6 skipped: needs an IPv6 loopback ($it)")
-                    return@serverTest
                 }
             try {
                 RawH2Client.connect(port, host = "::1").use { raw ->

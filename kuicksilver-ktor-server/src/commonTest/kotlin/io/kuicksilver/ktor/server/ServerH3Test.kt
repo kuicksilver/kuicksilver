@@ -1052,21 +1052,16 @@ class ServerH3Test {
      */
     @Test fun serverHostWithoutAuthorityIsBracketedIpv6() =
         h3ServerTest {
-            val started =
-                runCatching {
-                    tlsServer(connector = { host = "::1" }) {
-                        routing {
-                            get("/") {
-                                val l = call.request.local
-                                call.respondText("${l.serverHost}|${l.localHost}|${l.remoteHost}")
-                            }
+            // the host is asked, not the server: its start failing is this test's failure
+            if (!ipv6Loopback(udp = true)) return@h3ServerTest io.kuicksilver.ktor.server.contract.skipTest("needs an IPv6 loopback")
+            val (server, port) =
+                tlsServer(connector = { host = "::1" }) {
+                    routing {
+                        get("/") {
+                            val l = call.request.local
+                            call.respondText("${l.serverHost}|${l.localHost}|${l.remoteHost}")
                         }
                     }
-                }
-            val (server, port) =
-                started.getOrElse {
-                    println("serverHostWithoutAuthorityIsBracketedIpv6 skipped: needs an IPv6 loopback ($it)")
-                    return@h3ServerTest
                 }
             try {
                 val ep = Http3Endpoint.bind(InetSocketAddress("::1", 0))

@@ -386,10 +386,9 @@ class ServerH1Test {
                         }
                     }
                 }
-            if (runCatching { server.startSuspend(false) }.isFailure) {
-                println("connectionPointHasIpv6Literals skipped: needs an IPv6 loopback")
-                return@serverTest
-            }
+            // the host is asked, not the server: its start failing is this test's failure
+            if (!ipv6Loopback()) return@serverTest io.kuicksilver.ktor.server.contract.skipTest("needs an IPv6 loopback")
+            server.startSuspend(false)
             try {
                 val port =
                     server.engine
@@ -415,10 +414,8 @@ class ServerH1Test {
                         port = 0
                     }
                 }) { routing { get("/") { call.respondText("reached") } } }
-            if (runCatching { server.startSuspend(false) }.isFailure) {
-                println("negative_ipv6ConnectorListensOnItsAddressOnly skipped: needs an IPv6 loopback")
-                return@serverTest
-            }
+            if (!ipv6Loopback()) return@serverTest io.kuicksilver.ktor.server.contract.skipTest("needs an IPv6 loopback")
+            server.startSuspend(false)
             try {
                 val port =
                     server.engine

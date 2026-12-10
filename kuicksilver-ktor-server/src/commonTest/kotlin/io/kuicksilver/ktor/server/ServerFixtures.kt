@@ -53,6 +53,33 @@ internal class MemoryNonceReservation : io.kuicksilver.quic.QuicLbNonceReservati
     override fun secret(): ByteArray = ByteArray(16) { (it * 5 + 9).toByte() }
 }
 
+/**
+ * Whether this host has an IPv6 loopback to bind, asked of the operating system with a socket of the test's own (a TCP
+ * listener on `::1`, and with [udp] a datagram socket too, for an HTTP/3 listener), never of the server under test. A
+ * test that needs one calls [skipTest] when this is false, which the JVM reports as a skipped test. The tests used to
+ * take any failure of the server's own start for a host without IPv6 and return: an engine that could no longer bind
+ * `::1` at all then passed every one of them.
+ */
+internal suspend fun ipv6Loopback(udp: Boolean = false): Boolean {
+    val selector = SelectorManager(Dispatchers.IO)
+    try {
+        val tcp =
+            runCatching {
+                io.kuicksilver.ktor.network
+                    .bindTcp(selector, "::1", 0)
+                    .close()
+            }.isSuccess
+        if (!tcp || !udp) return tcp
+        return runCatching {
+            io.kuicksilver.quic.DatagramIo
+                .open(InetSocketAddress("::1", 0))
+                .close()
+        }.isSuccess
+    } finally {
+        selector.close()
+    }
+}
+
 // Every test selector of this module runs on Dispatchers.IO, as ktor-network wants it: an ActorSelectorManager blocks its
 // thread in select() (up to 500 ms) while a read is pending, and on Dispatchers.Default (two threads on a two-core device,
 // the CI emulators) a few of them starve the QUIC loops and TLS pumps that run there.
