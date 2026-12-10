@@ -35,6 +35,7 @@ import io.kuicksilver.quic.StreamPriority
 import io.kuicksilver.quic.awaitReceivedAll
 import io.kuicksilver.quic.markTunnel
 import io.kuicksilver.quic.readAhead
+import io.kuicksilver.quic.runtime.stopSendingAndReset
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
@@ -664,7 +665,7 @@ internal class ResponseImpl(
                 trailersDeferred,
                 bodyLimit,
                 tunnel = tunnel,
-            ) { f -> session.run { abortClient(f.code) } }
+            ) { f -> session.abort(st, f.code) }
         }
 
     /** Runs [block] on the session once the request body is out and the response body pumped (or both abandoned). */
@@ -727,12 +728,6 @@ internal class ResponseImpl(
         }
     }
 
-    private suspend fun abortClient(code: Long) {
-        runCatching { st.stopSending(code) }
-        runCatching { st.reset(code) }
-        runCatching { session.cancelSections(st) }
-    }
-
     override suspend fun updatePriority(priority: StreamPriority) {
         st.priority = priority
         // a stream a rejected 0-RTT dropped is no request of this connection any more: its ID may name the one sent again
@@ -750,8 +745,8 @@ internal class ResponseImpl(
         val sent = clientStreamCode(code)
         pump.cancel()
         sender?.cancel()
-        runCatching { st.stopSending(sent) }
-        runCatching { st.reset(sent) }
+        // RFC 9114 section 4.1.1: both directions are abandoned, in one packet
+        runCatching { st.stopSendingAndReset(sent) }
         cancelSectionsAfterPump()
         val e = CancellationException("response cancelled with ${Http3ErrorCode.name(sent)}")
         bodyChannel.cancel(e)

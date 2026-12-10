@@ -201,6 +201,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   with `RaceHeadStart.NoRace` and a request timeout below the connect timeout every call timed out on a network that
   drops UDP and TCP was never tried; and `close()` waited for the setup, up to the connect timeout. The setup is now
   settled like one that lost its race (QUIC confirmed, or the alternative marked broken), and `close()` ends it.
+- HTTP/3: a cancelled request sends its STOP_SENDING and its RESET_STREAM in one packet (RFC 9114 section 4.1.1:
+  both directions of the stream are abandoned). `Http3Response.cancel`, a cancelled `request` call and the aborts the
+  runtime decides itself handed the two frames to the transport one after the other, and each left in a packet of its
+  own: a server acted on the STOP_SENDING (ended the exchange, answered with its own reset) before the reset arrived,
+  and the loss of one of the packets left the request half-cancelled until a retransmission.
 - WebTransport: a session whose peer sent WT_CLOSE_SESSION and closed the connection right after (Firefox does) ends
   with the capsule's code and reason also when the host is slow to read it. `closed` could complete as a lost connection
   (code 0, no reason, the connection's `H3_NO_ERROR` as the cause) with the capsule received and unread: once a

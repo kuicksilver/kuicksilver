@@ -567,6 +567,22 @@ internal class StreamRuntime(
         }
     }
 
+    /**
+     * [stopSending] and [reset] with [code] as one step: both channels end as they do there, and the loop hands the
+     * STOP_SENDING and the RESET_STREAM to the core in one turn with one flush after them, so a single packet carries
+     * both (each of the two calls is a turn of its own with its own flush, which sends its frame alone).
+     */
+    internal fun stopSendingAndReset(code: Long) {
+        inChannel?.closeWith(QuicException.StreamError.Stopped(id, code, Initiator.Local))
+        outChannel?.closeWith(QuicException.StreamError.Reset(id, code, Initiator.Local))
+        loop.scope.launch {
+            if (!live()) return@launch
+            conn.core.stopSending(id, code)
+            conn.core.resetStream(id, code)
+            loop.flush(conn.core)
+        }
+    }
+
     internal companion object {
         const val HANDED_OUT = 0
         const val QUEUED = 1
@@ -574,5 +590,22 @@ internal class StreamRuntime(
 
         /** [stopState] of a stream whose halves are both done without a STOP_SENDING. */
         private val ENDED = Any()
+    }
+}
+
+/**
+ * Abandons both directions of [this] stream with application error [code]: [QuicStream.stopSending] and
+ * [QuicStream.reset], handed to the transport together so that one packet carries the STOP_SENDING and the RESET_STREAM
+ * (two calls send two packets, and a peer acts on the first before it has the second). HTTP/3 cancels a request this
+ * way (RFC 9114 section 4.1.1). A half that is already over sends nothing, as with the two calls; on a stream of another
+ * implementation it is the two calls. Returns at once.
+ */
+@io.kuicksilver.annotations.InternalKuicksilverApi
+public fun QuicStream.stopSendingAndReset(code: Long) {
+    if (this is StreamRuntime) {
+        stopSendingAndReset(code)
+    } else {
+        stopSending(code)
+        reset(code)
     }
 }

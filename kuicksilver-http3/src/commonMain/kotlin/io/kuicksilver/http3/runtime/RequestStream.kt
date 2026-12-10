@@ -19,6 +19,7 @@ import io.kuicksilver.io.keptCancellation
 import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.receivedAll
+import io.kuicksilver.quic.runtime.stopSendingAndReset
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.coroutineScope
@@ -104,13 +105,15 @@ internal fun malformed(
     e: MalformedMessage,
 ) = StreamFailure(Http3ErrorCode.MESSAGE_ERROR, Http3Exception.MessageError(streamId, e.reason))
 
-/** Aborts both directions of [st] with [code]; QPACK forgets the stream. */
+/**
+ * Aborts both directions of [st] with [code]; QPACK forgets the stream. The STOP_SENDING and the RESET_STREAM go to the
+ * transport together, so one packet carries both ([stopSendingAndReset]).
+ */
 internal suspend fun H3Session.abort(
     st: QuicStream,
     code: Long,
 ) {
-    runCatching { st.stopSending(code) }
-    runCatching { st.reset(code) }
+    runCatching { st.stopSendingAndReset(code) }
     runCatching { cancelSections(st) }
 }
 
