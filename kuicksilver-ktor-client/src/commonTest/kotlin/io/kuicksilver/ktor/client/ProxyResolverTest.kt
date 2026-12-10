@@ -890,7 +890,17 @@ class ProxyResolverTest {
         try {
             val port = (origin.localAddress as InetSocketAddress).port
             testClient(
-                engine = { proxies { resolver = env("https_proxy" to "socks4://127.0.0.1:1", "http_proxy" to "ftp://127.0.0.1:1") } },
+                engine = {
+                    proxies { resolver = env("https_proxy" to "socks4://127.0.0.1:1", "http_proxy" to "ftp://127.0.0.1:1") }
+                    // origin.test resolves to the listener: a request that went around the proxy would reach it, so the
+                    // count below can fail (without this the name did not resolve, and a bypass could never connect)
+                    resolverForTest = { _, p ->
+                        listOf(
+                            io.kuicksilver.ktor.network
+                                .TcpAddress(byteArrayOf(127, 0, 0, 1), p),
+                        )
+                    }
+                },
             ).use { c ->
                 val e = assertFailsWith<UnsupportedOperationException> { c.get("https://origin.test:$port/") }
                 assertTrue("not supported" in e.message!! && "socks4" !in e.message!!, e.message)

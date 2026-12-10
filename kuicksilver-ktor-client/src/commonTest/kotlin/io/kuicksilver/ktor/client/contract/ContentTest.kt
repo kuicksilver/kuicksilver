@@ -360,7 +360,10 @@ class ContentTest : ClientLoader(timeout = 1.minutes) {
 
     @Test
     fun testDownloadStreamChannelWithCancel() =
-        clientTests(timeout = 1.seconds) {
+        // Kuicksilver: 10 s, not Ktor's 1 s. The harness timeout covers a new client's first request, which in the HTTP/3
+        // mode is a QUIC and TLS handshake: on a loaded host that alone passes 1 s. A cancel that hangs (the server's
+        // stream runs 5 s per chunk) is still caught
+        clientTests(timeout = 10.seconds) {
             test { client ->
                 val content = client.prepareGet("$TEST_SERVER/content/stream?delay=5000").body<ByteReadChannel>()
                 content.cancel()

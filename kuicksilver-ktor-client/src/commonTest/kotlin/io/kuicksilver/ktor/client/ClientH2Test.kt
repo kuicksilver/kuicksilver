@@ -1066,9 +1066,11 @@ class ClientH2Test {
 
     /**
      * The wait for the server's SETTINGS gets what the connect timeout left after TCP and TLS, not the whole timeout again:
-     * a server whose TLS handshake takes 3 s (it accepts late) and that then never sends its SETTINGS fails a call with a
-     * 4 s connect timeout at about 4 s, not at about 7 s. The wait's deadline is read from the pool, not timed: about 1 s
-     * (what the 3 s left; a slower host leaves less), against the whole 4 s before; the bound of 2.5 s is 1.5 s from each.
+     * a server whose TLS handshake takes 3 s (it accepts late) and that then never sends its SETTINGS fails a call with an
+     * 8 s connect timeout at about 8 s, not at about 11 s. The wait's deadline is read from the pool, not timed: about 5 s
+     * (what the 3 s left; a slower host leaves less), against the whole 8 s before; the bound of 6.5 s is 1.5 s from each.
+     * The 5 s the late accept leaves are for the handshake itself: with a 4 s timeout it had 1 s, and a host that took
+     * longer timed out inside TLS, before any SETTINGS wait, which failed the count below, not the bug.
      */
     @Test fun negative_settingsWaitGetsWhatTheConnectTimeoutLeft() =
         clientTest {
@@ -1076,7 +1078,7 @@ class ClientH2Test {
             tlsWithSilentUdp(listOf("h2"), silentUdp = false, acceptAfter = accept, handler = { _, _, input, _ ->
                 runCatching { input.readBuffer() }
             }) { port ->
-                testClient(engine = { connectTimeout = 4.seconds }).use { c ->
+                testClient(engine = { connectTimeout = 8.seconds }).use { c ->
                     val waits = mutableListOf<kotlin.time.Duration>()
                     engine(c).h1.prefaceTimeoutForTest = { waits += it }
                     kotlinx.coroutines.coroutineScope {
@@ -1088,7 +1090,7 @@ class ClientH2Test {
                         assertFailsWith<io.ktor.client.network.sockets.ConnectTimeoutException> { c.get("https://127.0.0.1:$port/") }
                     }
                     assertEquals(1, waits.size, "one SETTINGS wait: $waits")
-                    assertTrue(waits[0] < 2_500.milliseconds, "the SETTINGS wait got ${waits[0]} of the 4 s connect timeout after TLS")
+                    assertTrue(waits[0] < 6_500.milliseconds, "the SETTINGS wait got ${waits[0]} of the 8 s connect timeout after TLS")
                 }
             }
         }

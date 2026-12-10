@@ -225,19 +225,34 @@ class Nat64Test {
 
     @Test fun negative_aNewIpv6NetworkDropsThePrefix() =
         runTest {
-            // a network change the engine was not told of: the prefix was learnt on another /64
+            // a network change the engine was not told of: the prefix was learnt on another /64. Nothing resets the state
+            // here (a reset forgets the prefix whatever the network, and so hid a detection that compared nothing): the
+            // route look is cached for DETECT_MILLIS, and the change shows at the first look after it
             var asked = 0
+            var now = 0L
             val host = Host(globalV6)
             val n =
-                nat({ 0L }, host) {
+                nat({ now }, host) {
                     asked++
                     aaaaAnswer(600)
                 }
             n.prefixes()
             host.source = TcpAddress(ip6("2001:db8:77::9"), 0)
-            n.reset() // the 5 s route look is cached; a real change shows after it
+            now = Nat64.DETECT_MILLIS - 1
+            n.prefixes()
+            assertEquals(1, asked, "within the cached look the old network's prefix still serves")
+            now = Nat64.DETECT_MILLIS
+            n.prefixes()
+            assertEquals(2, asked, "the prefix of another /64 is not used: it is discovered again")
+            // the same /64 at a later look keeps the prefix (its TTL is 600 s)
+            now = 3 * Nat64.DETECT_MILLIS
             n.prefixes()
             assertEquals(2, asked)
+            // and a reset (a network change the engine was told of) forgets it at once
+            n.reset()
+            n.prefixes()
+            assertEquals(3, asked)
+            asked = 2
             val m =
                 nat({ 0L }, Host(globalV6)) {
                     asked++
