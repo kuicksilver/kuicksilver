@@ -9,12 +9,18 @@ import kotlin.test.BeforeTest
 import kotlin.test.Ignore
 import kotlin.test.Test
 
-// The vendored Ktor 3.6.0 server engine suites against embeddedServer(Kuicksilver), over HTTP/1.1 and over HTTP/3.
+// The vendored Ktor 3.6.0 server engine suites against embeddedServer(Kuicksilver), over HTTP/1.1, HTTP/2 and HTTP/3.
 
 private typealias E = KuicksilverApplicationEngine
 private typealias C = KuicksilverApplicationEngine.Configuration
 
 class KuicksilverH1HttpServerCommonTest : HttpServerCommonTestSuite<E, C>(Kuicksilver) {
+    @BeforeTest fun load() = KslLoader.ensureLoaded()
+}
+
+class KuicksilverH2HttpServerCommonTest : HttpServerCommonTestSuite<E, C>(Kuicksilver) {
+    override val protocol = ContractProtocol.H2
+
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 }
 
@@ -25,6 +31,12 @@ class KuicksilverH3HttpServerCommonTest : HttpServerCommonTestSuite<E, C>(Kuicks
 }
 
 class KuicksilverH1PortableContentTest : PortableContentTestSuite<E, C>(Kuicksilver) {
+    @BeforeTest fun load() = KslLoader.ensureLoaded()
+}
+
+class KuicksilverH2PortableContentTest : PortableContentTestSuite<E, C>(Kuicksilver) {
+    override val protocol = ContractProtocol.H2
+
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 }
 

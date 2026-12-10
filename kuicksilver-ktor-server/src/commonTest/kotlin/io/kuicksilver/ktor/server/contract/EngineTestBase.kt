@@ -2,8 +2,8 @@
 // Modifications Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
 // Adapted from Ktor 3.6.0 ktor-server/ktor-server-test-base (BaseTest, EngineTestBase, EngineTestBaseJvm): the server under test
-// is embeddedServer(Kuicksilver) with a cleartext and a TLS connector (HTTP/1.1 + HTTP/3 on the TLS port); the client is
-// HttpClient(Kuicksilver) with the test CA, over HTTP/1.1 (cleartext and TLS) or HTTP/3 depending on [protocol]. Common code, so
+// is embeddedServer(Kuicksilver) with a cleartext and a TLS connector (HTTP/1.1, HTTP/2 and HTTP/3 on the TLS port); the client is
+// HttpClient(Kuicksilver) with the test CA, over HTTP/1.1 (cleartext and TLS), HTTP/2 or HTTP/3 depending on [protocol]. Common code, so
 // the suites run on every target; the JVM reads Ktor's @Http1Only/@Http2Only markers by reflection (testMarkers).
 package io.kuicksilver.ktor.server.contract
 
@@ -58,7 +58,7 @@ internal expect fun EngineTestBase<*, *>.testMarkers(): Set<String>
 internal expect fun skipTest(reason: String)
 
 /** How the suite talks to the server. */
-enum class ContractProtocol { H1, H3 }
+enum class ContractProtocol { H1, H2, H3 }
 
 /** Thrown on purpose by a test route; not reported as an unhandled failure (Ktor's `ExpectedTestException`). */
 class ExpectedTestException(
@@ -72,7 +72,7 @@ const val DEFAULT_RETRIES: Int = 1
 abstract class EngineTestBase<TEngine : ApplicationEngine, TConfiguration : ApplicationEngine.Configuration>(
     val applicationEngineFactory: ApplicationEngineFactory<TEngine, TConfiguration>,
 ) : CoroutineScope {
-    /** The protocol of [withUrl]; HTTP/3 suites override it. */
+    /** The protocol of [withUrl]; the HTTP/2 and HTTP/3 suites override it. */
     protected open val protocol: ContractProtocol = ContractProtocol.H1
 
     private var testJob = Job()
@@ -126,9 +126,10 @@ abstract class EngineTestBase<TEngine : ApplicationEngine, TConfiguration : Appl
     }
 
     /**
-     * Ktor's `runTest`: real time, a timeout, retries. Skips `@Http2Only` tests ([http2Only] in common code), `@Http1Only`
-     * ones ([http1Only]) over HTTP/3, and the HTTP/3 suites where no QUIC server can run (Native without the accelerated
-     * UDP transport, ADR-0006).
+     * Ktor's `runTest`: real time, a timeout, retries. Skips `@Http2Only` tests ([http2Only] in common code: the one there
+     * is, in Ktor's suites, tests server push, which the engine does not offer on any protocol), `@Http1Only` ones
+     * ([http1Only]) over HTTP/2 and HTTP/3, and the HTTP/3 suites where no QUIC server can run (Native without the
+     * accelerated UDP transport, ADR-0006).
      */
     fun runTest(
         timeout: Duration = this.timeout,
@@ -138,7 +139,7 @@ abstract class EngineTestBase<TEngine : ApplicationEngine, TConfiguration : Appl
         block: suspend CoroutineScope.() -> Unit,
     ) {
         val markers = testMarkers()
-        if (http2Only || "Http2Only" in markers) return skipTest("HTTP/2 is not offered by Kuicksilver")
+        if (http2Only || "Http2Only" in markers) return skipTest("HTTP/2 server push is not supported by Kuicksilver")
         if ((http1Only || "Http1Only" in markers) && protocol != ContractProtocol.H1) return skipTest("HTTP/1.1-only test")
         if (protocol == ContractProtocol.H3 && !runBlocking { quicServerSupported() }) return skipTest("no QUIC server here")
         var last: Throwable? = null
@@ -190,7 +191,8 @@ abstract class EngineTestBase<TEngine : ApplicationEngine, TConfiguration : Appl
                     host = "127.0.0.1"
                     port = 0
                 }
-                // the H1 suites drive HTTP/1.1 over TLS: HTTP/2, on by default since 0.3.0, is the H2 suites' to test
+                // the H1 suites drive HTTP/1.1 over TLS too: with HTTP/2 on (the default since 0.3.0) the client's ALPN
+                // would pick it there. The H2 suites (ContractProtocol.H2) test it, on the TLS port
                 if (protocol == ContractProtocol.H1) (this as KuicksilverApplicationEngine.Configuration).http2 { enabled = false }
             }
             configure(this)
@@ -244,7 +246,11 @@ abstract class EngineTestBase<TEngine : ApplicationEngine, TConfiguration : Appl
             }
         }
 
-    /** Over HTTP/1.1: cleartext, then TLS (as Ktor does with `enableSsl`); over HTTP/3: the TLS port only. */
+    /**
+     * Over HTTP/1.1: cleartext, then TLS (as Ktor does with `enableSsl`); over HTTP/2 and HTTP/3: the TLS port only. An
+     * HTTP/2 suite checks that its answers came over HTTP/2: a client that fell back to HTTP/1.1 would run the HTTP/1.1
+     * suite a second time under its name.
+     */
     protected suspend fun withUrl(
         path: String,
         builder: suspend HttpRequestBuilder.() -> Unit = {},
@@ -254,6 +260,13 @@ abstract class EngineTestBase<TEngine : ApplicationEngine, TConfiguration : Appl
             ContractProtocol.H3
         ) {
             request(Http3Discovery.H3Only, "https://127.0.0.1:$sslPort$path", sslPort, builder, block)
+            return
+        }
+        if (protocol == ContractProtocol.H2) {
+            request(null, "https://127.0.0.1:$sslPort$path", sslPort, builder) { port ->
+                kotlin.test.assertEquals(io.ktor.http.HttpProtocolVersion.HTTP_2_0, version, "an HTTP/2 suite's answer")
+                block(port)
+            }
             return
         }
         request(null, "http://127.0.0.1:$port$path", port, builder, block)

@@ -16,6 +16,12 @@ class KuicksilverH1ContentTest : ContentTestSuite<ContentE, ContentC>(Kuicksilve
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 }
 
+class KuicksilverH2ContentTest : ContentTestSuite<ContentE, ContentC>(Kuicksilver) {
+    override val protocol = ContractProtocol.H2
+
+    @BeforeTest fun load() = KslLoader.ensureLoaded()
+}
+
 class KuicksilverH3ContentTest : ContentTestSuite<ContentE, ContentC>(Kuicksilver) {
     override val protocol = ContractProtocol.H3
 
