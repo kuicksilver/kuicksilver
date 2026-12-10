@@ -70,6 +70,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - QUIC: data beyond the final size of a stream, or a reset with another final size, is FINAL_SIZE_ERROR also after
   the stream was closed (RFC 9000 section 4.5 SHOULD), for the 64 streams retired most recently; such frames were
   ignored. Late retransmissions within the final size are still ignored.
+- QUIC: `flowControl { maxStreamWindow }` (and with it `initialStreamWindow`) and `flowControl { maxSendBuffer }` are
+  at most 2^30 bytes (1 GiB), and a larger value is refused when the configuration is built. Values up to 2^60 and
+  2^62 were accepted, but a stream's data is held in one buffer: with a stream window above 2 GiB, data the peer sent
+  within its credit failed the connection with INTERNAL_ERROR. `maxConnectionWindow` keeps its bound of 2^60.
 - QUIC: an ACK frame with more ranges than its packet has room for carries the most recent ranges that fit (RFC 9000
   section 13.2.3). It was left out whole, so beside a large Initial token a client could send Initial packets of
   padding alone, acknowledging nothing; a packet with nothing to carry is no longer built.

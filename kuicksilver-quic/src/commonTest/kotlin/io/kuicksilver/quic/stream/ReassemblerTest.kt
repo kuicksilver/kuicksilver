@@ -172,4 +172,29 @@ class ReassemblerTest {
         assertTrue(r.capacityForTest >= 3000)
         assertContentEquals(ByteArray(3000) { 7 }, readAll(r))
     }
+
+    /**
+     * The sizes a buffer grows and shrinks to, at the bound of a stream's window (2^30 bytes): twice a buffer above half a
+     * gibibyte does not fit an Int, and the doubling used to wrap to a negative size there.
+     */
+    @Test fun negative_bufferSizesStayWithinOneBufferAtTheBoundOfTheWindow() {
+        val max = Reassembler.MAX_BUFFER
+        assertEquals(1 shl 30, max)
+        assertEquals(Reassembler.MIN_WINDOW, Reassembler.grownSize(1, 0), "a first small frame")
+        assertEquals(4096, Reassembler.grownSize(3000, 2048), "doubling")
+        assertEquals(5000, Reassembler.grownSize(5000, 2048), "at least what is needed")
+        for (current in intArrayOf(max / 2 + 1, max - 1, max)) {
+            for (need in intArrayOf(current, max)) {
+                val g = Reassembler.grownSize(need, current)
+                assertTrue(g in need..max, "grown from $current for $need: $g")
+            }
+        }
+        assertEquals(max, Reassembler.grownSize(max, max / 2), "exactly at the bound")
+        assertEquals(2 * Reassembler.MIN_WINDOW, Reassembler.shrunkSize(0))
+        assertEquals(2000, Reassembler.shrunkSize(1000))
+        for (buffered in intArrayOf(max / 2, max / 2 + 1, max - 1, max)) {
+            val t = Reassembler.shrunkSize(buffered)
+            assertTrue(t in buffered..max, "shrunk around $buffered: $t")
+        }
+    }
 }

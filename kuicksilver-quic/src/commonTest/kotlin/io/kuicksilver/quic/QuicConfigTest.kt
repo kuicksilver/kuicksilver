@@ -88,11 +88,12 @@ class QuicConfigTest {
     }
 
     @Test fun negative_maxSendBufferMustBePositive() {
-        for (bad in listOf(0L, -1L, (1L shl 62) + 1)) {
+        for (bad in listOf(0L, -1L, (1L shl 30) + 1, 1L shl 31, (1L shl 62) + 1, Long.MAX_VALUE)) {
             val e = assertFailsWith<IllegalArgumentException>("maxSendBuffer = $bad") { quicConfig { flowControl { maxSendBuffer = bad } } }
-            assertEquals("flowControl { maxSendBuffer } must be 1..2^62", e.message)
+            assertEquals("flowControl { maxSendBuffer } must be 1..2^30 (1 GiB), not $bad", e.message)
         }
         assertEquals(1L, quicConfig { flowControl { maxSendBuffer = 1 } }.maxSendBuffer)
+        assertEquals(1L shl 30, quicConfig { flowControl { maxSendBuffer = 1L shl 30 } }.maxSendBuffer, "the bound itself is allowed")
     }
 
     @Test fun negative_maxIdleTimeoutMustBePositiveAndFiniteOrNull() {
@@ -104,21 +105,54 @@ class QuicConfigTest {
 
     /** RFC 9000 section 18.2: `max_idle_timeout` is in milliseconds; 0.5 ms would be advertised as 0, "no idle timeout". */
 
-    /** The windows stop at 2^60 (QuicConfig.MAX_WINDOW), so every limit they advertise stays within RFC 9000 section 16's 2^62-1. */
-    @Test fun negative_windowsAboveTheirCeilingAreRefused() {
-        val top =
+    /**
+     * RFC 9000 section 4.1: a receiver must take what it gave credit for. A stream's unread data is held in one buffer, so
+     * a stream window that a buffer cannot hold (above 2^30) is refused when the configuration is built: with one of 3 GiB
+     * advertised, data at an offset of 2^31, within the peer's credit, failed the connection with INTERNAL_ERROR.
+     */
+    @Test fun negative_aStreamWindowAboveOneBufferIsRefused() {
+        val top = quicConfig { flowControl { maxStreamWindow = 1L shl 30 } }
+        assertEquals(1L shl 30, top.maxStreamWindow, "the bound itself is allowed")
+        val both =
             quicConfig {
                 flowControl {
-                    maxStreamWindow = QuicConfig.MAX_WINDOW
-                    maxConnectionWindow = QuicConfig.MAX_WINDOW
+                    initialStreamWindow = 1L shl 30
+                    maxStreamWindow = 1L shl 30
                 }
             }
-        assertEquals(1L shl 60, top.maxStreamWindow)
+        assertEquals(1L shl 30, both.initialStreamWindow)
+        for (bad in listOf((1L shl 30) + 1, 1L shl 31, 3L shl 30, 1L shl 60)) {
+            val e =
+                assertFailsWith<IllegalArgumentException>("maxStreamWindow = $bad") { quicConfig { flowControl { maxStreamWindow = bad } } }
+            assertEquals("flowControl { maxStreamWindow } must be at most 2^30 (1 GiB, held in one buffer), not $bad", e.message)
+            // an initial window above the bound cannot hide behind its ceiling: it is at most the ceiling
+            assertFailsWith<IllegalArgumentException> {
+                quicConfig {
+                    flowControl {
+                        initialStreamWindow = bad
+                        maxStreamWindow = bad
+                    }
+                }
+            }
+        }
+        // the connection's window covers many streams and keeps the wider bound
+        val wide =
+            quicConfig {
+                flowControl {
+                    initialConnectionWindow = 4L shl 30
+                    maxConnectionWindow = 4L shl 30
+                }
+            }
+        assertEquals(4L shl 30, wide.maxConnectionWindow)
+    }
+
+    /** The windows stop at 2^60 (QuicConfig.MAX_WINDOW), so every limit they advertise stays within RFC 9000 section 16's 2^62-1. */
+    @Test fun negative_windowsAboveTheirCeilingAreRefused() {
+        val top = quicConfig { flowControl { maxConnectionWindow = QuicConfig.MAX_WINDOW } }
         assertEquals(1L shl 60, top.maxConnectionWindow)
         for ((stream, connection) in listOf(
-            (1L shl 60) + 1 to 15_728_640L,
             6_291_456L to (1L shl 60) + 1,
-            Long.MAX_VALUE to Long.MAX_VALUE,
+            6_291_456L to Long.MAX_VALUE,
         )) {
             val e =
                 assertFailsWith<IllegalArgumentException>("$stream $connection") {

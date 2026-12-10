@@ -76,7 +76,7 @@ public class QuicConfig private constructor(
      */
     @property:InternalKuicksilverApi
     public val initialConnectionWindow: Long,
-    /** Ceiling of a stream's receive window in bytes: the most data one stream can hold unread. */
+    /** Ceiling of a stream's receive window in bytes, at most 2^30 (1 GiB): the most data one stream can hold unread. */
     @property:InternalKuicksilverApi
     public val maxStreamWindow: Long,
     /** Ceiling of the connection's receive window in bytes: the most unread stream data the whole connection can hold. */
@@ -92,8 +92,8 @@ public class QuicConfig private constructor(
     @property:InternalKuicksilverApi
     public val maxUniStreams: Long,
     /**
-     * Bytes the connection buffers for sending over all its streams until they are acknowledged, 1..2^62; a writer waits for
-     * room beyond it.
+     * Bytes the connection buffers for sending over all its streams until they are acknowledged, 1..2^30 (1 GiB); a writer
+     * waits for room beyond it.
      */
     @property:InternalKuicksilverApi
     public val maxSendBuffer: Long,
@@ -232,7 +232,7 @@ public class QuicConfig private constructor(
         require(keepAlive == null || maxIdleTimeout == Duration.ZERO || keepAlive <= maxIdleTimeout * 3 / 4) {
             "keepAlive must be at most 3/4 of maxIdleTimeout"
         }
-        require(maxSendBuffer in 1..(1L shl 62)) { "flowControl { maxSendBuffer } must be 1..2^62" }
+        require(maxSendBuffer in 1..MAX_BUFFER) { "flowControl { maxSendBuffer } must be 1..2^30 (1 GiB), not $maxSendBuffer" }
         require(connectionIdLength in 4..20) { "connectionIdLength must be 4..20" }
         require(maxUdpPayloadSize in 1200..65527) { "pathMtu { maxReceive } must be 1200..65527" }
         // RFC 9000 section 14: "QUIC MUST NOT be used if the network path cannot support a maximum datagram size of at least 1200
@@ -252,6 +252,11 @@ public class QuicConfig private constructor(
         require(maxStreamWindow <= MAX_WINDOW && maxConnectionWindow <= MAX_WINDOW) {
             "flowControl { maxStreamWindow } and { maxConnectionWindow } must be at most 2^60 (MAX_WINDOW), not " +
                 "$maxStreamWindow and $maxConnectionWindow"
+        }
+        // a stream's unread data is held in one buffer, as is its unacknowledged data: within the limit it advertises a
+        // peer may send at any offset of the window, and an offset beyond what a buffer can address failed the connection
+        require(maxStreamWindow <= MAX_BUFFER) {
+            "flowControl { maxStreamWindow } must be at most 2^30 (1 GiB, held in one buffer), not $maxStreamWindow"
         }
         require(maxBidiStreams in 0..(1L shl 60) && maxUniStreams in 0..(1L shl 60)) {
             "maxBidiStreams and expert { maxUniStreams } must be 0..2^60"
@@ -467,7 +472,11 @@ public class QuicConfig private constructor(
              */
             public var initialConnectionWindow: Long = 786_432
 
-            /** Default 6 MiB, at least [initialStreamWindow], at most [MAX_WINDOW]: the most data one stream can hold unread. */
+            /**
+             * Default 6 MiB, at least [initialStreamWindow], at most 2^30 (1 GiB): the most data one stream can hold unread.
+             * A stream's unread data is held in one buffer, so its window ends where a buffer does; the connection's
+             * window ([maxConnectionWindow]) covers many streams and has the wider bound.
+             */
             public var maxStreamWindow: Long = 6_291_456
 
             /**
@@ -482,7 +491,7 @@ public class QuicConfig private constructor(
                 }
 
             /**
-             * Default 4 MiB, 1..2^62: bytes the connection buffers for sending over all its streams until they are
+             * Default 4 MiB, 1..2^30 (1 GiB): bytes the connection buffers for sending over all its streams until they are
              * acknowledged; a writer waits for room beyond it. A write also takes no byte beyond the peer's credit for the
              * stream or the connection (RFC 9000 section 4.1), so a stream whose peer stops reading it never fills the
              * buffer the other streams need.
@@ -784,13 +793,17 @@ public class QuicConfig private constructor(
         public val Default: QuicConfig = Builder().build()
 
         /**
-         * The largest `flowControl { maxStreamWindow }` and `{ maxConnectionWindow }`: 2^60 bytes. The limits a window
-         * advertises (MAX_DATA, MAX_STREAM_DATA) are variable-length integers of at most 2^62-1 (RFC 9000 section 16), and
-         * a window of at most 2^60 leaves the received count three times that before the clamp at 2^62-1 has to act; the
-         * window doubling of the auto-tuning cannot overflow below it. No memory holds such a window: it is a bound of the
-         * arithmetic, not a tuning value.
+         * The largest `flowControl { maxConnectionWindow }`: 2^60 bytes. The limits a window advertises (MAX_DATA,
+         * MAX_STREAM_DATA) are variable-length integers of at most 2^62-1 (RFC 9000 section 16), and a window of at most
+         * 2^60 leaves the received count three times that before the clamp at 2^62-1 has to act; the window doubling of the
+         * auto-tuning cannot overflow below it. No memory holds such a window: it is a bound of the arithmetic, not a
+         * tuning value. A single stream's window, `flowControl { maxStreamWindow }`, has the narrower bound of what one
+         * buffer holds, 2^30 bytes, and so has `flowControl { maxSendBuffer }`.
          */
         public const val MAX_WINDOW: Long = 1L shl 60
+
+        /** The bound of `flowControl { maxStreamWindow }` and `{ maxSendBuffer }`: what one buffer holds, 2^30 bytes. */
+        private const val MAX_BUFFER: Long = 1L shl 30
     }
 }
 

@@ -148,7 +148,7 @@ internal class Reassembler(
      */
     private fun shrinkToFit() {
         val buffered = bufferedBytes
-        val target = 2 * maxOf(buffered, MIN_WINDOW)
+        val target = shrunkSize(buffered)
         if (window.size <= target) return
         val w = ByteArray(target)
         window.copyInto(w, 0, head, head + buffered)
@@ -169,7 +169,7 @@ internal class Reassembler(
         } // compact in place: amortised, never per read
         // at least MIN_WINDOW: a stream that only ever carries a few bytes (HTTP/3's control and QPACK streams) keeps a small
         // window for the life of the connection, a larger one doubles to its working size within a few frames
-        val grown = ByteArray(maxOf(need, window.size * 2, MIN_WINDOW))
+        val grown = ByteArray(grownSize(need, window.size))
         window.copyInto(grown, 0, head, head + buffered)
         bytesMovedForTest +=
             buffered
@@ -223,6 +223,26 @@ internal class Reassembler(
     internal companion object {
         const val SHRINK_ABOVE = 1 shl 20
         const val MIN_WINDOW = 512
+
+        /**
+         * The largest buffer: a stream's window is at most this (`QuicConfig`'s bound of `maxStreamWindow`), and offsets
+         * within the buffer are Ints.
+         */
+        const val MAX_BUFFER = 1 shl 30
+
+        /**
+         * The size of the buffer that replaces one of [current] bytes to hold [need]: twice the old one, so growth is
+         * amortised, at least [need] and [MIN_WINDOW], at most [MAX_BUFFER]. In Long arithmetic: twice a buffer above half
+         * a gibibyte does not fit an Int.
+         */
+        fun grownSize(
+            need: Int,
+            current: Int,
+        ): Int = minOf(maxOf(need.toLong(), current * 2L, MIN_WINDOW.toLong()), MAX_BUFFER.toLong()).toInt()
+
+        /** The size a buffer holding [buffered] bytes shrinks to ([shrinkToFit]): twice that, within the same bounds. */
+        fun shrunkSize(buffered: Int): Int = minOf(2L * maxOf(buffered, MIN_WINDOW), MAX_BUFFER.toLong()).toInt()
+
         private val EMPTY = ByteArray(0)
     }
 }
