@@ -131,7 +131,8 @@ Pre-release status: with `loops > 1` each loop answers with a stateless reset on
   `RevocationTest.negative_crlDistributionPointsBeyondTheBoundFail`; `RevocationTest`
   (`negative_quicStapledRevokedFails`, `negative_tcpStapledRevokedFails`, `negative_quicRequiredStapleMissing`,
   `negative_quicMustStapleLeafWithoutStaple`, `negative_serverStaplesNoStaleOrForeignResponse`,
-  `negative_staleCachedStapleIsNotResumed`, `negative_crlRevokedLeafFails`, `negative_expiredCrlFails`,
+  `negative_staleCachedStapleIsNotResumed`, `negative_staleCachedStapleIsNotResumedOnThePausePath`,
+  `negative_crlRevokedLeafFails`, `negative_expiredCrlFails`,
   `negative_reloadedCrlRefusesRevokedClient`).
 
 ### 3.7 Key leakage

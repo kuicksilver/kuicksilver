@@ -14,6 +14,47 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Happy Eyeballs: the RFC 6724 destination sort asked the system for the source address of each destination with port
+  0, which the JDK and the Apple and Windows kernels refuse for a UDP connect, so on the desktop JVM, macOS, iOS and
+  Windows every source read as undefined and Rules 1, 2, 3, 5, 7 and 9 never decided (an IPv4-only host tried the
+  IPv6 answers first). The probe now uses the discard port when the destination carries none (RFC 8305 section 4).
+- TLS: the code that decides trust and is not the library's (the platform's verifier, a `CertificateVerifier`, a
+  `TofuStore`, a server's `sniSelector`) sits behind one boundary. An exception from it is a refusal: the handshake
+  ends with its alert (RFC 9846 section 4.5.2.4; `internal_error` for a selector) and fails with a `TlsException`, over
+  TCP as it did over QUIC, also where a resumed session, a QUIC ticket or a connection about to be reused is verified
+  again. A `CancellationException` of that code's own (a timeout inside a verifier) no longer reads as the caller's
+  cancellation. A certificate the JVM's or Android's verifier cannot parse is `VerifyReason.BadEncoding`.
+- TLS over TCP: the re-verification of a resumed session and a `TrustConfig.Tofu` first contact's `TofuStore.put` ran
+  after the handshake's deadline had ended and could wait without bound; they are under `handshakeTimeout` now, as
+  `TofuStore.put` documents.
+- TLS, Apple platforms: the platform verifier releases the Security.framework objects of an evaluation on every path,
+  also when no evaluation is started.
+- TLS servers with client certificates: a session ticket also ends with the client certificate the session
+  authenticated (its notAfter) and with the earliest nextUpdate of the configured CRLs, so a resumption is accepted no
+  longer than a full handshake would be (RFC 9846 section 4.7.1). Sessions without a client certificate are unchanged.
+- TLS clients: a session whose full handshake accepted a stapled OCSP response resumes only while that response is
+  fresh under every kind of trust; under the platform's verifier, a custom one or Tofu it resumed for the life of the
+  cached session.
+- TLS on the JVM, Encrypted Client Hello: for a name ECH hid, the trust manager still decides on the path verified
+  offline, so its own checks (the JDK's end-entity checks, `jdk.security.caDistrustPolicies`, a provider's policy) are
+  no longer skipped, unless asking it could make a network request (the process set `com.sun.net.ssl.checkRevocation`,
+  `com.sun.security.enableAIAcaIssuers` or `ocsp.enable`); `docs/spec/rfc/9849.md` section 10.7 records that case.
+- TLS over TCP with a `KeylogSink`: the secrets of key updates (`CLIENT_TRAFFIC_SECRET_N`, `SERVER_TRAFFIC_SECRET_N`)
+  reach the sink when they are made, so a capture stays readable past the first update; they stayed in the native
+  session until it was freed. `ksl` keeps at most 64 KiB of key log lines its caller has not drained.
+- `TlsConnection.keyUpdate` and `channelBinding` fail as documented (`TlsException.Protocol`, or
+  `IllegalStateException` for a call in the wrong state) instead of with the native layer's `KslException.Internal`
+  (a key update on TLS 1.2); a QUIC TLS session's `drive`, `nextEvent` and packet protector keep the same promise. A
+  failure the native facade reports itself no longer reads as "not supported" (an allocation, a key that does not
+  parse), and a `ksl` state error is no longer replaced by an OpenSSL error left queued by an earlier call.
+- DNS (`KslDns`, HTTPS records and NAT64 discovery): a query waits for one of the four lookup slots inside its own
+  timeout; with every slot held by a lookup stuck in the resolver, later queries waited for as long as the resolver
+  took.
+- TCP sockets on Kotlin/Native: `close()` is bounded like on the JVM (3 s for a connected socket, `setCloseTimeout`
+  for others): a closed socket whose peer had stopped reading kept its descriptor for as long as the peer liked. A
+  `close()` that lands while a channel is being opened no longer leaves the descriptor open.
+- TCP sockets on the JVM: a `close()` that lands while the write channel is being opened ends the write loop; the
+  socket's job never completed before.
 - Ktor client, WebSockets over TLS on HTTP/1.1 (`wss://`): a session's `close()` could wait for the whole close wait
   (5 s) although its Close frame had reached the server at once, and the session was then cut and its connection reset
   instead of closed in order. The engine waits for the Close to reach the kernel by comparing what the socket took
