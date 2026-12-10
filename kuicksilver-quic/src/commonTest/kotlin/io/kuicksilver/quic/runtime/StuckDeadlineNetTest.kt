@@ -33,8 +33,7 @@ import kotlin.time.TimeSource
  * The net under the core's timers in the endpoint loop: a connection whose deadline stays due after rounds of its timers
  * and polls that send nothing is woken again a millisecond later, not at once. The core reports no such deadline (the
  * simulator, [io.kuicksilver.quic.CorePair] and the fuzz harnesses check that in every round); the test hook stands for a
- * state nobody thought of. Without the net the timer coroutine would run that connection without pause, and every other
- * connection of the loop behind it.
+ * state nobody thought of.
  */
 class StuckDeadlineNetTest {
     @Test fun aDeadlineNothingServesIsDelayedNotSpunOn() =
@@ -92,7 +91,7 @@ class StuckDeadlineNetTest {
                     repeat(delays) {
                         assertNotNull(
                             withTimeoutOrNull(10.seconds) { seen.receive() },
-                            "delay ${it + 1} of a stuck deadline never came: the timer coroutine spins on it",
+                            "delay ${it + 1} of a deadline that no timer serves never came",
                         )
                     }
                     val elapsed = started.elapsedNow()

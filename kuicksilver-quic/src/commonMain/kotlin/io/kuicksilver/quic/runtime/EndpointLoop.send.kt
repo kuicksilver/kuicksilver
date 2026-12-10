@@ -10,6 +10,7 @@ import io.kuicksilver.quic.ConnectionCore
 import io.kuicksilver.quic.ConnectionState
 import io.kuicksilver.quic.DatagramIo
 import io.kuicksilver.quic.DfFamilyRestricted
+import io.kuicksilver.quic.LogLevel
 import io.kuicksilver.quic.NonSuspendingSend
 import io.kuicksilver.quic.PATH_MTU_FLOOR
 import io.kuicksilver.quic.PacketBatch
@@ -18,9 +19,11 @@ import io.kuicksilver.quic.PathMtuRefusedException
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.SocketDefunctException
 import io.kuicksilver.quic.TimeMark
+import io.kuicksilver.quic.core.earliestDeadlineName
 import io.kuicksilver.quic.core.failInternal
 import io.kuicksilver.quic.core.idleDeadline
 import io.kuicksilver.quic.core.onEmsgsize
+import io.kuicksilver.quic.emit
 import io.kuicksilver.quic.ipFamilyOf
 import io.kuicksilver.quic.runtime.EndpointLoop.Companion.FLUSH_ROUNDS
 import io.kuicksilver.quic.sameIpAs
@@ -270,12 +273,11 @@ private suspend fun EndpointLoop.flushSuspending(
 
 /**
  * The deadline [c] goes back into the timer heap with after a flush polled it at [now]: its own next one, with one
- * exception, the net under every timer of the core. A deadline is a function of the connection's state, so one that
- * neither the timers nor the poll after them can serve stays in the past, and the timer coroutine would run this
- * connection again at once, for as long as that state lasts, on the thread every connection of the loop shares. The core
- * reports no such deadline (its harnesses check that); should one ever get through, the connection is woken again only
- * [STUCK_DEADLINE_DELAY] later, and [EndpointLoop.stuckDeadlinesForTest] counts it. One timer may uncover another that is
- * due (lost packets declared, then the PTO): up to [DUE_ROUNDS] rounds in a row that send nothing run at once.
+ * exception, the net under every timer of the core. A deadline is a function of the connection's state, and every
+ * deadline the core reports is one that its timers or the poll after them serve (its harnesses check that). Should one
+ * be reported that neither serves, the connection is woken again [STUCK_DEADLINE_DELAY] later,
+ * [EndpointLoop.stuckDeadlinesForTest] counts it and the loop logs it once. One timer may uncover another that is due
+ * (lost packets declared, then the PTO): up to [DUE_ROUNDS] rounds in a row that send nothing run at once.
  */
 private fun EndpointLoop.rearmAfterFlush(
     c: ConnectionCore,
@@ -292,6 +294,12 @@ private fun EndpointLoop.rearmAfterFlush(
     // a round without effect (one that sent reset the count)
     if (!ran || ++c.dueRoundsUnsent <= DUE_ROUNDS) return next
     stuckDeadlinesForTest++
+    if (stuckDeadlineLogged.compareAndSet(0, 1)) {
+        observer.logger.emit(LogLevel.Warn) {
+            "a connection's deadline (${c.earliestDeadlineName()}) was reported that no timer serves; it is woken every " +
+                "$STUCK_DEADLINE_DELAY until its state changes (logged once per endpoint loop; please report it)"
+        }
+    }
     onStuckDeadlineForTest?.invoke()
     return now + STUCK_DEADLINE_DELAY
 }

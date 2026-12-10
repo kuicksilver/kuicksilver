@@ -55,12 +55,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   `close()` that lands while a channel is being opened no longer leaves the descriptor open.
 - TCP sockets on the JVM: a `close()` that lands while the write channel is being opened ends the write loop; the
   socket's job never completed before.
-- QUIC: the connection's timers report no deadline that neither a timer nor a packet can settle. An acknowledgement
-  owed while no packet can be sent (the anti-amplification limit of an unvalidated path is reached, the path waits for
-  a connection ID of the peer, the frame finds no room) and a keep-alive PING owed while the congestion window is full
-  kept their deadline, which then lay in the past until the state changed; both are sent with the next packet that can
-  go, as before, and are no timer's work meanwhile. The pacer never names "now" as the time to come back (a refill time
-  below a nanosecond rounded down to it), and a path MTU probe larger than the pacer's burst is no longer held for ever.
+- QUIC: a deadline could be reported that no timer serves. An owed acknowledgement and an owed keep-alive PING are
+  sent with the next packet that can go, as before, and are reported as deadlines only while a timer or a poll can
+  serve them. The pacer never names "now" as the time to come back (a refill time below a nanosecond rounded down to
+  it), and a path MTU probe larger than the pacer's burst is no longer held for ever.
 - QUIC, `expert { resetStreamAt }`: the bytes of a stream reset with RESET_STREAM_AT are credited to the connection's
   flow-control window once. The read that reached the Reliable Size counted its bytes twice, so the advertised
   MAX_DATA ran ahead of what was consumed.

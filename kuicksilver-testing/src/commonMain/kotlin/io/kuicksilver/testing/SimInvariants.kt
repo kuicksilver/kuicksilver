@@ -59,8 +59,7 @@ internal class SimInvariants {
 
     /**
      * A deadline nothing serves: [core] still asks to be woken at or before [now] after [rounds] rounds of its timers and a
-     * poll that sent nothing. A loop driven by [ConnectionCore.nextTimeout] would call it without pause for as long as the
-     * state lasts.
+     * poll that sent nothing.
      */
     fun stuckDeadline(
         core: ConnectionCore,

@@ -139,7 +139,7 @@ internal class CoreDriver : AutoCloseable {
         val sent = ArrayList<ByteArray>()
         // timers before the poll, as a loop runs them, and again while the deadline stays due and nothing was sent: one
         // timer may uncover another (lost packets declared, then the PTO), but a deadline still due after DEADLINE_ROUNDS
-        // is one nothing serves, on which a loop driven by nextTimeout would spin for as long as the state lasts
+        // is one nothing serves
         var rounds = 0
         while (true) {
             val timed = core.nextTimeoutOrNever() <= now

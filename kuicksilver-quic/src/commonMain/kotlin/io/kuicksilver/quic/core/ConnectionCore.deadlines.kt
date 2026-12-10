@@ -65,8 +65,8 @@ internal fun ConnectionCore.earliestDeadlineName(): String {
 
 /**
  * Every timer of the connection with its deadline ([TimeMark.NEVER]: not armed), the one list both functions above read.
- * A deadline is reported only while [ConnectionCore.onTimeout] or the [ConnectionCore.poll] after it can serve it: one that
- * neither moves stays in the past, and a loop driven by it would run without pause (the ACK and keep-alive entries).
+ * A deadline is reported only while [ConnectionCore.onTimeout] or the [ConnectionCore.poll] after it can serve it (the
+ * ACK and keep-alive entries): every deadline reported is one a timer serves.
  */
 private inline fun ConnectionCore.eachDeadline(visit: (name: String, deadline: TimeMark) -> Unit) {
     if (state == ConnectionState.Closed) return

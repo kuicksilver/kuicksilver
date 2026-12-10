@@ -136,8 +136,7 @@ internal fun ConnectionCore.keepAliveDeadline(): TimeMark {
         return TimeMark.NEVER
     }
     // the PING is owed already and leaves with the next packet (a PTO probe at the latest, RFC 9002 section 7.5): until it
-    // does the timer has nothing more to do, and a deadline that stays reported while the congestion window is full would
-    // stay in the past
+    // does the timer has nothing more to do, so no deadline is reported for it
     if (timers.keepAlivePending) return TimeMark.NEVER
     // at least every half of the effective idle timeout, which a peer may have made shorter than k (quic-go's KeepAlivePeriod)
     val idle = timers.effectiveIdle(config.maxIdleTimeout, peerIdleMs, pto())

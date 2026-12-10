@@ -202,7 +202,7 @@ internal class CorePair(
      * woken at or before [now] again. A loop driven by [ConnectionCore.nextTimeout] calls it at once then, as this does:
      * timers and [poll] again, until it sends or its deadline lies ahead. One timer may uncover another that is due (lost
      * packets declared, then the PTO), so a few rounds are in order; a deadline still due after [DEADLINE_ROUNDS] of them is
-     * one nothing serves, and the loop would spin on it for as long as the state lasts.
+     * one nothing serves.
      */
     private fun settleDeadline(
         core: ConnectionCore,

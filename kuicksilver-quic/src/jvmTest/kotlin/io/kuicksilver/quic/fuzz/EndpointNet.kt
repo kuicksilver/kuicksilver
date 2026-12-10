@@ -391,7 +391,7 @@ internal class EndpointNet(
      * Polls [c]. When its timers ran in this step and it took no datagram since ([timedThisStep]), a poll that sends nothing
      * must leave its deadline ahead: a loop driven by nextTimeout calls it at once otherwise, as this does, timers and poll
      * again. One timer may uncover another that is due (lost packets declared, then the PTO); a deadline still due after
-     * [DEADLINE_ROUNDS] is one nothing serves, on which the loop would spin for as long as the state lasts.
+     * [DEADLINE_ROUNDS] is one nothing serves.
      */
     private fun poll(
         side: Int,

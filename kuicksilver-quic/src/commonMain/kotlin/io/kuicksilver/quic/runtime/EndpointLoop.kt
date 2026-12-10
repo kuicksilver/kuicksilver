@@ -518,6 +518,9 @@ internal class EndpointLoop private constructor(
 
     internal val tokenStoreSlowLogged = AtomicInt(0)
 
+    /** Set once the flush's net delayed a connection for a deadline that no timer serves: logged once per endpoint loop. */
+    internal val stuckDeadlineLogged = AtomicInt(0)
+
     internal fun onHandshakeCompleted(rt: ConnectionRuntime) {
         if (!rt.serverSide || rt.handedOff) return
         rt.handedOff = true
