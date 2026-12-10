@@ -94,7 +94,11 @@ internal fun H2ConnectionCore.resetStream(
     if (active) emit(H2Event.StreamReset(id, code, byPeer = false, notProcessed = code == Http2ErrorCode.REFUSED_STREAM))
 }
 
-/** A stream error (section 5.4.2); on an idle stream (no RST_STREAM allowed there, section 6.4) a connection error. */
+/**
+ * A stream error (section 5.4.2); on an idle stream a connection error (section 5.4.1: "an endpoint MAY choose to treat a
+ * stream error as a connection error"), since section 6.4 allows no reset there: "RST_STREAM frames MUST NOT be sent for a
+ * stream in the "idle" state".
+ */
 internal fun H2ConnectionCore.streamError(
     id: Int,
     code: Http2ErrorCode,
@@ -102,6 +106,9 @@ internal fun H2ConnectionCore.streamError(
     now: Long,
 ) {
     if (isIdle(id) && streams[id] == null) throw H2ConnectionError(code, "$message on idle stream $id")
+    // a request of ours whose HEADERS are still queued is idle to the peer as well (section 5.1), whatever frame of the
+    // peer's the error is in (a PRIORITY frame, the only kind allowed there, section 6.3)
+    if (notYetSent(id)) throw H2ConnectionError(code, "$message on idle stream $id: its HEADERS were not sent")
     resetStream(id, code, now, causedByPeer = true)
 }
 

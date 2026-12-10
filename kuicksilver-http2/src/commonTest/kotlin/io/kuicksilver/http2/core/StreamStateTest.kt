@@ -728,4 +728,40 @@ class StreamStateTest {
         d.send(FrameEncoder.windowUpdate(x, 100))
         assertEquals(false, d.core.isClosed)
     }
+
+    /**
+     * RFC 9113 section 6.4: "RST_STREAM frames MUST NOT be sent for a stream in the "idle" state", and a request whose
+     * HEADERS are still queued is idle to the server (section 5.1). A PRIORITY frame is allowed there (section 6.3), so an
+     * invalid one (a stream that depends on itself, RFC 7540 section 5.3.1; a length other than 5 octets, RFC 9113 section
+     * 6.3: stream errors) cannot be answered with the stream's reset: it ends the connection (section 5.4.1: "an endpoint MAY
+     * choose to treat a stream error as a connection error"), as on any other idle stream.
+     */
+    @Test
+    fun negative_anInvalidPriorityFrameOnAQueuedRequestSendsNoRstStream() {
+        // a PRIORITY frame of 4 octets on stream 1
+        val short = byteArrayOf(0, 0, 4, 2, 0, 0, 0, 0, 1, 0, 0, 0, 0)
+        val cases =
+            listOf(
+                FrameEncoder.priority(1, dependency = 1) to Http2ErrorCode.PROTOCOL_ERROR,
+                short to Http2ErrorCode.FRAME_SIZE_ERROR,
+            )
+        for ((frame, code) in cases) {
+            val c = RawH2Peer(Role.CLIENT).also { it.handshake() }
+            assertEquals(1, c.core.openStream(GET, endStream = true)) // queued, not written
+            c.send(frame)
+            c.assertConnectionError(code)
+            assertEquals(emptyList(), c.resets(), "RST_STREAM on a stream the server has not seen ($code)")
+            assertEquals(emptyList(), c.written.filterIsInstance<Frame.Headers>(), "the request is not sent after the connection's end")
+            val reset = c.allEvents.filterIsInstance<H2Event.StreamReset>().single()
+            assertEquals(true, reset.notProcessed, "the request never left: it can be sent again")
+        }
+        // once the HEADERS are written the stream is open, and the same frames are its stream errors
+        for ((frame, code) in cases) {
+            val c = RawH2Peer(Role.CLIENT).also { it.handshake() }
+            c.core.openStream(GET, endStream = true)
+            c.read()
+            c.send(frame)
+            c.assertStreamError(1, code)
+        }
+    }
 }
