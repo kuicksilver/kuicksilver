@@ -46,18 +46,20 @@ public enum class Http3Discovery {
 /**
  * A host and port, for [Http3ClientConfig.hints], [Http2ClientConfig.priorKnowledge] and [KnownServers.Listed].
  *
- * @property host the host exactly as in request URLs (compared as is, no case folding or resolution).
+ * @property host the host as in request URLs: compared without regard to the case of ASCII letters (RFC 9110 section
+ *   4.2.3, as the connection pools compare hosts), with no resolution.
  * @property port the port, the scheme's default (443 for `https`, 80 for `http`) for URLs without one.
  */
 public class HostPort(
     public val host: String,
     public val port: Int,
 ) {
-    /** Equal when the host and the port are. */
-    override fun equals(other: Any?): Boolean = other is HostPort && other.host == host && other.port == port
+    /** Equal when the port is and the hosts differ at most in the case of ASCII letters. */
+    override fun equals(other: Any?): Boolean =
+        other is HostPort && other.port == port && asciiLowercase(other.host) == asciiLowercase(host)
 
     /** Consistent with [equals]. */
-    override fun hashCode(): Int = host.hashCode() * 31 + port
+    override fun hashCode(): Int = asciiLowercase(host).hashCode() * 31 + port
 
     /** `host:port`. */
     override fun toString(): String = "$host:$port"

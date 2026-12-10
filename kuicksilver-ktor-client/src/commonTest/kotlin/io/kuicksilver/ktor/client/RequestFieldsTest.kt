@@ -234,6 +234,16 @@ class RequestFieldsTest {
             assertEquals(emptyList(), h23(close).of("connection"))
         }
 
+    /** [HostPort] compares hosts as the pools do: the case of ASCII letters makes no difference, the port does. */
+    @Test fun negative_hostPortIgnoresTheCaseOfTheHost() {
+        assertEquals(HostPort("api.example.com", 443), HostPort("API.Example.com", 443))
+        assertEquals(HostPort("api.example.com", 443).hashCode(), HostPort("API.Example.com", 443).hashCode())
+        assertEquals(true, HostPort("API.example.COM", 443) in setOf(HostPort("api.example.com", 443)))
+        assertEquals(false, HostPort("api.example.com", 443) == HostPort("api.example.com", 8443))
+        assertEquals(false, HostPort("api.example.com", 443) == HostPort("api.example.org", 443))
+        assertEquals("API.Example.com:443", HostPort("API.Example.com", 443).toString())
+    }
+
     /** Whether an application's Host field names another authority than the URL's: what the engine warns about once. */
     @Test fun hostFieldDiffersComparesAuthorities() {
         fun differs(

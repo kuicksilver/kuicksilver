@@ -123,6 +123,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - QUIC: an ACK frame with more ranges than its packet has room for carries the most recent ranges that fit (RFC 9000
   section 13.2.3). It was left out whole, so beside a large Initial token a client could send Initial packets of
   padding alone, acknowledging nothing; a packet with nothing to carry is no longer built.
+- Ktor client: `HostPort` (`http3 { hints }`, `http2 { priorKnowledge }`, `KnownServers.Listed`) compares hosts
+  without regard to case, as the connection pools do. A hint written `API.example.com` did not apply to a request for
+  `https://api.example.com/`, nor the other way round.
 - Ktor client: `FileAltSvcStore` no longer reads its file in its constructor. An application builds its client where
   it starts, on Android often on the main thread (`Application.onCreate`, dependency injection), where the read was
   a StrictMode disk-read violation and start-up time. The file is read at the store's first use, which in an engine is
