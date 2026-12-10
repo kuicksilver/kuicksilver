@@ -81,7 +81,12 @@ internal class FrameDispatcher(
         off: Int,
         len: Int,
     ) {
+        // RFC 9002 section 6.2.3: "When a server receives an Initial packet containing duplicate CRYPTO data, it can assume the
+        // client did not receive all of the server's CRYPTO data sent in Initial packets, or the client's estimated RTT is too
+        // small"
+        val repeated = r.level == 0 && c.role == TlsRole.Server && c.cryptoStreams.isRetransmission(0, offset, len)
         c.cryptoStreams.onData(r.level, offset, data, off, len, c.handshake.done)
+        if (repeated) c.retransmitHandshakeEarly()
         // RFC 9369 section 4.1: the server sends CRYPTO only in the negotiated version, so a client's Initial CRYPTO fixes it
         if (r.level == 0 && c.role == TlsRole.Client) c.clientVersionFixed = true
         c.cryptoStreams.deliver(r.level) { bytes, n ->

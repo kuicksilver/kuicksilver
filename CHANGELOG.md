@@ -105,6 +105,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   section 3 item 7: an update of the PLPMTU must not increase the window in bytes). The floor was counted in the new
   datagram size from the next ACK on, whatever that ACK delivered; it now follows a larger size once the window has
   grown to four such datagrams.
+- QUIC server: a client's Initial that repeats CRYPTO data the server already has (the client did not get the
+  server's flight) is answered with the unacknowledged handshake data at once, once per connection and within the
+  anti-amplification limit (RFC 9002 section 6.2.3), not with an ACK alone until the server's PTO. Under repeated
+  loss that PTO had backed off, and a client with a short handshake timeout gave up first.
 - QUIC: a copy of a `QuicException` (`createCopy()`: what coroutines' stack-trace recovery and a closed channel
   throw) has the exception it was made from as its `cause`, so the stack where the failure was found is still told;
   what that exception was caused by follows it in the chain. A copy had the original's cause, and the original and

@@ -41,6 +41,16 @@ internal class CryptoStreams(
     private var scratch = ByteArray(0)
 
     /**
+     * True when all of a CRYPTO frame's [len] bytes at [offset] were received before, in order (a retransmission of data
+     * already handed to TLS): the peer sent again what it believes was lost or unanswered.
+     */
+    fun isRetransmission(
+        level: Int,
+        offset: Long,
+        len: Int,
+    ): Boolean = len > 0 && offset + len <= (if (sealed[level]) received[level] else recv[level].readOffset)
+
+    /**
      * Buffers received CRYPTO bytes; refuses before copying when they would exceed the caps. At a sealed level, data within what
      * was already received is a retransmission and is dropped; data past it is a PROTOCOL_VIOLATION (RFC 9001 section 4.1.3:
      * otherwise a peer could keep feeding a level TLS never reads again).

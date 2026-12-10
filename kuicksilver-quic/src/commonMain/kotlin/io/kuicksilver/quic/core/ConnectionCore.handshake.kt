@@ -225,6 +225,31 @@ internal fun ConnectionCore.onPeerInitialCid(cid: ConnectionId) {
     cids.adoptInitialPeerCid(cid)
 }
 
+/**
+ * Server, a client Initial repeated CRYPTO data we already have: the client is waiting for our flight. RFC 9002 section
+ * 6.2.3: "an endpoint MAY, for a limited number of times per connection, send a packet containing unacknowledged CRYPTO
+ * data earlier than the PTO expiry, subject to the address validation limits in Section 8.1 of [QUIC-TRANSPORT]. Doing
+ * so at most once for each connection is adequate to quickly recover from a single packet loss." Once per connection,
+ * while the handshake runs, one packet in the Initial and one in the Handshake space take over what the oldest
+ * unacknowledged packet of each carried, as a PTO probe would (RFC 9002 section 6.2.4), without the PTO's backoff: the
+ * count of timeouts is not touched. The anti-amplification limit holds as for any packet (the builder's budget). With
+ * the server's PTO backed off and its flight lost again, the client's retransmission was answered with an ACK alone
+ * and the flight waited for the next PTO (ngtcp2 does the same on a duplicate Initial CRYPTO frame).
+ */
+internal fun ConnectionCore.retransmitHandshakeEarly() {
+    if (handshakeRetransmittedEarly || role != TlsRole.Server || state != ConnectionState.Handshaking) return
+    for (space in EARLY_RETRANSMIT_SPACES) {
+        val i = space.ordinal
+        // nothing unacknowledged there, no keys any more, or a probe is owed already: nothing to bring forward
+        if (spaceDiscarded[i] || probePending[i] > 0 || loss.space(space).ackElicitingInFlight <= 0) continue
+        probePending[i] = 1
+        requeueForProbe(space, 1)
+        handshakeRetransmittedEarly = true
+    }
+}
+
+private val EARLY_RETRANSMIT_SPACES = arrayOf(SpaceId.Initial, SpaceId.Handshake)
+
 internal fun ConnectionCore.confirmHandshake() {
     if (handshakeConfirmedAt != null || state == ConnectionState.Closing || state == ConnectionState.Draining ||
         state == ConnectionState.Closed

@@ -3099,7 +3099,12 @@ class PathTest {
         assertEquals(0L, baseline.third)
         assertTrue(raced.third > 0, "something went to X")
         assertEquals(baseline.first, raced.first, "datagrams to the client's address (raced $raced, baseline $baseline)")
-        assertEquals(baseline.second, raced.second, "bytes to the client's address (raced $raced, baseline $baseline)")
+        // the same bytes but for the handshakes themselves: the two runs are two handshakes, whose CertificateVerify
+        // signatures (ECDSA, DER) differ in length by a byte or two, and the Handshake packet the server brings forward for
+        // the repeated ClientHello (RFC 9002 section 6.2.3) ends its datagram unpadded, so that length shows. What the
+        // review found was whole datagrams of flight data: hundreds of bytes
+        val difference = kotlin.math.abs(baseline.second - raced.second)
+        assertTrue(difference <= 16, "bytes to the client's address (raced $raced, baseline $baseline)")
     }
 
     /**
