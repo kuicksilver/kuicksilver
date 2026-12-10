@@ -43,6 +43,7 @@ import io.kuicksilver.ktor.server.RequestPriorityKey
 import io.kuicksilver.ktor.server.WebTransportRequestKey
 import io.kuicksilver.ktor.server.WebTransportUpgrade
 import io.kuicksilver.ktor.server.copyContentFrom
+import io.kuicksilver.ktor.server.h1.httpDateNow
 import io.kuicksilver.ktor.server.uriHost
 import io.kuicksilver.quic.ipLiteral
 import io.kuicksilver.tls.Certificate
@@ -254,7 +255,18 @@ internal open class H3Response(
             override fun getEngineHeaderValues(name: String): List<String> = headersBuilder.getAll(name).orEmpty()
         }
 
-    protected fun h3Headers(): Http3Headers =
+    /**
+     * The fields of the final response head, as HTTP/3 carries them. Every head the call sends is built here (a plain
+     * response, the 200 that opens a WebSocket or a WebTransport session), so this is where it gets its `Date` when the
+     * application set none: RFC 9110 section 6.6.1, "An origin server with a clock MUST generate a Date header field if
+     * the response status code is 2xx, 3xx or 4xx" (MAY in a 5xx; sent there too, as over HTTP/1.1 and HTTP/2).
+     */
+    protected fun h3Headers(): Http3Headers {
+        if (!headersBuilder.contains(HttpHeaders.Date)) headersBuilder.append(HttpHeaders.Date, httpDateNow())
+        return fieldsOf(headersBuilder)
+    }
+
+    private fun fieldsOf(headersBuilder: HeadersBuilder): Http3Headers =
         Http3Headers(
             buildList {
                 for (name in headersBuilder.names()) {

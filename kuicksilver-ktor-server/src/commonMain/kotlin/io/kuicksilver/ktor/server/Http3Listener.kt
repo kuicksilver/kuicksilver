@@ -329,7 +329,7 @@ private suspend fun KuicksilverApplicationEngine.handleHttp3(
             io.kuicksilver.http3.ConnectUdp
                 .isConnectUdp(req)
     if (req.method == "CONNECT" && !webSocket && !webTransport && !connectUdp) {
-        runCatching { req.respond(501).finish() }
+        runCatching { req.respond(501, io.kuicksilver.http3.Http3Headers(listOf("date" to httpDateNow()))).finish() }
         return
     }
     // RFC 9110 section 7.4 (RFC 9114 section 3.3): a request for a host this connection's certificate does not name gets 421

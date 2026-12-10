@@ -252,6 +252,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   connection is lost, readers of the peer's streams get one second to finish what arrived, and the session's capsule
   readers were cut by it when they had not run by then (a loaded host, a paused VM). They wait for nothing but the
   CONNECT stream's input, so they now read it to its end with no deadline.
+- Ktor server, HTTP/3: every final response carries `Date` unless the application set one, as over HTTP/1.1 and
+  HTTP/2 (RFC 9110 section 6.6.1: an origin server with a clock MUST generate it in a 2xx, 3xx or 4xx response). Over
+  HTTP/3 only applications with Ktor's DefaultHeaders plugin sent one; a plain `respondText`, routing's 404, a 304, the
+  200 that opens a WebSocket or a WebTransport session went out without.
 - QUIC-LB (experimental): `QuicLbConfig` refuses a configuration without a `nonceReservation`, with a key as well as
   in clear (IllegalArgumentException). draft-ietf-quic-load-balancers-21 section 9.6: "the server MUST NOT reuse a
   nonce until it switches to a configuration with new keys", and a process knows nothing of the nonces the last one drew
