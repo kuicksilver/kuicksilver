@@ -100,6 +100,25 @@ pins as they will be committed (an AGP or Kotlin pin that moves afterwards bring
 with the gate's step `check: dependency verification (every configuration)`:
 `./gradlew --max-workers=2 -I tools/check/resolve-all.init.gradle.kts -Pkuicksilver.resolveAll.strict=true --continue
 :build-logic:ksResolveAll ksResolveAll` resolves every configuration with verification on and fails on any gap.
+Signed `.pom` and `.module` files carry a SHA-256 besides their signature. Gradle fetches the signature of a metadata
+file anew when the metadata comes from its descriptor cache, and a signature it cannot fetch (`--offline`, a 429 or 5xx,
+a cached 404, the Plugin Portal's redirect) counts as no signature, without a word: such a file then needs a checksum,
+and without one the build fails with "checksum is missing from verification metadata" on metadata files only (runs
+47201334437, 48373054716, 48644146020). With the SHA-256 there, a missing signature is no failure and the checksum
+decides; a signature that is there is checked as well. `--write-verification-metadata sha256,pgp` writes no checksum
+for a signed file, so after the update, once the strict check passes, pin the new ones from the files it just verified:
+
+```sh
+# the root build and each sample list what they resolve, with SHA-256s, in a dry-run file (help: Gradle resolves every
+# configuration itself); pin-metadata.py takes the signed .pom and .module files the metadata does not name yet
+./gradlew --offline --max-workers=2 -Pkuicksilver.openssl.prebuilt=true --write-verification-metadata sha256 --dry-run help
+for s in compose-demo http3-server kq-cli realtime-telemetry webtransport-chat; do (cd "samples/$s" &&
+  ../../gradlew --offline --max-workers=2 -Pkuicksilver.openssl.prebuilt=true --write-verification-metadata sha256 --dry-run help); done
+python3 -I tools/check/pin-metadata.py gradle/verification-metadata.xml gradle/verification-metadata.dryrun.xml samples/*/gradle/verification-metadata.dryrun.xml
+rm gradle/verification-metadata.dryrun.xml samples/*/gradle/verification-metadata.dryrun.xml
+```
+
+then run the strict check again: it verifies each pinned file by its signature and its checksum.
 Review new `<trusted-key>` entries (the key belongs to the group's publisher: compare its fingerprint with the one the
 project publishes) and every new `<ignored-key>` (its artifacts then fall back to a checksum). The file sets
 `<key-servers enabled="false"/>`: a build never fetches a key, it uses the keyring only. An update that brings a new
