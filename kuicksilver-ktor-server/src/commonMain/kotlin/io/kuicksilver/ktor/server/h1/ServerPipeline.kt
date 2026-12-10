@@ -1102,6 +1102,20 @@ internal fun httpDateNow(): String = HTTP_DATE.now()
 private val HTTP_DATE = HttpDateCache { getTimeMillis() }
 
 /**
+ * For a response without content (a HEAD response, a 304): drops the `Content-Length: 0` Ktor appends for the empty
+ * content when the application set a length of its own before it. RFC 9110 section 8.6: a server MUST NOT send
+ * Content-Length in a response to HEAD, or in a 304, "unless its field value equals the decimal number of octets that
+ * would have been sent in the content of a response" to the GET, or in a 200 to the same request; that is the
+ * application's value, never Ktor's "0" next to it. Shared by HTTP/1.1, HTTP/2 and HTTP/3.
+ */
+internal fun HeadersBuilder.dropKtorsEmptyLengthNextToTheApplications() {
+    val lines = getAll(io.ktor.http.HttpHeaders.ContentLength) ?: return
+    if (lines.size < 2 || lines.last().trim() != "0") return
+    remove(io.ktor.http.HttpHeaders.ContentLength)
+    for (line in lines.dropLast(1)) append(io.ktor.http.HttpHeaders.ContentLength, line)
+}
+
+/**
  * The Date field value for the time [clock] gives (milliseconds since the epoch), formatted once per second: IMF-fixdate
  * has a one-second resolution, so every response within a second shares one string (nginx and Go cache it the same
  * way). Safe from any thread: a race formats the same second twice at worst.

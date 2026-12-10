@@ -7,6 +7,7 @@ import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.server.request.httpVersion
 import io.ktor.server.request.receive
 import io.ktor.server.response.header
+import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytes
 import io.ktor.server.response.respondBytesWriter
 import io.ktor.server.response.respondText
@@ -424,6 +425,46 @@ class ServerH3Test {
                             .readFullBody()
                             .decodeToString(),
                     )
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /**
+     * RFC 9110 section 8.6: a HEAD or 304 response MUST NOT carry a content-length other than the one a GET or a 200 would
+     * have had. The application's value goes out alone, without Ktor's `content-length: 0` for the empty content.
+     */
+    @Test fun headAnd304KeepTheApplicationsLengthAlone() =
+        h3ServerTest {
+            val (server, port) =
+                tlsServer {
+                    routing {
+                        route("/len", io.ktor.http.HttpMethod.Head) {
+                            handle {
+                                call.response.header("Content-Length", "1234")
+                                call.respond(io.ktor.http.HttpStatusCode.OK)
+                            }
+                        }
+                        get("/304") {
+                            call.response.header("Content-Length", "1234")
+                            call.respond(io.ktor.http.HttpStatusCode.NotModified)
+                        }
+                    }
+                }
+            try {
+                fun lengths(h: io.kuicksilver.http3.Http3Headers): List<String> {
+                    val out = ArrayList<String>()
+                    for ((n, v) in h.fields) if (n == "content-length") out += v
+                    return out
+                }
+                h3(port) { c ->
+                    val head = c.request(http3Request("HEAD", "server.test", "/len"))
+                    assertEquals(200, head.status)
+                    assertEquals(listOf("1234"), lengths(head.headers))
+                    val notModified = c.request(get("/304"))
+                    assertEquals(304, notModified.status)
+                    assertEquals(listOf("1234"), lengths(notModified.headers))
                 }
             } finally {
                 server.stop(100, 500)

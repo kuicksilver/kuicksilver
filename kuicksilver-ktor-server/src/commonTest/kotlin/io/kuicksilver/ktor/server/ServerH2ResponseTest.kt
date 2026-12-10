@@ -9,6 +9,7 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.prepareGet
+import io.ktor.client.request.prepareHead
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.HttpProtocolVersion
@@ -21,6 +22,7 @@ import io.ktor.server.response.respondBytesWriter
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
+import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.writeFully
@@ -97,6 +99,43 @@ class ServerH2ResponseTest {
                         }
                     assertEquals(425, early.status.value) // RFC 8470 section 5.1
                     assertNotNull(early.headers["Date"])
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /**
+     * RFC 9110 section 8.6: a HEAD or 304 response MUST NOT carry a Content-Length other than the one a GET or a 200 would
+     * have had. The application's value goes out alone, without Ktor's `content-length: 0` for the empty content.
+     */
+    @Test fun headAnd304KeepTheApplicationsLengthAlone() =
+        serverTest {
+            val (server, port) =
+                h2TlsServer {
+                    routing {
+                        route("/len", io.ktor.http.HttpMethod.Head) {
+                            handle {
+                                call.response.headers.append(io.ktor.http.HttpHeaders.ContentLength, "1234", safeOnly = false)
+                                call.respond(HttpStatusCode.OK)
+                            }
+                        }
+                        get("/304") {
+                            call.response.headers.append(io.ktor.http.HttpHeaders.ContentLength, "1234", safeOnly = false)
+                            call.respond(HttpStatusCode.NotModified)
+                        }
+                    }
+                }
+            try {
+                client().use { c ->
+                    val base = "https://127.0.0.1:$port"
+                    // streamed, not saved: Ktor's client checks a saved body against its Content-Length, a 304's too
+                    val head = withTimeout(10.seconds) { c.prepareHead("$base/len").execute { it.version to it.headers } }
+                    assertEquals(HttpProtocolVersion.HTTP_2_0, head.first)
+                    assertEquals(listOf("1234"), head.second.getAll(io.ktor.http.HttpHeaders.ContentLength))
+                    val notModified = withTimeout(10.seconds) { c.prepareGet("$base/304").execute { it.status.value to it.headers } }
+                    assertEquals(304, notModified.first)
+                    assertEquals(listOf("1234"), notModified.second.getAll(io.ktor.http.HttpHeaders.ContentLength))
                 }
             } finally {
                 server.stop(100, 500)

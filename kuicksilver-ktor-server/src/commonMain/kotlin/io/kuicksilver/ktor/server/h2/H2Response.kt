@@ -23,6 +23,7 @@ import io.kuicksilver.http3.message.PriorityField
 import io.kuicksilver.http3.runtime.KeptCauseWriteChannel
 import io.kuicksilver.io.keptCause
 import io.kuicksilver.ktor.server.NeverIndexKey
+import io.kuicksilver.ktor.server.h1.dropKtorsEmptyLengthNextToTheApplications
 import io.kuicksilver.ktor.server.h1.httpDateNow
 import io.kuicksilver.quic.StreamPriority
 import kotlinx.coroutines.CoroutineScope
@@ -145,12 +146,17 @@ internal open class H2Response(
 
     /**
      * A 204 has no Content-Length (RFC 9110 section 8.6); a 304 keeps one only when it is the length a 200 would have had,
-     * which Ktor's `Content-Length: 0` for empty content does not say. As on HTTP/1.1.
+     * which Ktor's `Content-Length: 0` for empty content does not say, and a HEAD or 304 with the application's own length
+     * sends it without Ktor's "0" next to it. As on HTTP/1.1.
      */
     private fun dropFramingFieldsOfAResponseWithoutContent() {
         when (statusCode.value) {
             204 -> headersBuilder.remove(HttpHeaders.ContentLength)
             304 -> if (headersBuilder.getAll(HttpHeaders.ContentLength) == listOf("0")) headersBuilder.remove(HttpHeaders.ContentLength)
+        }
+        // a HEAD or 304 keeps the application's length alone (RFC 9110 section 8.6)
+        if (call.request.local.method == io.ktor.http.HttpMethod.Head || statusCode.value == 304) {
+            headersBuilder.dropKtorsEmptyLengthNextToTheApplications()
         }
     }
 

@@ -89,6 +89,11 @@ class ServerH1ContentLengthTest {
                     call.respond(io.ktor.http.HttpStatusCode.OK)
                 }
             }
+            // and a 304 what the 200 would
+            get("/304-length") {
+                call.response.header(HttpHeaders.ContentLength, "1234")
+                call.respond(io.ktor.http.HttpStatusCode.NotModified)
+            }
             get("/next") {
                 nextCalls.incrementAndFetch()
                 call.respondText("next")
@@ -220,8 +225,9 @@ class ServerH1ContentLengthTest {
 
     /**
      * The application's own Content-Length next to Ktor's for the same bytes: one line goes out, and the connection goes
-     * on. A response without content is left as it was: the application's length of a HEAD response stays, and it is no
-     * failure that Ktor's `Content-Length: 0` for empty content stands next to it.
+     * on. A response without content (a HEAD, a 304) keeps the application's length, the one a GET or a 200 would have
+     * had, on its own line: Ktor's `Content-Length: 0` for the empty content does not go out next to it (RFC 9110 section
+     * 8.6: such a response MUST NOT carry another value).
      */
     @Test fun aLengthSaidTwiceGoesOutOnce() =
         serverTest {
@@ -233,8 +239,20 @@ class ServerH1ContentLengthTest {
                 val head = "HEAD /head-length HTTP/1.1\r\nHost: s\r\n\r\n"
                 val (h, headFailure) = withTimeout(20.seconds) { exchange(port, head + get("/next", close = true)) }
                 assertEquals(null, headFailure)
-                assertTrue("Content-Length: 1234\r\n" in h.substringBefore("\r\n\r\n"), h)
+                assertEquals(
+                    listOf("Content-Length: 1234"),
+                    h.substringBefore("\r\n\r\n").lines().filter { it.startsWith("Content-Length:", ignoreCase = true) },
+                    h,
+                )
                 assertTrue(h.endsWith("next"), "the connection went on after the HEAD: $h")
+                val (n, notModifiedFailure) = withTimeout(20.seconds) { exchange(port, get("/304-length") + get("/next", close = true)) }
+                assertEquals(null, notModifiedFailure)
+                assertEquals(
+                    listOf("Content-Length: 1234"),
+                    n.substringBefore("\r\n\r\n").lines().filter { it.startsWith("Content-Length:", ignoreCase = true) },
+                    n,
+                )
+                assertTrue(n.endsWith("next"), "the connection went on after the 304: $n")
             }
         }
 

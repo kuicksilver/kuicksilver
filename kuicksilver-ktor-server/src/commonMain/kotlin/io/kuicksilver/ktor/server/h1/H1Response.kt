@@ -412,6 +412,7 @@ internal class H1Response(
             headersBuilder.remove(HttpHeaders.TransferEncoding)
             if (headersBuilder.getAll(HttpHeaders.ContentLength) == listOf("0")) headersBuilder.remove(HttpHeaders.ContentLength)
         }
+        if (hasNoContent()) headersBuilder.dropKtorsEmptyLengthNextToTheApplications()
     }
 
     /**

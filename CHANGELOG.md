@@ -279,6 +279,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   connection is lost, readers of the peer's streams get one second to finish what arrived, and the session's capsule
   readers were cut by it when they had not run by then (a loaded host, a paused VM). They wait for nothing but the
   CONNECT stream's input, so they now read it to its end with no deadline.
+- Ktor server: a HEAD or 304 response whose application set its own `Content-Length` carries that value alone, over
+  HTTP/1.1, HTTP/2 and HTTP/3. Ktor's `Content-Length: 0` for the empty content went out next to it, a second, wrong
+  value (RFC 9110 section 8.6: such a response MUST NOT carry a length other than the one the GET or the 200 would have);
+  Kuicksilver's own HTTP/2 and HTTP/3 clients refused such a response as malformed.
 - Ktor server, HTTP/3: a request body that sends no byte for `http3 { idleTimeout }` fails the handler's read, and the
   client gets `408 Request Timeout` when no response has started, as over HTTP/1.1 and HTTP/2. Before, the handler
   waited for as long as the client kept the connection. A slow upload that keeps moving is read in full.
