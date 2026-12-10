@@ -141,10 +141,15 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
-/** Where an HTTP/3 request goes: the origin (for `:authority`, SNI and verification) and the UDP endpoint (origin or alternative). */
+/**
+ * Where an HTTP/3 request goes: the origin (for SNI and verification) and the UDP endpoint (origin or alternative). Both
+ * host names are kept in lower case (ASCII letters; RFC 9110 section 4.2.3: the host is case-insensitive), so every key
+ * and comparison made of them names one origin however a URL spelled it: one connection per origin (RFC 9114 section
+ * 3.3), one broken mark per alternative. The request's `:authority` is its URL's, as given.
+ */
 internal class H3Target(
-    val originHost: String,
-    val host: String,
+    originHost: String,
+    host: String,
     val port: Int,
     /** The ECH of an HTTPS record's endpoint (RFC 9848), shared with its TCP side; null: the origin's. Not in [key]. */
     val ech: EchRoute? = null,
@@ -152,6 +157,13 @@ internal class H3Target(
     @property:OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
     val udpProxy: io.kuicksilver.ktor.client.ConnectUdpProxy? = null,
 ) {
+    val originHost: String =
+        io.kuicksilver.ktor.client
+            .asciiLowercase(originHost)
+    val host: String =
+        io.kuicksilver.ktor.client
+            .asciiLowercase(host)
+
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
     val key: String get() = "$originHost|$host:$port" + (udpProxy?.let { "|" + it.routeKey } ?: "")
 }

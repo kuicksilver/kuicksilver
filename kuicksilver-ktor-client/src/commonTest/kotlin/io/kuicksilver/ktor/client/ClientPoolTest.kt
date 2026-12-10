@@ -16,6 +16,7 @@ import io.ktor.http.HttpProtocolVersion
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
+import io.ktor.utils.io.writeStringUtf8
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.http3.beforeTransportClosedForTest
 import io.kuicksilver.native.KslLoader
@@ -97,6 +98,69 @@ class ClientPoolTest {
     private suspend fun eventually(condition: suspend () -> Boolean) =
         withTimeout(10.seconds) {
             while (!condition()) delay(10)
+        }
+
+    /**
+     * A host name is case-insensitive (RFC 9110 section 4.2.3: "The scheme and host are case-insensitive and normally
+     * provided in lowercase"), so `https://SERVER.test` and `https://server.test` are one origin: their requests share
+     * its one HTTP/2 connection (RFC 9113 section 9.1: "Clients SHOULD NOT open more than one HTTP/2 connection to a given
+     * host and port pair") and its one HTTP/3 connection (RFC 9114 section 3.3: "Clients SHOULD NOT open more than one
+     * HTTP/3 connection to a given IP address and UDP port"), and over HTTP/1.1 the idle connection one of them left is
+     * the other's. Before, the pools keyed their connections by the host as the URL spelled it and opened one each.
+     */
+    @Test fun negative_hostCaseDoesNotSplitTheConnectionsOfAnOrigin() =
+        clientTest {
+            val spellings = listOf("server.test", "SERVER.test", "Server.Test")
+            val local: KuicksilverEngineConfig.() -> Unit = {
+                resolverForTest = { _, p ->
+                    listOf(
+                        io.kuicksilver.ktor.network
+                            .TcpAddress(byteArrayOf(127, 0, 0, 1), p),
+                    )
+                }
+            }
+            // HTTP/2
+            tlsH2WithSilentUdp(onRequest = { _, r ->
+                r.respond(200, listOf("content-type" to "text/plain"))
+                r.sendBody(
+                    io.ktor.utils.io
+                        .ByteReadChannel("h2".encodeToByteArray()),
+                )
+            }) { port, log ->
+                testClient(engine = local).use { c ->
+                    for (host in spellings) assertEquals("h2", c.get("https://$host:$port/").bodyAsText())
+                    assertEquals(1, log.acceptCount, "one HTTP/2 connection for the origin")
+                }
+            }
+            // HTTP/1.1
+            var accepted = 0
+            tlsH1WithSilentUdp(silentUdp = false, handler = { _, input, output ->
+                accepted++
+                while (readRequest(input).isNotEmpty()) {
+                    output.writeStringUtf8("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nh1")
+                    output.flush()
+                }
+            }) { port ->
+                testClient(engine = local).use { c ->
+                    for (host in spellings) assertEquals("h1", c.get("https://$host:$port/").bodyAsText())
+                }
+            }
+            assertEquals(1, accepted, "the idle HTTP/1.1 connection is reused")
+            // HTTP/3
+            if (!quicServerSupported()) return@clientTest
+            coroutineScope {
+                val ep = h3Origin()
+                try {
+                    testClient(Http3Discovery.H3Only, engine = local).use { c ->
+                        for (host in spellings) assertEquals("h3", c.get("https://$host:${ep.localAddress.port}/").bodyAsText())
+                        assertEquals(1, (c.engine as KuicksilverEngine).h3.connectionsForTest().size, "one HTTP/3 connection")
+                        assertEquals(1L, ep.stats.connectionsCreated)
+                    }
+                } finally {
+                    ep.close()
+                    coroutineContext[kotlinx.coroutines.Job]?.children?.forEach { it.cancel() }
+                }
+            }
         }
 
     @Test fun perRouteLimitHoldsAndEveryRequestCompletes() =

@@ -2287,6 +2287,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.negative_anIdleConnectionTakenAsTheCallerIsCancelledGoesBackToThePool
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.negative_connectionWhoseTransportEndedIsNotReused
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.negative_connectionWhoseTransportEndsBeforeItIsCountedIsNotUsed
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.negative_hostCaseDoesNotSplitTheConnectionsOfAnOrigin
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.perRouteLimitHoldsAndEveryRequestCompletes
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.totalLimitHoldsAcrossRoutes
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.waitingBeyondTheConnectTimeoutFails

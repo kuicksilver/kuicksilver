@@ -815,8 +815,11 @@ internal class H1Pool(
         data: HttpRequestData,
         proxy: ResolvedProxy?,
     ): String =
+        // the host in lower case (RFC 9110 section 4.2.3: it is case-insensitive): however a URL spells it, the origin has
+        // one route, so one HTTP/2 connection (RFC 9113 section 9.1) and one set of idle HTTP/1.1 connections. The
+        // connection itself is made for the host as the URL gives it (the name resolved, the SNI)
         data.url.let {
-            "${it.protocol.name}://${it.host}:${it.port}|${proxy?.routeKey}"
+            "${it.protocol.name}://${io.kuicksilver.ktor.client.asciiLowercase(it.host)}:${it.port}|${proxy?.routeKey}"
         }
 
     /**

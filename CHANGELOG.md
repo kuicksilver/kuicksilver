@@ -114,6 +114,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - QUIC: an ACK frame with more ranges than its packet has room for carries the most recent ranges that fit (RFC 9000
   section 13.2.3). It was left out whole, so beside a large Initial token a client could send Initial packets of
   padding alone, acknowledging nothing; a packet with nothing to carry is no longer built.
+- Ktor client: the connection pools compare host names without regard to case (RFC 9110 section 4.2.3). A URL that
+  spelled its host in another case (`https://EXAMPLE.com/` next to `https://example.com/`) got an HTTP/2 connection
+  and an HTTP/3 connection of its own, against RFC 9113 section 9.1 and RFC 9114 section 3.3 (SHOULD NOT), its own
+  idle HTTP/1.1 connections, and its own broken mark for an alternative. Over HTTP/3 the TLS server name is now sent
+  in lower case.
 - Ktor client, iOS: `HttpClient(Kuicksilver)` lost HTTP/3 for good once iOS had taken away the sockets of a
   suspended app. The engine binds its UDP endpoint once and kept it for its lifetime; after the suspension the pooled
   connections had idled out and the endpoint's socket was gone, so every new HTTP/3 connection failed at once with

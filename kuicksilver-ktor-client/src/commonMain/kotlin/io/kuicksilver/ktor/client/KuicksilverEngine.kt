@@ -1425,6 +1425,16 @@ internal class KuicksilverEngine(
     private fun originKey(url: io.ktor.http.Url): String = originKeyOf(url)
 
     /**
+     * The key of an alternative (a broken mark's, a tried endpoint's): `host:port` with the host as an [H3Target] keeps
+     * it, in lower case, so a mark made for a connection's target is found for the name an `Alt-Svc` field, an HTTPS record
+     * or a URL spells otherwise.
+     */
+    private fun altKey(
+        host: String,
+        port: Int,
+    ): String = "${asciiLowercase(host)}:$port"
+
+    /**
      * `Auto` (RFC 7838): HTTP/3 to a live alternative the origin announced, with `Alt-Used`; otherwise HTTP/1.1,
      * learning `Alt-Svc` from its responses (always over verified TLS here: the engine's TLS rejects what the trust
      * configuration rejects). A 421 from the alternative drops that alternative, the origin's others stay (RFC 7838
@@ -1441,7 +1451,7 @@ internal class KuicksilverEngine(
         val url = data.url
         val originKey = originKey(url)
         // a broken alternative is passed over for the next fresh one (RFC 7838 section 2.4)
-        val alt = altSvcUpdate { altSvc.h3For(url) { brokenAltSvc.brokenReason(originKey, "${it.host ?: url.host}:${it.port}") == null } }
+        val alt = altSvcUpdate { altSvc.h3For(url) { brokenAltSvc.brokenReason(originKey, altKey(it.host ?: url.host, it.port)) == null } }
         // the origin's HTTPS records (RFC 9460), when looked up: SVCB resolution decides where to connect (section 3)
         val records = httpsRecords
         if (records != null && !isIpLiteral(url.host)) return autoWithRecords(data, callContext, webSocket, network, d, records, alt)
@@ -1661,7 +1671,7 @@ internal class KuicksilverEngine(
             if (misdirected && a.altSvc) continue
             val h3t =
                 a.h3
-                    ?.takeIf { "${it.host}:${it.port}" !in triedQuic }
+                    ?.takeIf { altKey(it.host, it.port) !in triedQuic }
                     ?.let { H3Target(url.host, it.host, it.port, echOf(it)) }
                     ?.takeIf { !webSocket || h3.canConnectProtocol(it) }
             val tcpKey = if (a.tcpToOrigin) "" else a.tcp?.let { "${it.host}:${it.port}" }
