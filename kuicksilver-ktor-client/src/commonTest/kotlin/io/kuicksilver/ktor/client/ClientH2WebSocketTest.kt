@@ -164,6 +164,41 @@ class ClientH2WebSocketTest {
             }
         }
 
+    /**
+     * RFC 7541 section 7.1 for the WebSocket's Extended CONNECT, as for any request (ADR-0018,
+     * ClientCoalescingTest.negative_cookiesAreNeverIndexedOnAConnectionOthersMayShare): on a connection requests of other
+     * origins may share (`pool { coalescing }`), `cookie` goes as a literal never indexed whatever its length; on one that
+     * never carries another origin a cookie of 20 bytes or more is indexed as before. The handshake takes any usable
+     * connection of its route, so the rule is the request's.
+     */
+    @Test fun negative_webSocketCookieIsNeverIndexedOnASharedConnection() =
+        clientTest {
+            val seen = kotlin.concurrent.atomics.AtomicReference(emptyList<Pair<String, List<String>>>())
+            tlsH2WithSilentUdp(enableConnectProtocol = true, onRequest = { _, r ->
+                val e = r.method to r.neverIndexed.map { it.first.lowercase() }
+                while (true) {
+                    val l = seen.load()
+                    if (seen.compareAndSet(l, l + e)) break
+                }
+                if (r.method != "CONNECT") return@tlsH2WithSilentUdp ok(r)
+                echo(r)
+            }) { port, _ ->
+                for (coalescing in listOf(true, false)) {
+                    seen.store(emptyList())
+                    testClient(engine = { pool { this.coalescing = coalescing } }, block = { install(WebSockets) }).use { c ->
+                        assertEquals(HttpProtocolVersion.HTTP_2_0, c.get("https://127.0.0.1:$port/").version)
+                        c.webSocket("wss://127.0.0.1:$port/ws", request = { header("Cookie", "session=0123456789abcdefghij") }) {
+                            assertEquals(HttpProtocolVersion.HTTP_2_0, call.response.version)
+                            send(Frame.Text("hi"))
+                            assertEquals("echo:hi", (incoming.receive() as Frame.Text).readText())
+                        }
+                    }
+                    val connect = seen.load().single { it.first == "CONNECT" }
+                    assertEquals(coalescing, "cookie" in connect.second, "coalescing=$coalescing: ${seen.load()}")
+                }
+            }
+        }
+
     @Test fun webSocketUsesAnH2ConnectionThatAllowsExtendedConnect() =
         clientTest {
             val request = CompletableDeferred<H2ServerStream>()

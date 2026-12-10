@@ -81,6 +81,24 @@ internal class H2Misdirected(
 /** `cookie` alone, never indexed on a connection other origins may share (one set for every request). */
 private val COOKIE_ONLY: Set<String> = setOf("cookie")
 
+/**
+ * The fields of [data] that go on [conn] as literals never indexed (RFC 7541 section 6.2.3): the ones the request marked
+ * (`neverIndex`), and on a connection other origins may share also `cookie`, so that no cookie enters the HPACK table
+ * those origins' requests share (RFC 7541 section 7.1, ADR-0018). The one rule for every request on an HTTP/2
+ * connection, whatever opens its stream (a request, a WebSocket's Extended CONNECT).
+ */
+internal fun neverIndexedOn(
+    conn: H2Conn,
+    data: HttpRequestData,
+): Set<String> {
+    val marked = data.attributes.getOrNull(NeverIndexKey)
+    return when {
+        !conn.mayCarryOthers -> marked.orEmpty()
+        marked.isNullOrEmpty() -> COOKIE_ONLY
+        else -> marked + "cookie"
+    }
+}
+
 /** The server asked for HTTP/1.1 (HTTP_1_1_REQUIRED, RFC 9113 section 7). */
 internal class H2Http11Required(
     override val cause: Http2Exception,
@@ -223,15 +241,7 @@ internal suspend fun h2Exchange(
                 endStream = !hasBody,
                 urgency = local.urgency,
                 incremental = local.incremental,
-                // on a connection other origins may share, no cookie enters the shared HPACK table (RFC 7541 section 7.1)
-                neverIndexed =
-                    data.attributes.getOrNull(NeverIndexKey).let { marked ->
-                        when {
-                            !conn.mayCarryOthers -> marked.orEmpty()
-                            marked.isNullOrEmpty() -> COOKIE_ONLY
-                            else -> marked + "cookie"
-                        }
-                    },
+                neverIndexed = neverIndexedOn(conn, data),
             )
         } catch (e: Http2Exception) {
             onReleased(conn.client.isUsable)

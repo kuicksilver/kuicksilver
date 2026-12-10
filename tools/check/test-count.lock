@@ -2016,6 +2016,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2WebSoc
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2WebSocketTest.negative_settingsThatNeverComeSendTheWebSocketOverH1
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2WebSocketTest.negative_theTransportWaitCountsFromBothCloses
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2WebSocketTest.negative_unofferedExtensionOrSubprotocolFailsTheHandshake
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2WebSocketTest.negative_webSocketCookieIsNeverIndexedOnASharedConnection
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2WebSocketTest.refusedStreamWebSocketGoesAgain
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2WebSocketTest.throughAConnectProxyTheWebSocketGoesOverH2
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2WebSocketTest.webSocketAboveAGoAwayGoesAgainOverH1

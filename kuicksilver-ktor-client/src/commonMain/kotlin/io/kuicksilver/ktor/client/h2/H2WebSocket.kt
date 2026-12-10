@@ -116,7 +116,7 @@ internal suspend fun h2WebSocket(
                 fields,
                 endStream = false,
                 protocol = WEBSOCKET,
-                neverIndexed = data.attributes.getOrNull(io.kuicksilver.ktor.client.NeverIndexKey).orEmpty(),
+                neverIndexed = neverIndexedOn(conn, data),
             )
         } catch (e: Http2Exception) {
             onReleased(conn.client.isUsable)

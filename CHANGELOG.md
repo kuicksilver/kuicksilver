@@ -114,6 +114,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - QUIC: an ACK frame with more ranges than its packet has room for carries the most recent ranges that fit (RFC 9000
   section 13.2.3). It was left out whole, so beside a large Initial token a client could send Initial packets of
   padding alone, acknowledging nothing; a packet with nothing to carry is no longer built.
+- Ktor client, WebSockets over HTTP/2 (RFC 8441) with `pool { coalescing }`: the handshake's `cookie` field is sent
+  as a literal that is never indexed, as the fields of every other request on such a connection already are
+  (RFC 7541 section 7.1, ADR-0018). The Extended CONNECT built its field list on its own and left the rule out.
 - Ktor client: a request field whose name the application spelled in another case than the engine expects went out
   twice, or next to a field it excludes (RFC 9110 section 5.3, RFC 9112 section 6.2). With `content-length` in lower
   case, as in the fields a gateway copies from an HTTP/2 or HTTP/3 request, an HTTP/1.1 request carried two
