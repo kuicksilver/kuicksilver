@@ -11,7 +11,8 @@ import kotlinx.coroutines.flow.Flow
 
 /**
  * The bidirectional data stream of an Extended CONNECT (RFC 9220), with the HTTP datagrams bound to it (RFC 9297). Bytes
- * written to [output] travel in DATA frames; closing it sends FIN. WebSocket frames (RFC 6455) or capsules go inside.
+ * written to [output] travel in DATA frames; closing it ends our direction with a FIN, once what was written went out
+ * (see [output]). WebSocket frames (RFC 6455) or capsules go inside.
  */
 public interface Http3Stream {
     /** The QUIC id of the CONNECT request stream; HTTP datagrams carry it divided by 4 (quarter stream ID, RFC 9297 section 2.1). */
@@ -20,7 +21,18 @@ public interface Http3Stream {
     /** Bytes the peer sent in DATA frames; it ends at the peer's FIN, independently of [output] (RFC 9114 section 4.4). */
     public val input: ByteReadChannel
 
-    /** Bytes for the peer, sent as DATA frames; closing it sends FIN and leaves [input] readable. */
+    /**
+     * Bytes for the peer, sent as DATA frames; closing it ends our direction with a FIN and leaves [input] readable.
+     *
+     * A write, a flush and the close hand the bytes to the stream's sender and return; they do not wait for the bytes, or
+     * the FIN, to reach the transport, let alone the peer. The sender forwards them in order as the peer's flow-control
+     * credit allows, and sends the FIN after the last of them. So `output.flushAndClose()` returning does not mean the
+     * tail was sent: closing the connection, or resetting the stream, right after it can still discard what the peer has
+     * not acknowledged (RFC 9000 section 3.1: a reset drops data not yet delivered, and a connection's close ends every
+     * stream). To end a tunnel in order, close [output] and read [input] to the peer's own end before closing the
+     * connection: a peer that answers a FIN with its FIN has received everything. Cancelling [output] with a cause
+     * abandons our direction with a reset in place of the FIN.
+     */
     public val output: ByteWriteChannel
 
     /** The transport scheduling of our sending on this stream (RFC 9218 urgency and incremental); changes apply at once. */
