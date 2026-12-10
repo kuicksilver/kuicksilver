@@ -686,6 +686,66 @@ class QpackDynamicTest {
             }
         }
 
+    /**
+     * RFC 9204 section 2.1.2: a stream is blocked while its section's Required Insert Count is above our Insert Count,
+     * and "an encoder MUST limit the number of streams that could become blocked to the value of
+     * SETTINGS_QPACK_BLOCKED_STREAMS at all times". With a limit of 1: stream A is blocked at its section's prefix, its
+     * insert arrives while the rest of its HEADERS is still on the way, and the encoder, within its limit, sends stream B
+     * that needs a newer insert. A is no longer blocked then, so B is the one blocked stream, not a second one: no
+     * QPACK_DECOMPRESSION_FAILED, and both requests arrive.
+     */
+    @Test fun negative_aSectionWhoseInsertsArrivedIsNoLongerCountedAsBlocked() =
+        h3Test {
+            QuicPair.open().useScoped { q ->
+                val (c, s) = q.connect()
+                val server =
+                    Http3Connection.server(
+                        s,
+                        http3Settings {
+                            qpack {
+                                maxTableCapacity = 4096
+                                blockedStreams = 1
+                            }
+                        },
+                    )
+                val dc = DynClient(c)
+                dc.start()
+                val qpack = server.session.qpack
+
+                suspend fun blocked() = withContext(server.session.dispatcher) { qpack.blockedStreamsForTest }
+                val a = c.openBidi()
+                val blockA = dc.enc.encode(a.id, GET + ("x-a" to "the first inserted value"))
+                val insA = dc.enc.drainEncoderStream()
+                assertTrue(insA.isNotEmpty())
+                val frameA = FrameHeaders.frame(FrameType.HEADERS, blockA)
+                // the frame header and the section's two-byte prefix; the field lines are withheld
+                val cut = frameA.size - blockA.size + 2
+                a.output.writeFully(frameA.copyOf(cut))
+                a.output.flush()
+                awaitCondition("stream A blocked at its prefix") { blocked() == 1 }
+                dc.sendEncoder(insA)
+                awaitCondition("stream A no longer counted as blocked once its insert arrived") { blocked() == 0 }
+                val b = c.openBidi()
+                val blockB = dc.enc.encode(b.id, GET + ("x-b" to "the second inserted value"))
+                val insB = dc.enc.drainEncoderStream()
+                assertTrue(insB.isNotEmpty())
+                b.output.writeFully(FrameHeaders.frame(FrameType.HEADERS, blockB))
+                b.output.flushAndClose()
+                awaitCondition("stream B blocked, alone") { blocked() == 1 }
+                assertFalse(server.closed.isCompleted, "one blocked stream is within the limit")
+                dc.sendEncoder(insB)
+                a.output.writeFully(frameA.copyOfRange(cut, frameA.size))
+                a.output.flushAndClose()
+                val seen =
+                    withTimeout(5.seconds) {
+                        List(2) { server.acceptRequest() }.associate { it.streamId to (it.headers["x-a"] ?: it.headers["x-b"]) }
+                    }
+                assertEquals(mapOf(a.id to "the first inserted value", b.id to "the second inserted value"), seen)
+                assertFalse(server.closed.isCompleted)
+                assertEquals(0, blocked())
+            }
+        }
+
     @Test fun sixteenBlockedStreamsAreAllowed() =
         h3Test {
             QuicPair.open().use { q ->

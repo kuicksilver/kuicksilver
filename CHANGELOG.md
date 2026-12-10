@@ -201,6 +201,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   with `RaceHeadStart.NoRace` and a request timeout below the connect timeout every call timed out on a network that
   drops UDP and TCP was never tried; and `close()` waited for the setup, up to the connect timeout. The setup is now
   settled like one that lost its race (QUIC confirmed, or the alternative marked broken), and `close()` ends it.
+- HTTP/3, QPACK: a header section that had waited for dynamic-table inserts stayed counted as a blocked stream after
+  the inserts arrived, until all of it was read and decoded. With several large header sections still arriving, a
+  peer that kept within `SETTINGS_QPACK_BLOCKED_STREAMS` (RFC 9204 section 2.1.2) could have its next blocked stream
+  refused and the connection closed with `QPACK_DECOMPRESSION_FAILED`. A stream is now counted only while it waits.
 - HTTP/3, QPACK with the dynamic table on: a request or response cancelled right after its header section was encoded
   (a caller's timeout, a handler the engine stopped) could lose the encoder-stream instructions of the inserts that
   section had made, or leave them unsent behind it. Our table then held entries the peer never got, every later insert

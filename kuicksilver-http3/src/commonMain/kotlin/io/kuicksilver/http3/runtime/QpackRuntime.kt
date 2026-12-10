@@ -158,7 +158,8 @@ internal class QpackRuntime(
      * Before a field section's bytes are read: RFC 9204 section 2.2.1, "While blocked, encoded field section data SHOULD
      * remain in the blocked stream's flow-control window". A section whose prefix (the [encodedRic] its first bytes give)
      * references inserts not yet received counts as blocked and waits for them here, so the rest of it stays unread in the
-     * transport and the peer gets no credit back for it; [watch] as in [decode].
+     * transport and the peer gets no credit back for it; [watch] as in [decode]. It counts only while it waits: once the
+     * inserts arrived it is unblocked, and [decode] finds it decodable when the section was read.
      */
     suspend fun awaitInserts(
         streamId: Long,
@@ -170,6 +171,10 @@ internal class QpackRuntime(
         decoder.markBlocked(streamId)
         logStream(streamId, blocked = true)
         awaitInsertCount(streamId, ric, watch)
+        // its inserts are here: the stream is not blocked any more (section 2.1.2 counts a stream while its Required Insert
+        // Count is above our Insert Count), however long the rest of the section takes to arrive. Counted until it was
+        // decoded, it took a place a compliant encoder was entitled to use for another stream
+        decoder.unblock(streamId)
         logStream(streamId, blocked = false)
     }
 
