@@ -4864,7 +4864,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.QuicExceptionTest.createCopy
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.QuicExceptionTest.cryptoCodeIs0x0100PlusAlert
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.QuicExceptionTest.frameTypeIsNonNull
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.QuicExceptionTest.isKotlinxIoException
-kuicksilver-quic/src/commonTest	io.kuicksilver.quic.QuicExceptionTest.negative_everyCopyNamesItsOriginAndKeepsItsMessage
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.QuicExceptionTest.negative_everyCopyNamesItsOriginAndKeepsItsCause
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.ReleaserTest.nothingFailedNothingThrown
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.ReleaserTest.theFirstFailureWinsAndEveryStepRuns
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.SendRefusalTest.localizedText
@@ -6350,7 +6350,6 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.LossDetectionTest.s
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.LossDetectionTest.theListsAndThePoolGiveBackTheirRoom
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.LossDetectionTest.timeThreshold9Over8
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.LossDetectionTest.timeThresholdFloor1ms
-kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.NewRenoTest.aReductionAfterTheDatagramSizeGrewLandsOnTheNewMinimumWindow
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.NewRenoTest.appLimitedDoesNotGrow
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.NewRenoTest.congestionAvoidanceKeepsGrowingAboveMssSquared
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.NewRenoTest.congestionAvoidanceOneDatagramPerWindow
@@ -6359,10 +6358,12 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.NewRenoTest.initial
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.NewRenoTest.initialWindowFor1452
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.NewRenoTest.lossHalvesWindow
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.NewRenoTest.minimumWindow2400
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.NewRenoTest.negative_aReductionAfterTheDatagramSizeGrewNeverRaisesTheWindow
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.NewRenoTest.noSecondReductionInsideRecovery
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.NewRenoTest.persistentCongestionCollapsesToMinimum
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.NewRenoTest.slowStartGrowsByAckedBytes
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.NewRenoTest.theInitialWindowFollowsTheDatagramSize
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.NewRenoTest.theMinimumWindowFollowsALargerDatagramSizeOnceTheWindowHoldsTwoOfThem
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.PacerTest.aLongIdleGapAtTenGbitPerSecondRefillsTheBucket
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.PacerTest.bbrIsPacedEvenBelow1msSrtt
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.PacerTest.bucketRefillsAfterALongGap
@@ -6565,6 +6566,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.RecvStreamGapsTest.ne
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.RecvStreamGapsTest.readStopsAtTheReliableSizeAndSurfacesTheReset
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.RecvStreamGapsTest.resetReleasesBufferedRanges
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.ResetAckTest.negative_aLossReportForAStreamThatWasNeverResetQueuesNothing
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.ResetAckTest.negative_aQueuedResetAtIsDroppedByTheResetThatFollowsIt
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.ResetAckTest.negative_aResetAtLostAfterItsCopyWasAcknowledgedIsNotSentAgain
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.ResetAckTest.negative_aResetLostAfterItsCopyWasAcknowledgedIsNotSentAgain
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.ResetAckTest.negative_aResetQueuedAgainIsDroppedByTheAcknowledgment
