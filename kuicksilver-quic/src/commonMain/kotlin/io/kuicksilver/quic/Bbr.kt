@@ -442,7 +442,7 @@ public class Bbr(
      * DPLPMTUD moved the datagram size (C.SMSS): the model stays in bytes, the floors in datagrams follow it: the send
      * quantum's 2 datagrams, before the first ACK the initial window (RFC 9002 section 7.2) when that shrinks, and the
      * 4-datagram pipelining minimum, which follows a smaller size at once and a larger one only when the window has grown
-     * to it ([floorMss]). RFC 8899 section 3 item 7: "An update to the PLPMTU (or MPS) MUST NOT increase the congestion
+     * to it (`floorMss`). RFC 8899 section 3 item 7: "An update to the PLPMTU (or MPS) MUST NOT increase the congestion
      * window measured in bytes", so the window itself only ever comes down here, and no later step lifts it for the update.
      */
     override fun onMtuUpdate(maxDatagramSize: Int) {
