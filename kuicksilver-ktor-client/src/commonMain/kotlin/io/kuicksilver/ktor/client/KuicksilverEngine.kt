@@ -56,6 +56,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
@@ -185,6 +186,18 @@ internal class KuicksilverEngine(
 
     /** Background work that outlives a call (a QUIC setup that lost the race); completed by [close] so the cleanup can run. */
     private val engineScope = CoroutineScope(coroutineContext + engineJob)
+
+    /** [engineJob], which [close] completes (tests: work started on [engineScope] after that never runs). */
+    internal val backgroundJobForTest: Job get() = engineJob
+
+    /**
+     * Where a call's QUIC setup and its settlement run ([raced]): on the requests' job itself. That job takes new work
+     * as long as one call is in flight, also after [close] (which lets the calls already made finish, and they may still
+     * have to connect), while [engineScope]'s job is complete from then on and cancels what is started on it. A setup
+     * outlives its call when the call lost the race or was cancelled; the cleanup waits for it, and [close] cancels the
+     * ones no call waits for ([keepLostSetup]).
+     */
+    private val setupScope = CoroutineScope(coroutineContext + requests)
 
     /**
      * The networks `http3 { migration }` follows ([Http3ConnectionMigration.networks]), the engine's network while `networkId`
@@ -1144,7 +1157,7 @@ internal class KuicksilverEngine(
         // complete the handshake to win (as Chromium requires confirmation there): a path that drops UDP then loses to
         // HTTP/1.1 at once instead of holding the request until the connect timeout
         val h3Attempt =
-            engineScope.async {
+            setupScope.async {
                 h3.connection(t, data, dns).also { if (!confirmed) it.quic.awaitHandshake() }
             }
         var bothFailedH3: Throwable? = null
@@ -1154,6 +1167,9 @@ internal class KuicksilverEngine(
                     (it as? H1Pool.Opened)?.let { o -> h1.recycle(o) } // unused: back to the pool, or its HTTP/2 stream given back
                 }, onBothFailed = { bothFailedH3 = it })
             } catch (e: CancellationException) {
+                // the call was cancelled while its setups ran: the QUIC one goes on without it, so its outcome still has
+                // an owner (it confirms QUIC or marks the alternative, as after a lost race) and close() can end it
+                settleLostQuic(h3Attempt, network, origin, alt)
                 throw e
             } catch (e: Throwable) {
                 // both setups failed: the TCP failure is the call's, HTTP/3's is in it (suppressed) and in the diagnostics
@@ -1223,8 +1239,8 @@ internal class KuicksilverEngine(
     }
 
     /**
-     * QUIC setups that lost their race and go on only to fill the pool or to mark the alternative broken: no call waits for
-     * them. [close] cancels them (Ktor's close() lets running requests finish, and these are none), so a closed engine
+     * QUIC setups that lost their race, or whose call was cancelled, and their settlements ([settleLostQuic]): they go on
+     * only to fill the pool or to mark the alternative broken, no call waits for them. [close] cancels them (Ktor's close() lets running requests finish, and these are none), so a closed engine
      * ends at once instead of after a setup's own bound, the connect or the handshake timeout.
      */
     @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
@@ -1251,7 +1267,10 @@ internal class KuicksilverEngine(
         for (j in lostSetups.load()) j.cancel()
     }
 
-    /** Once the QUIC setup that lost a race is settled: QUIC confirmed on [network], or [alt] of [origin] marked broken. */
+    /**
+     * [h3Attempt] lost its race, or its call was cancelled: once it is settled, QUIC is confirmed on [network] or [alt] of
+     * [origin] is marked broken. Called while the call is still in flight.
+     */
     private fun settleLostQuic(
         h3Attempt: kotlinx.coroutines.Deferred<io.kuicksilver.http3.Http3Connection>,
         network: String?,
@@ -1259,13 +1278,18 @@ internal class KuicksilverEngine(
         alt: String,
     ) {
         keepLostSetup(h3Attempt)
-        h3Attempt.invokeOnCompletion { cause ->
-            engineScope.launch {
+        // started now, while the call is still in flight (the scope takes it), not when the setup ends: by then the engine
+        // may be closed with nothing in flight, and the settlement would never run
+        val settle =
+            setupScope.launch {
+                h3Attempt.join()
                 // a 0-RTT connection counts once its handshake completed (or failed)
                 val outcome =
-                    cause ?: runCatching { h3Attempt.getCompleted().quic.awaitHandshake() }.exceptionOrNull()
-                // the mark under the lock; the log line and the event after it, as at the other marks: neither the logger
-                // nor a listener runs under the lock every request's Alt-Svc lookup waits for
+                    h3Attempt.getCompletionExceptionOrNull()
+                        ?: runCatching { h3Attempt.getCompleted().quic.awaitHandshake() }.exceptionOrNull()
+                ensureActive() // ended by close(): nothing is marked
+                // the mark under the lock; the log line and the event after it, as at the other marks: neither the
+                // logger nor a listener runs under the lock every request's Alt-Svc lookup waits for
                 val marked =
                     altSvcLock.withLock {
                         if (outcome == null) {
@@ -1287,9 +1311,10 @@ internal class KuicksilverEngine(
                         }
                     }
                 if (marked != null) reportMark(origin, alt, marked)
-                raceLoserSettledForTest?.invoke()
             }
-        }
+        // also when close() ended it before it ran
+        settle.invokeOnCompletion { raceLoserSettledForTest?.invoke() }
+        keepLostSetup(settle)
     }
 
     /** Under [altSvcLock]: QUIC completed a handshake on [network] through [alt] of [origin], with [conn]'s measured RTT. */

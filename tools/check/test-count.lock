@@ -2292,6 +2292,9 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientProxyTes
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientProxyTest.negative_hugeConnectResponseHeadFails
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientProxyTest.negative_noTunnelByteBeforeTheConnectAnswer
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientProxyTest.negative_proxyCredentialsStayOnTheConnect
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientRaceTest.negative_aCallInFlightAtCloseStillSetsUpHttp3
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientRaceTest.negative_aCancelledCallsQuicSetupStillMarksTheAlternative
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientRaceTest.negative_closeEndsTheQuicSetupOfACancelledCall
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientRaceTest.raceResolvesTheNameOnce
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientRaceTest.staleConnectionFromTheRaceIsRetried
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientServerWebSocketCloseTest.h1PlainClientCloses
@@ -2650,8 +2653,11 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProtocolRaceTe
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProtocolRaceTest.loserIsHandedOverWhenCallerIsCancelled
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProtocolRaceTest.losingH1ResultIsHandedToOnLoser
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProtocolRaceTest.minimumHeadStartOnUnconfirmedNetwork
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProtocolRaceTest.negative_aForeignCancellationOnTheHttp3SideIsItsFailure
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProtocolRaceTest.negative_aForeignCancellationOnTheTcpSideIsItsFailure
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProtocolRaceTest.negative_anH1WinnerTheCallerNeverGotIsHandedToOnLoser
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProtocolRaceTest.negative_fixedHeadStartOutsideRfc8305BoundsIsRefused
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProtocolRaceTest.negative_theCallersCancellationIsNotASidesFailure
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProtocolRaceTest.noRaceWaitsForHttp3OnAnUnconfirmedNetwork
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyBasicCredentialsTest.colonInASocks5UserNameIsAccepted
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyBasicCredentialsTest.negative_colonInUserIdOrControlCharactersAreRefusedForBasic

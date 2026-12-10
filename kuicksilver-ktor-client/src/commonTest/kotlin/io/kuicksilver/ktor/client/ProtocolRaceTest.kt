@@ -4,6 +4,7 @@
 
 package io.kuicksilver.ktor.client
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
@@ -12,6 +13,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -138,6 +140,94 @@ class ProtocolRaceTest {
                 }, srtt = null, quicConfirmed = false)
             assertEquals("h3", result.value)
             assertFalse(h1Started, "HTTP/1.1 started while HTTP/3 was still connecting")
+        }
+
+    /**
+     * A cancellation one side throws that is not the race's own (its setup ran in a scope that had ended) is that side's
+     * failure: the other side decides. Before, the side never reported and the race waited for ever, with a head start
+     * (nothing left to wait for once TCP failed too) and without one.
+     */
+    @Test fun negative_aForeignCancellationOnTheHttp3SideIsItsFailure() =
+        runTest {
+            for (race in listOf(race, ProtocolRace(RaceHeadStart.NoRace))) {
+                var h1Started = -1L
+                val start = currentTime
+                val r =
+                    withTimeout(1.minutes) {
+                        race.race<String>({ throw CancellationException("the setup's scope had ended") }, {
+                            h1Started = currentTime - start
+                            "h1"
+                        }, srtt = null, quicConfirmed = true)
+                    }
+                assertEquals(Protocol.H1, r.winner)
+                assertEquals(0L, h1Started, "TCP starts when HTTP/3 failed, not after the head start")
+                assertTrue(r.h3Failure is CancellationException, "${r.h3Failure}")
+            }
+        }
+
+    /** The same on the TCP side, and on both: the call ends with the TCP side's failure, HTTP/3's suppressed in it. */
+    @Test fun negative_aForeignCancellationOnTheTcpSideIsItsFailure() =
+        runTest {
+            // TCP fails so while HTTP/3 still connects (after the head start; never with NoRace): HTTP/3 decides
+            val tcpFailed = CompletableDeferred<Unit>()
+            val r =
+                withTimeout(1.minutes) {
+                    race.race<String>({
+                        tcpFailed.await()
+                        "h3"
+                    }, {
+                        tcpFailed.complete(Unit)
+                        throw CancellationException("the pool had closed")
+                    }, srtt = null, quicConfirmed = true)
+                }
+            assertEquals(Protocol.H3, r.winner)
+            for (race in listOf(race, ProtocolRace(RaceHeadStart.NoRace))) {
+                var reported: Throwable? = null
+                val e =
+                    assertFailsWith<IOException> {
+                        withTimeout(1.minutes) {
+                            race.race<String>(
+                                { throw CancellationException("the setup's scope had ended") },
+                                { throw IOException("refused") },
+                                srtt = null,
+                                quicConfirmed = true,
+                                onBothFailed = { reported = it },
+                            )
+                        }
+                    }
+                // the failure thrown may be a copy that carries the original as its cause (coroutine stack-trace recovery)
+                assertTrue((e.suppressedExceptions + e.cause?.suppressedExceptions.orEmpty()).single() is CancellationException)
+                assertTrue(reported is CancellationException)
+            }
+        }
+
+    /**
+     * The race's own cancellation stays one: a caller cancelled while a side fails with a foreign cancellation ends
+     * cancelled, and a side cancelled because the other won is no failure of the call.
+     */
+    @Test fun negative_theCallersCancellationIsNotASidesFailure() =
+        runTest {
+            val entered = CompletableDeferred<Unit>()
+            var outcome: Throwable? = null
+            val job =
+                launch {
+                    try {
+                        race.race<String>({ awaitCancellation() }, {
+                            entered.complete(Unit)
+                            awaitCancellation()
+                        }, srtt = null, quicConfirmed = true)
+                    } catch (e: Throwable) {
+                        outcome = e
+                    }
+                }
+            entered.await() // both sides running
+            job.cancel()
+            job.join()
+            assertTrue(outcome is CancellationException, "$outcome")
+            // the HTTP/3 side is cancelled when TCP wins: TCP's result stands
+            val r = race.race<String>({ awaitCancellation() }, { "h1" }, srtt = null, quicConfirmed = true)
+            assertEquals(Protocol.H1, r.winner)
+            assertNull(r.h3Failure)
         }
 
     /** An h1 setup that completed just as h3 won is handed to [onLoser] (the engine closes it) instead of being leaked. */

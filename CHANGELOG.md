@@ -114,6 +114,17 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - QUIC: an ACK frame with more ranges than its packet has room for carries the most recent ranges that fit (RFC 9000
   section 13.2.3). It was left out whole, so beside a large Initial token a client could send Initial packets of
   padding alone, acknowledging nothing; a packet with nothing to carry is no longer built.
+- Ktor client: a call that was already running when the client was closed could wait for ever instead of finishing,
+  when it still had to connect and both HTTP/3 and TCP were candidates: with `RaceHeadStart.NoRace`, or when the TCP
+  connection failed too. `close()` lets such calls finish, but the engine started their HTTP/3 connection setup in a
+  background scope that `close()` had ended, and the protocol race took the resulting cancellation for its own and
+  waited for a side that never reported. The setup now runs as long as its call is in flight, and a cancellation that
+  one side of the race throws by itself counts as that side's failure.
+- Ktor client: a call cancelled (a request timeout, a cancelled scope) while HTTP/3 and TCP were still connecting left
+  its HTTP/3 connection setup without an owner. A setup that failed afterwards did not mark the alternative broken, so
+  with `RaceHeadStart.NoRace` and a request timeout below the connect timeout every call timed out on a network that
+  drops UDP and TCP was never tried; and `close()` waited for the setup, up to the connect timeout. The setup is now
+  settled like one that lost its race (QUIC confirmed, or the alternative marked broken), and `close()` ends it.
 - Ktor client, WebSockets over TLS on HTTP/1.1 (`wss://`): a session's `close()` could wait for the whole close wait
   (5 s) although its Close frame had reached the server at once, and the session was then cut and its connection reset
   instead of closed in order. The engine waits for the Close to reach the kernel by comparing what the socket took

@@ -7,6 +7,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
@@ -39,7 +41,8 @@ internal class RaceResult<T>(
  * the QUIC connection goes on in the engine's background scope, so later requests to the origin can use it (RFC 7838
  * section 2.4: the client SHOULD use the alternative service as soon as it is available), the deviation from RFC 8305
  * section 5's "SHOULD be canceled" the compliance row documents. When both fail, the h1 failure is thrown with the h3
- * one suppressed in it.
+ * one suppressed in it. A side that ends with a cancellation while the race itself is not cancelled has failed
+ * (the work it waited for was cancelled by its own owner): the race never waits for a side that cannot report.
  */
 @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
 internal class ProtocolRace(
@@ -117,14 +120,7 @@ internal class ProtocolRace(
         coroutineScope {
             val h3Done = CompletableDeferred<Result<T>>()
             val h1Done = CompletableDeferred<Result<T>>()
-            val h3Job =
-                launch {
-                    h3Done.complete(
-                        runCatching { h3() }.also { r ->
-                            r.exceptionOrNull()?.let { if (it is CancellationException) throw it }
-                        },
-                    )
-                }
+            val h3Job = launch { h3Done.complete(side(h3)) }
             // head start: HTTP/3 alone, unless it fails first
             val d = headStart(srtt, quicConfirmed)
             val early: Result<T>? =
@@ -137,14 +133,7 @@ internal class ProtocolRace(
                     }
                 }
             if (early != null && early.isSuccess) return@coroutineScope RaceResult(early.getOrThrow(), Protocol.H3, null)
-            val h1Job =
-                launch {
-                    h1Done.complete(
-                        runCatching { h1() }.also { r ->
-                            r.exceptionOrNull()?.let { if (it is CancellationException) throw it }
-                        },
-                    )
-                }
+            val h1Job = launch { h1Done.complete(side(h1)) }
             var h1Won = false
             try {
                 var h3Result: Result<T>? = early
@@ -183,6 +172,19 @@ internal class ProtocolRace(
                 }
             }
         }
+
+    /**
+     * The outcome of one side's [setup]. A cancellation is the side's own only while its coroutine is cancelled (the caller
+     * was, or the other side won): it is rethrown, and nobody waits for the outcome then. Any other one came out of the
+     * setup itself (work it awaited had been cancelled by its own owner, for example a scope that ended) and is this
+     * side's failure like any exception, so the race always gets an outcome from a side it still waits for.
+     */
+    private suspend fun <T> side(setup: suspend () -> T): Result<T> {
+        val r = runCatching { setup() }
+        val e = r.exceptionOrNull()
+        if (e is CancellationException) currentCoroutineContext().ensureActive()
+        return r
+    }
 }
 
 /** RFC 8305 section 5: the next connection attempt starts at least 10 ms after the previous one (MUST). */
