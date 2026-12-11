@@ -256,9 +256,10 @@ again) does the same on GitHub-hosted runners; the release gate is `tools/ci/loc
   otherwise.
 - **Commits.** `<type>(<scope>): <what>` on the first line (`feat`, `fix`, `test`, `docs`, `build`, `ci`, `refactor`,
   `perf`, `bench`, `chore`, `revert`; scope is the module or area, for example `quic`, `tls`, `http3`, `ksl`), then a body that says why.
-- **Documentation.** The code blocks of `docs/guide/tls.md`, `docs/guide/quic.md`, `docs/guide/http3.md` and
-  `docs/guide/ktor.md` are compiled and run by `GuideSamplesTest` (marked `// guide:<module>:<name>`); change both
-  together. Behaviour that touches an RFC or a
+- **Documentation.** Every Kotlin block of a guide page is compiled and run by a `GuideSamplesTest` (or
+  `ZeroRttGuideSamplesTest`) in the `jvmTest` source set of the module it is about, marked `// guide:<page>:<name>` in
+  both places; change both together. `tools/check/guide-sync.sh` fails on a block that differs from its test, and on a
+  block with no marker unless the line before it is `<!-- guide-sync: not compiled (<why>) -->` (a build script, say). Behaviour that touches an RFC or a
   threat updates `docs/spec/rfc-compliance.md` (the summary row and its details in `docs/spec/rfc/<rfc>.md`) or
   `docs/spec/threat-model.md` in the same pull request.
 
@@ -273,6 +274,8 @@ request without such tests is not merged. The tests run in the automated suites 
 |---|---|
 | Behaviour common to all platforms (protocol logic, parsers, limits, the public API) | the module's `commonTest` source set, so it runs on the JVM, Android and every Native target |
 | Something only one platform has | that platform's source set of the module: `jvmTest`, `appleTest`, `linuxTest`, `mingwTest`, `nativeTest`, `androidHostTest`, `androidDeviceTest` (device and emulator) |
+| Code shared by the JVM and Android (`jvmCommonMain`) | `jvmCommonTest`, compiled for the JVM and Android like `jvmCommonMain` |
+| The stable first-screen API of a module | its `jvmFirstScreenTest` compilation: no opt-ins and warnings as errors, so a stable option that needs an opt-in fails to compile |
 | The `ksl` C shim | `kuicksilver-native/src/c/test/test_*.c`, run by `tools/c-test.sh` under ASan and UBSan |
 | A security check | a `negative_<what>` test that fails when the check is removed, listed in the [threat model](docs/spec/threat-model.md) |
 | An RFC requirement | a test named in the requirement's section of `docs/spec/rfc/<rfc>.md` (`tools/check/rfc-tests.py` checks it exists) |
