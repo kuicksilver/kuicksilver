@@ -1,0 +1,97 @@
+# Kuicksilver (short reference)
+
+> QUIC, HTTP/3, Kotlin Multiplatform: a QUIC and HTTP/3 library with a Ktor client and server engine, for Android, iOS, JVM and Kotlin/Native (Linux, macOS, Windows), on a statically linked, signature-checked OpenSSL 4.1. Apache-2.0, Maven Central group `io.kuicksilver`.
+
+This file is the short version, for a small context window: what to depend on, a first client and server, the defaults, and the limits. The full guides in one file: llms-full.txt; the index of the pages: llms.txt.
+
+## Requirements
+
+Kotlin 2.3 or newer (Kotlin/Native: 2.4.x), JVM 17 or newer, Android `minSdk` 24, iOS 15, macOS 12, and Ktor 3.6.x (another Ktor version fails when the engine is created). 0.3.0 is in preparation: until it is on Maven Central, use `0.3.0-rc1` as the BOM version.
+
+## Dependencies
+
+```kotlin
+// build.gradle.kts
+dependencies {
+    implementation(platform("io.kuicksilver:kuicksilver-bom:0.3.0"))
+    implementation(platform("io.ktor:ktor-bom:3.6.1"))
+    implementation("io.kuicksilver:kuicksilver-ktor-client") // the client engine
+    implementation("io.kuicksilver:kuicksilver-ktor-server") // the server engine
+    implementation("io.ktor:ktor-server-core")
+}
+```
+
+Modules: kuicksilver-native (the `ksl` C shim and OpenSSL) → kuicksilver-tls → kuicksilver-quic → kuicksilver-http3 → kuicksilver-ktor-client / kuicksilver-ktor-server; kuicksilver-http2 and kuicksilver-ktor-network beside them. Swift-only apps: the Swift package kuicksilver-swift (`Kuicksilver.xcframework`).
+
+## A client
+
+```kotlin
+import io.ktor.client.HttpClient
+import io.ktor.client.request.get
+import io.kuicksilver.ktor.client.Kuicksilver
+
+suspend fun main() {
+    val client = HttpClient(Kuicksilver) // name the engine: HttpClient() alone may pick another one
+    println(client.get("https://example.com/").version)
+    client.close()
+}
+```
+
+- The first request to a host goes over TCP (HTTP/2 or HTTP/1.1); its `Alt-Svc` answer announces HTTP/3, and later requests race HTTP/3 against TCP. `engine { http3 { hints = setOf(HostPort("api.example.com", 443)) } }` skips the TCP-only start for your own API.
+- Defaults: fallback to TCP when HTTP/3 fails, TLS 1.2 and 1.3 with the platform's trust store, Happy Eyeballs, 0-RTT and connection migration off.
+- Keep one `HttpClient` and share it: it holds the connections, what it learned from `Alt-Svc`, and the TLS session tickets.
+- A private CA: `engine { tls { trust = TrustConfig.fromPemFile("ca.pem") } }` (`io.kuicksilver.tls.TrustConfig`).
+
+## A server
+
+```kotlin
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.request.httpVersion
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.get
+import io.ktor.server.routing.routing
+import io.kuicksilver.ktor.server.Kuicksilver
+
+fun main() {
+    embeddedServer(Kuicksilver, configure = {
+        tls { pemFiles("fullchain.pem", "privkey.pem") } // the key: unencrypted PKCS#8, "BEGIN PRIVATE KEY"
+        tlsConnector { port = 8443 } // TCP 8443: HTTP/2 and HTTP/1.1; UDP 8443: HTTP/3
+    }) {
+        routing {
+            get("/") { call.respondText("Hello over ${call.request.httpVersion}\n") }
+        }
+    }.start(wait = true)
+}
+```
+
+- Defaults: HTTP/2 and HTTP/1.1 on TCP and HTTP/3 on UDP of the same port, `Alt-Svc` announced, TLS 1.3 only (TLS 1.2: `tls { versions }`), 0-RTT and WebTransport off.
+- Open the port for both TCP and UDP: with UDP closed, clients quietly stay on HTTP/2.
+- A key in `BEGIN EC PRIVATE KEY` or `BEGIN RSA PRIVATE KEY` form fails with `TlsException.Config`: convert it with `openssl pkcs8 -topk8 -nocrypt -in key.pem -out privkey.pem`.
+
+## API stability
+
+Public API is stable unless marked `@ExperimentalKuicksilverApi` (opt-in; may change in a minor release) or `@InternalKuicksilverApi` (not for applications). Interfaces the library implements (`QuicConnection`, `QuicStream`, `Http3Stream`, …) are stable to call and need an opt-in to implement. 0.x: the API can change between minor releases.
+
+## Supported
+
+QUIC v1 and v2, TLS 1.3 (and TLS 1.2 over TCP), CUBIC, NewReno and BBRv3, QUIC and HTTP datagrams, HTTP/3 with QPACK, HTTP/2 with HPACK, HTTP/1.1, WebSockets over all three, WebTransport over HTTP/3, CONNECT-UDP over HTTP/3, Encrypted Client Hello, HTTPS records, HTTP, HTTPS and SOCKS5 proxies with the system settings and PAC, the PROXY protocol, 0-RTT, connection migration, qlog. Experimental among them: BBRv3, WebTransport, CONNECT-UDP, ECH, HTTPS records, 0-RTT, h2c, the client's `proxies { }` block and migration settings, per-call diagnostics.
+
+## Not supported
+
+Server push (HTTP/3 and HTTP/2), QUIC multipath (planned for 0.4.0), CONNECT-UDP over HTTP/1.1 and HTTP/2, ECH split mode, JS and Wasm targets, musl (Alpine) on the JVM.
+
+## Errors worth knowing
+
+- `QuicException.ConnectionLost.Timeout` "handshake timeout … no packet came back from the server": UDP is blocked on the network, or no QUIC server listens on that port.
+- `TlsException.Verify`: the certificate chain was rejected; the message names the reason, the certificate's names and, for an expired one, its validity.
+- `TlsException.Protocol` "… the peer does not speak TLS": an `https://` URL to a plain-HTTP port.
+- Every response stays `HTTP/2.0`: the host does not announce HTTP/3, or UDP does not get through.
+
+## More
+
+- [Quickstart](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/quickstart.md)
+- [Configuration reference](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/configuration.md)
+- [Troubleshooting](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/troubleshooting.md)
+- [iOS](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/ios.md)
+- [API stability](https://github.com/kuicksilver/kuicksilver/blob/main/docs/stability.md)
+- [RFC compliance](https://github.com/kuicksilver/kuicksilver/blob/main/docs/spec/rfc-compliance.md)

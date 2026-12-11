@@ -45,15 +45,15 @@ What you get, with the standards behind it; every row of [RFC compliance](docs/s
 | TLS | TLS 1.3 (RFC 9846) and, over TCP, TLS 1.2 (RFC 5246, as RFC 9325 recommends it); host name checks (RFC 9525), SPKI pins on top of the validated chain, OCSP stapling and must-staple (RFC 6960, 7633), certificate compression (RFC 8879), Encrypted Client Hello (RFC 9849, client and server, *exp.*) ([TLS guide](docs/guide/tls.md)) |
 | 0-RTT | opt-in on both sides and replay-guarded (RFC 9001 section 4.6, RFC 8470) (*exp.*, [0-RTT](docs/guide/zero-rtt.md)) |
 | HTTP/3 | RFC 9114 with QPACK (RFC 9204), priorities (RFC 9218) and Extended CONNECT (RFC 9220) ([HTTP/3 guide](docs/guide/http3.md)) |
-| HTTP/2 | RFC 9113 with HPACK (RFC 7541), over TLS by default and h2c on request; the server passes all 146 h2spec cases ([client](docs/guide/client.md#http2-on-the-client), [server](docs/guide/server.md#http2-on-the-server)) |
+| HTTP/2 | RFC 9113 with HPACK (RFC 7541), over TLS by default and h2c on request (*exp.*); the server passes all 146 h2spec cases ([client](docs/guide/client.md#http2-on-the-client), [server](docs/guide/server.md#http2-on-the-server)) |
 | HTTP/1.1 | RFC 9112 and RFC 9110 in both engines, CONNECT tunnels (RFC 9110, 9931) |
 | WebSockets | RFC 6455 over HTTP/1.1, HTTP/2 (RFC 8441) and HTTP/3 (RFC 9220), permessage-deflate (RFC 7692) ([Ktor engine pages](docs/guide/ktor.md#the-engine-pages)) |
 | WebTransport | draft-ietf-webtrans-http3-17 over HTTP/3; servers also take drafts 16, 14 and 02 (browsers), clients also offer 16 and 02 (*exp.*, [WebTransport](docs/guide/http3.md#webtransport-experimental)) |
 | CONNECT-UDP | RFC 9298 (MASQUE) over HTTP/3: the proxy, and HTTP/3 or QUIC through a proxy (*exp.*, [proxy](docs/guide/http3.md#connect-udp-experimental), [client](docs/guide/client-proxies.md#http3-through-a-connect-udp-proxy-experimental)) |
 | Ktor engines | one client and one server engine for HTTP/3, HTTP/2 and HTTP/1.1; the client discovers HTTP/3 through Alt-Svc (RFC 7838), races it against TCP (RFC 8305) and falls back on a broken or stalled one; the server serves all three on one port and reads the PROXY protocol v1 and v2 ([Ktor engines](docs/guide/ktor.md), [racing and fallback](docs/guide/client-http3.md#racing-and-fallback)) |
-| Proxies | HTTP and `https://` proxies, SOCKS5 (RFC 1928, 1929), the system's proxy settings with PAC and WPAD where the system has them ([proxies](docs/guide/client-proxies.md)) |
+| Proxies | HTTP and `https://` proxies, SOCKS5 (RFC 1928, 1929), the system's proxy settings by default, PAC and WPAD where the system has them; the `proxies { }` block is *exp.* ([proxies](docs/guide/client-proxies.md)) |
 | HTTPS records | the client uses an origin's HTTPS records (RFC 9460) and their `ech` parameter (RFC 9848), opt-in (*exp.*, [HTTPS records](docs/guide/client-http3.md#https-records-experimental)) |
-| Observability | qlog per connection (draft-ietf-quic-qlog), HTTP/3 and QPACK events, per-call diagnostics: which protocol, why, which connection (*exp.* in the Ktor engines, [qlog](docs/guide/quic.md#qlog), [observability](docs/guide/observability.md)) |
+| Observability | qlog per connection (draft-ietf-quic-qlog) with HTTP/3 and QPACK events, loggers; per-call diagnostics: which protocol, why, which connection (*exp.*) ([qlog](docs/guide/quic.md#qlog), [observability](docs/guide/observability.md)) |
 | Platforms | JVM 17+, Android (`minSdk` 24), iOS 15+, macOS 12+, Linux and Windows, the same code on each ([platforms](#platforms)) |
 
 Not supported, or with limits:
@@ -172,6 +172,11 @@ byte for byte with the published ones. What is and is not reproducible yet: [doc
   datagrams, connection migration), a [Compose Multiplatform demo](samples/compose-demo/README.md) (a download that
   survives a switch from Wi-Fi to the mobile network) and an [iOS app](samples/ios/README.md).
 - Internals: [architecture](docs/architecture.md), [decision records](docs/adr/README.md).
+- Short introductions in [Russian](https://kuicksilver.github.io/kuicksilver/ru/) and
+  [Chinese](https://kuicksilver.github.io/kuicksilver/zh/); the rest of the documentation is in English.
+- For language models and the tools around them ([llmstxt.org](https://llmstxt.org)): [llms.txt](llms.txt), the index;
+  [llms-small.txt](llms-small.txt), a short reference; [llms-full.txt](llms-full.txt), every guide page in one file. The
+  site serves them at its root as well.
 - Questions, ideas and what you built: [GitHub Discussions](https://github.com/kuicksilver/kuicksilver/discussions);
   bugs: [issues](https://github.com/kuicksilver/kuicksilver/issues/new/choose).
 - [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md),
