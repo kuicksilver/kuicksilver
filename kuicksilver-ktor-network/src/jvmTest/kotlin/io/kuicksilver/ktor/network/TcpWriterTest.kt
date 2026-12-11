@@ -186,9 +186,14 @@ class TcpWriterTest {
     /** A peer that reads and discards everything. */
     private suspend fun drainingPeer(scope: CoroutineScope): NeverReadingPeer =
         neverReadingPeer(scope) { s ->
-            val input = s.openReadChannel()
-            val buf = ByteArray(64 shl 10)
-            while (input.readAvailable(buf, 0, buf.size) >= 0) continue
+            // the test may end, and close this socket, before the peer got to read: that close is no failure of the test,
+            // and thrown here it would reach the uncaught handler and fail whichever test runs next
+            try {
+                val input = s.openReadChannel()
+                val buf = ByteArray(64 shl 10)
+                while (input.readAvailable(buf, 0, buf.size) >= 0) continue
+            } catch (_: io.kuicksilver.io.ConnectionEndedException) {
+            }
         }
 
     /** The application ends its writes and waits for the writer before it closes: close() must still close the socket. */
