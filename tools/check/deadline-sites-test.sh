@@ -12,7 +12,9 @@
 # arguments nested two deep, through `this.launch`, or passed as `launch(block = { })`), an async timer that begins with
 # delay, a select that cancels (also labelled); a site in an expression body, a property initializer (<init>) and top-
 # level code (<top>); a second site in a judged function; a site moved to another function (and the old entry is stale);
-# an entry without a reason, with an unknown form or verdict (drops-result too), a count of 0, or twice for one function and form. JVM and
+# an entry without a reason, with an unknown form or verdict (drops-result too), a count of 0, without a well-formed
+# code hash, or twice for one function and form; an edit to the code of a judged function (a comment, whitespace or
+# code outside it changes nothing). JVM and
 # sample main sets count.
 # Usage: deadline-sites-test.sh
 set -uo pipefail
@@ -209,8 +211,32 @@ B='import kotlinx.coroutines.withTimeoutOrNull
 suspend fun f(d: kotlinx.coroutines.Deferred<Int>) {
     withTimeoutOrNull(1) { d.await() }
 }'
-printf '%s | f | withTimeoutOrNull | 1 | pure-wait | awaits a Deferred that keeps its value\n' "$A" > "$r/tools/check/deadline-sites.allow"
+# the judged code of f in B: its body, whitespace runs one space (computed here independently of the script)
+H=$(python3 -I -c 'import hashlib; print("sha256:" + hashlib.sha256(b"{ withTimeoutOrNull(1) { d.await() } }").hexdigest()[:12])')
+printf '%s | f | withTimeoutOrNull | 1 | %s | pure-wait | awaits a Deferred that keeps its value\n' "$A" "$H" > "$r/tools/check/deadline-sites.allow"
 case_ 0 "a judged site passes" "1 site(s), 1 judged, 0 finding(s)" "$A" "$B"
+case_ 0 "a comment and whitespace in the judged function change nothing" "1 site(s), 1 judged, 0 finding(s)" "$A" \
+'import kotlinx.coroutines.withTimeoutOrNull
+suspend fun f(d: kotlinx.coroutines.Deferred<Int>) {
+    // a comment the judgement does not depend on
+    withTimeoutOrNull(1) {
+        d.await()
+    }
+}'
+case_ 0 "code outside the judged function changes nothing" "1 site(s), 1 judged, 0 finding(s)" "$A" \
+"$B
+fun other() = 2"
+case_ 1 "negative: an edit to the judged function fails until it is judged again" "| withTimeoutOrNull in f | the code changed since tools/check/deadline-sites.allow:1 judged it ($H, now sha256:" "$A" \
+'import kotlinx.coroutines.withTimeoutOrNull
+suspend fun f(d: kotlinx.coroutines.Deferred<Int>) {
+    withTimeoutOrNull(1) { d.await() } ?: d.cancel()
+}'
+case_ 1 "negative: a changed bound in the judged function fails too" "the code changed since" "$A" \
+'import kotlinx.coroutines.withTimeoutOrNull
+suspend fun f(d: kotlinx.coroutines.Deferred<Int>) {
+    withTimeoutOrNull(2) { d.await() }
+}'
+printf '%s | f | withTimeoutOrNull | 1 | %s | pure-wait | awaits a Deferred that keeps its value\n' "$A" "$H" > "$r/tools/check/deadline-sites.allow"
 case_ 1 "a second site in a judged function" "$A:4 | withTimeoutOrNull in f | 2 sites (lines 3, 4), tools/check/deadline-sites.allow:1 judged 1" "$A" \
 'import kotlinx.coroutines.withTimeoutOrNull
 suspend fun f(d: kotlinx.coroutines.Deferred<Int>) {
@@ -231,12 +257,14 @@ bad_entry() { # <what> <pattern> <entry>
   printf '%s\n' "$3" > "$r/tools/check/deadline-sites.allow"
   case_ 1 "$1" "$2" "$A" "$B"
 }
-bad_entry "an entry without a reason" "| allow | the entry needs" "$A | f | withTimeoutOrNull | 1 | pure-wait |"
-bad_entry "an entry with an unknown verdict" "verdict 'fine' is none of" "$A | f | withTimeoutOrNull | 1 | fine | awaits a Deferred that keeps its value"
-bad_entry "drops-result is no verdict any more (such a site is fixed)" "verdict 'drops-result' is none of" "$A | f | withTimeoutOrNull | 1 | drops-result | the caller acts on a result the deadline drops"
-bad_entry "an entry with an unknown form" "form 'withDeadline' is none of" "$A | f | withDeadline | 1 | pure-wait | awaits a Deferred that keeps its value"
-bad_entry "an entry with a count of 0" "| allow | the entry needs" "$A | f | withTimeoutOrNull | 0 | pure-wait | awaits a Deferred that keeps its value"
-printf '%s | f | withTimeoutOrNull | 1 | pure-wait | awaits a Deferred that keeps its value\n%s | f | withTimeoutOrNull | 1 | made-flag | the same site judged a second time\n' "$A" "$A" > "$r/tools/check/deadline-sites.allow"
+bad_entry "an entry without a reason" "| allow | the entry needs" "$A | f | withTimeoutOrNull | 1 | $H | pure-wait |"
+bad_entry "an entry with an unknown verdict" "verdict 'fine' is none of" "$A | f | withTimeoutOrNull | 1 | $H | fine | awaits a Deferred that keeps its value"
+bad_entry "drops-result is no verdict any more (such a site is fixed)" "verdict 'drops-result' is none of" "$A | f | withTimeoutOrNull | 1 | $H | drops-result | the caller acts on a result the deadline drops"
+bad_entry "an entry with an unknown form" "form 'withDeadline' is none of" "$A | f | withDeadline | 1 | $H | pure-wait | awaits a Deferred that keeps its value"
+bad_entry "an entry with a count of 0" "| allow | the entry needs" "$A | f | withTimeoutOrNull | 0 | $H | pure-wait | awaits a Deferred that keeps its value"
+bad_entry "an entry without the code hash (the old form)" "| allow | the entry needs" "$A | f | withTimeoutOrNull | 1 | pure-wait | awaits a Deferred that keeps its value"
+bad_entry "an entry with a malformed code hash" "| allow | the entry needs" "$A | f | withTimeoutOrNull | 1 | sha256:XYZ | pure-wait | awaits a Deferred that keeps its value"
+printf '%s | f | withTimeoutOrNull | 1 | %s | pure-wait | awaits a Deferred that keeps its value\n%s | f | withTimeoutOrNull | 1 | %s | made-flag | the same site judged a second time\n' "$A" "$H" "$A" "$H" > "$r/tools/check/deadline-sites.allow"
 case_ 1 "two entries for one function and form" "a second entry for $A | f | withTimeoutOrNull (the first at line 1)" "$A" "$B"
 rm "$r/tools/check/deadline-sites.allow"
 case_ 1 "a JVM source set counts too" "kuicksilver-x/src/jvmMain/kotlin/x/J.kt:2 | withTimeout in j |" "kuicksilver-x/src/jvmMain/kotlin/x/J.kt" \

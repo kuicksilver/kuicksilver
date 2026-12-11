@@ -8,11 +8,15 @@ to the code running in the block"); when it lands after the block returned and b
 opened, a capsule written (CHANGELOG [Unreleased], "A step done as its deadline fired was reported as not done"). A new
 deadline must be looked at for this before it is merged, so each one needs an entry in tools/check/deadline-sites.allow:
 
-  <path> | <function> | <form> | <count> | <verdict> | <reason>
+  <path> | <function> | <form> | <count> | <code> | <verdict> | <reason>
 
 path and function: the file and the innermost named function around the site (`<init>` for a class body or property
 initializer, `<top>` for a top-level one; a lambda counts as the function that holds it); count: the sites of that form
-in that function (one more fails until it is judged and the count raised); reason: at least three words. Forms:
+in that function (one more fails until it is judged and the count raised); code: `sha256:` and the first 12 hex digits
+of the SHA-256 of the judged code, so an edit to a judged function fails until it is judged again (the bodies of the
+functions of that name that hold a site of that form, comments and string contents left out and every run of
+whitespace one space, each body once, in the order of the file; for `<init>` and `<top>`, the lines of the sites
+instead); the finding names the hash of the code as it is now; reason: at least three words. Forms:
   withTimeout, withTimeoutOrNull   kotlinx.coroutines' (also kotlinx.coroutines.time's): a call or a reference
                                    (`::withTimeout`), by the imported name, an import alias (`import ... as bounded`)
                                    or a fully qualified name; a star import of the package makes the bare name count
@@ -39,7 +43,8 @@ Verdicts:
 The question behind every verdict: does the caller's next step depend on the block's result? If it does, the result is
 kept (completedWithin, made-flag), or the entry says why both branches end alike. A site that drops a result its caller
 acts on has no verdict: it is fixed.
-An entry naming a site that is gone (fewer sites than its count) is a finding too. Comments and string literals are left
+An entry naming a site that is gone (fewer sites than its count) is a finding too, and so is an entry whose code hash is
+not the one of the code it judges. Comments and string literals are left
 out; code inside a string template counts.
 
 The kotlinx forms are resolved exactly from the file's imports (read without comments; spaces around the dots of an
@@ -52,6 +57,7 @@ other statements), or whose delay and cancel are in a function it calls; a timer
 async (a Timer, a scheduled executor, Channel ticker); invokeOnTimeout; Java sources and build scripts.
 Usage: deadline-sites.py [root]   (exit 1 on any finding)
 """
+import hashlib
 import os
 import re
 import sys
@@ -136,18 +142,30 @@ def lambdas(code, m):
 
 
 def enclosing(code, bodies, index, pos):
+    """(name, judged code) of the innermost named function around pos: its body, whitespace runs one space; for
+    `<init>` and `<top>`, the site's line."""
     inner = None
     for name, start, end in bodies:
         if start <= pos < end and (inner is None or start >= inner[1]):
             inner = (name, start, end)
     if inner:
-        return inner[0]
+        return inner[0], " ".join(code[inner[1]:inner[2]].split())
     stack = ks.stack_at(index, pos)
-    return "<init>" if any(f.kind in ("class", "object", "companion", "anon", "interface") for f in stack) else "<top>"
+    line = " ".join(code[code.rfind("\n", 0, pos) + 1:(code.find("\n", pos) + 1 or len(code) + 1) - 1].split())
+    return ("<init>" if any(f.kind in ("class", "object", "companion", "anon", "interface") for f in stack) else "<top>"), line
+
+
+def code_hash(pieces):
+    """`sha256:` and 12 hex digits of the judged code: each piece once, in the order of the file."""
+    seen = []
+    for p in pieces:
+        if p not in seen:
+            seen.append(p)
+    return "sha256:" + hashlib.sha256("\n".join(seen).encode()).hexdigest()[:12]
 
 
 def sites_of(text):
-    """[(line, form, function)] of one Kotlin source."""
+    """[(line, form, function, judged code)] of one Kotlin source."""
     code = ks.blank(text, templates=True)
     names = names_of(ks.blank(text))
     code = IMPORT_LINE.sub(lambda m: " " * len(m.group(0)), code)  # an import names, it does not call
@@ -178,40 +196,46 @@ def sites_of(text):
     index = ks.scopes(code)
     out = []
     for pos, form in sorted(set(found)):
-        out.append((code.count("\n", 0, pos) + 1, form, enclosing(code, bodies, index, pos)))
+        out.append((code.count("\n", 0, pos) + 1, form) + enclosing(code, bodies, index, pos))
     return out
 
 
 def main(argv):
     root = os.path.abspath(argv[0] if argv else os.path.join(os.path.dirname(__file__), "..", ".."))
-    allow, findings, sites = {}, [], {}
+    allow, findings, sites, pieces = {}, [], {}, {}
     path = os.path.join(root, ALLOW)
     if os.path.exists(path):
         with open(path, encoding="utf-8") as fh:
             for i, line in enumerate(fh, 1):
                 if line.startswith("#") or not line.strip():
                     continue
-                parts = [p.strip() for p in line.rstrip("\n").split("|", 5)]
-                if len(parts) < 6 or not parts[3].isdigit() or int(parts[3]) < 1 or len(parts[5].split()) < 3:
+                parts = [p.strip() for p in line.rstrip("\n").split("|", 6)]
+                if len(parts) < 7 or not parts[3].isdigit() or int(parts[3]) < 1 or len(parts[6].split()) < 3 \
+                        or not re.fullmatch(r"sha256:[0-9a-f]{12}", parts[4]):
                     findings.append(f"{ALLOW}:{i} | allow | the entry needs "
-                                    "`<path> | <function> | <form> | <count> | <verdict> | <reason>`")
+                                    "`<path> | <function> | <form> | <count> | sha256:<12 hex> | <verdict> | <reason>`")
                     continue
                 if parts[2] not in FORMS:
                     findings.append(f"{ALLOW}:{i} | allow | form '{parts[2]}' is none of {', '.join(FORMS)}")
-                if parts[4] not in VERDICTS:
-                    findings.append(f"{ALLOW}:{i} | allow | verdict '{parts[4]}' is none of {', '.join(VERDICTS)}")
+                if parts[5] not in VERDICTS:
+                    findings.append(f"{ALLOW}:{i} | allow | verdict '{parts[5]}' is none of {', '.join(VERDICTS)}")
                 key = (parts[0], parts[1], parts[2])
                 if key in allow:
                     findings.append(f"{ALLOW}:{i} | allow | a second entry for {' | '.join(key)} "
                                     f"(the first at line {allow[key][1]}): one entry per function and form")
-                allow[key] = (int(parts[3]), i)
+                allow[key] = (int(parts[3]), i, parts[4])
     for f in ks.tracked(root):
         if not MAIN_KT.match(f):
             continue
-        for line, form, fn in sites_of(ks.read(root, f)):
+        for line, form, fn, piece in sites_of(ks.read(root, f)):
             sites.setdefault((f, fn, form), []).append(line)
+            pieces.setdefault((f, fn, form), []).append(piece)
     for (f, fn, form), lines in sorted(sites.items()):
-        n, at = allow.get((f, fn, form), (0, None))
+        n, at, judged_code = allow.get((f, fn, form), (0, None, None))
+        now = code_hash(pieces[(f, fn, form)])
+        if n and judged_code != now:
+            findings.append(f"{f}:{lines[0]} | {form} in {fn} | the code changed since {ALLOW}:{at} judged it "
+                            f"({judged_code}, now {now}): judge its {form} site(s) again and write {now}")
         if len(lines) > n:
             if n:
                 findings.append(f"{f}:{lines[-1]} | {form} in {fn} | {len(lines)} sites (lines "
@@ -221,13 +245,13 @@ def main(argv):
                 for ln in lines:
                     findings.append(f"{f}:{ln} | {form} in {fn} | an unjudged deadline: what if it fires as the block "
                                     f"returns? Name it in {ALLOW} with a verdict ({', '.join(VERDICTS)})")
-    for (f, fn, form), (n, at) in sorted(allow.items(), key=lambda x: x[1][1]):
+    for (f, fn, form), (n, at, _) in sorted(allow.items(), key=lambda x: x[1][1]):
         have = len(sites.get((f, fn, form), []))
         if have < n:
             findings.append(f"{ALLOW}:{at} | stale | {f} has {have} {form} site(s) in {fn}, the entry judges {n}: "
                             "lower the count (or remove the entry)")
     total = sum(len(v) for v in sites.values())
-    judged = sum(min(len(v), allow.get(k, (0, 0))[0]) for k, v in sites.items())
+    judged = sum(min(len(v), allow.get(k, (0, 0, None))[0]) for k, v in sites.items())
     for x in findings:
         print(x)
     print(f"deadline-sites: {total} site(s), {judged} judged, {len(findings)} finding(s)", file=sys.stderr)
