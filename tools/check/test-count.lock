@@ -2356,11 +2356,13 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientServerWe
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientServerWebSocketCloseTest.h2ServerCloses
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientServerWebSocketCloseTest.h3ClientCloses
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientServerWebSocketCloseTest.h3ServerCloses
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocketTimeoutTest.aClientWideHttpTimeoutLeavesQuietWebSocketSessionsAlone
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocketTimeoutTest.aSlowButProgressingDownloadNeverTimesOut
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocketTimeoutTest.aSlowButProgressingUploadNeverTimesOut
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocketTimeoutTest.aTimeoutDuringAStallCarriesTheStall
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocketTimeoutTest.eventStreamsAreLeftAlone
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocketTimeoutTest.httpTimeoutTakesPrecedence
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocketTimeoutTest.negative_aClientWideHttpTimeoutReachesSseSessions
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocketTimeoutTest.negative_aSilentServerTimesOutBeforeTheHead
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocketTimeoutTest.negative_aStalledResponseBodyTimesOut
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocketTimeoutTest.negative_aStalledUploadTimesOut
@@ -4692,6 +4694,8 @@ kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.GuideSamplesTest.
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.GuideSamplesTest.reloadFromFilesSample
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.GuideSamplesTest.serverSample
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.GuideSamplesTest.sniServerSample
+kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.GuideSamplesTest.stopOnSigtermSample
+kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.GuideSamplesTest.tlsAndCleartextSample
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.GuideSamplesTest.trustedGatewaySample
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.GuideSamplesTest.webSocketDeflateSample
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.GuideSamplesTest.webTransportSample
@@ -7889,6 +7893,7 @@ samples/http3-server/src/test	io.kuicksilver.sample.http3.Http3ServerTest.negati
 samples/http3-server/src/test	io.kuicksilver.sample.http3.Http3ServerTest.proxyProtocolNamesTheClient
 samples/ios/shared/src/iosTest	io.kuicksilver.sample.ios.LoopbackTest.echoAndHttp3AgainstTheInAppServer
 samples/ios/shared/src/iosTest	io.kuicksilver.sample.ios.LoopbackTest.echoWhileFollowingTheDefaultNetwork
+samples/ios/shared/src/iosTest	io.kuicksilver.sample.ios.LoopbackTest.httpClientAgainstTheInAppServer
 samples/ios/shared/src/iosTest	io.kuicksilver.sample.ios.LoopbackTest.parsesUrls
 samples/kq-cli/src/commonTest	io.kuicksilver.sample.kq.ArgsTest.getWithEveryOption
 samples/kq-cli/src/commonTest	io.kuicksilver.sample.kq.ArgsTest.helpAndVersion
