@@ -47,6 +47,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   may change in any release; a mix of versions failed at the first call (`NoSuchMethodError` on the JVM, an IR linkage
   error on Native) instead of resolving to one version.
 
+- Timeout messages: a QUIC handshake timeout names the peer and says whether anything came back: "Handshake timeout
+  after 10s: to 192.0.2.1:443, no packet came back from the server (UDP blocked on this network, or no QUIC server on
+  that port)", or that the server answered and the handshake stalled. The Ktor client's `ConnectTimeoutException` says
+  when the connect timeout was spent waiting for a free connection of the route (`pool { maxConnectionsPerRoute }`),
+  for another request's HTTP/2 connect, or in the name lookup, so a full pool is not taken for a dead network.
+  `kind`, `duration` and the exception types are unchanged.
 - QUIC messages: `QuicException.ConnectionLost.TransportClosed` names the transport error after its code, and for a
   CRYPTO_ERROR the TLS alert: "transport closed by Peer: code 0x178 CRYPTO_ERROR no_application_protocol" where it said
   "code 0x178" only. `code` is unchanged.

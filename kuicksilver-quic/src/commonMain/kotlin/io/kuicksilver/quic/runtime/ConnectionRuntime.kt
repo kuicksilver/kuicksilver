@@ -35,6 +35,7 @@ import io.kuicksilver.quic.SocketDefunctException
 import io.kuicksilver.quic.StreamPriority
 import io.kuicksilver.quic.TransportError
 import io.kuicksilver.quic.core.fail
+import io.kuicksilver.quic.core.handshakeTimeout
 import io.kuicksilver.quic.core.failInternal
 import io.kuicksilver.quic.core.localCidBySeq
 import io.kuicksilver.quic.core.localCidSeqOn
@@ -1087,7 +1088,7 @@ internal class ConnectionRuntime(
             when {
                 timedOut -> {
                     core.silentClose(
-                        QuicException.ConnectionLost.Timeout(io.kuicksilver.quic.TimeoutKind.Handshake, core.config.handshakeTimeout),
+                        core.handshakeTimeout(),
                     )
                     loop.flush(core)
                 }

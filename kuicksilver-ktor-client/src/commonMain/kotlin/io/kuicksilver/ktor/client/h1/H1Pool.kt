@@ -44,6 +44,7 @@ import io.kuicksilver.ktor.client.cleartextPolicyHost
 import io.kuicksilver.ktor.client.coalescingRetired
 import io.kuicksilver.ktor.client.connectTimeoutException
 import io.kuicksilver.ktor.client.connectTimeoutMillis
+import io.kuicksilver.ktor.client.connectTimeoutWhat
 import io.kuicksilver.ktor.client.evictEldest
 import io.kuicksilver.ktor.client.h2.H2Conn
 import io.kuicksilver.ktor.client.h2.H2Http11Required
@@ -1382,8 +1383,9 @@ internal class H1Pool(
                 conn?.let { if (reused) pool.release(it) else it.close() }
                 stream?.client?.unreserve()
                 if (e is TimeoutCancellationException) {
-                    val timeout = data.connectTimeoutException(data.connectTimeoutMillis(config), e)
                     val wait = waitingFor
+                    val spentOn = wait ?: progress?.stage?.takeIf { it == io.kuicksilver.ktor.client.ConnectStage.NameLookup }
+                    val timeout = data.connectTimeoutException(data.connectTimeoutMillis(config), e, connectTimeoutWhat(spentOn))
                     val failures =
                         if (wait != null) {
                             listOf(

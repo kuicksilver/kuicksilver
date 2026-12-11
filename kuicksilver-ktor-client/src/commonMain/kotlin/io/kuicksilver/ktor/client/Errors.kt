@@ -43,6 +43,24 @@ internal fun HttpRequestData.connectTimeoutException(
     io.ktor.client.network.sockets
         .ConnectTimeoutException("$what [url=$url, connect_timeout=${millis ?: "unknown"} ms]", cause)
 
+/**
+ * [HttpRequestData.connectTimeoutException]'s `what` for a connect timeout spent waiting before any address was tried
+ * ([stage]): a full pool or a lookup that never answered is not taken for a dead network. Ktor's text for any other.
+ */
+@OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+internal fun connectTimeoutWhat(stage: ConnectStage?): String =
+    when (stage) {
+        ConnectStage.PoolWait ->
+            "Connect timeout has expired waiting for a free connection to the route (every one of pool { maxConnectionsPerRoute } " +
+                "was in use: a response body not read to its end or closed holds its connection)"
+
+        ConnectStage.H2DialWait -> "Connect timeout has expired waiting for another request's HTTP/2 connect to the route"
+
+        ConnectStage.NameLookup -> "Connect timeout has expired in the name lookup of the host"
+
+        else -> "Connect timeout has expired"
+    }
+
 /** [HttpRequestData.connectTimeoutException]'s `what` for a WebSocket not connected within the connect timeout. */
 internal const val WEBSOCKET_NOT_CONNECTED = "The WebSocket was not connected within the connect timeout"
 

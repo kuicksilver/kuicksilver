@@ -133,16 +133,22 @@ public sealed class QuicException(
 
         /**
          * A local timer expired ([TimeoutKind.Idle] or [TimeoutKind.Handshake]); the connection closed without a CONNECTION_CLOSE.
+         * The message of a handshake timeout the connection reports names the peer's address and says whether anything came
+         * back from it: nothing at all usually means UDP is blocked on the path, or no QUIC server listens on that port.
          *
          * @property kind Which timer expired.
          * @property duration The timeout that ran out: the effective idle timeout or `QuicConfig.handshakeTimeout`.
          */
-        public class Timeout(
+        public class Timeout internal constructor(
             public val kind: TimeoutKind,
             public val duration: Duration,
-        ) : ConnectionLost("$kind timeout after $duration") {
+            private val detail: String?,
+        ) : ConnectionLost("$kind timeout after $duration" + if (detail == null) "" else ": $detail") {
+            /** A timeout without details: the message is "<kind> timeout after <duration>". */
+            public constructor(kind: TimeoutKind, duration: Duration) : this(kind, duration, null)
+
             /** A copy of this exception, for the coroutines stack-trace recovery. */
-            override fun createCopy(): Timeout = copiedTo(Timeout(kind, duration))
+            override fun createCopy(): Timeout = copiedTo(Timeout(kind, duration, detail))
         }
 
         /**

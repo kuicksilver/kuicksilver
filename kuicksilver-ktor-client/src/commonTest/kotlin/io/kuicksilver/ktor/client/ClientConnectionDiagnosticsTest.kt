@@ -445,6 +445,7 @@ class ClientConnectionDiagnosticsTest {
                 assertEquals(ConnectStage.NameLookup, f.stage)
                 assertNull(f.address)
                 assertIs<ConnectTimeoutException>(f.cause)
+                assertTrue(e.message!!.startsWith("Connect timeout has expired in the name lookup of the host"), e.message)
             }
         }
 
@@ -646,6 +647,10 @@ class ClientConnectionDiagnosticsTest {
                         val f = assertNotNull(e.kuicksilverDiagnostics).connectFailures.single()
                         assertEquals(ConnectStage.PoolWait, f.stage)
                         assertNull(f.address)
+                        // the message says what the time went to, so a full pool is not taken for a dead network
+                        val m = e.message!!
+                        assertTrue(m.startsWith("Connect timeout has expired waiting for a free connection to the route"), m)
+                        assertTrue("maxConnectionsPerRoute" in m, m)
                         release.complete(Unit)
                         holder.await()
                     }

@@ -15,6 +15,7 @@ import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.TimeMark
 import io.kuicksilver.quic.TimeoutKind
 import io.kuicksilver.quic.TransportError
+import io.kuicksilver.tls.TlsRole
 import io.kuicksilver.quic.core.checkPmtuBlackHoles
 import io.kuicksilver.quic.core.discardZeroRttKeys
 import io.kuicksilver.quic.core.dropHandshakeCandidate
@@ -142,7 +143,7 @@ internal fun ConnectionCore.runDueTimers(now: TimeMark) {
             if (it <=
                 now
             ) {
-                silentClose(QuicException.ConnectionLost.Timeout(TimeoutKind.Handshake, config.handshakeTimeout))
+                silentClose(handshakeTimeout())
                 return
             }
         }
@@ -276,4 +277,20 @@ internal fun ConnectionCore.runDueTimers(now: TimeMark) {
     if (builder.pacerWakeup <= now) builder.pacerWakeup = TimeMark.NEVER
     keyPhase?.onTimeout(now)
     if (now >= keyUpdateRetryAt) keyUpdateRetryAt = TimeMark.NEVER // a wake-up for a caller retrying initiateKeyUpdate, nothing more
+}
+
+/**
+ * The handshake [QuicException.ConnectionLost.Timeout] of this connection, its message naming the peer and what came back
+ * from it: a client that received no datagram at all is on a path where UDP is likely blocked, or reached a port without a
+ * QUIC server; one that did saw the handshake stall.
+ */
+internal fun ConnectionCore.handshakeTimeout(): QuicException.ConnectionLost.Timeout {
+    val peer = runCatching { remoteAddress.toString() }.getOrNull()
+    val detail =
+        when {
+            role == TlsRole.Server -> "with $peer, the handshake stalled ($packetsReceived packets received)"
+            bytesReceived == 0L -> "to $peer, no packet came back from the server (UDP blocked on this network, or no QUIC server on that port)"
+            else -> "to $peer, the server answered, then the handshake stalled ($packetsReceived packets received)"
+        }
+    return QuicException.ConnectionLost.Timeout(TimeoutKind.Handshake, config.handshakeTimeout, detail)
 }

@@ -150,6 +150,23 @@ class LifecycleTest {
             assertIs<QuicException.ConnectionLost.Timeout>(c)
             assertEquals(TimeoutKind.Handshake, c.kind)
             assertEquals(10.seconds, c.duration)
+            // the message tells a blocked UDP path (nothing came back) from a stalled handshake, and names the peer
+            val m = c.message!!
+            assertTrue(m.startsWith("Handshake timeout after 10s: "), m)
+            assertTrue("no packet came back from the server" in m, m)
+            assertTrue(p.client.remoteAddress.toString() in m, m)
+        }
+    }
+
+    /** The server answered, then its peer's packets stopped reaching it: the message says the handshake stalled. */
+    @Test fun handshakeTimeoutAfterTheServerAnsweredSaysItStalled() {
+        val p = CorePair(crypto = ksl)
+        p.filterToServer = { index, _ -> index == 0 }
+        p.use { _ ->
+            p.runUntil(limit = 11.seconds, tick = 100.milliseconds) { p.closedReason(p.clientEvents) != null }
+            val c = assertIs<QuicException.ConnectionLost.Timeout>(p.closedReason(p.clientEvents))
+            val m = c.message!!
+            assertTrue("the server answered, then the handshake stalled" in m, m)
         }
     }
 
