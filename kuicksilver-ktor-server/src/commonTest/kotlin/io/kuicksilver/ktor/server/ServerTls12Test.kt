@@ -339,6 +339,27 @@ class ServerTls12Test {
     private fun rsaIdentity(): TlsIdentity = TlsIdentity.fromDer(listOf(RsaTestCert.leaf), RsaTestCert.key.copyOf())
 
     /**
+     * A failed TCP TLS handshake is logged at Debug with the client's address and the reason, so a server-side TLS problem can
+     * be seen without an event listener; a plain HTTP request on the TLS port says so.
+     */
+    @Test fun aFailedTlsHandshakeIsLoggedAtDebug() =
+        serverTest {
+            val log = CapturedLog()
+            val (server, port) =
+                tlsServer(configure = { http3 { enabled = false } }, log = log) {
+                    routing { get("/") { call.respondText("ok") } }
+                }
+            try {
+                runCatching { rawHttp(port, "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", tls = null) }
+                val line = withTimeout(10.seconds) { log.awaitDebug("TLS handshake", "failed") }
+                assertTrue("127.0.0.1" in line, line)
+                assertTrue("a plain HTTP request on a TLS port" in line, line)
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /**
      * RFC 9113 section 9.2.2: "deployments of HTTP/2 that use TLS 1.2 MUST support TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
      * [TLS-ECDHE] with the P-256 elliptic curve". A certificate without an rsaEncryption key cannot serve that suite, so a TLS
      * 1.2 client of such a connector is not offered `h2`: it gets HTTP/1.1, or `no_application_protocol` when it offers `h2`

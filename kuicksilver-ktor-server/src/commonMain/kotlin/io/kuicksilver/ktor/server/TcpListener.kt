@@ -437,6 +437,14 @@ internal fun KuicksilverApplicationEngine.startTcp(
                                                 closeWithin(client, { client.abort() }, sendTimeout)
                                             }
                                             if (e !is CancellationException) {
+                                                // Debug only (a client may fail handshakes at will): enough to see a server-side
+                                                // TLS problem, an http:// request to this port among them, without a listener
+                                                logGuarded {
+                                                    log.debug(
+                                                        "TLS handshake with ${remote?.let { peerAddressBytes(it) }?.let { describeIp(it) }} " +
+                                                            "on port $port failed: ${e.message ?: e::class.simpleName}",
+                                                    )
+                                                }
                                                 events.emit(
                                                     "tlsHandshakeFailed",
                                                 ) { tlsHandshakeFailed(remote, e) }

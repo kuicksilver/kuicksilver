@@ -7,6 +7,8 @@ import io.ktor.util.logging.Logger
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.quic.KuicksilverLogger
 import io.kuicksilver.quic.LogLevel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.update
@@ -50,6 +52,20 @@ internal class CapturedLog(
         infoTaken.update { it + message }
         delegate.info(message)
     }
+
+    private val debugTaken = kotlinx.coroutines.flow.MutableStateFlow(emptyList<String>())
+
+    /** The Debug lines (message form), kept apart and still printed. */
+    val debugs: List<String> get() = debugTaken.value
+
+    override fun debug(message: String) {
+        debugTaken.update { it + message }
+        delegate.debug(message)
+    }
+
+    /** Waits until a Debug line contains every fragment, and returns it. */
+    suspend fun awaitDebug(vararg fragments: String): String =
+        debugTaken.first { l -> l.any { m -> fragments.all { it in m } } }.first { m -> fragments.all { it in m } }
 
     override fun warn(message: String) = take("WARN", message, null)
 

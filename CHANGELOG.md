@@ -47,6 +47,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   may change in any release; a mix of versions failed at the first call (`NoSuchMethodError` on the JVM, an IR linkage
   error on Native) instead of resolving to one version.
 
+- Ktor server: a failed TCP TLS handshake is logged at Debug with the client's address, the port and the reason
+  ("TLS handshake with 192.0.2.7 on port 8443 failed: …"); with the new TLS hints an http:// request to a TLS port reads
+  "a plain HTTP request on a TLS port". The engine logged nothing at any level, so a server-side TLS problem needed an
+  event listener to be seen.
 - Timeout messages: a QUIC handshake timeout names the peer and says whether anything came back: "Handshake timeout
   after 10s: to 192.0.2.1:443, no packet came back from the server (UDP blocked on this network, or no QUIC server on
   that port)", or that the server answered and the handshake stalled. The Ktor client's `ConnectTimeoutException` says
