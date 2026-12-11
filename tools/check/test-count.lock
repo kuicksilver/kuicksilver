@@ -440,6 +440,9 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.Http3EndpointAcceptTest.ne
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.Http3EndpointAcceptTest.negative_serverWithFewerThan100RequestStreamsIsRefused
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.Http3EndpointAcceptTest.negative_streamCreditBelow1024IsRefused
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.Http3EndpointAlpnTest.negative_clientRefusesServerThatChoseAnotherProtocol
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.Http3EndpointClientConfigTest.connectEarlyTakesTheClientConfigsEarlyDataMode
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.Http3EndpointClientConfigTest.negative_clientConfigFormKeepsTheHttp3Rules
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.Http3EndpointClientConfigTest.tokenStoreOfTheClientConfigKeepsAndPresentsTheServersToken
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.Http3ServerQuicConfigTest.aClientOnlyEndpointIsUnchanged
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.Http3ServerQuicConfigTest.aCodeSetExplicitlyIsKept
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.Http3ServerQuicConfigTest.aRequestStreamAbandonedUnseenIsRejected
@@ -1444,6 +1447,8 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.webtransport.WtTurnsTest.n
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.webtransport.WtTurnsTest.randomizedDynamicSessionsAllProgress
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.webtransport.WtTurnsTest.randomizedSharesStayWithinTwoQuanta
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.webtransport.WtTurnsTest.turnsAreSharedByCost
+kuicksilver-http3/src/jvmTest	io.kuicksilver.http3.CallNotImplementTest.libraryImplementedInterfacesRequireOptInToImplement
+kuicksilver-http3/src/jvmTest	io.kuicksilver.http3.CallNotImplementTest.negative_aPlainInterfaceIsToldApart
 kuicksilver-http3/src/jvmTest	io.kuicksilver.http3.GuideSamplesTest.capsulesSample
 kuicksilver-http3/src/jvmTest	io.kuicksilver.http3.GuideSamplesTest.connectUdpSamples
 kuicksilver-http3/src/jvmTest	io.kuicksilver.http3.GuideSamplesTest.endpointsRequestAndServeSamples
@@ -4271,6 +4276,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerSniTcpAl
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerSniTcpAlpnTest.negative_anH3OnlyNameIsRefusedOverTcpWithNoApplicationProtocol
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerSniTcpAlpnTest.negative_h3IsNeverSelectedOverTcp
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerSniTcpAlpnTest.theConnectorsTcpConfigurationsTakeHttp11ForAClientWithoutAlpn
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerTls12Test.aFailedTlsHandshakeIsLoggedAtDebug
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerTls12Test.certificateKeyTypeIsRead
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerTls12Test.h2OverTls12WhenHttp2On
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerTls12Test.negative_defaultConnectorRefusesTls12WithProtocolVersion
@@ -4861,8 +4867,11 @@ kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.failure
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.forkedJvmWithMissingExplicitPathFallsBackWithoutThrowing
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.hostLibraryIsAvailable
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.missingExplicitPathIsUnavailableWithoutThrowing
+kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.muslIsNoLibraryForPlatform
+kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.negative_glibcAndOtherSystemsPassTheLibcCheck
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.negative_tamperedResourceIsIntegrityMismatchAndNeverLoaded
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.noResourceForTheHostIsNoLibraryForPlatform
+kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.noexecHintOnlyForAMappingRefusal
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.unavailableIsCachedAndEnsureLoadedThrowsTheSameException
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslLoaderTest.childLoadsUnderWritableNonStickyTmp
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslLoaderTest.duplicateResourceWithDifferentHashIsRefused
@@ -5247,6 +5256,9 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.TokenStoreTest.tokenFrom
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.TokenStoreTest.tokenIsSingleUse
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.TokenStoreTest.tokenReturnedInEveryInitialOfTheNextConnection
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.TokenStoreTest.tokenReturnedInEveryInitialUntilRetry
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.TransportClosedMessageTest.namesTheTlsAlertOfACryptoError
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.TransportClosedMessageTest.namesTheTransportError
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.TransportClosedMessageTest.negative_anUnknownCodeKeepsTheHexCode
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.acceptedEarlyRequestsCancelledAndNeverAcknowledgedLetTheirWrappersGo
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.acceptedEarlyStreamsResetAndNeverAcknowledgedLetTheirWrappersGo
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.connectEarlySendsRequestIn0Rtt
@@ -5564,6 +5576,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LifecycleTest.drainingF
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LifecycleTest.drainingSendsNothing
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LifecycleTest.errorCodeAbove2Pow62Rejected
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LifecycleTest.handshakeTimeout10s
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LifecycleTest.handshakeTimeoutAfterTheServerAnsweredSaysItStalled
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LifecycleTest.idleClosedConnectionReleasesTlsSessionAndKeys
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LifecycleTest.idleRestartsOnReceive
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LifecycleTest.idleTimeoutAtLeastThreePto
@@ -7039,6 +7052,8 @@ kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.UncaughtExceptionTest.throwingV
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.UnresolvableTargetJvmTest.negative_aClosingEndpointIsEndpointClosingEvenForAnUnresolvableTarget
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.UnresolvableTargetJvmTest.negative_aConnectToAnUnresolvableTargetIsNoViablePathAtOnce
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.UnresolvableTargetJvmTest.withLiteralHostKeepsAnUnresolvedName
+kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.api.CallNotImplementTest.libraryImplementedInterfacesRequireOptInToImplement
+kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.api.CallNotImplementTest.negative_aPlainInterfaceIsToldApart
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.api.DatagramDrainerLatencyJvmTest.negative_fourGroupedFloodersDoNotHoldTheLoop
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.api.DatagramDrainerLatencyJvmTest.negative_fourUngroupedFloodersDoNotHoldTheLoop
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.api.DatagramDrainerLatencyJvmTest.negative_twoGroupedFloodersDoNotHoldTheLoop
@@ -7649,6 +7664,9 @@ kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TlsConnectionTest.serverFlight
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TlsConnectionTest.shutdownDeliversEofToPeer
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TlsConnectionTest.tls12And13PeersNegotiateTls13
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TlsConnectionTest.unboundedDrainStillBoundsTheCloseNotifyWait
+kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TlsFailureHintTest.clientToAPlainHttpPortIsToldSo
+kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TlsFailureHintTest.negative_otherFailuresGetNoHint
+kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TlsFailureHintTest.serverGivenAPlainHttpRequestIsToldSo
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TlsIdentityTest.emptyChainRejected
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TlsIdentityTest.fromDerZeroesKeyAndKeepsChain
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TlsIdentityTest.fromPemRoundTrip
@@ -7750,7 +7768,12 @@ kuicksilver-tls/src/commonTest	io.kuicksilver.tls.VerificationNegativeTest.pinne
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.VerificationNegativeTest.quicServerOptionalPinnedAcceptsClientWithoutCertificate
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.VerificationNegativeTest.rejectedReasonCarriesChainPins
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.VerificationNegativeTest.wildcardOneLabel
+kuicksilver-tls/src/commonTest	io.kuicksilver.tls.VerifyReasonMessageTest.epochSecondsAreFormattedAsUtc
+kuicksilver-tls/src/commonTest	io.kuicksilver.tls.VerifyReasonMessageTest.expiredGivesTheValidityWindow
+kuicksilver-tls/src/commonTest	io.kuicksilver.tls.VerifyReasonMessageTest.negative_anUnreadableLeafKeepsTheReason
+kuicksilver-tls/src/commonTest	io.kuicksilver.tls.VerifyReasonMessageTest.negative_peerTextIsSanitized
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.VerifyReasonMessageTest.objectReasonsPrintTheirName
+kuicksilver-tls/src/commonTest	io.kuicksilver.tls.VerifyReasonMessageTest.unknownIssuerNamesTheLeafAndTheUsualFix
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.VerifyReasonMessageTest.verifyMessageNamesTheReason
 kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.ClientAlertJdkServerTest.negative_aJdkServerReadsTheAlertOfAClientThatRefusesItsCertificate
 kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.CompletedWithinTest.aBlockStillWaitingGivesNull
