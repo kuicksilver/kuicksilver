@@ -77,6 +77,9 @@ server.start(wait = true)
   `0.0.0.0` where the host has no IPv6 (logged at Info); so does the deployment port of `EngineMain` without
   `ktor.deployment.host`. Ktor's own `connector { }` keeps Ktor's default, `0.0.0.0`, and so does an explicit
   `ktor.deployment.host = "0.0.0.0"`.
+- **A cleartext port next to TLS.** Because an engine-level identity makes every connector a TLS one, a
+  `plainConnector { port = 80 }` added for an HTTP-to-HTTPS redirect would speak TLS, and HTTP/3 with `Alt-Svc: h3=":80"`;
+  put the identity in the `tlsConnector`'s own `tls { }` instead ([below](#tls-on-443-and-a-cleartext-port)).
 - On the JVM, Ktor's `sslConnector(keyStore, alias, ...) {}` (and the `ktor.security.ssl.*` keys) is accepted: the key
   and chain under the alias become the identity, and a trust store makes client certificates required, as in Ktor's
   Netty and Jetty engines. Its `enabledProtocols` (`ktor.security.ssl.enabledProtocols`) choose the TLS versions:
@@ -484,11 +487,76 @@ as soon as they have: each HTTP/3
 connection closes with H3_NO_ERROR once its last response is acknowledged and read — the client closes it (a
 Kuicksilver client does), or the server a quarter of the grace period later (three seconds at most; at least four
 smoothed round trips). A browser or curl keeps an idle connection open, so that wait is what a stop takes with one
-connected; with the quarter, Ktor's default `stop(500, 500)` ends gracefully on a low-latency path (a few milliseconds of
+connected; with the quarter, `ApplicationEngine.stop()`'s defaults (500, 500) end gracefully on a low-latency path (a few milliseconds of
 RTT). Where the round trip is longer, the GOAWAY round (two RTTs, at least 50 ms), that wait and the QUIC closing period
 (three PTOs, RFC 9000 section 10.2) can exceed a short grace period: give it a second or more. At the end of the grace
 period the calls still running are cancelled and the connections left are closed with H3_NO_ERROR (TCP connections still
 writing a response are aborted instead of drained); the stop then waits for those calls to end, until `timeoutMillis`
-after it began at most. As in Ktor's CIO engine, `stop(500, 500)` leaves no time for that last step: the stop may return
+after it began at most. As in Ktor's CIO engine, a stop with the timeout equal to the grace period, as
+`ApplicationEngine.stop()`'s defaults (500, 500) are, leaves no time for that last step: the stop may return
 while the sockets cut at the grace deadline are still closing, so pass a `timeoutMillis` above the grace period where a
 restart binds the same port at once.
+
+### Stopping on SIGTERM
+
+`embeddedServer(...).start(wait = true)` and `EngineMain` register Ktor's shutdown hook (on the JVM a
+`Runtime` shutdown hook; on Kotlin/Native a signal handler), so SIGTERM (`docker stop`, systemd, a Kubernetes rolling
+update) and Ctrl-C run `EmbeddedServer.stop()` with the engine configuration's `shutdownGracePeriod` and
+`shutdownTimeout`: 1000 ms and 5000 ms unless you set them. That is the graceful stop above; the engine raises
+`ApplicationStopPreparing` once it has stopped accepting. Set them in code or in `application.conf`:
+
+```kotlin
+// guide:ktor:stop-on-sigterm
+val server =
+    embeddedServer(Kuicksilver, configure = {
+        shutdownGracePeriod = 5_000 // ms the calls in flight get to finish
+        shutdownTimeout = 10_000 // ms the stop waits at most: above the grace period, see above
+        tlsConnector {
+            tls { this.identity = identity }
+            port = 443
+        }
+    }) {
+        routing { get("/") { call.respondText("ok") } }
+    }
+server.start(wait = true) // SIGTERM or Ctrl-C now stops it gracefully
+```
+
+```hocon
+ktor.deployment.shutdownGracePeriod = 5000
+ktor.deployment.shutdownTimeout = 10000
+```
+
+Keep the grace period below the time your orchestrator waits before it kills the process (Kubernetes
+`terminationGracePeriodSeconds`, 30 s by default; `docker stop`, 10 s), so the stop finishes before a SIGKILL. A load
+balancer that still sends new connections while the pod terminates sees them refused: a `preStop` delay of a few
+seconds before SIGTERM lets it notice first.
+
+## TLS on 443 and a cleartext port
+
+An HTTP-to-HTTPS redirect or an ACME HTTP-01 webroot needs a cleartext port next to the TLS one. Leave the engine's
+`tls { }` without an identity and give it to the `tlsConnector`: the plain connector then stays cleartext HTTP/1.1, and
+HTTP/3 and `Alt-Svc` belong to the TLS port alone. `reloadInterval` watches the connector's own `pemFiles` as it does the
+engine's.
+
+```kotlin
+val chain = "/etc/letsencrypt/live/example.com/fullchain.pem"
+val key = "/etc/letsencrypt/live/example.com/privkey.pem"
+// guide:ktor:tls-and-cleartext
+val server =
+    embeddedServer(Kuicksilver, configure = {
+        tlsConnector {
+            port = 443
+            tls {
+                pemFiles(chain, key)
+                reloadInterval = 1.hours
+            }
+        }
+        plainConnector { port = 80 } // cleartext: no identity in the engine's own tls { }
+    }) {
+        routing { get("/") { call.respondText("ok") } } // on port 80, a redirect to https (Ktor's HttpsRedirect)
+    }
+server.start(wait = true)
+```
+
+`EngineMain` with the `kuicksilver.tls.*` keys puts the identity at engine level, so its deployment port is the TLS
+one and no cleartext port can sit next to it there; use `embeddedServer` for this layout.

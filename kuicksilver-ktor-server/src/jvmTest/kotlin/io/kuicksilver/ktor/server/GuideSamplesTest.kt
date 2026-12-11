@@ -257,6 +257,70 @@ class GuideSamplesTest {
         }
     }
 
+    @Test fun stopOnSigtermSample() {
+        val identity = TlsIdentity.fromPem(chainPem, keyPem.toCharArray())
+        // guide:ktor:stop-on-sigterm
+        val server =
+            embeddedServer(Kuicksilver, configure = {
+                shutdownGracePeriod = 5_000 // ms the calls in flight get to finish
+                shutdownTimeout = 10_000 // ms the stop waits at most: above the grace period, see above
+                tlsConnector {
+                    tls { this.identity = identity }
+                    port = 0
+                    host = "127.0.0.1"
+                }
+            }) {
+                routing { get("/") { call.respondText("ok") } }
+            }
+        server.start(wait = false)
+        try {
+            assertEquals(5_000, server.engineConfig.shutdownGracePeriod)
+            assertEquals(10_000, server.engineConfig.shutdownTimeout)
+        } finally {
+            server.stop(100, 1000)
+        }
+    }
+
+    @Test fun tlsAndCleartextSample() {
+        val dir = Files.createTempDirectory("kuicksilver-tls-and-cleartext").toFile()
+        try {
+            val chain = File(dir, "fullchain.pem").apply { writeText(chainPem) }.path
+            val key = File(dir, "privkey.pem").apply { writeText(keyPem) }.path
+            // guide:ktor:tls-and-cleartext
+            val server =
+                embeddedServer(Kuicksilver, configure = {
+                    tlsConnector {
+                        port = 0
+                        host = "127.0.0.1"
+                        tls {
+                            pemFiles(chain, key)
+                            reloadInterval = 1.hours
+                        }
+                    }
+                    plainConnector {
+                        port = 0
+                        host = "127.0.0.1"
+                    } // cleartext: no identity in the engine's own tls { }
+                }) {
+                    routing { get("/") { call.respondText("ok") } } // on port 80, a redirect to https (Ktor's HttpsRedirect)
+                }
+            server.start(wait = false)
+            try {
+                // the plain port answers cleartext HTTP/1.1: the identity belongs to the TLS connector alone
+                val get = "GET / HTTP/1.1\r\nHost: server.test\r\nConnection: close\r\n\r\n"
+                val (tls, plain) = runBlocking { server.engine.resolvedConnectors().let { it[0] to it[1] } }
+                val answer = runBlocking { withTimeout(30.seconds) { rawHttp(plain.port, get, tls = null) } }
+                assertTrue(answer.startsWith("HTTP/1.1 200"), answer)
+                assertTrue(answer.lines().none { it.startsWith("Alt-Svc", ignoreCase = true) }, answer)
+                assertTrue(tls.port != plain.port)
+            } finally {
+                server.stop(100, 1000)
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
     @Test
     fun connectUdpSample() {

@@ -413,7 +413,11 @@ does not set is the engine's, and an identity or a trust set there replaces the 
 
 ### `configure { plainConnector { } }`
 
-`KuicksilverPlainConnector.Builder`: Ktor's `connector { }` with the options below.
+`KuicksilverPlainConnector.Builder`: Ktor's `connector { }` with the options below. **Plain only while the engine's
+`tls { }` has no identity:** with `identity` or `pemFiles(…)` there, the engine serves `plainConnector { }` and Ktor's
+`connector { }` with TLS, HTTP/3 on the same UDP port and `Alt-Svc`, as it does every connector. For TLS on one port and
+cleartext on another (an HTTP-to-HTTPS redirect, an ACME HTTP-01 challenge), give the identity to the `tlsConnector`
+alone: [Server: TLS on 443 and a cleartext port](server.md#tls-on-443-and-a-cleartext-port).
 
 | Option | Type | Default | Since | Status | 🔒 | Description |
 |---|---|---|---|---|---|---|

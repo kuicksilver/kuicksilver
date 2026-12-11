@@ -68,6 +68,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   counts and skips. Tests that read the guides declare them as inputs, so a guide-only change runs them again. A
   `deadline-sites.allow` verdict holds only for the code it judged (a hash of the function).
 
+- Server guides: the quickstart's dependencies had no SLF4J binding, so the server logged nothing; stopping on SIGTERM
+  (Ktor's shutdown hook, `shutdownGracePeriod` and `shutdownTimeout`, 1000 and 5000 ms by default) was not described,
+  and the text named `stop(500, 500)` as the default a running server gets. The guides now cover both, warn that an
+  engine-level identity turns `plainConnector { }` and `connector { }` into TLS ones, show TLS on 443 next to a
+  cleartext port, and map Netty's and CIO's settings in the migration page. The new snippets are compiled and run.
 - iOS guide: it presented the Swift package (`Kuicksilver.xcframework`) as a way to build a Swift-only app, which its
   API does not allow (no `@Throws`, inline builders, an unreadable body). The guide now opens with the choice between
   Apple's own HTTP stack and Kuicksilver, documents the Kotlin Multiplatform path only, and gains sections on the app

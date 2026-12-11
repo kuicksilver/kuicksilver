@@ -94,6 +94,22 @@ embeddedServer(Kuicksilver, configure = {
   fails the start ([Configuration file (EngineMain)](server-config-file.md)).
 - **Open UDP.** HTTP/3 needs the port open for UDP next to TCP, in the firewall, the security group and the container's
   port mappings ([Deploying the HTTP/3 server](deployment.md)).
+- **Settings, one by one:**
+
+  | Netty / CIO setting | Kuicksilver |
+  |---|---|
+  | `connectionGroupSize`, `workerGroupSize`, `callGroupSize` | not used: the engine runs on `Dispatchers.IO` |
+  | `shutdownGracePeriod`, `shutdownTimeout` | the same Ktor options and `ktor.deployment.*` keys ([Stopping on SIGTERM](server.md#stopping-on-sigterm)) |
+  | CIO `connectionIdleTimeoutSeconds` (`ktor.deployment.connectionIdleTimeoutSeconds`) | `tcp { idleTimeout }` (45 s), set from the same key by `EngineMain` |
+  | Netty `requestReadTimeoutSeconds` | `requestHeaderTimeout` (30 s) for the request head; a request body that sends nothing for `tcp { idleTimeout }` fails the handler's read |
+  | Netty `responseWriteTimeoutSeconds` | a response the client takes nothing of ends the connection after the longer of `tcp { idleTimeout }` and 5 minutes |
+  | Netty `maxInitialLineLength`, `maxHeaderSize` | `http1 { maxRequestLineSize }` (8 KiB), `http1 { maxRequestHeadSize }` (64 KiB) and `http1 { maxFieldLines }` (100); HTTP/2 and HTTP/3 have their own field-section limits ([configuration](configuration.md#configure--http1---)) |
+  | Netty `maxChunkSize` | not needed: bodies are streamed |
+  | Netty `enableHttp2` | `http2 { enabled }`, on by default on TLS connectors |
+  | Netty `enableH2c` | `plainConnector { h2c = H2cMode.WithHttp11 }` (experimental) |
+  | Netty `configureBootstrap`, `channelPipelineConfig` | none: there is no Netty underneath |
+  | Ktor's `connector { }` next to `sslConnector { }` | a `plainConnector { }` next to a `tlsConnector { }` with its own identity ([TLS on 443 and a cleartext port](server.md#tls-on-443-and-a-cleartext-port)) |
+
 - **What does not change:** the application, its routes and plugins (`StatusPages`, `CallLogging`, `WebSockets`,
   `ContentNegotiation`...). Ktor's engine contract tests run against Kuicksilver ([Ktor engines:
   Compatibility](ktor.md#compatibility)).

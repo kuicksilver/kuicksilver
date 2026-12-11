@@ -29,8 +29,13 @@ dependencies {
     implementation("io.kuicksilver:kuicksilver-ktor-client") // the client engine
     implementation("io.kuicksilver:kuicksilver-ktor-server") // the server engine
     implementation("io.ktor:ktor-server-core")
+    runtimeOnly("org.slf4j:slf4j-simple:2.0.17")             // the server's log, or your own SLF4J 2 binding (Logback, ...)
 }
 ```
+
+The server logs through Ktor's application log, which is SLF4J: without a binding on the class path SLF4J prints one
+"no providers" notice and the server logs nothing else, not "Responding at", not a failed certificate reload, not why
+HTTP/3 is not served. Unlike the client, the server has no standard-error fallback.
 
 Android, Kotlin Multiplatform with iOS and Kotlin/Native setups: [Install: Gradle](../install.md#gradle).
 
