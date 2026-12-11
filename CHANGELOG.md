@@ -25,6 +25,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   one client per process, the Network Security Config and debugging proxies, R8, ABIs, Android 7, checking HTTP/3), and
   troubleshooting entries for a missing ABI, refused cleartext, user CAs and a debug build's GC abort on Android 7. The
   manual keep rules list every block the AARs carry. compose-demo has a minified release build type.
+- `Kuicksilver.xcframework` can be code-signed at release (`tools/release/xcframework.sh`, identity in
+  `KSL_CODESIGN_IDENTITY`, `--require-signature`, `--dry-run`, `--sign-zip`), and `tools/verify/verify-release.sh` checks
+  on macOS that the signature seals the xcframework and was made with the pinned certificate (`SKIPPED` until the first
+  signed release publishes its fingerprint in `docs/verifying.md`).
 - HTTP/3: `Http3Endpoint.connect(remote, config: QuicClientConfig, settings)` and the same form of `connectEarly`
   take a whole QUIC client configuration, so its client options reach the connection: an HTTP/3 client can now keep
   and present NEW_TOKEN tokens (`QuicClientConfig.Builder.tokenStore`, RFC 9000 section 8.1.3) and skip a server's

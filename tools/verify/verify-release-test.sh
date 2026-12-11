@@ -160,6 +160,7 @@ t() { # [V=<version>] [ONLINE=1] [PINNED=1] [NOREBUILT=1] t <name> <expected exi
   local pats=(); while [ $# -gt 0 ] && [ "$1" != -- ]; do pats+=("$1"); shift; done; [ "${1:-}" = -- ] && shift
   (cd "$c" && eval "$setup") || { echo "FAIL $name: setup failed"; fail=$((fail+1)); return; }
   local env=(KSL_VERIFY_KEY="$tmp/test-key.asc" KSL_VERIFY_FPR="$fpr" KSL_VERIFY_REPO="$tmp/git")
+  [ -n "${XCFCERT:-}" ] && env+=(KSL_VERIFY_XCF_CERT="$XCFCERT")
   [ "${PINNED:-0}" = 1 ] && env=(-u KSL_VERIFY_KEY -u KSL_VERIFY_FPR KSL_VERIFY_REPO="$tmp/git")
   local mode=(--offline "$c/repo")
   [ "${ONLINE:-0}" = 1 ] && { mode=(); env+=(KSL_VERIFY_CENTRAL=https://central.invalid/maven2 KSL_VERIFY_GITHUB=https://github.invalid/dl
@@ -227,6 +228,28 @@ t "bundle that is one pretty-printed statement" 1 "statement $prov > $prov.st; m
 t "xcframework differs from the Swift package's checksum" 1 "printf 'other\\\\n' > $xcf; sign test $xcf" \
   '+^OK +signature +github/Kuicksilver.xcframework.zip' '+^DIFF +provenance +Kuicksilver.xcframework.zip' \
   '+^DIFF +swiftpm +kuicksilver-swift 9.9.9 +\(Package.swift names checksum [0-9a-f]{16}, github/Kuicksilver.xcframework.zip is'
+t "xcframework: no signing certificate pinned" 0 ':' '+^SKIPPED +codesign +github/Kuicksilver.xcframework.zip +\(no signing certificate pinned' '-^(OK|FAIL) +codesign'
+# the code signature (macOS: codesign), on stand-in xcframeworks signed ad hoc by tools/release/xcframework.sh --sign-zip:
+# no identity, no keychain. A signature with a certificate cannot be made here; docs/verifying.md has that check by hand
+if command -v codesign > /dev/null; then
+  cs="$tmp/cs"; mkdir -p "$cs/src/Kuicksilver.xcframework/ios-arm64/Kuicksilver.framework"
+  printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundlePackageType</key><string>XFWK</string><key>XCFrameworkFormatVersion</key><string>1.0</string></dict></plist>\n' \
+    > "$cs/src/Kuicksilver.xcframework/Info.plist"
+  printf 'stand-in\n' > "$cs/src/Kuicksilver.xcframework/ios-arm64/Kuicksilver.framework/Kuicksilver"
+  (cd "$cs/src" && zip -qr "$cs/unsigned.zip" Kuicksilver.xcframework)
+  KSL_CODESIGN_IDENTITY=- bash "$here/../release/xcframework.sh" --sign-zip "$cs/unsigned.zip" "$cs/adhoc.zip" 2> /dev/null \
+    || { echo "FAIL xcframework.sh --sign-zip could not sign ad hoc"; fail=$((fail+1)); }
+  mkdir -p "$cs/t" && (cd "$cs/t" && unzip -q "$cs/adhoc.zip" && printf 'changed\n' > Kuicksilver.xcframework/ios-arm64/Kuicksilver.framework/Kuicksilver \
+    && zip -qr "$cs/tampered.zip" Kuicksilver.xcframework)
+  pin=$(printf 'pinned' | (sha256sum 2>/dev/null || shasum -a 256) | cut -d' ' -f1)
+  XCFCERT=$pin t "xcframework: not a zip"   1 ':' '+^FAIL +codesign +github/Kuicksilver.xcframework.zip +\(not a zip'
+  XCFCERT=$pin t "xcframework: not signed"  1 "cp $cs/unsigned.zip $xcf" '+^FAIL +codesign +github/Kuicksilver.xcframework.zip +\(the code signature is missing or does not verify'
+  XCFCERT=$pin t "xcframework: signed ad hoc" 1 "cp $cs/adhoc.zip $xcf" '+^FAIL +codesign +github/Kuicksilver.xcframework.zip +\(signed ad hoc: no certificate'
+  XCFCERT=$pin t "xcframework: changed after signing" 1 "cp $cs/tampered.zip $xcf" '+^FAIL +codesign +github/Kuicksilver.xcframework.zip +\(the code signature is missing or does not verify'
+  XCFCERT=$pin t "xcframework: parent path entry" 1 "python3 -c 'import zipfile,sys; z=zipfile.ZipFile(sys.argv[1],\"w\"); z.writestr(\"../x\",\"x\")' $xcf" '+^FAIL +codesign +github/Kuicksilver.xcframework.zip +\(not a zip, or an absolute'
+else
+  echo "skip the xcframework code signature cases: codesign is macOS only"
+fi
 t "xcframework missing"                1 "rm $xcf $xcf.asc" \
   '+^FAIL +provenance +github/Kuicksilver.xcframework.zip +\(not on the GitHub release v9.9.9\)' '-swiftpm'
 t "Swift package not tagged 9.9.9"      1 "rm -r repo/swift" \

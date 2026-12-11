@@ -159,6 +159,32 @@ and commits are signed with the release key (in a clone of it: `git verify-tag 0
 or deleting a tag; but the check above does not rely on them: a changed `Package.swift` either names a zip with another
 SHA-256, which no longer matches the signed asset, or SwiftPM refuses the download.
 
+### The code signature of the xcframework
+
+Xcode checks the code signature of an xcframework it embeds (since Xcode 15) and shows who signed it. From 0.3.0
+`Kuicksilver.xcframework` is signed with `codesign` by the project's own, self-signed code signing certificate
+(`tools/release/xcframework.sh`, with the identity in `KSL_CODESIGN_IDENTITY`); it is not an Apple Developer ID, so Xcode
+lists the signature as self-signed and your app's own signature still covers the framework once it is embedded. The
+certificate's SHA-256 fingerprint (of its DER encoding):
+
+```
+SHA-256 of the xcframework signing certificate: not published yet (it comes with the first signed release)
+```
+
+`verify-release.sh` checks, on macOS, that the signature seals every file of the xcframework and that its certificate
+has this fingerprint; until the fingerprint is published the check reports `SKIPPED`. By hand:
+
+```
+unzip -q Kuicksilver.xcframework.zip
+codesign --verify --strict --verbose Kuicksilver.xcframework             # "valid on disk", "satisfies its Designated Requirement"
+codesign -d --extract-certificates=cert. Kuicksilver.xcframework        # cert.0 is the signing certificate
+shasum -a 256 cert.0                                                     # the fingerprint above
+```
+
+A signature carries the time it was made, and the signed zip is written again, so compare a rebuild of the tag
+(`tools/release/xcframework.sh <version>`, unsigned) with the release by its unpacked files, leaving
+`Kuicksilver.xcframework/_CodeSignature/` out: the zip bytes differ.
+
 ## Which native libraries are reproducible
 
 Every published artifact carries native code built from `kuicksilver-native/src/c` (the `ksl` shim) and a static

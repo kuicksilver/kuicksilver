@@ -13,7 +13,8 @@
 #      left out), and its source commit is the commit of the verified tag. From 0.3.0 the provenance is the in-toto bundle
 #      kuicksilver-<version>.intoto.jsonl, whose one DSSE envelope must also carry a good signature by the key over its
 #      PAE, and Kuicksilver.xcframework.zip is on the release, signed, a subject, and the file whose URL and checksum
-#      Package.swift of the Swift package kuicksilver/kuicksilver-swift names at its tag <version>; 0.2.1 and 0.2.x have the plain statement kuicksilver-<version>.intoto.json. From 0.2.1 their
+#      Package.swift of the Swift package kuicksilver/kuicksilver-swift names at its tag <version>, and (macOS, once a
+#      certificate is pinned below) whose code signature verifies and was made with the pinned certificate; 0.2.1 and 0.2.x have the plain statement kuicksilver-<version>.intoto.json. From 0.2.1 their
 #      absence fails; older releases have none (SKIPPED). No answer from GitHub fails for any version;
 #   3. rebuild: the verified tag is exported with git archive, OpenSSL is fetched and verified as the release does it
 #      (tools/openssl/fetch.sh), and the native libraries this host can build are built with the tag's own scripts and
@@ -47,7 +48,8 @@
 # Env: KSL_VERIFY_CENTRAL (https://repo1.maven.org/maven2), KSL_VERIFY_GITHUB
 #      (https://github.com/kuicksilver/kuicksilver/releases/download), KSL_VERIFY_SWIFT
 #      (https://raw.githubusercontent.com/kuicksilver/kuicksilver-swift), JOBS (OpenSSL make jobs, 4),
-#      KSL_VERIFY_KEY + KSL_VERIFY_FPR (another key) and KSL_VERIFY_REPO (another clone for the tag): for the tests only
+#      KSL_VERIFY_KEY + KSL_VERIFY_FPR (another key), KSL_VERIFY_XCF_CERT (another code signing certificate's SHA-256)
+#      and KSL_VERIFY_REPO (another clone for the tag): for the tests only
 #      (tools/verify/verify-release-test.sh); a warning says so on every run that sets them.
 # The script and the key file are those of your checkout: compare the fingerprint above with the one in README.md,
 # SECURITY.md and on a key server before trusting the result.
@@ -60,6 +62,9 @@ central="${KSL_VERIFY_CENTRAL:-https://repo1.maven.org/maven2}"; github="${KSL_V
 swift="${KSL_VERIFY_SWIFT:-https://raw.githubusercontent.com/kuicksilver/kuicksilver-swift}"   # <swift>/refs/tags/<tag>/Package.swift
 first_with_provenance=0.2.1   # docs/release.md, "Supply chain": every release from 0.2.1 has both files
 first_with_bundle=0.3.0       # from 0.3.0: kuicksilver-<v>.intoto.jsonl (DSSE envelope) and Kuicksilver.xcframework.zip
+# the SHA-256 of the DER certificate that signs Kuicksilver.xcframework (docs/verifying.md, "The iOS xcframework"); empty
+# until the release identity exists, and the check is then SKIPPED
+xcf_cert=""
 
 usage() { sed -n '4,/^set -uo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
 version=""; offline=""; rebuild=1; rebuilt=""; targets=""; drift=0; work=""
@@ -76,6 +81,9 @@ while [ $# -gt 0 ]; do case "$1" in
 esac; shift; done
 [ -n "$version" ] || { echo "usage: $0 <version> [--offline <dir>] [--no-rebuild] [--rebuilt <dir>] (see --help)" >&2; exit 2; }
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$ ]] || { echo "not a version: $version" >&2; exit 2; }
+if [ -n "${KSL_VERIFY_XCF_CERT:-}" ]; then
+  xcf_cert="$KSL_VERIFY_XCF_CERT"; echo "WARNING: KSL_VERIFY_XCF_CERT is set: the xcframework's certificate is checked against $xcf_cert (tests only)"
+fi
 if [ -n "${KSL_VERIFY_KEY:-}${KSL_VERIFY_FPR:-}" ]; then
   key="${KSL_VERIFY_KEY:?KSL_VERIFY_KEY with KSL_VERIFY_FPR}"; fpr="${KSL_VERIFY_FPR:?KSL_VERIFY_FPR with KSL_VERIFY_KEY}"
   echo "WARNING: KSL_VERIFY_KEY/KSL_VERIFY_FPR are set: checking against $fpr, NOT the Kuicksilver release key (tests only)"
@@ -344,6 +352,29 @@ PY
       if [ "$p_url" != "$want_url" ]; then res DIFF swiftpm "kuicksilver-swift $version" "Package.swift names ${p_url:-no url}, not $want_url"
       elif [ "$p_sum" = "$have" ]; then res OK swiftpm "kuicksilver-swift $version" "Package.swift names github/$xcf, checksum ${have:0:16}"
       else res DIFF swiftpm "kuicksilver-swift $version" "Package.swift names checksum ${p_sum:0:16}, github/$xcf is ${have:0:16}"; fi
+    fi
+  fi
+  # the code signature of the xcframework (tools/release/xcframework.sh): sealed, and made with the pinned certificate
+  if [ -n "$xcf" ] && [ -f "$ghd/$xcf" ]; then
+    if [ -z "$xcf_cert" ]; then res SKIPPED codesign "github/$xcf" "no signing certificate pinned in this script yet"
+    elif ! command -v codesign > /dev/null; then res SKIPPED codesign "github/$xcf" "codesign is macOS only"
+    elif unzip -Z1 "$ghd/$xcf" 2>/dev/null | grep -qE '(^/|(^|/)\.\.(/|$))' || ! unzip -Z1 "$ghd/$xcf" > /dev/null 2>&1; then
+      res FAIL codesign "github/$xcf" "not a zip, or an absolute or '..' entry: not extracted"
+    else
+      cs="$work/codesign"; rm -rf "$cs"; mkdir -p "$cs/x"
+      if ! unzip -q "$ghd/$xcf" -d "$cs/x" 2> "$work/logs/codesign.log" || [ ! -d "$cs/x/Kuicksilver.xcframework" ]; then
+        res FAIL codesign "github/$xcf" "no Kuicksilver.xcframework in it"
+      elif ! codesign --verify --strict "$cs/x/Kuicksilver.xcframework" >> "$work/logs/codesign.log" 2>&1; then
+        res FAIL codesign "github/$xcf" "the code signature is missing or does not verify (logs/codesign.log)"
+      else
+        (cd "$cs" && codesign -d --extract-certificates=cert. "$cs/x/Kuicksilver.xcframework" >> "$work/logs/codesign.log" 2>&1) || true
+        if [ ! -s "$cs/cert.0" ]; then res FAIL codesign "github/$xcf" "signed ad hoc: no certificate"
+        else
+          got=$( (sha256sum "$cs/cert.0" 2>/dev/null || shasum -a 256 "$cs/cert.0") | cut -d' ' -f1)
+          if [ "$got" = "$xcf_cert" ]; then res OK codesign "github/$xcf" "signed with certificate ${got:0:16}"
+          else res DIFF codesign "github/$xcf" "signed with certificate ${got:0:16}, not the pinned ${xcf_cert:0:16}"; fi
+        fi
+      fi
     fi
   fi
 fi
