@@ -13,8 +13,8 @@ without configuring anything. Every Kotlin block on this page compiles with no o
 ### 1. Add the dependencies
 
 You need Kotlin 2.3 or newer (Kotlin/Native: 2.4.x), JVM 17 or newer (Android: `minSdk` 24; iOS 15) and Ktor 3.6.x:
-another Ktor version fails when the engine is created ([Install: Supported Ktor
-versions](https://github.com/kuicksilver/kuicksilver/blob/main/docs/install.md#supported-ktor-versions)).
+on the JVM another Ktor version fails when the engine is created; on Android nothing checks it at run time, so hold Ktor
+at 3.6.x in the build ([Ktor: Supported Ktor versions](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/ktor.md#supported-ktor-versions)).
 
 **0.3.0 is the release in preparation and not published yet.** Its release candidate, **0.3.0-rc1**, is on Maven
 Central: until 0.3.0 is, use `0.3.0-rc1` as the BOM version in the block below. To build the library from a checkout
@@ -30,8 +30,13 @@ dependencies {
     implementation("io.kuicksilver:kuicksilver-ktor-client") // the client engine
     implementation("io.kuicksilver:kuicksilver-ktor-server") // the server engine
     implementation("io.ktor:ktor-server-core")
+    runtimeOnly("org.slf4j:slf4j-simple:2.0.17")             // the server's log, or your own SLF4J 2 binding (Logback, ...)
 }
 ```
+
+The server logs through Ktor's application log, which is SLF4J: without a binding on the class path SLF4J prints one
+"no providers" notice and the server logs nothing else, not "Responding at", not a failed certificate reload, not why
+HTTP/3 is not served. Unlike the client, the server has no standard-error fallback.
 
 Android, Kotlin Multiplatform with iOS and Kotlin/Native setups: [Install: Gradle](https://github.com/kuicksilver/kuicksilver/blob/main/docs/install.md#gradle).
 
@@ -475,9 +480,17 @@ major.minor is not supported even when it happens to link.
   `ktor-server-core`, `ktor-http-cio`, `ktor-network` and `ktor-io` (every artifact whose internals the engines use or
   whose code they adapt). On the JVM and Android the version is the `Implementation-Version` in the manifest of the jar
   that holds each class; when the major.minor is not 3.6, the engine fails with an `IllegalStateException` naming the
-  artifact, its version and the fix. Where no version can be read (Android after dexing, shaded or repackaged jars, classes from a directory) the check
-  passes silently.
-- **Opting out.** `-Dkuicksilver.ktor.versionCheck=false` (or `System.setProperty` before the engine is created) skips
+  artifact, its version and the fix. Where no version can be read (shaded or repackaged jars, classes from a directory)
+  the check passes silently, and so it does on every Android app: dexing drops the jars' manifests, so the check
+  never fires there.
+- **On Android, in the build.** Since nothing checks it at run time, hold Ktor at 3.6.x where the APK is built: a
+  library that pulls a newer Ktor wins Gradle's conflict resolution over `platform("io.ktor:ktor-bom:3.6.1")`, and the
+  app then fails later, in production, with `NoSuchMethodError` or `AbstractMethodError`.
+  `implementation(enforcedPlatform("io.ktor:ktor-bom:3.6.1"))` in place of `platform(...)` holds every `io.ktor` module
+  at 3.6.1 whatever another library asks for (check that library works with it); `./gradlew :app:dependencies
+  --configuration releaseRuntimeClasspath` shows which Ktor the APK gets.
+- **Opting out.** `-Dkuicksilver.ktor.versionCheck=false` (or `System.setProperty` before the engine is created, the
+  only way on Android, where the check never fires anyway) skips
   the check, for experts who verified their Ktor themselves; a mismatch then fails later, if at all, with
   `NoSuchMethodError` or `AbstractMethodError`.
 - **Kotlin/Native.** klibs are resolved when the binary is linked: a Ktor whose ABI differs fails the link (unresolved
@@ -627,14 +640,15 @@ val client = HttpClient(Kuicksilver) {
 ```
 
 A mobile app talking to its own API adds a handful of options, all stable but `migration`. `context` is the app's
-Android `Context`, `connectivity` the system's `ConnectivityManager` and `remoteConfig` your own remote configuration;
+Android `Context`, `connectivity` the system's `ConnectivityManager` (from the application context: the client lives as
+long as the process, so build it once in your `Application` or DI scope, never per Activity, which it would keep alive) and `remoteConfig` your own remote configuration;
 `followDefaultNetwork` is an Android-only extension (the iOS and macOS one takes no argument):
 
 ```kotlin
 @file:OptIn(ExperimentalKuicksilverApi::class)   // only for http3 { migration }
 import io.kuicksilver.ktor.client.followDefaultNetwork
 
-val connectivity = context.getSystemService(ConnectivityManager::class.java)
+val connectivity = context.applicationContext.getSystemService(ConnectivityManager::class.java)
 // guide:ktor:first-screen-mobile
 val client = HttpClient(Kuicksilver) {
     engine {
@@ -642,7 +656,7 @@ val client = HttpClient(Kuicksilver) {
         socketTimeout = 10.seconds                                                   // no progress this long fails the call
         http3 {
             hints = setOf(HostPort("api.example.com", 443))                         // HTTP/3 from the first request
-            altSvcStore = FileAltSvcStore(File(context.cacheDir, "alt-svc"))        // remember HTTP/3 across restarts
+            altSvcStore = FileAltSvcStore(File(context.filesDir, "altsvc.tsv"))     // remember HTTP/3 across restarts
             allowed = { remoteConfig.http3Enabled }                                  // remote kill switch
             migration = Http3ConnectionMigration.followDefaultNetwork(connectivity)  // Wi-Fi <-> LTE without a reset
         }
@@ -685,9 +699,15 @@ has it on its own. `HttpTimeout`'s value wins when set, for the client or for on
 
 - **Left alone by default:** WebSockets (the opening handshake is bounded by the connect timeout, the session by its
   pings), SSE (requests of Ktor's `SSE` plugin, and a `text/event-stream` response to a request whose `Accept` asked for
-  it) and WebTransport sessions. A per-request `timeout { socketTimeoutMillis = … }` still applies to WebSockets and SSE;
-  Ktor's client-wide `HttpTimeout` skips those requests. An event stream nobody asked for keeps the timeout: a server
-  cannot turn it off by its choice of `Content-Type`.
+  it) and WebTransport sessions. An event stream nobody asked for keeps the timeout: a server cannot turn it off by its
+  choice of `Content-Type`.
+- **`HttpTimeout`'s socket timeout reaches them, also the client-wide one:** Ktor's plugin copies a client-wide
+  `socketTimeoutMillis` to every request, WebSocket and SSE ones included (only its request timeout leaves them out), as
+  if each request had set it. An SSE session then fails with `SocketTimeoutException` once its events are further apart
+  than that; a WebSocket's opening handshake is bounded by it, a quiet WebSocket session is never cut. To keep a client-wide
+  socket timeout off quiet event streams, set it as `engine { socketTimeout }` instead of in `HttpTimeout`, or turn it
+  off on the session's request: `client.sse(url, request = { timeout { socketTimeoutMillis =
+  HttpTimeoutConfig.INFINITE_TIMEOUT_MS } }) { … }`.
 - **A long poll** whose server holds the answer longer than 10 s sets its own on the request:
   `timeout { socketTimeoutMillis = 60_000 }`.
 - **The connection's own watches** do not change it. QUIC's idle timeout (`http3 { quic { maxIdleTimeout } }`, 30 s) and
@@ -701,7 +721,7 @@ has it on its own. `HttpTimeout`'s value wins when set, for the client or for on
 
 ### Android and iOS
 
-- **Android.** `minSdk` 24; the AAR carries the native library for arm64-v8a, armeabi-v7a and x86_64, the `INTERNET`
+- **Android.** The whole setup on one page: [Android](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/android.md). `minSdk` 24; the AAR carries the native library for arm64-v8a, armeabi-v7a and x86_64, the `INTERNET`
   and `ACCESS_NETWORK_STATE` permissions (merged into your manifest) and its R8 rules (applied by R8 as consumer rules,
   nothing to add: [troubleshooting: Android](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/troubleshooting.md#android)). `http://` follows the app's Network Security
   Config, and so does the default trust (`TrustConfig.Platform`), its `<pin-set>` included; another `TrustConfig` does
@@ -711,9 +731,11 @@ has it on its own. `HttpTimeout`'s value wins when set, for the client or for on
   `FileAltSvcStore`. A runnable Android and iOS app that uses the client engine is
   [compose-demo](https://github.com/kuicksilver/kuicksilver/blob/main/samples/compose-demo/README.md): a Compose Multiplatform app (its `androidApp` and iOS targets)
   with a small server; its README says how to start the server and install the app on an emulator or a phone.
-- **iOS.** Through Kotlin Multiplatform (a static framework) or, without Kotlin, the Swift package: [iOS](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/ios.md). App
-  Transport Security does not apply to Kuicksilver's own sockets ([App Store](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/app-store.md)); `followDefaultNetwork()`
-  follows the default path as on Android.
+- **iOS.** Through Kotlin Multiplatform (a static framework), with Swift calling a Kotlin facade of yours; first decide
+  whether you need Kuicksilver there at all: [iOS](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/ios.md#do-you-need-kuicksilver-on-ios). App Transport Security does
+  not apply to Kuicksilver's own sockets ([App Store](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/app-store.md)); `followDefaultNetwork()` follows the default path
+  as on Android. What a suspension does to calls, pooled connections and the engine's socket:
+  [iOS: App lifecycle](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/ios.md#app-lifecycle).
 
 ### Closing the client
 
@@ -1508,7 +1530,7 @@ On Android:
 
 ```kotlin
 @file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
-val connectivity = context.getSystemService(ConnectivityManager::class.java)
+val connectivity = context.applicationContext.getSystemService(ConnectivityManager::class.java)
 // inside HttpClient(Kuicksilver) { engine { http3 { ... } } }:
 // guide:ktor:android-migration
 migration = Http3ConnectionMigration.followDefaultNetwork(connectivity)
@@ -1867,6 +1889,9 @@ server.start(wait = true)
   `0.0.0.0` where the host has no IPv6 (logged at Info); so does the deployment port of `EngineMain` without
   `ktor.deployment.host`. Ktor's own `connector { }` keeps Ktor's default, `0.0.0.0`, and so does an explicit
   `ktor.deployment.host = "0.0.0.0"`.
+- **A cleartext port next to TLS.** Because an engine-level identity makes every connector a TLS one, a
+  `plainConnector { port = 80 }` added for an HTTP-to-HTTPS redirect would speak TLS, and HTTP/3 with `Alt-Svc: h3=":80"`;
+  put the identity in the `tlsConnector`'s own `tls { }` instead ([below](#tls-on-443-and-a-cleartext-port)).
 - On the JVM, Ktor's `sslConnector(keyStore, alias, ...) {}` (and the `ktor.security.ssl.*` keys) is accepted: the key
   and chain under the alias become the identity, and a trust store makes client certificates required, as in Ktor's
   Netty and Jetty engines. Its `enabledProtocols` (`ktor.security.ssl.enabledProtocols`) choose the TLS versions:
@@ -2274,14 +2299,79 @@ as soon as they have: each HTTP/3
 connection closes with H3_NO_ERROR once its last response is acknowledged and read — the client closes it (a
 Kuicksilver client does), or the server a quarter of the grace period later (three seconds at most; at least four
 smoothed round trips). A browser or curl keeps an idle connection open, so that wait is what a stop takes with one
-connected; with the quarter, Ktor's default `stop(500, 500)` ends gracefully on a low-latency path (a few milliseconds of
+connected; with the quarter, `ApplicationEngine.stop()`'s defaults (500, 500) end gracefully on a low-latency path (a few milliseconds of
 RTT). Where the round trip is longer, the GOAWAY round (two RTTs, at least 50 ms), that wait and the QUIC closing period
 (three PTOs, RFC 9000 section 10.2) can exceed a short grace period: give it a second or more. At the end of the grace
 period the calls still running are cancelled and the connections left are closed with H3_NO_ERROR (TCP connections still
 writing a response are aborted instead of drained); the stop then waits for those calls to end, until `timeoutMillis`
-after it began at most. As in Ktor's CIO engine, `stop(500, 500)` leaves no time for that last step: the stop may return
+after it began at most. As in Ktor's CIO engine, a stop with the timeout equal to the grace period, as
+`ApplicationEngine.stop()`'s defaults (500, 500) are, leaves no time for that last step: the stop may return
 while the sockets cut at the grace deadline are still closing, so pass a `timeoutMillis` above the grace period where a
 restart binds the same port at once.
+
+#### Stopping on SIGTERM
+
+`embeddedServer(...).start(wait = true)` and `EngineMain` register Ktor's shutdown hook (on the JVM a
+`Runtime` shutdown hook; on Kotlin/Native a signal handler), so SIGTERM (`docker stop`, systemd, a Kubernetes rolling
+update) and Ctrl-C run `EmbeddedServer.stop()` with the engine configuration's `shutdownGracePeriod` and
+`shutdownTimeout`: 1000 ms and 5000 ms unless you set them. That is the graceful stop above; the engine raises
+`ApplicationStopPreparing` once it has stopped accepting. Set them in code or in `application.conf`:
+
+```kotlin
+// guide:ktor:stop-on-sigterm
+val server =
+    embeddedServer(Kuicksilver, configure = {
+        shutdownGracePeriod = 5_000 // ms the calls in flight get to finish
+        shutdownTimeout = 10_000 // ms the stop waits at most: above the grace period, see above
+        tlsConnector {
+            tls { this.identity = identity }
+            port = 443
+        }
+    }) {
+        routing { get("/") { call.respondText("ok") } }
+    }
+server.start(wait = true) // SIGTERM or Ctrl-C now stops it gracefully
+```
+
+```hocon
+ktor.deployment.shutdownGracePeriod = 5000
+ktor.deployment.shutdownTimeout = 10000
+```
+
+Keep the grace period below the time your orchestrator waits before it kills the process (Kubernetes
+`terminationGracePeriodSeconds`, 30 s by default; `docker stop`, 10 s), so the stop finishes before a SIGKILL. A load
+balancer that still sends new connections while the pod terminates sees them refused: a `preStop` delay of a few
+seconds before SIGTERM lets it notice first.
+
+### TLS on 443 and a cleartext port
+
+An HTTP-to-HTTPS redirect or an ACME HTTP-01 webroot needs a cleartext port next to the TLS one. Leave the engine's
+`tls { }` without an identity and give it to the `tlsConnector`: the plain connector then stays cleartext HTTP/1.1, and
+HTTP/3 and `Alt-Svc` belong to the TLS port alone. `reloadInterval` watches the connector's own `pemFiles` as it does the
+engine's.
+
+```kotlin
+val chain = "/etc/letsencrypt/live/example.com/fullchain.pem"
+val key = "/etc/letsencrypt/live/example.com/privkey.pem"
+// guide:ktor:tls-and-cleartext
+val server =
+    embeddedServer(Kuicksilver, configure = {
+        tlsConnector {
+            port = 443
+            tls {
+                pemFiles(chain, key)
+                reloadInterval = 1.hours
+            }
+        }
+        plainConnector { port = 80 } // cleartext: no identity in the engine's own tls { }
+    }) {
+        routing { get("/") { call.respondText("ok") } } // on port 80, a redirect to https (Ktor's HttpsRedirect)
+    }
+server.start(wait = true)
+```
+
+`EngineMain` with the `kuicksilver.tls.*` keys puts the identity at engine level, so its deployment port is the TLS
+one and no cleartext port can sit next to it there; use `embeddedServer` for this layout.
 
 ## Behind a proxy or load balancer
 
@@ -2530,6 +2620,7 @@ val internal = HttpClient(Kuicksilver) {
   and `IOException` for the file ([troubleshooting](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/troubleshooting.md#trustconfigfrompemfile-refuses-the-file)).
 - **Read once**, when you call it: a changed file is seen by the next client you build.
 - On Android, from a raw resource: `TrustConfig.fromPem(resources.openRawResource(R.raw.ca).reader().readText())`.
+- On iOS, from the app bundle: `TrustConfig.fromPemFile(NSBundle.mainBundle.pathForResource("ca", "pem")!!)`.
 - Pins on top: `tls { trust = TrustConfig.fromPemFile(path); pins { … } }` ([Certificate pinning](#certificate-pinning)).
 
 There is no `caFile()` option on the client: `fromPemFile` is the one way (the server's `tls { clientCaFile(path) }`
@@ -2602,7 +2693,8 @@ trust), which does not say what the chain has
   or none. A pin never replaces the name check or the chain's verification.
 - **The leaf's key by default.** `scope = PinScope.AnyInValidatedChain` inside `pins { }` (`io.kuicksilver.tls.PinScope`)
   lets a pin match any certificate of the validated chain (your intermediate CA's key, say), as OkHttp's pins do; the
-  default `PinScope.Leaf` is the strictest.
+  default `PinScope.Leaf` is the strictest. The scope holds for every pattern of the client: pinning an intermediate for
+  one host means `AnyInValidatedChain` for all of them, or a second `HttpClient` for that host.
 - **Connection coalescing** (`pool { coalescing }`) puts two hosts on one connection only when they have the same pins.
 - **Proxies.** The engine's pins never apply to the TLS to an `https://` proxy; `proxies { tls { pins { } } }` pins the
   proxy's own host ([Proxies](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/client-proxies.md#proxies)).
@@ -3244,9 +3336,17 @@ no route matches gets Ktor's 404, and one that another route answers with a 2xx 
 was accepted. The route checks the
 `origin` field first: `checkOrigin` refuses with 403, and its default, `sameHostOrigin`, admits the server's own
 origin and clients that send none (browsers always send one; pass your own check for a page served elsewhere). The
-server picks the first of the route's `protocols` the client offers. Then the session is accepted and the handler
+server picks the first of the route's `protocols` the client offers; when it offers none of them, or none at all (a
+browser without the `protocols` option), the session is still accepted, with `session.protocol == null`, and a route
+that needs a protocol closes such a session itself. Then the session is accepted and the handler
 runs; when it returns the session is closed with code 0, when it throws with `WEB_TRANSPORT_HANDLER_FAILED` (1) and
-an empty reason. With WebTransport flow control (on by default, see the [HTTP/3 guide](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/http3.md#webtransport-experimental))
+an empty reason. Closing resets every stream of the session still open, so a handler returns only once its work is
+done: the one below serves until the client closes the session (`session.closed`), one coroutine per stream, and a
+handler that returned right after its first stream would end the session and could reset that stream's echo before
+its bytes arrived. Once the session is over, `acceptBidi`, `acceptUni`, `receiveDatagram`, `sendDatagram` and `drain`
+throw `WebTransportException.SessionClosed`, `trySendDatagram` returns `Closed`, and a stream's reads and writes throw a
+`WebTransportException`: the loops below end on them rather than letting them escape the handler, which would count as
+a failed call. With WebTransport flow control (on by default, see the [HTTP/3 guide](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/http3.md#webtransport-experimental))
 a connection carries up to `http3 { webTransport { maxSessionsPerConnection } }` (4) sessions; one more, or one beyond the rate a
 connection takes new sessions at (a burst of 32, then 8 a second), is refused before any route runs. The engine raises the
 connection's receive window to `maxSessionsPerConnection x initialMaxData` (15 MiB with the defaults), so the server's
@@ -3265,10 +3365,27 @@ val server = embeddedServer(Kuicksilver, configure = {
 }) {
     routing {
         webTransport("/echo", protocols = listOf("echo-v1")) { session ->
-            val stream = session.acceptBidi()
-            stream.input.copyTo(stream.output)
-            stream.output.flushAndClose()
-        }                                          // returning closes the session with code 0
+            coroutineScope {
+                launch {
+                    try {
+                        while (true) {
+                            val stream = session.acceptBidi()      // the next stream the client opens
+                            launch {                               // one coroutine per stream
+                                try {
+                                    stream.input.copyTo(stream.output)
+                                    stream.output.flushAndClose()
+                                } catch (e: WebTransportException) {
+                                    // the client reset the stream, or the session ended
+                                }
+                            }
+                        }
+                    } catch (e: WebTransportException.SessionClosed) {
+                        // the session is over: no more streams
+                    }
+                }
+                session.closed.await()                     // serve until the client closes the session
+            }
+        }                                                  // returning closes the session with code 0
     }
 }
 ```
@@ -3277,6 +3394,46 @@ A whole application on this route and on the client's `webTransport` is
 [samples/webtransport-chat](https://github.com/kuicksilver/kuicksilver/blob/main/samples/webtransport-chat/README.md): a chat room with a bidirectional stream per
 member for the messages and datagrams for the typing indicators, its refusals as session close codes, and a test that
 runs the server and its clients in one JVM.
+
+#### From a browser
+
+A page talks to such a route with the browser's `WebTransport` API. What a browser asks of the server:
+
+- **A certificate it trusts.** A publicly trusted one, or for development `serverCertificateHashes` with the SHA-256 of a
+  certificate that is ECDSA (not RSA) and valid for at most 14 days; the hash covers the WebTransport sessions only, so
+  a page served by the same server needs its certificate warning accepted once as well.
+- **An origin the route admits.** Browsers always send `origin`: the default `sameHostOrigin` admits a page served by
+  this server; a page served elsewhere needs a `checkOrigin` of your own.
+- **Stream codes up to 255.** Chrome and Firefox negotiate draft-02, whose stream error codes are 8 bits
+  (`session.maxStreamErrorCode`); Safari negotiates draft-14 ([interop](https://github.com/kuicksilver/kuicksilver/blob/main/docs/spec/interop.md)).
+- **Datagrams through `createWritable()`** where the browser has it (Safari, the current W3C API), else through the
+  older `datagrams.writable` (Chrome, Firefox).
+
+The page side of the echo route above, taken from the page the browser checks below run (`wt/index.html` of the
+`kuicksilver-ktor-server` test resources is the whole page):
+
+```js
+// hash: base64 SHA-256 of the server's DER certificate, for development only (see above)
+const options = hash
+  ? { serverCertificateHashes: [{ algorithm: "sha-256", value: Uint8Array.from(atob(hash), (c) => c.charCodeAt(0)) }] }
+  : {};
+const wt = new WebTransport(`https://${location.host}/echo`, options);
+await wt.ready;
+
+// a bidirectional stream: write, close the writing side, read the echo to its end
+const stream = await wt.createBidirectionalStream();
+const writer = stream.writable.getWriter();
+await writer.write(new TextEncoder().encode("ping"));
+await writer.close();
+const reader = stream.readable.getReader();
+for (let r = await reader.read(); !r.done; r = await reader.read()) console.log(new TextDecoder().decode(r.value));
+
+// datagrams (the echo route above ignores them): createWritable() where it exists (Safari), datagrams.writable elsewhere
+const writable = typeof wt.datagrams.createWritable === "function" ? wt.datagrams.createWritable() : wt.datagrams.writable;
+await writable.getWriter().write(new Uint8Array([1, 2, 3]));
+
+wt.close({ closeCode: 0, reason: "done" });   // the route's session.closed completes, and its handler returns
+```
 
 A real browser is checked by `ChromeWebTransportTest` (`kuicksilver-ktor-server` jvmTest), which runs only on request
 and only with an installed Chrome or Chromium:
@@ -3353,7 +3510,7 @@ val stream = session.openBidi()
 stream.output.writeFully("ping".encodeToByteArray())
 stream.output.flushAndClose()
 println(stream.input.readBuffer().readString())
-session.close(0, "done")                           // the session's own connection closes with it
+session.close(0, "done")                           // the pooled connection stays for other sessions and requests
 ```
 
 ### Priorities (experimental)
@@ -4813,11 +4970,17 @@ import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.api.createClientPlugin
 import io.ktor.client.plugins.cache.HttpCache
 import io.ktor.client.plugins.cookies.HttpCookies
+import io.ktor.client.plugins.websocket.WebSockets
+import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
+import io.ktor.websocket.Frame
+import io.ktor.websocket.readText
 import io.kuicksilver.ktor.client.Kuicksilver
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 ```
@@ -4866,7 +5029,7 @@ Ktor throw for them. Create the client once and share it, as with OkHttp.
 | OkHttp | Kuicksilver and Ktor | Notes |
 |---|---|---|
 | `connectTimeout` | `HttpTimeout`'s `connectTimeoutMillis`, else `engine { connectTimeout }` | `HttpTimeout`'s wins when set; covers DNS, the pool wait, TCP and TLS or the QUIC handshake; 10 s by default, as OkHttp's |
-| `readTimeout`, `writeTimeout` | `engine { socketTimeout }`, or `HttpTimeout`'s `socketTimeoutMillis`, which wins | one inactivity timeout for both directions, 10 s by default, as OkHttp's; `null` for none; not applied to WebSocket sessions and SSE by default ([Timeouts](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/client.md#timeouts)) |
+| `readTimeout`, `writeTimeout` | `engine { socketTimeout }`, or `HttpTimeout`'s `socketTimeoutMillis`, which wins | one inactivity timeout for both directions, 10 s by default, as OkHttp's; `null` for none; `engine { socketTimeout }` leaves WebSocket and SSE sessions alone, while `HttpTimeout`'s, even client-wide, also cuts an SSE session whose events are further apart ([Timeouts](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/client.md#timeouts)) |
 | `callTimeout` | `HttpTimeout`'s `requestTimeoutMillis`, or `withTimeout { }` around the call | `requestTimeoutMillis` holds for each request sent (a redirect or a retry starts it again); OkHttp's covers the whole call, as `withTimeout` does |
 | `connectionSpecs` (TLS versions, suites) | `engine { tls { versions; cipherSuites } }` | TLS 1.2 and 1.3 by default, as OkHttp's; TLS 1.2 only with ECDHE key exchange and AEAD suites (OkHttp's default also takes some CBC suites); `versions = TlsVersions.Tls13` for TLS 1.3 only (the default is `TlsVersions.Tls12And13`); HTTP/3 is always TLS 1.3 |
 | `certificatePinner` | `tls { pins { add("api.example.com", pin1, pin2) } }` | the same patterns (`*.`, `**.`) and `sha256/<base64>` text, per host; see [Certificate pinning](#certificate-pinning) for the differences |
@@ -4910,6 +5073,10 @@ enough, and the pins hold for HTTP/3 and the TCP fallback alike. The differences
 - **The leaf's key by default.** OkHttp accepts a pin that matches any certificate of the chain; Kuicksilver matches the
   server's own certificate unless `scope = PinScope.AnyInValidatedChain` is set inside `pins { }`
   (`io.kuicksilver.tls.PinScope`), which gives OkHttp's behaviour (your intermediate CA's key, say).
+- **One scope for every pattern of the client.** An OkHttp pinner that pins `api.example.com` to its leaf keys and
+  `*.cdn.example.com` to the CDN's intermediate does not map one to one: with the default `Leaf` the intermediate pin
+  never matches and the CDN fails with `PinMismatch`, and `AnyInValidatedChain` relaxes `api.example.com` too. Keep the
+  leaf pins strict with a second `HttpClient` for the hosts pinned to an intermediate.
 - **`sha1/` pins are refused** when the client is built; use the `sha256/` pin of the same key (OkHttp's failure message
   lists both).
 - **A request to `api.example.com.`** (with the trailing dot) is pinned as `api.example.com`; OkHttp would not pin it.
@@ -4919,6 +5086,59 @@ enough, and the pins hold for HTTP/3 and the TCP fallback alike. The differences
 The chain is still verified against `trust`, the pins come on top ([Certificate pinning](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/engine-tls.md#certificate-pinning)).
 Pin a backup key you hold offline, or a key change locks the app out until it is updated. `TrustConfig.Pinned` pins
 every host of a client instead; it cannot be combined with `pins { }`.
+
+### WebSockets
+
+OkHttp's `newWebSocket(request, listener)` and its callbacks become one suspending block in a coroutine of yours: the
+callbacks are points in that block, and Ktor answers the server's Close itself.
+
+```kotlin
+// guide:okhttp:websocket
+val client = HttpClient(Kuicksilver) { install(WebSockets) }
+val session =
+    scope.launch {
+        // newWebSocket(request, listener): the session is a coroutine; session.cancel() is the socket's cancel()
+        client.webSocket("wss://api.example.com/feed") {
+            // onOpen: the block runs once the handshake is done
+            send(Frame.Text("hello")) // send(text): suspends while the frame waits, never returns false
+            for (frame in incoming) {
+                // onMessage, one frame at a time
+                if (frame is Frame.Text) println(frame.readText())
+            }
+            println(closeReason.await()) // onClosing and onClosed: Ktor has answered the server's Close
+        } // onFailure: the exception webSocket() throws
+    }
+```
+
+What else changes:
+
+- **The protocol.** A WebSocket goes over HTTP/1.1 `Upgrade` as with OkHttp, but over HTTP/2 (RFC 8441) or HTTP/3 (RFC
+  9220) when a connection to the origin already allows it: a proxy or load balancer that only knew HTTP/1.1 upgrades
+  then sees an Extended CONNECT ([Which protocol a client WebSocket takes](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/realtime.md#which-protocol-a-client-websocket-takes-and-how-it-closes)).
+- **Message size.** An incoming message larger than `engine { webSockets { maxMessageSize } }` (16 MiB) fails the
+  session; OkHttp has no such limit.
+- **Timeouts and pings.** The handshake is bounded by the connect timeout (twice: the connection, then the answer); a
+  quiet session is never cut by the socket timeout ([Timeouts](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/client.md#timeouts)). OkHttp's `pingInterval` is
+  `install(WebSockets) { pingIntervalMillis = 20_000 }`, off by default as OkHttp's is.
+- **Failures** arrive as the exception `webSocket()` throws, and a closed session's reason in `closeReason`; the error
+  types are in [Errors](#errors).
+
+### Errors
+
+`catch` blocks written for OkHttp compile after the migration and silently stop matching. What Kuicksilver and Ktor
+throw instead:
+
+| OkHttp | Kuicksilver / Ktor |
+|---|---|
+| `SSLPeerUnverifiedException` (pin mismatch) | `TlsException.Verify` whose `reason` is `VerifyReason.PinMismatch` (an `SSLException` on the JVM and Android); over HTTP/3 with a TCP fallback the TCP failure is thrown with the QUIC one in `suppressed` |
+| `SSLHandshakeException` (an untrusted certificate, a wrong host name) | `TlsException.Verify` with its `VerifyReason`; other handshake failures `TlsException.Protocol` or `TlsException.AlertReceived` ([troubleshooting](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/troubleshooting.md)) |
+| `SocketTimeoutException` from `connectTimeout` | `ConnectTimeoutException` (Ktor's, `io.ktor.client.network.sockets`) |
+| `SocketTimeoutException` from `readTimeout` / `writeTimeout` | `SocketTimeoutException` (Ktor's, `io.ktor.client.network.sockets`) |
+| `InterruptedIOException` from `callTimeout` | `HttpRequestTimeoutException` (Ktor's `HttpTimeout`), or `TimeoutCancellationException` from your own `withTimeout` |
+| `IOException` for a failed call | `IOException` still: Kuicksilver's own failures (`QuicException`, `Http3Exception`, `Http2Exception`, `TlsException`) are `IOException`s |
+
+`response.kuicksilverDiagnostics` and `Throwable.kuicksilverDiagnostics` (experimental) say over which transport a call
+failed and why ([troubleshooting](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/troubleshooting.md#a-ktor-client-call-failed-over-which-transport)).
 
 ### What is different
 
@@ -5045,6 +5265,22 @@ embeddedServer(Kuicksilver, configure = {
   fails the start ([Configuration file (EngineMain)](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/server-config-file.md)).
 - **Open UDP.** HTTP/3 needs the port open for UDP next to TCP, in the firewall, the security group and the container's
   port mappings ([Deploying the HTTP/3 server](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/deployment.md)).
+- **Settings, one by one:**
+
+  | Netty / CIO setting | Kuicksilver |
+  |---|---|
+  | `connectionGroupSize`, `workerGroupSize`, `callGroupSize` | not used: the engine runs on `Dispatchers.IO` |
+  | `shutdownGracePeriod`, `shutdownTimeout` | the same Ktor options and `ktor.deployment.*` keys ([Stopping on SIGTERM](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/server.md#stopping-on-sigterm)) |
+  | CIO `connectionIdleTimeoutSeconds` (`ktor.deployment.connectionIdleTimeoutSeconds`) | `tcp { idleTimeout }` (45 s), set from the same key by `EngineMain` |
+  | Netty `requestReadTimeoutSeconds` | `requestHeaderTimeout` (30 s) for the request head; a request body that sends nothing for `tcp { idleTimeout }` fails the handler's read |
+  | Netty `responseWriteTimeoutSeconds` | a response the client takes nothing of ends the connection after the longer of `tcp { idleTimeout }` and 5 minutes |
+  | Netty `maxInitialLineLength`, `maxHeaderSize` | `http1 { maxRequestLineSize }` (8 KiB), `http1 { maxRequestHeadSize }` (64 KiB) and `http1 { maxFieldLines }` (100); HTTP/2 and HTTP/3 have their own field-section limits ([configuration](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/configuration.md#configure--http1---)) |
+  | Netty `maxChunkSize` | not needed: bodies are streamed |
+  | Netty `enableHttp2` | `http2 { enabled }`, on by default on TLS connectors |
+  | Netty `enableH2c` | `plainConnector { h2c = H2cMode.WithHttp11 }` (experimental) |
+  | Netty `configureBootstrap`, `channelPipelineConfig` | none: there is no Netty underneath |
+  | Ktor's `connector { }` next to `sslConnector { }` | a `plainConnector { }` next to a `tlsConnector { }` with its own identity ([TLS on 443 and a cleartext port](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/server.md#tls-on-443-and-a-cleartext-port)) |
+
 - **What does not change:** the application, its routes and plugins (`StatusPages`, `CallLogging`, `WebSockets`,
   `ContentNegotiation`...). Ktor's engine contract tests run against Kuicksilver ([Ktor engines:
   Compatibility](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/ktor.md#compatibility)).
@@ -5142,9 +5378,9 @@ HTTP/1.1) and HTTP/3 follows once the server announced it with `Alt-Svc`.
 | Option | Type | Default | Status | What it is for |
 |---|---|---|---|---|
 | `engine { connectTimeout }` | `Duration` | 10 s | stable | the connect timeout (TCP + TLS, or the QUIC handshake) when `HttpTimeout` sets none |
-| `engine { socketTimeout }` | `Duration?` | 10 s | stable | the time without progress on a call, in either direction, when `HttpTimeout` sets none (OkHttp's read and write timeouts); `null` for none |
+| `engine { socketTimeout }` | `Duration?` | 10 s | stable | the time without progress on a call, in either direction, when `HttpTimeout` sets none (OkHttp's read and write timeouts); `null` for none; leaves WebSocket and SSE sessions alone, while `HttpTimeout`'s value, even a client-wide one, cuts a quiet SSE session ([Timeouts](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/client.md#timeouts)) |
 | `engine { http3 { hints } }` | `Set<HostPort>` | empty | stable | your own API's origins: HTTP/3 from their first request |
-| `engine { http3 { altSvcStore } }` | `AltSvcStore` | in memory | stable | `FileAltSvcStore(File(context.cacheDir, "alt-svc"))` remembers HTTP/3 across restarts |
+| `engine { http3 { altSvcStore } }` | `AltSvcStore` | in memory | stable | `FileAltSvcStore(File(context.filesDir, "altsvc.tsv"))` remembers HTTP/3 across restarts |
 | `engine { http3 { allowed } }` | `() -> Boolean` | `{ true }` | stable | a remote kill switch for HTTP/3 |
 | `engine { http3 { enabled } }` | `Boolean` | `true` | stable | `false`: TCP only |
 | `engine { http3 { discovery } }` | `Http3Discovery` | `Auto` | stable | `Preferred` tries HTTP/3 first for every origin, `H3Only` never uses TCP |
@@ -5494,7 +5730,11 @@ does not set is the engine's, and an identity or a trust set there replaces the 
 
 #### `configure { plainConnector { } }`
 
-`KuicksilverPlainConnector.Builder`: Ktor's `connector { }` with the options below.
+`KuicksilverPlainConnector.Builder`: Ktor's `connector { }` with the options below. **Plain only while the engine's
+`tls { }` has no identity:** with `identity` or `pemFiles(…)` there, the engine serves `plainConnector { }` and Ktor's
+`connector { }` with TLS, HTTP/3 on the same UDP port and `Alt-Svc`, as it does every connector. For TLS on one port and
+cleartext on another (an HTTP-to-HTTPS redirect, an ACME HTTP-01 challenge), give the identity to the `tlsConnector`
+alone: [Server: TLS on 443 and a cleartext port](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/server.md#tls-on-443-and-a-cleartext-port).
 
 | Option | Type | Default | Since | Status | 🔒 | Description |
 |---|---|---|---|---|---|---|
@@ -6368,6 +6608,30 @@ Search this page for the exact text or code you see; the table sends you to the 
 | the warning "QUIC per-IP limit (<n>) reached for <address>; …" | [the per-IP limit](#quic-per-ip-limit-reached) |
 | the client's warning "HTTP/3 to <origin> failed (<reason>); using TCP for <duration>. See response.kuicksilverDiagnostics" | [the client never uses HTTP/3](#the-ktor-client-never-uses-http3-or-stops-using-it) |
 | the server's error "accepting ended, the listener is closed", "accepting ended by a cancellation not the server's", "accepting failed", "the TCP selector died"; one TCP port refuses connections while the others work; the client's error "the TCP selector died" | [a TCP connector stops accepting](#a-tcp-connector-stops-accepting) |
+| `unrecognized_name`, `missing_extension` or `internal_error` from a server with an `sniSelector` | [SNI selector failures](#the-handshake-fails-with-unrecognized_name-missing_extension-or-internal_error-server-with-an-sniselector) |
+| `TlsException.Protocol` (with `openSslCode`), `TlsException.AlertReceived` | [other TLS failures](#the-handshake-fails-with-tlsexceptionprotocol-or-alertreceived) |
+| `TlsException.Config`, `QuicClientConfig` or `QuicServerConfig` cannot be built | [configuration cannot be built](#quicclientconfig-or-quicserverconfig-cannot-be-built) |
+| `"Idle timeout after 30s"` | [idle timeout](#idle-timeout-after-30s) |
+| `StatelessReset`, `ApplicationClosed` | [stateless reset or application close](#statelessreset-or-applicationclosed) |
+| `TransportClosed` with `PROTOCOL_VIOLATION`, `FRAME_ENCODING_ERROR` or another protocol error | [protocol errors](#transportclosed-with-a-protocol-error) |
+| `PathValidationException`, `MigrationRefusedException` from `migrate` or `addPath` | [`migrate` throws](#migrate-throws-pathvalidationexception) |
+| `NetworkMigrator` reports `Failed` or `SourceFailed` | [the migrator fails](#networkmigrator-reports-failed-or-sourcefailed) |
+| `PathEvent.SocketLost` after an iOS app comes back from the background | [iOS socket lost](#patheventsocketlost-after-an-ios-app-comes-back) |
+| transfers that stall over a VPN or tunnel | [MTU black hole](#transfers-stall-over-a-vpn-or-tunnel-mtu-black-hole) |
+| throughput far below the link | [throughput](#throughput-is-far-below-the-link) |
+| the accelerated socket (GSO/GRO, USO/URO) not used | [the accelerated socket](#the-accelerated-socket-is-not-used) |
+| a QUIC-LB configuration refused | [QUIC-LB](#a-quic-lb-configuration-is-refused) |
+| `UnsupportedOperationException` for `loops > 1`; datagrams lost with `loops > 1` on macOS or Windows | [`loops > 1`](#unsupportedoperationexception-for-loops--1) and [lost datagrams](#datagrams-lost-with-loops--1-on-macos-or-windows) |
+| something that happens on one OS only: Windows, macOS and iOS, Android (ABIs, cleartext, R8, API 24 and 25) | [Windows](#windows), [macOS and iOS](#macos-and-ios), [Android](#android) |
+| Linux on musl (Alpine), `NoLibraryForPlatform` | [musl and Alpine](#the-native-library-does-not-load-on-alpine-or-another-musl-linux) |
+| the engine does not start: a Ktor version error | [Ktor version](#the-engine-fails-to-start-with-a-ktor-version-error) |
+| QUIC misbehaves in production only | [QUIC in production](#quic-misbehaves-in-production) |
+| requests go through a proxy, or not, unexpectedly; `ProxyException`, `ProxyTlsException` | [proxy selection](#requests-go-through-a-proxy-or-not-unexpectedly) and [`ProxyTlsException`](#requests-through-an-https-or-connect-udp-proxy-fail-with-proxytlsexception) |
+| `H3Only` requests time out | [`H3Only` timeouts](#h3only-requests-time-out) |
+| a chunked body fails with "Whitespace before the end of a chunk size line" | [chunk size lines](#a-chunked-body-fails-with-whitespace-before-the-end-of-a-chunk-size-line) |
+| `RequestBodyConsumedException` | [`RequestBodyConsumedException`](#requestbodyconsumedexception) |
+| the server serves HTTP/1.1 or HTTP/2 but no HTTP/3 | [no HTTP/3 from the server](#the-server-serves-http11-or-http2-but-no-http3) |
+| any other exception type of Kuicksilver | [Exception types](#exception-types) |
 
 ### Getting more information
 
@@ -6519,6 +6783,21 @@ is built: `TlsException.Config` "invalid TLS configuration: <native message>", t
 certificates for TrustConfig.Platform; searched <paths>; install ca-certificates, set SSL_CERT_FILE or SSL_CERT_DIR, or
 use AnchoredCa". When `SSL_CERT_FILE` or
 `SSL_CERT_DIR` is set, only those are searched ([TLS: Linux trust store](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/tls.md#linux-trust-store)).
+
+#### The handshake fails with `TlsException.Protocol` or `AlertReceived`
+
+`TlsException.Protocol` is a TLS failure that is neither a certificate nor a configuration problem: OpenSSL (or the
+library's own TLS code) refused something in the handshake or a record. Its `openSslCode` is `(lib shl 16) or reason`
+when OpenSSL gave one; the message carries OpenSSL's text. `TlsException.AlertReceived` means the peer sent a fatal
+alert: the peer refused, and its own log says why. Common causes:
+
+- No common cipher suite, group or signature algorithm: the client offers TLS 1.3, and TLS 1.2 only with ECDHE and AEAD
+  suites ([a server that speaks TLS 1.2 only](#the-client-cannot-connect-to-a-server-that-speaks-tls-12-only)).
+- Something between client and server that rewrites or cuts TLS (a middlebox, a proxy that is not a CONNECT proxy).
+- A certificate or key the peer cannot use (a key type or curve it does not support).
+
+Turn on the `Debug` logger and look at the handshake lines, or capture the handshake with key logging
+([Getting more information](#getting-more-information)).
 
 #### The handshake fails with an ALPN mismatch
 
@@ -6828,8 +7107,11 @@ Code shrinking (R8, `isMinifyEnabled` or `optimization { enable = true }`): `lib
 of `io.kuicksilver.native.KslNative` and the field `PacketBuffer.buffer` by name, so R8 must neither remove nor rename
 them. The `kuicksilver-native` AAR carries these rules as `proguard.txt`, and R8 applies them without any setup (since
 0.2.1; with 0.2.0 a minified release build failed to load the library, `KslLoader.availability()` answered
-`Unavailable` with `LoadFailed`, while debug builds worked). Add them to the app's own rules only if the build ignores
-consumer rules from dependencies:
+`Unavailable` with `LoadFailed`, while debug builds worked). A build that ignores consumer rules from dependencies
+copies the `proguard.txt` of every `io.kuicksilver` AAR into its own rules, verbatim. As of 0.3.0 they are the two
+blocks below (`kuicksilver-native`: the JNI names), the `ServiceLoader` rule further down (`kuicksilver-ktor-client`),
+and four blocks that keep helpers out of R8's inlining, so that no loop Android 7 (API 24 and 25) can deoptimize into
+a GC abort comes back ([ART 7 loops](https://github.com/kuicksilver/kuicksilver/blob/main/docs/spec/art7-deopt-loops.md); they matter only there, not on the JVM):
 
 ```proguard
 -keep,includedescriptorclasses class io.kuicksilver.native.KslNative {
@@ -6840,8 +7122,29 @@ consumer rules from dependencies:
 }
 ```
 
-A JVM application that shrinks its jar (ProGuard in a Compose Desktop release build, R8 for a server) needs the same
-rules. The `kuicksilver-native` jar carries them as `META-INF/proguard/kuicksilver-native.pro`, which R8 reads by
+The four Android 7 blocks (`kuicksilver-quic`, then `kuicksilver-ktor-client`):
+
+```proguard
+-keepclassmembers,allowobfuscation,allowshrinking class io.kuicksilver.quic.qlog.AsyncQlogSink {
+    private void perform(...);
+    private void closeLive(...);
+}
+-keepclassmembers,allowobfuscation,allowshrinking class io.kuicksilver.ktor.client.KuicksilverEngine {
+    private *** takeAltSvcFrames();
+    private *** learnAltSvcFrameBatch(...);
+    private *** finishAltSvcFrames(...);
+}
+-keepclassmembers,allowobfuscation,allowshrinking class io.kuicksilver.ktor.client.EngineEvents {
+    *** deliver(...);
+}
+-keepclassmembers,allowobfuscation,allowshrinking class io.kuicksilver.ktor.client.h3.H3PoolKt {
+    *** h3FailureFacts(...);
+    *** h3RequestMark(...);
+}
+```
+
+A JVM application that shrinks its jar (ProGuard in a Compose Desktop release build, R8 for a server) needs the JNI and
+`ServiceLoader` rules, not the Android 7 blocks. The `kuicksilver-native` jar carries them as `META-INF/proguard/kuicksilver-native.pro`, which R8 reads by
 itself; with ProGuard, add the lines above to its configuration unless your setup applies rules embedded in jars.
 
 The Ktor client engine is found by `HttpClient()` (without an engine argument) through `ServiceLoader`, which creates
@@ -6856,7 +7159,31 @@ none. With ProGuard, or a build that ignores embedded rules, add:
 }
 ```
 
+Other Android failures ([Android](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/android.md) has the setup):
+
+- **`KslException.NativeLoad` because the system loader cannot find `libksl.so`** (`NoLibraryForPlatform`): the APK has no `libksl.so` for the
+  device's ABI. The AAR ships `arm64-v8a`, `armeabi-v7a` and `x86_64`; there is none for 32-bit `x86` (use an `x86_64`
+  or `arm64` emulator image), and an `abiFilters` or ABI split can drop a shipped one. `LoadFailed` on Android carries
+  the `dlopen` text.
+- **An `http://` request fails** although the server answers: the app's Network Security Config does not permit
+  cleartext to that host (with `targetSdk` 28 and up nothing is permitted by default). Permit the host in the Network
+  Security Config, or use `https://`.
+- **A user-installed CA (a debugging proxy's) is not trusted:** Android trusts user CAs only where the Network Security
+  Config says so, typically in `<debug-overrides>`, and only with the default `TrustConfig.Platform`; another
+  `TrustConfig` ignores the Network Security Config.
+- **A native abort in the GC on Android 7.0 or 7.1** (ART's log says it tried to mark an object not contained by any
+  space) in a debug build:
+  ART 7 deoptimizes loops of the debug dex that the release dex does not have. Test API 24 and 25 with a release build
+  ([Android: Android 7.0 and 7.1](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/android.md#android-70-and-71-api-24-and-25)); report an abort that a release build
+  shows.
+
 ### Native library
+
+#### The native library does not load on Alpine or another musl Linux
+
+The JVM jar's Linux libraries are built against glibc 2.17 (manylinux2014); musl is not supported, so on Alpine the
+library is not found or does not load (`NoLibraryForPlatform`, or `NativeLoad` with a linker error). Use a glibc base
+image (Debian or Ubuntu slim, Red Hat UBI, distroless `java` images) ([Platforms](https://github.com/kuicksilver/kuicksilver/blob/main/docs/stability.md#platforms)).
 
 #### `KslException.NativeLoad` or `KslLoader.availability()` is `Unavailable`
 
@@ -6895,6 +7222,35 @@ logging framework provides a `System.LoggerFinder` (for example through an SLF4J
   junction", "keeps group/other permissions for <names>"): Windows, a `-Dkuicksilver.native.workdir` that is not private
   to this user. Point it at a directory of your own.
 
+### Exception types
+
+Every exception type of Kuicksilver, and where this page or the guides cover it. All of them but `KslException`'s
+`KslException` (a `RuntimeException`), `MigrationRefusedException` and `PathValidationException` (both
+`IllegalStateException`s) are `IOException`s.
+
+| Type | What it means | Entry |
+|---|---|---|
+| `TlsException.Verify`, `.Config`, `.Protocol`, `.AlertReceived` | the certificate check, a TLS configuration, a TLS protocol failure, the peer's alert | [certificate errors](#the-handshake-fails-with-a-certificate-error), [configuration](#quicclientconfig-or-quicserverconfig-cannot-be-built), [other TLS failures](#the-handshake-fails-with-tlsexceptionprotocol-or-alertreceived) |
+| `TlsException.EchRejected` | the server rejected Encrypted Client Hello; its `retryConfigs` are for one retry on a new connection | [Encrypted Client Hello](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/engine-tls.md#encrypted-client-hello-experimental) |
+| `PacketProtectionException` | a QUIC packet whose authentication tag did not verify; the transport discards the packet (`PacketProtection.kt`), an application never sees it | none needed |
+| `QuicException.ConnectionLost`, `TransportClosed`, `StatelessReset`, `ApplicationClosed` | the connection ended | [Connections that end](#connections-that-end) |
+| `QuicException.Stopped` | the peer sent STOP_SENDING on a stream (`code` is its application code), or this side stopped reading | [QUIC](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/quic.md) |
+| `QuicException.DatagramTooLarge`, `DatagramUnsupported` | `sendDatagram` above `maxDatagramSize`, or on a connection where one side turned datagrams off | [QUIC](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/quic.md) |
+| `QuicException.EndpointClosing` | `connect` or `accept` after the endpoint's `close()` | [QUIC](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/quic.md) |
+| `QuicException.DontFragmentUnavailable`, `QuicStalledException` | QUIC unusable on this socket; a stalled connection | [Don't Fragment](#quic-is-not-used-dontfragmentunavailable), [stalled](#calls-fail-with-quicstalledexception-or-fall-back-with-quicstalled) |
+| `MigrationRefusedException`, `PathValidationException` | a new path refused before anything was sent; a path that did not validate | [`migrate` throws](#migrate-throws-pathvalidationexception) |
+| `Http3Exception.RequestNotProcessed` | the server did not process the request (GOAWAY, H3_REQUEST_REJECTED); safe to send again on a new connection | [HTTP/3](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/http3.md) |
+| `Http3Exception.MessageError` | a malformed message: the stream was reset with H3_MESSAGE_ERROR, the connection lives on | [HTTP/3](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/http3.md) |
+| `Http3Exception.Qpack`, `Settings`, `ConnectRejected` | a QPACK error (the connection closes); a setting the operation needs is missing; an Extended CONNECT answered with a non-2xx `status` | [HTTP/3](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/http3.md) |
+| `Http2Exception`, `Http11RequiredException` | HTTP/2 failures | [HTTP/2 failures](#calls-over-http2-fail-or-a-server-misbehaves-with-http2) |
+| `WebTransportException.SessionClosed` | the session is over (either side closed it, its CONNECT stream ended, or the connection was lost); `session.closed` says how | [Realtime: WebTransport](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/realtime.md) |
+| `WebTransportException.StreamReset`, `StreamStopped` | the peer reset a stream or asked to stop sending; `code` is null for a code outside the WebTransport range or above 255 on draft-02 | [Realtime: WebTransport](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/realtime.md) |
+| `WebTransportException.Alpn`, `ConnectionFull`, `FlowControl`, `Timeout` | the server chose a protocol not offered; no room for one more session on the connection (another connection can take it); the peer broke flow control; a handshake step had no answer within ten seconds | [Realtime: WebTransport](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/realtime.md) |
+| `ConnectionEndedException` (`PeerClosed`, `PeerUnresponsive`, `LocalClose`) | the TCP connection under an HTTP/1.1 or HTTP/2 exchange ended, and who ended it | [Who ended the connection](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/observability.md#who-ended-the-connection) |
+| `WebSocketFrameCutException` | a WebSocket's writer stopped inside a frame (a cancelled session): the transport is reset, never closed in order | [Realtime](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/realtime.md) |
+| `ProxyException`, `ProxyTlsException` | a proxy refused or failed the connection (`replyCode`: the SOCKS5 reply or the CONNECT status); TLS to an `https://` proxy failed | [proxies](#requests-go-through-a-proxy-or-not-unexpectedly) |
+| `KslException.NativeLoad`; `KslError` | the native library did not load; `KslError` is the native error snapshot an exception's message is built from | [native library](#kslexceptionnativeload-or-kslloaderavailability-is-unavailable) |
+
 ### Ktor engines
 
 #### The engine fails to start with a Ktor version error
@@ -6904,7 +7260,9 @@ logging framework provides a `System.LoggerFinder` (for example through an SLF4J
 `ktor-websockets`; starting the server checks `ktor-server-core`, `ktor-http-cio`, `ktor-network` and `ktor-io`. Align every `io.ktor` dependency to 3.6.x, best with
 `platform("io.ktor:ktor-bom:3.6.<patch>")`, and look for a library that pulls a newer Ktor
 (`./gradlew dependencies`). `-Dkuicksilver.ktor.versionCheck=false` skips the check at your own risk
-([Ktor: Supported Ktor versions](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/ktor.md#supported-ktor-versions)).
+([Ktor: Supported Ktor versions](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/ktor.md#supported-ktor-versions)). On Android this error never appears: the check
+cannot read a version from dex classes, and a wrong Ktor shows up later as `NoSuchMethodError` or
+another linkage error; hold Ktor at 3.6.x in the build instead (same section).
 
 #### The server refuses to start with a key of application.conf
 
@@ -7445,7 +7803,8 @@ compiles them fails when a name moves. `InetSocketAddress` is ktor-network's `io
 on every target, not `java.net.InetSocketAddress`. Experimental API needs `@file:OptIn(ExperimentalKuicksilverApi::class)`
 or the module-wide opt-in ([stability](https://github.com/kuicksilver/kuicksilver/blob/main/docs/stability.md#stability-levels)). The Android and Apple samples under
 [Network changes](#network-changes) also use `io.kuicksilver.quic.followDefaultNetwork` (one extension per platform), and
-[Testing your application](#testing-your-application) uses `io.kuicksilver.testing.MemoryNetwork`.
+[Testing your application](#testing-your-application) uses `io.kuicksilver.testing.MemoryNetwork` of the unpublished
+`kuicksilver-testing` module (see there).
 
 ```kotlin
 // guide:quic:imports
@@ -8212,7 +8571,7 @@ On Android, `followDefaultNetwork` does the wiring (API 24+):
 ```kotlin
 @file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
 // guide:quic:android-follow
-val cm = context.getSystemService(ConnectivityManager::class.java)
+val cm = context.applicationContext.getSystemService(ConnectivityManager::class.java)
 val migrator = connection.followDefaultNetwork(cm, lifecycleScope)   // started; migrator.close() stops it
 lifecycleScope.launch { migrator.events.collect { Log.i("quic", "$it") } }
 ```
@@ -8603,7 +8962,13 @@ section 3.4).
 
 ### Testing your application
 
-`io.kuicksilver.testing.MemoryNetwork` (module `kuicksilver-testing`) is a UDP network in memory: every `open(address)`
+The endpoint's socket is a hook: `quicEndpointConfig { runtime { io } }` takes any `DatagramIo`, so a test can run the
+whole stack, OpenSSL TLS included, over a network of its own instead of real UDP. The library's own tests do so with
+`io.kuicksilver.testing.MemoryNetwork`, shown below. Its module, `kuicksilver-testing`, is **not published**: it lives
+in the repository for the library's tests and samples, and an application cannot depend on it from Maven Central (a
+`DatagramIo` of your own, or a copy of `MemoryNetwork` under its Apache 2.0 license, takes its place).
+
+`MemoryNetwork` is a UDP network in memory: every `open(address)`
 binds a `DatagramIo` there, and a datagram reaches the socket bound to its destination or vanishes. Give it to endpoints
 through `QuicEndpointConfig.io` and the whole stack runs unchanged, OpenSSL TLS included, on every platform and without
 ports. `cut(address)` makes an address go dark (and `restore` brings it back), `mtu` drops larger datagrams, `dropped`
@@ -10149,7 +10514,12 @@ draft-02, 2^32-1 otherwise. The session's close code stays 32-bit. `close(code, 
 WT_CLOSE_SESSION (the reason cut to 1024 bytes of UTF-8), then FIN, and waits for the peer's FIN (stopping the peer
 after five seconds without it); either side's close,
 the peer's FIN or a failure completes `closed` with the code, the reason or the cause, resets the session's streams
-with `WT_SESSION_GONE`, and frees the connection for a next session. `drain()` asks the peer to wind down;
+with `WT_SESSION_GONE`, and frees the connection for a next session. From then on `acceptBidi`, `acceptUni`,
+`receiveDatagram` (once the datagrams already received were taken), `sendDatagram`, `drain`, `openBidi` and `openUni` throw
+`WebTransportException.SessionClosed` and `trySendDatagram` returns `Closed`, so a server's accept and datagram loops
+end on that exception (a whole echo route that serves every stream until the client closes is in the
+[realtime guide](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/realtime.md#webtransport-over-http3-experimental)); a session closed while its streams still carry data
+resets them, so either side reads what it waits for before it closes. `drain()` asks the peer to wind down;
 `drainRequested` turns true on the peer's request, an HTTP/3 GOAWAY, or this side's own `drain()` (the side that asks
 winds down too, draft-ietf-webtrans-http3 section 4.7). Writing the close waits at most five seconds
 for the peer's flow-control credit; opening a stream waits for the peer's stream credit without a deadline, so bound
@@ -10189,25 +10559,139 @@ println(session.receiveDatagram().size)
 session.close(0, "done")
 ```
 
-## Kuicksilver on iOS
+## Kuicksilver on Android
 
-**What this page is for.** It is for an iOS app developer who wants to add Kuicksilver, through Kotlin Multiplatform or
-SwiftPM: what to depend on, how it links, what Apple's privacy manifest and networking rules mean for it, and how to
-check the size and the build.
+**What this page is for.** The Android setup on one screen: dependencies, toolchain, where the client lives, the Network
+Security Config, code shrinking, ABIs, Android 7 and how to see that HTTP/3 is used. Each item links to the page with
+the details.
 
 **Before you start**
 
-- Kotlin 2.4.x with the targets `iosArm64` and `iosSimulatorArm64` (Kotlin/Native needs Kotlin 2.4.x,
-  [Kotlin version](https://github.com/kuicksilver/kuicksilver/blob/main/docs/stability.md#kotlin-version)), or a Swift-only app; iOS 15 or newer.
+- `minSdk` 24 or higher; JVM 17 bytecode; Kotlin 2.3 or newer ([Platforms](https://github.com/kuicksilver/kuicksilver/blob/main/docs/stability.md#platforms)). No core library
+  desugaring is needed.
+- Dependencies, with both BOMs so every Kuicksilver and every Ktor module agree (the versions are those of
+  [Install](https://github.com/kuicksilver/kuicksilver/blob/main/docs/install.md)):
+
+<!-- guide-sync: not compiled (a Gradle build script) -->
+```kotlin
+dependencies {
+    implementation(platform("io.kuicksilver:kuicksilver-bom:0.3.0"))
+    implementation(platform("io.ktor:ktor-bom:3.6.1"))
+    implementation("io.kuicksilver:kuicksilver-ktor-client")
+}
+```
+
+**A runnable app.** [samples/compose-demo](https://github.com/kuicksilver/kuicksilver/blob/main/samples/compose-demo/README.md) is a Compose Multiplatform app (Android
+and iOS) built on the client engine, with a minified release build type.
+
+### Ktor 3.6.x, held in the build
+
+The engines support Ktor 3.6.x only. On the JVM a wrong Ktor fails when the engine is created; on Android that check
+cannot read a version and never fires, so a library that pulls a newer Ktor shows up later as `NoSuchMethodError` or
+`AbstractMethodError`. Use `enforcedPlatform("io.ktor:ktor-bom:3.6.1")` in place of `platform(...)` when another
+dependency pulls Ktor, and check what the APK gets with `./gradlew :app:dependencies --configuration
+releaseRuntimeClasspath` ([Ktor: Supported Ktor versions](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/ktor.md#supported-ktor-versions)).
+
+### One client for the process
+
+- Build one `HttpClient(Kuicksilver)` for the whole process, in your `Application` or in your DI container's singleton
+  scope, never per Activity or per screen: it holds the connection pool, the TLS sessions and what it learned about
+  HTTP/3. Close it only when the process no longer needs it.
+- Take system services from the **application** context:
+  `context.applicationContext.getSystemService(ConnectivityManager::class.java)` for
+  `http3 { migration = Http3ConnectionMigration.followDefaultNetwork(connectivity) }`. An Activity's context would be
+  kept alive by the client.
+- Keep the Alt-Svc memory in `filesDir`: `FileAltSvcStore(File(context.filesDir, "altsvc.tsv"))`. `cacheDir` works too,
+  but the system may purge it. The store reads its file at its first use, on the engine's dispatcher, so building the
+  client on the main thread reads nothing from disk. The file holds host names and ports the app talked to: leave it
+  out of Auto Backup (`<exclude domain="file" path="altsvc.tsv"/>` in your backup rules) if those should not leave the
+  device.
+- The whole mobile setup (timeouts, hints for your own API, the Alt-Svc store, a remote kill switch, migration, a
+  logger) is the client guide's [mobile first screen](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/client.md#first-screen).
+
+### Permissions, Network Security Config and trust
+
+- `INTERNET` and `ACCESS_NETWORK_STATE` come with the AARs and are merged into your manifest.
+- **Cleartext.** An `http://` request follows the app's cleartext policy
+  (`NetworkSecurityPolicy.isCleartextTrafficPermitted`), as OkHttp does: with `targetSdk` 28 and up it is refused unless
+  the Network Security Config permits that host.
+- **Trust.** With the default `TrustConfig.Platform` the client verifies through the platform's `TrustManager`, so the
+  Network Security Config's trust anchors, `<debug-overrides>` (user-installed CAs in debug builds) and `<pin-set>` apply,
+  over TCP and over QUIC alike. Another `TrustConfig` (`AnchoredCa`, `fromPemFile`, TOFU) does not read the Network
+  Security Config ([TLS: Platform trust](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/tls.md#platform-trust); a CA from a raw resource:
+  [Your own CA](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/engine-tls.md#your-own-ca)).
+- **Debugging proxies** (Charles, mitmproxy, a proxy set on the Wi-Fi network). The client takes the active network's
+  proxy as Android reports it ([Proxies](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/client-proxies.md)), and HTTP/3 is never used through a proxy: requests then
+  go over TCP through it, which is what the proxy can see. Trusting its CA is the Network Security Config's job, in
+  `<debug-overrides>`.
+
+### Code shrinking (R8)
+
+Nothing to add. The AARs carry their keep rules as consumer rules (`proguard.txt`), which R8 applies by itself: the JNI
+names `libksl` looks up, the class `HttpClient()` finds through `ServiceLoader`, and a few helpers kept out of R8's
+inlining for Android 7 (below). A build that ignores consumer rules copies every `proguard.txt` of the
+`io.kuicksilver` AARs, verbatim ([troubleshooting: Android](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/troubleshooting.md#android)).
+
+### ABIs
+
+The AAR carries `libksl.so` for `arm64-v8a`, `armeabi-v7a` and `x86_64`. There is none for 32-bit `x86`: on an emulator
+use an `x86_64` or `arm64` system image. An `abiFilters` or ABI split that drops a shipped ABI leaves the APK without
+the library for those devices; the first connection then fails with `KslException.NativeLoad`
+([troubleshooting](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/troubleshooting.md#kslexceptionnativeload-or-kslloaderavailability-is-unavailable)).
+
+### Android 7.0 and 7.1 (API 24 and 25)
+
+Supported, with one caveat for testing: ART 7 can abort in its garbage collector when it deoptimizes certain loops, and
+a debug build (`D8 --debug`, what Run in Android Studio installs) contains such loops where a release build does not.
+The library's release dex, minified or not, is checked for such loops site by site (`tools/check/art7-loops.sh`, every
+remaining site judged harmless), and the AARs' consumer rules keep R8 from creating new ones; its debug dex has known
+sites. Test API 24 and 25 with a release build (`isMinifyEnabled = true`, or a
+non-debuggable build) before you blame the app for an abort that reads `Tried to mark ... not contained by any spaces`
+([ART 7 loops](https://github.com/kuicksilver/kuicksilver/blob/main/docs/spec/art7-deopt-loops.md)).
+
+### Is HTTP/3 used?
+
+`response.version` is `HTTP_3_0` for a response over HTTP/3, and `response.kuicksilverDiagnostics` (experimental) says
+which protocol served the call and why the others did not. With `KuicksilverLogger.platform(LogLevel.Info)` the engine
+logs one line to Logcat for a call HTTP/3 could have served but did not
+([Why did this request not use HTTP/3?](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/observability.md#why-did-this-request-not-use-http3)). The first request to an
+origin goes over TCP unless the origin is in `http3 { hints }`; from the next one on, the origin's `Alt-Svc` decides
+([Discovery and Alt-Svc](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/client-http3.md#discovery-and-alt-svc)).
+
+## Kuicksilver on iOS
+
+**What this page is for.** It is for an iOS app developer who considers Kuicksilver: whether you need it at all, how to
+add it through Kotlin Multiplatform, what Apple's privacy manifest and networking rules mean for it, what happens when
+iOS suspends the app, and how to check the size and the build.
+
+### Do you need Kuicksilver on iOS?
+
+Decide this first:
+
+- **Only an HTTP client, and no wish to ship OpenSSL in the app or to answer App Store export questions for it:** use
+  what Apple provides. Ktor's Darwin engine (`HttpClient(Darwin)`) runs on `URLSession`, which negotiates HTTP/3 by
+  itself when the server advertises it (iOS 15 and later), with the system's encryption
+  ([App Store: Do you need your own crypto at all?](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/app-store.md#5-do-you-need-your-own-crypto-at-all)). Be clear about
+  what that path is: Apple's stack, outside Kuicksilver's control and outside its test matrix. Do not expect the
+  guarantees Kuicksilver documents (RFC-strict behaviour, the same errors, timeouts and trust settings as on the other
+  platforms). Kuicksilver checks interoperability with Apple's stack (the Safari rows of
+  [interop.md](https://github.com/kuicksilver/kuicksilver/blob/main/docs/spec/interop.md)), nothing more.
+- **WebTransport, CONNECT-UDP, raw QUIC, a server inside the app, Encrypted Client Hello, or the same behaviour on every
+  platform:** use Kuicksilver through Kotlin Multiplatform, as this page describes, together with the OpenSSL and App
+  Store steps of [app-store.md](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/app-store.md).
+
+**Before you start**
+
+- A Kotlin Multiplatform app (a `shared` module that builds the app's one Kotlin framework) with the targets `iosArm64`
+  and `iosSimulatorArm64`, on Kotlin 2.4.x (Kotlin/Native needs it, [Kotlin version](https://github.com/kuicksilver/kuicksilver/blob/main/docs/stability.md#kotlin-version));
+  iOS 15 or newer. Swift calls your Kotlin code, never Kuicksilver directly ([Swift only](#swift-only-kuicksilverxcframework-and-swiftpm)).
 - Kuicksilver's binaries are built with Xcode 27.0; apps on Kotlin 2.4.20 may build with Xcode 26.4 or 27.0
   ([Platforms](https://github.com/kuicksilver/kuicksilver/blob/main/docs/stability.md#platforms)).
-- Dependency: `io.kuicksilver:kuicksilver-http3:0.3.0` or newer (or `-quic`, `-ktor-client`) for Kotlin Multiplatform. For
-  Swift, the Swift package [kuicksilver-swift](https://github.com/kuicksilver/kuicksilver-swift) (`Kuicksilver.xcframework`,
-  attached to every GitHub release from 0.3.0).
+- Dependencies: the BOMs and modules of [Install](https://github.com/kuicksilver/kuicksilver/blob/main/docs/install.md): `io.kuicksilver:kuicksilver-ktor-client` for HTTP
+  requests (`HttpClient(Kuicksilver)`), `-http3` or `-quic` for HTTP/3-only protocols and raw QUIC.
 
 **Minimal example.** The Gradle setup is in [Kotlin Multiplatform: klibs and one framework](#kotlin-multiplatform-klibs-and-one-framework),
-the SwiftPM one in [Swift only](#swift-only-kuicksilverxcframework-and-swiftpm), and a running app in
-[`samples/ios`](https://github.com/kuicksilver/kuicksilver/blob/main/samples/ios/README.md).
+and a running app in [`samples/ios`](https://github.com/kuicksilver/kuicksilver/blob/main/samples/ios/README.md).
 
 Kuicksilver runs on iOS through Kotlin/Native (`iosArm64`, `iosSimulatorArm64`). OpenSSL 4.1 and the `ksl` C shim are
 linked statically into your app with every OpenSSL symbol renamed to `ksl_ossl_*` (ADR-0007), so another OpenSSL or
@@ -10215,14 +10699,20 @@ BoringSSL in the same app does not clash with it. The QUIC socket is the acceler
 on Darwin). Certificates are checked by SecTrust when you use `TrustConfig.Platform`.
 
 The working example is [`samples/ios`](https://github.com/kuicksilver/kuicksilver/blob/main/samples/ios/README.md): a SwiftUI app over a small Kotlin facade, with
-HTTP/3 GET, a raw QUIC echo with an RTT and path-event log, and a server mode advertised over Bonjour.
+GET through one shared `HttpClient(Kuicksilver)` (HTTP/3 first, TCP when it fails) or, for comparison, on a raw
+`Http3Endpoint`, a raw QUIC echo with an RTT and path-event log, and a server mode advertised over Bonjour.
 
 ### Choosing how to consume it
 
 | Your app | Use | What you ship |
 |---|---|---|
-| Kotlin Multiplatform (a `shared` module) | the klibs: `implementation("io.kuicksilver:kuicksilver-http3:…")` | one Kotlin framework (yours), Kuicksilver inside it |
-| Swift only | `Kuicksilver.xcframework` (dynamic) through SwiftPM `binaryTarget` | the xcframework, with its own privacy manifest and dSYMs |
+| Kotlin Multiplatform (a `shared` module) | the klibs, through the BOM: `implementation("io.kuicksilver:kuicksilver-ktor-client")` (or `-http3`, `-quic`) | one Kotlin framework (yours), Kuicksilver inside it |
+| Swift only | not supported in 0.3.0: add a small KMP module as your facade ([Swift only](#swift-only-kuicksilverxcframework-and-swiftpm)) | |
+
+Which module: an app that makes HTTP requests uses `kuicksilver-ktor-client` (`HttpClient(Kuicksilver)`: a connection
+pool, Alt-Svc, TCP fallback when UDP is blocked, connection migration, the same configuration as on Android and the JVM,
+[Client](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/client.md)); `kuicksilver-http3` is for protocols that only exist over HTTP/3 (WebTransport, CONNECT-UDP) and
+an HTTP/3 server, `kuicksilver-quic` for your own protocol over QUIC.
 
 #### Kotlin Multiplatform: klibs and one framework
 
@@ -10236,7 +10726,9 @@ kotlin {
         it.binaries.framework { baseName = "Shared"; isStatic = true }
     }
     sourceSets.commonMain.dependencies {
-        implementation("io.kuicksilver:kuicksilver-http3:0.3.0")   // or -quic, -ktor-client
+        implementation(project.dependencies.platform("io.kuicksilver:kuicksilver-bom:0.3.0"))
+        implementation(project.dependencies.platform("io.ktor:ktor-bom:3.6.1"))  // with -ktor-client: Ktor 3.6.x
+        implementation("io.kuicksilver:kuicksilver-ktor-client")   // or -http3, -quic
     }
 }
 ```
@@ -10256,16 +10748,33 @@ complete setup.
 Expose a thin facade to Swift rather than the library API: Kotlin `suspend` functions become Swift `async` functions or
 completion handlers in the generated header, but `Flow`, `ByteReadChannel` and Kotlin generics translate poorly. The
 sample's `SampleFacade` runs every operation on a background dispatcher and calls back on the main thread with
-`(result, error)`, with no SKIE or other compiler plugin.
+`(result, error)`, with no SKIE or other compiler plugin. Catch the exceptions in Kotlin, inside the facade: a Kotlin
+exception that reaches Swift through a function without `@Throws` ends the app. Keep one `HttpClient(Kuicksilver)` for
+the whole process in the facade (it holds the connection pool, the TLS sessions and the Alt-Svc memory) and close it
+only when the app ends; the sample's `HttpClients` is that.
 
 #### Swift only: Kuicksilver.xcframework and SwiftPM
+
+**Not a supported way to build an app in 0.3.0.** Use Kuicksilver from Swift through a Kotlin module of your own (the
+section above): even a Swift-only app adds one small KMP module as its facade, as `samples/ios` does. The
+`Kuicksilver.xcframework` that each release attaches exports the low-level `kuicksilver-tls`, `-quic` and `-http3` API
+as Kotlin/Native generates it, and that API is not usable from Swift as it stands:
+
+- no function declares `@Throws`, so a network, TLS or certificate error that reaches Swift ends the app instead of
+  becoming a Swift `Error`;
+- the configuration builders (`tlsConfig { }`, `http3Settings { }`, `quicEndpointConfig { }`) are `inline` and do not
+  exist in the generated header;
+- a response body is a Ktor `ByteReadChannel`, whose read functions are not exported;
+- it has no `HttpClient`: no connection pool, no Alt-Svc and no TCP fallback.
+
+A Swift-friendly API is planned for 0.4.0. Until then the xcframework and its Swift package
+serve to try the low-level API and to check what a release ships; the rest of this section describes them for that.
 
 The Swift package is [kuicksilver/kuicksilver-swift](https://github.com/kuicksilver/kuicksilver-swift), a small
 repository with no source code: its `Package.swift` declares one binary target, `Kuicksilver.xcframework.zip` of this
 repository's GitHub release, with its checksum, and each of its tags (`0.3.0`, ...) is made by the release of that
-version. Add it in Xcode (*File → Add Package Dependencies…*, the URL `https://github.com/kuicksilver/kuicksilver-swift`,
-*Up to Next Minor Version* from 0.3.0: before 1.0 a minor version may break the API,
-[Stability levels](https://github.com/kuicksilver/kuicksilver/blob/main/docs/stability.md#stability-levels)) or in your own `Package.swift`:
+version. It is added like any package (the URL `https://github.com/kuicksilver/kuicksilver-swift`, *Up to Next Minor
+Version* from 0.3.0: before 1.0 a minor version may break the API, [Stability levels](https://github.com/kuicksilver/kuicksilver/blob/main/docs/stability.md#stability-levels)):
 
 ```swift
 dependencies: [
@@ -10281,9 +10790,8 @@ SwiftPM resolves the tag `0.3.0` of that repository, reads its `Package.swift` a
 if its SHA-256 is the checksum there. The release signs the zip with the release key (`.asc` next to it) and lists it in
 the build provenance; `tools/verify/verify-release.sh` checks both and that the Swift package's `Package.swift` names
 exactly that zip ([Verifying a release](https://github.com/kuicksilver/kuicksilver/blob/main/docs/verifying.md#the-swift-package)). A release candidate is tagged too
-(`0.3.0-rc1`); SwiftPM never picks a prerelease for a version range, so name it with `exact: "0.3.0-rc1"`. Swift then
-calls the API directly (`import Kuicksilver`; suspend functions are `async`); `KuicksilverInfo.VERSION` names the
-version you got.
+(`0.3.0-rc1`); SwiftPM never picks a prerelease for a version range, so name it with `exact: "0.3.0-rc1"`. In Swift
+(`import Kuicksilver`), `KuicksilverInfo.shared.VERSION` names the version you got.
 
 The framework is dynamic, so its dSYMs travel with it and Apple finds its privacy manifest in its own bundle; the
 licences (Kuicksilver's and OpenSSL's, both Apache-2.0) are in the framework too, so they ship with your app:
@@ -10383,6 +10891,35 @@ therefore sets `ITSAppUsesNonExemptEncryption` to `true`:
   `http3 { migration = Http3ConnectionMigration.followDefaultNetwork() }` (experimental, off by default) does
   the same for every pooled HTTP/3 connection ([Connection migration](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/client-http3.md#connection-migration)).
 
+### App lifecycle
+
+iOS suspends an app shortly after it leaves the screen, and may take away the sockets of a suspended app. What that
+means for `HttpClient(Kuicksilver)`:
+
+- **Calls in flight** stop with the app. A call that must finish (an upload, a payment) asks for time before the app
+  is suspended: wrap it in `UIApplication.beginBackgroundTask` / `endBackgroundTask`, which gives it a short grace
+  period, not an unlimited one. A call still running when the app comes back fails if its connection ended meanwhile
+  (QUIC's idle timeout, `http3 { quic { maxIdleTimeout } }`, 30 s by default, or a socket iOS took away); retry it like
+  any failed call.
+- **Pooled connections** that idled out during a longer suspension are gone; the next request opens a new one.
+- **The engine's own UDP socket**, when iOS took it away, is replaced: the next HTTP/3 connection binds a new one and
+  tries again once (since 0.3.0). Nothing is needed on the return to the foreground, and the client keeps using HTTP/3.
+  With `http3 { migration = Http3ConnectionMigration.followDefaultNetwork() }`, connections still alive also move to a
+  new socket ([Connection migration](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/client-http3.md#connection-migration)).
+- **A server** inside the app stops serving while the app is suspended ([Networking rules on iOS](#networking-rules-on-ios)).
+
+### Trust and the Alt-Svc file on iOS
+
+- **Trust.** `TrustConfig.Platform` (the default) checks certificates with SecTrust: the system and MDM
+  roots. ATS settings do not apply ([Networking rules on iOS](#networking-rules-on-ios)).
+  A private CA shipped in the app bundle (Copy Bundle Resources) is read with
+  `TrustConfig.fromPemFile(NSBundle.mainBundle.pathForResource("ca", "pem")!!)` ([Your own CA](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/engine-tls.md#your-own-ca));
+  pins go on top as on any platform.
+- **The Alt-Svc file.** `FileAltSvcStore` takes a `kotlinx.io.files.Path`; on iOS put it in the app's Caches directory,
+  `Path(NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, true).first() as String, "altsvc.tsv")`
+  (the system may purge Caches, which costs only a first request over TCP), or in Application Support to keep it. It
+  reads the file at its first use, on the engine's dispatcher, not when the client is built.
+
 ### Checks
 
 The project runs these scripts on `samples/ios` before a release, so they need a checkout of this repository; their
@@ -10465,9 +11002,10 @@ templates to copy.
 
 **Before you start**
 
-- Your app links Kuicksilver: the klibs `io.kuicksilver:kuicksilver-http3`, `-quic` or `-ktor-client` (version `0.3.0` or
-  newer), or `Kuicksilver.xcframework` through the Swift package `kuicksilver-swift` (from 0.3.0;
-  [iOS: Choosing how to consume it](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/ios.md#choosing-how-to-consume-it)).
+- Your app links Kuicksilver through Kotlin Multiplatform: the klibs `io.kuicksilver:kuicksilver-ktor-client`, `-http3`
+  or `-quic` (version `0.3.0` or newer; [iOS: Choosing how to consume it](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/ios.md#choosing-how-to-consume-it)). Whether
+  you need it at all, or Apple's own HTTP stack will do, is the first question of the iOS guide:
+  [Do you need Kuicksilver on iOS?](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/ios.md#do-you-need-kuicksilver-on-ios) (and section 5 below).
 - Minimum OS versions: iOS 15; macOS 12 (Kotlin/Native) or macOS 11 (JVM) ([Platforms](https://github.com/kuicksilver/kuicksilver/blob/main/docs/stability.md#platforms)).
 - You can open your app in App Store Connect and edit its `Info.plist`.
 
@@ -10582,6 +11120,10 @@ non-exempt encryption, no French declaration, no OpenSSL in the binary. Choose K
 - a server (HTTP/3, QUIC, or TLS over TCP) inside the app;
 - control over 0-RTT (opt-in, replay-safe methods only), TLS policy (pins, a private CA, TOFU) and transport settings;
 - the same protocol stack and behaviour on Android, the JVM, Linux and Windows.
+
+The `URLSession` path is Apple's stack: outside Kuicksilver's control and its test matrix, so the guarantees Kuicksilver
+documents (RFC-strict behaviour, the same errors, timeouts and trust settings everywhere) do not apply to it
+([iOS: Do you need Kuicksilver on iOS?](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/ios.md#do-you-need-kuicksilver-on-ios)).
 
 ### 6. App Review
 

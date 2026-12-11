@@ -148,6 +148,8 @@ jobs:
         run: bash tools/ci/lint-gates.sh --verbose --group fuzz-case-sync
       - name: 'lint: llms-full.txt is current'
         run: bash tools/ci/lint-gates.sh --verbose --group llms-full
+      - name: 'lint: the translated landing pages match the English quickstart'
+        run: bash tools/ci/lint-gates.sh --verbose --group translations
       - name: 'lint: documentation site tools (guide rendering, versions, link check)'
         # the guide renderer is pinned by hash in tools/docs/requirements.txt, like clang-format below
         run: |

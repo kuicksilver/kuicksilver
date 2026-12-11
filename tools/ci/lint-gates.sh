@@ -76,6 +76,8 @@ checks+=(
   "fuzz-case-sync|fuzz-case-sync-test|bash tools/check/fuzz-case-sync-test.sh"
   "llms-full|llms-full|bash tools/check/llms-full.sh --check"
   "llms-full|llms-full-test|bash tools/check/llms-full-test.sh"
+  "translations|translations|python3 -I tools/check/translations.py"
+  "translations|translations-test|bash tools/check/translations-test.sh"
   "verify-pages|verify-test|bash tools/docs/verify-test.sh"
   "spdx|spdx|bash tools/check/spdx.sh ."
   'shell|syntax|rc=0; while IFS= read -r f; do bash -n "$f" || rc=1; done < <(git ls-files "*.sh"); exit $rc'
