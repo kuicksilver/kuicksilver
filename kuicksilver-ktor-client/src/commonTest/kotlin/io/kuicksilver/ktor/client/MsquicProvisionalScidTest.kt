@@ -211,6 +211,31 @@ class MsquicProvisionalScidTest {
         }
 
     /**
+     * [msquicProvisionalScidWithEarlyDataIsServedWithoutATimeout] when the server reads the client's acknowledgment of the
+     * provisional Initial before it has sent a packet itself ([UdpRelay.provisionalAckFirst]; on a loaded host it read the
+     * ClientHello and that acknowledgment in one receive batch). The provisional Initial is the relay's forgery in the
+     * server's Initial space, so the relay keeps its acknowledgments from the server: an ACK of a packet number the server
+     * never sent is a PROTOCOL_VIOLATION (RFC 9000 section 13.1), and its CONNECTION_CLOSE comes from the new SCID, which
+     * the client must discard (section 7.2), so the attempt ran into the 10 s handshake timeout (the API 24 failure). An
+     * msquic server sends the provisional Initial itself, from the connection whose packet numbers it takes.
+     */
+    @Test fun theServerNeverSeesTheAcknowledgmentOfTheRelaysProvisionalInitial() =
+        h3Test {
+            ticketThenMsquicLike(everyConnection = false) { url, c, relay ->
+                relay.provisionalAckFirst = true
+                val t0 = TimeSource.Monotonic.markNow()
+                val r = c.get(url)
+                val body = r.bodyAsText()
+                val d = r.kuicksilverDiagnostics
+                assertTrue(body == "h3" || body == "h1", "$d")
+                if (body == "h1") assertEquals(FallbackReason.ServerConnectionIdChanged, d?.fallback, "$d")
+                val took = t0.elapsedNow()
+                assertTrue(took < 5.seconds, "the switched ServerHello ended the 0-RTT attempt, not the 10 s timeout: $took $d")
+                assertEquals(1, relay.provisionalInitialsSent)
+            }
+        }
+
+    /**
      * As msquic really does, only a ClientHello of 3 datagrams (the resumption's) gets the provisional SCID. After one
      * `ServerConnectionIdChanged` the origin's tickets go and its connections use a full handshake (2 datagrams, which
      * msquic answers whole) for the backoff, so the next calls use HTTP/3 without resumption, not TCP, and the alternative

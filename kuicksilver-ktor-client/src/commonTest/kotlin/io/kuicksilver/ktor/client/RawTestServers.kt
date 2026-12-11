@@ -244,6 +244,15 @@ internal class UdpRelay(
      * connection ([msquicProvisionalInitial]): an ACK-only Initial from the client's own DCID reaches the client before the
      * server sees the datagram; the server's own answer, from its real SCID, follows. Only the first connection gets it,
      * unless [provisionalForEveryConnection].
+     *
+     * An msquic server sends the provisional Initial itself, as its packet 0, so the client's acknowledgment of it is one of
+     * a packet that server sent. Here the relay forges it in the place of the server, which has sent nothing yet when its
+     * first Initial is read: the ACK frames of that connection's client Initials (all for packet 0: the client discards
+     * every packet from the server's real SCID, RFC 9000 section 7.2) become PADDING on the way to the server. Passed on,
+     * one read before the server's own packet 0 went out is an acknowledgment of a packet never sent, which the server
+     * closes the connection for (PROTOCOL_VIOLATION, section 13.1) from its real SCID: a CONNECTION_CLOSE the client must
+     * discard, so the attempt ran into the handshake timeout (a loaded host, whose server read the ClientHello and the
+     * client's resent one, with that ACK, in one batch; [provisionalAckFirst] forces the order).
      */
     @kotlin.concurrent.Volatile var msquicProvisionalScid: Boolean = false
 
@@ -265,6 +274,32 @@ internal class UdpRelay(
 
     /** How many provisional Initials the relay sent ([msquicProvisionalScid]). */
     @kotlin.concurrent.Volatile var provisionalInitialsSent: Int = 0
+
+    /**
+     * With [msquicProvisionalScid]: the client datagrams of a connection that got a provisional Initial wait in the relay,
+     * from its first Initial on, until the client sends one that acknowledges the provisional Initial; that one reaches the
+     * server first, then the others in their order. So the server gets the acknowledgment of the relay's packet 0 before it
+     * has sent any packet of its own (a server that read the ClientHello and the acknowledgment in one receive batch, as on
+     * a loaded host). Once per relay.
+     */
+    @kotlin.concurrent.Volatile var provisionalAckFirst: Boolean = false
+
+    /** The first DCIDs (hex) of the connections the relay answered with a provisional Initial. */
+    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+    private val provisionalDcids = kotlin.concurrent.atomics.AtomicReference(emptySet<String>())
+
+    /** Notes that the connection of first DCID [dcid] got a provisional Initial. */
+    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+    fun addProvisional(dcid: String) {
+        while (true) {
+            val now = provisionalDcids.load()
+            if (dcid in now || provisionalDcids.compareAndSet(now, now + dcid)) return
+        }
+    }
+
+    /** Whether the connection of first DCID [dcid] got a provisional Initial. */
+    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+    fun answeredProvisionally(dcid: String): Boolean = dcid in provisionalDcids.load()
 
     /** Client Initial datagrams per first DCID, and the server's SCIDs (a DCID that is one of those is no first DCID). */
     @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
@@ -408,6 +443,161 @@ internal fun clientHelloLength(datagram: ByteArray): Int? {
 private const val QUIC_V2 = 0x6b3343cf
 
 /**
+ * [datagram] with every ACK frame of its client Initial packets replaced by PADDING of the same length, each such packet
+ * sealed again with the client's Initial keys (RFC 9001 section 5.2: anyone who sees the DCID can), and whether there was
+ * any ACK frame. Packets that do not open, other packet types and a datagram without an ACK frame stay as they are. The
+ * packet number is read as sent (truncated): a client's Initials of a handshake are numbered far below its encoding's limit.
+ */
+internal fun withoutInitialAcks(datagram: ByteArray): Pair<ByteArray, Boolean> {
+    val out = datagram.copyOf()
+    var found = false
+    var at = 0
+    while (at + 7 <= out.size && out[at].toInt() and 0x80 != 0) {
+        val version =
+            ((out[at + 1].toInt() and 0xff) shl 24) or ((out[at + 2].toInt() and 0xff) shl 16) or
+                ((out[at + 3].toInt() and 0xff) shl 8) or (out[at + 4].toInt() and 0xff)
+        // the long-header type bits (not header-protected): Initial is 0b00 in QUIC v1, 0b01 in v2 (RFC 9369 section 3.2)
+        val type = (out[at].toInt() ushr 4) and 0x03
+        val initial =
+            when (version) {
+                1 -> type == 0
+                QUIC_V2 -> type == 1
+                else -> return out to found
+            }
+        var p = at + 5
+        val dcidLen = out[p].toInt() and 0xff
+        if (p + 1 + dcidLen >= out.size) break
+        val dcid = out.copyOfRange(p + 1, p + 1 + dcidLen)
+        p += 1 + dcidLen
+        p += 1 + (out[p].toInt() and 0xff)
+
+        fun varint(): Long {
+            val len = 1 shl ((out[p].toInt() and 0xff) ushr 6)
+            var v = (out[p].toLong() and 0x3f)
+            for (k in 1 until len) v = (v shl 8) or (out[p + k].toLong() and 0xff)
+            p += len
+            return v
+        }
+        if (initial) {
+            val token = varint().toInt() // read before p is added to: varint() moves p itself
+            p += token
+        }
+        val length = varint().toInt()
+        val pnOffset = p
+        val end = pnOffset + length
+        if (end > out.size || length < 20) break
+        if (initial && stripInitialAcks(out, at, pnOffset, end, dcid, version)) found = true
+        at = end
+    }
+    return out to found
+}
+
+/** Replaces the ACK frames of the client Initial at `[start, end)` of [d] by PADDING and seals it again; whether it had any. */
+private fun stripInitialAcks(
+    d: ByteArray,
+    start: Int,
+    pnOffset: Int,
+    end: Int,
+    dcid: ByteArray,
+    version: Int,
+): Boolean {
+    // the server's read keys open the client's packets; the client's write keys seal them again
+    val (serverRead, serverWrite) =
+        io.kuicksilver.tls.KslQuicCrypto
+            .initialProtectors(dcid, version, TlsRole.Server)
+    val (clientRead, clientWrite) =
+        io.kuicksilver.tls.KslQuicCrypto
+            .initialProtectors(dcid, version, TlsRole.Client)
+    val size = end - start
+    val pnAt = pnOffset - start
+    val buf =
+        io.kuicksilver.native.PacketBuffer
+            .allocate(size)
+    try {
+        buf.copyFrom(d, start, 0, size)
+        val mask = ByteArray(5)
+        serverRead.headerMask(buf, pnAt + 4, mask)
+        val first = (buf[0].toInt() and 0xff) xor (mask[0].toInt() and 0x0f)
+        val pnLen = (first and 0x03) + 1
+        var pn = 0L
+        for (i in 0 until pnLen) pn = (pn shl 8) or ((buf[pnAt + i].toInt() xor mask[1 + i].toInt()).toLong() and 0xff)
+        buf[0] = first.toByte()
+        for (i in 0 until pnLen) buf[pnAt + i] = (buf[pnAt + i].toInt() xor mask[1 + i].toInt()).toByte()
+        val payloadStart = pnAt + pnLen
+        val n =
+            try {
+                serverRead.open(pn, buf, 0, payloadStart, buf, payloadStart, size - payloadStart)
+            } catch (_: Throwable) {
+                return false
+            }
+        val plain = ByteArray(n) { buf[payloadStart + it] }
+        var p = 0
+
+        fun pv(): Long {
+            val len = 1 shl ((plain[p].toInt() and 0xff) ushr 6)
+            var v = (plain[p].toLong() and 0x3f)
+            for (k in 1 until len) v = (v shl 8) or (plain[p + k].toLong() and 0xff)
+            p += len
+            return v
+        }
+        var found = false
+        // the frames an Initial may carry (RFC 9000 section 12.4): PADDING, PING, ACK, CRYPTO, CONNECTION_CLOSE
+        loop@ while (p < plain.size) {
+            val frameStart = p
+            when (pv()) {
+                0L, 1L -> {}
+
+                2L, 3L -> {
+                    val type3 = plain[frameStart].toInt() == 3
+                    pv() // largest acknowledged
+                    pv() // ACK delay
+                    val ranges = pv()
+                    pv() // first range
+                    for (i in 0 until ranges) {
+                        pv()
+                        pv()
+                    }
+                    if (type3) repeat(3) { pv() }
+                    plain.fill(0, frameStart, p)
+                    found = true
+                }
+
+                6L -> {
+                    pv()
+                    val len = pv().toInt()
+                    p += len
+                }
+
+                0x1cL -> {
+                    pv()
+                    pv()
+                    val len = pv().toInt()
+                    p += len
+                }
+
+                else -> {
+                    break@loop
+                }
+            }
+        }
+        if (!found) return false
+        buf.copyFrom(plain, 0, payloadStart, plain.size)
+        clientWrite.seal(pn, buf, 0, payloadStart, buf, payloadStart, plain.size)
+        clientWrite.headerMask(buf, pnAt + 4, mask)
+        buf[0] = ((buf[0].toInt() and 0xff) xor (mask[0].toInt() and 0x0f)).toByte()
+        for (i in 0 until pnLen) buf[pnAt + i] = (buf[pnAt + i].toInt() xor mask[1 + i].toInt()).toByte()
+        for (i in 0 until size) d[start + i] = buf[i]
+        return true
+    } finally {
+        buf.close()
+        serverRead.close()
+        serverWrite.close()
+        clientRead.close()
+        clientWrite.close()
+    }
+}
+
+/**
  * The provisional answer an msquic server gives a ClientHello it has only part of (msquic#3762, #4905; docs/spec/interop.md):
  * a server Initial of the same QUIC version (v1 or v2) to the client Initial at the start of [datagram] from the client's
  * own DCID, with an ACK of the client's packet 0 and PADDING, sealed with the server's Initial keys (RFC 9001 section 5.2);
@@ -515,6 +705,8 @@ internal suspend fun udpRelay(
         coroutineScope {
             val up =
                 launch {
+                    val heldForAck = mutableListOf<ByteArray>()
+                    var ackFirstDone = false
                     while (true) {
                         val d = front.receive()
                         if (relay.blocked) {
@@ -537,6 +729,7 @@ internal suspend fun udpRelay(
                                 }
                             if (due) {
                                 provisional?.let {
+                                    relay.addProvisional(dcid!!)
                                     front.send(
                                         io.ktor.network.sockets
                                             .Datagram(kotlinx.io.Buffer().apply { write(it) }, d.address),
@@ -544,7 +737,33 @@ internal suspend fun udpRelay(
                                     relay.provisionalInitialsSent++
                                 }
                             }
-                            packet = kotlinx.io.Buffer().apply { write(bytes) }
+                            var forwarded = bytes
+                            if (dcid != null && relay.answeredProvisionally(dcid)) {
+                                // the provisional Initial is the relay's packet 0 in the server's Initial space, which the
+                                // server never sent: its acknowledgments stay here (msquicProvisionalScid says why)
+                                val (stripped, acks) = withoutInitialAcks(bytes)
+                                forwarded = stripped
+                                if (relay.provisionalAckFirst && !ackFirstDone) {
+                                    if (!acks) {
+                                        heldForAck += forwarded
+                                        continue
+                                    }
+                                    ackFirstDone = true
+                                    back.send(
+                                        io.ktor.network.sockets
+                                            .Datagram(kotlinx.io.Buffer().apply { write(forwarded) }, to),
+                                    )
+                                    for (h in heldForAck) {
+                                        back.send(
+                                            io.ktor.network.sockets
+                                                .Datagram(kotlinx.io.Buffer().apply { write(h) }, to),
+                                        )
+                                    }
+                                    heldForAck.clear()
+                                    continue
+                                }
+                            }
+                            packet = kotlinx.io.Buffer().apply { write(forwarded) }
                         }
                         back.send(
                             io.ktor.network.sockets
