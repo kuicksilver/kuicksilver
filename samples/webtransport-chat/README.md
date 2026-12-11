@@ -9,7 +9,9 @@ A chat room over WebTransport (draft-ietf-webtrans-http3, experimental in 0.3.0)
 and a client in common Kotlin on Kuicksilver's Ktor client engine. Like `samples/realtime-telemetry`, it is a separate
 Gradle build that depends on `io.kuicksilver:*` by coordinates (the composite build in `settings.gradle.kts` substitutes
 this repository's modules; with published artifacts you would drop `includeBuild`), and it verifies every dependency
-against the repository's `gradle/verification-metadata.xml`. It is not published.
+against the repository's `gradle/verification-metadata.xml`. It is not published. A browser page for a route like these, with what
+browsers ask of the server (certificate, origin, stream codes, Safari's datagrams), is in the
+[realtime guide](../../docs/guide/realtime.md#from-a-browser).
 
 Each member is one WebTransport session on `/chat`, and the sample uses both of its halves for what each is good at:
 

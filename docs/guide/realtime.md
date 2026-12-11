@@ -249,6 +249,46 @@ A whole application on this route and on the client's `webTransport` is
 member for the messages and datagrams for the typing indicators, its refusals as session close codes, and a test that
 runs the server and its clients in one JVM.
 
+### From a browser
+
+A page talks to such a route with the browser's `WebTransport` API. What a browser asks of the server:
+
+- **A certificate it trusts.** A publicly trusted one, or for development `serverCertificateHashes` with the SHA-256 of a
+  certificate that is ECDSA (not RSA) and valid for at most 14 days; the hash covers the WebTransport sessions only, so
+  a page served by the same server needs its certificate warning accepted once as well.
+- **An origin the route admits.** Browsers always send `origin`: the default `sameHostOrigin` admits a page served by
+  this server; a page served elsewhere needs a `checkOrigin` of your own.
+- **Stream codes up to 255.** Chrome and Firefox negotiate draft-02, whose stream error codes are 8 bits
+  (`session.maxStreamErrorCode`); Safari negotiates draft-14 ([interop](../spec/interop.md)).
+- **Datagrams through `createWritable()`** where the browser has it (Safari, the current W3C API), else through the
+  older `datagrams.writable` (Chrome, Firefox).
+
+The page side of the echo route above, taken from the page the browser checks below run (`wt/index.html` of the
+`kuicksilver-ktor-server` test resources is the whole page):
+
+```js
+// hash: base64 SHA-256 of the server's DER certificate, for development only (see above)
+const options = hash
+  ? { serverCertificateHashes: [{ algorithm: "sha-256", value: Uint8Array.from(atob(hash), (c) => c.charCodeAt(0)) }] }
+  : {};
+const wt = new WebTransport(`https://${location.host}/echo`, options);
+await wt.ready;
+
+// a bidirectional stream: write, close the writing side, read the echo to its end
+const stream = await wt.createBidirectionalStream();
+const writer = stream.writable.getWriter();
+await writer.write(new TextEncoder().encode("ping"));
+await writer.close();
+const reader = stream.readable.getReader();
+for (let r = await reader.read(); !r.done; r = await reader.read()) console.log(new TextDecoder().decode(r.value));
+
+// datagrams (the echo route above ignores them): createWritable() where it exists (Safari), datagrams.writable elsewhere
+const writable = typeof wt.datagrams.createWritable === "function" ? wt.datagrams.createWritable() : wt.datagrams.writable;
+await writable.getWriter().write(new Uint8Array([1, 2, 3]));
+
+wt.close({ closeCode: 0, reason: "done" });   // the route's session.closed completes, and its handler returns
+```
+
 A real browser is checked by `ChromeWebTransportTest` (`kuicksilver-ktor-server` jvmTest), which runs only on request
 and only with an installed Chrome or Chromium:
 

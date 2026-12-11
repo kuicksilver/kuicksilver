@@ -14,6 +14,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- Realtime guide: "From a browser", what a browser asks of a WebTransport server (certificate hashes, origin, stream
+  codes up to 255 on draft-02, Safari's `createWritable()` for datagrams) and the page side of the echo route.
 - Guide: an [Android](docs/guide/android.md) page with the whole setup on one screen (dependencies, Ktor held at 3.6.x,
   one client per process, the Network Security Config and debugging proxies, R8, ABIs, Android 7, checking HTTP/3), and
   troubleshooting entries for a missing ABI, refused cleartext, user CAs and a debug build's GC abort on Android 7. The
