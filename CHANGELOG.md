@@ -14,6 +14,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- Troubleshooting: "Find your symptom" now reaches every entry; new entries for `TlsException.Protocol` and
+  `AlertReceived` and for musl (Alpine) Linux; an "Exception types" table names every public exception type.
 - OkHttp migration guide: a WebSockets section (`newWebSocket` and its listener as one coroutine block, the protocol,
   the 16 MiB message limit, pings), an Errors table mapping OkHttp's exceptions to Kuicksilver's and Ktor's, and the
   caveat that `PinScope` holds for every pattern of a client (also in the TLS guide).

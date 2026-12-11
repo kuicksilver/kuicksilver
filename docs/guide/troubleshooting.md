@@ -67,6 +67,30 @@ Search this page for the exact text or code you see; the table sends you to the 
 | the warning "QUIC per-IP limit (<n>) reached for <address>; …" | [the per-IP limit](#quic-per-ip-limit-reached) |
 | the client's warning "HTTP/3 to <origin> failed (<reason>); using TCP for <duration>. See response.kuicksilverDiagnostics" | [the client never uses HTTP/3](#the-ktor-client-never-uses-http3-or-stops-using-it) |
 | the server's error "accepting ended, the listener is closed", "accepting ended by a cancellation not the server's", "accepting failed", "the TCP selector died"; one TCP port refuses connections while the others work; the client's error "the TCP selector died" | [a TCP connector stops accepting](#a-tcp-connector-stops-accepting) |
+| `unrecognized_name`, `missing_extension` or `internal_error` from a server with an `sniSelector` | [SNI selector failures](#the-handshake-fails-with-unrecognized_name-missing_extension-or-internal_error-server-with-an-sniselector) |
+| `TlsException.Protocol` (with `openSslCode`), `TlsException.AlertReceived` | [other TLS failures](#the-handshake-fails-with-tlsexceptionprotocol-or-alertreceived) |
+| `TlsException.Config`, `QuicClientConfig` or `QuicServerConfig` cannot be built | [configuration cannot be built](#quicclientconfig-or-quicserverconfig-cannot-be-built) |
+| `"Idle timeout after 30s"` | [idle timeout](#idle-timeout-after-30s) |
+| `StatelessReset`, `ApplicationClosed` | [stateless reset or application close](#statelessreset-or-applicationclosed) |
+| `TransportClosed` with `PROTOCOL_VIOLATION`, `FRAME_ENCODING_ERROR` or another protocol error | [protocol errors](#transportclosed-with-a-protocol-error) |
+| `PathValidationException`, `MigrationRefusedException` from `migrate` or `addPath` | [`migrate` throws](#migrate-throws-pathvalidationexception) |
+| `NetworkMigrator` reports `Failed` or `SourceFailed` | [the migrator fails](#networkmigrator-reports-failed-or-sourcefailed) |
+| `PathEvent.SocketLost` after an iOS app comes back from the background | [iOS socket lost](#patheventsocketlost-after-an-ios-app-comes-back) |
+| transfers that stall over a VPN or tunnel | [MTU black hole](#transfers-stall-over-a-vpn-or-tunnel-mtu-black-hole) |
+| throughput far below the link | [throughput](#throughput-is-far-below-the-link) |
+| the accelerated socket (GSO/GRO, USO/URO) not used | [the accelerated socket](#the-accelerated-socket-is-not-used) |
+| a QUIC-LB configuration refused | [QUIC-LB](#a-quic-lb-configuration-is-refused) |
+| `UnsupportedOperationException` for `loops > 1`; datagrams lost with `loops > 1` on macOS or Windows | [`loops > 1`](#unsupportedoperationexception-for-loops--1) and [lost datagrams](#datagrams-lost-with-loops--1-on-macos-or-windows) |
+| something that happens on one OS only: Windows, macOS and iOS, Android (ABIs, cleartext, R8, API 24 and 25) | [Windows](#windows), [macOS and iOS](#macos-and-ios), [Android](#android) |
+| Linux on musl (Alpine), `NoLibraryForPlatform` | [musl and Alpine](#the-native-library-does-not-load-on-alpine-or-another-musl-linux) |
+| the engine does not start: a Ktor version error | [Ktor version](#the-engine-fails-to-start-with-a-ktor-version-error) |
+| QUIC misbehaves in production only | [QUIC in production](#quic-misbehaves-in-production) |
+| requests go through a proxy, or not, unexpectedly; `ProxyException`, `ProxyTlsException` | [proxy selection](#requests-go-through-a-proxy-or-not-unexpectedly) and [`ProxyTlsException`](#requests-through-an-https-or-connect-udp-proxy-fail-with-proxytlsexception) |
+| `H3Only` requests time out | [`H3Only` timeouts](#h3only-requests-time-out) |
+| a chunked body fails with "Whitespace before the end of a chunk size line" | [chunk size lines](#a-chunked-body-fails-with-whitespace-before-the-end-of-a-chunk-size-line) |
+| `RequestBodyConsumedException` | [`RequestBodyConsumedException`](#requestbodyconsumedexception) |
+| the server serves HTTP/1.1 or HTTP/2 but no HTTP/3 | [no HTTP/3 from the server](#the-server-serves-http11-or-http2-but-no-http3) |
+| any other exception type of Kuicksilver | [Exception types](#exception-types) |
 
 ## Getting more information
 
@@ -218,6 +242,21 @@ is built: `TlsException.Config` "invalid TLS configuration: <native message>", t
 certificates for TrustConfig.Platform; searched <paths>; install ca-certificates, set SSL_CERT_FILE or SSL_CERT_DIR, or
 use AnchoredCa". When `SSL_CERT_FILE` or
 `SSL_CERT_DIR` is set, only those are searched ([TLS: Linux trust store](tls.md#linux-trust-store)).
+
+### The handshake fails with `TlsException.Protocol` or `AlertReceived`
+
+`TlsException.Protocol` is a TLS failure that is neither a certificate nor a configuration problem: OpenSSL (or the
+library's own TLS code) refused something in the handshake or a record. Its `openSslCode` is `(lib shl 16) or reason`
+when OpenSSL gave one; the message carries OpenSSL's text. `TlsException.AlertReceived` means the peer sent a fatal
+alert: the peer refused, and its own log says why. Common causes:
+
+- No common cipher suite, group or signature algorithm: the client offers TLS 1.3, and TLS 1.2 only with ECDHE and AEAD
+  suites ([a server that speaks TLS 1.2 only](#the-client-cannot-connect-to-a-server-that-speaks-tls-12-only)).
+- Something between client and server that rewrites or cuts TLS (a middlebox, a proxy that is not a CONNECT proxy).
+- A certificate or key the peer cannot use (a key type or curve it does not support).
+
+Turn on the `Debug` logger and look at the handshake lines, or capture the handshake with key logging
+([Getting more information](#getting-more-information)).
 
 ### The handshake fails with an ALPN mismatch
 
@@ -598,6 +637,12 @@ Other Android failures ([Android](android.md) has the setup):
 
 ## Native library
 
+### The native library does not load on Alpine or another musl Linux
+
+The JVM jar's Linux libraries are built against glibc 2.17 (manylinux2014); musl is not supported, so on Alpine the
+library is not found or does not load (`NoLibraryForPlatform`, or `NativeLoad` with a linker error). Use a glibc base
+image (Debian or Ubuntu slim, Red Hat UBI, distroless `java` images) ([Platforms](../stability.md#platforms)).
+
 ### `KslException.NativeLoad` or `KslLoader.availability()` is `Unavailable`
 
 Check once at startup with `KslLoader.isAvailable()` / `availability()` (experimental) instead of catching the
@@ -634,6 +679,35 @@ logging framework provides a `System.LoggerFinder` (for example through an SLF4J
 - "work directory <dir> is owned by <owner>, not by this user; another user may be able to replace the library" (or "is a
   junction", "keeps group/other permissions for <names>"): Windows, a `-Dkuicksilver.native.workdir` that is not private
   to this user. Point it at a directory of your own.
+
+## Exception types
+
+Every exception type of Kuicksilver, and where this page or the guides cover it. All of them but `KslException`'s
+`KslException` (a `RuntimeException`), `MigrationRefusedException` and `PathValidationException` (both
+`IllegalStateException`s) are `IOException`s.
+
+| Type | What it means | Entry |
+|---|---|---|
+| `TlsException.Verify`, `.Config`, `.Protocol`, `.AlertReceived` | the certificate check, a TLS configuration, a TLS protocol failure, the peer's alert | [certificate errors](#the-handshake-fails-with-a-certificate-error), [configuration](#quicclientconfig-or-quicserverconfig-cannot-be-built), [other TLS failures](#the-handshake-fails-with-tlsexceptionprotocol-or-alertreceived) |
+| `TlsException.EchRejected` | the server rejected Encrypted Client Hello; its `retryConfigs` are for one retry on a new connection | [Encrypted Client Hello](engine-tls.md#encrypted-client-hello-experimental) |
+| `PacketProtectionException` | a QUIC packet whose authentication tag did not verify; the transport discards the packet (`PacketProtection.kt`), an application never sees it | none needed |
+| `QuicException.ConnectionLost`, `TransportClosed`, `StatelessReset`, `ApplicationClosed` | the connection ended | [Connections that end](#connections-that-end) |
+| `QuicException.Stopped` | the peer sent STOP_SENDING on a stream (`code` is its application code), or this side stopped reading | [QUIC](quic.md) |
+| `QuicException.DatagramTooLarge`, `DatagramUnsupported` | `sendDatagram` above `maxDatagramSize`, or on a connection where one side turned datagrams off | [QUIC](quic.md) |
+| `QuicException.EndpointClosing` | `connect` or `accept` after the endpoint's `close()` | [QUIC](quic.md) |
+| `QuicException.DontFragmentUnavailable`, `QuicStalledException` | QUIC unusable on this socket; a stalled connection | [Don't Fragment](#quic-is-not-used-dontfragmentunavailable), [stalled](#calls-fail-with-quicstalledexception-or-fall-back-with-quicstalled) |
+| `MigrationRefusedException`, `PathValidationException` | a new path refused before anything was sent; a path that did not validate | [`migrate` throws](#migrate-throws-pathvalidationexception) |
+| `Http3Exception.RequestNotProcessed` | the server did not process the request (GOAWAY, H3_REQUEST_REJECTED); safe to send again on a new connection | [HTTP/3](http3.md) |
+| `Http3Exception.MessageError` | a malformed message: the stream was reset with H3_MESSAGE_ERROR, the connection lives on | [HTTP/3](http3.md) |
+| `Http3Exception.Qpack`, `Settings`, `ConnectRejected` | a QPACK error (the connection closes); a setting the operation needs is missing; an Extended CONNECT answered with a non-2xx `status` | [HTTP/3](http3.md) |
+| `Http2Exception`, `Http11RequiredException` | HTTP/2 failures | [HTTP/2 failures](#calls-over-http2-fail-or-a-server-misbehaves-with-http2) |
+| `WebTransportException.SessionClosed` | the session is over (either side closed it, its CONNECT stream ended, or the connection was lost); `session.closed` says how | [Realtime: WebTransport](realtime.md) |
+| `WebTransportException.StreamReset`, `StreamStopped` | the peer reset a stream or asked to stop sending; `code` is null for a code outside the WebTransport range or above 255 on draft-02 | [Realtime: WebTransport](realtime.md) |
+| `WebTransportException.Alpn`, `ConnectionFull`, `FlowControl`, `Timeout` | the server chose a protocol not offered; no room for one more session on the connection (another connection can take it); the peer broke flow control; a handshake step had no answer within ten seconds | [Realtime: WebTransport](realtime.md) |
+| `ConnectionEndedException` (`PeerClosed`, `PeerUnresponsive`, `LocalClose`) | the TCP connection under an HTTP/1.1 or HTTP/2 exchange ended, and who ended it | [Who ended the connection](observability.md#who-ended-the-connection) |
+| `WebSocketFrameCutException` | a WebSocket's writer stopped inside a frame (a cancelled session): the transport is reset, never closed in order | [Realtime](realtime.md) |
+| `ProxyException`, `ProxyTlsException` | a proxy refused or failed the connection (`replyCode`: the SOCKS5 reply or the CONNECT status); TLS to an `https://` proxy failed | [proxies](#requests-go-through-a-proxy-or-not-unexpectedly) |
+| `KslException.NativeLoad`; `KslError` | the native library did not load; `KslError` is the native error snapshot an exception's message is built from | [native library](#kslexceptionnativeload-or-kslloaderavailability-is-unavailable) |
 
 ## Ktor engines
 
