@@ -212,6 +212,28 @@ project would: `samples/realtime-telemetry` (kuicksilver-quic), `samples/webtran
 Ktor engines), `samples/http3-server` (the Ktor server engine from `EngineMain`), `samples/compose-demo` (Android and
 iOS), and `samples/ios`, an Xcode app over the library's XCFramework ([iOS guide](guide/ios.md)).
 
+### Where the 0.3.0 features live
+
+A feature that spans modules, by the files to start from (paths under `src/commonMain/kotlin/io/kuicksilver/` of the
+module unless a source set is named):
+
+| Feature | Start here |
+|---|---|
+| WebTransport (draft-ietf-webtrans-http3) | `kuicksilver-http3`: `http3/WebTransport.kt` (the API), `http3/webtransport/` (sessions, streams, flow control, fairness, error codes); the engines: `ktor/client/WebTransportClient.kt`, `ktor/server/WebTransportRouting.kt` |
+| Encrypted Client Hello (RFC 9849) | `kuicksilver-native/src/c/ksl_ech.c` (OpenSSL's ECH API); `kuicksilver-tls`: `tls/Ech.kt` (configuration lists, server keys, status); `kuicksilver-ktor-client`: `ktor/client/Ech.kt` (the engine's `tls { ech { } }`) |
+| HTTPS records (RFC 9460, 9848) | `kuicksilver-ktor-client`: `ktor/client/HttpsRecordSource.kt`, `ktor/client/dns/` (DNS message, SVCB parsing, the record cache); `src/androidMain/.../HttpsRecordPrivateDns.android.kt` |
+| qlog | `kuicksilver-quic`: `quic/QlogSink.kt`, `quic/QlogRecorder.kt`, `quic/qlog/` (writer, frames, the directory and async sinks); `kuicksilver-http3`: `http3/runtime/H3Qlog.kt` (HTTP/3 and QPACK events) |
+| Client proxies: HTTP, `https://`, SOCKS5, system settings, PAC | `kuicksilver-ktor-client`: `ktor/client/Proxy.kt` and `ProxyResolver.kt` (common), one `ProxyResolver.<platform>.kt` per source set, `ktor/client/h1/Socks5.kt`; PAC and WPAD on Apple platforms: `src/appleMain/.../ktor/client/pac/` |
+| CONNECT-UDP (RFC 9298) | `kuicksilver-http3`: `http3/connectudp/` (`UdpProxyImpl.kt`, `UdpTunnelImpl.kt`; ADR-0024); the client's proxy: `ktor/client/ConnectUdpProxy.kt` |
+| PROXY protocol v1 and v2 (server) | `kuicksilver-ktor-server`: `ktor/server/ProxyProtocolCodec.kt` (the codec), `ProxyProtocol.kt` (configuration, trusted sources), `ProxyHeader.kt` (what a call sees) |
+| BBRv3 and QUIC-LB | `kuicksilver-quic`: `quic/Bbr.kt`; `quic/QuicLbConfig.kt` and `quic/endpoint/QuicLb.kt` |
+
+The largest files, where a change usually lands: `ktor/client/h3/H3Pool.kt` (HTTP/3 connections of the client, the
+race, fallback and stall detection), `ktor/client/h1/H1Pool.kt` (TCP connections: HTTP/1.1, HTTP/2, proxies),
+`ktor/client/KuicksilverEngine.kt` (a call from Ktor to a pool), `tls/TlsConnection.kt` (TLS over a byte channel),
+`quic/stream/StreamManager.kt`, `quic/core/ConnectionCore.paths.kt` (paths and migration), `http2/runtime/H2Runtime.kt`
+and `ktor/server/h1/ServerPipeline.kt`.
+
 ## Cross-Cutting Concerns
 
 **Errors.** Every QUIC failure an application sees is a `QuicException` (a `kotlinx.io.IOException`, copyable for
