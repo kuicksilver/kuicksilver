@@ -27,12 +27,12 @@ checks=(
   "docs|code-refs|python3 -I tools/check/code-refs.py"
 )
 for c in test-discovery test-count test-sleeps env-apis rfc-tests reproducers fuzz-formats deadline-sites transport-closes \
-  test-hooks select-races race-tests wall-bounds tracked-hashes wildcard-binds sentinel kdoc-links verification-pins; do
+  test-hooks select-races race-tests wall-bounds tracked-hashes wildcard-binds sentinel kdoc-links verification-pins test-reads; do
   checks+=("gates|$c|python3 -I tools/check/$c.py")
 done
 for t in ar-diff llvm-tool android-keep-rules doc-refs code-refs test-discovery test-bytecode test-count test-sleeps env-apis \
   rfc-tests reproducers fuzz-formats commit-msg deadline-sites transport-closes test-hooks select-races race-tests wall-bounds \
-  tracked-hashes wildcard-binds sentinel kdoc-links art7-loops verification-pins; do
+  tracked-hashes wildcard-binds sentinel kdoc-links art7-loops verification-pins test-reads; do
   checks+=("negatives|$t-test|bash tools/check/$t-test.sh")
 done
 # the planted-bug controls' anchors still match the code (the full runs are fuzz.yml's weekly reproducers job)

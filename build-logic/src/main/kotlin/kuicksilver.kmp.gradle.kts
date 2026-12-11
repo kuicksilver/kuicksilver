@@ -235,6 +235,12 @@ tasks.withType<Test>().matching { it.name == "jvmTest" }.configureEach {
         inputs.property("fuzzFormatsMode", providers.environmentVariable("KUICKSILVER_FUZZ_FORMATS").orElse(""))
     }
 }
+// the repository files a project's JVM tests read besides their sources and the fuzz inputs above (TestReads.kt, checked by
+// tools/check/test-reads.py): inputs of every JVM test task of the project, so a change to a guide alone runs them again
+testReads[path]?.let { reads ->
+    val files = reads.map { rootProject.file(it) }
+    tasks.withType<Test>().configureEach { inputs.files(files).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("testReads") }
+}
 // Flake hunting (tools/ci/flake-hunt.sh): -Pkuicksilver.test.repeat=<N> runs the JVM suite N times in one build, jvmTest
 // then jvmTestRepeat2..N, each with its own results directory and jvmTest's filter (--tests included);
 // -Pkuicksilver.test.forks=<K> runs K test JVMs side by side.
