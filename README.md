@@ -158,6 +158,8 @@ byte for byte with the published ones. What is and is not reproducible yet: [doc
   datagrams, connection migration), a [Compose Multiplatform demo](samples/compose-demo/README.md) (a download that
   survives a switch from Wi-Fi to the mobile network) and an [iOS app](samples/ios/README.md).
 - Internals: [architecture](docs/architecture.md), [decision records](docs/adr/README.md).
+- Questions, ideas and what you built: [GitHub Discussions](https://github.com/kuicksilver/kuicksilver/discussions);
+  bugs: [issues](https://github.com/kuicksilver/kuicksilver/issues/new/choose).
 - [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md),
   [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), [GOVERNANCE.md](GOVERNANCE.md) (roles, decisions, access continuity).
 

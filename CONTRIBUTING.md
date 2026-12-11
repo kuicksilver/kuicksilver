@@ -11,6 +11,8 @@ This document says how to build, test and propose changes; [docs/process.md](doc
 every stage a change goes through before it reaches a release, and [GOVERNANCE.md](GOVERNANCE.md) who decides and how.
 By participating you agree to the
 [Code of Conduct](CODE_OF_CONDUCT.md). Security issues go through [SECURITY.md](SECURITY.md), never a public issue.
+Questions about using Kuicksilver, and ideas not yet ready for an issue, go to
+[GitHub Discussions](https://github.com/kuicksilver/kuicksilver/discussions).
 
 ## Building
 
