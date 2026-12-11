@@ -26,6 +26,10 @@ tasks.withType<Test>().configureEach {
 // Native's KotlinNativeTest (both AbstractTestTask). Failures only: no event for a test that passed, started or was skipped;
 // the stack is cut at the test's entry point (Gradle's TRUNCATE filter, the default).
 tasks.withType<AbstractTestTask>().configureEach {
+    // the local gate's run (tools/ci/local-matrix.sh passes one value per run): an input of every test task, so each test
+    // runs once in each gate run instead of passing on the results of an earlier run (up to date) or of another worktree
+    // (the build cache); compilation stays reused. Empty, and so without effect, outside the gate.
+    inputs.property("gateRun", providers.gradleProperty("kuicksilver.gate.run").orElse(""))
     testLogging {
         events(org.gradle.api.tasks.testing.logging.TestLogEvent.FAILED)
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL

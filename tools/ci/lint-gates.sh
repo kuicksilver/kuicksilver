@@ -55,6 +55,7 @@ checks+=(
   "interop|interop-host-test|bash tools/ci/interop-host-test.sh"
   "reliability|reliability-test|bash tools/report/reliability-test.sh"
   "local-matrix|local-matrix-test|bash tools/ci/local-matrix-test.sh"
+  "local-matrix|step-tests-test|bash tools/ci/step-tests-test.sh"
   "local-matrix|changed-modules-test|bash tools/ci/changed-modules-test.sh"
   "local-matrix|avd-api24-test|bash tools/ci/avd-api24-test.sh"
   "connected-retry|android-connected-check-test|bash tools/ci/android-connected-check-test.sh"

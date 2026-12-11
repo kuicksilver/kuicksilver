@@ -60,6 +60,10 @@ if [ "$with_interop" = 1 ] && [ "$with_windows" = 1 ]; then release_run=1; KSL_M
 # (Kotlin 2.4.20's classpath-snapshot diff failed on stale state in a gate run, 2026-10-16).
 G="./gradlew --max-workers=${KSL_GATE_WORKERS:-2} -q -Pkotlin.incremental=false"; failed=0; n=0; results=""
 head0=$(git rev-parse HEAD 2>/dev/null || echo unknown); dirty0=$(git status --porcelain 2>/dev/null | head -5); started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+# one value per run, an input of every test task of the build (kuicksilver.test-jvm): each test runs in this run, never
+# passes on results Gradle found up to date or took from the build cache (compilation stays reused). The samples' own
+# builds do not apply that plugin: their steps delete their test results and run without the build cache instead.
+gate_run="${head0:0:12}.$(date -u +%Y%m%dT%H%M%SZ).$$"; G="$G -Pkuicksilver.gate.run=$gate_run"
 # A failed step keeps its evidence: the test XML and HTML reports it wrote are copied to build/ci/<n>-reports before a later
 # step overwrites them, and the failing tests are listed in <n>.log and on the failure line. The third 0.2.1 gate lost the
 # name of a flaky test this way: step 13's log had only "297 tests completed, 1 failed" (2026-10-23).
@@ -106,6 +110,10 @@ failed_tests() { # <dir>: one line per failed or errored JUnit test case in the 
 #   --needs <name>  it reads what the earlier step <name> produces: a selection must include that step, and it does not
 #                   run unless that step passed in this run (never an artifact of an earlier run, never one a failed step left)
 #   --after <name>  the same, but the earlier step only has to have run in this run (its marker files are what is read)
+#   --tests         a test step: after it passed, tools/ci/step-tests.py checks that every test task it names wrote its
+#                   results in this run, that it ran a test at all and, for a task without --tests, at least the lane's
+#                   floor of tools/check/test-count.lock; a step that ran no test fails. Its counts go into the record
+#                   (step.<n>.tests=...), its skips into build/ci/<n>.skips
 #   --pre <group>   the preflight it needs: macos, linux-x64, linux-arm64 or mingw (build/openssl/<target> read by a
 #                   script, or the kuicksilver-openssl-<target> image it runs in, which the same Gradle task rebuilds when
 #                   its Dockerfile changes); interop (the Linux one of the JVM interop image's platforms, resolved after
@@ -116,9 +124,10 @@ mode=list; names=(); needs_of=(); after_of=(); pres=(); state=(); pick=(); ran=0
 step_num() { # <name>: the number of the step of that name in this run's list, or status 1
   local k; for ((k = 1; k < ${#names[@]} + 1; k++)); do [ "${names[$k]-}" = "$1" ] && { echo "$k"; return 0; }; done; return 1
 }
-step() { # [--needs <name>]... [--after <name>]... [--pre <group>]... <name> <command...>
-  local needs="" after="" pre="" k name
+step() { # [--needs <name>]... [--after <name>]... [--pre <group>]... [--tests] <name> <command...>
+  local needs="" after="" pre="" k name is_test=0
   while :; do case "$1" in
+    --tests) is_test=1; shift ;;
     --needs|--after) k=$(step_num "$2") || { echo "local-matrix.sh: internal error: '${*: -1}' $1 '$2', which is not an earlier step" >&2; exit 2; }
       if [ "$1" = --needs ]; then needs="$needs $k"; else after="$after $k"; fi; shift 2 ;;
     --pre) pre="$pre $2"; shift 2 ;;
@@ -137,7 +146,17 @@ step() { # [--needs <name>]... [--after <name>]... [--pre <group>]... <name> <co
   fi
   local log="build/ci/$n.log" marker="build/ci/.step-$n.start" reports="build/ci/$n-reports" tests; mkdir -p build/ci
   rm -rf "$reports"; touch "$marker"
-  if "$@" > "$log" 2>&1; then echo "ok"; state[n]=ok; results="${results}step.$n=ok $name"$'\n'
+  local counted="" why=""
+  if "$@" > "$log" 2>&1 && { [ "$is_test" = 0 ] || counted=$(python3 -I tools/ci/step-tests.py --marker "$marker" --log "$log" -- "$@" 2> "$marker.why") || { why=$(cat "$marker.why"); false; }; }; then
+    echo "ok${counted:+ (${counted%%$'\n'*})}"; state[n]=ok; results="${results}step.$n=ok $name"$'\n'
+    if [ -n "$counted" ]; then
+      results="${results}step.$n.tests=${counted%%$'\n'*}"$'\n'
+      grep '^skip: ' <<< "$counted" | sed 's/^skip: //' > "build/ci/$n.skips"; [ -s "build/ci/$n.skips" ] || rm -f "build/ci/$n.skips"
+    fi
+  elif [ -n "$why" ]; then   # the command passed, but on no test of this run
+    state[n]=FAIL; failed=$((failed+1)); results="${results}step.$n=FAIL $name"$'\n'
+    { echo; echo "== local-matrix: the step passed without running its tests in this run (tools/ci/step-tests.py):"; printf '%s\n' "$why"; } >> "$log"
+    echo "FAIL (ran no test in this run; see $log)"; printf '%s\n' "$why" | head -5 | sed 's/^/     |/'
   else
     state[n]=FAIL; failed=$((failed+1)); results="${results}step.$n=FAIL $name"$'\n'
     if step_reports "$marker" "$reports"; then
@@ -147,7 +166,7 @@ step() { # [--needs <name>]... [--after <name>]... [--pre <group>]... <name> <co
     else echo "FAIL (see $log)"; fi
     step_dumps "$marker" "$log"
   fi
-  rm -f "$marker"
+  rm -f "$marker" "$marker.why"
 }
 docker_ctests() { # <platform> <image> <target>: the ksl C tests in a Linux container. Their ICMP error-queue tests (udp_recverr_*) need
   # unshare(CLONE_NEWUSER | CLONE_NEWNET), which Docker's default seccomp profile refuses, so this container alone runs unconfined;
@@ -270,21 +289,21 @@ step --pre macos "c-tests: macos-arm64 (decoder-only)"     bash tools/c-test.sh 
 # the Android device tests (JUnit 4 on an emulator, which the gate runs only in its emulator steps). The three modules
 # outside KSL_JVM_TESTS, every module with Android host tests and every module's device tests are compiled here too, so no
 # class file of an earlier build is read
-step "jvm: all module tests"                   bash -c "$G $KSL_JVM_TESTS :kuicksilver-engine-interop:compileTestKotlinJvm :kuicksilver-bench:compileTestKotlinJvm :kuicksilver-soak:compileTestKotlinJvm "'$(git ls-files "kuicksilver-*/src/androidHostTest/*" | cut -d/ -f1 | sort -u | sed "s/.*/:&:compileAndroidHostTest/") $(grep -l "id(\"kuicksilver.kmp\")" kuicksilver-*/build.gradle.kts | cut -d/ -f1 | sed "s/.*/:&:compileAndroidDeviceTest/") && python3 -I tools/check/test-bytecode.py'
+step --tests "jvm: all module tests"           bash -c "$G $KSL_JVM_TESTS :kuicksilver-engine-interop:compileTestKotlinJvm :kuicksilver-bench:compileTestKotlinJvm :kuicksilver-soak:compileTestKotlinJvm "'$(git ls-files "kuicksilver-*/src/androidHostTest/*" | cut -d/ -f1 | sort -u | sed "s/.*/:&:compileAndroidHostTest/") $(grep -l "id(\"kuicksilver.kmp\")" kuicksilver-*/build.gradle.kts | cut -d/ -f1 | sed "s/.*/:&:compileAndroidDeviceTest/") && python3 -I tools/check/test-bytecode.py'
 step "jvm: coverage report"                     $G -Pkuicksilver.coverage :koverHtmlReportJvmTests :koverXmlReportJvmTests   # no threshold; build/reports/kover/htmlJvmTests
-step "jvm: engine interop (Ktor engines, OkHttp, JDK, Netty)" $G :kuicksilver-engine-interop:jvmTest   # docs/spec/interop.md "Engine interop"; about a minute
-step "jvm: module tests on JDK 17"              jdk_tests 17   # CI's jdk-compat (17): the changed modules and their dependents
-step "jvm: module tests on JDK 25"              jdk_tests 25   # CI's jdk-compat (25), restricted native access denied
-step "sample: realtime-telemetry"               bash -c 'cd samples/realtime-telemetry && ../../gradlew --max-workers=${KSL_GATE_WORKERS:-2} -q -Pkotlin.incremental=false jvmTest'
-step "sample: webtransport-chat"                bash -c 'cd samples/webtransport-chat && ../../gradlew --max-workers=${KSL_GATE_WORKERS:-2} -q -Pkotlin.incremental=false jvmTest compileKotlinMacosArm64 compileKotlinIosSimulatorArm64'   # server and clients in one JVM over UDP; the common code for macOS and the iOS simulator
-step "sample: http3-server"                     bash -c 'cd samples/http3-server && ../../gradlew --max-workers=${KSL_GATE_WORKERS:-2} -q -Pkotlin.incremental=false test'   # EngineMain with its application.conf, the Kuicksilver client against it
+step --tests "jvm: engine interop (Ktor engines, OkHttp, JDK, Netty)" $G :kuicksilver-engine-interop:jvmTest   # docs/spec/interop.md "Engine interop"; about a minute
+step --tests "jvm: module tests on JDK 17"      jdk_tests 17   # CI's jdk-compat (17): the changed modules and their dependents
+step --tests "jvm: module tests on JDK 25"      jdk_tests 25   # CI's jdk-compat (25), restricted native access denied
+step --tests "sample: realtime-telemetry"       bash -c 'cd samples/realtime-telemetry && rm -rf build/test-results && ../../gradlew --max-workers=${KSL_GATE_WORKERS:-2} -q -Pkotlin.incremental=false --no-build-cache jvmTest'
+step --tests "sample: webtransport-chat"        bash -c 'cd samples/webtransport-chat && rm -rf build/test-results && ../../gradlew --max-workers=${KSL_GATE_WORKERS:-2} -q -Pkotlin.incremental=false --no-build-cache jvmTest compileKotlinMacosArm64 compileKotlinIosSimulatorArm64'   # server and clients in one JVM over UDP; the common code for macOS and the iOS simulator
+step --tests "sample: http3-server"             bash -c 'cd samples/http3-server && rm -rf build/test-results && ../../gradlew --max-workers=${KSL_GATE_WORKERS:-2} -q -Pkotlin.incremental=false --no-build-cache test'   # EngineMain with its application.conf, the Kuicksilver client against it
 # the kq command line: its tests on the JVM and macOS, its executable for every native target (linux and mingw linked only)
-step "sample: kq-cli (tests, the kq executables)" bash -c 'cd samples/kq-cli && ../../gradlew --max-workers=${KSL_GATE_WORKERS:-2} -q -Pkotlin.incremental=false jvmTest macosArm64Test linkReleaseExecutableMacosArm64 linkReleaseExecutableLinuxX64 linkReleaseExecutableLinuxArm64 linkReleaseExecutableMingwX64'
+step --tests "sample: kq-cli (tests, the kq executables)" bash -c 'cd samples/kq-cli && rm -rf build/test-results && ../../gradlew --max-workers=${KSL_GATE_WORKERS:-2} -q -Pkotlin.incremental=false --no-build-cache jvmTest macosArm64Test linkReleaseExecutableMacosArm64 linkReleaseExecutableLinuxX64 linkReleaseExecutableLinuxArm64 linkReleaseExecutableMingwX64'
 # the samples' test classes are read by tools/check/test-bytecode.py too (the instrumented test of the demo app compiled here)
-step "sample: compose-demo (build, tests)"     bash -c "$G -p samples/compose-demo :composeApp:allTests :composeApp:assembleAndroidMain :androidApp:assembleDebug :androidApp:compileDebugAndroidTestKotlin :composeApp:linkDebugFrameworkIosSimulatorArm64 :server:test && python3 -I tools/check/test-bytecode.py --targets samples"   # its own build, verified against gradle/verification-metadata.xml
-step "fuzz: regression corpus"                  $G "${KSL_FUZZ_ARGS[@]}"
-step "sim: Monte-Carlo (KSL_SIM_RUNS=200)"      $G "${KSL_SIM_ARGS[@]}"
-step "bench: allocation gate"                   $G :kuicksilver-bench:jvmTest
+step --tests "sample: compose-demo (build, tests)" bash -c "rm -rf samples/compose-demo/*/build/test-results && $G --no-build-cache -p samples/compose-demo :composeApp:allTests :composeApp:assembleAndroidMain :androidApp:assembleDebug :androidApp:compileDebugAndroidTestKotlin :composeApp:linkDebugFrameworkIosSimulatorArm64 :server:test && python3 -I tools/check/test-bytecode.py --targets samples"   # its own build, verified against gradle/verification-metadata.xml
+step --tests "fuzz: regression corpus"          $G "${KSL_FUZZ_ARGS[@]}"
+step --tests "sim: Monte-Carlo (KSL_SIM_RUNS=200)" $G "${KSL_SIM_ARGS[@]}"
+step --tests "bench: allocation gate"           $G :kuicksilver-bench:jvmTest
 # the dylib the jar ships (buildJniHost's output) of this commit and this ABI, built here (up to date after the JVM tests;
 # a selection may not run them)
 step "jvm: exports whitelist (dylib)"           bash -c "$G :kuicksilver-native:buildJniHost"' && abi=$(sed -n "s/^#define KSL_ABI_VERSION \([0-9]*\)u/\1/p" kuicksilver-native/src/c/ksl.h) && bash tools/check/exports.sh "kuicksilver-native/build/jni/resources/META-INF/native/libksl_${abi}_osx_aarch_64.dylib" macos'
@@ -308,11 +327,11 @@ step "android: compose demo migration (emulator, host server)" bash tools/ci/dev
 step "android: device tests on API 24 (emulator)" android_api24   # CI's android (24): its own AVD and emulator, started and stopped here
 fi
 # shellcheck disable=SC2086
-step "native: macosArm64 tests"                 $G $KSL_MACOS_TESTS
+step --tests "native: macosArm64 tests"         $G $KSL_MACOS_TESTS
 # the prefixed archives of this commit, built here: the iOS ones are otherwise built only by the two steps after this one
 step "native: prefix whitelist (apple)"         bash -c "$G :kuicksilver-native:buildKslAMacosArm64 :kuicksilver-native:buildKslAIosArm64 :kuicksilver-native:buildKslAIosSimulatorArm64"' && for t in macos-arm64 ios-arm64 ios-sim-arm64; do bash tools/prefix/check-no-unprefixed.sh build/openssl-prefixed/$t/lib || exit 1; done'
 # shellcheck disable=SC2046,SC2086
-step "native: iosSimulatorArm64 tests"          $G $KSL_IOS_SIM_TESTS
+step --tests "native: iosSimulatorArm64 tests"  $G $KSL_IOS_SIM_TESTS
 step "native: compile iosArm64 (device)"        $G $KSL_IOS_COMPILE
 # shellcheck disable=SC2046,SC2086
 step "native: link linux/mingw tests"           $G $(ksl_tasks linkDebugTestLinuxX64 $KSL_LINK_MODULES) $(ksl_tasks linkDebugTestLinuxArm64 $KSL_LINK_MODULES) $(ksl_tasks linkDebugTestMingwX64 $KSL_LINK_MODULES)
@@ -357,7 +376,7 @@ if [ "$with_windows" = 1 ]; then
 step --pre mingw "windows: jvm module tests (VM, mingw dll)"  win_jvm
 fi
 if [ "$with_browser" = 1 ]; then
-step "browser: Chrome WebTransport (headless)"  $G :kuicksilver-ktor-server:jvmTest --tests '*ChromeWebTransportTest*' -Pkuicksilver.browserTests=true
+step --tests "browser: Chrome WebTransport (headless)" $G :kuicksilver-ktor-server:jvmTest --tests '*ChromeWebTransportTest*' -Pkuicksilver.browserTests=true
 fi
 }
 n=0; steps; total=$n   # the list walk: numbers and declarations only, nothing runs

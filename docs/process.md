@@ -217,6 +217,15 @@ result and `result=pass` only when every step passed on a clean tree that stayed
 accepts only a passing record of the release commit that ran every step, with `--with-interop --with-windows` and without
 `--skip-*` (stage 8).
 
+Every test of a gate run runs in that run. The gate passes one value per run (`-Pkuicksilver.gate.run`) that is an input
+of every test task, so no test task is up to date or taken from the build cache, while compilation stays reused; the
+samples' own builds delete their test results and run without the build cache. After each test step,
+[`tools/ci/step-tests.py`](../tools/ci/step-tests.py) checks the JUnit results written since the step started: every test
+task the step names wrote results, the step ran at least one test, and a task without `--tests` ran at least as many
+tests as `tools/check/test-count.lock` lists for its source sets. A step that passed without running its tests fails.
+The record holds each test step's counts (`step.<n>.tests=tests=... skipped=... failed=...`), and its skipped tests,
+with the `SKIPPED` and `KSL-SKIP` lines of its log, are listed in `build/ci/<n>.skips`.
+
 After a fix, some steps can be run again without the whole gate: `--only 25,47-49,52` runs the listed steps (numbers
 and ranges), `--from 44` runs step 44 and every later one. The numbers are those of a full run with the same
 `--skip-*` and `--with-*` options, as `--dry-run` with those options lists them and as a failure line (`[25] ...`,
