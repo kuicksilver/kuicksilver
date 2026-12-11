@@ -48,6 +48,21 @@ bash tools/check/commit-msg.sh --range main..HEAD            # a conventional ty
 Always pass `--max-workers=2`. The first build of a module compiles OpenSSL for the host; Linux and mingw OpenSSL builds
 need Docker. Prefer module-scoped tasks: the root `checkKotlinAbi` builds every native target.
 
+## Before you commit
+
+- Tests of the changed modules: `:<module>:jvmTest`, plus `:<module>:macosArm64Test` for common or native code.
+- `./gradlew --max-workers=2 :<module>:lintKotlin` (`:<module>:formatKotlin` fixes most findings).
+- Public API changed: `:<module>:updateKotlinAbi`, and commit the `api/` dumps with the change (use the module task; the
+  root task builds every native target).
+- A guide page changed: `bash tools/check/llms-full.sh --write`; a new page also goes into its `ORDER` and into
+  `llms.txt`.
+- A configuration option added or changed: its row in `docs/guide/configuration.md` (`bash tools/check/config-table.sh`).
+- A message quoted in `docs/guide/troubleshooting.md` changed: `bash tools/check/troubleshooting-msgs.sh`.
+- A test added or removed: `python3 tools/check/test-count.py --update`.
+- A user-visible change: a line in `CHANGELOG.md` under `[Unreleased]`.
+- `bash tools/ci/lint-gates.sh --fast` (seconds), and the full `bash tools/ci/lint-gates.sh` before handing the branch
+  over.
+
 ## Rules
 
 - Work test-first: write the failing test, run it and see it fail for the expected reason, then fix. Security checks get
