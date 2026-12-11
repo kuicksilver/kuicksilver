@@ -449,7 +449,7 @@ internal fun ConnectionCore.onPathPacket(
         largestNonProbingPn = pn
         // no ID to send there without linking the paths (RFC 9000 section 9.5): stay until the client gives us one
         if (p.socket == PREFERRED_SOCKET && active.socket != PREFERRED_SOCKET) {
-            // RFC 9000 section 9.6.1: non-probing packets go out from the preferred address only once the client's address is validated
+            // RFC 9000 section 9.6.2: non-probing packets go out from the preferred address only once the client's address is validated
             // there; until then they keep leaving the original socket
             p.preferredMovePn = pn
             if (p.state == PathState.Validated) moveToPreferredSocket(p) else p.preferredMovePending = true

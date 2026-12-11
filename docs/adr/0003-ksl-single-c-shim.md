@@ -196,3 +196,7 @@ bytes, none when the headers only were quoted) for the caller's RFC 8085 section
 `KSL_UNREACH_HOST`; a full ring keeps the older reports; 0 when none is queued or the platform reports none (Apple
 platforms, Windows). New function, no `KSL_OPT` or `KSL_GET` number. JNI
 `KslNative.udpTakeUnreachable`, Kotlin `Ksl.udpTakeUnreachable`. 94 functions.
+
+Recount (2026-12-11): `ksl.h` declares 101 functions. The running totals above were counted by hand per entry and fell
+behind the header before the ICMP entries; no function was added after the last entry. Count the declarations of `ksl.h`
+for the next entry rather than adding to the last total.

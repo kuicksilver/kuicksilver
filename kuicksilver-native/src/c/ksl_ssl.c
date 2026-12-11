@@ -243,10 +243,10 @@ int ksl_ssl_set(ksl_ssl *s, int what, const uint8_t *data, size_t len) {
                 return KSL_ERROR;
             }
         }
-        /* RFC 9846 section 4.2.2: after a HelloRetryRequest the second ClientHello comes without early_data. An OpenSSL 3.5 QUIC
-           client keeps offering it there (its early data state stays SSL_EARLY_DATA_CONNECTING, so tls_construct_ctos_early_data
-           sends it again, and the server answers illegal_parameter), unless the session's max_early_data is 0. The session offered
-           is shared with other holders and threads: this connection offers a copy of its own, which ksl_msg_cb may clear. */
+        /* RFC 9846 section 4.2.2: after a HelloRetryRequest the second ClientHello comes without early_data. OpenSSL's QUIC TLS
+           client (first seen with 3.5; the copy is kept for the pinned 4.x) keeps offering it there (its early data state
+           stays SSL_EARLY_DATA_CONNECTING, so tls_construct_ctos_early_data sends it again, and the server answers
+           illegal_parameter), unless the session's max_early_data is 0. The session offered is shared with other holders and threads: this connection offers a copy of its own, which ksl_msg_cb may clear. */
         {
             SSL_SESSION *own = SSL_get_session(s->ssl) ? SSL_SESSION_dup(SSL_get_session(s->ssl)) : NULL;
             int ok = own && SSL_set_session(s->ssl, own) == 1;

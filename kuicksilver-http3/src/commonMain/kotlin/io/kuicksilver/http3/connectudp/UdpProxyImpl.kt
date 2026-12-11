@@ -484,7 +484,7 @@ internal class UdpProxyImpl(
         }
         if (address == null || io == null) {
             if (failed.isNotEmpty()) {
-                // RFC 9209 section 2.1.6 details: a socket that did not open in time says so (no error type of its own)
+                // RFC 9209 section 2.1.5 details: a socket that did not open in time says so (no error type of its own)
                 return refuse(request, answered, 502, "proxy_internal_error", if (timedOut) "socket open timed out" else null)
             }
             return refuseNoDf(request, answered, lacking.joinToString(" or ") { it.label })
@@ -565,8 +565,8 @@ internal class UdpProxyImpl(
     /**
      * The target's address family has no Don't Fragment on this host, so a tunnel could fragment (RFC 9298 section 3.1:
      * "UDP proxies MUST NOT introduce fragmentation at the IP layer"): 500 with `proxy_configuration_error` (RFC 9209
-     * section 2.3.24: "The intermediary encountered an error regarding its configuration", recommended status 500) and the
-     * reason in `details` (section 2.1.6).
+     * section 2.3.31: "The intermediary encountered an error regarding its configuration", recommended status 500) and the
+     * reason in `details` (section 2.1.5).
      */
     private suspend fun refuseNoDf(
         request: Http3ServerRequest,
@@ -578,7 +578,7 @@ internal class UdpProxyImpl(
 
     /**
      * Answers [status] with `proxy-status: <name>; error=<error>` when [error] is given (RFC 9209 section 2), and
-     * `; details="<details>"` (a quoted string, section 2.1.6) when [details] is.
+     * `; details="<details>"` (a quoted string, section 2.1.5) when [details] is.
      */
     private suspend fun refuse(
         request: Http3ServerRequest,
