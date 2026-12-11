@@ -181,6 +181,9 @@ nav.pager a[rel=next] { text-align: right; margin-left: auto; }
 .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 24px; }
 .button { display: inline-block; padding: 8px 16px; border: 1px solid var(--line); border-radius: 6px; font-weight: 600; text-decoration: none; }
 .button.primary { background: var(--link); border-color: var(--link); color: var(--bg); }
+header nav.lang { display: flex; gap: 12px; font-size: 14px; }
+header nav.lang a[aria-current] { font-weight: 600; color: var(--fg); text-decoration: none; }
+p.note { color: var(--muted); }
 .snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px 16px; }
 @media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } }
 @media (max-width: 1100px) { aside.toc { display: none; } }
@@ -887,6 +890,47 @@ def refresh(out, entries):
 
 INSTALL = ('implementation(platform("io.kuicksilver:kuicksilver-bom:{v}"))\n'
            'implementation("io.kuicksilver:kuicksilver-ktor-client")   // or kuicksilver-ktor-server, kuicksilver-http3, kuicksilver-quic')
+# the landing page in other languages: short translations kept in the repository (docs/site/landing-<code>.html, a body
+# fragment whose @GUIDE@, @REPO@ and @VERSION@ are filled in here), each at <prefix>index.html, and the files for
+# language-model readers (llmstxt.org) copied to the site root; both from the checkout this script is in
+SOURCE_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+LANDINGS = [("en", "", "English", None), ("ru", "ru/", "Русский", "docs/site/landing-ru.html"),
+            ("zh-CN", "zh/", "简体中文", "docs/site/landing-zh-CN.html")]
+LLMS_FILES = ("llms.txt", "llms-small.txt", "llms-full.txt")
+CODE_BLOCK = re.compile(r'<pre><code class="language-(\w+)">(.*?)</code></pre>', re.S)
+
+
+def landings(root=SOURCE_ROOT):
+    """The landing pages there are: (code, prefix, name, fragment text or None for English); a language whose source is
+    missing is left out."""
+    found = []
+    for code, prefix, name, src in LANDINGS:
+        if src is None:
+            found.append((code, prefix, name, None))
+            continue
+        path = os.path.join(root, src)
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8") as f:
+                found.append((code, prefix, name, re.sub(r"\A<!--.*?-->\s*", "", f.read(), count=1, flags=re.S)))
+    return found
+
+
+def lang_switch(pages, current, root):
+    """The language switch of the landing pages: a link to each one, relative from root (the site root as seen from the
+    page)."""
+    links = " ".join(f'<a hreflang="{c}" lang="{c}" href="{root}{p}index.html"'
+                     + (' aria-current="page"' if c == current else "") + f">{html.escape(n)}</a>"
+                     for c, p, n, _ in pages)
+    return f'<nav class="lang" aria-label="Language">{links}</nav>' if len(pages) > 1 else ""
+
+
+def translated_landing(fragment, guide, version, has_page=lambda name: True):
+    """A translated landing body: the placeholders filled (a guide page the version lacks becomes the guide's index), its
+    Kotlin blocks highlighted like the guide's."""
+    body = re.sub(r"@GUIDE@([\w-]+\.html)", lambda m: guide + (m.group(1) if has_page(m.group(1)) else "index.html"), fragment)
+    body = body.replace("@REPO@", REPO).replace("@VERSION@", html.escape(version))
+    return CODE_BLOCK.sub(lambda m: f'<pre><code class="language-{m.group(1)}">'
+                          f'{highlight(html.unescape(m.group(2)), m.group(1)) or m.group(2)}</code></pre>', body)
 
 
 def landing(out):
@@ -955,9 +999,24 @@ def landing(out):
         '<table><thead><tr><th scope="col">Version</th><th scope="col">Status</th><th scope="col">Date</th>'
         f'<th scope="col">Documentation</th></tr></thead><tbody>{"".join(rows)}</tbody></table>\n'
     )
+    pages = landings()
     head_html = header("", "latest/", None, verify=has(latest, "verify/index.html"), switcher=switcher(out, entries),
-                       search=has(latest, SEARCH_INDEX))
+                       search=has(latest, SEARCH_INDEX), extra=lang_switch(pages, "en", ""))
     write(os.path.join(out, "index.html"), document("Kuicksilver documentation", head_html, body, main_class="landing"))
+    version = latest if target["kind"] in ("final", "prerelease") else (target.get("version") or "X.Y.Z-SNAPSHOT")
+    for code, prefix, _, fragment in pages:
+        if fragment is None:
+            continue
+        up = "../" * prefix.count("/")
+        labels = labels_for(code)
+        top = header(up, up + "latest/", None, labels=labels, verify=has(latest, "verify/index.html"),
+                     switcher="", search=False, extra=lang_switch(pages, code, up))
+        body = translated_landing(fragment, up + "latest/guide/", version, lambda name: has(latest, "guide/" + name))
+        write(os.path.join(out, prefix, "index.html"),
+              document("Kuicksilver", top, body, lang=code, labels=labels, main_class="landing"))
+    for name in LLMS_FILES:
+        if os.path.isfile(os.path.join(SOURCE_ROOT, name)):
+            shutil.copyfile(os.path.join(SOURCE_ROOT, name), os.path.join(out, name))
     write(os.path.join(out, ".nojekyll"), "")
     return latest
 

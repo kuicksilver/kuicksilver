@@ -1,0 +1,46 @@
+<!--
+Copyright 2026 The Kuicksilver Authors
+SPDX-License-Identifier: Apache-2.0
+The Simplified Chinese landing page of the documentation site (tools/docs/site.py index renders it as zh/index.html). It
+is a short translation; the full documentation is in English. en-quickstart below is the SHA-256 of
+docs/guide/quickstart.md this page was last checked against: when the quickstart changes, check this page and update the
+hash.
+en-quickstart: a9d561ac201bde91baa5e03b00f0a49e503f6fe26a2dc2b0edfeebc749317680
+-->
+<h1>Kuicksilver</h1>
+<p class="pitch">面向 Kotlin Multiplatform 的 QUIC、HTTP/3 和 TLS 1.3，并提供可直接替换的 Ktor 客户端与服务器引擎。</p>
+<p class="note">本页是简要介绍。完整文档（指南、API 参考和验证页面）均为英文。</p>
+<div class="buttons"><a class="button primary" href="@GUIDE@quickstart.html">快速入门（英文）</a><a class="button" href="@GUIDE@index.html">指南（英文）</a><a class="button" href="@REPO@">GitHub</a></div>
+<h2 id="what">简介</h2>
+<p>Kuicksilver 是一个用 Kotlin 编写的 QUIC 和 HTTP/3 库，支持 Android、iOS、JVM 和 Kotlin/Native（Linux、macOS、Windows）。它静态链接 OpenSSL 4.1，构建时会校验其签名。在此之上提供 Ktor 客户端引擎（<code>HttpClient(Kuicksilver)</code>）和 Ktor 服务器引擎（<code>embeddedServer(Kuicksilver)</code>），两者都支持 HTTP/3、HTTP/2 和 HTTP/1.1。如需实现自己的协议，也可以直接使用 QUIC：流、数据报和连接迁移。</p>
+<h2 id="install">安装</h2>
+<p>需要 Kotlin 2.3 或更高版本（Kotlin/Native：2.4.x）、JVM 17 或更高版本（Android：<code>minSdk</code> 24；iOS 15）以及 Ktor 3.6.x。</p>
+<pre><code class="language-kotlin">// build.gradle.kts
+dependencies {
+    implementation(platform("io.kuicksilver:kuicksilver-bom:@VERSION@"))
+    implementation(platform("io.ktor:ktor-bom:3.6.1"))
+    implementation("io.kuicksilver:kuicksilver-ktor-client") // 客户端引擎
+}</code></pre>
+<h2 id="client">第一个请求</h2>
+<pre><code class="language-kotlin">import io.ktor.client.HttpClient
+import io.ktor.client.request.get
+import io.kuicksilver.ktor.client.Kuicksilver
+
+suspend fun main() {
+    val client = HttpClient(Kuicksilver) // 显式指定引擎：不带参数的 HttpClient() 可能会选用其他引擎
+    println(client.get("https://example.com/").version)
+    client.close()
+}</code></pre>
+<p>对某个主机的第一个请求走 TCP（HTTP/2 或 HTTP/1.1）。如果服务器在 <code>Alt-Svc</code> 头中声明支持 HTTP/3，后续请求会切换到 HTTP/3；HTTP/3 失败时，客户端会自动回退到 TCP。整个应用只需创建一个 <code>HttpClient</code>：它保存连接以及从服务器获知的信息。</p>
+<h2 id="ios">iOS 的两种接入方式</h2>
+<ul>
+<li><strong>Kotlin Multiplatform 应用</strong>（<code>shared</code> 模块）：依赖 klib，例如 <code>io.kuicksilver:kuicksilver-ktor-client</code>，Kuicksilver 会打包进你自己的框架。</li>
+<li><strong>纯 Swift 应用</strong>：通过 SwiftPM 使用 Swift 包 <a href="https://github.com/kuicksilver/kuicksilver-swift">kuicksilver-swift</a>（<code>Kuicksilver.xcframework</code>）。</li>
+</ul>
+<p>详细步骤、隐私清单和 App Store 相关规则见 <a href="@GUIDE@ios.html">iOS 指南</a>（英文）。</p>
+<h2 id="next">下一步</h2>
+<ul>
+<li><a href="@GUIDE@quickstart.html">快速入门</a>：使用测试证书运行第一个 HTTP/3 服务器和第一个客户端。</li>
+<li><a href="@GUIDE@client.html">Ktor 客户端引擎</a>、<a href="@GUIDE@server.html">Ktor 服务器引擎</a>、<a href="@GUIDE@configuration.html">配置参考</a>、<a href="@GUIDE@troubleshooting.html">故障排查</a>。</li>
+<li>问题请到 <a href="@REPO@/discussions">GitHub Discussions</a>，缺陷请提交 <a href="@REPO@/issues">issue</a>。</li>
+</ul>
