@@ -94,7 +94,8 @@ public sealed class QuicException(
             public val initiator: Initiator,
             cause: Throwable? = null,
         ) : ConnectionLost(
-                "transport closed by $initiator: code 0x${code.toString(16)}${if (reason.isEmpty()) "" else " ($reason)"}",
+                "transport closed by $initiator: code 0x${code.toString(16)}${transportErrorName(code)?.let { " $it" } ?: ""}" +
+                    if (reason.isEmpty()) "" else " ($reason)",
                 cause,
             ) {
             private val wire: ByteArray = reasonBytes.copyOf()

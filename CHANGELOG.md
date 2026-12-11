@@ -47,6 +47,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   may change in any release; a mix of versions failed at the first call (`NoSuchMethodError` on the JVM, an IR linkage
   error on Native) instead of resolving to one version.
 
+- QUIC messages: `QuicException.ConnectionLost.TransportClosed` names the transport error after its code, and for a
+  CRYPTO_ERROR the TLS alert: "transport closed by Peer: code 0x178 CRYPTO_ERROR no_application_protocol" where it said
+  "code 0x178" only. `code` is unchanged.
 - TLS messages: a TCP TLS failure whose OpenSSL text names only the record layer says what it usually means, after
   OpenSSL's own text: "wrong version number" and "packet length too long" (the peer does not speak TLS on that port),
   "http request" (http:// to an https:// port, on the server), "https proxy request" and "unexpected eof while reading".

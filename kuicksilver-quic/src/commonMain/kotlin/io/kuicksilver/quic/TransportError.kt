@@ -70,3 +70,25 @@ public object TransportError {
         return CRYPTO_ERROR_BASE + alert
     }
 }
+
+private val TRANSPORT_ERROR_NAMES =
+    arrayOf(
+        "NO_ERROR", "INTERNAL_ERROR", "CONNECTION_REFUSED", "FLOW_CONTROL_ERROR", "STREAM_LIMIT_ERROR", "STREAM_STATE_ERROR",
+        "FINAL_SIZE_ERROR", "FRAME_ENCODING_ERROR", "TRANSPORT_PARAMETER_ERROR", "CONNECTION_ID_LIMIT_ERROR",
+        "PROTOCOL_VIOLATION", "INVALID_TOKEN", "APPLICATION_ERROR", "CRYPTO_BUFFER_EXCEEDED", "KEY_UPDATE_ERROR",
+        "AEAD_LIMIT_REACHED", "NO_VIABLE_PATH", "VERSION_NEGOTIATION_ERROR",
+    )
+
+/**
+ * The name of a transport error [code] for messages: the RFC 9000 section 20.1 name (VERSION_NEGOTIATION_ERROR from RFC
+ * 9368), `CRYPTO_ERROR <alert>` for 0x0100-0x01ff with the TLS alert's RFC 9846 name (RFC 9001 section 4.8), or null for
+ * a code without one.
+ */
+@OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+internal fun transportErrorName(code: Long): String? =
+    when (code) {
+        in 0L until TRANSPORT_ERROR_NAMES.size.toLong() -> TRANSPORT_ERROR_NAMES[code.toInt()]
+        in TransportError.CRYPTO_ERROR_BASE..TransportError.CRYPTO_ERROR_BASE + 0xff ->
+            "CRYPTO_ERROR " + io.kuicksilver.tls.tlsAlertName((code - TransportError.CRYPTO_ERROR_BASE).toInt())
+        else -> null
+    }
