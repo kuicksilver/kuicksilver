@@ -49,3 +49,13 @@ mavenPublishing {
 
 // CycloneDX SBOMs of every publication (build/sbom; SbomWiring.kt): attached to the GitHub release, not uploaded to Central
 registerCyclonedxSbom(descriptions[project.name] ?: "Kotlin Multiplatform QUIC, HTTP/3 and TLS 1.3 over OpenSSL 4.1")
+
+// Every published module depends on the BOM as a platform (the kotlinx.coroutines pattern): Gradle then aligns every
+// Kuicksilver module of an application to the highest version present. The modules call each other through declarations
+// outside the ABI dumps (@InternalKuicksilverApi), which may change in any release, so a mix of versions (ktor-server
+// 0.3.0 on quic 0.3.1, pulled in by ktor-client 0.3.1) would fail at the first call with NoSuchMethodError or an IR
+// linkage error instead of resolving to one version.
+plugins.withId("org.jetbrains.kotlin.multiplatform") {
+    val bom = dependencies.platform(project(":kuicksilver-bom"))
+    extensions.getByType<org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension>().sourceSets.getByName("commonMain").dependencies { api(bom) }
+}
