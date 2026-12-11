@@ -27,6 +27,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- Every published module depends on `kuicksilver-bom` as a platform, so Gradle aligns all Kuicksilver modules of an
+  application to one version (the highest present). The modules call each other through internal declarations that
+  may change in any release; a mix of versions failed at the first call (`NoSuchMethodError` on the JVM, an IR linkage
+  error on Native) instead of resolving to one version.
+
 - Ktor client (breaking): the engine now throws `RequestBodyConsumedException` where it threw `H3BodyConsumed`: when
   it would have sent a request again but the streamed body was already consumed. Since 0.3.0 that happens over HTTP/2
   as well (a request the server did not process, a coalesced 421, HTTP_1_1_REQUIRED), so the old name no longer said
@@ -49,6 +54,15 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   a `QuicLbNonceReservation` (a durable high-water mark, one store per key).
 
 ### Fixed
+
+- Release and gate tooling: `local-release.sh` also refuses a tree whose `samples/http3-server` or
+  `samples/webtransport-chat` snapshot fallback, or that of any other build file, is not the version's line. The
+  planted-bug controls of the HTTP/1.1 and HTTP/3 fuzz targets match the code again (two anchors had drifted, so they
+  stopped before any test ran); the lint job checks their anchors and the weekly fuzz workflow runs them. The local gate
+  runs every test once per run (no up-to-date or build-cache reuse of test tasks) and fails a test step that ran no
+  test in that run or fewer than its lane's floor in `tools/check/test-count.lock`; its record lists each test step's
+  counts and skips. Tests that read the guides declare them as inputs, so a guide-only change runs them again. A
+  `deadline-sites.allow` verdict holds only for the code it judged (a hash of the function).
 
 - Happy Eyeballs: the RFC 6724 destination sort asked the system for the source address of each destination with port
   0, which the JDK and the Apple and Windows kernels refuse for a UDP connect, so on the desktop JVM, macOS, iOS and
