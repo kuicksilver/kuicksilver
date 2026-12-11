@@ -64,6 +64,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   counts and skips. Tests that read the guides declare them as inputs, so a guide-only change runs them again. A
   `deadline-sites.allow` verdict holds only for the code it judged (a hash of the function).
 
+- QUIC guide: "Testing your application" recommended `MemoryNetwork` of `kuicksilver-testing` without saying that the
+  module is not published; it now says so and leads with the `runtime { io }` hook an application can use itself.
 - Guides: the quickstart promised that a wrong Ktor version fails when the engine is created, also on Android, where
   the check cannot read a version from dex classes and never fires. The guides now say so and show how to hold Ktor at
   3.6.x in an Android build (`enforcedPlatform` of the Ktor BOM).

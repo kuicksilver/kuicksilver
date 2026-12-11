@@ -31,7 +31,8 @@ compiles them fails when a name moves. `InetSocketAddress` is ktor-network's `io
 on every target, not `java.net.InetSocketAddress`. Experimental API needs `@file:OptIn(ExperimentalKuicksilverApi::class)`
 or the module-wide opt-in ([stability](../stability.md#stability-levels)). The Android and Apple samples under
 [Network changes](#network-changes) also use `io.kuicksilver.quic.followDefaultNetwork` (one extension per platform), and
-[Testing your application](#testing-your-application) uses `io.kuicksilver.testing.MemoryNetwork`.
+[Testing your application](#testing-your-application) uses `io.kuicksilver.testing.MemoryNetwork` of the unpublished
+`kuicksilver-testing` module (see there).
 
 ```kotlin
 // guide:quic:imports
@@ -1189,7 +1190,13 @@ section 3.4).
 
 ## Testing your application
 
-`io.kuicksilver.testing.MemoryNetwork` (module `kuicksilver-testing`) is a UDP network in memory: every `open(address)`
+The endpoint's socket is a hook: `quicEndpointConfig { runtime { io } }` takes any `DatagramIo`, so a test can run the
+whole stack, OpenSSL TLS included, over a network of its own instead of real UDP. The library's own tests do so with
+`io.kuicksilver.testing.MemoryNetwork`, shown below. Its module, `kuicksilver-testing`, is **not published**: it lives
+in the repository for the library's tests and samples, and an application cannot depend on it from Maven Central (a
+`DatagramIo` of your own, or a copy of `MemoryNetwork` under its Apache 2.0 license, takes its place).
+
+`MemoryNetwork` is a UDP network in memory: every `open(address)`
 binds a `DatagramIo` there, and a datagram reaches the socket bound to its destination or vanishes. Give it to endpoints
 through `QuicEndpointConfig.io` and the whole stack runs unchanged, OpenSSL TLS included, on every platform and without
 ports. `cut(address)` makes an address go dark (and `restore` brings it back), `mtu` drops larger datagrams, `dropped`
