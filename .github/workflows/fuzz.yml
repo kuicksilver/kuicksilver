@@ -302,7 +302,7 @@ jobs:
     needs: prepare
     runs-on: ubuntu-24.04
     permissions: { contents: read }
-    timeout-minutes: 150
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -311,6 +311,13 @@ jobs:
         with: { name: openssl-linux-x64, path: build/openssl/linux-x64 }
       - name: 'fuzz: the reproducers with their fixes planted out'
         run: bash tools/fuzz/reproducers-verify.sh
+      # the planted-bug negative controls (docs/threat-model.md cites them): each known bug planted in a copy of the tree
+      # must make the HTTP/1.1 targets' inputs and the h3Connection seeded programs fail; an anchor that no longer matches
+      # fails here and in the lint job (planted-anchors)
+      - name: 'fuzz: HTTP/1.1 planted bugs are found'
+        run: bash tools/fuzz/planted-check.sh
+      - name: 'fuzz: HTTP/3 planted bugs are found'
+        run: bash tools/fuzz/h3-planted-check.sh
 
   summary:
     needs: [prepare, fuzz]

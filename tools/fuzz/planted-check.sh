@@ -24,15 +24,23 @@
 #                  (the second head of a connection: the pipeline answers it with a 400)
 # To check that fuzzing finds a plant, not only the input written for it: delete that seed in the copy and run
 # KSL_FUZZ_STATE=<dir> build/planted-check/tree/tools/fuzz/campaign.sh run --targets <id> --slice 5 --goal 0.1 --gap 0.
-# Usage: tools/fuzz/planted-check.sh   (Gradle: ~/.kuicksilver-tools/quiet-gradle when present, else ./gradlew
+# --anchors applies every plant to a scratch copy of the planted files only and runs nothing: it fails in seconds when an
+# anchor no longer matches the code (lint-gates.sh, group gates); the full run is fuzz.yml's weekly reproducers job.
+# Usage: tools/fuzz/planted-check.sh [--anchors]   (Gradle: ~/.kuicksilver-tools/quiet-gradle when present, else ./gradlew
 #        --max-workers=2; KSL_GRADLE_ARGS adds arguments, e.g. "--offline -Pkuicksilver.openssl.prebuilt=true")
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
-copy="$root/build/planted-check/tree"
-rm -rf "$copy"; mkdir -p "$copy"
-(cd "$root" && git ls-files -z --cached --others --exclude-standard) | (cd "$root" && rsync -a --from0 --files-from=- ./ "$copy/")
-for f in local.properties samples/compose-demo/local.properties; do [ ! -f "$root/$f" ] || cp "$root/$f" "$copy/$f"; done
-[ ! -d "$root/build/openssl" ] || { mkdir -p "$copy/build"; cp -R "$root/build/openssl" "$copy/build/"; }
+anchors=0
+case "${1:-}" in --anchors) anchors=1 ;; "") ;; *) echo "usage: planted-check.sh [--anchors]" >&2; exit 2 ;; esac
+if [ "$anchors" = 1 ]; then
+  copy=$(mktemp -d); trap 'rm -rf "$copy"' EXIT
+else
+  copy="$root/build/planted-check/tree"
+  rm -rf "$copy"; mkdir -p "$copy"
+  (cd "$root" && git ls-files -z --cached --others --exclude-standard) | (cd "$root" && rsync -a --from0 --files-from=- ./ "$copy/")
+  for f in local.properties samples/compose-demo/local.properties; do [ ! -f "$root/$f" ] || cp "$root/$f" "$copy/$f"; done
+  [ ! -d "$root/build/openssl" ] || { mkdir -p "$copy/build"; cp -R "$root/build/openssl" "$copy/build/"; }
+fi
 
 # the plants that would hide each other (a reset after every response) run in groups of their own, one Gradle run each
 bad=0
@@ -57,8 +65,8 @@ plants = [
     (pipeline, "        closedCause?.let { throw it }\n    } catch (thrown: Throwable) {\n",
      "        closedCause?.let { throw it }\n        if (sent) throw IllegalStateException(\"PLANTED-reset\")\n    } catch (thrown: Throwable) {\n"),
     (pipeline, "                    running += handlerJob\n", "                    running += handlerJob\n                    break\n"),
-    (exchange, "                val copied = input.copyTo(out, contentLength)\n",
-     "                val copied = input.copyTo(out, contentLength)\n"
+    (exchange, "                val copied = input.copyToKeepingCause(out, contentLength)\n",
+     "                val copied = input.copyToKeepingCause(out, contentLength)\n"
      "                if (contentLength == 5L) out.writeFully(byteArrayOf(0x21))\n"),
     (exchange, "                    request.method == HttpMethod.Head || status == HttpStatusCode.NotModified ||",
      "                    status == HttpStatusCode.NotModified ||"),
@@ -81,6 +89,7 @@ plants = [
 ]
 late = {"PLANTED-reset": 2, "                    break\n": 3}  # the plants of groups 2 and 3, by a part of their text
 for f in {f for f, _, _ in plants}:  # every planted file as in the checkout, then this group's plants
+    os.makedirs(os.path.dirname(os.path.join(root, f)), exist_ok=True)
     with open(os.path.join(original, f)) as src, open(os.path.join(root, f), "w") as dst:
         dst.write(src.read())
 for f, anchor, replacement in plants:
@@ -92,6 +101,7 @@ for f, anchor, replacement in plants:
         sys.exit(f"planted-check: the anchor in {f} is gone or not unique; update the plant")
     open(p, "w").write(s.replace(anchor, replacement))
 PY
+if [ "$anchors" = 1 ]; then echo "ok   group $group: every anchor matches once"; continue; fi
 
 cd "$copy"
 rm -f kuicksilver-ktor-*/build/test-results/jvmTest/TEST-io.kuicksilver.ktor.*.fuzz.H1*.xml

@@ -35,6 +35,12 @@ for t in ar-diff llvm-tool android-keep-rules doc-refs code-refs test-discovery 
   tracked-hashes wildcard-binds sentinel kdoc-links art7-loops verification-pins; do
   checks+=("negatives|$t-test|bash tools/check/$t-test.sh")
 done
+# the planted-bug controls' anchors still match the code (the full runs are fuzz.yml's weekly reproducers job)
+checks+=(
+  "gates|planted-anchors|bash tools/fuzz/planted-check.sh --anchors"
+  "gates|h3-planted-anchors|bash tools/fuzz/h3-planted-check.sh --anchors"
+  "negatives|planted-check-test|bash tools/fuzz/planted-check-test.sh"
+)
 # needs java and the BouncyCastle jars of the Gradle distribution: the gradle-deps job runs it, after Gradle ran
 checks+=("deps|pin-metadata-test|bash tools/check/pin-metadata-test.sh")
 checks+=(

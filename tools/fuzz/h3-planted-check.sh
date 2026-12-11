@@ -16,15 +16,23 @@
 # To check that fuzzing finds a plant, not only the seeded programs: plant it in the copy by hand, delete the seed corpus
 # there and run KSL_FUZZ_STATE=<dir> build/h3-planted-check/tree/tools/fuzz/campaign.sh run --targets http3.h3Connection
 # --slice 2 --goal 0.05 --gap 0.
-# Usage: tools/fuzz/h3-planted-check.sh   (Gradle: ~/.kuicksilver-tools/quiet-gradle when present, else ./gradlew
+# --anchors applies every plant to a scratch copy of the planted files only and runs nothing: it fails in seconds when an
+# anchor no longer matches the code (lint-gates.sh, group gates); the full run is fuzz.yml's weekly reproducers job.
+# Usage: tools/fuzz/h3-planted-check.sh [--anchors]   (Gradle: ~/.kuicksilver-tools/quiet-gradle when present, else ./gradlew
 #        --max-workers=2; KSL_GRADLE_ARGS adds arguments, e.g. "--offline -Pkuicksilver.openssl.prebuilt=true")
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
-copy="$root/build/h3-planted-check/tree"
-rm -rf "$copy"; mkdir -p "$copy"
-(cd "$root" && git ls-files -z --cached --others --exclude-standard) | (cd "$root" && rsync -a --from0 --files-from=- ./ "$copy/")
-for f in local.properties samples/compose-demo/local.properties; do [ ! -f "$root/$f" ] || cp "$root/$f" "$copy/$f"; done
-[ ! -d "$root/build/openssl" ] || { mkdir -p "$copy/build"; cp -R "$root/build/openssl" "$copy/build/"; }
+anchors=0
+case "${1:-}" in --anchors) anchors=1 ;; "") ;; *) echo "usage: h3-planted-check.sh [--anchors]" >&2; exit 2 ;; esac
+if [ "$anchors" = 1 ]; then
+  copy=$(mktemp -d); trap 'rm -rf "$copy"' EXIT
+else
+  copy="$root/build/h3-planted-check/tree"
+  rm -rf "$copy"; mkdir -p "$copy"
+  (cd "$root" && git ls-files -z --cached --others --exclude-standard) | (cd "$root" && rsync -a --from0 --files-from=- ./ "$copy/")
+  for f in local.properties samples/compose-demo/local.properties; do [ ! -f "$root/$f" ] || cp "$root/$f" "$copy/$f"; done
+  [ ! -d "$root/build/openssl" ] || { mkdir -p "$copy/build"; cp -R "$root/build/openssl" "$copy/build/"; }
+fi
 if [ -x "$HOME/.kuicksilver-tools/quiet-gradle" ]; then g=("$HOME/.kuicksilver-tools/quiet-gradle"); else g=(./gradlew --max-workers=2); fi
 results="$copy/kuicksilver-http3/build/test-results/jvmTest/TEST-io.kuicksilver.http3.fuzz.H3ConnectionSeededTest.xml"
 
@@ -45,10 +53,11 @@ plants = {
                     "        if (isServer) quic.holdPeerStreamCredit()\n",
                     "        if (isServer && plantedOff()) quic.holdPeerStreamCredit()\n"),
     "reset-leak": (rt + "runtime/ServerRequestStream.kt",
-                   "        session.scope.launch { done() }\n        applicationDone()\n",
+                   "        session.afterEnd.launch { done() }\n        applicationDone()\n",
                    "        applicationDone()\n"),
 }
 for f, _, _ in plants.values():  # every planted file as in the checkout, then this run's plant
+    os.makedirs(os.path.dirname(os.path.join(root, f)), exist_ok=True)
     with open(os.path.join(original, f)) as src, open(os.path.join(root, f), "w") as dst:
         dst.write(src.read())
 f, anchor, replacement = plants[plant]
@@ -61,6 +70,7 @@ if plant == "credit-hold":
     s += "\nprivate fun plantedOff() = false\n"
 open(p, "w").write(s)
 PY
+  if [ "$anchors" = 1 ]; then echo "ok   $plant: its anchor matches once"; continue; fi
   rm -f "$results"
   # shellcheck disable=SC2086 # KSL_GRADLE_ARGS is a list of arguments
   (cd "$copy" && "${g[@]}" ${KSL_GRADLE_ARGS:-} :kuicksilver-http3:jvmTest \
