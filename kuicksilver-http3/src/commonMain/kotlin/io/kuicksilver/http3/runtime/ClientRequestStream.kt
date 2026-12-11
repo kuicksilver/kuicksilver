@@ -764,10 +764,12 @@ internal class ResponseImpl(
 
     override fun cancel(code: Long) {
         val sent = clientStreamCode(code)
+        // RFC 9114 section 4.1.1: both directions are abandoned, in one packet. Handed to the transport before the pump and
+        // the sender are cancelled: the sender's cancellation resets the stream on its own, and run first on another thread
+        // it would send that RESET_STREAM alone, ahead of the STOP_SENDING
+        runCatching { st.stopSendingAndReset(sent) }
         pump.cancel()
         sender?.cancel()
-        // RFC 9114 section 4.1.1: both directions are abandoned, in one packet
-        runCatching { st.stopSendingAndReset(sent) }
         cancelSectionsAfterPump()
         val e = CancellationException("response cancelled with ${Http3ErrorCode.name(sent)}")
         bodyChannel.cancel(e)
