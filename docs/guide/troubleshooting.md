@@ -603,7 +603,9 @@ logging framework provides a `System.LoggerFinder` (for example through an SLF4J
 `ktor-websockets`; starting the server checks `ktor-server-core`, `ktor-http-cio`, `ktor-network` and `ktor-io`. Align every `io.ktor` dependency to 3.6.x, best with
 `platform("io.ktor:ktor-bom:3.6.<patch>")`, and look for a library that pulls a newer Ktor
 (`./gradlew dependencies`). `-Dkuicksilver.ktor.versionCheck=false` skips the check at your own risk
-([Ktor: Supported Ktor versions](ktor.md#supported-ktor-versions)).
+([Ktor: Supported Ktor versions](ktor.md#supported-ktor-versions)). On Android this error never appears: the check
+cannot read a version from dex classes, and a wrong Ktor shows up later as `NoSuchMethodError` or
+`AbstractMethodError`; hold Ktor at 3.6.x in the build instead (same section).
 
 ### The server refuses to start with a key of application.conf
 

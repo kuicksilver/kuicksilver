@@ -312,9 +312,17 @@ major.minor is not supported even when it happens to link.
   `ktor-server-core`, `ktor-http-cio`, `ktor-network` and `ktor-io` (every artifact whose internals the engines use or
   whose code they adapt). On the JVM and Android the version is the `Implementation-Version` in the manifest of the jar
   that holds each class; when the major.minor is not 3.6, the engine fails with an `IllegalStateException` naming the
-  artifact, its version and the fix. Where no version can be read (Android after dexing, shaded or repackaged jars, classes from a directory) the check
-  passes silently.
-- **Opting out.** `-Dkuicksilver.ktor.versionCheck=false` (or `System.setProperty` before the engine is created) skips
+  artifact, its version and the fix. Where no version can be read (shaded or repackaged jars, classes from a directory)
+  the check passes silently, and so it does on every Android app: dexing drops the jars' manifests, so the check
+  never fires there.
+- **On Android, in the build.** Since nothing checks it at run time, hold Ktor at 3.6.x where the APK is built: a
+  library that pulls a newer Ktor wins Gradle's conflict resolution over `platform("io.ktor:ktor-bom:3.6.1")`, and the
+  app then fails later, in production, with `NoSuchMethodError` or `AbstractMethodError`.
+  `implementation(enforcedPlatform("io.ktor:ktor-bom:3.6.1"))` in place of `platform(...)` holds every `io.ktor` module
+  at 3.6.1 whatever another library asks for (check that library works with it); `./gradlew :app:dependencies
+  --configuration releaseRuntimeClasspath` shows which Ktor the APK gets.
+- **Opting out.** `-Dkuicksilver.ktor.versionCheck=false` (or `System.setProperty` before the engine is created, the
+  only way on Android, where the check never fires anyway) skips
   the check, for experts who verified their Ktor themselves; a mismatch then fails later, if at all, with
   `NoSuchMethodError` or `AbstractMethodError`.
 - **Kotlin/Native.** klibs are resolved when the binary is linked: a Ktor whose ABI differs fails the link (unresolved

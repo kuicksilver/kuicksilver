@@ -12,8 +12,8 @@ without configuring anything. Every Kotlin block on this page compiles with no o
 ## 1. Add the dependencies
 
 You need Kotlin 2.3 or newer (Kotlin/Native: 2.4.x), JVM 17 or newer (Android: `minSdk` 24; iOS 15) and Ktor 3.6.x:
-another Ktor version fails when the engine is created ([Install: Supported Ktor
-versions](../install.md#supported-ktor-versions)).
+on the JVM another Ktor version fails when the engine is created; on Android nothing checks it at run time, so hold Ktor
+at 3.6.x in the build ([Ktor: Supported Ktor versions](ktor.md#supported-ktor-versions)).
 
 **0.3.0 is the release in preparation and not published yet.** Its release candidate, **0.3.0-rc1**, is on Maven
 Central: until 0.3.0 is, use `0.3.0-rc1` as the BOM version in the block below. To build the library from a checkout
