@@ -900,6 +900,47 @@ LLMS_FILES = ("llms.txt", "llms-small.txt", "llms-full.txt")
 CODE_BLOCK = re.compile(r'<pre><code class="language-(\w+)">(.*?)</code></pre>', re.S)
 
 
+def _inline(md):
+    """The Markdown of a README table cell as HTML: `code`, *emphasis* and [links] (relative ones to GitHub)."""
+    out, pos = [], 0
+    for m in re.finditer(r"`([^`]+)`|\*([^*]+)\*|\[([^\]]+)\]\(([^)\s]+)\)", md):
+        out.append(html.escape(md[pos:m.start()]))
+        if m.group(1) is not None:
+            out.append(f"<code>{html.escape(m.group(1))}</code>")
+        elif m.group(2) is not None:
+            out.append(f"<em>{html.escape(m.group(2))}</em>")
+        else:
+            url = m.group(4)
+            if url.startswith("#"):
+                url = REPO + url
+            elif not re.match(r"^[a-z][a-z0-9+.-]*:", url, re.I):
+                url = f"{REPO}/blob/main/{url}"
+            out.append(f'<a href="{html.escape(url)}">{_inline(m.group(3))}</a>')
+        pos = m.end()
+    return "".join(out) + html.escape(md[pos:])
+
+
+def features(root=SOURCE_ROOT):
+    """The landing page's feature table: the rows of the README's "Features" table (one source for both), or "" when
+    the README has none."""
+    try:
+        with open(os.path.join(root, "README.md"), encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return ""
+    m = re.search(r"^## Features\n(.*?)^## ", text, re.S | re.M)
+    rows = [line.strip().strip("|").split(" | ", 1) for line in (m.group(1).splitlines() if m else [])
+            if line.startswith("| ") and not line.startswith("| Area ")]
+    if not rows:
+        return ""
+    body = "".join(f'<tr><th scope="row">{_inline(a.strip())}</th><td>{_inline(b.strip())}</td></tr>' for a, b in rows)
+    return ('<h2 id="features">Features</h2>\n<p><em>exp.</em>: experimental API. What is not supported, or only in part: '
+            f'<a href="{REPO}#features">the README</a>; every requirement with its tests: '
+            f'<a href="{REPO}/blob/main/docs/spec/rfc-compliance.md">RFC compliance</a>.</p>\n'
+            '<table><thead><tr><th scope="col">Area</th><th scope="col">What you get</th></tr></thead>'
+            f"<tbody>{body}</tbody></table>\n")
+
+
 def landings(root=SOURCE_ROOT):
     """The landing pages there are: (code, prefix, name, fragment text or None for English); a language whose source is
     missing is left out."""
@@ -993,6 +1034,7 @@ def landing(out):
         '<p class="pitch">QUIC, HTTP/3 and TLS 1.3 for Kotlin Multiplatform, with drop-in Ktor client and server engines.</p>\n'
         f'<div class="buttons">{buttons}</div>\n'
         f'<h2 id="install">Install</h2>\n{install}'
+        f"{features()}"
         '<h2 id="versions">Versions</h2>\n'
         "<p><code>latest/</code> is the newest final release; until there is one, the newest prerelease, and until there is "
         "one, the development snapshot (dev) of <code>main</code>.</p>\n"

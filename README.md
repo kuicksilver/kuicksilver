@@ -39,7 +39,7 @@ What you get, with the standards behind it; every row of [RFC compliance](docs/s
 
 | Area | What you get |
 |---|---|
-| QUIC | QUIC v1 (RFC 9000, 9001) and v2 (RFC 9369) with compatible version negotiation (RFC 9368); connection migration (RFC 9000 section 9; *exp.* in the Ktor client), address tokens (NEW_TOKEN), path MTU discovery (RFC 8899), ECN, QUIC-LB connection IDs (draft-ietf-quic-load-balancers-21), RESET_STREAM_AT (*exp.*) ([QUIC guide](docs/guide/quic.md)) |
+| QUIC | QUIC v1 (RFC 9000, 9001) and v2 (RFC 9369) with compatible version negotiation (RFC 9368); connection migration (RFC 9000 section 9; *exp.* in the Ktor client), address tokens (NEW_TOKEN), path MTU discovery (RFC 8899), ECN, QUIC-LB connection IDs (draft-ietf-quic-load-balancers-21, *exp.*), RESET_STREAM_AT (*exp.*) ([QUIC guide](docs/guide/quic.md)) |
 | Recovery and congestion control | loss detection and PTO (RFC 9002), CUBIC with HyStart++ (RFC 9438, 9406) by default, NewReno, BBRv3 (*exp.*), all paced ([congestion control](docs/guide/quic.md#congestion-control)) |
 | Datagrams | QUIC DATAGRAM frames (RFC 9221) and HTTP datagrams (RFC 9297) ([datagrams](docs/guide/quic.md#datagrams-rfc-9221)) |
 | TLS | TLS 1.3 (RFC 9846) and, over TCP, TLS 1.2 (RFC 5246, as RFC 9325 recommends it); host name checks (RFC 9525), SPKI pins on top of the validated chain, OCSP stapling and must-staple (RFC 6960, 7633), certificate compression (RFC 8879), Encrypted Client Hello (RFC 9849, client and server, *exp.*) ([TLS guide](docs/guide/tls.md)) |
