@@ -18,7 +18,7 @@ public actual sealed class TlsException actual constructor(
     public actual class Verify actual constructor(
         public actual val reason: VerifyReason,
         chain: List<Certificate>,
-    ) : TlsException("certificate verification failed: $reason", null) {
+    ) : TlsException(verifyFailureMessage(reason, chain), null) {
         public actual val chain: List<Certificate> = chain.toList()
     }
 

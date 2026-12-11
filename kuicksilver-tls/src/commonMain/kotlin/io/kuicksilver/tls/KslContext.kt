@@ -744,6 +744,29 @@ internal fun verifyReasonOf(
         }
     }
 
+/** OpenSSL's library number of the SSL routines (`ERR_LIB_SSL`), the high half of a packed code. */
+internal const val ERR_LIB_SSL = 20
+
+/**
+ * What an OpenSSL failure of the record layer usually means, said in the message after OpenSSL's own text, or null: these
+ * reasons name the symptom ("wrong version number") rather than the cause, which is almost always a peer that does not
+ * speak TLS on that port. [packed] is `(lib shl 16) or reason`.
+ */
+internal fun tlsFailureHint(packed: Int?): String? {
+    if (packed == null || packed ushr 16 != ERR_LIB_SSL) return null
+    return when (packed and 0xffff) {
+        // SSL_R_WRONG_VERSION_NUMBER, SSL_R_PACKET_LENGTH_TOO_LONG: the first bytes are no TLS record
+        267, 198 -> "the peer does not speak TLS on this port: a plain HTTP or other non-TLS service, or a wrong port"
+        // SSL_R_HTTP_REQUEST: "GET ", "POST", "HEAD" or "PUT " where a ClientHello belongs
+        156 -> "a plain HTTP request on a TLS port: the client used http:// for an https:// port"
+        // SSL_R_HTTPS_PROXY_REQUEST: "CONNECT" where a ClientHello belongs
+        155 -> "an HTTP proxy request on a TLS port: the client uses this server as its proxy"
+        // SSL_R_UNEXPECTED_EOF_WHILE_READING
+        294 -> "the peer closed the connection without a TLS alert: a middlebox, or a service that does not speak TLS"
+        else -> null
+    }
+}
+
 internal fun KslException.Internal.toTlsFailure(presented: List<Certificate>): Pair<TlsException, Int?> {
     val received = alert and 0x100 != 0
     val code = alert and 0xff
@@ -757,7 +780,7 @@ internal fun KslException.Internal.toTlsFailure(presented: List<Certificate>): P
     } else {
         TlsException.Protocol(
             if (isKsl) null else packed,
-            message ?: "TLS failure",
+            (message ?: "TLS failure") + (tlsFailureHint(if (isKsl) null else packed)?.let { " ($it)" } ?: ""),
             this,
         ) to
             (if (code != 0 && !received) code else null)

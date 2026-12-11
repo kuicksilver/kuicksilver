@@ -47,6 +47,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   may change in any release; a mix of versions failed at the first call (`NoSuchMethodError` on the JVM, an IR linkage
   error on Native) instead of resolving to one version.
 
+- TLS messages: a TCP TLS failure whose OpenSSL text names only the record layer says what it usually means, after
+  OpenSSL's own text: "wrong version number" and "packet length too long" (the peer does not speak TLS on that port),
+  "http request" (http:// to an https:// port, on the server), "https proxy request" and "unexpected eof while reading".
+  `TlsException.Verify` adds to "certificate verification failed: <reason>" the leaf's names, how many certificates
+  came, the leaf's validity window for `Expired` and `NotYetValid`, and the usual fix of `UnknownIssuer`,
+  `HostnameMismatch`, `PinMismatch`, the date reasons and `NoCertificate`. `openSslCode` and `reason` are unchanged;
+  decide on them, not on the text.
 - QUIC: `quicConfig { congestionController = { NewReno() } }` needs no opt-in any more. The option is stable, but its
   type, `CongestionController`, was experimental as a whole, so every use asked for `ExperimentalKuicksilverApi` (and a
   build with warnings as errors failed). The interface is now stable to use and stays experimental to implement
