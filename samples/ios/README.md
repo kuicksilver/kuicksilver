@@ -11,15 +11,15 @@ guide for iOS users is [docs/guide/ios.md](../../docs/guide/ios.md).
 
 | Screen | What it does |
 |---|---|
-| HTTP/3 | GET of any `https://` URL over HTTP/3 (default `https://cloudflare-quic.com/`): status, headers, body, RTT |
+| HTTP/3 | GET of any `https://` URL (default `https://cloudflare-quic.com/`): status, protocol, headers, body, RTT. "HttpClient" (the default) goes through the app's one `HttpClient(Kuicksilver)` (`HttpClientOps.kt`: HTTP/3 first and TCP when it fails, pooled connections, Alt-Svc kept in Caches, following the default network), as an app's requests should; "Raw HTTP/3" opens a fresh `Http3Endpoint` per GET, a demo of the low-level API |
 | QUIC echo | a raw QUIC session (ALPN `kuicksilver-echo`) with a line per round (time, smoothed and min RTT) and per path event; Rebind moves it to a new socket; "Follow the default network" keeps it on the system's default network (`followDefaultNetwork`, `NWPathMonitor`) |
 | Server | QUIC on `[::]:4433` serving an HTTP/3 page and the echo protocol on one port, advertised over Bonjour as `_kuicksilver._udp` |
 | Trust | System (SecTrust), the sample CA (`certs/gen.sh`), or trust on first use |
 
 | Path | What |
 |---|---|
-| `shared/` | the Kotlin side: `SampleFacade` (callbacks to Swift, no SKIE), `ClientOps.kt`, `SampleServer.kt`, `NetworkFollowing.kt` (`followDefaultNetwork`), a simulator test of the operations |
-| `kuicksilver-swift/` | the umbrella that produces `Kuicksilver.xcframework` (+ dSYMs, privacy manifest) and its SwiftPM zip for Swift-only apps |
+| `shared/` | the Kotlin side: `SampleFacade` (callbacks to Swift, no SKIE; every exception caught before it reaches Swift), `HttpClientOps.kt` (the app's `HttpClient`), `ClientOps.kt`, `SampleServer.kt`, `NetworkFollowing.kt` (`followDefaultNetwork`), a simulator test of the operations |
+| `kuicksilver-swift/` | the umbrella that produces the release's `Kuicksilver.xcframework` (+ dSYMs, privacy manifest) and its SwiftPM zip: the low-level API, not a supported way to build an app in 0.3.0 ([iOS guide](../../docs/guide/ios.md#swift-only-kuicksilverxcframework-and-swiftpm)) |
 | `KuicksilverSample.xcodeproj`, `KuicksilverSample/` | the app; `Config/` holds the xcconfigs, Info.plists and the Run Script |
 | `KuicksilverSampleTests/` | XCTest calling the facade from Swift on the simulator |
 | `CollisionProbe/` | an app that links the framework next to an unprefixed OpenSSL (`tools/check/ios-symbols.sh`) |

@@ -11,9 +11,10 @@ templates to copy.
 
 **Before you start**
 
-- Your app links Kuicksilver: the klibs `io.kuicksilver:kuicksilver-http3`, `-quic` or `-ktor-client` (version `0.3.0` or
-  newer), or `Kuicksilver.xcframework` through the Swift package `kuicksilver-swift` (from 0.3.0;
-  [iOS: Choosing how to consume it](ios.md#choosing-how-to-consume-it)).
+- Your app links Kuicksilver through Kotlin Multiplatform: the klibs `io.kuicksilver:kuicksilver-ktor-client`, `-http3`
+  or `-quic` (version `0.3.0` or newer; [iOS: Choosing how to consume it](ios.md#choosing-how-to-consume-it)). Whether
+  you need it at all, or Apple's own HTTP stack will do, is the first question of the iOS guide:
+  [Do you need Kuicksilver on iOS?](ios.md#do-you-need-kuicksilver-on-ios) (and section 5 below).
 - Minimum OS versions: iOS 15; macOS 12 (Kotlin/Native) or macOS 11 (JVM) ([Platforms](../stability.md#platforms)).
 - You can open your app in App Store Connect and edit its `Info.plist`.
 
@@ -128,6 +129,10 @@ non-exempt encryption, no French declaration, no OpenSSL in the binary. Choose K
 - a server (HTTP/3, QUIC, or TLS over TCP) inside the app;
 - control over 0-RTT (opt-in, replay-safe methods only), TLS policy (pins, a private CA, TOFU) and transport settings;
 - the same protocol stack and behaviour on Android, the JVM, Linux and Windows.
+
+The `URLSession` path is Apple's stack: outside Kuicksilver's control and its test matrix, so the guarantees Kuicksilver
+documents (RFC-strict behaviour, the same errors, timeouts and trust settings everywhere) do not apply to it
+([iOS: Do you need Kuicksilver on iOS?](ios.md#do-you-need-kuicksilver-on-ios)).
 
 ## 6. App Review
 

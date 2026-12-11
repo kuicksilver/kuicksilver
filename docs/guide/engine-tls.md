@@ -41,6 +41,7 @@ val internal = HttpClient(Kuicksilver) {
   and `IOException` for the file ([troubleshooting](troubleshooting.md#trustconfigfrompemfile-refuses-the-file)).
 - **Read once**, when you call it: a changed file is seen by the next client you build.
 - On Android, from a raw resource: `TrustConfig.fromPem(resources.openRawResource(R.raw.ca).reader().readText())`.
+- On iOS, from the app bundle: `TrustConfig.fromPemFile(NSBundle.mainBundle.pathForResource("ca", "pem")!!)`.
 - Pins on top: `tls { trust = TrustConfig.fromPemFile(path); pins { … } }` ([Certificate pinning](#certificate-pinning)).
 
 There is no `caFile()` option on the client: `fromPemFile` is the one way (the server's `tls { clientCaFile(path) }`

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The iOS sample as an outside project would build it: `shared` (the KMP code the SwiftUI app calls, one static
-// framework) and `kuicksilver-swift` (the umbrella that produces Kuicksilver.xcframework for Swift-only apps). Both depend
+// framework) and `kuicksilver-swift` (the umbrella that produces the release's Kuicksilver.xcframework). Both depend
 // on io.kuicksilver:* by coordinates; the composite build below substitutes this repository's modules for them, so they
 // resolve to project dependencies. A real application drops includeBuild and takes the published artifacts.
 // In CI only (kuicksilver.centralMirror=true, set by .github/actions/setup): Google's mirror of Maven Central first,

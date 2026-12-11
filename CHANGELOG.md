@@ -64,6 +64,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   counts and skips. Tests that read the guides declare them as inputs, so a guide-only change runs them again. A
   `deadline-sites.allow` verdict holds only for the code it judged (a hash of the function).
 
+- iOS guide: it presented the Swift package (`Kuicksilver.xcframework`) as a way to build a Swift-only app, which its
+  API does not allow (no `@Throws`, inline builders, an unreadable body). The guide now opens with the choice between
+  Apple's own HTTP stack and Kuicksilver, documents the Kotlin Multiplatform path only, and gains sections on the app
+  lifecycle (suspension, reclaimed sockets), trust from the app bundle and the Alt-Svc file; the Swift spelling of the
+  version is `KuicksilverInfo.shared.VERSION`. The iOS sample makes its requests through one shared
+  `HttpClient(Kuicksilver)`, with the raw `Http3Endpoint` GET kept as a low-level demo.
 - QUIC guide: "Testing your application" recommended `MemoryNetwork` of `kuicksilver-testing` without saying that the
   module is not published; it now says so and leads with the `runtime { io }` hook an application can use itself.
 - Guides: the quickstart promised that a wrong Ktor version fails when the engine is created, also on Android, where

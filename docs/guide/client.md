@@ -127,9 +127,11 @@ has it on its own. `HttpTimeout`'s value wins when set, for the client or for on
   `FileAltSvcStore`. A runnable Android and iOS app that uses the client engine is
   [compose-demo](../../samples/compose-demo/README.md): a Compose Multiplatform app (its `androidApp` and iOS targets)
   with a small server; its README says how to start the server and install the app on an emulator or a phone.
-- **iOS.** Through Kotlin Multiplatform (a static framework) or, without Kotlin, the Swift package: [iOS](ios.md). App
-  Transport Security does not apply to Kuicksilver's own sockets ([App Store](app-store.md)); `followDefaultNetwork()`
-  follows the default path as on Android.
+- **iOS.** Through Kotlin Multiplatform (a static framework), with Swift calling a Kotlin facade of yours; first decide
+  whether you need Kuicksilver there at all: [iOS](ios.md#do-you-need-kuicksilver-on-ios). App Transport Security does
+  not apply to Kuicksilver's own sockets ([App Store](app-store.md)); `followDefaultNetwork()` follows the default path
+  as on Android. What a suspension does to calls, pooled connections and the engine's socket:
+  [iOS: App lifecycle](ios.md#app-lifecycle).
 
 ## Closing the client
 

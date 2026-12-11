@@ -5,23 +5,38 @@ SPDX-License-Identifier: Apache-2.0
 
 # Kuicksilver on iOS
 
-**What this page is for.** It is for an iOS app developer who wants to add Kuicksilver, through Kotlin Multiplatform or
-SwiftPM: what to depend on, how it links, what Apple's privacy manifest and networking rules mean for it, and how to
-check the size and the build.
+**What this page is for.** It is for an iOS app developer who considers Kuicksilver: whether you need it at all, how to
+add it through Kotlin Multiplatform, what Apple's privacy manifest and networking rules mean for it, what happens when
+iOS suspends the app, and how to check the size and the build.
+
+## Do you need Kuicksilver on iOS?
+
+Decide this first:
+
+- **Only an HTTP client, and no wish to ship OpenSSL in the app or to answer App Store export questions for it:** use
+  what Apple provides. Ktor's Darwin engine (`HttpClient(Darwin)`) runs on `URLSession`, which negotiates HTTP/3 by
+  itself when the server advertises it (iOS 15 and later), with the system's encryption
+  ([App Store: Do you need your own crypto at all?](app-store.md#5-do-you-need-your-own-crypto-at-all)). Be clear about
+  what that path is: Apple's stack, outside Kuicksilver's control and outside its test matrix. Do not expect the
+  guarantees Kuicksilver documents (RFC-strict behaviour, the same errors, timeouts and trust settings as on the other
+  platforms). Kuicksilver checks interoperability with Apple's stack (the Safari rows of
+  [interop.md](../spec/interop.md)), nothing more.
+- **WebTransport, CONNECT-UDP, raw QUIC, a server inside the app, Encrypted Client Hello, or the same behaviour on every
+  platform:** use Kuicksilver through Kotlin Multiplatform, as this page describes, together with the OpenSSL and App
+  Store steps of [app-store.md](app-store.md).
 
 **Before you start**
 
-- Kotlin 2.4.x with the targets `iosArm64` and `iosSimulatorArm64` (Kotlin/Native needs Kotlin 2.4.x,
-  [Kotlin version](../stability.md#kotlin-version)), or a Swift-only app; iOS 15 or newer.
+- A Kotlin Multiplatform app (a `shared` module that builds the app's one Kotlin framework) with the targets `iosArm64`
+  and `iosSimulatorArm64`, on Kotlin 2.4.x (Kotlin/Native needs it, [Kotlin version](../stability.md#kotlin-version));
+  iOS 15 or newer. Swift calls your Kotlin code, never Kuicksilver directly ([Swift only](#swift-only-kuicksilverxcframework-and-swiftpm)).
 - Kuicksilver's binaries are built with Xcode 27.0; apps on Kotlin 2.4.20 may build with Xcode 26.4 or 27.0
   ([Platforms](../stability.md#platforms)).
-- Dependency: `io.kuicksilver:kuicksilver-http3:0.3.0` or newer (or `-quic`, `-ktor-client`) for Kotlin Multiplatform. For
-  Swift, the Swift package [kuicksilver-swift](https://github.com/kuicksilver/kuicksilver-swift) (`Kuicksilver.xcframework`,
-  attached to every GitHub release from 0.3.0).
+- Dependencies: the BOMs and modules of [Install](../install.md): `io.kuicksilver:kuicksilver-ktor-client` for HTTP
+  requests (`HttpClient(Kuicksilver)`), `-http3` or `-quic` for HTTP/3-only protocols and raw QUIC.
 
 **Minimal example.** The Gradle setup is in [Kotlin Multiplatform: klibs and one framework](#kotlin-multiplatform-klibs-and-one-framework),
-the SwiftPM one in [Swift only](#swift-only-kuicksilverxcframework-and-swiftpm), and a running app in
-[`samples/ios`](../../samples/ios/README.md).
+and a running app in [`samples/ios`](../../samples/ios/README.md).
 
 Kuicksilver runs on iOS through Kotlin/Native (`iosArm64`, `iosSimulatorArm64`). OpenSSL 4.1 and the `ksl` C shim are
 linked statically into your app with every OpenSSL symbol renamed to `ksl_ossl_*` (ADR-0007), so another OpenSSL or
@@ -29,14 +44,20 @@ BoringSSL in the same app does not clash with it. The QUIC socket is the acceler
 on Darwin). Certificates are checked by SecTrust when you use `TrustConfig.Platform`.
 
 The working example is [`samples/ios`](../../samples/ios/README.md): a SwiftUI app over a small Kotlin facade, with
-HTTP/3 GET, a raw QUIC echo with an RTT and path-event log, and a server mode advertised over Bonjour.
+GET through one shared `HttpClient(Kuicksilver)` (HTTP/3 first, TCP when it fails) or, for comparison, on a raw
+`Http3Endpoint`, a raw QUIC echo with an RTT and path-event log, and a server mode advertised over Bonjour.
 
 ## Choosing how to consume it
 
 | Your app | Use | What you ship |
 |---|---|---|
-| Kotlin Multiplatform (a `shared` module) | the klibs: `implementation("io.kuicksilver:kuicksilver-http3:…")` | one Kotlin framework (yours), Kuicksilver inside it |
-| Swift only | `Kuicksilver.xcframework` (dynamic) through SwiftPM `binaryTarget` | the xcframework, with its own privacy manifest and dSYMs |
+| Kotlin Multiplatform (a `shared` module) | the klibs, through the BOM: `implementation("io.kuicksilver:kuicksilver-ktor-client")` (or `-http3`, `-quic`) | one Kotlin framework (yours), Kuicksilver inside it |
+| Swift only | not supported in 0.3.0: add a small KMP module as your facade ([Swift only](#swift-only-kuicksilverxcframework-and-swiftpm)) | |
+
+Which module: an app that makes HTTP requests uses `kuicksilver-ktor-client` (`HttpClient(Kuicksilver)`: a connection
+pool, Alt-Svc, TCP fallback when UDP is blocked, connection migration, the same configuration as on Android and the JVM,
+[Client](client.md)); `kuicksilver-http3` is for protocols that only exist over HTTP/3 (WebTransport, CONNECT-UDP) and
+an HTTP/3 server, `kuicksilver-quic` for your own protocol over QUIC.
 
 ### Kotlin Multiplatform: klibs and one framework
 
@@ -50,7 +71,9 @@ kotlin {
         it.binaries.framework { baseName = "Shared"; isStatic = true }
     }
     sourceSets.commonMain.dependencies {
-        implementation("io.kuicksilver:kuicksilver-http3:0.3.0")   // or -quic, -ktor-client
+        implementation(project.dependencies.platform("io.kuicksilver:kuicksilver-bom:0.3.0"))
+        implementation(project.dependencies.platform("io.ktor:ktor-bom:3.6.1"))  // with -ktor-client: Ktor 3.6.x
+        implementation("io.kuicksilver:kuicksilver-ktor-client")   // or -http3, -quic
     }
 }
 ```
@@ -70,16 +93,33 @@ complete setup.
 Expose a thin facade to Swift rather than the library API: Kotlin `suspend` functions become Swift `async` functions or
 completion handlers in the generated header, but `Flow`, `ByteReadChannel` and Kotlin generics translate poorly. The
 sample's `SampleFacade` runs every operation on a background dispatcher and calls back on the main thread with
-`(result, error)`, with no SKIE or other compiler plugin.
+`(result, error)`, with no SKIE or other compiler plugin. Catch the exceptions in Kotlin, inside the facade: a Kotlin
+exception that reaches Swift through a function without `@Throws` ends the app. Keep one `HttpClient(Kuicksilver)` for
+the whole process in the facade (it holds the connection pool, the TLS sessions and the Alt-Svc memory) and close it
+only when the app ends; the sample's `HttpClients` is that.
 
 ### Swift only: Kuicksilver.xcframework and SwiftPM
+
+**Not a supported way to build an app in 0.3.0.** Use Kuicksilver from Swift through a Kotlin module of your own (the
+section above): even a Swift-only app adds one small KMP module as its facade, as `samples/ios` does. The
+`Kuicksilver.xcframework` that each release attaches exports the low-level `kuicksilver-tls`, `-quic` and `-http3` API
+as Kotlin/Native generates it, and that API is not usable from Swift as it stands:
+
+- no function declares `@Throws`, so a network, TLS or certificate error that reaches Swift ends the app instead of
+  becoming a Swift `Error`;
+- the configuration builders (`tlsConfig { }`, `http3Settings { }`, `quicEndpointConfig { }`) are `inline` and do not
+  exist in the generated header;
+- a response body is a Ktor `ByteReadChannel`, whose read functions are not exported;
+- it has no `HttpClient`: no connection pool, no Alt-Svc and no TCP fallback.
+
+A Swift-friendly API is planned for 0.4.0. Until then the xcframework and its Swift package
+serve to try the low-level API and to check what a release ships; the rest of this section describes them for that.
 
 The Swift package is [kuicksilver/kuicksilver-swift](https://github.com/kuicksilver/kuicksilver-swift), a small
 repository with no source code: its `Package.swift` declares one binary target, `Kuicksilver.xcframework.zip` of this
 repository's GitHub release, with its checksum, and each of its tags (`0.3.0`, ...) is made by the release of that
-version. Add it in Xcode (*File → Add Package Dependencies…*, the URL `https://github.com/kuicksilver/kuicksilver-swift`,
-*Up to Next Minor Version* from 0.3.0: before 1.0 a minor version may break the API,
-[Stability levels](../stability.md#stability-levels)) or in your own `Package.swift`:
+version. It is added like any package (the URL `https://github.com/kuicksilver/kuicksilver-swift`, *Up to Next Minor
+Version* from 0.3.0: before 1.0 a minor version may break the API, [Stability levels](../stability.md#stability-levels)):
 
 ```swift
 dependencies: [
@@ -95,9 +135,8 @@ SwiftPM resolves the tag `0.3.0` of that repository, reads its `Package.swift` a
 if its SHA-256 is the checksum there. The release signs the zip with the release key (`.asc` next to it) and lists it in
 the build provenance; `tools/verify/verify-release.sh` checks both and that the Swift package's `Package.swift` names
 exactly that zip ([Verifying a release](../verifying.md#the-swift-package)). A release candidate is tagged too
-(`0.3.0-rc1`); SwiftPM never picks a prerelease for a version range, so name it with `exact: "0.3.0-rc1"`. Swift then
-calls the API directly (`import Kuicksilver`; suspend functions are `async`); `KuicksilverInfo.VERSION` names the
-version you got.
+(`0.3.0-rc1`); SwiftPM never picks a prerelease for a version range, so name it with `exact: "0.3.0-rc1"`. In Swift
+(`import Kuicksilver`), `KuicksilverInfo.shared.VERSION` names the version you got.
 
 The framework is dynamic, so its dSYMs travel with it and Apple finds its privacy manifest in its own bundle; the
 licences (Kuicksilver's and OpenSSL's, both Apache-2.0) are in the framework too, so they ship with your app:
@@ -196,6 +235,35 @@ therefore sets `ITSAppUsesNonExemptEncryption` to `true`:
   network" toggle for it and a manual Rebind button. For `HttpClient(Kuicksilver)`,
   `http3 { migration = Http3ConnectionMigration.followDefaultNetwork() }` (experimental, off by default) does
   the same for every pooled HTTP/3 connection ([Connection migration](client-http3.md#connection-migration)).
+
+## App lifecycle
+
+iOS suspends an app shortly after it leaves the screen, and may take away the sockets of a suspended app. What that
+means for `HttpClient(Kuicksilver)`:
+
+- **Calls in flight** stop with the app. A call that must finish (an upload, a payment) asks for time before the app
+  is suspended: wrap it in `UIApplication.beginBackgroundTask` / `endBackgroundTask`, which gives it a short grace
+  period, not an unlimited one. A call still running when the app comes back fails if its connection ended meanwhile
+  (QUIC's idle timeout, `http3 { quic { maxIdleTimeout } }`, 30 s by default, or a socket iOS took away); retry it like
+  any failed call.
+- **Pooled connections** that idled out during a longer suspension are gone; the next request opens a new one.
+- **The engine's own UDP socket**, when iOS took it away, is replaced: the next HTTP/3 connection binds a new one and
+  tries again once (since 0.3.0). Nothing is needed on the return to the foreground, and the client keeps using HTTP/3.
+  With `http3 { migration = Http3ConnectionMigration.followDefaultNetwork() }`, connections still alive also move to a
+  new socket ([Connection migration](client-http3.md#connection-migration)).
+- **A server** inside the app stops serving while the app is suspended ([Networking rules on iOS](#networking-rules-on-ios)).
+
+## Trust and the Alt-Svc file on iOS
+
+- **Trust.** `TrustConfig.Platform` (the default) checks certificates with SecTrust: the system and MDM
+  roots. ATS settings do not apply ([Networking rules on iOS](#networking-rules-on-ios)).
+  A private CA shipped in the app bundle (Copy Bundle Resources) is read with
+  `TrustConfig.fromPemFile(NSBundle.mainBundle.pathForResource("ca", "pem")!!)` ([Your own CA](engine-tls.md#your-own-ca));
+  pins go on top as on any platform.
+- **The Alt-Svc file.** `FileAltSvcStore` takes a `kotlinx.io.files.Path`; on iOS put it in the app's Caches directory,
+  `Path(NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, true).first() as String, "altsvc.tsv")`
+  (the system may purge Caches, which costs only a first request over TCP), or in Application Support to keep it. It
+  reads the file at its first use, on the engine's dispatcher, not when the client is built.
 
 ## Checks
 

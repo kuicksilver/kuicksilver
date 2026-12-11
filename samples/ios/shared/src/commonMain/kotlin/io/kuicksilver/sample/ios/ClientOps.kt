@@ -32,8 +32,10 @@ data class HttpResult(
     val bodyPreview: String,
     /** Wall time from the first datagram to the end of the body. */
     val elapsedMs: Long,
-    /** QUIC's smoothed RTT at the end. */
+    /** QUIC's smoothed RTT at the end; NaN when the request went over TCP. */
     val smoothedRttMs: Double,
+    /** The protocol that served the response (`HTTP/3.0`, or `HTTP/2.0` / `HTTP/1.1` after a fallback to TCP). */
+    val servedBy: String = "HTTP/3.0",
 )
 
 /** The outcome of an echo session. */
@@ -58,7 +60,11 @@ internal fun parseHttpsUrl(url: String): ParsedUrl {
 
 private fun Duration.ms(): Double = toDouble(DurationUnit.MILLISECONDS)
 
-/** One HTTP/3 GET on a fresh endpoint (a dual-stack socket on `[::]:0`, which also works on an IPv6-only NAT64 network). */
+/**
+ * One HTTP/3 GET on a fresh endpoint (a dual-stack socket on `[::]:0`, which also works on an IPv6-only NAT64 network): a
+ * demo of the low-level `kuicksilver-http3` API, with a new handshake per request, no Alt-Svc, no pool and no TCP
+ * fallback. An app's HTTP requests go through `HttpClient(Kuicksilver)` instead, as [clientGet] does.
+ */
 internal suspend fun http3Get(url: String, mode: TrustMode, tofu: TofuStore): HttpResult {
     val u = parseHttpsUrl(url)
     val start = TimeSource.Monotonic.markNow()

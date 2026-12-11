@@ -29,13 +29,21 @@ class SampleFacade internal constructor(private val callbacks: CoroutineDispatch
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val tofu = MemoryTofuStore()
+    private val clients = HttpClients(tofu)
     private var server: SampleServer? = null
     private var echoConnection: QuicConnection? = null
 
     /** True when the library can follow the default network; the echo screen enables its toggle then. */
     val followDefaultNetworkAvailable: Boolean get() = FOLLOW_DEFAULT_NETWORK_AVAILABLE
 
-    /** HTTP/3 GET of an `https://` [url]. */
+    /**
+     * GET of an `https://` [url] through the app's `HttpClient(Kuicksilver)`: HTTP/3 first, TCP when it fails, pooled
+     * connections and Alt-Svc kept across requests. What an app uses for its HTTP requests.
+     */
+    fun httpGet(url: String, trust: TrustMode, onResult: (HttpResult?, String?) -> Unit): SampleTask =
+        launchOp({ clientGet(clients.get(trust), url) }, onResult)
+
+    /** HTTP/3 GET of an `https://` [url] on a fresh raw `Http3Endpoint`: the low-level API, no fallback. */
     fun http3Get(url: String, trust: TrustMode, onResult: (HttpResult?, String?) -> Unit): SampleTask =
         launchOp({ http3Get(url, trust, tofu) }, onResult)
 
@@ -87,7 +95,7 @@ class SampleFacade internal constructor(private val callbacks: CoroutineDispatch
 
     val serverPort: Int get() = server?.port ?: -1
 
-    fun close() { stopServer(); scope.cancel() }
+    fun close() { stopServer(); clients.close(); scope.cancel() }
 
     private fun logger(onLog: (String) -> Unit): (String) -> Unit = { line -> scope.launch(callbacks) { onLog(line) } }
 

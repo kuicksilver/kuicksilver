@@ -30,6 +30,23 @@ class LoopbackTest {
         }
     }
 
+    @Test fun httpClientAgainstTheInAppServer() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val server = SampleServer.start(0, scope) { println(it) }
+        val clients = HttpClients(MemoryTofuStore())
+        try {
+            // the in-app server speaks UDP only: Preferred tries HTTP/3 first, and the TCP fallback is never needed
+            val client = clients.get(TrustMode.SAMPLE_CA)
+            val page = clientGet(client, "https://127.0.0.1:${server.port}/hello")
+            assertEquals(200, page.status)
+            assertEquals("HTTP/3.0", page.servedBy)
+            assertContains(page.bodyPreview, "Hello over HTTP/3")
+            assertEquals(200, clientGet(client, "https://127.0.0.1:${server.port}/hello").status) // the pooled connection
+        } finally {
+            clients.close(); server.close(); scope.cancel()
+        }
+    }
+
     @Test fun echoWhileFollowingTheDefaultNetwork() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val server = SampleServer.start(0, scope) { println(it) }
