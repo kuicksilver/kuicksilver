@@ -233,10 +233,17 @@ fi
 # <X.Y.Z>-SNAPSHOT of it, and for a final version the README, docs/install.md, the iOS guide and the quickstart name it as the version to depend on. A
 # release commit made without that step would ship README coordinates of the previous version, or be another line's tree.
 base="${version%%-*}"
-for f in build-logic/src/main/kotlin/kuicksilver.kmp.gradle.kts build-logic/src/main/kotlin/kuicksilver.release.gradle.kts \
-    kuicksilver-bom/build.gradle.kts samples/realtime-telemetry/build.gradle.kts samples/ios/shared/build.gradle.kts \
-    samples/ios/kuicksilver-swift/build.gradle.kts samples/compose-demo/build.gradle.kts samples/kq-cli/build.gradle.kts \
-    tools/check/consumer-smoke.sh; do
+# the listed files must have a fallback (a lost one is refused too); a build file that is not listed yet, such as a new
+# sample's, is found by its getOrElse("X.Y.Z-SNAPSHOT") and checked as well (with -Pkuicksilver.fromMavenLocal=true a
+# stale fallback resolves whatever old snapshot is in ~/.m2)
+fallbacks=(build-logic/src/main/kotlin/kuicksilver.kmp.gradle.kts build-logic/src/main/kotlin/kuicksilver.release.gradle.kts
+    kuicksilver-bom/build.gradle.kts samples/realtime-telemetry/build.gradle.kts samples/ios/shared/build.gradle.kts
+    samples/ios/kuicksilver-swift/build.gradle.kts samples/compose-demo/build.gradle.kts samples/kq-cli/build.gradle.kts
+    samples/http3-server/build.gradle.kts samples/webtransport-chat/build.gradle.kts tools/check/consumer-smoke.sh)
+while IFS= read -r f; do
+  case " ${fallbacks[*]} " in *" $f "*) ;; *) fallbacks+=("$f") ;; esac
+done < <(git grep -lE 'getOrElse\("[0-9]+\.[0-9]+\.[0-9]+-SNAPSHOT"\)' -- '*.gradle.kts' 2>/dev/null || true)
+for f in "${fallbacks[@]}"; do
   have=$(grep -ohE '[0-9]+\.[0-9]+\.[0-9]+-SNAPSHOT' "$f" 2>/dev/null | sort -u | tr '\n' ' ' || true)
   [ "$have" = "$base-SNAPSHOT " ] || refuse "$f names ${have:-no X.Y.Z-SNAPSHOT version }instead of $base-SNAPSHOT: this tree is not the $base line (the commit that prepares $version sets every fallback)"
 done

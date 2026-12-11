@@ -60,7 +60,8 @@ tree_version() { # <X.Y.Z of every -SNAPSHOT fallback> <version the README, docs
   local s="$1-SNAPSHOT" p="$2" f
   for f in build-logic/src/main/kotlin/kuicksilver.kmp.gradle.kts build-logic/src/main/kotlin/kuicksilver.release.gradle.kts \
       kuicksilver-bom/build.gradle.kts samples/realtime-telemetry/build.gradle.kts samples/ios/shared/build.gradle.kts \
-      samples/ios/kuicksilver-swift/build.gradle.kts samples/compose-demo/build.gradle.kts samples/kq-cli/build.gradle.kts; do
+      samples/ios/kuicksilver-swift/build.gradle.kts samples/compose-demo/build.gradle.kts samples/kq-cli/build.gradle.kts \
+      samples/http3-server/build.gradle.kts samples/webtransport-chat/build.gradle.kts; do
     [ "$f" = "${3:-}" ] && continue
     mkdir -p "$(dirname "$f")"; printf 'version = providers.gradleProperty("kuicksilver.version").getOrElse("%s")\n' "$s" > "$f"
   done
@@ -74,7 +75,7 @@ tree_version() { # <X.Y.Z of every -SNAPSHOT fallback> <version the README, docs
 commit() { git add -A; git commit -qm "$1"; }
 
 # base: the 0.2.1 line prepared (the fork point of release/0.2.x); main then moves to 0.3.0
-printf '# Changelog\n\n## [0.15.0] - 2028-01-01\n\n## [0.14.0] - 2027-12-01\n\n## [0.13.0] - 2027-11-01\n\n## [0.12.0] - 2027-10-01\n\n## [0.11.0] - 2027-09-01\n\n## [0.10.0] - 2027-08-01\n\n## [0.9.0] - 2027-07-01\n\n## [0.8.0] - 2027-06-01\n\n## [0.7.0] - 2027-05-01\n\n## [0.6.0] - 2027-04-01\n\n## [0.5.0] - 2027-03-01\n\n## [0.4.0-rc1] - 2027-02-01\n\n## [0.3.1] - 2027-01-15\n\n## [0.3.0] - 2026-12-01\n\n## [0.2.2] - 2026-11-25\n\n## [0.2.2-rc1] - 2026-11-20\n\n## [0.2.1] - 2026-11-03\n\n## [1.2.1] - 2027-01-01\n\n## [0.2.9] - unreleased\n\n## [0.2.8]\n' > CHANGELOG.md
+printf '# Changelog\n\n## [0.18.0] - 2028-04-01\n\n## [0.17.0] - 2028-03-01\n\n## [0.16.0] - 2028-02-01\n\n## [0.15.0] - 2028-01-01\n\n## [0.14.0] - 2027-12-01\n\n## [0.13.0] - 2027-11-01\n\n## [0.12.0] - 2027-10-01\n\n## [0.11.0] - 2027-09-01\n\n## [0.10.0] - 2027-08-01\n\n## [0.9.0] - 2027-07-01\n\n## [0.8.0] - 2027-06-01\n\n## [0.7.0] - 2027-05-01\n\n## [0.6.0] - 2027-04-01\n\n## [0.5.0] - 2027-03-01\n\n## [0.4.0-rc1] - 2027-02-01\n\n## [0.3.1] - 2027-01-15\n\n## [0.3.0] - 2026-12-01\n\n## [0.2.2] - 2026-11-25\n\n## [0.2.2-rc1] - 2026-11-20\n\n## [0.2.1] - 2026-11-03\n\n## [1.2.1] - 2027-01-01\n\n## [0.2.9] - unreleased\n\n## [0.2.8]\n' > CHANGELOG.md
 tree_version 0.2.1 0.2.1; commit base
 git remote add origin "$tmp/origin.git"; git push -q origin main
 git branch release/0.2.x
@@ -94,6 +95,9 @@ git checkout -q -b release/0.12.x main; tree_version 0.12.0 0.12.0; printf '**Un
 git checkout -q -b release/0.13.x main; tree_version 0.13.0 0.13.0; rm docs/install.md; commit "0.13 line, docs/install.md missing"
 git checkout -q -b release/0.14.x main; tree_version 0.14.0 0.14.0; printf '.package(url: "https://github.com/kuicksilver/kuicksilver-swift", .upToNextMinor(from: "0.3.0")),\n' >> docs/install.md; commit "0.14 line, SwiftPM line in docs/install.md not moved"
 git checkout -q -b release/0.15.x main; tree_version 0.15.0 0.15.0; printf '    .package(url: "https://github.com/kuicksilver/kuicksilver-swift", .upToNextMinor(from: "0.3.0")),\n' >> docs/guide/ios.md; commit "0.15 line, SwiftPM line in the iOS guide not moved"
+git checkout -q -b release/0.16.x main; tree_version 0.16.0 0.16.0; printf 'val kuicksilver = providers.gradleProperty("kuicksilver.version").getOrElse("0.3.0-SNAPSHOT")\n' > samples/http3-server/build.gradle.kts; commit "0.16 line, http3-server sample fallback not moved"
+git checkout -q -b release/0.17.x main; tree_version 0.17.0 0.17.0; printf 'val kuicksilver = providers.gradleProperty("kuicksilver.version").getOrElse("0.3.0-SNAPSHOT")\n' > samples/webtransport-chat/build.gradle.kts; commit "0.17 line, webtransport-chat sample fallback not moved"
+git checkout -q -b release/0.18.x main; tree_version 0.18.0 0.18.0; mkdir -p samples/new-sample; printf 'val kuicksilver = providers.gradleProperty("kuicksilver.version").getOrElse("0.3.0-SNAPSHOT")\n' > samples/new-sample/build.gradle.kts; commit "0.18 line, a new sample's fallback not moved"
 git checkout -q main
 
 pass=0; fail=0
@@ -149,6 +153,9 @@ t "release/0.5.x, 0.5.0, README names 0.3.0"             "refuse:README.md"     
 t "release/0.6.x, 0.6.0, iOS guide names 0.3.0"          "refuse:docs/guide/ios.md"     release/0.6.x 0.6.0
 t "release/0.7.x, 0.7.0, BOM fallback 0.3.0-SNAPSHOT"    "refuse:kuicksilver-bom"       release/0.7.x 0.7.0
 t "release/0.8.x, 0.8.0, BOM fallback missing"           "refuse:kuicksilver-bom"       release/0.8.x 0.8.0
+t "negative_http3ServerSampleFallbackNotMoved"           "refuse:samples/http3-server/build.gradle.kts names 0.3.0-SNAPSHOT" release/0.16.x 0.16.0
+t "negative_webtransportChatSampleFallbackNotMoved"      "refuse:samples/webtransport-chat/build.gradle.kts names 0.3.0-SNAPSHOT" release/0.17.x 0.17.0
+t "negative_unlistedBuildFileFallbackNotMoved"           "refuse:samples/new-sample/build.gradle.kts names 0.3.0-SNAPSHOT" release/0.18.x 0.18.0
 t "release/0.9.x, 0.9.0, README 'in preparation'"        "refuse:in preparation"        release/0.9.x 0.9.0
 t "release/0.10.x, 0.10.0, README 'Until ... on Central'" "refuse:Until 0.10.0 is on Maven Central" release/0.10.x 0.10.0
 t "negative_installPageCoordinatesNotMoved"              "refuse:docs/install.md names 0.11.0 0.3.0 instead of 0.11.0" release/0.11.x 0.11.0
@@ -812,6 +819,7 @@ new_repo "$tmp/real"
 for f in build-logic/src/main/kotlin/kuicksilver.kmp.gradle.kts build-logic/src/main/kotlin/kuicksilver.release.gradle.kts \
     kuicksilver-bom/build.gradle.kts samples/realtime-telemetry/build.gradle.kts samples/ios/shared/build.gradle.kts \
     samples/ios/kuicksilver-swift/build.gradle.kts samples/compose-demo/build.gradle.kts samples/kq-cli/build.gradle.kts \
+    samples/http3-server/build.gradle.kts samples/webtransport-chat/build.gradle.kts \
     tools/check/consumer-smoke.sh README.md docs/install.md docs/guide/ios.md docs/guide/quickstart.md; do
   mkdir -p "$(dirname "$f")"; cp "$root/$f" "$f" || { echo "FAIL: $f is gone from the repository"; exit 2; }
 done
