@@ -229,6 +229,9 @@ what the peers really do, and is delivered whole or not at all.
   draft-ietf-quic-multipath): experimental and off by default, but with every MUST and SHOULD of the RFC. It starts with
   the refactoring to one packet number space per path. It moved from 0.3.0 to a 0.3.x release on 2026-11-18 and, under
   the [version policy](#version-policy), to 0.4.0 on 2026-11-26.
+- A Swift API for iOS and macOS apps without Kotlin Multiplatform: a Swift facade over `Kuicksilver.xcframework`, and the
+  xcframework code-signed at release (Apple asks for a signature on binary SDKs that carry OpenSSL; 0.3.0 is used from
+  Swift through the app's own Kotlin module, see the [iOS guide](guide/ios.md)).
 - ACK frequency (draft-ietf-quic-ack-frequency), experimental and off by default; moved from the 0.3.0
   [feature parity](#feature-parity-decided-2026-11-16) list on 2026-11-19.
 - The GSSAPI method of SOCKS5, a MUST of [RFC 1928 §3](spec/rfc/1928-1929.md#s3-gssapi): where the platform has a GSS-API
