@@ -222,7 +222,11 @@ class GuideSamplesTest {
                     val endpoint = Http3Endpoint.bind(InetSocketAddress("127.0.0.1", 0))
                     try {
                         val connection =
-                            endpoint.connect(InetSocketAddress("127.0.0.1", port), ServerFixtures.clientTls(alpn = listOf("h3")), settings = settings)
+                            endpoint.connect(
+                                InetSocketAddress("127.0.0.1", port),
+                                ServerFixtures.clientTls(alpn = listOf("h3")),
+                                settings = settings,
+                            )
                         val request =
                             http3Request("CONNECT", "server.test", "/echo") { headers = Http3Headers.of("origin" to "https://server.test") }
                         val session = connection.webTransport(request, protocols = listOf("echo-v1"))
