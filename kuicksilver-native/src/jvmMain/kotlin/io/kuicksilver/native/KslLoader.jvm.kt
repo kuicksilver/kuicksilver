@@ -96,20 +96,54 @@ internal object JvmLoader {
         classLoader: ClassLoader,
     ) {
         val explicit = resolveExplicitPath(props)
+        val bundled = explicit == null && props[SYSTEM] != "true"
         try {
             when {
                 explicit != null -> System.load(explicit.absolutePath)
                 props[SYSTEM] == "true" -> System.loadLibrary("ksl")
-                else -> extractAndLoad(props, classLoader)
+                else -> {
+                    checkLibc(JvmNativeNames.os, File("/lib"))
+                    extractAndLoad(props, classLoader)
+                }
             }
         } catch (e: UnsatisfiedLinkError) {
-            throw KslException.NativeLoad(
-                JvmNativeNames.os,
-                JvmNativeNames.classifier,
-                "${e.message}; if the work directory is mounted noexec set -D$WORKDIR",
-                e,
-            )
+            throw KslException.NativeLoad(JvmNativeNames.os, JvmNativeNames.classifier, linkFailureReason(e.message, bundled), e)
         }
+    }
+
+    /**
+     * The bundled Linux libraries are built against glibc (manylinux2014) and cannot load under musl, whose dynamic loader
+     * ([libDir]`/ld-musl-*.so.1`) is how a musl system (Alpine) is told apart: [KslException.NativeLoad] of kind
+     * [NativeUnavailableReason.NoLibraryForPlatform] before anything is extracted, rather than a link error with a hint that
+     * cannot help.
+     */
+    internal fun checkLibc(
+        os: String,
+        libDir: File,
+    ) {
+        if (os != "linux") return
+        val musl = libDir.listFiles { f -> f.name.startsWith("ld-musl-") && f.name.endsWith(".so.1") }?.firstOrNull() ?: return
+        throw KslException.NativeLoad(
+            os,
+            JvmNativeNames.classifier,
+            "musl libc (${musl.path}) is not supported: the bundled library needs glibc 2.17 or newer; use a glibc-based " +
+                "image (Debian, Ubuntu, a distroless glibc image) instead of Alpine",
+            null,
+            NativeUnavailableReason.NoLibraryForPlatform,
+        )
+    }
+
+    /**
+     * The reason of a [KslException.NativeLoad] for a failed `System.load`: the linker's [message], with the noexec hint
+     * only where it can help, for the [bundled] library extracted into a work directory the system refused to map.
+     */
+    internal fun linkFailureReason(
+        message: String?,
+        bundled: Boolean,
+    ): String {
+        val text = message ?: "UnsatisfiedLinkError"
+        val mapping = "failed to map segment" in text || "Operation not permitted" in text
+        return if (bundled && mapping) "$text; if the work directory is mounted noexec set -D$WORKDIR" else text
     }
 
     /** The file named by `kuicksilver.native.path` in [props], or null without it; [KslException.NativeLoad] when it is no regular file. */

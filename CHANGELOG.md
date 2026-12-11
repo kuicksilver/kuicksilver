@@ -132,6 +132,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   could reset the echo before it arrived; it now serves every stream until the client closes, and its sample test runs it
   against a client. The guides and `webTransport { }`'s KDoc say what the session's calls do once it is over and that a
   client offering no protocol is still accepted.
+- JVM native loading: on a musl system (Alpine) the bundled library now fails before it is extracted, as
+  `NativeUnavailableReason.NoLibraryForPlatform` with "musl libc (…) is not supported: the bundled library needs glibc
+  2.17 or newer", as docs/guide/troubleshooting.md says. It was `LoadFailed` with a linker error and a hint about a
+  noexec work directory, which could not help; that hint now comes only with a mapping refusal of the extracted file.
 - Happy Eyeballs: the RFC 6724 destination sort asked the system for the source address of each destination with port
   0, which the JDK and the Apple and Windows kernels refuse for a UDP connect, so on the desktop JVM, macOS, iOS and
   Windows every source read as undefined and Rules 1, 2, 3, 5, 7 and 9 never decided (an IPv4-only host tried the

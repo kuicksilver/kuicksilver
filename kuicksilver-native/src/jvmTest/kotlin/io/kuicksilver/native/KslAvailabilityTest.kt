@@ -14,6 +14,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -43,6 +44,38 @@ class KslAvailabilityTest {
         assertIs<NativeAvailability.Unavailable>(a)
         assertEquals(NativeUnavailableReason.NoLibraryForPlatform, a.reason)
         assertTrue(a.detail.contains("not on the classpath"), a.detail)
+    }
+
+    /** musl (Alpine) is told apart before anything is extracted: NoLibraryForPlatform with the reason, no noexec hint. */
+    @Test fun muslIsNoLibraryForPlatform() {
+        val lib = Files.createTempDirectory("ksl-musl").toFile().apply { deleteOnExit() }
+        File(lib, "ld-musl-x86_64.so.1").apply { writeText("") }.deleteOnExit()
+        val e = assertFailsWith<KslException.NativeLoad> { JvmLoader.checkLibc("linux", lib) }
+        assertEquals(NativeUnavailableReason.NoLibraryForPlatform, e.kind)
+        assertTrue("musl" in e.message!!, e.message)
+        assertTrue("glibc" in e.message!!, e.message)
+        assertTrue("noexec" !in e.message!!, e.message)
+    }
+
+    /** A glibc system, and every system that is not Linux, passes the check. */
+    @Test fun negative_glibcAndOtherSystemsPassTheLibcCheck() {
+        val lib = Files.createTempDirectory("ksl-glibc").toFile().apply { deleteOnExit() }
+        File(lib, "ld-linux-x86-64.so.2").apply { writeText("") }.deleteOnExit()
+        JvmLoader.checkLibc("linux", lib)
+        JvmLoader.checkLibc("linux", File(lib, "missing"))
+        val musl = Files.createTempDirectory("ksl-musl-osx").toFile().apply { deleteOnExit() }
+        File(musl, "ld-musl-aarch64.so.1").apply { writeText("") }.deleteOnExit()
+        JvmLoader.checkLibc("osx", musl)
+    }
+
+    /** The noexec hint is for a mapping refusal of the extracted library only, not for every link error. */
+    @Test fun noexecHintOnlyForAMappingRefusal() {
+        val refused = JvmLoader.linkFailureReason("/tmp/x/libksl.so: failed to map segment from shared object", bundled = true)
+        assertTrue("noexec" in refused, refused)
+        val missing = JvmLoader.linkFailureReason("libfoo.so.1: cannot open shared object file", bundled = true)
+        assertTrue("noexec" !in missing, missing)
+        val explicit = JvmLoader.linkFailureReason("/x/libksl.so: failed to map segment from shared object", bundled = false)
+        assertTrue("noexec" !in explicit, explicit)
     }
 
     @Test fun negative_tamperedResourceIsIntegrityMismatchAndNeverLoaded() {
