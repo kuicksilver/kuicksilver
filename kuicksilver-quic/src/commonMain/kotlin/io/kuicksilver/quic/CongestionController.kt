@@ -8,8 +8,10 @@ import kotlin.time.Duration
 /**
  * Congestion control of one path (RFC 9002 section 7). The core calls these from its single-threaded loop; a controller
  * never blocks and never allocates on the hot path. [Cubic] with HyStart++ is the default; [NewReno] and the experimental [Bbr] are choices.
+ *
+ * Stable to use (`quicConfig { congestionController = { NewReno() } }` needs no opt-in), experimental to implement: a
+ * controller of your own opts in to [ExperimentalKuicksilverApi], since a minor release may add members.
  */
-@ExperimentalKuicksilverApi
 @SubclassOptInRequired(ExperimentalKuicksilverApi::class)
 public interface CongestionController {
     /** A packet of [bytes] that counts in flight left at [now] (RFC 9002 section 7). */

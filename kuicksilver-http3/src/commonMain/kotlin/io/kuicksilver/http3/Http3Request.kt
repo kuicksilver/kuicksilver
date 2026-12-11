@@ -142,6 +142,7 @@ public inline fun http3Request(
 ): Http3Request = Http3Request.Builder(method, authority, path).apply(block).build()
 
 /** The final response to an [Http3Request]. Reading [body] to the end completes [trailers] (null without trailers). */
+@SubclassOptInRequired(ExperimentalKuicksilverApi::class)
 public interface Http3Response {
     /** The QUIC id of the request stream that carries this exchange. */
     public val streamId: Long

@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.StateFlow
  * in the channel's cause chain; a lost connection surfaces as its [QuicException.ConnectionLost]. A unidirectional
  * stream has one half (see [isUnidirectional]): [input] of our own one and [output] of the peer's throw IllegalStateException.
  */
+@SubclassOptInRequired(ExperimentalKuicksilverApi::class)
 public interface QuicStream {
     /**
      * The stream id (RFC 9000 section 2.1): bit 0x1 tells who opened the stream, bit 0x2 whether it is unidirectional; see

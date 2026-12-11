@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.Flow
  * written to [output] travel in DATA frames; closing it ends our direction with a FIN, once what was written went out
  * (see [output]). WebSocket frames (RFC 6455) or capsules go inside.
  */
+@SubclassOptInRequired(ExperimentalKuicksilverApi::class)
 public interface Http3Stream {
     /** The QUIC id of the CONNECT request stream; HTTP datagrams carry it divided by 4 (quarter stream ID, RFC 9297 section 2.1). */
     public val streamId: Long

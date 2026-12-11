@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
 /** One QUIC connection as the application sees it (docs/guide/quic.md). */
+@SubclassOptInRequired(ExperimentalKuicksilverApi::class)
 public interface QuicConnection : AutoCloseable {
     /**
      * Opens a bidirectional stream with [priority]; suspends while the peer's stream limit is reached (RFC 9000 section 4.6) and throws

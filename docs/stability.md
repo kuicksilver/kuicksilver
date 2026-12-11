@@ -34,8 +34,8 @@ above it).
 - **Experimental** is where new API starts ([CONTRIBUTING](../CONTRIBUTING.md): "it becomes stable after it has been
   used, in a later minor release"). Opt in per use site with `@OptIn(ExperimentalKuicksilverApi::class)` or for a
   module with `languageSettings.optIn("io.kuicksilver.annotations.ExperimentalKuicksilverApi")`. Some interfaces are
-  stable to *use* but experimental to *implement* (`@SubclassOptInRequired`): `DatagramIo`, `CongestionController`,
-  `DatagramSender`, and the crypto provider interfaces `QuicCrypto`, `QuicTlsSession`, `PacketProtector`, `TokenKey`,
+  stable to *use* but experimental to *implement* (`@SubclassOptInRequired`): `DatagramIo`, `CongestionController`
+  (so `quicConfig { congestionController = { NewReno() } }` needs no opt-in), and the crypto provider interfaces `QuicCrypto`, `QuicTlsSession`, `PacketProtector`, `TokenKey`,
   `ResetKey` and `LoadBalancerKey`; the values an implementation returns (the `TlsEvent` and `DriveResult` classes, `IoCapabilities`) have
   experimental constructors for the same reason.
 - **Delicate** is not a stability level of its own: it marks API that can weaken security when misused (a custom
@@ -50,8 +50,11 @@ above it).
 - **Internal** declarations are public only because another Kuicksilver module needs them (the `Ksl` FFI facade,
   `KslUdpSocket`, the TCP session cache, `KtorVersionPolicy`, the soak probes). The opt-in is an error, they are left
   out of the ABI dumps, and they can change in any release.
-- **Interfaces the library implements** (`QuicConnection`, `QuicStream`, `Http3Connection`, `Http3Stream`, …) are
-  meant to be called, not implemented; a minor release may add members to them. Implement them only in test fakes.
+- **Interfaces the library implements** are meant to be called, not implemented; a minor release may add members to
+  them. Implement them only in test fakes. Since 0.3.0 the stable ones carry `@SubclassOptInRequired`, so a class that
+  implements one must opt in to `ExperimentalKuicksilverApi`: `QuicConnection`, `QuicStream`, `QuicEndpoint`,
+  `QuicPath`, `Http3Stream`, `Http3Response`, `Http3ServerRequest` and `Http3ResponseWriter`. The experimental ones
+  (the WebTransport sessions and streams, `CapsuleStream`, `UdpTunnel`) need the opt-in for any use already.
 
 - **Sealed hierarchies and enums grow.** A minor release may add a member to a sealed type or an enum the library
   produces (`PathEvent`, `QuicException.ConnectionLost`, `Http3Exception`, `DatagramSendResult`, `VerifyReason`,

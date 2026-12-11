@@ -26,6 +26,10 @@ kotlin {
 }
 // 1 GiB: MultiLoopTest runs 100 concurrent 1 MiB echoes on Linux (Gradle's 512 MiB default overflowed there)
 tasks.named<Test>("jvmTest") { useJUnitPlatform(); maxHeapSize = "1g" }
+// stable options without any opt-in (src/jvmFirstScreenTest, ADR-0026): a stable option whose type is experimental fails
+// this compilation, which runs before the JVM tests
+kotlin { jvm { val main = compilations.getByName("main"); compilations.create("firstScreenTest") { associateWith(main) } } }
+tasks.named("jvmTest") { dependsOn("compileFirstScreenTestKotlinJvm") }
 
 // Architecture checks (ADR-0004 sans-IO rule; only `PacketBuffer` and annotations may be imported from kuicksilver-native); see tools/check.
 val checkQuicArchitecture = tasks.register("checkQuicArchitecture") {

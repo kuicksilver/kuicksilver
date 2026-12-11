@@ -43,6 +43,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   may change in any release; a mix of versions failed at the first call (`NoSuchMethodError` on the JVM, an IR linkage
   error on Native) instead of resolving to one version.
 
+- QUIC: `quicConfig { congestionController = { NewReno() } }` needs no opt-in any more. The option is stable, but its
+  type, `CongestionController`, was experimental as a whole, so every use asked for `ExperimentalKuicksilverApi` (and a
+  build with warnings as errors failed). The interface is now stable to use and stays experimental to implement
+  (`@SubclassOptInRequired`), as docs/stability.md describes; `Bbr` stays experimental.
+- QUIC and HTTP/3: the stable interfaces the library implements (`QuicConnection`, `QuicStream`, `QuicEndpoint`,
+  `QuicPath`, `Http3Stream`, `Http3Response`, `Http3ServerRequest`, `Http3ResponseWriter`) carry
+  `@SubclassOptInRequired(ExperimentalKuicksilverApi::class)`: a class that implements one (a test fake) gets the opt-in
+  warning that says a minor release may add members. Binary compatible; calling them needs no opt-in.
 - Ktor client (breaking): the engine now throws `RequestBodyConsumedException` where it threw `H3BodyConsumed`: when
   it would have sent a request again but the streamed body was already consumed. Since 0.3.0 that happens over HTTP/2
   as well (a request the server did not process, a coalesced 421, HTTP_1_1_REQUIRED), so the old name no longer said

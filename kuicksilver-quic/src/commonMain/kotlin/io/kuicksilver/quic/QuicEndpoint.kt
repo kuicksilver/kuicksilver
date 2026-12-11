@@ -18,6 +18,7 @@ import kotlin.time.Duration
  * once and the loop finishes the work, so a port reused right after may still be bound for a moment; `connect` and
  * `accept` throw [QuicException.EndpointClosing] from then on. [closeAndJoin] waits for that work.
  */
+@SubclassOptInRequired(ExperimentalKuicksilverApi::class)
 public interface QuicEndpoint : AutoCloseable {
     /**
      * Opens a connection; returns once the handshake completed. Failures are [QuicException.ConnectionLost]; cancellation is never

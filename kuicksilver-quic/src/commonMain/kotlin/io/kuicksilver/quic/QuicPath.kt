@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
  * The first path is the one the connection was established on; a client adds more with [QuicConnection.addPath],
  * validates them with [probe] and moves the connection with [switchTo]. A server only observes paths its client moves to.
  */
+@SubclassOptInRequired(ExperimentalKuicksilverApi::class)
 public interface QuicPath {
     /** The path's identifier within the connection, the one [ConnectionStats.currentPath] reports. */
     public val id: PathId

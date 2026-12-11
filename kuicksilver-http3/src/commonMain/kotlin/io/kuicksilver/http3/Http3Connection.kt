@@ -225,6 +225,7 @@ public class Http3Connection private constructor(
  * A request the application drops without any of these keeps its stream until the connection ends. The Ktor engine
  * gives the stream back when its handler returns instead, and cancels the handler when the client abandons the request.
  */
+@SubclassOptInRequired(ExperimentalKuicksilverApi::class)
 public interface Http3ServerRequest {
     /** The QUIC id of the request stream (a client-initiated bidirectional stream, RFC 9114 section 6.1). */
     public val streamId: Long
@@ -323,6 +324,7 @@ public interface Http3ServerRequest {
 }
 
 /** The body of a server response: bytes written to [output] become DATA frames. */
+@SubclassOptInRequired(ExperimentalKuicksilverApi::class)
 public interface Http3ResponseWriter {
     /**
      * The response content; the transport's flow control applies backpressure to writes. Cancelling it (with any cause, a
