@@ -28,7 +28,10 @@ val checkLayerDependencies = tasks.register("checkLayerDependencies") {
         p.configurations.filter { (it.name.endsWith("Api") || it.name.endsWith("Implementation") || it.name == "api" || it.name == "implementation") && !it.name.contains("Test") }.flatMap { c ->
             c.dependencies.withType(ProjectDependency::class.java).map { d -> Triple(p.name, c.name, d.name) }
         }
-    }.filter { (from, _, to) -> to !in (allowed[from] ?: emptySet()) }.map { (from, c, to) -> "$from ($c) -> $to" }
+    }
+        // the BOM is a platform of version constraints, no code: every published module depends on it (kuicksilver.publish)
+        .filter { (_, _, to) -> to != "kuicksilver-bom" }
+        .filter { (from, _, to) -> to !in (allowed[from] ?: emptySet()) }.map { (from, c, to) -> "$from ($c) -> $to" }
     doLast {
         if (violations.isNotEmpty()) throw GradleException("Layer rule violated:\n" + violations.joinToString("\n"))
         println("Layer dependencies OK")
