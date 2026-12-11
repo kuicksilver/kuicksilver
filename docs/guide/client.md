@@ -94,9 +94,15 @@ has it on its own. `HttpTimeout`'s value wins when set, for the client or for on
 
 - **Left alone by default:** WebSockets (the opening handshake is bounded by the connect timeout, the session by its
   pings), SSE (requests of Ktor's `SSE` plugin, and a `text/event-stream` response to a request whose `Accept` asked for
-  it) and WebTransport sessions. A per-request `timeout { socketTimeoutMillis = … }` still applies to WebSockets and SSE;
-  Ktor's client-wide `HttpTimeout` skips those requests. An event stream nobody asked for keeps the timeout: a server
-  cannot turn it off by its choice of `Content-Type`.
+  it) and WebTransport sessions. An event stream nobody asked for keeps the timeout: a server cannot turn it off by its
+  choice of `Content-Type`.
+- **`HttpTimeout`'s socket timeout reaches them, also the client-wide one:** Ktor's plugin copies a client-wide
+  `socketTimeoutMillis` to every request, WebSocket and SSE ones included (only its request timeout leaves them out), as
+  if each request had set it. An SSE session then fails with `SocketTimeoutException` once its events are further apart
+  than that; a WebSocket's opening handshake is bounded by it, a quiet WebSocket session is never cut. To keep a client-wide
+  socket timeout off quiet event streams, set it as `engine { socketTimeout }` instead of in `HttpTimeout`, or turn it
+  off on the session's request: `client.sse(url, request = { timeout { socketTimeoutMillis =
+  HttpTimeoutConfig.INFINITE_TIMEOUT_MS } }) { … }`.
 - **A long poll** whose server holds the answer longer than 10 s sets its own on the request:
   `timeout { socketTimeoutMillis = 60_000 }`.
 - **The connection's own watches** do not change it. QUIC's idle timeout (`http3 { quic { maxIdleTimeout } }`, 30 s) and

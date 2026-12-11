@@ -64,6 +64,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   counts and skips. Tests that read the guides declare them as inputs, so a guide-only change runs them again. A
   `deadline-sites.allow` verdict holds only for the code it judged (a hash of the function).
 
+- Guides and `socketTimeout`'s KDoc: they said Ktor's client-wide `HttpTimeout` skips WebSocket and SSE requests. Ktor
+  copies its `socketTimeoutMillis` to them, so it bounds a WebSocket's opening handshake and cuts an SSE session whose
+  events are further apart; a quiet WebSocket session is never cut. The guides now say so and how to keep the timeout
+  off event streams, and tests pin both.
 - Guides: the WebTransport echo route of the Ktor guide served one stream and returned, which closed the session and
   could reset the echo before it arrived; it now serves every stream until the client closes, and its sample test runs it
   against a client. The guides and `webTransport { }`'s KDoc say what the session's calls do once it is over and that a

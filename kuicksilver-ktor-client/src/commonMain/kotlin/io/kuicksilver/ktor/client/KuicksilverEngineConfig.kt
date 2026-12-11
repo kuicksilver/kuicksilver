@@ -855,9 +855,10 @@ public class KuicksilverEngineConfig : HttpClientEngineConfig() {
      * takes; one that stalls for this long does. `HttpTimeout`'s `socketTimeoutMillis` wins when set, per client or per
      * request, and its `INFINITE_TIMEOUT_MS` turns the timeout off for a request.
      *
-     * Not applied by default (a per-request `timeout { socketTimeoutMillis }` still is; Ktor's client-wide `HttpTimeout`
-     * skips these requests): to WebSockets (the opening handshake is bounded by [connectTimeout], the session by its
-     * pings), to SSE (requests of Ktor's `SSE` plugin, and a `text/event-stream` response to a request whose `Accept` asked
+     * Not applied (an `HttpTimeout` value still is, also a client-wide one, which Ktor's plugin copies to every request:
+     * it then bounds a WebSocket's opening handshake but never cuts a quiet WebSocket session, and it does cut an SSE
+     * session whose events are further apart) to WebSockets (the opening handshake is bounded by [connectTimeout], the
+     * session by its pings), to SSE (requests of Ktor's `SSE` plugin, and a `text/event-stream` response to a request whose `Accept` asked
      * for one: a server cannot turn the timeout off by its choice of type) and to WebTransport sessions. A long poll whose
      * server holds the answer longer than this sets its own on the request: `timeout { socketTimeoutMillis = 60_000 }`.
      * QUIC's idle timeout and HTTP/2 PINGs (`http2 { pingInterval }`) watch the connection, this watches the call. On an

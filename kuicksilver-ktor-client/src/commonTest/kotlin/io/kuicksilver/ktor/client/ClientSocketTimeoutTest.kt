@@ -358,6 +358,55 @@ class ClientSocketTimeoutTest {
             }
         }
 
+    /**
+     * Ktor's client-wide `HttpTimeout` copies its socket timeout to every request, WebSocket ones included (it leaves only
+     * its request timeout off them), as a per-request value would be; on a WebSocket that bounds the opening handshake, and
+     * over HTTP/2 a frame's wait for the stream's window, never a quiet session (its pings watch it).
+     */
+    @Test fun aClientWideHttpTimeoutLeavesQuietWebSocketSessionsAlone() =
+        clientTest {
+            each { proto, port ->
+                client(proto, socketTimeout = null, block = {
+                    install(WebSockets)
+                    install(HttpTimeout) { socketTimeoutMillis = short.inWholeMilliseconds }
+                }).use { c ->
+                    var answer = ""
+                    c.webSocket("wss://127.0.0.1:$port/ws") {
+                        send(Frame.Text("hi"))
+                        answer = (incoming.receive() as Frame.Text).readText()
+                    }
+                    assertEquals("late:hi", answer, "$proto")
+                }
+            }
+        }
+
+    /**
+     * An SSE session of Ktor's `SSE` plugin does take a client-wide `HttpTimeout` socket timeout (Ktor copies it to the
+     * request, and an explicit value applies to event streams): the guides say so, and how to turn it off for the session.
+     */
+    @Test fun negative_aClientWideHttpTimeoutReachesSseSessions() =
+        clientTest {
+            each { proto, port ->
+                // Ktor's SSE plugin over HTTP/2 and HTTP/3 gets no events from this engine (eventStreamsAreLeftAlone)
+                if (proto != Proto.H1) return@each
+                client(proto, socketTimeout = null, block = {
+                    install(SSE)
+                    install(HttpTimeout) { socketTimeoutMillis = short.inWholeMilliseconds }
+                }).use { c ->
+                    val e =
+                        assertFailsWith<Throwable>("$proto") {
+                            c.sse("https://127.0.0.1:$port/sse") { incoming.collect { } }
+                        }
+                    assertSocketTimeout(e, "$proto")
+                    val got = ArrayList<String>()
+                    c.sse("https://127.0.0.1:$port/sse", request = {
+                        timeout { socketTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS }
+                    }) { incoming.collect { ev -> ev.data?.let { got += it } } }
+                    assertEquals(listOf("a", "b"), got, "$proto: off for the session")
+                }
+            }
+        }
+
     /** `HttpTimeout` wins in both directions: a longer value, `INFINITE_TIMEOUT_MS` per request, and a shorter one. */
     @Test fun httpTimeoutTakesPrecedence() =
         clientTest {
