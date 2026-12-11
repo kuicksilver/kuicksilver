@@ -14,6 +14,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- OkHttp migration guide: a WebSockets section (`newWebSocket` and its listener as one coroutine block, the protocol,
+  the 16 MiB message limit, pings), an Errors table mapping OkHttp's exceptions to Kuicksilver's and Ktor's, and the
+  caveat that `PinScope` holds for every pattern of a client (also in the TLS guide).
 - Realtime guide: "From a browser", what a browser asks of a WebTransport server (certificate hashes, origin, stream
   codes up to 255 on draft-02, Safari's `createWritable()` for datagrams) and the page side of the echo route.
 - Guide: an [Android](docs/guide/android.md) page with the whole setup on one screen (dependencies, Ktor held at 3.6.x,

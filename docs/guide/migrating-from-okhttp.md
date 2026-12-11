@@ -54,11 +54,17 @@ import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.api.createClientPlugin
 import io.ktor.client.plugins.cache.HttpCache
 import io.ktor.client.plugins.cookies.HttpCookies
+import io.ktor.client.plugins.websocket.WebSockets
+import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
+import io.ktor.websocket.Frame
+import io.ktor.websocket.readText
 import io.kuicksilver.ktor.client.Kuicksilver
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 ```
@@ -151,6 +157,10 @@ enough, and the pins hold for HTTP/3 and the TCP fallback alike. The differences
 - **The leaf's key by default.** OkHttp accepts a pin that matches any certificate of the chain; Kuicksilver matches the
   server's own certificate unless `scope = PinScope.AnyInValidatedChain` is set inside `pins { }`
   (`io.kuicksilver.tls.PinScope`), which gives OkHttp's behaviour (your intermediate CA's key, say).
+- **One scope for every pattern of the client.** An OkHttp pinner that pins `api.example.com` to its leaf keys and
+  `*.cdn.example.com` to the CDN's intermediate does not map one to one: with the default `Leaf` the intermediate pin
+  never matches and the CDN fails with `PinMismatch`, and `AnyInValidatedChain` relaxes `api.example.com` too. Keep the
+  leaf pins strict with a second `HttpClient` for the hosts pinned to an intermediate.
 - **`sha1/` pins are refused** when the client is built; use the `sha256/` pin of the same key (OkHttp's failure message
   lists both).
 - **A request to `api.example.com.`** (with the trailing dot) is pinned as `api.example.com`; OkHttp would not pin it.
@@ -160,6 +170,59 @@ enough, and the pins hold for HTTP/3 and the TCP fallback alike. The differences
 The chain is still verified against `trust`, the pins come on top ([Certificate pinning](engine-tls.md#certificate-pinning)).
 Pin a backup key you hold offline, or a key change locks the app out until it is updated. `TrustConfig.Pinned` pins
 every host of a client instead; it cannot be combined with `pins { }`.
+
+## WebSockets
+
+OkHttp's `newWebSocket(request, listener)` and its callbacks become one suspending block in a coroutine of yours: the
+callbacks are points in that block, and Ktor answers the server's Close itself.
+
+```kotlin
+// guide:okhttp:websocket
+val client = HttpClient(Kuicksilver) { install(WebSockets) }
+val session =
+    scope.launch {
+        // newWebSocket(request, listener): the session is a coroutine; session.cancel() is the socket's cancel()
+        client.webSocket("wss://api.example.com/feed") {
+            // onOpen: the block runs once the handshake is done
+            send(Frame.Text("hello")) // send(text): suspends while the frame waits, never returns false
+            for (frame in incoming) {
+                // onMessage, one frame at a time
+                if (frame is Frame.Text) println(frame.readText())
+            }
+            println(closeReason.await()) // onClosing and onClosed: Ktor has answered the server's Close
+        } // onFailure: the exception webSocket() throws
+    }
+```
+
+What else changes:
+
+- **The protocol.** A WebSocket goes over HTTP/1.1 `Upgrade` as with OkHttp, but over HTTP/2 (RFC 8441) or HTTP/3 (RFC
+  9220) when a connection to the origin already allows it: a proxy or load balancer that only knew HTTP/1.1 upgrades
+  then sees an Extended CONNECT ([Which protocol a client WebSocket takes](realtime.md#which-protocol-a-client-websocket-takes-and-how-it-closes)).
+- **Message size.** An incoming message larger than `engine { webSockets { maxMessageSize } }` (16 MiB) fails the
+  session; OkHttp has no such limit.
+- **Timeouts and pings.** The handshake is bounded by the connect timeout (twice: the connection, then the answer); a
+  quiet session is never cut by the socket timeout ([Timeouts](client.md#timeouts)). OkHttp's `pingInterval` is
+  `install(WebSockets) { pingIntervalMillis = 20_000 }`, off by default as OkHttp's is.
+- **Failures** arrive as the exception `webSocket()` throws, and a closed session's reason in `closeReason`; the error
+  types are in [Errors](#errors).
+
+## Errors
+
+`catch` blocks written for OkHttp compile after the migration and silently stop matching. What Kuicksilver and Ktor
+throw instead:
+
+| OkHttp | Kuicksilver / Ktor |
+|---|---|
+| `SSLPeerUnverifiedException` (pin mismatch) | `TlsException.Verify` whose `reason` is `VerifyReason.PinMismatch` (an `SSLException` on the JVM and Android); over HTTP/3 with a TCP fallback the TCP failure is thrown with the QUIC one in `suppressed` |
+| `SSLHandshakeException` (an untrusted certificate, a wrong host name) | `TlsException.Verify` with its `VerifyReason`; other handshake failures `TlsException.Protocol` or `TlsException.AlertReceived` ([troubleshooting](troubleshooting.md)) |
+| `SocketTimeoutException` from `connectTimeout` | `ConnectTimeoutException` (Ktor's, `io.ktor.client.network.sockets`) |
+| `SocketTimeoutException` from `readTimeout` / `writeTimeout` | `SocketTimeoutException` (Ktor's, `io.ktor.client.network.sockets`) |
+| `InterruptedIOException` from `callTimeout` | `HttpRequestTimeoutException` (Ktor's `HttpTimeout`), or `TimeoutCancellationException` from your own `withTimeout` |
+| `IOException` for a failed call | `IOException` still: Kuicksilver's own failures (`QuicException`, `Http3Exception`, `Http2Exception`, `TlsException`) are `IOException`s |
+
+`response.kuicksilverDiagnostics` and `Throwable.kuicksilverDiagnostics` (experimental) say over which transport a call
+failed and why ([troubleshooting](troubleshooting.md#a-ktor-client-call-failed-over-which-transport)).
 
 ## What is different
 

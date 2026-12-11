@@ -114,7 +114,8 @@ trust), which does not say what the chain has
   or none. A pin never replaces the name check or the chain's verification.
 - **The leaf's key by default.** `scope = PinScope.AnyInValidatedChain` inside `pins { }` (`io.kuicksilver.tls.PinScope`)
   lets a pin match any certificate of the validated chain (your intermediate CA's key, say), as OkHttp's pins do; the
-  default `PinScope.Leaf` is the strictest.
+  default `PinScope.Leaf` is the strictest. The scope holds for every pattern of the client: pinning an intermediate for
+  one host means `AnyInValidatedChain` for all of them, or a second `HttpClient` for that host.
 - **Connection coalescing** (`pool { coalescing }`) puts two hosts on one connection only when they have the same pins.
 - **Proxies.** The engine's pins never apply to the TLS to an `https://` proxy; `proxies { tls { pins { } } }` pins the
   proxy's own host ([Proxies](client-proxies.md#proxies)).

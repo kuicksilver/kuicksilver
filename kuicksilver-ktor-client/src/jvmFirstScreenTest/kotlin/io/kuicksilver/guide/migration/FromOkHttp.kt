@@ -12,11 +12,17 @@ import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.api.createClientPlugin
 import io.ktor.client.plugins.cache.HttpCache
 import io.ktor.client.plugins.cookies.HttpCookies
+import io.ktor.client.plugins.websocket.WebSockets
+import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
+import io.ktor.websocket.Frame
+import io.ktor.websocket.readText
 import io.kuicksilver.ktor.client.Kuicksilver
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -62,4 +68,23 @@ internal suspend fun migratedCall(client: HttpClient) {
     // guide:okhttp:call
     val body = client.get("https://api.example.com/users/42").bodyAsText() // a non-2xx status does not throw
     println(body)
+}
+
+internal fun migratedWebSocket(scope: CoroutineScope) {
+    // guide:okhttp:websocket
+    val client = HttpClient(Kuicksilver) { install(WebSockets) }
+    val session =
+        scope.launch {
+            // newWebSocket(request, listener): the session is a coroutine; session.cancel() is the socket's cancel()
+            client.webSocket("wss://api.example.com/feed") {
+                // onOpen: the block runs once the handshake is done
+                send(Frame.Text("hello")) // send(text): suspends while the frame waits, never returns false
+                for (frame in incoming) {
+                    // onMessage, one frame at a time
+                    if (frame is Frame.Text) println(frame.readText())
+                }
+                println(closeReason.await()) // onClosing and onClosed: Ktor has answered the server's Close
+            } // onFailure: the exception webSocket() throws
+        }
+    session.invokeOnCompletion { client.close() }
 }
