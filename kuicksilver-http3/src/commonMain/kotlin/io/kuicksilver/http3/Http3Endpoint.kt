@@ -52,6 +52,9 @@ public class Http3Endpoint private constructor(
      * already closing, and a request on it fails with [Http3Exception.RequestNotProcessed] (retry-safe, RFC 9114 section
      * 5.2). Any other connection error that ends HTTP/3 before this returns (for example a malformed control
      * stream from the server) is thrown as [Http3Exception], and the QUIC connection is closed.
+     *
+     * The same as the [QuicClientConfig] form with only [tls] and [quic] set; that form also carries the client options
+     * of the QUIC layer, such as its NEW_TOKEN store.
      */
     public suspend fun connect(
         remote: InetSocketAddress,
@@ -60,8 +63,25 @@ public class Http3Endpoint private constructor(
         settings: Http3Settings = Http3Settings.Default,
     ): Http3Connection {
         require(H3 in tls.alpn) { "the TLS configuration must offer ALPN \"h3\"" }
+        return connect(remote, QuicClientConfig.Builder(tls).apply { this.quic = quic }.build(), settings)
+    }
+
+    /**
+     * [connect] with a whole QUIC client configuration (`QuicClientConfig.Builder`): its TLS settings, transport settings
+     * and the other client options, such as `tokenStore` (address-validation tokens, RFC 9000 section 8.1.3). The TLS
+     * configuration must offer ALPN `h3`, and the transport settings must allow at least 3 unidirectional streams
+     * (IllegalArgumentException otherwise); with [Http3Settings.webTransport] `reset_stream_at` is turned on. The
+     * connection is opened as `QuicEndpoint.connect` opens it with this configuration; [connectEarly] is the 0-RTT form.
+     */
+    public suspend fun connect(
+        remote: InetSocketAddress,
+        config: QuicClientConfig,
+        settings: Http3Settings = Http3Settings.Default,
+    ): Http3Connection {
+        require(H3 in config.tls.alpn) { "the TLS configuration must offer ALPN \"h3\"" }
+        val quic = config.quic
         requireCriticalStreams(quic)
-        val c = endpoint.connect(remote, QuicClientConfig.Builder(tls).apply { this.quic = quic.forWebTransport(settings) }.build())
+        val c = endpoint.connect(remote, config.toBuilder().apply { this.quic = quic.forWebTransport(settings) }.build())
         return try {
             requireH3(c)
             Http3Connection.client(c, settings.withTransport(quic))
@@ -88,18 +108,36 @@ public class Http3Endpoint private constructor(
         earlyData: EarlyDataState = EarlyDataState.Allowed,
     ): Http3Connection {
         require(H3 in tls.alpn) { "the TLS configuration must offer ALPN \"h3\"" }
-        requireCriticalStreams(quic)
         require(earlyData != EarlyDataState.Disabled) { "connectEarly needs earlyData Allowed or Required" }
-        val c =
-            endpoint.connectEarly(
-                remote,
-                QuicClientConfig
-                    .Builder(tls)
-                    .apply {
-                        this.quic = quic.forWebTransport(settings)
-                        this.earlyData = earlyData
-                    }.build(),
-            )
+        return connectEarly(
+            remote,
+            QuicClientConfig
+                .Builder(tls)
+                .apply {
+                    this.quic = quic
+                    this.earlyData = earlyData
+                }.build(),
+            settings,
+        )
+    }
+
+    /**
+     * [connectEarly] with a whole QUIC client configuration, as the [QuicClientConfig] form of [connect]; the 0-RTT mode is
+     * the configuration's `earlyData`, which must not be [EarlyDataState.Disabled] (IllegalArgumentException).
+     */
+    @ExperimentalKuicksilverApi
+    public suspend fun connectEarly(
+        remote: InetSocketAddress,
+        config: QuicClientConfig,
+        settings: Http3Settings = Http3Settings.Default,
+    ): Http3Connection {
+        require(H3 in config.tls.alpn) { "the TLS configuration must offer ALPN \"h3\"" }
+        val quic = config.quic
+        requireCriticalStreams(quic)
+        require(config.earlyData != EarlyDataState.Disabled) {
+            "connectEarly needs a QuicClientConfig with earlyData Allowed or Required"
+        }
+        val c = endpoint.connectEarly(remote, config.toBuilder().apply { this.quic = quic.forWebTransport(settings) }.build())
         return try {
             if (c.isHandshakeComplete) requireH3(c)
             Http3Connection.client(earlyTransportForTest?.invoke(c) ?: c, settings.withTransport(quic)).also { h ->

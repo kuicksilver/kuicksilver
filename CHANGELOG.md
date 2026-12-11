@@ -25,6 +25,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   one client per process, the Network Security Config and debugging proxies, R8, ABIs, Android 7, checking HTTP/3), and
   troubleshooting entries for a missing ABI, refused cleartext, user CAs and a debug build's GC abort on Android 7. The
   manual keep rules list every block the AARs carry. compose-demo has a minified release build type.
+- HTTP/3: `Http3Endpoint.connect(remote, config: QuicClientConfig, settings)` and the same form of `connectEarly`
+  take a whole QUIC client configuration, so its client options reach the connection: an HTTP/3 client can now keep
+  and present NEW_TOKEN tokens (`QuicClientConfig.Builder.tokenStore`, RFC 9000 section 8.1.3) and skip a server's
+  Retry round trip. The (tls, quic, settings) forms are unchanged and delegate to it.
 - Ktor server: `http3 { altSvcPort }` and `http3 { altSvcMaxAge }` set the port and the `ma` of the engine's `Alt-Svc`
   (the field, the HTTP/2 ALTSVC frame, whose refresh follows the `ma`, and the start's log line). Behind a container or
   NAT port mapping the engine advertised the port it had bound, and the only way round was an interceptor of the
