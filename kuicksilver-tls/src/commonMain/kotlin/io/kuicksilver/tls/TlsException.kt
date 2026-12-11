@@ -135,21 +135,31 @@ internal fun verifyFailureMessage(
 @OptIn(ExperimentalKuicksilverApi::class)
 private fun verifyHint(reason: VerifyReason): String? =
     when (reason) {
-        VerifyReason.UnknownIssuer ->
+        VerifyReason.UnknownIssuer -> {
             "no chain to a trusted root: a private CA needs TrustConfig.AnchoredCa, the server must send its intermediates, " +
                 "the JVM trusts its own cacerts rather than the system store, Android user-installed CAs need a network security config"
+        }
 
-        is VerifyReason.HostnameMismatch ->
+        is VerifyReason.HostnameMismatch -> {
             "the certificate's names do not include the server name: an IP address must be in the certificate; " +
                 "behind a proxy TrustConfig.ExpectedName names the host to check"
+        }
 
-        is VerifyReason.PinMismatch -> "no configured pin matches the validated chain; under PinScope.Leaf only the leaf's key counts"
+        is VerifyReason.PinMismatch -> {
+            "no configured pin matches the validated chain; under PinScope.Leaf only the leaf's key counts"
+        }
 
-        VerifyReason.Expired, VerifyReason.NotYetValid -> "check the certificate's dates and this device's clock"
+        VerifyReason.Expired, VerifyReason.NotYetValid -> {
+            "check the certificate's dates and this device's clock"
+        }
 
-        VerifyReason.NoCertificate -> "the peer sent no certificate where one is required"
+        VerifyReason.NoCertificate -> {
+            "the peer sent no certificate where one is required"
+        }
 
-        else -> null
+        else -> {
+            null
+        }
     }
 
 /** [s] for a log line: at most 64 characters, anything outside printable ASCII as `?`. */

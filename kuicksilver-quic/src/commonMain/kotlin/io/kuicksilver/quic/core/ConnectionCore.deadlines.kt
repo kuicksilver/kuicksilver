@@ -15,7 +15,6 @@ import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.TimeMark
 import io.kuicksilver.quic.TimeoutKind
 import io.kuicksilver.quic.TransportError
-import io.kuicksilver.tls.TlsRole
 import io.kuicksilver.quic.core.checkPmtuBlackHoles
 import io.kuicksilver.quic.core.discardZeroRttKeys
 import io.kuicksilver.quic.core.dropHandshakeCandidate
@@ -38,6 +37,7 @@ import io.kuicksilver.quic.core.settleHandshakeValidated
 import io.kuicksilver.quic.core.silentClose
 import io.kuicksilver.quic.core.validationTimeout
 import io.kuicksilver.quic.recovery.SpaceId
+import io.kuicksilver.tls.TlsRole
 
 // The bodies of ConnectionCore.nextTimeoutOrNever and ConnectionCore.onTimeout: every timer of a connection (RFC 9000 sections 10 and 8.2, RFC 9002 section 6).
 
@@ -288,9 +288,17 @@ internal fun ConnectionCore.handshakeTimeout(): QuicException.ConnectionLost.Tim
     val peer = runCatching { remoteAddress.toString() }.getOrNull()
     val detail =
         when {
-            role == TlsRole.Server -> "with $peer, the handshake stalled ($packetsReceived packets received)"
-            bytesReceived == 0L -> "to $peer, no packet came back from the server (UDP blocked on this network, or no QUIC server on that port)"
-            else -> "to $peer, the server answered, then the handshake stalled ($packetsReceived packets received)"
+            role == TlsRole.Server -> {
+                "with $peer, the handshake stalled ($packetsReceived packets received)"
+            }
+
+            bytesReceived == 0L -> {
+                "to $peer, no packet came back from the server (UDP blocked on this network, or no QUIC server on that port)"
+            }
+
+            else -> {
+                "to $peer, the server answered, then the handshake stalled ($packetsReceived packets received)"
+            }
         }
     return QuicException.ConnectionLost.Timeout(TimeoutKind.Handshake, config.handshakeTimeout, detail)
 }

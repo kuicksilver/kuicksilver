@@ -111,7 +111,12 @@ class Http3EndpointClientConfigTest {
             pair { server, client ->
                 val noH3 = QuicClientConfig.Builder(H3Fixtures.client(alpn = "h3-29")).build()
                 assertFailsWith<IllegalArgumentException> { client.connect(server.localAddress, noH3) }
-                val twoUni = QuicClientConfig.Builder(H3Fixtures.client()).apply { quic = quicConfig { expert { maxUniStreams = 2 } } }.build()
+                val twoUni =
+                    QuicClientConfig
+                        .Builder(
+                            H3Fixtures.client(),
+                        ).apply { quic = quicConfig { expert { maxUniStreams = 2 } } }
+                        .build()
                 assertFailsWith<IllegalArgumentException> { client.connect(server.localAddress, twoUni) }
                 val noEarly = QuicClientConfig.Builder(H3Fixtures.client()).build()
                 val e = assertFailsWith<IllegalArgumentException> { client.connectEarly(server.localAddress, noEarly) }

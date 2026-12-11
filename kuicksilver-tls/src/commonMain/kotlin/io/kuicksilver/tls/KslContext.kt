@@ -757,12 +757,16 @@ internal fun tlsFailureHint(packed: Int?): String? {
     return when (packed and 0xffff) {
         // SSL_R_WRONG_VERSION_NUMBER, SSL_R_PACKET_LENGTH_TOO_LONG: the first bytes are no TLS record
         267, 198 -> "the peer does not speak TLS on this port: a plain HTTP or other non-TLS service, or a wrong port"
+
         // SSL_R_HTTP_REQUEST: "GET ", "POST", "HEAD" or "PUT " where a ClientHello belongs
         156 -> "a plain HTTP request on a TLS port: the client used http:// for an https:// port"
+
         // SSL_R_HTTPS_PROXY_REQUEST: "CONNECT" where a ClientHello belongs
         155 -> "an HTTP proxy request on a TLS port: the client uses this server as its proxy"
+
         // SSL_R_UNEXPECTED_EOF_WHILE_READING
         294 -> "the peer closed the connection without a TLS alert: a middlebox, or a service that does not speak TLS"
+
         else -> null
     }
 }

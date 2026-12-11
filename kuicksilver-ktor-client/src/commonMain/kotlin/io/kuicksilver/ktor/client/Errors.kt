@@ -50,15 +50,22 @@ internal fun HttpRequestData.connectTimeoutException(
 @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
 internal fun connectTimeoutWhat(stage: ConnectStage?): String =
     when (stage) {
-        ConnectStage.PoolWait ->
+        ConnectStage.PoolWait -> {
             "Connect timeout has expired waiting for a free connection to the route (every one of pool { maxConnectionsPerRoute } " +
                 "was in use: a response body not read to its end or closed holds its connection)"
+        }
 
-        ConnectStage.H2DialWait -> "Connect timeout has expired waiting for another request's HTTP/2 connect to the route"
+        ConnectStage.H2DialWait -> {
+            "Connect timeout has expired waiting for another request's HTTP/2 connect to the route"
+        }
 
-        ConnectStage.NameLookup -> "Connect timeout has expired in the name lookup of the host"
+        ConnectStage.NameLookup -> {
+            "Connect timeout has expired in the name lookup of the host"
+        }
 
-        else -> "Connect timeout has expired"
+        else -> {
+            "Connect timeout has expired"
+        }
     }
 
 /** [HttpRequestData.connectTimeoutException]'s `what` for a WebSocket not connected within the connect timeout. */

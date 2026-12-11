@@ -73,10 +73,24 @@ public object TransportError {
 
 private val TRANSPORT_ERROR_NAMES =
     arrayOf(
-        "NO_ERROR", "INTERNAL_ERROR", "CONNECTION_REFUSED", "FLOW_CONTROL_ERROR", "STREAM_LIMIT_ERROR", "STREAM_STATE_ERROR",
-        "FINAL_SIZE_ERROR", "FRAME_ENCODING_ERROR", "TRANSPORT_PARAMETER_ERROR", "CONNECTION_ID_LIMIT_ERROR",
-        "PROTOCOL_VIOLATION", "INVALID_TOKEN", "APPLICATION_ERROR", "CRYPTO_BUFFER_EXCEEDED", "KEY_UPDATE_ERROR",
-        "AEAD_LIMIT_REACHED", "NO_VIABLE_PATH", "VERSION_NEGOTIATION_ERROR",
+        "NO_ERROR",
+        "INTERNAL_ERROR",
+        "CONNECTION_REFUSED",
+        "FLOW_CONTROL_ERROR",
+        "STREAM_LIMIT_ERROR",
+        "STREAM_STATE_ERROR",
+        "FINAL_SIZE_ERROR",
+        "FRAME_ENCODING_ERROR",
+        "TRANSPORT_PARAMETER_ERROR",
+        "CONNECTION_ID_LIMIT_ERROR",
+        "PROTOCOL_VIOLATION",
+        "INVALID_TOKEN",
+        "APPLICATION_ERROR",
+        "CRYPTO_BUFFER_EXCEEDED",
+        "KEY_UPDATE_ERROR",
+        "AEAD_LIMIT_REACHED",
+        "NO_VIABLE_PATH",
+        "VERSION_NEGOTIATION_ERROR",
     )
 
 /**
@@ -87,8 +101,15 @@ private val TRANSPORT_ERROR_NAMES =
 @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
 internal fun transportErrorName(code: Long): String? =
     when (code) {
-        in 0L until TRANSPORT_ERROR_NAMES.size.toLong() -> TRANSPORT_ERROR_NAMES[code.toInt()]
-        in TransportError.CRYPTO_ERROR_BASE..TransportError.CRYPTO_ERROR_BASE + 0xff ->
+        in 0L until TRANSPORT_ERROR_NAMES.size.toLong() -> {
+            TRANSPORT_ERROR_NAMES[code.toInt()]
+        }
+
+        in TransportError.CRYPTO_ERROR_BASE..TransportError.CRYPTO_ERROR_BASE + 0xff -> {
             "CRYPTO_ERROR " + io.kuicksilver.tls.tlsAlertName((code - TransportError.CRYPTO_ERROR_BASE).toInt())
-        else -> null
+        }
+
+        else -> {
+            null
+        }
     }

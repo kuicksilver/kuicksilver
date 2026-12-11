@@ -99,8 +99,14 @@ internal object JvmLoader {
         val bundled = explicit == null && props[SYSTEM] != "true"
         try {
             when {
-                explicit != null -> System.load(explicit.absolutePath)
-                props[SYSTEM] == "true" -> System.loadLibrary("ksl")
+                explicit != null -> {
+                    System.load(explicit.absolutePath)
+                }
+
+                props[SYSTEM] == "true" -> {
+                    System.loadLibrary("ksl")
+                }
+
                 else -> {
                     checkLibc(JvmNativeNames.os, File("/lib"))
                     extractAndLoad(props, classLoader)

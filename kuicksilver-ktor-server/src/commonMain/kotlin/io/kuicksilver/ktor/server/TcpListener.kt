@@ -441,7 +441,11 @@ internal fun KuicksilverApplicationEngine.startTcp(
                                                 // TLS problem, an http:// request to this port among them, without a listener
                                                 logGuarded {
                                                     log.debug(
-                                                        "TLS handshake with ${remote?.let { peerAddressBytes(it) }?.let { describeIp(it) }} " +
+                                                        "TLS handshake with ${remote?.let {
+                                                            peerAddressBytes(
+                                                                it,
+                                                            )
+                                                        }?.let { describeIp(it) }} " +
                                                             "on port $port failed: ${e.message ?: e::class.simpleName}",
                                                     )
                                                 }
