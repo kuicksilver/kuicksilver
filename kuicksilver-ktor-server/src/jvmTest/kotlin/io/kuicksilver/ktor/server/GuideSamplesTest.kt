@@ -5,6 +5,7 @@
 package io.kuicksilver.ktor.server
 
 import io.ktor.http.HttpProtocolVersion
+import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.ApplicationCallPipeline
@@ -20,11 +21,18 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import io.ktor.server.websocket.WebSockets
 import io.ktor.utils.io.copyTo
+import io.ktor.utils.io.readBuffer
+import io.ktor.utils.io.writeFully
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.http2.Http2Settings
 import io.kuicksilver.http2.http2Settings
+import io.kuicksilver.http3.Http3Endpoint
+import io.kuicksilver.http3.Http3Headers
 import io.kuicksilver.http3.UdpProxy
+import io.kuicksilver.http3.WebTransportException
+import io.kuicksilver.http3.http3Request
 import io.kuicksilver.http3.http3Settings
+import io.kuicksilver.http3.webTransport
 import io.kuicksilver.ktor.network.websocket.PerMessageDeflate
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.KuicksilverLogger
@@ -39,11 +47,13 @@ import io.kuicksilver.tls.ServerTlsOverride
 import io.kuicksilver.tls.TlsException
 import io.kuicksilver.tls.TlsIdentity
 import io.kuicksilver.tls.TrustConfig
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.io.readString
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -51,6 +61,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
@@ -156,6 +167,7 @@ class GuideSamplesTest {
     }
 
     @Test fun webTransportSample() {
+        if (!runBlocking { quicServerSupported() }) return
         val identity = TlsIdentity.fromPem(chainPem, keyPem.toCharArray())
         // guide:ktor:webtransport-server
         val server =
@@ -169,13 +181,80 @@ class GuideSamplesTest {
             }) {
                 routing {
                     webTransport("/echo", protocols = listOf("echo-v1")) { session ->
-                        val stream = session.acceptBidi()
-                        stream.input.copyTo(stream.output)
-                        stream.output.flushAndClose()
+                        coroutineScope {
+                            launch {
+                                try {
+                                    while (true) {
+                                        val stream = session.acceptBidi()
+                                        launch {
+                                            try {
+                                                stream.input.copyTo(stream.output)
+                                                stream.output.flushAndClose()
+                                            } catch (e: WebTransportException) {
+                                                // the client reset the stream, or the session ended
+                                            }
+                                        }
+                                    }
+                                } catch (e: WebTransportException.SessionClosed) {
+                                    // the session is over: no more streams
+                                }
+                            }
+                            session.closed.await()
+                        }
                     }
                 }
             }
-        assertTrue(server.engine.configuration.http3.webTransport.enabled) // ServerWebTransportTest runs such a route
+        server.start(wait = false)
+        try {
+            runBlocking {
+                withTimeout(30.seconds) {
+                    val port =
+                        server.engine
+                            .resolvedConnectors()
+                            .first()
+                            .port
+                    // a client that echoes two streams one after the other, the second after the first one's echo arrived
+                    val settings =
+                        http3Settings {
+                            enableConnectProtocol = true
+                            webTransport { enabled = true }
+                        }
+                    val endpoint = Http3Endpoint.bind(InetSocketAddress("127.0.0.1", 0))
+                    try {
+                        val connection =
+                            endpoint.connect(InetSocketAddress("127.0.0.1", port), ServerFixtures.clientTls(alpn = listOf("h3")), settings = settings)
+                        val request =
+                            http3Request("CONNECT", "server.test", "/echo") { headers = Http3Headers.of("origin" to "https://server.test") }
+                        val session = connection.webTransport(request, protocols = listOf("echo-v1"))
+                        assertEquals("echo-v1", session.protocol)
+                        for (text in listOf("one", "two")) {
+                            val stream = session.openBidi()
+                            stream.output.writeFully(text.encodeToByteArray())
+                            stream.output.flushAndClose()
+                            assertEquals(text, stream.input.readBuffer().readString())
+                        }
+                        assertFalse(session.closed.isCompleted, "the route serves until the client closes")
+                        val open = session.openBidi() // a stream still echoing when the session ends
+                        open.output.writeFully("half".encodeToByteArray())
+                        open.output.flush()
+                        session.close(0, "done")
+                        assertEquals(0L, session.closed.await().code)
+                        // the handler ended with the session (its stream's echo stopped quietly): the next session is served
+                        val next = connection.webTransport(request, protocols = listOf("echo-v1"))
+                        val stream = next.openBidi()
+                        stream.output.writeFully("three".encodeToByteArray())
+                        stream.output.flushAndClose()
+                        assertEquals("three", stream.input.readBuffer().readString())
+                        next.close(0, "done")
+                        connection.close()
+                    } finally {
+                        endpoint.close()
+                    }
+                }
+            }
+        } finally {
+            server.stop(100, 1000)
+        }
     }
 
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)

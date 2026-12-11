@@ -190,9 +190,17 @@ no route matches gets Ktor's 404, and one that another route answers with a 2xx 
 was accepted. The route checks the
 `origin` field first: `checkOrigin` refuses with 403, and its default, `sameHostOrigin`, admits the server's own
 origin and clients that send none (browsers always send one; pass your own check for a page served elsewhere). The
-server picks the first of the route's `protocols` the client offers. Then the session is accepted and the handler
+server picks the first of the route's `protocols` the client offers; when it offers none of them, or none at all (a
+browser without the `protocols` option), the session is still accepted, with `session.protocol == null`, and a route
+that needs a protocol closes such a session itself. Then the session is accepted and the handler
 runs; when it returns the session is closed with code 0, when it throws with `WEB_TRANSPORT_HANDLER_FAILED` (1) and
-an empty reason. With WebTransport flow control (on by default, see the [HTTP/3 guide](http3.md#webtransport-experimental))
+an empty reason. Closing resets every stream of the session still open, so a handler returns only once its work is
+done: the one below serves until the client closes the session (`session.closed`), one coroutine per stream, and a
+handler that returned right after its first stream would end the session and could reset that stream's echo before
+its bytes arrived. Once the session is over, `acceptBidi`, `acceptUni`, `receiveDatagram`, `sendDatagram` and `drain`
+throw `WebTransportException.SessionClosed`, `trySendDatagram` returns `Closed`, and a stream's reads and writes throw a
+`WebTransportException`: the loops below end on them rather than letting them escape the handler, which would count as
+a failed call. With WebTransport flow control (on by default, see the [HTTP/3 guide](http3.md#webtransport-experimental))
 a connection carries up to `http3 { webTransport { maxSessionsPerConnection } }` (4) sessions; one more, or one beyond the rate a
 connection takes new sessions at (a burst of 32, then 8 a second), is refused before any route runs. The engine raises the
 connection's receive window to `maxSessionsPerConnection x initialMaxData` (15 MiB with the defaults), so the server's
@@ -211,10 +219,27 @@ val server = embeddedServer(Kuicksilver, configure = {
 }) {
     routing {
         webTransport("/echo", protocols = listOf("echo-v1")) { session ->
-            val stream = session.acceptBidi()
-            stream.input.copyTo(stream.output)
-            stream.output.flushAndClose()
-        }                                          // returning closes the session with code 0
+            coroutineScope {
+                launch {
+                    try {
+                        while (true) {
+                            val stream = session.acceptBidi()      // the next stream the client opens
+                            launch {                               // one coroutine per stream
+                                try {
+                                    stream.input.copyTo(stream.output)
+                                    stream.output.flushAndClose()
+                                } catch (e: WebTransportException) {
+                                    // the client reset the stream, or the session ended
+                                }
+                            }
+                        }
+                    } catch (e: WebTransportException.SessionClosed) {
+                        // the session is over: no more streams
+                    }
+                }
+                session.closed.await()                     // serve until the client closes the session
+            }
+        }                                                  // returning closes the session with code 0
     }
 }
 ```
@@ -299,7 +324,7 @@ val stream = session.openBidi()
 stream.output.writeFully("ping".encodeToByteArray())
 stream.output.flushAndClose()
 println(stream.input.readBuffer().readString())
-session.close(0, "done")                           // the session's own connection closes with it
+session.close(0, "done")                           // the pooled connection stays for other sessions and requests
 ```
 
 ## Priorities (experimental)

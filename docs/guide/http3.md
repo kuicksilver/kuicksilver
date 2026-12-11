@@ -628,7 +628,12 @@ draft-02, 2^32-1 otherwise. The session's close code stays 32-bit. `close(code, 
 WT_CLOSE_SESSION (the reason cut to 1024 bytes of UTF-8), then FIN, and waits for the peer's FIN (stopping the peer
 after five seconds without it); either side's close,
 the peer's FIN or a failure completes `closed` with the code, the reason or the cause, resets the session's streams
-with `WT_SESSION_GONE`, and frees the connection for a next session. `drain()` asks the peer to wind down;
+with `WT_SESSION_GONE`, and frees the connection for a next session. From then on `acceptBidi`, `acceptUni`,
+`receiveDatagram` (once the datagrams already received were taken), `sendDatagram`, `drain`, `openBidi` and `openUni` throw
+`WebTransportException.SessionClosed` and `trySendDatagram` returns `Closed`, so a server's accept and datagram loops
+end on that exception (a whole echo route that serves every stream until the client closes is in the
+[realtime guide](realtime.md#webtransport-over-http3-experimental)); a session closed while its streams still carry data
+resets them, so either side reads what it waits for before it closes. `drain()` asks the peer to wind down;
 `drainRequested` turns true on the peer's request, an HTTP/3 GOAWAY, or this side's own `drain()` (the side that asks
 winds down too, draft-ietf-webtrans-http3 section 4.7). Writing the close waits at most five seconds
 for the peer's flow-control credit; opening a stream waits for the peer's stream credit without a deadline, so bound

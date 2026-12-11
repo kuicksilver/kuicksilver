@@ -64,6 +64,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   counts and skips. Tests that read the guides declare them as inputs, so a guide-only change runs them again. A
   `deadline-sites.allow` verdict holds only for the code it judged (a hash of the function).
 
+- Guides: the WebTransport echo route of the Ktor guide served one stream and returned, which closed the session and
+  could reset the echo before it arrived; it now serves every stream until the client closes, and its sample test runs it
+  against a client. The guides and `webTransport { }`'s KDoc say what the session's calls do once it is over and that a
+  client offering no protocol is still accepted.
 - Happy Eyeballs: the RFC 6724 destination sort asked the system for the source address of each destination with port
   0, which the JDK and the Apple and Windows kernels refuse for a UDP connect, so on the desktop JVM, macOS, iOS and
   Windows every source read as undefined and Rules 1, 2, 3, 5, 7 and 9 never decided (an IPv4-only host tried the

@@ -50,7 +50,11 @@ public const val WEB_TRANSPORT_HANDLER_FAILED: Long = 1
  * false; the default, [sameHostOrigin], admits the server's own origin and clients that send none (browsers always
  * do). The server picks the first of [protocols] (its preference order) the client offers, if any. Then the session is
  * accepted (200) and [handler] runs; when it returns the session is closed with code 0, when it throws with
- * [WEB_TRANSPORT_HANDLER_FAILED] and an empty reason, and the exception goes on to Ktor as a failed call does.
+ * [WEB_TRANSPORT_HANDLER_FAILED] and an empty reason, and the exception goes on to Ktor as a failed call does. Closing
+ * resets the session's streams still open, so a handler that serves more than one exchange returns only after
+ * `session.closed` completed (accept loops end on `WebTransportException.SessionClosed`), not right after its first
+ * stream, whose echo could otherwise be reset before it arrives. A client that offers none of [protocols] gets the
+ * session all the same, with a null `protocol`.
  */
 @ExperimentalKuicksilverApi
 public fun Route.webTransport(
