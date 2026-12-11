@@ -12,7 +12,7 @@ import kotlin.time.Duration
 
 /**
  * Hears what the client engine does with each call (docs/guide/observability.md, "Observability"), in the manner of OkHttp's
- * `EventListener`: set it with `engine { eventListener = ... }`. Every method has an empty default; override the ones you
+ * `EventListener`: set it with `engine { observability { eventListener = ... } }`. Every method has an empty default; override the ones you
  * need. The order for one call is [callStart], then for each attempt the protocol decision ([protocolSelected], with
  * [raceEnded], [altSvcUsed], [fallback] and [retry] where they apply), the name lookups it makes ([dnsStart] and [dnsEnd],
  * before the connection they serve; usually none when the request reuses a pooled connection, except that a WebSocket's

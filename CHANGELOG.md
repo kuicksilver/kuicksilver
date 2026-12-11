@@ -64,6 +64,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   counts and skips. Tests that read the guides declare them as inputs, so a guide-only change runs them again. A
   `deadline-sites.allow` verdict holds only for the code it judged (a hash of the function).
 
+- KDoc: `ConnectionDiagnostics` named the removed `http3 { connectionListener }` and the event listeners named
+  `engine { eventListener }`; they now name `observability { connectionListener }` and `observability { eventListener }`.
 - Guides and `socketTimeout`'s KDoc: they said Ktor's client-wide `HttpTimeout` skips WebSocket and SSE requests. Ktor
   copies its `socketTimeoutMillis` to them, so it bounds a WebSocket's opening handshake and cuts an SSE session whose
   events are further apart; a quiet WebSocket session is never cut. The guides now say so and how to keep the timeout

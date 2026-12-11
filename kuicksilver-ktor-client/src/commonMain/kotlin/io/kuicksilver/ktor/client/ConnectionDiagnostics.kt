@@ -54,10 +54,10 @@ public sealed class ConnectionSnapshot {
  * Plain data only: it names the connection ([connectionId][QuicConnectionSnapshot.connectionId]) but holds no handle to
  * it, so neither a response nor a failed call's exception that carries the diagnostics keeps the connection (its
  * buffers, its endpoint) in memory. For the live connection, join [connectionId][QuicConnectionSnapshot.connectionId]
- * with what `http3 { connectionListener }` hears.
+ * with what `observability { connectionListener }` hears.
  *
  * @property connectionId The connection's [ConnectionInfo.id] (the original destination connection ID in hex, stable for
- *   its life, the name of its qlog trace): what `http3 { connectionListener }` and [ConnectFailure.connectionId] call it.
+ *   its life, the name of its qlog trace): what `observability { connectionListener }` and [ConnectFailure.connectionId] call it.
  *   Null only for a connection outside this library.
  * @property path The active path at the snapshot, with the connection IDs on it (linkable identifiers: see [PathInfo]).
  * @property paths Every path at the snapshot, the active one first.
