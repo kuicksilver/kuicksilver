@@ -35,7 +35,7 @@ internal object FirstScreenMobileSample {
                     socketTimeout = 10.seconds // no progress this long fails the call
                     http3 {
                         hints = setOf(HostPort("api.example.com", 443)) // HTTP/3 from the first request
-                        altSvcStore = FileAltSvcStore(File(context.cacheDir, "alt-svc")) // remember HTTP/3 across restarts
+                        altSvcStore = FileAltSvcStore(File(context.filesDir, "altsvc.tsv")) // remember HTTP/3 across restarts
                         allowed = { remoteConfig.http3Enabled } // remote kill switch
                         migration = Http3ConnectionMigration.followDefaultNetwork(connectivity) // Wi-Fi <-> LTE without a reset
                     }

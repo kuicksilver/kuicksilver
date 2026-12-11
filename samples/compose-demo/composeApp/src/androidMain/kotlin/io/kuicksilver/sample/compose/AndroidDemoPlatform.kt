@@ -25,7 +25,8 @@ import javax.net.ssl.X509TrustManager
 class AndroidDemoPlatform(
     context: Context,
 ) : DemoPlatform {
-    private val connectivity = context.getSystemService(ConnectivityManager::class.java)
+    // the application's context: the client lives as long as the process, and an Activity it held would leak
+    private val connectivity = context.applicationContext.getSystemService(ConnectivityManager::class.java)
 
     override val name: String = "Android"
 

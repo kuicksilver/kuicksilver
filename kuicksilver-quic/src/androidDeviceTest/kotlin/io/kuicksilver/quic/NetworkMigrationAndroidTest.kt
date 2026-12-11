@@ -63,7 +63,7 @@ class NetworkMigrationAndroidTest {
                     accepted.await()
                     val lifecycleScope = this
                     // guide:quic:android-follow
-                    val cm = context.getSystemService(ConnectivityManager::class.java)
+                    val cm = context.applicationContext.getSystemService(ConnectivityManager::class.java)
                     val migrator = connection.followDefaultNetwork(cm, lifecycleScope) // started; migrator.close() stops it
                     val log = lifecycleScope.launch { migrator.events.collect { Log.i("quic", "$it") } }
                     migrator.close()

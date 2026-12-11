@@ -63,7 +63,7 @@ HTTP/1.1) and HTTP/3 follows once the server announced it with `Alt-Svc`.
 | `engine { connectTimeout }` | `Duration` | 10 s | stable | the connect timeout (TCP + TLS, or the QUIC handshake) when `HttpTimeout` sets none |
 | `engine { socketTimeout }` | `Duration?` | 10 s | stable | the time without progress on a call, in either direction, when `HttpTimeout` sets none (OkHttp's read and write timeouts); `null` for none; leaves WebSocket and SSE sessions alone, while `HttpTimeout`'s value, even a client-wide one, cuts a quiet SSE session ([Timeouts](client.md#timeouts)) |
 | `engine { http3 { hints } }` | `Set<HostPort>` | empty | stable | your own API's origins: HTTP/3 from their first request |
-| `engine { http3 { altSvcStore } }` | `AltSvcStore` | in memory | stable | `FileAltSvcStore(File(context.cacheDir, "alt-svc"))` remembers HTTP/3 across restarts |
+| `engine { http3 { altSvcStore } }` | `AltSvcStore` | in memory | stable | `FileAltSvcStore(File(context.filesDir, "altsvc.tsv"))` remembers HTTP/3 across restarts |
 | `engine { http3 { allowed } }` | `() -> Boolean` | `{ true }` | stable | a remote kill switch for HTTP/3 |
 | `engine { http3 { enabled } }` | `Boolean` | `true` | stable | `false`: TCP only |
 | `engine { http3 { discovery } }` | `Http3Discovery` | `Auto` | stable | `Preferred` tries HTTP/3 first for every origin, `H3Only` never uses TCP |

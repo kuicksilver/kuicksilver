@@ -36,14 +36,15 @@ val client = HttpClient(Kuicksilver) {
 ```
 
 A mobile app talking to its own API adds a handful of options, all stable but `migration`. `context` is the app's
-Android `Context`, `connectivity` the system's `ConnectivityManager` and `remoteConfig` your own remote configuration;
+Android `Context`, `connectivity` the system's `ConnectivityManager` (from the application context: the client lives as
+long as the process, so build it once in your `Application` or DI scope, never per Activity, which it would keep alive) and `remoteConfig` your own remote configuration;
 `followDefaultNetwork` is an Android-only extension (the iOS and macOS one takes no argument):
 
 ```kotlin
 @file:OptIn(ExperimentalKuicksilverApi::class)   // only for http3 { migration }
 import io.kuicksilver.ktor.client.followDefaultNetwork
 
-val connectivity = context.getSystemService(ConnectivityManager::class.java)
+val connectivity = context.applicationContext.getSystemService(ConnectivityManager::class.java)
 // guide:ktor:first-screen-mobile
 val client = HttpClient(Kuicksilver) {
     engine {
@@ -51,7 +52,7 @@ val client = HttpClient(Kuicksilver) {
         socketTimeout = 10.seconds                                                   // no progress this long fails the call
         http3 {
             hints = setOf(HostPort("api.example.com", 443))                         // HTTP/3 from the first request
-            altSvcStore = FileAltSvcStore(File(context.cacheDir, "alt-svc"))        // remember HTTP/3 across restarts
+            altSvcStore = FileAltSvcStore(File(context.filesDir, "altsvc.tsv"))     // remember HTTP/3 across restarts
             allowed = { remoteConfig.http3Enabled }                                  // remote kill switch
             migration = Http3ConnectionMigration.followDefaultNetwork(connectivity)  // Wi-Fi <-> LTE without a reset
         }

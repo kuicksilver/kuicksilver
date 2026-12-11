@@ -798,7 +798,7 @@ On Android, `followDefaultNetwork` does the wiring (API 24+):
 ```kotlin
 @file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
 // guide:quic:android-follow
-val cm = context.getSystemService(ConnectivityManager::class.java)
+val cm = context.applicationContext.getSystemService(ConnectivityManager::class.java)
 val migrator = connection.followDefaultNetwork(cm, lifecycleScope)   // started; migrator.close() stops it
 lifecycleScope.launch { migrator.events.collect { Log.i("quic", "$it") } }
 ```

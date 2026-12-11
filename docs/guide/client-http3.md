@@ -359,7 +359,7 @@ On Android:
 
 ```kotlin
 @file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
-val connectivity = context.getSystemService(ConnectivityManager::class.java)
+val connectivity = context.applicationContext.getSystemService(ConnectivityManager::class.java)
 // inside HttpClient(Kuicksilver) { engine { http3 { ... } } }:
 // guide:ktor:android-migration
 migration = Http3ConnectionMigration.followDefaultNetwork(connectivity)
