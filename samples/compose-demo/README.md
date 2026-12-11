@@ -45,7 +45,8 @@ asks for 2 or 4 MiB/s, so that there is time to switch the network by hand; the 
 else is ignored (the whole body, 200). `/stream?seconds=30&rate=1048576` sends the same pattern without a length. Every client checks every byte
 against the pattern, so a download resumed with `Range` is proven whole.
 
-The Android app: `./gradlew -p samples/compose-demo :androidApp:installDebug`, or open `samples/compose-demo` in Android
+The Android app: `./gradlew -p samples/compose-demo :androidApp:installDebug` (or `:androidApp:installRelease`, a minified
+R8 build signed with the debug key: the app adds no keep rule for the library, the AARs' consumer rules do it), or open `samples/compose-demo` in Android
 Studio. On an emulator the server is at 10.0.2.2, the default host. On a phone, enter the server's address (see
 [On a phone](#on-a-phone-the-manual-check) for where to run it).
 

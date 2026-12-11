@@ -26,6 +26,15 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    buildTypes {
+        // A minified release build, as an app ships: R8 applies the Kuicksilver AARs' consumer rules by itself, so the app
+        // adds no rule of its own for the library (docs/guide/android.md). Signed with the debug key to install it locally.
+        release {
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
     packaging { resources.excludes += setOf("META-INF/AL2.0", "META-INF/LGPL2.1", "META-INF/*.kotlin_module", "META-INF/INDEX.LIST") }
 }
 

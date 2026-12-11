@@ -117,7 +117,7 @@ has it on its own. `HttpTimeout`'s value wins when set, for the client or for on
 
 ## Android and iOS
 
-- **Android.** `minSdk` 24; the AAR carries the native library for arm64-v8a, armeabi-v7a and x86_64, the `INTERNET`
+- **Android.** The whole setup on one page: [Android](android.md). `minSdk` 24; the AAR carries the native library for arm64-v8a, armeabi-v7a and x86_64, the `INTERNET`
   and `ACCESS_NETWORK_STATE` permissions (merged into your manifest) and its R8 rules (applied by R8 as consumer rules,
   nothing to add: [troubleshooting: Android](troubleshooting.md#android)). `http://` follows the app's Network Security
   Config, and so does the default trust (`TrustConfig.Platform`), its `<pin-set>` included; another `TrustConfig` does

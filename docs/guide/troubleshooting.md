@@ -527,8 +527,11 @@ Code shrinking (R8, `isMinifyEnabled` or `optimization { enable = true }`): `lib
 of `io.kuicksilver.native.KslNative` and the field `PacketBuffer.buffer` by name, so R8 must neither remove nor rename
 them. The `kuicksilver-native` AAR carries these rules as `proguard.txt`, and R8 applies them without any setup (since
 0.2.1; with 0.2.0 a minified release build failed to load the library, `KslLoader.availability()` answered
-`Unavailable` with `LoadFailed`, while debug builds worked). Add them to the app's own rules only if the build ignores
-consumer rules from dependencies:
+`Unavailable` with `LoadFailed`, while debug builds worked). A build that ignores consumer rules from dependencies
+copies the `proguard.txt` of every `io.kuicksilver` AAR into its own rules, verbatim. As of 0.3.0 they are the two
+blocks below (`kuicksilver-native`: the JNI names), the `ServiceLoader` rule further down (`kuicksilver-ktor-client`),
+and four blocks that keep helpers out of R8's inlining, so that no loop Android 7 (API 24 and 25) can deoptimize into
+a GC abort comes back ([ART 7 loops](../spec/art7-deopt-loops.md); they matter only there, not on the JVM):
 
 ```proguard
 -keep,includedescriptorclasses class io.kuicksilver.native.KslNative {
@@ -539,8 +542,29 @@ consumer rules from dependencies:
 }
 ```
 
-A JVM application that shrinks its jar (ProGuard in a Compose Desktop release build, R8 for a server) needs the same
-rules. The `kuicksilver-native` jar carries them as `META-INF/proguard/kuicksilver-native.pro`, which R8 reads by
+The four Android 7 blocks (`kuicksilver-quic`, then `kuicksilver-ktor-client`):
+
+```proguard
+-keepclassmembers,allowobfuscation,allowshrinking class io.kuicksilver.quic.qlog.AsyncQlogSink {
+    private void perform(...);
+    private void closeLive(...);
+}
+-keepclassmembers,allowobfuscation,allowshrinking class io.kuicksilver.ktor.client.KuicksilverEngine {
+    private *** takeAltSvcFrames();
+    private *** learnAltSvcFrameBatch(...);
+    private *** finishAltSvcFrames(...);
+}
+-keepclassmembers,allowobfuscation,allowshrinking class io.kuicksilver.ktor.client.EngineEvents {
+    *** deliver(...);
+}
+-keepclassmembers,allowobfuscation,allowshrinking class io.kuicksilver.ktor.client.h3.H3PoolKt {
+    *** h3FailureFacts(...);
+    *** h3RequestMark(...);
+}
+```
+
+A JVM application that shrinks its jar (ProGuard in a Compose Desktop release build, R8 for a server) needs the JNI and
+`ServiceLoader` rules, not the Android 7 blocks. The `kuicksilver-native` jar carries them as `META-INF/proguard/kuicksilver-native.pro`, which R8 reads by
 itself; with ProGuard, add the lines above to its configuration unless your setup applies rules embedded in jars.
 
 The Ktor client engine is found by `HttpClient()` (without an engine argument) through `ServiceLoader`, which creates
@@ -554,6 +578,23 @@ none. With ProGuard, or a build that ignores embedded rules, add:
     public <init>();
 }
 ```
+
+Other Android failures ([Android](android.md) has the setup):
+
+- **`KslException.NativeLoad` ... "couldn't find libksl.so"** (`NoLibraryForPlatform`): the APK has no `libksl.so` for the
+  device's ABI. The AAR ships `arm64-v8a`, `armeabi-v7a` and `x86_64`; there is none for 32-bit `x86` (use an `x86_64`
+  or `arm64` emulator image), and an `abiFilters` or ABI split can drop a shipped one. `LoadFailed` on Android carries
+  the `dlopen` text.
+- **An `http://` request fails** although the server answers: the app's Network Security Config does not permit
+  cleartext to that host (with `targetSdk` 28 and up nothing is permitted by default). Permit the host in the Network
+  Security Config, or use `https://`.
+- **A user-installed CA (a debugging proxy's) is not trusted:** Android trusts user CAs only where the Network Security
+  Config says so, typically in `<debug-overrides>`, and only with the default `TrustConfig.Platform`; another
+  `TrustConfig` ignores the Network Security Config.
+- **A native abort in the GC on Android 7.0 or 7.1** ("Tried to mark ... not contained by any spaces") in a debug build:
+  ART 7 deoptimizes loops of the debug dex that the release dex does not have. Test API 24 and 25 with a release build
+  ([Android: Android 7.0 and 7.1](android.md#android-70-and-71-api-24-and-25)); report an abort that a release build
+  shows.
 
 ## Native library
 

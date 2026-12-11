@@ -23,7 +23,7 @@ pages = ["realtime", "quic", "http3", "tls", "engine-tls", "zero-rtt"]
 
 [[group]]
 title = "Operations and platforms"
-pages = ["observability", "troubleshooting", "ios", "app-store", "building"]
+pages = ["observability", "troubleshooting", "android", "ios", "app-store", "building"]
 
 [[group]]
 title = "Reference"
