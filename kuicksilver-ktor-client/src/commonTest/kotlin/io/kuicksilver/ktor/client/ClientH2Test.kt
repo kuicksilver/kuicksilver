@@ -496,6 +496,9 @@ class ClientH2Test {
     @Test fun negative_writerBodyOfAnEarlyAnswerEnds() =
         clientTest {
             tlsH2WithSilentUdp(onRequest = { _, r ->
+                // answered once the body is on its way: a final response that came first would leave the writer unstarted
+                // (H2Exchange sends no body then), and this test is about a writer that runs
+                r.body.readByteArray(64 * 1024)
                 r.respond(413, listOf("content-type" to "text/plain"))
                 r.sendBody(ByteReadChannel("too large".encodeToByteArray()))
                 r.reset(Http2ErrorCode.NO_ERROR)
