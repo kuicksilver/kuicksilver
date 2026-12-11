@@ -620,7 +620,7 @@ none. With ProGuard, or a build that ignores embedded rules, add:
 
 Other Android failures ([Android](android.md) has the setup):
 
-- **`KslException.NativeLoad` ... "couldn't find libksl.so"** (`NoLibraryForPlatform`): the APK has no `libksl.so` for the
+- **`KslException.NativeLoad` because the system loader cannot find `libksl.so`** (`NoLibraryForPlatform`): the APK has no `libksl.so` for the
   device's ABI. The AAR ships `arm64-v8a`, `armeabi-v7a` and `x86_64`; there is none for 32-bit `x86` (use an `x86_64`
   or `arm64` emulator image), and an `abiFilters` or ABI split can drop a shipped one. `LoadFailed` on Android carries
   the `dlopen` text.
@@ -630,7 +630,8 @@ Other Android failures ([Android](android.md) has the setup):
 - **A user-installed CA (a debugging proxy's) is not trusted:** Android trusts user CAs only where the Network Security
   Config says so, typically in `<debug-overrides>`, and only with the default `TrustConfig.Platform`; another
   `TrustConfig` ignores the Network Security Config.
-- **A native abort in the GC on Android 7.0 or 7.1** ("Tried to mark ... not contained by any spaces") in a debug build:
+- **A native abort in the GC on Android 7.0 or 7.1** (ART's log says it tried to mark an object not contained by any
+  space) in a debug build:
   ART 7 deoptimizes loops of the debug dex that the release dex does not have. Test API 24 and 25 with a release build
   ([Android: Android 7.0 and 7.1](android.md#android-70-and-71-api-24-and-25)); report an abort that a release build
   shows.
@@ -720,7 +721,7 @@ Every exception type of Kuicksilver, and where this page or the guides cover it.
 (`./gradlew dependencies`). `-Dkuicksilver.ktor.versionCheck=false` skips the check at your own risk
 ([Ktor: Supported Ktor versions](ktor.md#supported-ktor-versions)). On Android this error never appears: the check
 cannot read a version from dex classes, and a wrong Ktor shows up later as `NoSuchMethodError` or
-`AbstractMethodError`; hold Ktor at 3.6.x in the build instead (same section).
+another linkage error; hold Ktor at 3.6.x in the build instead (same section).
 
 ### The server refuses to start with a key of application.conf
 
