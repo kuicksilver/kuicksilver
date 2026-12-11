@@ -32,6 +32,46 @@ drop-in Ktor client and server engines.
 > the release in preparation. Its release candidate, **0.3.0-rc1**, is on Maven Central: to try it now, use
 > `0.3.0-rc1` as the BOM version below ([Install](docs/install.md#versions)). Try it, and tell us what breaks.
 
+## Features
+
+What you get, with the standards behind it; every row of [RFC compliance](docs/spec/rfc-compliance.md) names its tests.
+*exp.*: experimental API (`@ExperimentalKuicksilverApi`, [stability](docs/stability.md)).
+
+| Area | What you get |
+|---|---|
+| QUIC | QUIC v1 (RFC 9000, 9001) and v2 (RFC 9369) with compatible version negotiation (RFC 9368); connection migration (RFC 9000 section 9; *exp.* in the Ktor client), address tokens (NEW_TOKEN), path MTU discovery (RFC 8899), ECN, QUIC-LB connection IDs (draft-ietf-quic-load-balancers-21), RESET_STREAM_AT (*exp.*) ([QUIC guide](docs/guide/quic.md)) |
+| Recovery and congestion control | loss detection and PTO (RFC 9002), CUBIC with HyStart++ (RFC 9438, 9406) by default, NewReno, BBRv3 (*exp.*), all paced ([congestion control](docs/guide/quic.md#congestion-control)) |
+| Datagrams | QUIC DATAGRAM frames (RFC 9221) and HTTP datagrams (RFC 9297) ([datagrams](docs/guide/quic.md#datagrams-rfc-9221)) |
+| TLS | TLS 1.3 (RFC 9846) and, over TCP, TLS 1.2 (RFC 5246, as RFC 9325 recommends it); host name checks (RFC 9525), SPKI pins on top of the validated chain, OCSP stapling and must-staple (RFC 6960, 7633), certificate compression (RFC 8879), Encrypted Client Hello (RFC 9849, client and server, *exp.*) ([TLS guide](docs/guide/tls.md)) |
+| 0-RTT | opt-in on both sides and replay-guarded (RFC 9001 section 4.6, RFC 8470) (*exp.*, [0-RTT](docs/guide/zero-rtt.md)) |
+| HTTP/3 | RFC 9114 with QPACK (RFC 9204), priorities (RFC 9218) and Extended CONNECT (RFC 9220) ([HTTP/3 guide](docs/guide/http3.md)) |
+| HTTP/2 | RFC 9113 with HPACK (RFC 7541), over TLS by default and h2c on request; the server passes all 146 h2spec cases ([client](docs/guide/client.md#http2-on-the-client), [server](docs/guide/server.md#http2-on-the-server)) |
+| HTTP/1.1 | RFC 9112 and RFC 9110 in both engines, CONNECT tunnels (RFC 9110, 9931) |
+| WebSockets | RFC 6455 over HTTP/1.1, HTTP/2 (RFC 8441) and HTTP/3 (RFC 9220), permessage-deflate (RFC 7692) ([Ktor engine pages](docs/guide/ktor.md#the-engine-pages)) |
+| WebTransport | draft-ietf-webtrans-http3-17 over HTTP/3; servers also take drafts 16, 14 and 02 (browsers), clients also offer 16 and 02 (*exp.*, [WebTransport](docs/guide/http3.md#webtransport-experimental)) |
+| CONNECT-UDP | RFC 9298 (MASQUE) over HTTP/3: the proxy, and HTTP/3 or QUIC through a proxy (*exp.*, [proxy](docs/guide/http3.md#connect-udp-experimental), [client](docs/guide/client-proxies.md#http3-through-a-connect-udp-proxy-experimental)) |
+| Ktor engines | one client and one server engine for HTTP/3, HTTP/2 and HTTP/1.1; the client discovers HTTP/3 through Alt-Svc (RFC 7838), races it against TCP (RFC 8305) and falls back on a broken or stalled one; the server serves all three on one port and reads the PROXY protocol v1 and v2 ([Ktor engines](docs/guide/ktor.md), [racing and fallback](docs/guide/client-http3.md#racing-and-fallback)) |
+| Proxies | HTTP and `https://` proxies, SOCKS5 (RFC 1928, 1929), the system's proxy settings with PAC and WPAD where the system has them ([proxies](docs/guide/client-proxies.md)) |
+| HTTPS records | the client uses an origin's HTTPS records (RFC 9460) and their `ech` parameter (RFC 9848), opt-in (*exp.*, [HTTPS records](docs/guide/client-http3.md#https-records-experimental)) |
+| Observability | qlog per connection (draft-ietf-quic-qlog), HTTP/3 and QPACK events, per-call diagnostics: which protocol, why, which connection (*exp.* in the Ktor engines, [qlog](docs/guide/quic.md#qlog), [observability](docs/guide/observability.md)) |
+| Platforms | JVM 17+, Android (`minSdk` 24), iOS 15+, macOS 12+, Linux and Windows, the same code on each ([platforms](#platforms)) |
+
+Not supported, or with limits:
+
+- Server push, in HTTP/3 and HTTP/2: not planned ([RFC 9114](docs/spec/rfc/9114.md#s4-6-server-push),
+  [RFC 9113](docs/spec/rfc/9113.md#s8-4-server-push)).
+- QUIC multipath: planned for 0.4.0 ([multipath](docs/spec/rfc/draft-ietf-quic-multipath.md#multipath)).
+- CONNECT-UDP over HTTP/1.1 and HTTP/2, ECH split mode and `status_request_v2`: not planned
+  ([RFC 9298](docs/spec/rfc/9298.md#s3-2-http1-and-http2), [RFC 9849](docs/spec/rfc/9849.md#split-mode),
+  [RFC 6961](docs/spec/rfc/6961.md#status-request-v2)); SOCKS5 GSSAPI: 0.4.0 ([RFC 1928](docs/spec/rfc/1928-1929.md#s3-gssapi)).
+- Subsets, each with what is left: ECH ([RFC 9849](docs/spec/rfc/9849.md#ech)), path MTU probing
+  ([RFC 8899](docs/spec/rfc/8899.md#s3-probing-black-holes-ptb-timers)), the transport's priority scheduler
+  ([RFC 9218](docs/spec/rfc/9218.md#priorities-transport-part-the-scheduler)), a WebSocket client through a proxy
+  ([RFC 6455](docs/spec/rfc/6455.md#s4-1-connecting-through-a-proxy)).
+- No JS or Wasm targets; no musl (Alpine) on the JVM; iOS not yet run on a physical device
+  ([stability: platforms](docs/stability.md#platforms)).
+- 0.x: the API can change between minor releases ([stability](docs/stability.md)).
+
 ## Add it
 
 New here? The [Quickstart](docs/guide/quickstart.md) is one screen: the dependencies, a first client call, a first
@@ -64,32 +104,6 @@ engine](docs/guide/migrating-ktor-engines.md)); an app on OkHttp or Retrofit wit
 Retrofit](docs/guide/migrating-from-okhttp.md). Discovery modes, trust and pins, HTTP/2, WebSockets and WebTransport: the
 [Ktor engine pages](docs/guide/ktor.md#the-engine-pages). Open both `8443/tcp` and `8443/udp`: [deploying the HTTP/3
 server](docs/guide/deployment.md).
-
-## Features
-
-Experimental ones (`@ExperimentalKuicksilverApi`) are marked *exp.*
-
-- **HTTP/3, HTTP/2, HTTP/1.1** in one Ktor client engine and one server engine, on the JVM, Android, iOS, macOS, Linux
-  and Windows ([Ktor engines](docs/guide/ktor.md)).
-- **Alt-Svc discovery, protocol race and adaptive fallback**: HTTP/3 raced against TCP with a head start from the host's
-  RTT (TCP almost at once on a network where QUIC was never seen working); a broken alternative or a stalled QUIC
-  connection falls back to TCP
-  ([discovery](docs/guide/client-http3.md#discovery-and-alt-svc), [racing and fallback](docs/guide/client-http3.md#racing-and-fallback),
-  [stalled connections](docs/guide/client-http3.md#stalled-http3-connections)).
-- **WebTransport** over HTTP/3, draft-ietf-webtrans-http3-17; servers also take drafts 16, 14 and 02 (browsers),
-  clients also offer 16 and 02 (*exp.*, [HTTP/3 guide](docs/guide/http3.md#webtransport-experimental)).
-- **QUIC datagrams** (RFC 9221) and HTTP datagrams (RFC 9297) ([QUIC guide](docs/guide/quic.md#datagrams-rfc-9221)).
-- **Encrypted Client Hello** (RFC 9849), client and server, over TCP and HTTP/3 (*exp.*,
-  [client](docs/guide/engine-tls.md#encrypted-client-hello-experimental), [server](docs/guide/engine-tls.md#encrypted-client-hello-on-the-server)).
-- **CONNECT-UDP** (RFC 9298, MASQUE): HTTP/3 through a CONNECT-UDP proxy, and the proxy side (*exp.*,
-  [client](docs/guide/client-proxies.md#http3-through-a-connect-udp-proxy-experimental), [proxy](docs/guide/http3.md#connect-udp-experimental)).
-- **0-RTT**, opt-in on both sides, replay-guarded (*exp.*, [0-RTT](docs/guide/zero-rtt.md)).
-- **Connection migration** across networks (RFC 9000 section 9) (*exp.* in the client,
-  [Ktor](docs/guide/client-http3.md#connection-migration), [QUIC](docs/guide/quic.md#migration-and-paths)).
-- **Checked against the standards and other stacks**: one row per RFC requirement with the tests behind it ([RFC
-  compliance](docs/spec/rfc-compliance.md)), interop with 6 QUIC stacks ([interop results](docs/spec/interop.md)).
-- **qlog** per connection and per-call diagnostics (which protocol, why, which connection) (*exp.* in the Ktor engines,
-  [qlog](docs/guide/quic.md#qlog), [observability](docs/guide/observability.md)).
 
 Samples: [`kq`](samples/kq-cli/README.md), a curl-like command line on the client engine (macOS, Linux, Windows);
 [http3-server](samples/http3-server/README.md) (an HTTP/3 Ktor server from EngineMain and application.conf);
