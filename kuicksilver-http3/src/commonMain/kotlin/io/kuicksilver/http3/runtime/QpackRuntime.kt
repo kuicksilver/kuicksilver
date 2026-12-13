@@ -45,6 +45,9 @@ internal class QpackRuntime(
     private val decLock = Mutex()
     private val inserts = MutableStateFlow(0L)
 
+    /** Counts the peer's decoder-stream inputs, so [awaitDecodable] looks again after each. */
+    private val decoderInput = MutableStateFlow(0L)
+
     /** The QPACK states last logged, ours ([QpackEncoder]) and the peer's ([QpackDecoder]): an event only when one changed. */
     private var loggedLocal: String? = null
     private var loggedRemote: String? = null
@@ -211,8 +214,21 @@ internal class QpackRuntime(
         bytes: ByteArray,
         len: Int,
     ) = encLock.withLock {
-        encoder.onDecoderStream(bytes, 0, len)
+        try {
+            encoder.onDecoderStream(bytes, 0, len)
+        } finally {
+            decoderInput.value++
+        }
         logLocalState()
+    }
+
+    /**
+     * Returns once every field section our encoder sent on [streamId] can be decoded by the peer: none of them refers to
+     * an insert its decoder has not acknowledged (RFC 9204 section 2.1.2), or each was acknowledged or cancelled (section
+     * 4.4). A response whose stream the peer acknowledged whole may still be unreadable until then.
+     */
+    suspend fun awaitDecodable(streamId: Long) {
+        decoderInput.first { !encoder.isBlocking(streamId) }
     }
 
     /**

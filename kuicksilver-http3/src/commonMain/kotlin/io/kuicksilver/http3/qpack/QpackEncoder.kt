@@ -83,7 +83,11 @@ internal class QpackEncoder(
         return blockingCache
     }
 
-    private fun isBlocking(stream: Long): Boolean = sections[stream]?.any { it.ric > knownReceived } == true
+    /**
+     * A field section sent on [stream] may still be blocked at the peer's decoder: it refers to inserts the decoder has
+     * not acknowledged (RFC 9204 section 2.1.2), and was neither acknowledged nor cancelled.
+     */
+    internal fun isBlocking(stream: Long): Boolean = sections[stream]?.any { it.ric > knownReceived } == true
 
     private fun evictable(needed: Long): Boolean {
         val boundary = table.evictionBoundary(needed)

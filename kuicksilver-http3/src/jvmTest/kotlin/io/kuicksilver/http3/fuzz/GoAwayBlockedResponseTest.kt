@@ -1,0 +1,279 @@
+// Copyright 2026 The Kuicksilver Authors
+// SPDX-License-Identifier: Apache-2.0
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+
+package io.kuicksilver.http3.fuzz
+
+import io.ktor.utils.io.discard
+import io.kuicksilver.http3.Http3Connection
+import io.kuicksilver.http3.Http3ErrorCode
+import io.kuicksilver.http3.Http3Exception
+import io.kuicksilver.http3.Http3Headers
+import io.kuicksilver.http3.Http3ServerRequest
+import io.kuicksilver.http3.http3Request
+import io.kuicksilver.http3.http3Settings
+import io.kuicksilver.http3.runtime.H3Session
+import io.kuicksilver.native.KslLoader
+import io.kuicksilver.quic.Initiator
+import io.kuicksilver.quic.QuicException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * RFC 9114 section 5.2: "Once all accepted requests and pushes have been processed, the endpoint can permit the
+ * connection to become idle, or it MAY initiate an immediate closure of the connection." A response whose stream the
+ * client acknowledged whole is not processed yet when its field section refers to dynamic table inserts the client has
+ * not received (RFC 9204 section 2.1.2, a blocked stream): the client cannot even read its head. The server's idle close
+ * after GOAWAY waits for the client's decoder to have those inserts (Section Acknowledgment or Insert Count Increment, or
+ * the stream's Stream Cancellation) before its fallback starts (found by `h3Connection`: the encoder stream's piece was
+ * held past the fallback, and the request the server answered failed with the server's H3_NO_ERROR close).
+ * Deterministic: one virtual-time dispatcher, and the test delivers every piece of the in-memory transport.
+ */
+class GoAwayBlockedResponseTest {
+    private val scheduler = TestCoroutineScheduler()
+    private val dispatcher = StandardTestDispatcher(scheduler)
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
+    private val net = MemNet(scope, bidiLimit = 4, uniLimit = 100)
+    private lateinit var client: Http3Connection
+    private lateinit var server: Http3Connection
+    private val seen = ArrayList<Http3ServerRequest>()
+
+    /** Held back: everything the server sends on its unidirectional streams (the encoder stream's inserts among it). */
+    private var holdServerUni = false
+
+    @BeforeTest fun setUp() {
+        KslLoader.ensureLoaded()
+        H3Session.dispatcherForTest = dispatcher
+        val settings =
+            http3Settings {
+                h3Datagram = false
+                qpack { maxTableCapacity = 4096 }
+                qpack { blockedStreams = 16 }
+                qpack { encoderMaxTableCapacity = 4096 }
+            }
+        scope.launch { server = Http3Connection.server(net.server, settings) }
+        // the client waits for a blocked head longer than the server's bound, so the server's own close is what ends it
+        scope.launch { client = Http3Connection.client(net.client, settings.toBuilder().apply { maxHeaderBlockTime = 60.seconds }.build()) }
+        settle()
+        scope.launch { while (true) seen += runCatching { server.acceptRequest() }.getOrNull() ?: break }
+    }
+
+    @AfterTest fun tearDown() {
+        try {
+            net.client.closeNow(0, "")
+            // the sessions end on this test's dispatcher, which only runs when the test drives it
+            holdServerUni = false
+            settle()
+        } finally {
+            H3Session.dispatcherForTest = null
+            scope.cancel()
+        }
+    }
+
+    private fun held(p: MemNet.Piece) = holdServerUni && p.to.conn.isClient && !p.to.bidi
+
+    private fun deliverAllowed() {
+        while (true) {
+            val p = net.deliverable().firstOrNull { !held(it) } ?: return
+            net.deliver(p)
+        }
+    }
+
+    private fun settle(
+        rounds: Int = 20,
+        stepMs: Long = 10,
+    ) {
+        repeat(rounds) {
+            deliverAllowed()
+            scheduler.advanceTimeBy(stepMs)
+            scheduler.runCurrent()
+        }
+    }
+
+    private class Outcome {
+        var status: Int? = null
+        var failure: Throwable? = null
+        var job: Job? = null
+    }
+
+    private fun request(path: String): Outcome {
+        val o = Outcome()
+        o.job =
+            scope.launch {
+                try {
+                    val resp = client.request(http3Request("GET", "server.test", path))
+                    resp.body.discard()
+                    o.status = resp.status
+                } catch (e: Throwable) {
+                    o.failure = e
+                    throw e
+                }
+            }
+        return o
+    }
+
+    /** The server's GOAWAY round (both frames) is over and the client has it; [n] requests reached the application. */
+    private fun goAwayWith(n: Int) {
+        settle()
+        assertEquals(n, seen.size)
+        scope.launch { server.goAway() }
+        settle()
+        assertTrue(client.goAwayReceived.value != null, "the client has the final GOAWAY")
+    }
+
+    /** The answer's field section refers to an insert made for it: held back, the client's decoder is blocked on it. */
+    private fun answer(r: Http3ServerRequest) = scope.launch { r.respond(200, Http3Headers.of("x-fresh" to (r.path ?: "-"))).finish() }
+
+    private fun assertNotClosedWithNoError(o: Outcome) {
+        val e = o.failure
+        assertFalse(
+            e is Http3Exception.Protocol && e.h3Code == Http3ErrorCode.NO_ERROR,
+            "a request the server answered failed with its graceful close: $e",
+        )
+    }
+
+    @Test fun negative_graceful_close_waits_for_the_inserts_an_answered_response_needs() {
+        val o = request("/a")
+        goAwayWith(1)
+        holdServerUni = true
+        answer(seen[0])
+        // the response stream arrives whole and is acknowledged; its inserts do not, for longer than the close fallback
+        settle(rounds = 60, stepMs = 100)
+        assertEquals(null, o.status, "the client cannot decode the head without the inserts")
+        assertFalse(server.closed.isCompleted, "the server closed while its answer could not be read: ${o.failure}")
+        assertNotClosedWithNoError(o)
+        holdServerUni = false
+        settle(rounds = 100, stepMs = 100)
+        assertEquals(200, o.status, "the answered request: ${o.failure}")
+        // the client closes the idle connection after the GOAWAY, or the server's fallback does
+        assertTrue(server.closed.isCompleted && client.closed.isCompleted)
+        val end = client.closed.getCompleted()
+        assertIs<Http3Exception.Protocol>(end)
+        assertEquals(Http3ErrorCode.NO_ERROR, end.h3Code)
+    }
+
+    /** Two answers, the second's inserts held while the first was read: the close waits for the second. */
+    @Test fun negative_one_blocked_response_among_read_ones_keeps_the_close_away() {
+        val a = request("/a")
+        val b = request("/b")
+        goAwayWith(2)
+        answer(seen[0])
+        settle()
+        assertEquals(200, a.status)
+        holdServerUni = true
+        answer(seen[1])
+        settle(rounds = 60, stepMs = 100)
+        assertFalse(server.closed.isCompleted, "the server closed while the second answer could not be read: ${b.failure}")
+        assertNotClosedWithNoError(b)
+        holdServerUni = false
+        settle(rounds = 100, stepMs = 100)
+        assertEquals(200, b.status, "the second request: ${b.failure}")
+        assertTrue(server.closed.isCompleted)
+    }
+
+    /**
+     * The client gives up on a request whose head it cannot decode: its Stream Cancellation (RFC 9204 section 4.4.2)
+     * releases the server's wait, and the connection ends with H3_NO_ERROR, not by the idle timeout. It guards against
+     * the wait going on too long (it passes without the wait as well, by design: the client then closes the idle
+     * connection itself).
+     */
+    @Test fun negative_a_cancelled_blocked_request_does_not_hold_the_close() {
+        val o = request("/a")
+        goAwayWith(1)
+        holdServerUni = true
+        answer(seen[0])
+        settle()
+        o.job!!.cancel()
+        settle(rounds = 100, stepMs = 100)
+        assertTrue(server.closed.isCompleted, "the close waited for a request the client abandoned")
+        val end = server.closed.getCompleted()
+        val code = (end as? Http3Exception.Protocol)?.h3Code ?: (end as? QuicException.ConnectionLost.ApplicationClosed)?.code
+        assertEquals(Http3ErrorCode.NO_ERROR, code, "$end")
+    }
+
+    /**
+     * A request that reaches the server after its first GOAWAY, below the final id, races the round: answered with its
+     * inserts held, it holds the close as well.
+     */
+    @Test fun negative_request_racing_the_goaway_round_is_waited_for_too() {
+        val first = request("/a")
+        settle()
+        scope.launch { server.goAway() } // GOAWAY(2^62-4) leaves, the final one follows after about two round trips
+        scheduler.runCurrent()
+        val second = request("/b")
+        scheduler.runCurrent() // its HEADERS leave before the GOAWAY arrives
+        settle()
+        assertEquals(2, seen.size, "the second request came within the round")
+        answer(seen[0])
+        settle()
+        assertEquals(200, first.status)
+        holdServerUni = true
+        answer(seen[1])
+        settle(rounds = 60, stepMs = 100)
+        assertFalse(server.closed.isCompleted, "the server closed while the racing request's answer could not be read")
+        assertNotClosedWithNoError(second)
+        holdServerUni = false
+        settle(rounds = 100, stepMs = 100)
+        assertEquals(200, second.status, "the racing request: ${second.failure}")
+    }
+
+    private fun assertClosedWithNoError(c: Http3Connection) {
+        assertTrue(c.closed.isCompleted)
+        val end = c.closed.getCompleted()
+        val code = (end as? Http3Exception.Protocol)?.h3Code ?: (end as? QuicException.ConnectionLost.ApplicationClosed)?.code
+        assertEquals(Http3ErrorCode.NO_ERROR, code, "$end")
+    }
+
+    /**
+     * A client whose decoder never acknowledges the inserts (here: they never arrive) holds the close for at most the
+     * bound (`headerDeadlineAfterGoAway`, 10 s), then the close fallback (3 s) runs as for any idle connection.
+     */
+    @Test fun negative_inserts_never_acknowledged_hold_the_close_only_for_the_bound() {
+        val o = request("/a")
+        goAwayWith(1)
+        holdServerUni = true
+        answer(seen[0])
+        settle(rounds = 95, stepMs = 100) // 9.5 s: within the bound
+        assertFalse(server.closed.isCompleted, "the server closed before the bound: ${o.failure}")
+        settle(rounds = 30, stepMs = 100) // 12.5 s: past the bound, the fallback still running
+        assertFalse(server.closed.isCompleted, "the fallback starts only once the bound is over")
+        settle(rounds = 20, stepMs = 100) // 14.5 s: bound plus fallback over
+        assertClosedWithNoError(server)
+        val end = server.closed.getCompleted()
+        assertTrue(end is Http3Exception.Protocol && end.initiator == Initiator.Local, "the server's own close: $end")
+    }
+
+    /**
+     * A response the server reset after its head (which used a fresh insert) went out is not one the client reads: the
+     * close does not wait for the client's decoder to acknowledge that insert (only responses sent in full do). With a
+     * Kuicksilver client this passes without that gate as well: the client's Stream Cancellation (RFC 9204 section 4.4.2)
+     * or its own idle close after the GOAWAY ends the wait first; the gate is for peers that send neither.
+     */
+    @Test fun negative_a_reset_response_does_not_wait_for_its_inserts() {
+        val o = request("/a")
+        goAwayWith(1)
+        holdServerUni = true
+        val r = seen[0]
+        scope.launch {
+            r.respond(200, Http3Headers.of("x-fresh" to "reset"))
+            r.reset(Http3ErrorCode.INTERNAL_ERROR)
+        }
+        settle(rounds = 50, stepMs = 100) // 5 s: past the 3 s fallback, well within the 10 s bound
+        assertTrue(o.job!!.isCompleted, "the reset request ended")
+        assertTrue(server.closed.isCompleted, "the close waited for the inserts of a reset response: ${o.failure}")
+        assertClosedWithNoError(server)
+    }
+}

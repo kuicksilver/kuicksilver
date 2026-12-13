@@ -156,7 +156,9 @@ internal suspend fun H3Session.sendGoAway(id: Long): Boolean =
     }
 
 /**
- * After the final GOAWAY with nothing in flight and every response acknowledged (RFC 9114 section 5.2): the client
+ * After the final GOAWAY with nothing in flight and every response acknowledged, and every response sent in full
+ * decodable by the client (the QPACK inserts it refers to acknowledged, for at most `headerDeadlineAfterGoAway`; RFC 9114
+ * section 5.2, RFC 9204 section 2.1.2): the client
  * closes the connection once it read its responses (quic-go's server waits for exactly that); one that does not is
  * closed after `goAwayCloseFallback`, so a slow reader of an acknowledged response still has that long.
  */

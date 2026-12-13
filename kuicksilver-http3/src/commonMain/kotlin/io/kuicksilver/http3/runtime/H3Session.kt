@@ -63,6 +63,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicLong
@@ -580,7 +581,11 @@ internal class H3Session(
      */
     var goAwayCloseFallback: Duration = GOAWAY_CLOSE_FALLBACK
 
-    /** Server: answered request streams not yet finished at the transport level (response unacknowledged). Session dispatcher only. */
+    /**
+     * Server: answered request streams not yet finished at the transport level (response unacknowledged), or whose
+     * response sent in full is not decodable yet (its QPACK inserts unacknowledged, for at most [headerDeadlineAfterGoAway]).
+     * Session dispatcher only.
+     */
     internal var settling = 0
 
     /** Client: exchanges whose request or response is still moving; idle after a GOAWAY, the client closes. Dispatcher only. */
@@ -1099,14 +1104,22 @@ internal class H3Session(
     /**
      * Server: [st]'s response was handed to QUIC; until the stream is finished at the transport level (everything
      * acknowledged) the GOAWAY idle close waits for it. A response handed over is not yet received: closing 200 ms after
-     * it cut responses still in flight or held back by flow control (the client then lost their bodies).
+     * it cut responses still in flight or held back by flow control (the client then lost their bodies). One sent in
+     * full ([inFull]) is not readable either while its field sections refer to inserts the client's decoder does not
+     * have yet (RFC 9204 section 2.1.2: its stream arrived whole, the encoder stream's inserts not): the wait goes on
+     * until they can be decoded (RFC 9114 section 5.2, the close comes once the accepted requests "have been processed"),
+     * at most [headerDeadlineAfterGoAway], so a peer whose decoder never acknowledges cannot hold the close for good.
      */
-    fun responseHandedOver(st: QuicStream) {
+    fun responseHandedOver(
+        st: QuicStream,
+        inFull: Boolean,
+    ) {
         settling++
         scope.launch {
             try {
                 @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
                 st.awaitFinished()
+                if (inFull) withTimeoutOrNull(headerDeadlineAfterGoAway) { qpack.awaitDecodable(st.id) }
             } finally {
                 settling--
                 if (goAwayPhase == 2) scope.launch { closeIfIdle() }

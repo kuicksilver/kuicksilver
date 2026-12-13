@@ -657,7 +657,7 @@ internal class ServerRequestImpl(
             LeakRegistry.close(leakId)
             session.datagrams.unregister(st.id)
             if (isWebTransport) session.wtSessionEnded(st.id, wtSession)
-            session.responseHandedOver(st)
+            session.responseHandedOver(st, respondedInFull)
             session.requestDone()
         }
     }
