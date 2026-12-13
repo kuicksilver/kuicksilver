@@ -32,7 +32,8 @@ import kotlin.time.Duration
  * another protocol the client offered. `SETTINGS_H3_DATAGRAM` follows the transport: it is 1 only when [QuicConfig.Builder.Datagrams.maxFrameSize] is not 0.
  * [QuicConfig.Builder.Expert.maxUniStreams] must be at least 3, so the peer can open its control and QPACK streams (RFC 9114 section
  * 6.2): [bind], [connect] and [connectEarly] throw IllegalArgumentException for a smaller value. With
- * [Http3Settings.webTransport] [QuicConfig.Builder.Expert.resetStreamAt] is turned on (WebTransport needs `reset_stream_at` on both sides,
+ * WebTransport on (`Http3Settings.webTransport`, an internal API), [QuicConfig.Builder.Expert.resetStreamAt] is turned on
+ * (WebTransport needs `reset_stream_at` on both sides,
  * draft-ietf-webtrans-http3-17 section 3.1), as the Ktor engines do.
  */
 public class Http3Endpoint private constructor(
@@ -70,7 +71,7 @@ public class Http3Endpoint private constructor(
      * [connect] with a whole QUIC client configuration (`QuicClientConfig.Builder`): its TLS settings, transport settings
      * and the other client options, such as `tokenStore` (address-validation tokens, RFC 9000 section 8.1.3). The TLS
      * configuration must offer ALPN `h3`, and the transport settings must allow at least 3 unidirectional streams
-     * (IllegalArgumentException otherwise); with [Http3Settings.webTransport] `reset_stream_at` is turned on. The
+     * (IllegalArgumentException otherwise); with WebTransport on `reset_stream_at` is turned on. The
      * connection is opened as `QuicEndpoint.connect` opens it with this configuration; [connectEarly] is the 0-RTT form.
      */
     public suspend fun connect(
