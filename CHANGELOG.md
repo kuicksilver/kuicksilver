@@ -102,6 +102,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Native: the QUIC TLS callbacks no longer do pointer arithmetic on a CRYPTO buffer that does not exist yet (undefined
+  behaviour in C; nothing was read through the pointer), which stopped every scheduled fuzzing run of the `ksl` parsers.
 - Release and gate tooling: `local-release.sh` also refuses a tree whose `samples/http3-server` or
   `samples/webtransport-chat` snapshot fallback, or that of any other build file, is not the version's line. The
   planted-bug controls of the HTTP/1.1 and HTTP/3 fuzz targets match the code again (two anchors had drifted, so they

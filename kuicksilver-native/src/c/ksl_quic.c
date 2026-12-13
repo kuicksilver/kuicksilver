@@ -19,6 +19,8 @@ static int ksl_varint_read(const uint8_t *b, size_t len, uint64_t *out) {
 }
 
 static int inbuf_append(ksl_inbuf *b, const uint8_t *data, size_t len) {
+    if (!len)
+        return 1; /* nothing to add, and no arithmetic on a buffer that may not exist yet (C11 6.5.6p8, 7.24.1p2) */
     if (b->len + len > b->cap) {
         size_t nc = (b->len + len) * 2 + 64;
         uint8_t *nb = realloc(b->buf, nc);
@@ -92,8 +94,9 @@ static int cb_crypto_recv_rcd(SSL *ssl, const unsigned char **buf, size_t *bytes
     (void)ssl;
     ksl_ssl *s = arg;
     ksl_inbuf *b = &s->in[s->read_level];
-    *buf = b->buf + b->consumed;
-    *bytes_read = b->len - b->consumed;
+    /* no record yet: the buffer may not exist, and NULL + 0 is undefined in C (C11 6.5.6p8) */
+    *buf = b->buf ? b->buf + b->consumed : NULL;
+    *bytes_read = b->buf ? b->len - b->consumed : 0;
     if (*bytes_read)
         s->rcd_level = s->read_level; /* the pointer stays valid until release; provide() must not move it */
     return 1;
