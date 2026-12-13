@@ -10128,7 +10128,8 @@ its bytes so far could still be that stream's type. The Ktor server bounds `maxH
 2^62-4 ("no promises yet"), waits about two round trips so requests already in flight arrive, then announces the first
 request id it will not process; such requests are reset with `H3_REQUEST_REJECTED`. Once every request below that id
 is answered — including one whose HEADERS were still arriving when GOAWAY went out — and every response has been
-acknowledged by the client's QUIC stack, the connection is closed with `H3_NO_ERROR`: by the client, which closes an
+acknowledged by the client's QUIC stack and can be decoded by it (the QPACK dynamic table inserts its fields refer to
+are acknowledged by the client's decoder; the server waits at most 10 seconds for that), the connection is closed with `H3_NO_ERROR`: by the client, which closes an
 idle connection after a GOAWAY once its responses are read (a Kuicksilver client always does; quic-go's server waits for
 exactly that), or by the server three seconds later if the client does not. A client that never closes (some other
 stacks) therefore has three seconds to read a response its QUIC stack has acknowledged; data still unread then is lost
