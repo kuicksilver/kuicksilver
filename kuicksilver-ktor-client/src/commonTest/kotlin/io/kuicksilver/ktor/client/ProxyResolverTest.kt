@@ -789,8 +789,14 @@ class ProxyResolverTest {
             now += ProxyRouting.TTL_MILLIS
             routing.lookup(Url("https://x.test/"))
             assertEquals(2, calls, "the expired answer was not asked for again")
-            held.runAll()
-            withTimeout(5.seconds) { while (routing.inFlightSize() != 0) yield() }
+            // the second call's cleanup is queued from its completion handler on the resolver's thread, which can run after
+            // the lookup returned here, and a cleanup that finds the lock taken is queued again: run the queue until empty
+            withTimeout(5.seconds) {
+                while (routing.inFlightSize() != 0) {
+                    held.runAll()
+                    yield()
+                }
+            }
         }
 
     /** Two lookups of one route at once make one resolver call and get the same answer (review 2026-10-28 ci-fixes.md P2). */
