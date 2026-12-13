@@ -126,7 +126,7 @@ private fun tpBounds(blob: ByteArray): IntRange? {
     val n =
         ((blob[at].toInt() and 0xff) shl 24) or ((blob[at + 1].toInt() and 0xff) shl 16) or
             ((blob[at + 2].toInt() and 0xff) shl 8) or (blob[at + 3].toInt() and 0xff)
-    if (n < 0 || at + 4 + n > blob.size) return null
+    if (n < 0 || n > blob.size - at - 4) return null // at + 4 + n would overflow Int for a length near 2^31
     return (at + 4) until (at + 4 + n)
 }
 

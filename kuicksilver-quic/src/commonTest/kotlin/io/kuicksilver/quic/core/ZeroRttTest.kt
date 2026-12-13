@@ -149,6 +149,9 @@ class ZeroRttTest {
         assertNotNull(rememberedParameters(rememberedBlob(1, "h3", ByteArray(0))))
         // a parameters length that runs past the end
         assertNull(rememberedParameters(byteArrayOf(0, 0, 0, 1, 0, 0, 0, 0, 9)))
+        // a length near 2^31: its end overflows Int and must not pass for one inside the blob
+        assertNull(rememberedParameters(byteArrayOf(0, 0, 0, 1, 0, 0x7f, 0xff.toByte(), 0xff.toByte(), 0xff.toByte(), 1, 2)))
+        assertNull(rememberedApplication(byteArrayOf(0, 0, 0, 1, 0, 0x7f, 0xff.toByte(), 0xff.toByte(), 0xff.toByte(), 1, 2)))
     }
 
     /**
