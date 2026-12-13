@@ -114,8 +114,12 @@ class QpackDynamicTest {
                 val held = CompletableDeferred<Unit>()
                 val release = CompletableDeferred<Unit>()
                 session.beforeEncoderInstructionsForTest = {
-                    held.complete(Unit)
-                    release.await()
+                    // the encoder stream may still carry an instruction of its own (the table capacity the peer's
+                    // settings allow) when the request starts: only the request's inserts are held
+                    if (withContext(session.dispatcher) { session.qpack.encoderInserts } > 0) {
+                        held.complete(Unit)
+                        release.await()
+                    }
                 }
                 val call = launch(start = CoroutineStart.UNDISPATCHED) { p.client.request(get("/cancelled", headers)) }
                 withTimeout(5.seconds) { held.await() }
