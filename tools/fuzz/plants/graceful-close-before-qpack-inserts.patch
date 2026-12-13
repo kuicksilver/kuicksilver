@@ -1,0 +1,10 @@
+--- a/kuicksilver-http3/src/commonMain/kotlin/io/kuicksilver/http3/runtime/H3Session.kt
++++ b/kuicksilver-http3/src/commonMain/kotlin/io/kuicksilver/http3/runtime/H3Session.kt
+@@ -1119,7 +1119,6 @@
+             try {
+                 @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+                 st.awaitFinished()
+-                if (inFull) withTimeoutOrNull(headerDeadlineAfterGoAway) { qpack.awaitDecodable(st.id) }
+             } finally {
+                 settling--
+                 if (goAwayPhase == 2) scope.launch { closeIfIdle() }
