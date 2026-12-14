@@ -233,6 +233,130 @@ class UdpUriTemplateTest {
         assertTrue(UdpUriTemplate.parseAbsolute("https://p.example/m/{target_host,target_port}").text.isNotEmpty())
     }
 
+    /**
+     * A literal that reads as a pair of a query expression before it (`&t=1` after `{&t}`, `?t=1` after `{?t}`) is one a
+     * request cannot be matched against (fuzz target udpTemplate): the expression took the literal as the value of its
+     * undefined variable, and the literal was then missing. A name the expressions do not have, or one no expression can
+     * still take there (past a target it holds, or `?` after a `{?...}` that took a pair), is fine and reads back.
+     */
+    @Test fun negative_literalReadAsAQueryPairIsRejected() {
+        for (bad in listOf(
+            "/m{?target_port}{&t}&t=1{&target_host}",
+            "/m{?target_port}{&t}{&u}&t=1{&target_host}",
+            "/m{?target_port,t}&t=1{&target_host}",
+            "/m{?target_port,t}{&u}&t=1{&target_host}",
+            "/m{?target_port}{&t}&t={&target_host}",
+            "/m{?t}?t=1/{target_host}/{target_port}",
+            "/m{?target_port}{&t%41}&t%41=1{&target_host}",
+            "/m{?target_port}{&a.b}&a.b=1{&target_host}",
+        )) {
+            assertFailsWith<IllegalArgumentException>(bad) { UdpUriTemplate.parsePath(bad) }
+            UdpUriTemplate.parseAbsolute("https://p.example$bad") // a client only expands it
+        }
+        for (ok in listOf(
+            "/m{?target_host}&x=1{&target_port}",
+            "/m{?target_port}{&t}&tt=1{&target_host}",
+            "/m{?target_port}{&t}&t{&target_host}",
+            "/m{?target_port}{&t}?t=1{&target_host}",
+            "/m{&t}?t=1/{target_host}/{target_port}",
+            "/m{?target_port}{&t}&T=1{&target_host}",
+            "/m{?u}&u=/{target_host}/{target_port}",
+            "/m{?a}{&b}&a=1/{target_host}/{target_port}",
+            "/m{?t,target_port}&t=1{&target_host}",
+            "/m{?target_port}{&t}{&target_host}&t=1",
+            "/m{?target_port}{&target_host}{&t}&target_port=1",
+        )) {
+            val server = UdpUriTemplate.parsePath(ok)
+            val client = UdpUriTemplate.parseAbsolute("https://p.example$ok")
+            for ((h, port) in listOf("192.0.2.1" to 443, "2001:db8::1" to 1)) {
+                val m = target(server.match(client.expand(h, port).pathAndQuery))
+                assertEquals(port, m.port, ok)
+                assertEquals(UdpHost.parse(h)!!.text, m.host.text, ok)
+            }
+        }
+    }
+
+    /**
+     * Odd templates (repeated and undefined variables, names with dots and percent-encoded octets, literals that look like
+     * query pairs or separators): a server template either is refused or reads every expansion of the same template back
+     * to its target.
+     */
+    @Test fun oddTemplatesAreRefusedOrRoundTrip() {
+        val paths =
+            listOf(
+                "/p{?target_port}{&t}{&tb}&t=v{?s}?q{?target_host,w}?z",
+                "/m{?target_port}{&t}&t=1{&target_host}",
+                "/m{?target_port,t,t}{&t}{&target_host,t}",
+                "/m{?t,target_port}{&t}&u=1{&target_host}",
+                "/m{?target_host}&x=1{&target_port}",
+                "/m{?target_port}{&t}&t{&target_host}",
+                "/m{?target_port}{&t}?t=1{&target_host}",
+                "/m{&t}?t=1/{target_host}/{target_port}",
+                "/m{?a.b,target_port}{&a.b}&a.b=2{&target_host}",
+                "/m{?target_port}{&t%41}&t%41=1{&target_host}",
+                "/m{?target_port}{&tA}&t%41=1{&target_host}",
+                "/m{?u}?{target_host}/{?target_port}",
+                "/m{?u}&u=/{target_host}/{target_port}",
+                "/m{?target_port}{&u}&{&target_host}",
+                "/m{?target_port}{&u}&=1{&target_host}",
+                "/m{?target_port}{&u}&u==1{&target_host}",
+                "/{target_host}/{target_port}/{?u}&u=x",
+                "/{target_host}/{target_port}/{?u}?u=x",
+                "/{target_host}/{target_port}/{?u,v}{&w}&v=x",
+            )
+        for (path in paths) {
+            val client = UdpUriTemplate.parseAbsolute("https://p.example$path")
+            val server =
+                try {
+                    UdpUriTemplate.parsePath(path)
+                } catch (_: IllegalArgumentException) {
+                    continue
+                }
+            for ((h, port) in listOf("192.0.2.1" to 443, "2001:db8::1" to 1, "a.example" to 65535)) {
+                val e = client.expand(h, port).pathAndQuery
+                val m = target(server.match(e))
+                assertEquals(port, m.port, "$path: $e")
+                assertEquals(UdpHost.parse(h)!!.text, m.host.text, "$path: $e")
+            }
+        }
+    }
+
+    /** Odd variable names and operators: RFC 6570 section 2.3 names only, and only the operators RFC 9298 section 2 allows. */
+    @Test fun negative_oddNamesAndOperatorsAreRejected() {
+        for (bad in listOf(
+            "{&}",
+            "{?}",
+            "{?target_port,}",
+            "{?,target_port}",
+            "{&.t}",
+            "{&t.}",
+            "{&t..u}",
+            "{&t%4}",
+            "{&t%zz}",
+            "{&t-u}",
+            "{&t~}",
+            "{=t}",
+            "{,t}",
+            "{!t}",
+            "{@t}",
+            "{|t}",
+            "{+t}",
+            "{#t}",
+            "{.t}",
+            "{/t}",
+            "{;t}",
+            "{&t*}",
+            "{&t:3}",
+            "{&{t}",
+        )) {
+            val text = "https://p.example/m/{target_host}/{target_port}/$bad"
+            assertFailsWith<IllegalArgumentException>(text) { UdpUriTemplate.parseAbsolute(text) }
+        }
+        // names RFC 6570 allows expand to nothing when undefined
+        val ok = UdpUriTemplate.parseAbsolute("https://p.example/m/{target_host}/{target_port}/{&t%41,a.b,_,9}{?x}")
+        assertEquals("/m/a.example/443/", ok.expand("a.example", 443).pathAndQuery)
+    }
+
     // ---- target_host syntax (RFC 3986 IPv4address / IPv6address / reg-name) ----
 
     @Test fun hostSyntax() {

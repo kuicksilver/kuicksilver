@@ -102,6 +102,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- HTTP/3 CONNECT-UDP: a server's URI Template with a literal that reads as a `name=value` pair of a query expression
+  before it (`{&x}&x=1`, `{?x}?x=1`) is now refused when it is parsed, as other templates a request cannot be matched
+  against are; requests expanded from it got no match before.
 - HTTP/3: a server's graceful close (GOAWAY) no longer ends the connection while a response it sent in full still
   needs QPACK dynamic-table inserts the client has not acknowledged (RFC 9114 section 5.2, RFC 9204 section 2.1.4); it waits
   for them for at most 10 seconds, then closes as before.
