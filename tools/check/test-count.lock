@@ -7087,6 +7087,7 @@ kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.fuzz.ConnectionInvariantControl
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.fuzz.ConnectionInvariantControlsTest.negative_aPathWithoutEcnOnAMarkingSocketIsCaught
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.fuzz.ConnectionInvariantControlsTest.negative_aWindowRaisedByAnMtuUpdateIsCaught
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.fuzz.ConnectionInvariantControlsTest.negative_anMtuAboveWhatThePathDeliveredIsCaught
+kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.fuzz.ConnectionInvariantControlsTest.negative_anOversizedDatagramThatIsNoCountedProbeIsCaught
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.fuzz.ConnectionInvariantControlsTest.negative_ecnValidatedOverABleachingPathIsCaught
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.fuzz.ConnectionProgramRewriterTest.aFramesFieldsAreNoOperations
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.fuzz.ConnectionProgramRewriterTest.aPathOperationBecomesOneRound
@@ -7137,6 +7138,12 @@ kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.fuzz.PacketReceiveFuzzTest.mult
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.fuzz.PacketReceiveFuzzTest.packetRecvClient
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.fuzz.PacketReceiveFuzzTest.packetRecvServer
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.fuzz.PacketReceiveFuzzTest.postHandshake
+kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.fuzz.PmtuBatchInvariantTest.negative_aPacketTooBigInsideABatchUnderTls
+kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.fuzz.PmtuBatchInvariantTest.negative_aPacketTooBigInsideAClientBatchIsNoOversizedDatagram
+kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.fuzz.PmtuBatchInvariantTest.negative_aPacketTooBigInsideAServerBatchIsNoOversizedDatagram
+kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.fuzz.PmtuBatchInvariantTest.negative_aSilentNarrowingIsABlackHole
+kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.fuzz.PmtuBatchInvariantTest.negative_migrationMidProbeThenANarrowingInsideABatch
+kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.fuzz.PmtuBatchInvariantTest.negative_probesLostThenANarrowingInsideABatch
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.fuzz.ReassemblerFuzzTest.streamReassembler
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.fuzz.RetryPacketFuzzTest.retryPacket
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.fuzz.SeedCorpusTest.corpusMatchesGenerator

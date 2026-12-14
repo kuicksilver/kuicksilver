@@ -20,7 +20,10 @@ import kotlin.test.assertFailsWith
  * Negative controls of the connection fuzzer's path and ECN invariants ([ConnectionInvariants], [MtuCheckedCc]): each corrupts
  * one thing a check covers, the way a bug would leave it, in an otherwise clean run, and the check must catch it. Without these a
  * check that silently stopped looking would let the fuzzer pass everything. The engine-side counterparts (a planted bug in
- * DPLPMTUD or ECN validation that the fuzzer must find) were run by hand; see the change that added these.
+ * DPLPMTUD or ECN validation that the fuzzer must find) were run by hand; see the change that added these. One of them for the
+ * check that judges a datagram by its path's MTU when its batch was built ([PmtuBatchInvariantTest]): PacketBuilder's limit for
+ * a regular datagram in `poll` (`minOf(out.segmentSize, c.path.mtu)`) planted as `maxOf(path.mtu, the previous poll's MTU)` makes
+ * all six programs of [PmtuBatchInvariantTest] fail ("client sent 7 datagrams above their path's MTU ... but only 6 probes").
  */
 @OptIn(ExperimentalKuicksilverApi::class)
 class ConnectionInvariantControlsTest {
@@ -56,6 +59,23 @@ class ConnectionInvariantControlsTest {
             "runs no DPLPMTUD",
         ) { net ->
             net.client.paths.active.pmtud = null
+        }
+    }
+
+    /**
+     * The probes go uncounted: each is above the MTU its path had when its batch was built, so the check that judges datagrams by
+     * that MTU (not the one a later Packet Too Big left, PmtuBatchInvariantTest) must still see them as oversized.
+     */
+    @Test fun negative_anOversizedDatagramThatIsNoCountedProbeIsCaught() {
+        caught(
+            ConnProgram
+                .Builder(DF)
+                .app(0, 0, num(20_000), byteArrayOf(1))
+                .steps(30)
+                .build(),
+            "datagrams above their path's MTU",
+        ) { net ->
+            net.client.pmtudProbesSentForTest = 0
         }
     }
 
