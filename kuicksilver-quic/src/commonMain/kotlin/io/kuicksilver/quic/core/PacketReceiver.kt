@@ -711,6 +711,8 @@ internal class PacketReceiver(
      * Packets kept until their keys arrived are fed again (they already counted toward the amplification budget). Each one is processed
      * under the socket, source, ECN mark and length of its own datagram, not of the datagram that brought the keys (RFC 9000 section
      * 13.4.1: the ECN counts follow the datagram the packet arrived in); the current datagram's context is restored afterwards.
+     * A held packet with the peer's CONNECTION_CLOSE ends the replay, as it ends a datagram in [onDatagram] (RFC 9000 section
+     * 10.2.2: a draining endpoint only waits out its period): the packets held behind it are dropped unprocessed.
      */
     fun replayBuffered(level: Int) {
         if (buffered.none { it.level == level }) return
@@ -724,6 +726,7 @@ internal class PacketReceiver(
         val savedArrival = arrivedAt
         try {
             for (b in again) {
+                if (c.state == ConnectionState.Draining || c.state == ConnectionState.Closed) break
                 val buf = PacketBuffer.allocate(b.bytes.size)
                 try {
                     buf.copyFrom(b.bytes, 0, 0, b.bytes.size)

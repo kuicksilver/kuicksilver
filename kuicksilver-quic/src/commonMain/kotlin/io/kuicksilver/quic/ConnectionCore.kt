@@ -1164,6 +1164,10 @@ public class ConnectionCore internal constructor(
         if (tlsDirty) {
             tlsDirty = false
             driveTls(now)
+            // keys TLS installed just now replay the packets held for them, and one may carry the peer's CONNECTION_CLOSE:
+            // "an endpoint in the draining state MUST NOT send any packets" (RFC 9000 section 10.2.2). The next poll frees the
+            // keys, after the application side read the events of this one
+            if (state == ConnectionState.Draining || state == ConnectionState.Closed) return 0
         }
         val n = builder.poll(out, now)
         armBlockedRepeat(now)
