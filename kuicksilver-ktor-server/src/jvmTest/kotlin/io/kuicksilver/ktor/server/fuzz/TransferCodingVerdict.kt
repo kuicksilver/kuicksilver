@@ -40,9 +40,11 @@ internal fun transferCodingVerdict(values: List<String>): TransferCodingVerdict 
                 at++ // an empty element
                 continue
             }
-            val element = ELEMENT.find(s, at)?.takeIf { it.range.first == at } ?: return TransferCodingVerdict.INVALID
-            codings += element.groupValues[1].lowercase() to element.groupValues[2].isNotEmpty()
-            at = element.range.last + 1
+            val nameEnd = tokenEnd(s, at)
+            if (nameEnd == at) return TransferCodingVerdict.INVALID
+            val paramsEnd = parametersEnd(s, nameEnd)
+            codings += s.substring(at, nameEnd).lowercase() to (paramsEnd > nameEnd)
+            at = paramsEnd
             val end = SEPARATOR.find(s, at)?.takeIf { it.range.first == at } ?: return TransferCodingVerdict.INVALID
             at = end.range.last + 1
         }
@@ -53,10 +55,77 @@ internal fun transferCodingVerdict(values: List<String>): TransferCodingVerdict 
     return if (last.second) TransferCodingVerdict.INVALID else TransferCodingVerdict.CHUNKED_FINAL
 }
 
-private const val TOKEN = "[!#$%&'*+.^_`|~0-9A-Za-z-]+"
-private const val QUOTED_STRING = "\"(?:[\\t \\x21\\x23-\\x5B\\x5D-\\x7E\\u0080-\\uFFFF]|\\\\[\\t \\x21-\\x7E\\u0080-\\uFFFF])*\""
-private const val PARAMETER = "[ \\t]*;[ \\t]*$TOKEN[ \\t]*=[ \\t]*(?:$TOKEN|$QUOTED_STRING)"
+// The element is scanned by hand, not with a regex: java.util.regex recurses once per repetition of a group, so a long
+// quoted-string or many parameters overflowed the stack of the fuzz target (an oracle failure, not the engine's).
+
+private fun isTchar(c: Char): Boolean = c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c in "!#$%&'*+.^_`|~-"
+
+private fun isQdtext(c: Char): Boolean =
+    c == '\t' || c == ' ' || c == '\u0021' || c in '\u0023'..'\u005B' || c in '\u005D'..'\u007E' || c >= '\u0080'
+
+private fun isQuotedPairChar(c: Char): Boolean = c == '\t' || c == ' ' || c in '\u0021'..'\u007E' || c >= '\u0080'
+
+/** The end of the token at [from] (RFC 9110 section 5.6.2), [from] itself when there is none. */
+private fun tokenEnd(
+    s: String,
+    from: Int,
+): Int {
+    var i = from
+    while (i < s.length && isTchar(s[i])) i++
+    return i
+}
+
+private fun owsEnd(
+    s: String,
+    from: Int,
+): Int {
+    var i = from
+    while (i < s.length && (s[i] == ' ' || s[i] == '\t')) i++
+    return i
+}
+
+/** The end of the quoted-string at [from] (RFC 9110 section 5.6.4), or -1 when there is none. */
+private fun quotedEnd(
+    s: String,
+    from: Int,
+): Int {
+    if (from >= s.length || s[from] != '"') return -1
+    var i = from + 1
+    while (i < s.length) {
+        val c = s[i]
+        when {
+            c == '"' -> return i + 1
+            c == '\\' -> if (i + 1 < s.length && isQuotedPairChar(s[i + 1])) i += 2 else return -1
+            isQdtext(c) -> i++
+            else -> return -1
+        }
+    }
+    return -1
+}
+
+/**
+ * The end of the `*( OWS ";" OWS transfer-parameter )` after a coding name at [from]: each parameter is taken whole or
+ * not at all, as the regex `(?:PARAMETER)*` did (a parameter that does not complete leaves the end before it).
+ */
+private fun parametersEnd(
+    s: String,
+    from: Int,
+): Int {
+    var end = from
+    while (true) {
+        var i = owsEnd(s, end)
+        if (i >= s.length || s[i] != ';') return end
+        i = owsEnd(s, i + 1)
+        val name = tokenEnd(s, i)
+        if (name == i) return end
+        i = owsEnd(s, name)
+        if (i >= s.length || s[i] != '=') return end
+        i = owsEnd(s, i + 1)
+        val value = tokenEnd(s, i).takeIf { it > i } ?: quotedEnd(s, i)
+        if (value < 0) return end
+        end = value
+    }
+}
 
 private val OWS = Regex("\\G[ \\t]*")
-private val ELEMENT = Regex("\\G($TOKEN)((?:$PARAMETER)*)")
 private val SEPARATOR = Regex("\\G[ \\t]*(?:,|\\z)")
