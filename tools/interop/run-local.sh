@@ -96,7 +96,10 @@ if [ -z "$results" ]; then   # the runner and its prerequisites: --results only 
     if [ -n "${CI:-}" ]; then echo "tshark ${tv:-missing} is older than 4.5.0, which the interop runner needs" >&2; exit 2; fi
     echo "WARNING: tshark ${tv:-missing} is older than 4.5.0, which the interop runner needs; red keyupdate/rebind cells may be the capture's" >&2
   fi
-  [ -d "$runner" ] || git clone -q https://github.com/quic-interop/quic-interop-runner "$runner"
+  # upstream first, then the project's fork of it (on 2026-12-14 the upstream repository answered 404 to clones and the API
+  # while the organisation still listed it); either way the commit is the one in runner.lock
+  [ -d "$runner" ] || git clone -q https://github.com/quic-interop/quic-interop-runner "$runner" 2>/dev/null \
+    || git clone -q https://github.com/kinchpik/quic-interop-runner "$runner"
   git -C "$runner" fetch -q origin "$lock" 2>/dev/null || true; git -C "$runner" checkout -q "$lock"
   venv=build/interop/venv; [ -x "$venv/bin/python" ] || { python3 -m venv "$venv"; "$venv/bin/pip" -q install -r "$runner/requirements.txt"; }
   # the sim's entrypoint waits for its dumpcaps (see sim-entrypoint.sh); compose reads docker-compose.override.yml beside docker-compose.yml.
