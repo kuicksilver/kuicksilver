@@ -105,6 +105,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - HTTP/3 CONNECT-UDP: a server's URI Template with a literal that reads as a `name=value` pair of a query expression
   before it (`{&x}&x=1`, `{?x}?x=1`) is now refused when it is parsed, as other templates a request cannot be matched
   against are; requests expanded from it got no match before.
+- QUIC: after a server fell back from a failed path to another validated one (RFC 9000 section 9.3.2), it compared the
+  connection ID of its own that a new client address showed with the one the client used on the failed path, not on the
+  path now active: a NAT rebinding of the failed path then took the active path's connection ID of the client, which
+  had only gone to another client address, and linked the two (section 9.5: "MUST NOT reuse a connection ID when sending
+  to more than one destination address"). The comparison now follows every switch of the active path.
 - HTTP/3: a server's graceful close (GOAWAY) no longer ends the connection while a response it sent in full still
   needs QPACK dynamic-table inserts the client has not acknowledged (RFC 9114 section 5.2, RFC 9204 section 2.1.4); it waits
   for them for at most 10 seconds, then closes as before.

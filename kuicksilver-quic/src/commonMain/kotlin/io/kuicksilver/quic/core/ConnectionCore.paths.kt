@@ -399,8 +399,11 @@ internal fun ConnectionCore.onPathPacket(
         // connection ID with the new remote address while still sending from the same local address")
         if (active.waitsForPeerCid && rxDcidSeq >= 0 && rxDcidSeq == active.waitDcidSeq) releasePeerCidWait(active, WaitRelease.SameId)
         if (rxDcidSeq >= 0) {
+            val changed = rxDcidSeq != activeDcidSeq
             activeDcidSeq = rxDcidSeq
             active.lastRxDcidSeq = rxDcidSeq
+            // the client changed to another ID of ours here: whether it showed the same one on another path is now relative to this one
+            if (changed) compareWithActiveDcid()
         }
         active.lastReceivedAt = now
         return
@@ -489,6 +492,8 @@ private fun ConnectionCore.moveToPreferredSocket(p: Path) {
     }
     p.preferredMovePending = false
     val old = paths.active
+    // the client's DCID on the original path, before the switch makes the preferred path's the active one's
+    val originalDcidSeq = activeDcidSeq
     switchPath(p, PathChangeReason.PreferredAddress, challengeOld = false)
     if (old !== paths.active && old.socket != PREFERRED_SOCKET) {
         paths.remove(old)
@@ -501,8 +506,8 @@ private fun ConnectionCore.moveToPreferredSocket(p: Path) {
         // original DCID and a Retry SCID kept only as an alias route Initials in the registry and are not in this list
         cids.forEachLocal { ids += it }
         leftAddressCids = ids
-        // the client's DCID on the original path (activeDcidSeq is still that path's: only its packets update it)
-        leftAddressPrimary = if (activeDcidSeq >= 0) cids.localCidOf(activeDcidSeq) else null
+        // the client's DCID on the original path
+        leftAddressPrimary = if (originalDcidSeq >= 0) cids.localCidOf(originalDcidSeq) else null
     }
 }
 
@@ -620,12 +625,30 @@ private fun ConnectionCore.adoptPreferred(
     }
 }
 
+/**
+ * Server, RFC 9000 section 9.5: every path but the active one compares the ID of ours its client last used there with the one the client
+ * uses on the active path ([ConnectionCore.activeDcidSeq]), known only when both showed one. Called whenever that one changes (a switch
+ * of the active path, the client changing its ID there, the first one seen there), so the comparison is never with a path or an ID
+ * the connection left: the current ID follows the client to another address only when its packets there carried the ID the client
+ * uses where the current ID goes ("the same Destination Connection ID field value").
+ */
+internal fun ConnectionCore.compareWithActiveDcid() {
+    val active = paths.active
+    for (i in 0 until paths.all.size) {
+        val q = paths.all[i]
+        if (q === active) continue
+        q.peerDcidKnown = q.lastRxDcidSeq >= 0 && activeDcidSeq >= 0
+        q.peerChangedDcid = q.peerDcidKnown && q.lastRxDcidSeq != activeDcidSeq
+    }
+}
+
 /** Server: records whether the 1-RTT packet just received on [p] carries another of our IDs than the active path's packets. */
 private fun ConnectionCore.notePeerDcid(p: Path) {
-    if (p !== paths.active && rxDcidSeq >= 0 && activeDcidSeq >= 0) {
-        p.peerChangedDcid = rxDcidSeq != activeDcidSeq
-        p.peerDcidKnown = true
+    if (p !== paths.active && rxDcidSeq >= 0) {
         p.lastRxDcidSeq = rxDcidSeq
+        // unknown on the active path (a fallback to a path whose packets showed none): not "the same"
+        p.peerDcidKnown = activeDcidSeq >= 0
+        p.peerChangedDcid = p.peerDcidKnown && rxDcidSeq != activeDcidSeq
     }
 }
 
@@ -738,14 +761,12 @@ internal fun ConnectionCore.switchPath(
     val oldPeer = cids.currentPeer
     paths.active = p
     p.peerChangedDcid = false // relative to the active path, which this one is now
-    // and the path it leaves: whether the client's packets there carried another ID of ours than on this one (section 9.5), known only
-    // when both showed one
-    if (old.lastRxDcidSeq >= 0 && p.lastRxDcidSeq >= 0) {
-        old.peerChangedDcid = old.lastRxDcidSeq != p.lastRxDcidSeq
-        old.peerDcidKnown = true
-    } else {
-        old.peerDcidKnown = false
-    }
+    // the ID of ours the client uses on the active path is this path's from now on, whatever moved the connection (a migration, a
+    // fallback or revert of section 9.3.2), and every other path, the one left among them, compares with it: whether the client's
+    // packets there carried another ID of ours than on this one (section 9.5), known only when both showed one. A comparison with the
+    // path left would let a fallback path's ID follow the client to an address where it used the left path's ID, linking the two
+    activeDcidSeq = p.lastRxDcidSeq
+    compareWithActiveDcid()
     old.waitsForPeerCid = false // a path that is not the active one sends with an ID of its own (dcidFor), or not at all
     old.keptPeer = null
     old.waitDcidSeq = -1L

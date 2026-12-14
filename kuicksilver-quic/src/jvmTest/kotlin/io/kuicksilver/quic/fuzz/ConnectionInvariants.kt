@@ -273,26 +273,29 @@ internal class ConnectionInvariants(
      * RFC 9000 section 9.5: "an endpoint MUST NOT reuse a connection ID when sending to more than one destination address", except that
      * one that receives "packets from a new source address with the same Destination Connection ID ... MAY continue to use the current
      * connection ID with the new remote address while still sending from the same local address". The server may send the client's ID
-     * [dcid] from [local] to a second client address only when a client datagram from there to [local] carried the ID of ours the client
-     * used from the first address when the server first sent [dcid] there.
+     * [dcid] from [local] to a second client address only when a client datagram from there to [local] carried an ID of ours the client
+     * used from the first address while [dcid] was the server's latest ID there: the one it used when the server first sent [dcid] there,
+     * or one it changed to there before the server went on to another ID (the "same Destination Connection ID" as on the path [dcid]
+     * went to, which the client's own packets already link to the new address).
      */
     private fun serverDestinations(
         dcid: String,
         local: InetSocketAddress,
         to: InetSocketAddress,
     ) {
+        lastServerDcidTo[to to local] = dcid
         val firsts = serverDcidUses.getOrPut(dcid) { LinkedHashMap() }
         if (to in firsts) return
         val there = (oursFrom[to to local] ?: emptySet<String>()).map { handshakeId(it) }
         for ((a1, ours) in firsts) {
-            if (ours == null || handshakeId(ours) !in there) {
+            if (ours.isEmpty() || ours.none { handshakeId(it) in there }) {
                 fail(
                     "server sent the client's connection ID $dcid from $local to $to after $a1, " +
-                        "but the client never used there the ID of ours it used from $a1 ($ours) (RFC 9000 section 9.5)",
+                        "but the client never used there the ID of ours it used from $a1 (${ours.joinToString()}) (RFC 9000 section 9.5)",
                 )
             }
         }
-        firsts[to] = lastOursFrom[to to local]
+        firsts[to] = LinkedHashSet<String>().also { set -> lastOursFrom[to to local]?.let { set += it } }
     }
 
     /**
@@ -310,8 +313,15 @@ internal class ConnectionInvariants(
         return id
     }
 
-    /** Server: the client's IDs it sent with, by destination: the ID of ours the client last used from that address then. */
-    private val serverDcidUses = HashMap<String, LinkedHashMap<InetSocketAddress, String?>>()
+    /**
+     * Server: the client's IDs it sent with, by destination: the IDs of ours the client used from that address while the ID was the
+     * server's latest there (the one it last used there when the server first sent the ID there, and every one its datagrams to that
+     * server address carried after, until the server sent there with another ID).
+     */
+    private val serverDcidUses = HashMap<String, LinkedHashMap<InetSocketAddress, LinkedHashSet<String>>>()
+
+    /** Server: the client's ID its latest 1-RTT datagram to (client address, server address) carried. */
+    private val lastServerDcidTo = HashMap<Pair<InetSocketAddress, InetSocketAddress>, String>()
 
     /**
      * The datagrams the client sent (arrays compare by identity), as forged ones a fuzz program injects from the client's address (a
@@ -428,6 +438,8 @@ internal class ConnectionInvariants(
             serverCid(f)?.takeIf { f.bytes in clientDatagrams }?.let { ours ->
                 oursFrom.getOrPut(f.from to f.to) { HashSet() } += ours
                 lastOursFrom[f.from to f.to] = ours
+                // the client changed to another ID of ours where the server's latest ID goes: one more that may show there
+                lastServerDcidTo[f.from to f.to]?.let { d -> serverDcidUses[d]?.get(f.from)?.add(ours) }
             }
         }
         if (size > maxDelivered[1 - side]) maxDelivered[1 - side] = size
@@ -637,7 +649,16 @@ internal class ConnectionInvariants(
         c: ConnectionCore,
         e: ConnectionEvent,
     ) {
-        if (TRACE) println("t=${net.now} ${name(side)} event $e active ${c.path.id.value} peers ${c.cids.peerStateForTest()}")
+        if (TRACE) {
+            val what =
+                when (e) {
+                    is ConnectionEvent.PathChanged -> "PathChanged(${e.old.value}->${e.new.value} ${e.reason})"
+                    is ConnectionEvent.PathFailed -> "PathFailed(${e.path.value} ${e.reason})"
+                    is ConnectionEvent.PathValidated -> "PathValidated(${e.path.value})"
+                    else -> e::class.simpleName
+                }
+            println("t=${net.now} ${name(side)} event $what active ${c.path.id.value} peers ${c.cids.peerStateForTest()}")
+        }
         when (e) {
             is ConnectionEvent.HandshakeCompleted -> {
                 completed[side] = true

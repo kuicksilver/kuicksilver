@@ -496,6 +496,7 @@ internal class PacketReceiver(
             if (seq >= 0) {
                 c.activeDcidSeq = seq
                 c.path.lastRxDcidSeq = seq
+                c.compareWithActiveDcid()
             }
         }
         // RFC 9000 section 10.2.1: a closing endpoint "retains only enough information to generate a packet containing a
