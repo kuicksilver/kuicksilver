@@ -125,8 +125,14 @@ class LossDetectionTest {
 
         override fun onCongestion(event: CongestionEvent) {
             events += "${event.kind}:${event.bytes}:${event.persistentCongestion}"
-            if (event.kind == CongestionKind.Lost) lossByPath += "${event.pathId}:${event.persistentCongestion}"
+            if (event.kind == CongestionKind.Lost) {
+                lossByPath += "${event.pathId}:${event.persistentCongestion}"
+                lossByCc += event.cc to event.bytes
+            }
         }
+
+        /** Each loss event's controller and bytes, in the order reported. */
+        val lossByCc = ArrayList<Pair<io.kuicksilver.quic.CongestionController?, Int>>()
 
         val discarded = ArrayList<Pair<io.kuicksilver.quic.CongestionController?, Int>>()
         val rtts = HashMap<Int, RttEstimator>()
@@ -904,6 +910,114 @@ class LossDetectionTest {
         for (pn in 1L..20L) send(ld, SpaceId.Application, pn, t0 + (pn.toInt() * 100).milliseconds, pathId = if (pn == 5L) 1 else 0)
         ld.onAck(SpaceId.Application, ack(20L to 20L), t0 + 2100.milliseconds)
         assertEquals(listOf("0:true", "1:false"), l.lossByPath)
+    }
+
+    /**
+     * RFC 9002 appendix A.10 OnPacketsLost: every lost in-flight packet leaves the bytes in flight of the controller that
+     * counted it, and appendix B.8 gives each controller its congestion event. A peer that keeps changing its address makes a
+     * fresh controller per new IP (RFC 9000 section 9.4), so one detection may cover the packets of more controllers than any
+     * fixed bound: the 10th and later ones were left out (their bytes stayed in flight for good, found by the connection fuzzer).
+     */
+    @Test fun negative_lossesOfManyControllersInOneDetectionReachEveryOne() {
+        val (ld, l) = ld()
+        ld.handshakeConfirmed = true
+        ld.peerAddressValidated = true
+        val ccs = List(20) { io.kuicksilver.quic.NewReno() }
+        for (i in ccs.indices) send(ld, SpaceId.Application, i.toLong(), t0, size = 1000 + i, pathId = i % 3, cc = ccs[i])
+        for (pn in 20L..22L) send(ld, SpaceId.Application, pn, t0 + 1.milliseconds)
+        ld.onAck(SpaceId.Application, ack(22L to 22L), t0 + 50.milliseconds)
+        assertEquals((0L..19L).toList(), l.lost)
+        val expected: List<Pair<Any?, Int>> = ccs.mapIndexed { i, cc -> cc to 1000 + i }
+        assertEquals(expected, l.lossByCc, "one loss event per controller, in order")
+        assertEquals(2 * 1200L, ld.bytesInFlight, "packets 20 and 21 only")
+    }
+
+    /** A controller's packets far apart in the lost ones (12 controllers taking turns) still make one event with all their bytes. */
+    @Test fun lossesOfControllersTakingTurnsAreSummedPerController() {
+        val (ld, l) = ld()
+        ld.handshakeConfirmed = true
+        ld.peerAddressValidated = true
+        val ccs = List(12) { io.kuicksilver.quic.NewReno() }
+        for (i in 0 until 24) send(ld, SpaceId.Application, i.toLong(), t0, size = 100 + i, pathId = i % 5, cc = ccs[i % 12])
+        for (pn in 24L..26L) send(ld, SpaceId.Application, pn, t0 + 1.milliseconds)
+        ld.onAck(SpaceId.Application, ack(26L to 26L), t0 + 50.milliseconds)
+        // packet i and i + 12 share a controller; their paths differ (i % 5 and (i + 12) % 5), so each is its own group
+        val expected = ArrayList<Pair<Any?, Int>>()
+        for (i in 0 until 12) expected += ccs[i] to 100 + i
+        for (i in 12 until 24) expected += ccs[i % 12] to 100 + i
+        assertEquals<List<Pair<Any?, Int>>>(expected, l.lossByCc)
+        val (ld2, l2) = ld()
+        ld2.handshakeConfirmed = true
+        ld2.peerAddressValidated = true
+        for (i in 0 until 24) send(ld2, SpaceId.Application, i.toLong(), t0, size = 100 + i, pathId = i % 12, cc = ccs[i % 12])
+        for (pn in 24L..26L) send(ld2, SpaceId.Application, pn, t0 + 1.milliseconds)
+        ld2.onAck(SpaceId.Application, ack(26L to 26L), t0 + 50.milliseconds)
+        val summed: List<Pair<Any?, Int>> = List(12) { ccs[it] to (100 + it) + (112 + it) }
+        assertEquals(summed, l2.lossByCc, "one event per controller, both packets")
+    }
+
+    /**
+     * The grouping of one detection is linear in its lost packets however many controllers they have (a peer makes any number,
+     * RFC 9000 section 9.4): a scan per packet of the groups seen so far took seconds for tens of thousands. Counted in table
+     * probes, not time; the persistent congestion check runs on the active path (its estimator has a sample), the costlier case.
+     */
+    @Test fun negative_groupingLostPacketsOfDistinctControllersIsLinear() {
+        fun probes(
+            n: Int,
+            distinctPaths: Boolean,
+        ): Long {
+            val (ld, l) = ld()
+            ld.handshakeConfirmed = true
+            ld.peerAddressValidated = true
+            sampleByAck(ld, 0, t0 - 200.milliseconds)
+            for (i in 1..n) {
+                val pid = if (distinctPaths) i else 0
+                send(ld, SpaceId.Application, i.toLong(), t0, size = 100, pathId = pid, cc = io.kuicksilver.quic.NewReno())
+            }
+            for (pn in n + 1L..n + 3L) send(ld, SpaceId.Application, pn, t0 + 1.milliseconds)
+            val before = ld.lossGroupProbesForTest
+            ld.onAck(SpaceId.Application, ack(n + 3L to n + 3L), t0 + 50.milliseconds)
+            assertEquals(n, l.lossByCc.size)
+            return ld.lossGroupProbesForTest - before
+        }
+        for (distinct in listOf(false, true)) {
+            val small = probes(4_000, distinct)
+            val large = probes(16_000, distinct)
+            assertTrue(large <= 4L * 16_000, "at most 4 probes per packet on average: $large for 16 000")
+            assertTrue(large <= 6 * small, "4 times the packets, at most 6 times the probes: $small, then $large")
+        }
+    }
+
+    /**
+     * RFC 9002 section 5.2 (min_rtt after persistent congestion) for each path that established it in one detection, however
+     * many: the 9th and later kept their old min_rtt and period start.
+     */
+    @Test fun persistentCongestionOfManyPathsInOneDetectionRestartsEachPeriod() {
+        val (ld, l) = ld()
+        ld.handshakeConfirmed = true
+        ld.peerAddressValidated = true
+        val paths = 1..12
+        for (pid in paths) {
+            l.rtts[pid] =
+                RttEstimator(333.milliseconds).also {
+                    it.onSample(100.milliseconds, Duration.ZERO, true, 25.milliseconds)
+                    it.onSample(300.milliseconds, Duration.ZERO, true, 25.milliseconds)
+                    it.persistentCongestionFrom = t0 - 1.seconds
+                }
+        }
+        var pn = 0L
+        for (pid in paths) send(ld, SpaceId.Application, pn++, t0 + pid.milliseconds, pathId = pid)
+        for (pid in paths) send(ld, SpaceId.Application, pn++, t0 + 3.seconds + pid.milliseconds, pathId = pid)
+        val ackedPn = pn
+        send(ld, SpaceId.Application, ackedPn, t0 + 3100.milliseconds)
+        val at = t0 + 3200.milliseconds
+        ld.onAck(SpaceId.Application, ack(ackedPn to ackedPn), at)
+        assertEquals(paths.map { "$it:true" }, l.lossByPath)
+        for (pid in paths) {
+            val est = l.rtts[pid]!!
+            assertEquals(at, est.persistentCongestionFrom, "path $pid's period restarts")
+            assertEquals(300.milliseconds, est.min, "path $pid's min_rtt restarts from its newest sample")
+        }
     }
 
     @Test fun persistentCongestionWaitsForTheNewPathsFirstRttSample() {

@@ -12,6 +12,7 @@ import io.kuicksilver.quic.PathId
 import io.kuicksilver.quic.TimeMark
 import io.kuicksilver.quic.recovery.CongestionEvent
 import io.kuicksilver.quic.recovery.CongestionKind
+import io.kuicksilver.quic.recovery.GroupTable
 import io.kuicksilver.quic.recovery.LossListener
 import io.kuicksilver.quic.recovery.SentFrames
 import io.kuicksilver.quic.recovery.SentPacket
@@ -71,6 +72,9 @@ internal const val BLOCKED_FAST_REPEATS = 32
 
 /** The datagram size assumed for a path that is gone. */
 private const val MIN_DATAGRAM = 1200
+
+/** Controllers whose state before an ACK frame [ConnectionLossListener] keeps room for between frames. */
+private const val PRIOR_KEPT = 8
 
 /**
  * The longest gap between repeats when neither side has an idle timeout (both sent max_idle_timeout 0). Nothing has to be kept
@@ -361,7 +365,9 @@ internal class ConnectionLossListener(
         // the controller that counted the packets: after a NAT rebinding it lives on the new path (`inheritFrom`); without one, the
         // path's controller, or nothing for a path that is gone
         val target = event.cc ?: core.paths.byId(PathId(event.pathId))?.cc ?: return
-        val prior = priorIndex(target)
+        // the state before the frame is taken at a controller's first event of it, a loss included; a loss of the loss timer belongs
+        // to no frame (and nothing reads its state before)
+        val prior = if (event.kind == CongestionKind.Acked || inAckFrame) priorIndex(target) else -1
         if (event.kind ==
             CongestionKind.Acked
         ) {
@@ -378,26 +384,55 @@ internal class ConnectionLossListener(
         core.qlog?.metricsUpdated(core.stats, event.now)
     }
 
-    /** Controllers seen in the ACK frame being processed, their bytes in flight and window before it (the frame's losses included). */
-    private val priorCcs = ArrayList<io.kuicksilver.quic.CongestionController>(4)
-    private var priorBytes = LongArray(4)
-    private var priorCwnd = LongArray(4)
+    /**
+     * Controllers seen in the ACK frame being processed (ids of [priorTable]), their bytes in flight and window before it (the
+     * frame's losses included): a table, not a scan, as a frame may acknowledge packets of any number of controllers.
+     */
+    private val priorTable = GroupTable(PRIOR_KEPT)
+    private var priorBytes = LongArray(PRIOR_KEPT)
+    private var priorCwnd = LongArray(PRIOR_KEPT)
+
+    /** Between an ACK frame's start and the next loss timer: its losses' controllers are snapshotted too. */
+    private var inAckFrame = false
 
     override fun onAckFrameStart() {
-        priorCcs.clear()
+        resetPrior()
+        inAckFrame = true
     }
+
+    override fun onLossTimer() {
+        resetPrior() // drops the last frame's controllers too
+        inAckFrame = false
+    }
+
+    /**
+     * Forgets the last frame's controllers; room for more than [PRIOR_KEPT] is given back after a frame that needed no more than
+     * that (a burst of controllers does not keep its arrays, a lasting crowd does not reallocate them every frame).
+     */
+    private fun resetPrior() {
+        if (priorBytes.size > PRIOR_KEPT && priorTable.size <= PRIOR_KEPT) {
+            priorTable.shrink(PRIOR_KEPT)
+            priorBytes = LongArray(PRIOR_KEPT)
+            priorCwnd = LongArray(PRIOR_KEPT)
+        } else {
+            priorTable.clear()
+        }
+    }
+
+    /** The room of [priorTable] / [priorBytes] / [priorCwnd] that stays. */
+    internal val priorCapacityForTest: Int get() = priorBytes.size
 
     /** [cc]'s slot in [priorBytes] / [priorCwnd], taken at its first event of the frame. */
     private fun priorIndex(cc: io.kuicksilver.quic.CongestionController): Int {
-        for (i in priorCcs.indices) if (priorCcs[i] === cc) return i
-        if (priorCcs.size == priorBytes.size) {
-            priorBytes = priorBytes.copyOf(priorBytes.size * 2)
-            priorCwnd = priorCwnd.copyOf(priorCwnd.size * 2)
+        val i = priorTable.idOf(0, cc)
+        if (!priorTable.lastWasNew) return i
+        if (i == priorBytes.size) {
+            priorBytes = priorBytes.copyOf(i * 2)
+            priorCwnd = priorCwnd.copyOf(i * 2)
         }
-        priorBytes[priorCcs.size] = cc.bytesInFlight
-        priorCwnd[priorCcs.size] = cc.cwnd
-        priorCcs += cc
-        return priorCcs.size - 1
+        priorBytes[i] = cc.bytesInFlight
+        priorCwnd[i] = cc.cwnd
+        return i
     }
 
     /**

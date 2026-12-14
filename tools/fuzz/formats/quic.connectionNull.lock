@@ -3,6 +3,7 @@
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-challenge-record-unbounded	e3bfdf0373a85928	d429900585776416
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-empty-datagram-no-room	3a8ec6418efa192c	0636616d19ae13e4
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-fallback-id-to-rebound-address	b3a627391f473a65	81db09e2dc0cd0db
+kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-losses-of-many-controllers	821666a57687425f	8dff723bb2fa5cd8
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-path-responses-queued-at-close	8ffda3177c9cc362	667491558fe5a597
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-preferred-fallback-before-move	2bd3c0f8a099f72e	ed84e5afebfcc5b7
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-preferred-move-then-old-path-revalidated	b009ae8ea2a08129	06702e7721c0b57e

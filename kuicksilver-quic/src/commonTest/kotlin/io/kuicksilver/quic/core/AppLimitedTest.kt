@@ -70,6 +70,50 @@ class AppLimitedTest {
         }
     }
 
+    /** An application's controller whose `hashCode` follows its state (a data class with its window in it). */
+    private class StateHashed(
+        val inner: NewReno,
+    ) : io.kuicksilver.quic.CongestionController by inner {
+        override fun hashCode(): Int = (inner.cwnd * 31 + inner.bytesInFlight).toInt()
+
+        override fun equals(other: Any?): Boolean = other is StateHashed && other.inner === inner
+    }
+
+    @Test fun aControllerWhoseHashFollowsItsStateKeepsItsStateBeforeTheFrame() {
+        // the state before the frame is looked up by the controller's identity: by its hashCode, each acknowledged packet (which
+        // changes the window and the bytes in flight) found no entry and took the state after the packets before it as "before"
+        withListener { l ->
+            val cc = StateHashed(NewReno(1200))
+            repeat(10) { cc.onPacketSent(t0, 1200) }
+            ackFrame(l, cc, 10, t0, t0 + 50.milliseconds)
+            assertEquals(24_000L, cc.cwnd)
+        }
+    }
+
+    @Test fun theRoomForManyControllersOfOneFrameIsGivenBackAfterASmallerOne() {
+        withListener { l ->
+            val many = List(20) { NewReno(1200).also { it.onPacketSent(t0, 1200) } }
+            l.onAckFrameStart()
+            val e = CongestionEvent()
+            for (cc in many) {
+                e.kind = CongestionKind.Acked
+                e.bytes = 1200
+                e.sentTime = t0
+                e.now = t0 + 50.milliseconds
+                e.pathId = 0
+                e.cc = cc
+                l.onCongestion(e)
+            }
+            l.onAckProcessed(t0 + 50.milliseconds)
+            assertTrue(l.priorCapacityForTest >= 20, "room for the frame's 20 controllers")
+            val one = NewReno(1200)
+            one.onPacketSent(t0, 1200)
+            ackFrame(l, one, 1, t0, t0 + 60.milliseconds) // its start still sees the 20 of the frame before: kept
+            ackFrame(l, one, 0, t0, t0 + 70.milliseconds)
+            assertEquals(8, l.priorCapacityForTest, "given back after a frame of one controller")
+        }
+    }
+
     @Test fun congestionAvoidanceDoesNotGrowOnAFifthOfTheWindowUnused() {
         // congestion avoidance with 80 % of the window in flight: 12 000 bytes unused are far more than a burst, the sender is
         // application-limited (quic-go: available bytes > 3 datagrams), so the window must not grow
