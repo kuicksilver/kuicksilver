@@ -1,0 +1,21 @@
+diff --git a/kuicksilver-http2/src/jvmTest/kotlin/io/kuicksilver/http2/fuzz/WireMirror.kt b/kuicksilver-http2/src/jvmTest/kotlin/io/kuicksilver/http2/fuzz/WireMirror.kt
+--- a/kuicksilver-http2/src/jvmTest/kotlin/io/kuicksilver/http2/fuzz/WireMirror.kt
++++ b/kuicksilver-http2/src/jvmTest/kotlin/io/kuicksilver/http2/fuzz/WireMirror.kt
+@@ -155,7 +155,7 @@
+             is Frame.PushPromise -> {
+                 // section 5.1.1: the promise takes the promised stream out of idle, which closes the peer's idle streams
+                 // below it (and section 6.6: it "MUST be a valid choice for the next stream sent by the sender")
+-                if (!ours(f.promisedStreamId)) usedByPeer(f.promisedStreamId)
++                if (!ours(f.promisedStreamId)) peerUsed += f.promisedStreamId
+                 startBlock(f.streamId, f.fragment.size, f.endHeaders)
+             }
+ 
+@@ -225,7 +225,7 @@
+      * Idle to the peer (section 5.1): a stream of ours not used yet, or one of the peer's above every stream it opened or
+      * promised (those below are closed, section 5.1.1).
+      */
+-    private fun idle(id: Int): Boolean = if (ours(id)) id > lastOpened else id > peerHighest
++    private fun idle(id: Int): Boolean = if (ours(id)) id > lastOpened else id > peerHighest && id !in peerUsed
+ 
+     /**
+      * At the end of the input, with the connection still open and everything we wrote read: every SETTINGS of the peer was

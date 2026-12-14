@@ -22,7 +22,9 @@ import io.kuicksilver.http2.hpack.HpackError
  * - section 6.5.3: an ACK for every SETTINGS of the peer and none for anything else; section 6.7: a PING ACK carries the
  *   payload of a PING of the peer, in the order of the PINGs;
  * - sections 5.1 and 6.4: no HEADERS or DATA on a stream after the peer's RST_STREAM was processed (a frame of ours that
- *   was already partly written finishes) or after our own RST_STREAM; one RST_STREAM per stream of ours;
+ *   was already partly written finishes) or after our own RST_STREAM; one RST_STREAM per stream of ours; no RST_STREAM
+ *   or WINDOW_UPDATE on an idle stream; on a stream of the peer's it never used (closed by a later HEADERS or
+ *   PUSH_PROMISE of the peer's, section 5.1.1) no WINDOW_UPDATE, and a RST_STREAM only after a frame of the peer's there;
  * - section 6.8: the last stream ID of our GOAWAYs never grows, and after a GOAWAY with an error code nothing follows;
  * - section 5.1.1: a client's streams open in increasing order; section 4.2: no frame above 16 384 bytes (we never raise
  *   it and the peer cannot lower it);
@@ -66,6 +68,9 @@ internal class WireMirror(
     private var emptyInARow = 0
     private val streamsSeen = HashSet<Int>()
 
+    /** The streams the peer sent a frame on (decoded or not): a reset of ours on a closed one answers such a frame. */
+    private val peerFramedOn = HashSet<Int>()
+
     /** Why the core must have ended the connection by now; null while nothing requires it. */
     var mustBeClosed: String? = null
         private set
@@ -89,6 +94,7 @@ internal class WireMirror(
                 try {
                     peerDecoder.next()
                 } catch (e: H2StreamError) {
+                    peerFramedOn += e.streamId
                     if (blockStream >= 0 || firstPeerFrame) close("an invalid frame inside a field block or before SETTINGS")
                     null
                 } ?: continue
@@ -102,7 +108,10 @@ internal class WireMirror(
     }
 
     private fun onPeer(f: Frame) {
-        if (f.streamId != 0) streamsSeen += f.streamId
+        if (f.streamId != 0) {
+            streamsSeen += f.streamId
+            peerFramedOn += f.streamId
+        }
         if (firstPeerFrame) {
             firstPeerFrame = false
             if (f !is Frame.Settings || f.ack) return close("the peer's first frame is not SETTINGS")
@@ -139,12 +148,14 @@ internal class WireMirror(
             }
 
             is Frame.Headers -> {
-                if (!ours(f.streamId)) peerHighest = maxOf(peerHighest, f.streamId)
+                if (!ours(f.streamId)) usedByPeer(f.streamId)
                 startBlock(f.streamId, f.fragment.size, f.endHeaders)
             }
 
             is Frame.PushPromise -> {
-                promised += f.promisedStreamId
+                // section 5.1.1: the promise takes the promised stream out of idle, which closes the peer's idle streams
+                // below it (and section 6.6: it "MUST be a valid choice for the next stream sent by the sender")
+                if (!ours(f.promisedStreamId)) usedByPeer(f.promisedStreamId)
                 startBlock(f.streamId, f.fragment.size, f.endHeaders)
             }
 
@@ -198,8 +209,23 @@ internal class WireMirror(
     /** A stream identifier of ours (section 5.1.1: a client's are odd, a server's even). */
     private fun ours(id: Int): Boolean = (id and 1 == 1) == client
 
-    /** Idle to the peer (section 5.1): a stream of ours not used yet, or one of the peer's it has not opened or promised. */
-    private fun idle(id: Int): Boolean = if (ours(id)) id > lastOpened else id > peerHighest && id !in promised
+    /**
+     * The peer opened or promised stream [id], which leaves the idle state. Section 5.1.1: "A PUSH_PROMISE frame will
+     * transition the server-initiated stream identified by the Promised Stream ID field in the frame payload from "idle"
+     * to "reserved (local)" or "reserved (remote)". When a stream transitions out of the "idle" state, all streams in the
+     * "idle" state that might have been opened by the peer with a lower-valued stream identifier immediately transition
+     * to "closed"."
+     */
+    private fun usedByPeer(id: Int) {
+        peerHighest = maxOf(peerHighest, id)
+        peerUsed += id
+    }
+
+    /**
+     * Idle to the peer (section 5.1): a stream of ours not used yet, or one of the peer's above every stream it opened or
+     * promised (those below are closed, section 5.1.1).
+     */
+    private fun idle(id: Int): Boolean = if (ours(id)) id > lastOpened else id > peerHighest
 
     /**
      * At the end of the input, with the connection still open and everything we wrote read: every SETTINGS of the peer was
@@ -228,7 +254,9 @@ internal class WireMirror(
     private val endedByUs = HashSet<Int>()
     private var ourBlockEnds = false
     private var peerHighest = 0
-    private val promised = HashSet<Int>()
+
+    /** The peer's streams it opened (HEADERS) or promised (PUSH_PROMISE); the others below [peerHighest] were never used. */
+    private val peerUsed = HashSet<Int>()
     private var lastOpened = 0
     private val opened = HashSet<Int>()
 
@@ -310,14 +338,26 @@ internal class WireMirror(
 
             is Frame.WindowUpdate -> {
                 if (f.streamId != 0) {
-                    // section 5.1: never on an idle stream; section 5.4.2: nothing after our RST_STREAM
+                    // section 5.1: never on an idle stream, nor on a closed one ("An endpoint MUST NOT send frames other
+                    // than PRIORITY on a closed stream"): a stream of the peer's it never used, closed by a later one
+                    // (section 5.1.1), had nothing to credit; section 5.4.2: nothing after our RST_STREAM
                     check(!idle(f.streamId)) { "WINDOW_UPDATE on idle stream ${f.streamId}" }
+                    check(ours(f.streamId) || f.streamId in peerUsed) {
+                        "WINDOW_UPDATE on stream ${f.streamId}, which the peer never used (closed, section 5.1.1)"
+                    }
                     check(f.streamId !in resetByUs) { "WINDOW_UPDATE on stream ${f.streamId} after our RST_STREAM" }
                 }
             }
 
             is Frame.RstStream -> {
-                check(!idle(f.streamId)) { "RST_STREAM on idle stream ${f.streamId}" } // section 6.4
+                // section 6.4; a stream of the peer's below one it opened or promised is closed (section 5.1.1), and a
+                // frame of the peer's there is answered with a reset (section 6.1: DATA, STREAM_CLOSED)
+                check(!idle(f.streamId)) { "RST_STREAM on idle stream ${f.streamId}" }
+                // section 5.1, "closed": nothing but PRIORITY goes out on a stream of the peer's it never used, unless
+                // it answers a frame of the peer's there (a stream error, section 5.4.2)
+                check(ours(f.streamId) || f.streamId in peerUsed || f.streamId in peerFramedOn) {
+                    "RST_STREAM on stream ${f.streamId}, which the peer never used nor sent a frame on (closed, section 5.1.1)"
+                }
                 // the core forgets which streams it reset beyond its recently-closed list: checked while that list holds them all
                 check(f.streamId !in resetByUs || streamsSeen.size >= 200) { "a second RST_STREAM on stream ${f.streamId}" }
                 resetByUs += f.streamId

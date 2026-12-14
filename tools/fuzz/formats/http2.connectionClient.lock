@@ -1,5 +1,6 @@
 # http2.connectionClient: <input> <SHA-256 of its bytes> <SHA-256 of the operations its program decodes> (16 hex digits each);
 # written by CommittedCorpusReplayTest with KUICKSILVER_FUZZ_FORMATS=record (docs/process.md)
+kuicksilver-http2/src/jvmTest/resources/io/kuicksilver/http2/fuzz/H2ClientConnectionFuzzTestInputs/connectionClient/crash-push-closes-lower-streams	304789896f29b729	b860120511a1604c
 kuicksilver-http2/src/jvmTest/resources/io/kuicksilver/http2/fuzz/H2ClientConnectionFuzzTestInputs/connectionClient/finding-response-before-request	17fcedf92e1bf5e5	2359ca30da19d1be
 kuicksilver-http2/src/jvmTest/resources/io/kuicksilver/http2/fuzz/H2ClientConnectionFuzzTestInputs/connectionClient/interim-goaway-refused	8920a230761ac545	d39dd66c825c8442
 kuicksilver-http2/src/jvmTest/resources/io/kuicksilver/http2/fuzz/H2ClientConnectionFuzzTestInputs/connectionClient/response-with-trailers	c9652c0b72f6be47	30ac2e7b56258a1c

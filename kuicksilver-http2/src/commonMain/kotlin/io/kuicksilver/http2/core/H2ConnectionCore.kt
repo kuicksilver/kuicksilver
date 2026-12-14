@@ -363,9 +363,10 @@ internal class H2ConnectionCore(
 
     /**
      * Idle (section 5.1): never used by its initiator yet. Ours are used once their HEADERS are written: one we opened and
-     * dropped before that stays idle to the peer until a later one of ours goes out ("The first use of a new stream
-     * identifier implicitly closes all streams in the 'idle' state that might have been initiated by that peer with a
-     * lower-valued stream identifier", section 5.1.1).
+     * dropped before that stays idle to the peer until a later one of ours goes out. Section 5.1.1: "When a stream
+     * transitions out of the "idle" state, all streams in the "idle" state that might have been opened by the peer with a
+     * lower-valued stream identifier immediately transition to "closed"", and a PUSH_PROMISE takes the promised stream
+     * out of idle (to "reserved (remote)"), so [lastPeerStreamId] follows the promised streams too.
      */
     internal fun isIdle(id: Int): Boolean = if (peerInitiated(id)) id > lastPeerStreamId else id > lastLocalSent
 

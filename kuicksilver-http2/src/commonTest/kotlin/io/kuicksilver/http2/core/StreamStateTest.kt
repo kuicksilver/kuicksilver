@@ -628,6 +628,9 @@ class StreamStateTest {
         // after the acknowledgement it is a connection error (section 6.6)
         c.send(FrameEncoder.settingsAck(), FrameEncoder.pushPromise(id, 4, c.hpackOut.encode(GET), endHeaders = true))
         c.assertConnectionError(Http2ErrorCode.PROTOCOL_ERROR)
+        // the refused promise of stream 4 was never processed: the GOAWAY names the cancelled push, 2 (section 6.8: "the
+        // highest-numbered stream identifier for which the sender of the GOAWAY frame might have taken some action on")
+        assertEquals(2, c.goAway()!!.lastStreamId)
         // a server never accepts one (section 8.4)
         val s = RawH2Peer(Role.SERVER)
         s.handshake()
@@ -700,9 +703,10 @@ class StreamStateTest {
 
     /**
      * A request dropped before its HEADERS went out (the application cancelled it) stays idle to the server as long as no
-     * later stream of ours was used (RFC 9113 section 5.1.1: only "the first use of a new stream identifier implicitly
-     * closes" the idle ones below it), so a frame on it is a connection error PROTOCOL_ERROR (section 5.1), also after the
-     * core forgot the stream; once a later request was written it is closed, and a frame on it is not.
+     * later stream of ours was used (RFC 9113 section 5.1.1: only "When a stream transitions out of the "idle" state" do
+     * the idle ones below it "immediately transition to "closed""), so a frame on it is a connection error PROTOCOL_ERROR
+     * (section 5.1), also after the core forgot the stream; once a later request was written it is closed, and a frame on
+     * it is not.
      */
     @Test
     fun negative_framesOnADroppedRequestThatNeverWentOutAreOnAnIdleStream() {
