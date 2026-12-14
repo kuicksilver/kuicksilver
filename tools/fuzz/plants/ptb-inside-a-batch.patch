@@ -1,0 +1,12 @@
+diff --git a/kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/fuzz/ConnectionInvariants.kt b/kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/fuzz/ConnectionInvariants.kt
+--- a/kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/fuzz/ConnectionInvariants.kt
++++ b/kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/fuzz/ConnectionInvariants.kt
+@@ -185,7 +185,7 @@ internal class ConnectionInvariants(
+         }
+         // RFC 8899 section 3: "A PL MUST NOT send a datagram (other than a probe packet) with a size at the PL that is larger than the
+         // current PLPMTU"
+-        val sentMtu = path?.let { if (batchOf === c) batchMtu[it] else null } ?: path?.mtu
++        val sentMtu = path?.mtu
+         if (path != null && sentMtu != null && size > sentMtu) {
+             val n = (over[c] ?: 0) + 1
+             over[c] = n
