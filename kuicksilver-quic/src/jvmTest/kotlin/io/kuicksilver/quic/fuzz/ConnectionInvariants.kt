@@ -33,8 +33,8 @@ import java.util.WeakHashMap
  * The path, ECN, address, version and Stateless Reset invariants of the connection fuzzer, checked on every datagram an
  * [EndpointNet] carries and after every round ([round]). Each names the rule it enforces:
  *
- * - PMTU (RFC 8899 section 3, RFC 9000 section 14): no datagram but a PMTU probe is larger than its path's MTU, so datagrams above it
- *   never outnumber the probes sent; no datagram exceeds the peer's `max_udp_payload_size`; every path's MTU stays within 1200 and
+ * - PMTU (RFC 8899 section 3, RFC 9000 section 14): no datagram but a PMTU probe is larger than its path's MTU when it was built (the
+ *   `poll` of its batch), so datagrams above it never outnumber the probes sent; no datagram exceeds the peer's `max_udp_payload_size`; every path's MTU stays within 1200 and
  *   the configured and peer limits, and never above the largest datagram the network delivered from that side ("PMTU never above
  *   what the path delivers": an ICMP message must not raise it, section 14.2.1) unless the receiving side's program injected ACK
  *   frames (a peer acknowledging what never arrived); a client datagram carrying an Initial is at least 1200 bytes (section 14.1).
@@ -82,6 +82,19 @@ internal class ConnectionInvariants(
     private val ecnDelivered = Array(2) { LongArray(4) }
     private val lastEcnCounts = Array(2) { LongArray(3) }
     private val over = IdentityHashMap<ConnectionCore, Int>()
+
+    /**
+     * The MTU of every path of the connection whose batch [sent] sees now, as it was when that batch was built ([polled]): a Packet
+     * Too Big for an earlier datagram of the batch (EndpointNet's router answers while it carries the batch) may have lowered a path's
+     * MTU since. The rest of the batch was built, and so sent by the connection, under the PLPMTU before it, which is what RFC 8899
+     * section 3 constrains ("A PL MUST NOT send a datagram (other than a probe packet) with a size at the PL that is larger than
+     * the current PLPMTU"). The endpoint loop drains Packet Too Big messages only between flushes (after a receive batch, in the path
+     * sockets' receive loops); a flush that suspends inside a batch on a path socket that is not the accelerated one
+     * (`flushSuspending`, `sendOutWith`, `SerializedSender.send`) can see one land meanwhile, and the datagrams already built still
+     * go unchanged, as quic-go and ngtcp2 send theirs.
+     */
+    private val batchMtu = IdentityHashMap<Path, Int>()
+    private var batchOf: ConnectionCore? = null
 
     /** Per side: connection ID (hex) -> local sockets it went out from; the client's -> server addresses it went to. */
     private val dcidSockets = Array(2) { HashMap<String, HashSet<Int>>() }
@@ -143,6 +156,15 @@ internal class ConnectionInvariants(
 
     // ---- datagrams ----
 
+    override fun polled(
+        side: Int,
+        c: ConnectionCore,
+    ) {
+        batchMtu.clear()
+        batchOf = c
+        for (p in c.paths.all) batchMtu[p] = p.mtu
+    }
+
     override fun sent(
         side: Int,
         c: ConnectionCore,
@@ -167,14 +189,15 @@ internal class ConnectionInvariants(
         }
         // RFC 8899 section 3: "A PL MUST NOT send a datagram (other than a probe packet) with a size at the PL that is larger than the
         // current PLPMTU"
-        if (path != null && size > path.mtu) {
+        val sentMtu = path?.let { if (batchOf === c) batchMtu[it] else null } ?: path?.mtu
+        if (path != null && sentMtu != null && size > sentMtu) {
             val n = (over[c] ?: 0) + 1
             over[c] = n
             if (n > c.pmtudProbesSentForTest) {
                 fail(
                     "${name(
                         side,
-                    )} sent $n datagrams above their path's MTU (this one $size > ${path.mtu}) but only ${c.pmtudProbesSentForTest} probes",
+                    )} sent $n datagrams above their path's MTU (this one $size > $sentMtu) but only ${c.pmtudProbesSentForTest} probes",
                 )
             }
         }

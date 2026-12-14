@@ -97,6 +97,17 @@ internal class EndpointNet(
 ) {
     /** Hooks for the invariants: every datagram sent, delivered, dropped by the link, every stateless answer. */
     interface Observer {
+        /**
+         * [c] of [side] just built a batch in one `poll`, which [sent] sees datagram by datagram next. A router's Packet Too Big for one
+         * of them reaches [c] at once, while the rest are still carried ([send]); the rest were built under what [c] knew before it,
+         * and that is what they are judged by (an endpoint loop reads such a message only between flushes, or while a flush waits
+         * for a path socket inside a batch).
+         */
+        fun polled(
+            side: Int,
+            c: ConnectionCore,
+        ) {}
+
         /** [side] (0 client, 1 server) sent [f] on its socket [socket] from connection [c]. */
         fun sent(
             side: Int,
@@ -418,6 +429,7 @@ internal class EndpointNet(
     ): Int {
         batch.clear()
         val n = c.poll(batch, now)
+        if (n > 0) observer.polled(side, c)
         for (i in 0 until n) {
             val bytes = batch.buffer(i).toByteArray(batch.length(i))
             val socket = batch.path(i)
