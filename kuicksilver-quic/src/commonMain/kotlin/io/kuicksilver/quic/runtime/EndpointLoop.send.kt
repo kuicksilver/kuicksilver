@@ -23,6 +23,7 @@ import io.kuicksilver.quic.core.earliestDeadlineName
 import io.kuicksilver.quic.core.failInternal
 import io.kuicksilver.quic.core.idleDeadline
 import io.kuicksilver.quic.core.onEmsgsize
+import io.kuicksilver.quic.core.releaseCryptoIfDraining
 import io.kuicksilver.quic.emit
 import io.kuicksilver.quic.ipFamilyOf
 import io.kuicksilver.quic.runtime.EndpointLoop.Companion.FLUSH_ROUNDS
@@ -351,6 +352,10 @@ private inline fun EndpointLoop.flushBody(
                         c.dueRoundsUnsent = 0
                     }
                     rt.drainEvents()
+                    // a poll that drained the connection (a held CONNECTION_CLOSE replayed with keys TLS installed in it) left its
+                    // keys for after the events: they go now, not at a later poll the draining period may never bring
+                    // (RFC 9000 section 10.2.2)
+                    if (c.state == ConnectionState.Draining) c.releaseCryptoIfDraining()
                     rt.tick()
                 } catch (e: Throwable) {
                     // our own cancellation goes on; a CancellationException out of a callback is that connection's failure

@@ -1,5 +1,6 @@
 # quic.connectionTls: <input> <SHA-256 of its bytes> <SHA-256 of the operations its program decodes> (16 hex digits each);
 # written by CommittedCorpusReplayTest with KUICKSILVER_FUZZ_FORMATS=record (docs/process.md)
+kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionTls/crash-close-replayed-in-poll	725ce94bdf927560	eb8ad540efef8d54
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionTls/crash-ecn-caps-of-another-client-socket	d4acc959dea165a8	e67fa4cbbecc935b
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionTls/crash-preferred-move-reuses-original-cid	c5494c0d2498c8a9	3b5dcfec88567169
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionTls/crash-reset-final-size-beyond-window	864bbe63d7984a55	9713c0e6bd02b888
