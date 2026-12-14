@@ -75,7 +75,7 @@ class ConnectUdpFuzzTest {
                 }
 
                 else -> {
-                    fail("the expansion $e of $template does not match its own path template: $m")
+                    fail("the expansion ${e.pathAndQuery} of $template does not match its own path template: $m")
                 }
             }
         }

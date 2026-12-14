@@ -40,7 +40,8 @@ internal class ExpandedTarget(
  * A client parses the absolute template it was configured with ([parseAbsolute]) and expands it. A server parses its path
  * and query template ([parsePath]) and matches requests against it, which needs a template a path can be read back from
  * without guessing: each variable once, a simple expression with one variable, and after an expression either the end, a
- * `{&...}` expression or a literal whose first character no expanded value can contain.
+ * `{&...}` expression or a literal whose first character no expanded value can contain and that does not read as a
+ * `name=value` pair of the query expressions before it.
  */
 internal class UdpUriTemplate private constructor(
     /** The template as configured. */
@@ -287,10 +288,44 @@ internal class UdpUriTemplate private constructor(
                         require(!isUnreserved(c) && c != '%' && c != '=') {
                             "the literal after an expression must start with a character no value can contain, not '$c'"
                         }
+                        requireNotAPair(parts, i, next.text)
                     }
                 }
             }
             return UdpUriTemplate(text, null, null, parts)
+        }
+
+        /**
+         * The [literal] after the run of expressions ending at part [last] must not read as one of their `name=value`
+         * pairs: [matchQuery] takes a `&name=` (or, for a `{?...}` that took nothing yet, a `?name=`) of the variables
+         * after the last one it took, wherever it stands, so an expression whose variables were left undefined (RFC 6570
+         * section 3.2.1) would take the literal as its value. Only target_host and target_port are defined when a client
+         * expands: an expression past the last of them can still take the literal, and one that holds a target ends the
+         * run (the expressions before it stop at its first pair).
+         */
+        private fun requireNotAPair(
+            parts: List<Part>,
+            last: Int,
+            literal: String,
+        ) {
+            val sep = literal.first()
+            val eq = literal.indexOf('=')
+            if ((sep != '&' && sep != '?') || eq < 0) return
+            val name = literal.substring(1, eq)
+            var j = last
+            while (j >= 0) {
+                val e = parts[j] as? Part.Expression ?: break
+                if (e.op == null) break
+                val lastDefined = e.vars.indexOfLast { it == TARGET_HOST || it == TARGET_PORT }
+                val next = lastDefined + 1
+                val wantSep = if (next == 0 && e.op == '?') '?' else '&'
+                require(sep != wantSep || name !in e.vars.subList(next, e.vars.size)) {
+                    "the literal '$literal' reads as a pair of {${e.op}${e.vars.joinToString(",")}} before it, " +
+                        "so a request cannot be read back"
+                }
+                if (lastDefined >= 0) break
+                j--
+            }
         }
 
         private fun checkCharacters(text: String) {
