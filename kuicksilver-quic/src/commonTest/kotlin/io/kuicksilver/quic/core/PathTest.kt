@@ -3657,7 +3657,9 @@ class PathTest {
         p.use { _ ->
             val s = waitingRevert(p)
             val a = s.paths.active
-            val left = s.activeDcidSeq
+            // the ID of ours the client used on the path the connection left (the client's ID on the path now active is not known)
+            val left = a.waitDcidSeq
+            assertTrue(left >= 0)
             repeat(2) {
                 s.rxDcidSeq = left + 1
                 s.onPathPacket(a.socket, a.remote, 1_000_000L + it, true, 1200)

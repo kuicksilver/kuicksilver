@@ -1,8 +1,7 @@
 diff --git a/kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/fuzz/ConnectionInvariants.kt b/kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/fuzz/ConnectionInvariants.kt
-index b1effd273..8beac001e 100644
 --- a/kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/fuzz/ConnectionInvariants.kt
 +++ b/kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/fuzz/ConnectionInvariants.kt
-@@ -402,7 +402,7 @@ internal class ConnectionInvariants(
+@@ -412,7 +412,7 @@ internal class ConnectionInvariants(
          if (TRACE) println("t=${net.now} ${name(side)} gets ${f.from}->${f.to} ${size}B ${f.ecn}")
          if (side == 1) {
              receivedFrom[f.from] = (receivedFrom[f.from] ?: 0L) + size
@@ -10,4 +9,4 @@ index b1effd273..8beac001e 100644
 +            serverCid(f)?.let { ours ->
                  oursFrom.getOrPut(f.from to f.to) { HashSet() } += ours
                  lastOursFrom[f.from to f.to] = ours
-             }
+                 // the client changed to another ID of ours where the server's latest ID goes: one more that may show there
