@@ -1,0 +1,12 @@
+diff --git a/kuicksilver-http3/src/commonMain/kotlin/io/kuicksilver/http3/message/UdpUriTemplate.kt b/kuicksilver-http3/src/commonMain/kotlin/io/kuicksilver/http3/message/UdpUriTemplate.kt
+index 9060e21..4965c20 100644
+--- a/kuicksilver-http3/src/commonMain/kotlin/io/kuicksilver/http3/message/UdpUriTemplate.kt
++++ b/kuicksilver-http3/src/commonMain/kotlin/io/kuicksilver/http3/message/UdpUriTemplate.kt
+@@ -288,7 +288,6 @@ internal class UdpUriTemplate private constructor(
+                         require(!isUnreserved(c) && c != '%' && c != '=') {
+                             "the literal after an expression must start with a character no value can contain, not '$c'"
+                         }
+-                        requireNotAPair(parts, i, next.text)
+                     }
+                 }
+             }
