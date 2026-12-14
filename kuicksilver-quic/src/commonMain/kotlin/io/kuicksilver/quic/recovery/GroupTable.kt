@@ -1,0 +1,127 @@
+// Copyright 2026 The Kuicksilver Authors
+// SPDX-License-Identifier: Apache-2.0
+package io.kuicksilver.quic.recovery
+
+/**
+ * Dense ids `0 until size` for (int key, object) pairs, the object compared by identity: open addressing with linear probing,
+ * kept at most half full, cleared in O(size) (only the slots it used). Loss detection groups the lost packets of one detection by
+ * path and congestion controller with it, the connection's listener its controllers of one ACK frame, ECN its paths: a peer that
+ * keeps changing its address makes any number of controllers and paths (RFC 9000 section 9.4), so a scan of the ones seen so far
+ * per packet would cost the square of them. Nothing is allocated once the arrays hold the most pairs seen.
+ *
+ * The object's identity hash ([identityHash]) spreads the pairs of one key, never its `hashCode`: an application's controller
+ * may base that on state its events change between two lookups of one ACK frame (it would get a second id), compute it slowly or
+ * throw from it. Colliding identity hashes only make the probes longer, never a wrong id.
+ */
+internal class GroupTable(
+    initialIds: Int = 8,
+) {
+    private var slots = IntArray(slotsFor(initialIds)) // id + 1 of the pair in each slot, 0: empty
+    private var keys = IntArray(initialIds)
+    private var objects = arrayOfNulls<Any>(initialIds)
+    private var slotOf = IntArray(initialIds)
+
+    /** The pairs given an id since the last [clear]. */
+    var size: Int = 0
+        private set
+
+    /** Whether the last [idOf] gave a new id. */
+    var lastWasNew: Boolean = false
+        private set
+
+    /** Slots examined by [idOf] since the table was made, for the complexity tests. */
+    internal var probesForTest: Long = 0
+
+    /** The id of ([key], [obj]): the existing one, or the next one (then [lastWasNew]). */
+    fun idOf(
+        key: Int,
+        obj: Any?,
+    ): Int {
+        if (2 * (size + 1) > slots.size) grow()
+        val mask = slots.size - 1
+        var i = hash(key, obj) and mask
+        while (true) {
+            probesForTest++
+            val s = slots[i]
+            if (s == 0) break
+            val id = s - 1
+            if (keys[id] == key && objects[id] === obj) {
+                lastWasNew = false
+                return id
+            }
+            i = (i + 1) and mask
+        }
+        val id = size++
+        if (id == keys.size) {
+            val n = maxOf(4, id * 2)
+            keys = keys.copyOf(n)
+            objects = objects.copyOf(n)
+            slotOf = slotOf.copyOf(n)
+        }
+        keys[id] = key
+        objects[id] = obj
+        slotOf[id] = i
+        slots[i] = id + 1
+        lastWasNew = true
+        return id
+    }
+
+    fun key(id: Int): Int = keys[id]
+
+    fun obj(id: Int): Any? = objects[id]
+
+    /** Forgets every pair (and the references to their objects). */
+    fun clear() {
+        for (id in 0 until size) {
+            slots[slotOf[id]] = 0
+            objects[id] = null
+        }
+        size = 0
+    }
+
+    /** Gives back the room above [ids] pairs (empty first). */
+    fun shrink(ids: Int) {
+        clear()
+        if (keys.size <= ids) return
+        slots = IntArray(slotsFor(ids))
+        keys = IntArray(ids)
+        objects = arrayOfNulls(ids)
+        slotOf = IntArray(ids)
+    }
+
+    /** The capacity of the id arrays, for the tests. */
+    internal val capacityForTest: Int get() = keys.size
+
+    private fun grow() {
+        slots = IntArray(slots.size * 2)
+        val mask = slots.size - 1
+        for (id in 0 until size) {
+            var i = hash(keys[id], objects[id]) and mask
+            while (slots[i] != 0) i = (i + 1) and mask
+            slots[i] = id + 1
+            slotOf[id] = i
+        }
+    }
+
+    private companion object {
+        fun slotsFor(ids: Int): Int {
+            var n = 16
+            while (n < 2 * ids) n *= 2
+            return n
+        }
+
+        /** murmur3's 32-bit finalizer over the key and the object's identity hash. */
+        fun hash(
+            key: Int,
+            obj: Any?,
+        ): Int {
+            var h = key * -0x61c88647 + (if (obj == null) 0 else identityHash(obj))
+            h = h xor (h ushr 16)
+            h *= -0x7a143595
+            h = h xor (h ushr 13)
+            h *= -0x3d4d51cb
+            h = h xor (h ushr 16)
+            return h
+        }
+    }
+}
