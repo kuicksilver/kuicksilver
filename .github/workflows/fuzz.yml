@@ -285,6 +285,13 @@ jobs:
         run: |
           found=$(find "build/fuzz-campaign/crashes/$TARGET" -type f \( -name 'crash-*' -o -name 'timeout-*' -o -name 'oom-*' -o -name 'leak-*' \) 2>/dev/null || true)
           if [ -n "$found" ]; then
+            # the kind of each finding only, never the input, the message or a stack (SECURITY.md): enough to tell a
+            # timeout, an OOM or a crash of the runner's environment from an exception of the code under test
+            for log in build/fuzz-campaign/logs/"$TARGET"-*.log; do
+              [ -f "$log" ] || continue
+              kind=$(grep -m1 -oE '== Java Exception: [A-Za-z0-9_.$]+|ERROR: libFuzzer: [a-z-]+|ERROR: [A-Za-z]+Sanitizer: [a-z-]+|FuzzerSecurityIssue[A-Za-z]+' "$log" || true)
+              [ -z "$kind" ] || echo "$TARGET: finding kind in ${log##*/}: $kind"
+            done
             echo "::error::$TARGET: finding(s) $(echo "$found" | xargs -n1 basename 2>/dev/null | tr '\n' ' '); the reproducer is not uploaded (SECURITY.md: findings stay private until fixed). Reproduce locally with tools/fuzz/campaign.sh run --targets $TARGET"
             exit 1
           fi
