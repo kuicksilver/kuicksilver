@@ -109,6 +109,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   malformed blob does, instead of an IllegalArgumentException on resumption.
 - Native: the QUIC TLS callbacks no longer do pointer arithmetic on a CRYPTO buffer that does not exist yet (undefined
   behaviour in C; nothing was read through the pointer), which stopped every scheduled fuzzing run of the `ksl` parsers.
+- Fuzzing: the wire oracle of the stateful HTTP/2 fuzz targets takes the promised stream of a server's PUSH_PROMISE out
+  of idle, which closes the server's lower idle streams (RFC 9113 section 5.1.1), so the client's RST_STREAM that answers
+  a frame on one of them (section 6.1) is no longer reported as a reset of an idle stream; it also rejects a WINDOW_UPDATE
+  on a peer stream that was never used, and a RST_STREAM there that answers no frame of the peer's. The library's
+  behaviour was already correct.
 - Release and gate tooling: `local-release.sh` also refuses a tree whose `samples/http3-server` or
   `samples/webtransport-chat` snapshot fallback, or that of any other build file, is not the version's line. The
   planted-bug controls of the HTTP/1.1 and HTTP/3 fuzz targets match the code again (two anchors had drifted, so they
