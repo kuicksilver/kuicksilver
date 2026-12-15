@@ -326,7 +326,7 @@ class ClientPoolTest {
                     assertEquals(emptyList(), inner.get(AltSvcStore.originOf(io.ktor.http.Url(url))), "no Alt-Svc learned")
                 }
                 assertEquals(1, warned.load(), lastWarning.load())
-                assertTrue("over TCP without Alt-Svc" in lastWarning.load(), lastWarning.load())
+                assertTrue("without Alt-Svc (over TCP" in lastWarning.load(), lastWarning.load())
                 testClient(Http3Discovery.H3Only, engine = {
                     network { networkId = { "wifi" } }
                     http3 { altSvcStore = store }

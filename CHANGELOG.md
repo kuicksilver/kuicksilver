@@ -147,8 +147,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   kept. Every request and WebTransport session now looks at the network first (before, a TCP-only or proxied request and
   a WebTransport session did not); a `networkId` that throws fails no TCP-only or proxied request but is logged once per
   5 minutes (an HTTP/3 request and a WebTransport session fail on it, as HTTP/3 requests already did); an `AltSvcStore`
-  that throws while the network is recorded sends `Auto` and `Preferred` requests over TCP without Alt-Svc
-  (`ProtocolReason.AltSvcStoreFailed`, logged once per 5 minutes) until it works, and fails `H3Only` requests and
+  that throws while the network is recorded sends `Auto` and `Preferred` requests on without Alt-Svc, neither used nor
+  learned (over TCP; `Auto` through the origin's HTTPS records when they are looked up, so an ECH-reliant origin keeps
+  ECH; `ProtocolReason.AltSvcStoreFailed`, logged once per 5 minutes) until it works, and fails `H3Only` requests and
   WebTransport sessions; and with the networks `http3 { migration }` follows the first request may wait up to 200 ms for
   the first network after the engine starts, as HTTP/3 requests already did. The Alt-Svc `ma` freshness stays on the
   wall clock, which a stored entry needs across restarts, and ktor-network's kept name lookups (on the JVM and Android
@@ -595,6 +596,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   its frames follow: they are discarded like every late frame on a stream we reset (RFC 9113 section 5.4.2: a
   `RST_STREAM` is the last frame an endpoint sends on a stream). The peer's reset used to make the core forget that it
   had reset the stream, and the next frame on it was answered with `RST_STREAM` `STREAM_CLOSED`.
+- Client: with `network { httpsRecords }`, an `Auto` https request that goes over TCP alone (`http3 { enabled = false }`
+  or the `http3 { allowed }` kill switch) now resolves the origin's HTTPS records first and connects to their TCP
+  endpoints, as RFC 9460 section 3 has it; with ECH from the records no ClientHello goes out before that resolution (RFC
+  9848 section 5.3, MUST), and an origin whose every endpoint has `ech` is never reached without it (section 5.1). Before,
+  these requests went to the origin's addresses without asking for the records, so its name went out in clear SNI.
 
 ## [0.3.0-rc1] - 2026-12-08
 

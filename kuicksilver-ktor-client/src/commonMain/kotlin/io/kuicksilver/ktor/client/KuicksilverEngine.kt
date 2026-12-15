@@ -829,12 +829,30 @@ internal class KuicksilverEngine(
                     else -> ProtocolReason.NotSecure
                 }
             // the kill switch turns HTTP/3 off, not HTTP/2: the TCP path still offers h2
-            // no Alt-Svc is used or learned through a proxy
-            val r = tcp(data, callContext, reason, d, dns = upgradeDns ?: config.newRequestDns(events.dnsObserver(data)), proxy = proxy)
-            // switched off, Auto keeps learning Alt-Svc, so switching back needs no warm-up
-            if (disabled && proxy == null && config.http3.discovery == Http3Discovery.Auto) {
-                learnAltSvc(url, r, verifiedTls = true)
+            // no Alt-Svc is used or learned through a proxy; switched off, Auto keeps learning it, so switching back needs no
+            // warm-up (not while the store is behind: learnAltSvc)
+            val learn = disabled && proxy == null && config.http3.discovery == Http3Discovery.Auto
+            // Auto resolves the origin's HTTPS records over TCP alone too (RFC 9460 section 3: their TCP endpoints; RFC 9848
+            // section 5.3, MUST: no ClientHello before the resolution, and section 5.1: an SVCB-reliant request keeps ECH);
+            // never through a proxy (section 3.2)
+            if (proxy == null && url.protocol.isSecure() && config.http3.discovery == Http3Discovery.Auto && records != null &&
+                hasHttpsRecords(url.host)
+            ) {
+                return autoWithRecords(
+                    data,
+                    callContext,
+                    data.attributes.contains(WEBSOCKETS_KEY),
+                    seen.networkOrThrow(),
+                    d,
+                    records,
+                    alt = null,
+                    quic = false,
+                    learn = learn,
+                    reason = reason,
+                )
             }
+            val r = tcp(data, callContext, reason, d, dns = upgradeDns ?: config.newRequestDns(events.dnsObserver(data)), proxy = proxy)
+            if (learn) learnAltSvc(url, r, verifiedTls = true)
             return r
         }
         // the HTTP/3 paths below connect directly: a proxy that carries HTTP/3 (CONNECT-UDP) needs a path through it first,
@@ -843,8 +861,23 @@ internal class KuicksilverEngine(
         val target = H3Target(url.host, url.host, url.port)
         val webSocket = data.attributes.contains(WEBSOCKETS_KEY)
         // an Alt-Svc store that did not take the network change: Alt-Svc is neither used nor learned until it does (RFC
-        // 7838 section 2.2 needs the store's entries partitioned by network), so the request goes over TCP; H3Only fails
+        // 7838 section 2.2 needs the store's entries partitioned by network), so the request goes on without it: Auto
+        // through the origin's HTTPS records when they are looked up (RFC 9848 section 5.3: no ClientHello before them),
+        // else over TCP; H3Only fails
         if (seen.exceptionOrNull() is AltSvcStoreBehindException && config.http3.discovery != Http3Discovery.H3Only) {
+            if (config.http3.discovery == Http3Discovery.Auto && records != null && hasHttpsRecords(url.host)) {
+                return autoWithRecords(
+                    data,
+                    callContext,
+                    webSocket,
+                    seen.networkOrThrow(),
+                    d,
+                    records,
+                    alt = null,
+                    learn = false,
+                    reason = ProtocolReason.AltSvcStoreFailed,
+                )
+            }
             return tcp(
                 data,
                 callContext,
@@ -895,11 +928,13 @@ internal class KuicksilverEngine(
      * looked at the network; a TCP-only or proxied request, CONNECT-UDP included, did not): a throwing `networkId` or
      * [AltSvcStore] fails no request here; it is logged (Warn, at most once per 5 minutes). A throwing `networkId` leaves what
      * the engine keeps per network as it was (no network was read); a throwing store still lets a change clear what the engine
-     * keeps itself, and the store is brought up to date at the next check. The HTTP/3 paths and the HTTPS record upgrade go on its
-     * result (one reading of the network per request, taken before the proxy lookup: a change during the rest of the request
-     * is the next request's): a throwing `networkId` fails them, as before; a store that is behind
-     * ([AltSvcStoreBehindException]) sends an `Auto` or `Preferred` request over TCP without Alt-Svc
-     * ([ProtocolReason.AltSvcStoreFailed]) and fails an `H3Only` one. With the networks `http3 { migration }`
+     * keeps itself, and the store is brought up to date at the next check. The HTTP/3 paths, the HTTPS record upgrade and an
+     * `Auto` request through the origin's HTTPS records (over TCP alone too) go on its result (one reading of the network per
+     * request, taken before the proxy lookup: a change during the rest of the request is the next request's): a throwing
+     * `networkId` fails them (the records must not be the old network's, RFC 9460 section 12); a store that is behind
+     * ([AltSvcStoreBehindException]) sends an `Auto` or `Preferred` request on without Alt-Svc
+     * ([ProtocolReason.AltSvcStoreFailed]): `Auto` through the origin's HTTPS records when they are looked up, else over
+     * TCP; it fails an `H3Only` one. With the networks `http3 { migration }`
      * follows, the first request waits for the first network at most [FIRST_NETWORK_WAIT] after the engine started, as
      * every HTTP/3 request does.
      */
@@ -913,11 +948,12 @@ internal class KuicksilverEngine(
                 events.logger.log(
                     LogLevel.Warn,
                     if (e is AltSvcStoreBehindException) {
-                        "the network could not be checked: the Alt-Svc store threw while it was recorded; requests go " +
-                            "over TCP without Alt-Svc until it works (an H3Only request fails); reported at most once per 5 minutes"
+                        "the network could not be checked: the Alt-Svc store threw while it was recorded; requests go on " +
+                            "without Alt-Svc (over TCP, or to the endpoints of HTTPS records) until it works (an H3Only request " +
+                            "fails); reported at most once per 5 minutes"
                     } else {
-                        "the network could not be checked: networkId threw; a request over TCP goes on, one over HTTP/3 " +
-                            "fails; reported at most once per 5 minutes"
+                        "the network could not be checked: networkId threw; a request over TCP goes on, one over HTTP/3 or " +
+                            "through HTTPS records fails; reported at most once per 5 minutes"
                     },
                     e,
                 )
@@ -1733,6 +1769,12 @@ internal class KuicksilverEngine(
         d: ProtocolDiagnostics,
         records: HttpsRecords,
         alt: AltSvcEntry?,
+        // false: TCP alone (HTTP/3 off or switched off), the records' QUIC-only endpoints skipped
+        quic: Boolean = true,
+        // false: the responses' Alt-Svc is not learned
+        learn: Boolean = true,
+        // the reason of the non-SVCB connection to the origin; null: NoAlternative (WebSocket after an alternative)
+        reason: ProtocolReason? = null,
     ): HttpResponseData {
         val url = data.url
         val dns = config.newRequestDns(events.dnsObserver(data))
@@ -1784,7 +1826,9 @@ internal class KuicksilverEngine(
                 attempts += Attempt(e, firstTcp.takeIf { i == 0 }, toOrigin, altSvc = true, fromRecords = false)
             }
         }
-        for (e in originEndpoints) attempts += Attempt(e.takeIf { it.quic }, e.takeIf { it.tcp }, false, altSvc = false, fromRecords = true)
+        for (e in originEndpoints) {
+            attempts += Attempt(e.takeIf { quic && it.quic }, e.takeIf { it.tcp }, false, altSvc = false, fromRecords = true)
+        }
         val triedQuic = HashSet<String>()
         val triedTcp = HashSet<String>()
         // one ECH route per endpoint with `ech` (RFC 9848), shared by its QUIC and TCP sides: one retry for both
@@ -1812,7 +1856,7 @@ internal class KuicksilverEngine(
             if (tcpDns != null) triedTcp += tcpKey!!
             try {
                 val r = attempt(a, h3t, tcpDns, data, callContext, network, d, dns, webSocket, altAuthority)
-                learnAltSvc(url, r, verifiedTls = true)
+                if (learn) learnAltSvc(url, r, verifiedTls = true)
                 // a 421 from an Alt-Svc alternative removes it (RFC 7838 section 6); the request goes on without it
                 if (!a.altSvc || alt == null || r.statusCode.value != 421 || r.version != HttpProtocolVersion.HTTP_3_0) return r
                 r.drop(data)
@@ -1842,11 +1886,15 @@ internal class KuicksilverEngine(
             tcp(
                 data,
                 callContext,
-                if (alt != null && webSocket && !misdirected) ProtocolReason.WebSocket else ProtocolReason.NoAlternative,
+                when {
+                    alt != null && webSocket && !misdirected -> ProtocolReason.WebSocket
+                    reason != null -> reason
+                    else -> ProtocolReason.NoAlternative
+                },
                 d,
                 dns = dns,
             ) { if (misdirected && d.fallback != FallbackReason.H2Refused) d.fallback = FallbackReason.MisdirectedRequest }
-        learnAltSvc(url, r, verifiedTls = true)
+        if (learn) learnAltSvc(url, r, verifiedTls = true)
         return r
     }
 

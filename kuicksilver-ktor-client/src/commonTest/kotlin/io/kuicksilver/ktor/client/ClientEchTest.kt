@@ -632,6 +632,58 @@ class ClientEchTest {
         }
 
     /**
+     * RFC 9848 sections 5.1 and 5.3 on the `Auto` paths that go over TCP alone: an Alt-Svc store that is behind, the
+     * `http3 { allowed }` kill switch and `http3 { enabled = false }`. Each still resolves the origin's HTTPS records
+     * before any ClientHello, and an SVCB-reliant request (every endpoint has `ech`) never goes to the origin without ECH:
+     * before, these paths sent the origin's name in a ClientHello without ECH and never asked for the records.
+     */
+    @Test fun negative_aTcpOnlyAutoPathResolvesTheRecordsAndKeepsEch() =
+        clientTest {
+            val names = Names()
+            val (server, port) = echServer(null, names)
+            try {
+                val name = "_$port._https.server.test"
+                val resolver: suspend (String, Int) -> List<TcpAddress> = { h, p -> if (h == "gone.test") emptyList() else loopback(h, p) }
+                val inner = InMemoryAltSvcStore()
+                val throwing =
+                    object : AltSvcStore by inner {
+                        override var networkId: String?
+                            get() = inner.networkId
+                            set(_) = error("store unavailable")
+                    }
+                val paths: List<Pair<String, KuicksilverEngineConfig.() -> Unit>> =
+                    listOf(
+                        "store behind" to {
+                            network { networkId = { "wifi" } }
+                            http3 { altSvcStore = throwing }
+                        },
+                        "kill switch" to { http3 { allowed = { false } } },
+                        "HTTP/3 off" to { http3 { enabled = false } },
+                    )
+                for ((path, more) in paths) {
+                    val asked = AtomicInt(0)
+                    val source =
+                        HttpsRecordsForTest { n ->
+                            asked.incrementAndFetch()
+                            if (n == name) listOf(record(name, "gone.test", "http/1.1", ech = listA.bytes)) else emptyList()
+                        }
+                    testClient(Http3Discovery.Auto, engine = {
+                        resolverForTest = resolver
+                        connectTimeout = 20.seconds
+                        network { httpsRecords = source }
+                        more()
+                    }).use { c ->
+                        assertFailsWith<Throwable>(path) { c.get("https://server.test:$port/") }
+                    }
+                    assertTrue(asked.load() >= 1, "$path: the records were not asked for")
+                }
+                assertEquals(emptyList(), names.all(), "a TCP-only path reached the origin without ECH")
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    /**
      * Routes of HTTPS record endpoints: the QUIC and TCP sides of one record share one (one retry for both), but two records
      * for the same host and port with different `ech` values each offer their own configuration.
      */
