@@ -416,11 +416,17 @@ internal fun ConnectionCore.admitsPacketFrom(
     datagramBytes: Int,
 ): Boolean {
     if (role != TlsRole.Server || state == io.kuicksilver.quic.ConnectionState.Closing) return true
-    if (socket == paths.active.socket && paths.active.isRemote(from)) return true
-    if (paths.byRemote(socket, from) != null) return true
-    if (admitNewPath(socket, from, pn, datagramBytes)) return true
-    newPathsRefused++
-    return false
+    val admitted =
+        (socket == paths.active.socket && paths.active.isRemote(from)) || paths.byRemote(socket, from) != null ||
+            admitNewPath(socket, from, pn, datagramBytes)
+    if (!admitted) {
+        newPathsRefused++
+        return false
+    }
+    admittedPn = pn
+    admittedSocket = socket
+    admittedFrom = from
+    return true
 }
 
 /**
@@ -441,7 +447,14 @@ private fun ConnectionCore.pathOfPacket(
         receiver.markDatagramCredited()
         return p
     }
-    if (!admitsPacketFrom(socket, from, receiver.packetNumber, receiver.datagramCredit)) return null
+    val pn = receiver.packetNumber
+    if (pn >= 0 && pn == admittedPn && socket == admittedSocket && from == admittedFrom) {
+        // the gate admitted this packet already: its path is made again without the budget or the slot rule refusing it, so the
+        // PATH_CHALLENGE it carries is answered (RFC 9000 section 8.2.2) and the packet is not counted as refused
+        admitNewPath(socket, from, pn, receiver.datagramCredit, readmitted = true)
+    } else if (!admitsPacketFrom(socket, from, pn, receiver.datagramCredit)) {
+        return null
+    }
     return paths.byRemote(socket, from)
 }
 
@@ -451,26 +464,30 @@ private fun ConnectionCore.probeCutoff(): TimeMark = now - maxOf(pto() * 3, PATH
 /**
  * [admitsPacketFrom] for an address no path has: makes its path, or false when no slot may be freed ("path_limit") or the budget of new
  * paths is spent ("migration_rate", [PathBudget]: `QuicLimits.newPathBurst` at once, `newPathsPerSecond` after, the last token only
- * once the active path was quiet for a PTO; the first path on the preferred socket has its own).
+ * once the active path was quiet for a PTO; the first path on the preferred socket has its own). [readmitted]: the gate admitted the
+ * packet being processed already and a frame of it removed its path since ([pathOfPacket]): made again without either rule.
  */
 private fun ConnectionCore.admitNewPath(
     socket: PathId,
     from: InetSocketAddress,
     pn: Long,
     datagramBytes: Int,
+    readmitted: Boolean = false,
 ): Boolean {
     val full = paths.isFull
     val cutoff = if (pn > largestNonProbingPn) TimeMark.NEVER else probeCutoff()
-    if (full && paths.victim(cutoff) == null) {
-        lastRefusal = REFUSED_PATH_LIMIT
-        return false
-    }
-    val budget = pathBudget ?: PathBudget(config.limits.newPathBurst, config.limits.newPathsPerSecond, now).also { pathBudget = it }
-    if (socket == io.kuicksilver.quic.PREFERRED_SOCKET && !budget.preferredSpent) {
-        budget.preferredSpent = true
-    } else if (!budget.take(now, activeQuiet = now - lastReceivedOnActivePath >= pto())) {
-        lastRefusal = REFUSED_MIGRATION_RATE
-        return false
+    if (!readmitted) {
+        if (full && paths.victim(cutoff) == null) {
+            lastRefusal = REFUSED_PATH_LIMIT
+            return false
+        }
+        val budget = pathBudget ?: PathBudget(config.limits.newPathBurst, config.limits.newPathsPerSecond, now).also { pathBudget = it }
+        if (socket == io.kuicksilver.quic.PREFERRED_SOCKET && !budget.preferredSpent) {
+            budget.preferredSpent = true
+        } else if (!budget.take(now, activeQuiet = now - lastReceivedOnActivePath >= pto())) {
+            lastRefusal = REFUSED_MIGRATION_RATE
+            return false
+        }
     }
     val p: Path
     if (!full) {

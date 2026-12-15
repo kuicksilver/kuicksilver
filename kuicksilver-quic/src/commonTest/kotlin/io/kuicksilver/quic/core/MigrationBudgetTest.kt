@@ -182,6 +182,34 @@ class MigrationBudgetTest {
     }
 
     /**
+     * A packet the gate admitted whose path an earlier frame of it removed (an acknowledgement that settles a handshake-time candidate
+     * drops the candidate's path, which held the address): its PATH_CHALLENGE still gets its path back and its answer there (RFC 9000
+     * section 8.2.2), with the budget spent and nothing more taken from it, and the packet is not counted as refused.
+     */
+    @Test fun aChallengeAfterAFrameRemovedItsPathIsAnsweredWithoutTheGateAgain() {
+        val (p, _) = connected()
+        p.use { _ ->
+            val s = p.server.connections().single()
+            val socket = s.paths.active.socket
+            assertTrue(s.pathChallenge(1L, socket, fifth, 1200), "a path for the address")
+            s.paths.takeResponseFor(assertNotNull(s.paths.byRemote(socket, fifth)))
+            val pn = s.largestNonProbingPn
+            assertTrue(s.admitsPacketFrom(socket, fifth, pn, 1200), "the next packet from there: its path exists")
+            s.receiver.packetNumber = pn
+            s.paths.remove(assertNotNull(s.paths.byRemote(socket, fifth))) // a frame before the challenge removed it
+            val budget = assertNotNull(s.pathBudget)
+            while (budget.take(s.now, activeQuiet = true)) {}
+            val refused = s.newPathsRefused
+            s.onPathChallenge(77L, socket, fifth)
+            if (s.gatePath != null) s.settleAdmitted()
+            val q = assertNotNull(s.paths.byRemote(socket, fifth), "its path is made again")
+            assertEquals(77L, s.paths.takeResponseFor(q), "the challenge is answered on it")
+            assertEquals(0, budget.tokens, "nothing more taken from the budget")
+            assertEquals(refused, s.newPathsRefused, "not counted as refused")
+        }
+    }
+
+    /**
      * A probe from a fifth address that carries no PATH_CHALLENGE (nothing owed on its path) while every validation was heard from
      * recently is processed, and its address is ignored as before 0.3.0: the path the gate made for it goes again, the validations
      * keep their slots.

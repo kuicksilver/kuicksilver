@@ -915,6 +915,14 @@ public class ConnectionCore internal constructor(
     /** Packets whose controller was retired past `QuicLimits.retiredControllers`: out of flight, their frames queued again. */
     internal var packetsAbandoned = 0L
 
+    /**
+     * Server: the packet `admitsPacketFrom` admitted last (its number, socket and source): a frame of it that finds the path gone
+     * (`pathOfPacket`) makes it again without asking the gate twice.
+     */
+    internal var admittedPn = -1L
+    internal var admittedSocket: io.kuicksilver.quic.PathId = io.kuicksilver.quic.PathId.Initial
+    internal var admittedFrom: io.ktor.network.sockets.InetSocketAddress? = null
+
     /** Why `admitsPacketFrom` refused last, the qlog `packet_dropped` reason: `path_limit` (no slot may be freed). */
     internal var lastRefusal: String = io.kuicksilver.quic.core.REFUSED_PATH_LIMIT
 
