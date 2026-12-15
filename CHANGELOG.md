@@ -102,6 +102,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client, HTTP/3: a `417` to `Expect: 100-continue` repeats a request with a streamed body without the
+  expectation when the stream had taken none of the body yet (RFC 9110 section 10.1.1, SHOULD), as HTTP/1.1 and HTTP/2
+  do; the body is kept for the repeat in one decision against the sender's first read, as for a `421`. Before, every
+  streamed body's `417` was the call's answer over HTTP/3.
 - Ktor client: the resumption backoff after `ServerConnectionIdChanged` runs on a boot clock, never stepped and counting
   sleep (Android `elapsedRealtime`, Linux `CLOCK_BOOTTIME`, Apple `mach_continuous_time`, Windows `GetTickCount64`,
   the JVM's `System.nanoTime`). Before, a period ended on whichever of the monotonic and the wall clock passed it first,

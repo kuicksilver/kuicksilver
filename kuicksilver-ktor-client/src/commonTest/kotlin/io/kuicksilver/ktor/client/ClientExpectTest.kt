@@ -197,8 +197,9 @@ class ClientExpectTest {
 
     /**
      * HTTP/3, the same: a request whose body can be made again goes once more without the expectation; one without content
-     * carries none. A streamed body is on its way when the 417 comes (over HTTP/3 the body does not wait for the answer,
-     * which the section allows), so that 417 is the call's answer. Before, HTTP/3 had no handling of the expectation.
+     * carries none. A streamed body the stream took from before the 417 came (over HTTP/3 the body does not wait for the
+     * answer, which the section allows; the order is forced here) has partly gone out, so that 417 is the call's answer.
+     * Before, HTTP/3 had no handling of the expectation.
      */
     @Test fun negative_h3RepeatsWithoutTheExpectationAfterA417() =
         h3Test {
@@ -222,6 +223,12 @@ class ClientExpectTest {
                         val get = c.get(url) { header(HttpHeaders.Expect, "100-continue") }
                         assertEquals(200, get.status.value)
                         assertEquals(1, get.kuicksilverDiagnostics?.attempts)
+                        // the sender first: the decision on the 417 waits until it took a byte
+                        (c.engine as KuicksilverEngine).h3.expectationFailedForTest = { mark ->
+                            kotlinx.coroutines.withTimeout(10_000) {
+                                kotlin.test.assertNotNull(kotlin.test.assertNotNull(mark).touchedForTest).await()
+                            }
+                        }
                         val once =
                             c.post(url) {
                                 header(HttpHeaders.Expect, "100-continue")
@@ -232,6 +239,127 @@ class ClientExpectTest {
                     }
                     val post = listOf("POST expect=[100-continue] body=-1", "POST expect=[] body=5")
                     assertEquals(post + post + "GET expect=[] body=0" + "POST expect=[100-continue] body=-1", seen.list())
+                } finally {
+                    ep.close()
+                    coroutineContext.job.children.forEach { it.cancel() }
+                }
+            }
+        }
+
+    /**
+     * HTTP/3, a streamed body (one that exists once) the stream has not taken a byte of when the 417 comes: it is kept and
+     * the request goes once more without the expectation, with the whole body (RFC 9110 section 10.1.1, SHOULD). Before,
+     * every streamed body's 417 was the call's answer, also when none of the body had gone out. The first attempt's sender
+     * is held at its gate until the decision, which stops it; the repeat's is not held.
+     */
+    @Test fun negative_h3RepeatsAStreamedBodyNotYetTakenAfterA417() =
+        h3Test {
+            coroutineScope {
+                val seen = Seen()
+                val ep = expectingH3(seen)
+                try {
+                    testClient(Http3Discovery.H3Only).use { c ->
+                        val pool = (c.engine as KuicksilverEngine).h3
+                        val body =
+                            io.ktor.utils.io
+                                .ByteChannel()
+                        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+                        pool.beforeTakeForTest = { gate.await() }
+                        val marks = AtomicReference<io.kuicksilver.ktor.client.h3.TouchedBody.Mark?>(null)
+                        pool.expectationFailedForTest = { mark ->
+                            marks.store(mark)
+                            pool.beforeTakeForTest = null
+                            body.writeStringUtf8("hello")
+                            body.flushAndClose()
+                        }
+                        val r =
+                            c.post("https://127.0.0.1:${ep.localAddress.port}/") {
+                                header(HttpHeaders.Expect, "100-continue")
+                                setBody(body)
+                            }
+                        assertEquals(200, r.status.value, "the repeat answered")
+                        assertEquals("ok", r.bodyAsText())
+                        assertEquals(2, r.kuicksilverDiagnostics?.attempts, "the 417 and the repeat")
+                        val mark = kotlin.test.assertNotNull(marks.load(), "a streamed body has a mark")
+                        assertEquals(false, mark.touched, "the first attempt took nothing")
+                    }
+                    assertEquals(listOf("POST expect=[100-continue] body=-1", "POST expect=[] body=5"), seen.list())
+                } finally {
+                    ep.close()
+                    coroutineContext.job.children.forEach { it.cancel() }
+                }
+            }
+        }
+
+    /**
+     * The attack on the keep: the sender took a byte of the streamed body before the 417 was decided on. Some of the body
+     * went out, so it cannot be sent whole again: the 417 is the call's answer, one attempt, and the kept repeat never
+     * happens (the touch and the keep are one atomic decision).
+     */
+    @Test fun negative_h3A417AfterTheStreamedBodyWasTakenIsTheAnswer() =
+        h3Test {
+            coroutineScope {
+                val seen = Seen()
+                val ep = expectingH3(seen)
+                try {
+                    testClient(Http3Discovery.H3Only).use { c ->
+                        val pool = (c.engine as KuicksilverEngine).h3
+                        val body =
+                            io.ktor.utils.io
+                                .ByteChannel()
+                        pool.expectationFailedForTest = { mark ->
+                            body.writeStringUtf8("hello")
+                            body.flushAndClose()
+                            // the sender first: the decision waits until it took a byte
+                            kotlinx.coroutines.withTimeout(10_000) {
+                                kotlin.test.assertNotNull(kotlin.test.assertNotNull(mark).touchedForTest).await()
+                            }
+                        }
+                        val r =
+                            c.post("https://127.0.0.1:${ep.localAddress.port}/") {
+                                header(HttpHeaders.Expect, "100-continue")
+                                setBody(body)
+                            }
+                        assertEquals(417, r.status.value)
+                        assertEquals(1, r.kuicksilverDiagnostics?.attempts)
+                    }
+                    assertEquals(listOf("POST expect=[100-continue] body=-1"), seen.list())
+                } finally {
+                    ep.close()
+                    coroutineContext.job.children.forEach { it.cancel() }
+                }
+            }
+        }
+
+    /** A kept streamed body's repeat that gets a 417 again: that 417 is the answer (one repeat, no loop). */
+    @Test fun negative_h3A417ToTheRepeatOfAKeptStreamedBodyIsTheAnswer() =
+        h3Test {
+            coroutineScope {
+                val seen = Seen()
+                val ep = expectingH3(seen, always417 = true)
+                try {
+                    testClient(Http3Discovery.H3Only).use { c ->
+                        val pool = (c.engine as KuicksilverEngine).h3
+                        val body =
+                            io.ktor.utils.io
+                                .ByteChannel()
+                        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+                        pool.beforeTakeForTest = { gate.await() }
+                        pool.expectationFailedForTest = {
+                            pool.beforeTakeForTest = null
+                            pool.expectationFailedForTest = null
+                            body.writeStringUtf8("hello")
+                            body.flushAndClose()
+                        }
+                        val r =
+                            c.post("https://127.0.0.1:${ep.localAddress.port}/") {
+                                header(HttpHeaders.Expect, "100-continue")
+                                setBody(body)
+                            }
+                        assertEquals(417, r.status.value)
+                        assertEquals(2, r.kuicksilverDiagnostics?.attempts)
+                    }
+                    assertEquals(listOf("POST expect=[100-continue] body=-1", "POST expect=[] body=-1"), seen.list())
                 } finally {
                     ep.close()
                     coroutineContext.job.children.forEach { it.cancel() }

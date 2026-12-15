@@ -320,9 +320,10 @@ internal class TouchedBody(
 }
 
 /**
- * The application's channel of a streamed request body that a 421 on another origin's connection left untouched: the
- * repeat takes it ([take]) instead of asking the content for another (a `ReadChannelContent` may open a new one per
- * `readFrom()`); a call that ends before the repeat took it cancels it ([release]), so no writer or file stays open.
+ * The application's channel of a streamed request body that a 421 on another origin's connection, or a 417 to its
+ * `Expect: 100-continue`, left untouched: the repeat takes it ([take]) instead of asking the content for another (a
+ * `ReadChannelContent` may open a new one per `readFrom()`); a call that ends before the repeat took it cancels it
+ * ([release]), so no writer or file stays open.
  */
 @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
 internal class KeptRequestBody(
@@ -337,7 +338,7 @@ internal class KeptRequestBody(
     }
 }
 
-/** The [KeptRequestBody] of a request between its 421 and its repeat. */
+/** The [KeptRequestBody] of a request between its 421 or 417 and its repeat. */
 internal val KeptRequestBodyKey: io.ktor.util.AttributeKey<KeptRequestBody> =
     io.ktor.util.AttributeKey("io.kuicksilver.ktor.client.KeptRequestBody")
 
@@ -3287,12 +3288,16 @@ internal class H3Pool(
         // a request that may be repeated (RFC 9110 section 9.2.2) waits for its response only until a stall: then it goes
         // over TCP; any other request waits on, for the path to come back or the stall to be abandoned
         val repeatable = data.method.isIdempotent() && data.body.isReplayable()
-        // a body that cannot be produced again: whether any of it was taken, which decides whether a 421 may send it again
+        // a body that cannot be produced again: whether any of it was taken, which decides whether a 421 or a 417 to the
+        // expectation may send it again
         val touch =
-            if (misdirectedFails &&
+            if ((misdirectedFails || expectsContinue(data)) &&
                 !body.isReplayable()
             ) {
-                TouchedBody.Mark(beforeTakeForTest, trackForTest = misdirectedForTest != null)
+                TouchedBody.Mark(
+                    beforeTakeForTest,
+                    trackForTest = misdirectedForTest != null || expectationFailedForTest != null,
+                )
             } else {
                 null
             }
@@ -3345,17 +3350,41 @@ internal class H3Pool(
             }
             throw H3Misdirected(touch != null && !kept)
         }
-        // a 417 to the expectation of a request whose body can be made again: it goes once more without the expectation
-        // (RFC 9110 section 10.1.1, SHOULD; execute). Over HTTP/3 the body does not wait for the server's answer (the
-        // section lets a client send it at once), so a streamed body, which exists once, has gone out by now and its 417
-        // is the call's answer. The answer is dropped and the attempt's sender stopped and waited for (bounded, as for a
-        // 421), and its own channel ended, so no writer of this attempt is left behind
-        if (response.status == 417 && expectsContinue(data) && body.isReplayable()) {
-            val repeat = ExpectationFailedRepeat()
-            response.body.cancel(repeat)
-            io.kuicksilver.tls.completedWithin(data.connectTimeoutMillis(config).milliseconds) { response.cancelAndJoinSender() }
-            sent?.channel?.cancel(repeat)
-            throw repeat
+        // a 417 to the expectation of a request whose body can be sent whole again: it goes once more without the
+        // expectation (RFC 9110 section 10.1.1, SHOULD; execute). Over HTTP/3 the body does not wait for the server's answer
+        // (the section lets a client send it at once), so a streamed body, which exists once, goes again only when the
+        // stream took none of it yet: kept now (one atomic decision against the sender's first take, as for a 421), the
+        // repeat sends it from its first byte; taken from, some of it went out and the 417 is the call's answer. The
+        // attempt's sender is stopped and waited for (bounded, as for a 421) and the answer dropped; a body made again has
+        // its own channel ended, so no writer of this attempt is left behind
+        if (response.status == 417 && expectsContinue(data)) {
+            expectationFailedForTest?.invoke(touch)
+            val kept = touch?.keep() == true
+            if (kept || body.isReplayable()) {
+                val repeat = ExpectationFailedRepeat()
+                sent?.touched?.settle() // kept: the repeat owns the channel
+                val settled =
+                    io.kuicksilver.tls.completedWithin(data.connectTimeoutMillis(config).milliseconds) {
+                        response.cancelAndJoinSender()
+                        true
+                    } == true
+                val channel = sent?.channel
+                if (!kept || settled) {
+                    response.body.cancel(repeat)
+                    if (!kept) {
+                        channel?.cancel(repeat)
+                    } else if (channel != null) {
+                        val k = KeptRequestBody(channel)
+                        data.attributes.put(KeptRequestBodyKey, k)
+                        // a call that ends before its repeat took the channel ends the channel too
+                        callContext[Job]?.invokeOnCompletion { k.release(it) }
+                    }
+                    throw repeat
+                }
+                // kept, but a sender that did not end may still read the channel: the body cannot be sent whole again, and
+                // the 417 is the call's answer; nobody reads the channel any more
+                channel?.cancel(repeat)
+            }
         }
         // a final head other than the 421's: a cancel the server's stop put off ends the application's writer now, not only
         // at the call's end, so a long response does not hold it
@@ -3375,7 +3404,7 @@ internal class H3Pool(
     /** The channel one attempt sends a request body from. */
     private class SentBody(
         val channel: ByteReadChannel,
-        /** The channel as the stream reads it when a 421 may keep it ([TouchedBody]), else null. */
+        /** The channel as the stream reads it when a 421 or a 417 may keep it ([TouchedBody]), else null. */
         val touched: TouchedBody? = null,
     )
 
@@ -3385,6 +3414,13 @@ internal class H3Pool(
      */
     @kotlin.concurrent.Volatile
     internal var misdirectedForTest: (suspend (TouchedBody.Mark?) -> Unit)? = null
+
+    /**
+     * Test hook: runs in [exchange] once a 417 to an `Expect: 100-continue` came, before its body is decided on; it gets the
+     * attempt's body mark (null for a body that can be produced again).
+     */
+    @kotlin.concurrent.Volatile
+    internal var expectationFailedForTest: (suspend (TouchedBody.Mark?) -> Unit)? = null
 
     /** Test hook: the gate of the next attempts' streamed bodies ([TouchedBody.Mark]), taken when each attempt starts. */
     @kotlin.concurrent.Volatile
