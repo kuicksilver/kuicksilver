@@ -3308,6 +3308,7 @@ kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.KtorArtifactsTest
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.KtorArtifactsTest.everyArtifactTheEngineDependsOnIsChecked
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.LiveEchTest.hostConfigurationIsAcceptedByCloudflareOverTcpAndHttp3
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.LiveEchTest.httpsRecordEchIsAcceptedByCloudflare
+kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.SkipTestJvmTest.negative_aSkipIsReportedNotPassed
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.SystemProxyJvmTest.negative_blockingSelectorFailsAtConnectTimeout
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.SystemProxyJvmTest.selectorGetsAWebSocketsResourceName
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.SystemProxyJvmTest.systemResolverFollowsDefaultProxySelector

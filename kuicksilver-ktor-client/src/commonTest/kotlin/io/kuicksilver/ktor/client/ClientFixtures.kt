@@ -206,9 +206,18 @@ internal fun clientTest(
  */
 internal expect val quicServerExpected: Boolean
 
-/** A [clientTest] that needs a QUIC server (HTTP/3 peer): it runs wherever [quicServerExpected] says one must work. */
-internal fun h3Test(block: suspend () -> Unit) =
-    clientTest {
-        // a declared switch per platform, not a probe: where it is true a server that does not come up fails the test
-        if (quicServerExpected) block()
-    }
+/**
+ * A [clientTest] that needs a QUIC server (HTTP/3 peer): it runs wherever [quicServerExpected] says one must work, and is
+ * reported skipped ([skipTest]) elsewhere, never passed silently.
+ */
+internal fun h3Test(block: suspend () -> Unit) {
+    // a declared switch per platform, not a probe: where it is true a server that does not come up fails the test
+    if (!quicServerExpected) return skipTest("no QUIC server is declared for this platform (quicServerExpected)")
+    clientTest(block)
+}
+
+/**
+ * Skips the running test, reported as skipped: a JUnit 5 assumption on the JVM, a JUnit 4 one on Android (host and
+ * device); Kotlin/Native's kotlin.test has no assumptions, so there the test passes without running and prints why.
+ */
+internal expect fun skipTest(reason: String)
