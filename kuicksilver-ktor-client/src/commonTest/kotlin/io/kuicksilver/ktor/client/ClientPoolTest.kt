@@ -329,6 +329,25 @@ class ClientPoolTest {
             }
         }
 
+    /** An HTTP/3 request reads the network once: the check at its start is the one its HTTP/3 path goes on. */
+    @Test fun negative_anHttp3RequestReadsTheNetworkOnce() =
+        clientTest {
+            val reads = kotlin.concurrent.atomics.AtomicInt(0)
+            testClient(Http3Discovery.H3Only, engine = {
+                connectTimeout = kotlin.time.Duration.parse("300ms")
+                network {
+                    networkId = {
+                        reads.addAndFetch(1)
+                        "wifi"
+                    }
+                }
+            }).use { c ->
+                // nothing answers on port 9: the request fails, after its one read
+                runCatching { c.get("https://127.0.0.1:9/") }
+                assertEquals(1, reads.load())
+            }
+        }
+
     /** The proxy answers kept are forgotten on a network change (a PAC script may answer otherwise there). */
     @Test fun aNetworkChangeForgetsTheProxyAnswers() =
         clientTest {

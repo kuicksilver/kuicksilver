@@ -741,14 +741,15 @@ internal class KuicksilverEngine(
         // a new network first, on every path and before the proxy answer is read: what the engine keeps per network (the
         // HTTP_1_1_REQUIRED routes, the proxy answers, the kept name lookups, the NAT64 prefixes) must not outlive it on a
         // TCP-only or proxied request either
-        checkNetworkOrWarn()
+        val seen = checkNetworkOrWarn() // the request's one reading of the network, which its HTTP/3 paths go on
         // RFC 9460 section 9.5: an http request first asks for the HTTPS records of its https URL (not through a proxy:
         // section 3.2, the engine does no SVCB resolution there)
         val records = httpsRecords
         var upgradeDns: RequestDns? = null // the origin's addresses, looked up while the records were
         if (records != null && url.protocol == io.ktor.http.URLProtocol.HTTP && hasHttpsRecords(url.host) && proxyFor(url) == null) {
-            // a new network first (section 12, MUST): the decision must not rest on the old network's records
-            checkNetwork()
+            // a new network first (section 12, MUST): the decision must not rest on the old network's records; a check
+            // that failed fails the upgrade, as before
+            seen.getOrThrow()
             upgradeDns = config.newRequestDns(events.dnsObserver(data))
             httpsUpgrade(records, data, callContext, upgradeDns)?.let { return it }
         }
@@ -822,7 +823,7 @@ internal class KuicksilverEngine(
         if (proxy != null) throw UnsupportedOperationException("HTTP/3 through the proxy $proxy is not supported")
         val target = H3Target(url.host, url.host, url.port)
         val webSocket = data.attributes.contains(WEBSOCKETS_KEY)
-        val network = checkNetwork()
+        val network = seen.getOrThrow()
         return when {
             config.http3.discovery == Http3Discovery.H3Only -> {
                 d.alternative(target.host, target.port, AlternativeSource.H3Only)
@@ -863,26 +864,27 @@ internal class KuicksilverEngine(
      * looked at the network; a TCP-only or proxied request, CONNECT-UDP included, did not): a throwing `networkId` or
      * [AltSvcStore] fails no request here; it is logged (Warn, at most once per 5 minutes). A throwing `networkId` leaves what
      * the engine keeps per network as it was (no network was read); a throwing store still lets a change clear what the engine
-     * keeps itself, and the store is brought up to date at the next check. The HTTP/3 paths check again and fail on such a
-     * throw, as before. With the networks `http3 { migration }`
+     * keeps itself, and the store is brought up to date at the next check. The HTTP/3 paths and the HTTPS record upgrade go on its
+     * result (one reading of the network per request) and fail on such a throw, as before. With the networks `http3 { migration }`
      * follows, the first request waits for the first network at most [FIRST_NETWORK_WAIT] after the engine started, as
      * every HTTP/3 request does.
      */
-    private suspend fun checkNetworkOrWarn() {
+    private suspend fun checkNetworkOrWarn(): Result<String?> =
         try {
-            checkNetwork()
+            Result.success(checkNetwork())
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             if (networkCheckWarning.tryAcquire() && events.logger.isEnabled(LogLevel.Warn)) {
                 events.logger.log(
                     LogLevel.Warn,
-                    "the network could not be checked (networkId or the Alt-Svc store threw); the request goes on",
+                    "the network could not be checked (networkId or the Alt-Svc store threw); a request over TCP goes on, " +
+                        "one over HTTP/3 fails",
                     e,
                 )
             }
+            Result.failure(e)
         }
-    }
 
     /** Warns about a failing network check of [checkNetworkOrWarn] at most once per 5 minutes. */
     private val networkCheckWarning =

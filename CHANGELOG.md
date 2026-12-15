@@ -124,25 +124,27 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   (`%31%32%37.0.0.1`), a host with non-ASCII characters (`１２７.0.0.1`, `bücher.test`: the engine does not convert
   internationalised names, the URL carries the A-label) and an IPv6 zone that is not RFC 6874 text fail the same way:
   Ktor keeps such a host as written, and a proxy could decode it to another host than the one the rules saw.
-- Ktor client: one clock for every expiry and backoff. The broken-alternative marks (an HTTP/3 alternative avoided
-  after it failed while HTTP/1.1 worked), the resumption backoff after `ServerConnectionIdChanged`, the
+- Ktor client: one clock for every expiry and backoff of the engine. The broken-alternative marks (an HTTP/3 alternative
+  avoided after it failed while HTTP/1.1 worked), the resumption backoff after `ServerConnectionIdChanged`, the
   HTTP_1_1_REQUIRED routes, and the TTLs of the HTTPS records, the NAT64 prefix, the proxy answers and a WPAD detection
-  that found nothing run on a boot clock, never stepped and counting sleep
-  (Android `elapsedRealtimeNanos`, Linux `CLOCK_BOOTTIME`, Apple `mach_continuous_time`, Windows `GetTickCount64`); on
-  the JVM on `System.nanoTime`, never stepped, so on a desktop that slept a backoff can only last longer, and a TTL also
-  reads the wall clock and ends once either clock has seen it pass (RFC 1035 section 3.2.1). Before, a
-  period ended on whichever of a monotonic clock and the wall clock passed it first, so a wall clock stepped forward
-  (NTP, a user) ended it early: the alternative was tried again, or the next connection resumed to the host again; the
-  TTLs took the larger of a monotonic and the wall clock's elapsed times, the HTTP_1_1_REQUIRED routes and the proxy
-  caches a monotonic clock that stops in deep sleep on Android and iOS. The three backoffs share one schedule (5 minutes
-  doubling to 2 days); the HTTP_1_1_REQUIRED routes, the proxy answers and a failed WPAD detection are now forgotten on
-  a network change as the other backoffs are, and a proxy lookup, WPAD detection or name lookup still running across the
-  change is neither joined by later requests nor kept. Every request and WebTransport session now looks at the network
-  first (before, a TCP-only or proxied request and a WebTransport session did not); for a TCP-only or proxied request a
-  `networkId` or `AltSvcStore` that throws fails no request but is logged once per 5 minutes (an HTTP/3 request and a
-  WebTransport session fail on it, as HTTP/3 requests already did), and with the networks `http3 { migration }` follows
-  the first request may wait up to 200 ms for the first network after the engine starts, as HTTP/3 requests already did.
-  The Alt-Svc `ma` freshness stays on the wall clock, which a stored entry needs across restarts.
+  that found nothing run on a boot clock, never stepped and counting sleep (Android `elapsedRealtimeNanos`, Linux
+  `CLOCK_BOOTTIME`, Apple `mach_continuous_time`, Windows `GetTickCount64`); on the JVM on `System.nanoTime`, never
+  stepped, so on a desktop that slept a backoff can only last longer, and a TTL also reads the wall clock and ends once
+  either clock has seen it pass (RFC 1035 section 3.2.1). Before, a period ended on whichever of a monotonic clock and
+  the wall clock passed it first, so a wall clock stepped forward (NTP, a user) ended it early: the alternative was
+  tried again, or the next connection resumed to the host again; the TTLs took the larger of a monotonic and the wall
+  clock's elapsed times, the HTTP_1_1_REQUIRED routes and the proxy caches a monotonic clock that stops in deep sleep on
+  Android and iOS. The three backoffs share one schedule (5 minutes doubling to 2 days); the HTTP_1_1_REQUIRED routes,
+  the proxy answers and a failed WPAD detection are now forgotten on a network change as the other backoffs are, and a
+  proxy lookup, WPAD detection or name lookup still running across the change is neither joined by later requests nor
+  kept. Every request and WebTransport session now looks at the network first (before, a TCP-only or proxied request and
+  a WebTransport session did not); for a TCP-only or proxied request a `networkId` or `AltSvcStore` that throws fails no
+  request but is logged once per 5 minutes (an HTTP/3 request and a WebTransport session fail on it, as HTTP/3 requests
+  already did), and with the networks `http3 { migration }` follows the first request may wait up to 200 ms for the
+  first network after the engine starts, as HTTP/3 requests already did. The Alt-Svc `ma` freshness stays on the wall
+  clock, which a stored entry needs across restarts, and ktor-network's kept name lookups (on the JVM and Android only:
+  the JDK's `networkaddress.cache.ttl`, Android's 2 seconds) stay on `System.nanoTime`, as those platforms' own caches
+  do.
 - HTTP/2 and HTTP/3: `:scheme` is now compared case-insensitively (RFC 3986 section 3.1) and reaches the application in
   lowercase, so a request with `:scheme` `HTTPS` or `Http` gets the same `:authority` rules as `https` (no userinfo, an
   authority required); before, only the lowercase spelling did, and the userinfo could reach Ktor's `Host`. A `host`
