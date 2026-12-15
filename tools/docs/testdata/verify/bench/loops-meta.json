@@ -1,0 +1,1 @@
+{"databaseId": 4004, "attempt": 1, "headSha": "0123456789abcdef0123456789abcdef01234567", "headBranch": "main", "createdAt": "2026-12-01T09:00:00Z", "url": "https://github.com/kuicksilver/kuicksilver/actions/runs/4004", "conclusion": "success", "event": "workflow_dispatch"}

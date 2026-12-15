@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="IdleFootprintTest[jvm]" tests="2" skipped="0" failures="0" errors="0" timestamp="2026-12-01T10:00:00.000Z" hostname="fixture-private-host" time="5.0">
+  <properties/>
+  <testcase name="anIdleHttp3ServerConnectionStaysUnderItsCeiling()[jvm]" classname="io.kuicksilver.bench.IdleFootprintTest" time="2.5">
+    <system-out><![CDATA[http3 server connection inventory: 78304 B reachable and not shared, largest paths (bytes, objects, path, type):
+  8192 1 conn.streams[0].buf ByteArray
+]]></system-out>
+  </testcase>
+  <testcase name="anIdleQuicServerCoreStaysUnderItsCeiling()[jvm]" classname="io.kuicksilver.bench.IdleFootprintTest" time="2.5">
+    <system-out><![CDATA[server core inventory: 33864 B reachable and not shared, largest paths (bytes, objects, path, type):
+]]></system-out>
+  </testcase>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

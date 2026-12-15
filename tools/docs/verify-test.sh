@@ -324,7 +324,7 @@ rm -rf "$kp/oldschema/zh"; rm -rf "$kp/new"; cp -R "$o3/0.3.0" "$kp/new"
 if "${py[@]}" keep --new "$kp/new" --old "$kp/oldschema" 2> /dev/null && untouched "$kp/oldschema" "$kp/new" && [ ! -e "$kp/new/zh/verify" ]; then
   pass "keep: kept as they are means no language the published pages lack (no zh no-data page beside them)"
 else fail "keep: kept as they are means no language the published pages lack (no zh no-data page beside them)"; fi
-grep -q '"schema": 2' "$out/0.3.0/verify/data.json" && pass "data.json carries its schema" || fail "data.json carries its schema"
+grep -q '"schema": 3' "$out/0.3.0/verify/data.json" && pass "data.json carries its schema" || fail "data.json carries its schema"
 if "${py[@]}" keep --new "$kp/missing" --old "$kp/fresh" 2> /dev/null; then fail "negative: keep without new pages fails"
 else pass "negative: keep without new pages fails"; fi
 

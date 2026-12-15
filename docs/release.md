@@ -293,6 +293,9 @@ Done for the project in October 2026, kept here so it can be repeated for a new 
    `/latest/` is a copy of the newest final release; until there is one, of the newest prerelease whose pages were
    built (step 10 of [Prereleases on Maven Central](#prereleases-on-maven-central)), and until there is one, of `/dev/`
    (its pages stay `noindex`). Once a final release is published it is never a prerelease or the snapshot again. Only `/dev/` is kept, not one directory per snapshot: each would add about 30 MB to `gh-pages`.
+   Every successful push run on `main`, tip or not, also adds one line to the benchmark history `data/bench-history.jsonl`
+   on `gh-pages` (a few kilobytes per run), which the benchmarks page of `/dev/` and of each version published from then
+   on draws ([benchmarks.md, History in CI](benchmarks.md#history-in-ci)).
    After the first publication (0.3.0), once <https://kuicksilver.github.io/kuicksilver/latest/verify/index.html> loads,
    add the site link and three badges to the README's badge block, in a commit of their own (they would be broken
    images before):

@@ -1,0 +1,9 @@
+[
+  {"jmhVersion": "1.37", "benchmark": "io.kuicksilver.bench.MultiLoopBenchmark.handshakes", "mode": "thrpt", "threads": 1, "forks": 1,
+   "params": {"loops": "4"},
+   "primaryMetric": {"score": 1523.4, "scoreError": 61.2, "scoreConfidence": [1462.2, 1584.6], "scoreUnit": "ops/s", "rawData": [[1500.1, 1530.2, 1540.0, 1510.3, 1536.4]]},
+   "secondaryMetrics": {}},
+  {"jmhVersion": "1.37", "benchmark": "io.kuicksilver.bench.MultiLoopBenchmark.bulk", "mode": "thrpt", "threads": 1, "forks": 1,
+   "params": {"loops": "4"},
+   "primaryMetric": {"score": "NaN", "scoreUnit": "ops/s"}}
+]
