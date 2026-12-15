@@ -36,6 +36,7 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -266,6 +267,70 @@ class ClientPoolTest {
                     repeat(3) { assertEquals("ok", c.get("https://127.0.0.1:$port/").bodyAsText()) }
                 }
                 assertEquals(1, warned.load(), "once per 5 minutes")
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /**
+     * An [AltSvcStore] that keeps throwing while the network is recorded fails no `Auto` request: it goes over TCP without
+     * Alt-Svc (none used, none learned) until the store works, with one warning; `H3Only` has no TCP and fails.
+     */
+    @Test fun negative_aStoreThatKeepsThrowingSendsAutoOverTcp() =
+        clientTest {
+            val (server, port) =
+                testServer {
+                    routing {
+                        get("/") {
+                            call.response.headers.append("Alt-Svc", "h3=\":${call.request.local.localPort}\"")
+                            call.respondText("ok")
+                        }
+                    }
+                }
+            try {
+                val inner = InMemoryAltSvcStore()
+                val store =
+                    object : AltSvcStore by inner {
+                        override var networkId: String?
+                            get() = inner.networkId
+                            set(_) = error("store unavailable")
+                    }
+                val warned = AtomicInt(0)
+                val lastWarning = kotlin.concurrent.atomics.AtomicReference("")
+                val log =
+                    object : io.kuicksilver.quic.KuicksilverLogger {
+                        override fun isEnabled(level: io.kuicksilver.quic.LogLevel) = level >= io.kuicksilver.quic.LogLevel.Warn
+
+                        override fun log(
+                            level: io.kuicksilver.quic.LogLevel,
+                            message: String,
+                            cause: Throwable?,
+                        ) {
+                            if ("Alt-Svc store" in message) {
+                                warned.addAndFetch(1)
+                                lastWarning.store(message)
+                            }
+                        }
+                    }
+                val url = "https://127.0.0.1:$port/"
+                testClient(Http3Discovery.Auto, engine = {
+                    network { networkId = { "wifi" } }
+                    http3 { altSvcStore = store }
+                    observability { logger = log }
+                }).use { c ->
+                    repeat(3) {
+                        val r = c.get(url)
+                        assertEquals("ok", r.bodyAsText())
+                        assertTrue(r.version != HttpProtocolVersion.HTTP_3_0, "${r.version}")
+                    }
+                    assertEquals(emptyList(), inner.get(AltSvcStore.originOf(io.ktor.http.Url(url))), "no Alt-Svc learned")
+                }
+                assertEquals(1, warned.load(), lastWarning.load())
+                assertTrue("over TCP without Alt-Svc" in lastWarning.load(), lastWarning.load())
+                testClient(Http3Discovery.H3Only, engine = {
+                    network { networkId = { "wifi" } }
+                    http3 { altSvcStore = store }
+                }).use { c -> assertFails { c.get(url) } }
             } finally {
                 server.stop(100, 500)
             }

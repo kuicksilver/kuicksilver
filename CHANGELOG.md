@@ -141,13 +141,15 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   the proxy answers and a failed WPAD detection are now forgotten on a network change as the other backoffs are, and a
   proxy lookup, WPAD detection or name lookup still running across the change is neither joined by later requests nor
   kept. Every request and WebTransport session now looks at the network first (before, a TCP-only or proxied request and
-  a WebTransport session did not); for a TCP-only or proxied request a `networkId` or `AltSvcStore` that throws fails no
-  request but is logged once per 5 minutes (an HTTP/3 request and a WebTransport session fail on it, as HTTP/3 requests
-  already did), and with the networks `http3 { migration }` follows the first request may wait up to 200 ms for the
-  first network after the engine starts, as HTTP/3 requests already did. The Alt-Svc `ma` freshness stays on the wall
-  clock, which a stored entry needs across restarts, and ktor-network's kept name lookups (on the JVM and Android only:
-  the JDK's `networkaddress.cache.ttl`, Android's 2 seconds) stay on `System.nanoTime`, as those platforms' own caches
-  do.
+  a WebTransport session did not); a `networkId` that throws fails no TCP-only or proxied request but is logged once per
+  5 minutes (an HTTP/3 request and a WebTransport session fail on it, as HTTP/3 requests already did); an `AltSvcStore`
+  that throws while the network is recorded sends `Auto` and `Preferred` requests over TCP without Alt-Svc
+  (`ProtocolReason.AltSvcStoreFailed`, logged once per 5 minutes) until it works, and fails `H3Only` requests and
+  WebTransport sessions; and with the networks `http3 { migration }` follows the first request may wait up to 200 ms for
+  the first network after the engine starts, as HTTP/3 requests already did. The Alt-Svc `ma` freshness stays on the
+  wall clock, which a stored entry needs across restarts, and ktor-network's kept name lookups (on the JVM and Android
+  only: the JDK's `networkaddress.cache.ttl`, Android's 2 seconds) stay on `System.nanoTime`, as those platforms' own
+  caches do.
 - HTTP/2 and HTTP/3: `:scheme` is now compared case-insensitively (RFC 3986 section 3.1) and reaches the application in
   lowercase, so a request with `:scheme` `HTTPS` or `Http` gets the same `:authority` rules as `https` (no userinfo, an
   authority required); before, only the lowercase spelling did, and the userinfo could reach Ktor's `Host`. A `host`

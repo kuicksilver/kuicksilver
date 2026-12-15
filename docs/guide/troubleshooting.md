@@ -920,6 +920,7 @@ listener tells the same story as it happens; check `KuicksilverEventListener.pro
 | `WebSocket` | a WebSocket goes over TCP until the origin has an HTTP/3 connection that allows Extended CONNECT (RFC 9220): over an HTTP/2 connection of the origin that is open already and whose server allows Extended CONNECT (RFC 8441; `response.version` is `HTTP_2_0`), else over HTTP/1.1 |
 | `Fallback` | HTTP/3 failed for this request and it is repeated over TCP; `fallback` says why ([the `FallbackReason` table](#the-ktor-client-never-uses-http3-or-stops-using-it)) |
 | `HttpsRecord` | an endpoint of the origin's HTTPS record (`network { httpsRecords }`) that offers one transport only: TCP (its ALPN set has no `h3`), or HTTP/3 without TCP (`no-default-alpn`), so nothing raced |
+| `AltSvcStoreFailed` | your `AltSvcStore` threw while the engine recorded the network (the log has one Warn, "the Alt-Svc store threw while it was recorded"): `Auto` and `Preferred` calls go over TCP without Alt-Svc until the store works (`FallbackReason` is `Configuration`), `H3Only` calls fail. Fix the store |
 
 `response.kuicksilverDiagnostics?.fallback` (`FallbackReason`, also `fallback=` in the engine's log line) names the cause
 when a call that could have used HTTP/3 went over TCP; `null` when it went over HTTP/3. Every value:

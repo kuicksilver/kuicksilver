@@ -251,6 +251,12 @@ public enum class ProtocolReason {
      * (`no-default-alpn`), so there was no race.
      */
     HttpsRecord,
+
+    /**
+     * The application's `AltSvcStore` threw while the engine recorded the network: TCP (HTTP/1.1 or HTTP/2) without Alt-Svc,
+     * neither used nor learned, until the store takes the network (RFC 7838 section 2.2).
+     */
+    AltSvcStoreFailed,
 }
 
 /** The engine's [KuicksilverEventListener], never failing the call (an exception is logged); a no-op without one. */

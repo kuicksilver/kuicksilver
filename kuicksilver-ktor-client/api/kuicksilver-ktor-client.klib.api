@@ -81,6 +81,7 @@ final enum class io.kuicksilver.ktor.client/Http3Discovery : kotlin/Enum<io.kuic
 }
 
 final enum class io.kuicksilver.ktor.client/ProtocolReason : kotlin/Enum<io.kuicksilver.ktor.client/ProtocolReason> { // io.kuicksilver.ktor.client/ProtocolReason|null[0]
+    enum entry AltSvcStoreFailed // io.kuicksilver.ktor.client/ProtocolReason.AltSvcStoreFailed|null[0]
     enum entry BrokenAlternative // io.kuicksilver.ktor.client/ProtocolReason.BrokenAlternative|null[0]
     enum entry Configuration // io.kuicksilver.ktor.client/ProtocolReason.Configuration|null[0]
     enum entry ExistingConnection // io.kuicksilver.ktor.client/ProtocolReason.ExistingConnection|null[0]

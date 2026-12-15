@@ -397,7 +397,8 @@ internal class KuicksilverEngine(
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
-                            // the store failed (an application's own AltSvcStore): this change is lost, the next is followed
+                            // the store failed (an application's own AltSvcStore): the engine's own state took the change, the
+                            // store is brought up to date at the next check
                             runCatching {
                                 if (events.logger.isEnabled(LogLevel.Warn)) {
                                     events.logger.log(LogLevel.Warn, "a network change could not be applied to the Alt-Svc store", e)
@@ -670,6 +671,9 @@ internal class KuicksilverEngine(
 
                     ProtocolReason.Http3Disabled -> FallbackReason.Http3Disabled
 
+                    // the application's store, so its configuration: HttpResponse.http3Fallback says Configuration
+                    ProtocolReason.AltSvcStoreFailed -> FallbackReason.Configuration
+
                     // set by the caller from the HTTP/3 failure, if any
                     ProtocolReason.Race, ProtocolReason.Fallback, ProtocolReason.ExistingConnection,
                     ProtocolReason.HttpsRecord,
@@ -748,8 +752,8 @@ internal class KuicksilverEngine(
         var upgradeDns: RequestDns? = null // the origin's addresses, looked up while the records were
         if (records != null && url.protocol == io.ktor.http.URLProtocol.HTTP && hasHttpsRecords(url.host) && proxyFor(url) == null) {
             // a new network first (section 12, MUST): the decision must not rest on the old network's records; a check
-            // that failed fails the upgrade, as before
-            seen.getOrThrow()
+            // that failed fails the upgrade, as before, unless only the Alt-Svc store is behind (the records were cleared)
+            seen.networkOrThrow()
             upgradeDns = config.newRequestDns(events.dnsObserver(data))
             httpsUpgrade(records, data, callContext, upgradeDns)?.let { return it }
         }
@@ -823,6 +827,18 @@ internal class KuicksilverEngine(
         if (proxy != null) throw UnsupportedOperationException("HTTP/3 through the proxy $proxy is not supported")
         val target = H3Target(url.host, url.host, url.port)
         val webSocket = data.attributes.contains(WEBSOCKETS_KEY)
+        // an Alt-Svc store that did not take the network change: Alt-Svc is neither used nor learned until it does (RFC
+        // 7838 section 2.2 needs the store's entries partitioned by network), so the request goes over TCP; H3Only fails
+        if (seen.exceptionOrNull() is AltSvcStoreBehindException && config.http3.discovery != Http3Discovery.H3Only) {
+            return tcp(
+                data,
+                callContext,
+                ProtocolReason.AltSvcStoreFailed,
+                d,
+                dns =
+                    upgradeDns ?: config.newRequestDns(events.dnsObserver(data)),
+            )
+        }
         val network = seen.getOrThrow()
         return when {
             config.http3.discovery == Http3Discovery.H3Only -> {
@@ -865,7 +881,10 @@ internal class KuicksilverEngine(
      * [AltSvcStore] fails no request here; it is logged (Warn, at most once per 5 minutes). A throwing `networkId` leaves what
      * the engine keeps per network as it was (no network was read); a throwing store still lets a change clear what the engine
      * keeps itself, and the store is brought up to date at the next check. The HTTP/3 paths and the HTTPS record upgrade go on its
-     * result (one reading of the network per request) and fail on such a throw, as before. With the networks `http3 { migration }`
+     * result (one reading of the network per request, taken before the proxy lookup: a change during the rest of the request
+     * is the next request's): a throwing `networkId` fails them, as before; a store that is behind
+     * ([AltSvcStoreBehindException]) sends an `Auto` or `Preferred` request over TCP without Alt-Svc
+     * ([ProtocolReason.AltSvcStoreFailed]) and fails an `H3Only` one. With the networks `http3 { migration }`
      * follows, the first request waits for the first network at most [FIRST_NETWORK_WAIT] after the engine started, as
      * every HTTP/3 request does.
      */
@@ -878,8 +897,13 @@ internal class KuicksilverEngine(
             if (networkCheckWarning.tryAcquire() && events.logger.isEnabled(LogLevel.Warn)) {
                 events.logger.log(
                     LogLevel.Warn,
-                    "the network could not be checked (networkId or the Alt-Svc store threw); a request over TCP goes on, " +
-                        "one over HTTP/3 fails",
+                    if (e is AltSvcStoreBehindException) {
+                        "the network could not be checked: the Alt-Svc store threw while it was recorded; requests go " +
+                            "over TCP without Alt-Svc until it works (an H3Only request fails); reported at most once per 5 minutes"
+                    } else {
+                        "the network could not be checked: networkId threw; a request over TCP goes on, one over HTTP/3 " +
+                            "fails; reported at most once per 5 minutes"
+                    },
                     e,
                 )
             }
@@ -994,55 +1018,68 @@ internal class KuicksilverEngine(
 
     private suspend fun applyNetworkCheck(networkId: (() -> String?)?): String? {
         var changed = false
-        try {
-            return altSvcUpdate {
-                val fromNetworkId = networkId != null
-                val id = if (networkId != null) networkId() else followedNetwork
-                // what the engine keeps itself is settled first: an app's store that throws below loses no change
-                if (networkSeen) {
-                    if (id != lastNetwork) {
-                        brokenAltSvc.onNetworkChanged()
-                        changed = true
+        var storeFailure: Exception? = null
+        val network =
+            try {
+                altSvcUpdate {
+                    val fromNetworkId = networkId != null
+                    val id = if (networkId != null) networkId() else followedNetwork
+                    // what the engine keeps itself is settled first: an app's store that throws below loses no change
+                    if (networkSeen) {
+                        if (id != lastNetwork) {
+                            brokenAltSvc.onNetworkChanged()
+                            changed = true
+                            storeBehind = true
+                            storeCompares = false
+                        }
+                    } else {
+                        // learned on another network, on one nobody recorded, or before the followed source said which one
+                        // (RFC 7838 section 3.1: "cached alternative services will be cleared when the client detects a network
+                        // change"); the HTTPS records kept meanwhile go too
+                        changed = !fromNetworkId
                         storeBehind = true
-                        storeCompares = false
+                        storeCompares = fromNetworkId
                     }
-                } else {
-                    // learned on another network, on one nobody recorded, or before the followed source said which one
-                    // (RFC 7838 section 3.1: "cached alternative services will be cleared when the client detects a network
-                    // change"); the HTTPS records kept meanwhile go too
-                    changed = !fromNetworkId
-                    storeBehind = true
-                    storeCompares = fromNetworkId
-                }
-                networkSeen = true
-                lastNetwork = id
-                if (storeBehind) {
-                    if (!storeCompares || id != altSvc.network) {
-                        altSvc.onNetworkChanged(config.http3.expert.clearAltSvcOnNetworkChange)
+                    networkSeen = true
+                    lastNetwork = id
+                    if (storeBehind) {
+                        // the application's store may throw: the engine's own state above is settled, the store is tried again
+                        // at the next check, and the caller learns it is behind (AltSvcStoreBehindException)
+                        try {
+                            if (!storeCompares || id != altSvc.network) {
+                                altSvc.onNetworkChanged(config.http3.expert.clearAltSvcOnNetworkChange)
+                            }
+                            if (fromNetworkId) altSvc.network = id
+                            storeBehind = false
+                        } catch (e: Exception) {
+                            storeFailure = e
+                        }
                     }
-                    if (fromNetworkId) altSvc.network = id
-                    storeBehind = false
+                    id
                 }
-                id
-            }
-        } finally {
-            // not cancellable: the clears wait for locks, and a request cancelled meanwhile must not leave them half done
-            // (the change, recorded, is not seen again)
-            if (changed) {
-                withContext(NonCancellable) {
-                    networkClearsForTest?.invoke()
-                    h3.clearResumptionBackoff(null) // the backoff and the tickets stored during it
-                    h1.h2Refused.onNetworkChanged()
-                    proxies.onNetworkChanged() // the answers (a PAC script's included) and a WPAD detection that found nothing
-                    httpsRecords?.onNetworkChanged()
-                    Nat64.system.reset() // RFC 7050 section 3: the new network's Pref64::/n is discovered when needed
-                    @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
-                    io.kuicksilver.ktor.network
-                        .clearLookupCache() // the old network's resolver answered those
+            } finally {
+                // not cancellable: the clears wait for locks, and a request cancelled meanwhile must not leave them half done
+                // (the change, recorded, is not seen again)
+                if (changed) {
+                    withContext(NonCancellable) {
+                        networkClearsForTest?.invoke()
+                        h3.clearResumptionBackoff(null) // the backoff and the tickets stored during it
+                        h1.h2Refused.onNetworkChanged()
+                        proxies.onNetworkChanged() // the answers (a PAC script's included) and a WPAD detection that found nothing
+                        httpsRecords?.onNetworkChanged()
+                        Nat64.system.reset() // RFC 7050 section 3: the new network's Pref64::/n is discovered when needed
+                        @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+                        io.kuicksilver.ktor.network
+                            .clearLookupCache() // the old network's resolver answered those
+                    }
                 }
             }
-        }
+        storeFailure?.let { throw AltSvcStoreBehindException(network, it) }
+        return network
     }
+
+    /** The network a check that threw [AltSvcStoreBehindException] read; another failure is thrown. */
+    private fun Result<String?>.networkOrThrow(): String? = getOrElse { e -> if (e is AltSvcStoreBehindException) e.network else throw e }
 
     /** One received ALTSVC frame waiting to be learned: [seq] orders it among all frames of this engine. */
     private class PendingAltSvcFrame(
@@ -2236,6 +2273,15 @@ internal val FIRST_NETWORK_WAIT = kotlin.time.Duration.parse("200ms")
  * answered negatively for every query type other than an address one, without a query (as curl and Chromium do).
  */
 @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+/**
+ * [KuicksilverEngine.checkNetwork] recorded [network] and cleared what the engine keeps per network, but the application's
+ * [AltSvcStore] threw while taking it ([cause]); the store is tried again at the next check.
+ */
+internal class AltSvcStoreBehindException(
+    val network: String?,
+    cause: Exception,
+) : Exception("the AltSvcStore threw while the network was recorded; Alt-Svc is not used until it works", cause)
+
 internal fun hasHttpsRecords(host: String): Boolean =
     !isIpLiteral(host) &&
         !io.kuicksilver.ktor.network
