@@ -234,7 +234,8 @@ class ClientSocksProxyTest {
      * The SOCKS target takes the connect path's IP literals: a host that is none of them (`+1.2.3.4`, whose `+1` a
      * number parser would take) goes to a `socks5h` proxy as the name it is (ATYP 3), as any other name does. Before, the
      * target read `+1` as 1 and resolved the host here instead. A numeric host that platforms read differently (`010`,
-     * octal to inet_aton) is refused before any route, through a proxy as well as directly.
+     * octal to inet_aton) is refused here over plain http by the cleartext policy; for every scheme see
+     * [negative_aHostPlatformsReadDifferentlyIsNotSentThroughSocks5h].
      */
     @Test fun negative_theSocksTargetTakesTheConnectPathsLiterals() =
         clientTest {
@@ -259,6 +260,47 @@ class ClientSocksProxyTest {
                     assertEquals(listOf("proxy.test"), lock.withLock { asked.toList() })
                     assertEquals(3, seen.atyp.await())
                     assertEquals("+1.2.3.4", seen.destination.await().decodeToString())
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /**
+     * Through `socks5h` too, a numeric host that platforms read differently is refused before any proxy is asked: the
+     * proxy sees no connection at all. Before, an https request sent `0x7f.1` to it as a name (ATYP 3).
+     */
+    @Test fun negative_aHostPlatformsReadDifferentlyIsNotSentThroughSocks5h() =
+        clientTest {
+            socksProxy(1) { proxyPort, seen ->
+                testClient(engine = {
+                    proxies { resolver = ProxyResolver { ResolvedProxy.socks5("127.0.0.1", proxyPort, remoteDns = true) } }
+                }).use { c ->
+                    val e = kotlin.test.assertFailsWith<kotlinx.io.IOException> { c.get("https://0x7f.1/") }
+                    assertTrue("every platform reads alike" in e.message.orEmpty(), "$e")
+                }
+                assertTrue(!seen.methods.isCompleted, "the proxy saw no connection")
+            }
+        }
+
+    /**
+     * A numeric host every platform reads alike (`127.1`, `2130706433`) goes to a `socks5h` proxy as the address the
+     * engine reads it as (ATYP 1), as a dotted quad does: the address the proxy rules judged. Before, it went as a name.
+     */
+    @Test fun negative_aNumericHostGoesToSocks5hAsItsAddress() =
+        clientTest {
+            val (server, port) = testServer(plain = true) { routing { get("/") { call.respondText("through") } } }
+            try {
+                for (host in listOf("127.1", "2130706433")) {
+                    socksProxy(port) { proxyPort, seen ->
+                        testClient(engine = {
+                            proxies { resolver = ProxyResolver { ResolvedProxy.socks5("127.0.0.1", proxyPort, remoteDns = true) } }
+                        }).use { c ->
+                            assertEquals("through", c.get("http://$host:$port/").bodyAsText())
+                        }
+                        assertEquals(1, seen.atyp.await(), host)
+                        assertContentEquals(byteArrayOf(127, 0, 0, 1), seen.destination.await(), host)
+                    }
                 }
             } finally {
                 server.stop(100, 500)

@@ -111,8 +111,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor client: the proxy rules (loopback, `no_proxy` ranges, the SOCKS target) read a host the way the connect path does.
   The client has one IP literal parser, ktor-network's dotted-decimal rules for IPv4 and ASCII hex groups without a sign
   for IPv6, and a numeric host every platform reads alike (`127.1`) is the address the request's resolution answers for
-  it. Before, a part with a leading zero (`010.0.0.1`) counted as decimal to the `no_proxy` ranges, `127.1` was not
-  loopback to them, and the SOCKS target took `+1` for a number.
+  it, and goes to a `socks5h` proxy as that address. A host that platforms read differently (`010.0.0.1`, `0x7f.1`,
+  `4294967296`, IPv6 text that is no literal) fails every request before any route, through a proxy too, as it already
+  failed directly. An IPv4-mapped host meets the IPv4 `no_proxy` entries, and WinINet's `<local>` takes a dot-less
+  number for no name. Before, a part with a leading zero counted as decimal to the `no_proxy` ranges, `127.1` was not
+  loopback to them, the SOCKS target took `+1` for a number, and an https request through a proxy sent such a host on
+  unchanged for the proxy to read its own way.
 - Ktor client: one clock for every expiry and backoff. The broken-alternative marks (an HTTP/3 alternative avoided
   after it failed while HTTP/1.1 worked), the resumption backoff after `ServerConnectionIdChanged`, the
   HTTP_1_1_REQUIRED routes, and the TTLs of the HTTPS records, the NAT64 prefix, the proxy answers and a WPAD detection

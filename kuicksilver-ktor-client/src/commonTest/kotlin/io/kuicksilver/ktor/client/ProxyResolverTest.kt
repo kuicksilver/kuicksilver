@@ -281,6 +281,35 @@ class ProxyResolverTest {
         }
     }
 
+    /**
+     * An IPv4-mapped IPv6 host is the IPv4 address to the `no_proxy` ranges and addresses, as to the loopback check and the
+     * connect path: `[::ffff:10.0.0.1]` is in `10.0.0.0/8`, and `10.0.0.1` in `::ffff:10.0.0.0/104`. Before, an entry
+     * matched only a host of its own family.
+     */
+    @Test fun negative_aMappedHostMeetsItsIpv4Entries() {
+        assertTrue(NoProxy.parse("10.0.0.0/8").matches("[::ffff:10.0.0.1]", 80))
+        assertTrue(NoProxy.parse("10.0.0.1").matches("::ffff:a00:1", 80))
+        assertTrue(NoProxy.parse("[::ffff:10.0.0.0]/104").matches("10.0.0.1", 80))
+        assertFalse(NoProxy.parse("10.0.0.0/8").matches("[::ffff:11.0.0.1]", 80))
+        assertFalse(NoProxy.parse("10.0.0.0/8").matches("[2001:db8::a00:1]", 80))
+    }
+
+    /**
+     * WinINet's `<local>` covers dot-less host names only: `167772161`, which the engine reads as the address 10.0.0.1, is
+     * no name and goes to the proxy. Before, it counted as a local name and went direct.
+     */
+    @Test fun negative_aDotlessNumericHostIsNotLocalToWinInet() {
+        assertTrue(winInetBypasses("<local>", "intranet"))
+        assertFalse(winInetBypasses("<local>", "167772161"))
+        assertEquals(ResolvedProxy.http("p.test", 1), parseWinInetProxy("p.test:1", "<local>", io.ktor.http.Url("http://167772161/")))
+    }
+
+    /** Whether a URL host is an IP address (no HTTPS records): the client's one parser, plus the numeric forms; ASCII only. */
+    @Test fun negative_isIpLiteralTakesTheOneParser() {
+        for (t in listOf("10.0.0.1", "[::1]", "::1", "127.1", "2130706433", "0x7f.1")) assertTrue(isIpLiteral(t), t)
+        for (t in listOf("x.test", "\u0661\u0662\u0667.0.0.1", "1.2.3.x", "a:b")) assertFalse(isIpLiteral(t), t)
+    }
+
     @Test fun wininetProxyStringParsed() {
         val list = "http=a:1;https=b:2;socks=c:3"
         assertEquals(ResolvedProxy.http("b", 2), parseWinInetProxy(list, null, Url("https://x.test/")))

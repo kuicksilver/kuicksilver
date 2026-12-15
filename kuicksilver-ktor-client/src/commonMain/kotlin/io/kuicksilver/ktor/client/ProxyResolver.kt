@@ -276,7 +276,8 @@ internal class NoProxy private constructor(
         val h = socketHost(host).lowercase().removeSuffix(".")
 
         fun portOk(p: Int?) = p == null || p == port
-        val ip = literalAddressOf(h)
+        // an IPv4-mapped host is its IPv4 address, as to the loopback check and the connect path
+        val ip = literalAddressOf(h)?.let(::unmapped)
         if (ip != null) {
             return nets.any { (net, bits, p) -> portOk(p) && net.size == ip.size && prefixMatches(net, ip, bits) } ||
                 names.any { (n, p) -> portOk(p) && n == h }
@@ -318,10 +319,15 @@ internal class NoProxy private constructor(
                 if (slash > 0) {
                     val net = parseIpLiteral(body.substring(0, slash)) ?: continue
                     val bits = body.substring(slash + 1).toIntOrNull()?.takeIf { it in 0..net.size * 8 } ?: continue
-                    nets += Triple(net, bits, port)
+                    // a range inside ::ffff:0:0/96 is the IPv4 range it maps, as the hosts it covers are compared
+                    if (net.size == 16 && bits >= 96 && isMapped(net)) {
+                        nets += Triple(net.copyOfRange(12, 16), bits - 96, port)
+                    } else {
+                        nets += Triple(net, bits, port)
+                    }
                     continue
                 }
-                val ip = parseIpLiteral(body)
+                val ip = parseIpLiteral(body)?.let(::unmapped)
                 if (ip != null) {
                     nets += Triple(ip, ip.size * 8, port)
                     continue
@@ -338,6 +344,12 @@ internal class NoProxy private constructor(
         }
     }
 }
+
+private fun isMapped(ip: ByteArray): Boolean =
+    ip.size == 16 && (0 until 10).all { ip[it] == 0.toByte() } && ip[10] == 0xff.toByte() && ip[11] == 0xff.toByte()
+
+/** [ip], or the IPv4 address it maps (`::ffff:a.b.c.d`). */
+private fun unmapped(ip: ByteArray): ByteArray = if (isMapped(ip)) ip.copyOfRange(12, 16) else ip
 
 private fun prefixMatches(
     net: ByteArray,
@@ -459,7 +471,8 @@ internal fun winInetBypasses(
     val h = host.lowercase()
     for (raw in bypass.split(';', ' ', '\t', '\n').map { it.trim().lowercase() }.filter { it.isNotEmpty() }) {
         if (raw == "<local>") {
-            if ('.' !in h && parseIpLiteral(h) == null) return true
+            // a dot-less name; a dot-less number is an address to the engine (`167772161`), no name
+            if ('.' !in h && literalAddressOf(h) == null) return true
             continue
         }
         if (glob(raw.removePrefix("http://").removePrefix("https://"), h)) return true

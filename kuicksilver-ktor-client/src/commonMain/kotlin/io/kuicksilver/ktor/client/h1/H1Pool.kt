@@ -2752,10 +2752,11 @@ internal class H1Pool(
         dns: RequestDns,
     ): List<Socks5Target> {
         val name = socketHost(host)
-        // the connect path's literals: a name it would leave to the resolver goes to the proxy as a name too
+        // what the engine reads as an address (a literal, or a numeric host every platform reads alike, `127.1`) goes as
+        // that address, which the proxy rules judged; a name goes to the proxy as a name
         val literal =
             io.kuicksilver.ktor.client
-                .parseIpLiteral(name) != null
+                .literalAddressOf(name) != null
         if (!literal && remoteDns) return listOf(Socks5Target.Domain(name))
         // the families that answered, as the WebSocket keys have them (remoteHosts): a stalled family holds nothing back
         return dns

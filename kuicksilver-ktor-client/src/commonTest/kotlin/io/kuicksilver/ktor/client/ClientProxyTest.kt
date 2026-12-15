@@ -283,6 +283,26 @@ class ClientProxyTest {
         }
 
     /**
+     * A numeric host that platforms read differently (octal or hex parts, a value past 32 bits) or an IPv6 text that is no
+     * literal goes nowhere through a proxy either: the call fails as it does directly, before any proxy is asked, so the
+     * proxy never reads it its own way past rules (`no_proxy`) that never saw an address. Before, an https request through
+     * a CONNECT proxy sent it on unchanged.
+     */
+    @Test fun negative_aHostPlatformsReadDifferentlyIsNotSentThroughAConnectProxy() =
+        clientTest {
+            tunnelProxy(1) { proxyPort, connectHead ->
+                testClient(engine = { proxy = ProxyBuilder.http(Url("http://127.0.0.1:$proxyPort")) }).use { c ->
+                    for (host in listOf("0x7f.1", "010.0.0.1", "4294967296")) {
+                        val e = kotlin.test.assertFailsWith<kotlinx.io.IOException>(host) { c.get("https://$host/") }
+                        assertTrue("every platform reads alike" in e.message.orEmpty(), "$host: $e")
+                    }
+                    kotlin.test.assertFails { c.get("https://[::ffff:0127.0.0.1]/") }
+                    assertEquals(emptyList(), connectHead(), "the proxy got no CONNECT")
+                }
+            }
+        }
+
+    /**
      * A one-connection CONNECT proxy to 127.0.0.1:[originPort]: answers the CONNECT with [connectResponse], then copies bytes
      * both ways. [block] gets its port and the CONNECT head's lines (once the CONNECT was read).
      */

@@ -357,6 +357,24 @@ internal fun numericAnswer(
 }
 
 /**
+ * Fails with an [IOException] when the URL host [urlHost] is address text that platforms read differently, or no address
+ * at all: a numeric IPv4 form inet_aton reads as octal or hex or that does not fit 32 bits (`010.0.0.1`, `0x7f.1`,
+ * `4294967296`; [numericAnswer] refuses the same), or IPv6 text that is no literal. The engine checks it before any route
+ * (a proxy included), so a proxy never reads such a host its own way past rules that never saw its address.
+ */
+internal fun requireOneReading(urlHost: String) {
+    val host = socketHost(urlHost)
+    if (':' in host || urlHost.startsWith('[')) {
+        if (parseIpLiteral(host) == null) throw IOException("$urlHost is not an IP address")
+        return
+    }
+    val h = host.lowercase().removeSuffix(".")
+    if (AltSvcDestination.numericV4(h) && AltSvcDestination.inetAton(h) == null) {
+        throw IOException("$host is neither a host name nor an IP address that every platform reads alike; it is not looked up")
+    }
+}
+
+/**
  * Fails with an [IOException] when [address], which [host] (an address literal of a URL, or a numeric host) names itself,
  * is one no connection may go to ([usableAsDestination]): the URL asks for it, so it is not dropped as a resolver's answer
  * is, the request fails before any packet.

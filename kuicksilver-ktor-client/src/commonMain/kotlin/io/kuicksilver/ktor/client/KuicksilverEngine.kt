@@ -727,6 +727,9 @@ internal class KuicksilverEngine(
         // connection (which could drop our TLS Finished still queued in front of the socket)
         if (takesOverTheConnection(data.body)) throw UnsupportedContentTypeException(data.body)
         val url = data.url
+        // a host that platforms read differently goes nowhere, directly or through a proxy: no rule (no_proxy, loopback)
+        // may judge one address while a proxy reaches another
+        requireOneReading(url.host)
         // RFC 9460 section 9.5: an http request first asks for the HTTPS records of its https URL (not through a proxy:
         // section 3.2, the engine does no SVCB resolution there)
         val records = httpsRecords
@@ -2157,8 +2160,7 @@ internal val FIRST_NETWORK_WAIT = kotlin.time.Duration.parse("200ms")
 
 /** Whether [host] (a URL host) is an IP address, which has no HTTPS records: an IPv6 literal or a dotted IPv4 address. */
 internal fun isIpLiteral(host: String): Boolean =
-    ':' in host || host.startsWith('[') ||
-        (host.split('.').let { p -> p.size == 4 && p.all { it.isNotEmpty() && it.length <= 3 && it.all(Char::isDigit) } })
+    parseIpLiteral(host) != null || AltSvcDestination.numericV4(host.lowercase().removeSuffix("."))
 
 /** RFC 9110 section 9.2.2. */
 internal fun HttpMethod.isIdempotent(): Boolean =
