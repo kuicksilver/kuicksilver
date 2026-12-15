@@ -222,6 +222,43 @@ class MigrationBudgetTest {
     }
 
     /**
+     * The path made again for a packet the gate admitted takes all of the removed path's accounting of the address (RFC 9000 section
+     * 8.1): what was sent there still counts against the budget, and an address validated there stays validated. It is no new path
+     * of the budget either: the gate's hook for one (`pathAdmittedForTest`, the fuzz invariant F4's count) does not see it.
+     */
+    @Test fun aPathMadeAgainKeepsWhatWasSentThereAndTheValidation() {
+        for (validated in listOf(false, true)) {
+            val (p, _) = connected()
+            p.use { _ ->
+                val s = p.server.connections().single()
+                val socket = s.paths.active.socket
+                assertTrue(s.pathChallenge(1L, socket, fifth, 1200))
+                val first = assertNotNull(s.paths.byRemote(socket, fifth))
+                s.paths.takeResponseFor(first)
+                first.amplification.onReceived(1200)
+                first.amplification.onSent(3000)
+                if (validated) first.amplification.validated = true
+                val pn = s.largestNonProbingPn
+                s.receiver.datagramCredited = true
+                assertTrue(s.admitsPacketFrom(socket, fifth, pn, s.receiver.datagramCredit))
+                s.receiver.packetNumber = pn
+                val received = first.amplification.received
+                s.paths.remove(first)
+                val admitted = ArrayList<Path>()
+                s.pathAdmittedForTest = { admitted += it }
+                s.onPathChallenge(77L, socket, fifth)
+                s.settleAdmitted()
+                val q = assertNotNull(s.paths.byRemote(socket, fifth))
+                assertEquals(received, q.amplification.received)
+                assertEquals(3000L, q.amplification.sent, "sent there still counts (validated $validated)")
+                assertEquals(validated, q.amplification.validated, "the validation stays")
+                assertTrue(admitted.isEmpty(), "no new path of the budget: $admitted")
+                assertNull(s.admittedPath, "the packet's end lets the removed path go")
+            }
+        }
+    }
+
+    /**
      * A probe from a fifth address that carries no PATH_CHALLENGE (nothing owed on its path) while every validation was heard from
      * recently is processed, and its address is ignored as before 0.3.0: the path the gate made for it goes again, the validations
      * keep their slots.
