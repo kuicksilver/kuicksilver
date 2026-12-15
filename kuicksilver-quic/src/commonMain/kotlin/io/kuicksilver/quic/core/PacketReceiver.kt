@@ -485,7 +485,7 @@ internal class PacketReceiver(
             socket != io.kuicksilver.quic.PREFERRED_SOCKET &&
             c.path.socket == io.kuicksilver.quic.PREFERRED_SOCKET
         ) {
-            if (kp != null && !commitKeyPhase(kp, phaseBit, pn)) return true
+            // dropped unprocessed, as a refused packet: its key phase changes nothing either (RFC 9001 section 6.2)
             c.leftAddressDropped++
             c.qlog?.packetDropped(type, pn, hv.packetEnd - headerStart(), "rejected", "left_address", now)
             lastOutcome = OUTCOME_LEFT_ADDRESS

@@ -9,6 +9,7 @@ import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.native.PacketBuffer
 import io.kuicksilver.native.of
+import io.kuicksilver.native.toByteArray
 import io.kuicksilver.quic.ConnectionAdmission
 import io.kuicksilver.quic.ConnectionCore
 import io.kuicksilver.quic.ConnectionEvent
@@ -659,6 +660,39 @@ class PreferredAddressTest {
         p.filterToServer = { _, _ -> true }
         assertTrue(held.isNotEmpty(), "the client sent to the original address before it moved")
         return Triple(c, movedServer(p)!!, held)
+    }
+
+    /**
+     * A packet dropped on the original address after the move is dropped unprocessed, as one the gate refuses: its key phase changes
+     * nothing (RFC 9001 section 6.2 takes a key update from a packet "successfully processed"). A copy there of the client's first
+     * packet after its key update leaves the server's keys as they were; the packet itself on the preferred address completes it.
+     */
+    @Test fun negative_aPacketDroppedOnTheOriginalAddressDoesNotCommitAKeyUpdate() {
+        val p = EndpointPair(serverPreferred = PreferredAddress(v4, null))
+        p.use { _ ->
+            val (c, s, _) = moveHoldingOriginal(p)
+            repeat(30) { p.step() }
+            assertTrue(c.initiateKeyUpdate(p.now), "the client starts a key update")
+            val id = c.openStream(true)
+            c.writeStream(id, ByteArray(100), 0, 100, false)
+            p.batch.clear()
+            val n = c.poll(p.batch, p.now)
+            assertTrue(n > 0)
+            val first = p.batch.buffer(0).toByteArray(p.batch.length(0))
+            val generation = s.keyPhase!!.generation
+            val dropped = s.leftAddressDropped
+            p.feed(p.server, first, p.clientAddr) // to the original address
+            assertEquals(dropped + 1, s.leftAddressDropped, "dropped there")
+            assertEquals(generation, s.keyPhase!!.generation, "the dropped packet did not complete the key update")
+            val b = PacketBuffer.of(first)
+            try {
+                p.server.handleDatagram(b, first.size, p.clientAddr, Ecn.NotEct, p.now, io.kuicksilver.quic.PREFERRED_SOCKET, null)
+            } finally {
+                b.close()
+            }
+            assertEquals(generation + 1, s.keyPhase!!.generation, "the packet on the preferred address did")
+            assertNull(p.closed(s))
+        }
     }
 
     @Test fun negative_delayedPacketOnTheOriginalAddressAfterTheMoveSendsNothingThere() {
