@@ -706,6 +706,67 @@ class HandshakeRebindGapsTest {
     }
 
     /**
+     * RFC 9000 section 8.1 again, when the bytes of a held packet's datagram count first toward a handshake-time move's accounting of
+     * its address ([HandshakeFallback], as [HandshakeCredit]) with other datagrams after it: the path that takes that accounting knew
+     * only the last datagram as counted, so the held packet, fed again once that path was gone, was credited its datagram a second time
+     * (found by review). The held packet knows its datagram counted, whether the count came before it was held or after.
+     */
+    @Test fun negative_aHeldPacketCountedByAMoveWithLaterDatagramsIsNotCreditedTwice() {
+        for (countFirst in listOf(false, true)) {
+            val p = EndpointPair()
+            p.use { _ ->
+                val c = p.connect()
+                p.batch.clear()
+                val n = c.poll(p.batch, p.now)
+                var s: ConnectionCore? = null
+                for (i in 0 until n) {
+                    val d = p.batch.buffer(i).toByteArray(p.batch.length(i))
+                    if (s == null) s = p.feed(p.server, d, p.clientAddr) else p.feedNoAdmit(p.server, d, p.clientAddr)
+                }
+                val srv = assertNotNull(s)
+                p.batch.clear()
+                val m = srv.poll(p.batch, p.now)
+                for (i in 0 until m) p.feed(p.client, p.batch.buffer(i).toByteArray(p.batch.length(i)), p.serverAddr)
+                val id = c.openStream(true)
+                c.writeStream(id, ByteArray(6000) { 0x43 }, 0, 6000, false)
+                val fromClient = ArrayList<ByteArray>()
+                repeat(4) {
+                    p.batch.clear()
+                    val k = c.poll(p.batch, p.now)
+                    for (i in 0 until k) fromClient += p.batch.buffer(i).toByteArray(p.batch.length(i))
+                }
+                val held = fromClient.first { it[0].toInt() and 0x80 == 0 }
+                val a = p.clientAddr
+                // a move to the other address, the candidate at the address left dropped: a fallback for it, no path there
+                srv.onHandshakeAddressChange(PathId.Initial, other, 1200, 1000, initial = false, newest = true)
+                assertTrue(srv.paths.active.isRemote(other))
+                srv.dropHandshakeCandidate()
+                assertNull(srv.paths.byRemote(PathId.Initial, a))
+                assertNotNull(srv.handshakeFallback)
+                // D1 from there: an older Handshake packet the fallback counts, and the held 1-RTT one
+                val d1 = srv.receiver.datagramSeq + 1
+                if (countFirst) srv.onHandshakeAddressChange(PathId.Initial, a, held.size, d1, initial = false, newest = false)
+                p.feedNoAdmit(p.server, held, a)
+                assertEquals(d1, srv.receiver.datagramSeq)
+                assertTrue(srv.receiver.bufferedCount > 0)
+                if (!countFirst) srv.onHandshakeAddressChange(PathId.Initial, a, held.size, d1, initial = false, newest = false)
+                // D2 from there, newest: the path goes back with D1 and D2 counted
+                srv.onHandshakeAddressChange(PathId.Initial, a, 1200, d1 + 1000, initial = false, newest = true)
+                assertTrue(srv.paths.active.isRemote(a), "restored")
+                // and to the other address again, the candidate dropped
+                srv.onHandshakeAddressChange(PathId.Initial, other, 1200, d1 + 2000, initial = false, newest = true)
+                assertTrue(srv.paths.active.isRemote(other))
+                srv.dropHandshakeCandidate()
+                assertNull(srv.paths.byRemote(PathId.Initial, a))
+                for (d in fromClient) if (d[0].toInt() and 0x80 != 0) p.feedNoAdmit(p.server, d, other)
+                assertTrue(srv.state != ConnectionState.Handshaking, "complete")
+                val q = assertNotNull(srv.paths.byRemote(PathId.Initial, a), "the held packet's path")
+                assertEquals(0L, q.amplification.received, "D1 counted once (countFirst $countFirst)")
+            }
+        }
+    }
+
+    /**
      * RFC 9000 section 8.1 counts each byte received from an address once. A 1-RTT packet held for the handshake's end counted toward
      * its address's budget when its datagram arrived; when the path that held that address is gone by the time the packet is fed again
      * (a handshake-time move took the active path elsewhere and its candidate was dropped), the path made for the packet starts with

@@ -1462,6 +1462,9 @@ internal fun ConnectionCore.onHandshakeAddressChange(
         val credit = handshakeCredit?.takeIf { it.from == from } ?: HandshakeCredit(from).also { handshakeCredit = it }
         credit.credit(datagram, datagramBytes)
     }
+    // the accounting may sum several datagrams while the path that takes it knows only the last: a packet of this one already held
+    // (or held after) must not be credited it again (section 8.1)
+    receiver.markHeldCounted(datagram)
     if (!newest) return
     val haveKeys = writeKeys[3] != null
     // with the keys already there, an Initial completes nothing: it moves the path only once the current address went quiet for a PTO;
@@ -1536,6 +1539,17 @@ private fun ConnectionCore.creditHandshakeBytes(
     p.amplification.onReceived((credit?.bytes ?: 0L).toInt())
     if (credit != null && credit.lastDatagram == receiver.creditSeq) receiver.markDatagramCredited()
 }
+
+/**
+ * Datagram [datagram] from [from] counts toward a handshake-time move's accounting of that address ([HandshakeCredit] or
+ * [HandshakeFallback]): a packet of it held now is not credited it again when fed again (RFC 9000 section 8.1).
+ */
+internal fun ConnectionCore.handshakeCounted(
+    from: InetSocketAddress,
+    datagram: Long,
+): Boolean =
+    handshakeFallback?.let { it.isAddress(from) && it.holds(datagram) } == true ||
+        handshakeCredit?.let { it.from == from && it.lastDatagram == datagram } == true
 
 /** [afterInput]: the datagram from [from] that recorded a pending move went through TLS; it moves the path if it completed the ClientHello. */
 internal fun ConnectionCore.onHandshakeDatagramDone(from: InetSocketAddress) {

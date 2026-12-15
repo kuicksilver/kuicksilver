@@ -137,6 +137,16 @@ internal class PacketReceiver(
         replaying?.let { list -> for (b in list) if (b.seq == creditSeq) b.credited = true }
     }
 
+    /**
+     * Datagram [seq] was counted toward a handshake-time move's accounting of its address (`HandshakeCredit`, `HandshakeFallback`): its
+     * held packets are no longer credited it when fed again on a path made later. The accounting goes to the path that takes the
+     * address, or nowhere when it is thrown away (then the datagram counts for nothing, below what RFC 9000 section 8.1 allows).
+     */
+    fun markHeldCounted(seq: Long) {
+        for (b in buffered) if (b.seq == seq) b.credited = true
+        replaying?.let { list -> for (b in list) if (b.seq == seq) b.credited = true }
+    }
+
     private var datagramEcn: io.kuicksilver.quic.Ecn = io.kuicksilver.quic.Ecn.NotEct
 
     /** The accounting of a received datagram without looking inside it. */
@@ -401,7 +411,8 @@ internal class PacketReceiver(
             val bytes = ByteArray(hv.packetEnd - hv.pnOffset + (hv.pnOffset - headerStart()))
             val start = headerStart()
             data.copyTo(bytes, start, 0, bytes.size)
-            buffered += Buffered(level, bytes, from, socket, local, datagramEcn, datagramLength, now, creditSeq, datagramCredited)
+            val counted = datagramCredited || c.handshakeCounted(from, creditSeq)
+            buffered += Buffered(level, bytes, from, socket, local, datagramEcn, datagramLength, now, creditSeq, counted)
             // a 1-RTT packet held for the handshake's end counts as handled: its datagram is no Stateless Reset candidate (RFC 9000
             // section 10.3.1; the client's reset tokens come in 1-RTT frames the server has not processed yet)
             return beforeFinished
