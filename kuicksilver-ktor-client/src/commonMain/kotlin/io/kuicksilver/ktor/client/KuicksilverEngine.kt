@@ -811,6 +811,14 @@ internal class KuicksilverEngine(
             }
         }
         val proxy = proxyFor(url) // explicit, else the resolver's: a proxy the engine cannot use fails here, never bypassed
+        // an IPv6 zone has meaning on this node only (RFC 4007 section 6): a proxy would take the address on its own link, so
+        // another node; a zoned literal goes through no proxy, as CONNECT-UDP refuses it (RFC 9298 section 3)
+        if (proxy != null && hasZone(url.host)) {
+            throw kotlinx.io.IOException(
+                "${url.host} has an IPv6 zone, which means something on this host only (RFC 4007 section 6): it is not sent " +
+                    "through the proxy $proxy; exempt it from the proxy",
+            )
+        }
         // a proxy that cannot carry HTTP/3 (today every one: ResolvedProxy.carriesHttp3, the seam for CONNECT-UDP) keeps
         // the request on TCP through it, an https:// proxy included
         val tcpOnlyProxy = proxy != null && !proxy.carriesHttp3

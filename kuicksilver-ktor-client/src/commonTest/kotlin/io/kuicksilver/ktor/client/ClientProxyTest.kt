@@ -80,25 +80,27 @@ class ClientProxyTest {
         }
 
     /**
-     * An IPv6 zone is this host's own (RFC 4007, RFC 9844): the CONNECT target, its Host and an absolute-form request
-     * through the proxy carry the address without it. (The tunnel reaches the test server, whose certificate names no
-     * fe80::1: the request fails after its head was sent.)
+     * An IPv6 zone is this host's own (RFC 4007 section 6): a proxy would take the address on its own link, another node,
+     * so a zoned literal goes through no proxy (HTTP CONNECT, absolute-form or SOCKS5), as CONNECT-UDP already refuses it
+     * (RFC 9298 section 3); nothing reaches the proxy. Before, the zone was stripped and the address forwarded.
      */
-    @Test fun negative_noZoneGoesToTheProxy() =
+    @Test fun negative_aZonedAddressGoesThroughNoProxy() =
         clientTest {
             val (server, port) = testServer { routing { get("/") { call.respondText("through") } } }
             try {
                 for (scheme in listOf("https", "http")) {
                     tunnelProxy(port) { proxyPort, connectHead ->
                         testClient(engine = { proxy = ProxyBuilder.http(Url("http://127.0.0.1:$proxyPort")) }).use { c ->
-                            runCatching { c.get("$scheme://[fe80::1%25en0]:$port/x") }
-                            val head = connectHead()
-                            assertTrue(head.none { '%' in it }, "$scheme: $head")
-                            val target = if (scheme == "https") "CONNECT [fe80::1]:$port " else "GET http://[fe80::1]:$port/x "
-                            assertTrue(head.first().startsWith(target), "$scheme: $head")
-                            assertTrue("Host: [fe80::1]:$port" in head, "$scheme: $head")
+                            val e = assertFailsWith<Throwable> { c.get("$scheme://[fe80::1%25en0]:$port/x") }
+                            assertTrue("zone" in e.message.orEmpty(), "$scheme: $e")
+                            assertEquals(emptyList(), connectHead(), "$scheme: the proxy was asked")
                         }
                     }
+                }
+                // nothing listens on the SOCKS port: the refusal comes before any connection
+                testClient(engine = { proxy = ProxyBuilder.socks("127.0.0.1", 9) }).use { c ->
+                    val e = assertFailsWith<Throwable> { c.get("http://[fe80::1%25en0]:$port/x") }
+                    assertTrue("zone" in e.message.orEmpty(), "socks: $e")
                 }
             } finally {
                 server.stop(100, 500)

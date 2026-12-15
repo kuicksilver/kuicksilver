@@ -117,6 +117,10 @@ credentials. `ProxyResolvers.None` connects directly, as 0.2 did without
 A proxy the engine cannot use (`socks4://`, an unknown type) fails the request with `UnsupportedOperationException`: it
 is never bypassed.
 
+An IPv6 address with a zone (`https://[fe80::1%25en0]/`) goes through no proxy: a zone means something on this host
+only (RFC 4007 section 6), and the proxy would take the address on its own link, another node. Such a request fails with
+an `IOException` instead of being sent; exempt the address from the proxy to reach it directly.
+
 How a proxy is used. An HTTP proxy gets `CONNECT` tunnels for `https` and for WebSockets, `ws://` included (RFC 6455
 section 4.1, as browsers), and absolute-form requests for plain `http`; a SOCKS proxy is SOCKS5 (RFC 1928, CONNECT only;
 no SOCKS4), every request tunneled, the proxy resolving the origin's name unless `socks5://` asked otherwise.

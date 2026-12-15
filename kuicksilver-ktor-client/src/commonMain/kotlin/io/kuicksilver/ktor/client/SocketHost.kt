@@ -15,6 +15,9 @@ internal fun socketHost(host: String): String {
     return bare.substring(0, percent + 1) + percentDecoded(urlZone(bare.substring(percent + 1)))
 }
 
+/** [host] (a URL host) is an IPv6 literal with a zone (RFC 4007 section 11). */
+internal fun hasZone(host: String): Boolean = '%' in host && ':' in host
+
 /** [host] without the brackets of an IPv6 literal, its zone as written. */
 internal fun unbracketed(host: String): String =
     if (host.length > 2 && host.startsWith('[') && host.endsWith(']')) host.substring(1, host.length - 1) else host
