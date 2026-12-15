@@ -508,6 +508,7 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.negative_forbiddenTargetsAreRefusedByDefault
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.negative_invalidTargetValuesAndPathsAreRefused
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.negative_localhostNamesAreLoopbackAndNeverLookedUp
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.negative_localhostNamesAreTheResolutionsOnes
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.negative_missingCapsuleProtocolFieldIsRefused
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.negative_oneClientCannotTakeEveryLookup
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.negative_onlyAPermanentLackOfDontFragmentIsRemembered
@@ -524,6 +525,7 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.negative_targetPayloadTooLargeForTheClientIsDropped
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.negative_targetUnreachableClosesTheTunnel
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.negative_theProxysOwnAddressIsRefused
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.negative_theSystemResolverAnswersLocalhostNamesItself
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.negative_theSystemResolverBoundsItsBlockedLookups
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.negative_tunnelLimitsAreEnforced
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.negative_unansweredTargetIsNotFlooded
@@ -1704,6 +1706,8 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientAltSvcTe
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientAltSvcTest.clearOverH1RemovesCachedAlternative
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientAltSvcTest.deferredAltSvcWriteSurvivesCancellation
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientAltSvcTest.misdirectedOverH1KeepsCachedAlternative
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientAltSvcTest.negative_aSourceThatIgnoresCancellationHoldsNoClose
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientAltSvcTest.negative_aStoreThatIsBehindLearnsNothing
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientAltSvcTest.negative_altSvcFrameOverH2IsLearned
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientAltSvcTest.negative_altSvcFramesLearnedInOrderAndBounded
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientAltSvcTest.negative_brokenFirstAlternativeUsesTheNextOne
@@ -1908,6 +1912,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.httpsRecordEchIsOffered
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_aProxyHopRejectionIsNotTheOrigins
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_aRejectedRetryIsNotRetriedAgain
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_aTcpOnlyAutoPathResolvesTheRecordsAndKeepsEch
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_anEarlyRequestOnARejectedRetryIsNotSentAThirdTime
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_echHostWithATls12OnlyServerFailsWithoutFallback
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_echReliantRequestNeverFallsBackToTheOrigin
@@ -2272,6 +2277,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsRec
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsRecordTest.cachedAltSvcComesFirst
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsRecordTest.httpsRecordWithH3GoesStraightToH3
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsRecordTest.ipLiteralIsNotLookedUp
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsRecordTest.negative_aRequestDuringASameValueUpdateWaitsForTheFlush
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsRecordTest.negative_aliasLoopStops
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsRecordTest.negative_connectionMigrationNetworksFlushTheCache
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsRecordTest.negative_echClientSendsNoClientHelloBeforeTheRecordsResolved
@@ -2401,11 +2407,11 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientProxyTes
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientProxyTest.contentLengthOnConnectResponseIsIgnored
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientProxyTest.interimResponsesBeforeTheConnectAnswerAreSkipped
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientProxyTest.negative_aHostPlatformsReadDifferentlyIsNotSentThroughAConnectProxy
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientProxyTest.negative_aZonedAddressGoesThroughNoProxy
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientProxyTest.negative_connectCarriesNoProxyConnection
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientProxyTest.negative_h3OnlyWithAProxyFails
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientProxyTest.negative_hugeConnectResponseHeadFails
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientProxyTest.negative_noTunnelByteBeforeTheConnectAnswer
-kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientProxyTest.negative_noZoneGoesToTheProxy
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientProxyTest.negative_proxyCredentialsStayOnTheConnect
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientRaceTest.negative_aCallInFlightAtCloseStillSetsUpHttp3
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientRaceTest.negative_aCancelledCallsQuicSetupStillMarksTheAlternative
@@ -2871,6 +2877,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsT
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_aLowerCaseExpectIsSentOnce
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_anApplicationsHostFieldIsNotSent
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_expectWithoutContentIsNotSent
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_hostFieldDiffersComparesTheAuthorityThatIsSent
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_hostPortIgnoresTheCaseOfTheHost
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_teGoesOutOnlyAsTrailers
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_teOverHttp1ComesWithItsConnectionOption
@@ -2878,6 +2885,8 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.SocketHostTest
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.SocketHostTest.ipv6LiteralLosesItsBrackets
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.SocketHostTest.namesAndIpv4StayAsTheyAre
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.SocketHostTest.negative_aZoneIsDecodedForTheSocketAndNeverSent
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.SocketHostTest.negative_altUsedCarriesNoZone
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.SocketHostTest.negative_anUnbracketedIpv6HostIsSentBracketed
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.SocketHostTest.negative_tlsTakesTheAddressWithoutItsZone
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.WebSocketLifetimeTest.aCallCancelledAfterTheOwnCloseLetsTheSessionFinish
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.WebSocketLifetimeTest.aCallCancelledBeforeTheSessionWasMadeCancelsItAtOnce
