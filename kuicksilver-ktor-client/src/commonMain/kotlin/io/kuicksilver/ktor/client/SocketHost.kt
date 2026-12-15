@@ -52,6 +52,12 @@ private fun percentDecoded(text: String): String {
  */
 internal fun wireHost(host: String): String = if ('%' !in host) host else uriHost(unbracketed(host).substringBefore('%'))
 
+/** The `Alt-Used` value of an alternative (RFC 7838 section 5: `uri-host [":" port]`), without a zone ([wireHost]). */
+internal fun altUsedValue(
+    host: String,
+    port: Int,
+): String = "${uriHost(wireHost(host))}:$port"
+
 /** The authority a request names ([wireHost]): the port only when it is not the scheme's default (RFC 9112 section 3.2). */
 internal fun io.ktor.http.Url.wireAuthority(): String = if (port == protocol.defaultPort) wireHost(host) else "${wireHost(host)}:$port"
 

@@ -47,6 +47,18 @@ class SocketHostTest {
         assertEquals("[fe80::1]", tls.serverName)
     }
 
+    /**
+     * RFC 7838 section 5: Alt-Used is `uri-host [":" port]` of the alternative, whose host is the origin's when the Alt-Svc
+     * entry names none: an IPv6 zone of the origin (RFC 4007, local meaning only; RFC 9844) never goes in it. Before, the
+     * zone went to the server as `alt-used: [fe80::1%25en0]:443`.
+     */
+    @Test fun negative_altUsedCarriesNoZone() {
+        assertEquals("[fe80::1]:443", altUsedValue("[fe80::1%25en0]", 443))
+        assertEquals("[fe80::1]:8443", altUsedValue("fe80::1%en0", 8443))
+        assertEquals("[::1]:443", altUsedValue("::1", 443))
+        assertEquals("alt.example:443", altUsedValue("alt.example", 443))
+    }
+
     @Test fun altUsedHostIsBracketedForIpv6() {
         // RFC 7838 section 5: Alt-Used carries uri-host [":" port]; an IPv6 literal needs its brackets
         assertEquals("[::1]", uriHost("::1"))

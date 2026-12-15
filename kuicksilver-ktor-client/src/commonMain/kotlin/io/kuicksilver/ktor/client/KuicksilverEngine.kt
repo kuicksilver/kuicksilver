@@ -1628,8 +1628,8 @@ internal class KuicksilverEngine(
             val t = H3Target(url.host, altHost, alt.port)
             d.alternative(altHost, alt.port, AlternativeSource.AltSvc)
             if (!webSocket || h3.canConnectProtocol(t)) {
-                events.emit("altSvcUsed") { altSvcUsed(data, "${uriHost(altHost)}:${alt.port}") }
-                val r = raced(t, data, callContext, network, listOf("alt-used" to "${uriHost(altHost)}:${alt.port}"), d)
+                events.emit("altSvcUsed") { altSvcUsed(data, altUsedValue(altHost, alt.port)) }
+                val r = raced(t, data, callContext, network, listOf("alt-used" to altUsedValue(altHost, alt.port)), d)
                 // the origin's Alt-Svc on any answer, over HTTP/3 as over HTTP/1.1 (broken alternative, lost race, fallback): a
                 // new list or `clear` replaces the cached one (RFC 7838 section 3); a 421 is not authoritative and changes
                 // nothing (RFC 9110 section 15.5.20), except that one from the alternative removes it (below, RFC 7838 section 6)
@@ -1922,7 +1922,7 @@ internal class KuicksilverEngine(
             if (a.altSvc &&
                 altAuthority != null
             ) {
-                listOf("alt-used" to "${uriHost(altAuthority.first)}:${altAuthority.second}")
+                listOf("alt-used" to altUsedValue(altAuthority.first, altAuthority.second))
             } else {
                 emptyList()
             }
