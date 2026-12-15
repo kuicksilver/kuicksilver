@@ -338,6 +338,41 @@ class ServerH2StreamTest {
         }
 
     /**
+     * A handler that fails after its response went out whole: nothing can answer the failure any more (Ktor's error
+     * handling only logs it), and the call ends with it as the cause of `requestEnded`, as on HTTP/1.1 and HTTP/3 (the
+     * engine's shared call phase keeps it). The stream itself ended complete, so it is not reset.
+     */
+    @Test fun negative_aFailureAfterACompleteAnswerIsTheCallsCause() =
+        serverTest {
+            val ended = endedCauses()
+            val (server, port) =
+                h2TlsServer(configure = { observability { eventListener = ended.listener } }) {
+                    routing {
+                        get("/") {
+                            call.respondText("ok")
+                            throw IllegalStateException("failed after the answer")
+                        }
+                    }
+                }
+            try {
+                RawH2Client.connect(port).use { raw ->
+                    raw.preface()
+                    raw.headers(1, RawH2Client.get(), endStream = true)
+                    val frames = raw.untilEnd(1)
+                    assertEquals(RawFrame.DATA, frames.last().type, "the answer is complete: $frames")
+                    withTimeout(10.seconds) { ended.causes.first { it.size == 1 } }
+                }
+                val cause = ended.causes.value.single()
+                assertTrue(
+                    generateSequence(cause) { it.cause }.any { it is IllegalStateException && it.message == "failed after the answer" },
+                    "requestEnded reports the failure after the answer: $cause",
+                )
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /**
      * A handler that takes its call's cancellation (the client's RST_STREAM CANCEL) and returns without answering leaves
      * the call failed by that cancellation: `requestEnded` has a cause, and nothing is logged (no "Unhandled server
      * error", no 500 attempted on the reset stream).

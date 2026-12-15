@@ -265,6 +265,57 @@ class ServerObservabilityTest {
         }
 
     /**
+     * A handler that fails after its response went out whole, over HTTP/1.1 and HTTP/3: nothing can answer the failure
+     * any more (Ktor's error handling only logs it), and the call ends with it as the cause of `requestEnded` (before,
+     * such a call was reported as a success). HTTP/2: `ServerH2StreamTest.negative_aFailureAfterACompleteAnswerIsTheCallsCause`.
+     */
+    @Test fun negative_aFailureAfterACompleteAnswerIsTheCallsCause() =
+        h3ServerTest {
+            val causes = kotlinx.coroutines.flow.MutableStateFlow(emptyList<Pair<HttpProtocolVersion, Throwable?>>())
+            val listener =
+                object : KuicksilverServerEventListener() {
+                    override fun requestEnded(
+                        protocol: HttpProtocolVersion,
+                        call: ApplicationCall,
+                        cause: Throwable?,
+                    ) {
+                        causes.value = causes.value + (protocol to cause)
+                    }
+                }
+            val (server, port) =
+                tlsServer({ observability { eventListener = listener } }) {
+                    routing {
+                        get("/") {
+                            call.respondText("ok")
+                            throw IllegalStateException("failed after the answer")
+                        }
+                    }
+                }
+            try {
+                val raw = rawHttp(port, "GET / HTTP/1.1\r\nHost: server.test\r\nConnection: close\r\n\r\n")
+                assertTrue(raw.startsWith("HTTP/1.1 200") && raw.endsWith("ok"), raw)
+                withTimeout(10.seconds) { causes.first { it.size == 1 } }
+                val ep = Http3Endpoint.bind(InetSocketAddress("127.0.0.1", 0))
+                try {
+                    val c = ep.connect(InetSocketAddress("127.0.0.1", port), ServerFixtures.clientTls(alpn = listOf("h3")))
+                    val r = c.request(get("/"))
+                    assertEquals("ok", r.body.readFullBody().decodeToString())
+                    c.close()
+                } finally {
+                    ep.close()
+                }
+                withTimeout(10.seconds) { causes.first { it.size == 2 } }
+                val unreported =
+                    causes.value.filterNot { (_, cause) ->
+                        generateSequence(cause) { it.cause }.any { it is IllegalStateException && it.message == "failed after the answer" }
+                    }
+                assertEquals(emptyList(), unreported, "requestEnded reports the failure after the answer")
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /**
      * An HTTP/3 connection is reported closed only once the engine is done with it: after the requests it accepted left the
      * pipeline, even when the client closed the connection as soon as it had the answer (before, `connectionClosed` came as
      * the connection stopped accepting requests, before the `requestEnded` of a handler still running after its response).
