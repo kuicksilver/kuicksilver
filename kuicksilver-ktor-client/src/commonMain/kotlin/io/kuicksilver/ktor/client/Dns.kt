@@ -361,20 +361,59 @@ internal fun numericAnswer(
 /**
  * Fails with an [IOException] when the URL host [urlHost] is address text that platforms read differently, or no address
  * at all: a numeric IPv4 form inet_aton reads as octal or hex or that does not fit 32 bits (`010.0.0.1`, `0x7f.1`,
- * `4294967296`; [numericAnswer] refuses the same), or IPv6 text that is no literal. The engine checks it before any route
- * (a proxy included), so a proxy never reads such a host its own way past rules that never saw its address.
+ * `4294967296`; [numericAnswer] refuses the same), or IPv6 text that is no literal, or whose zone is not RFC 6874 text
+ * (unreserved characters and percent-encoded octets). It also refuses text that a proxy or a platform could decode or map
+ * to another host: a percent-encoded name (RFC 3986 section 3.2.2 lets `%31%32%37.0.0.1` stand for `127.0.0.1`, which
+ * Ktor's `Url` keeps as written) and a name with non-ASCII characters (`１２７.0.0.1`, `bücher.test`). The engine does
+ * not convert an internationalised name to its A-label: OkHttp does (UTS 46 through its own tables), but the engine has
+ * no such tables on every platform, and one reading of the Unicode text by the proxy rules and another by a proxy or the
+ * system's resolver is what this check is for; the URL carries the A-label (`xn--...`, RFC 5890 section 2.3.2.1), as
+ * DNS, SNI and the cleartext policy already need ([cleartextPolicyHost]). The engine checks it before any route (a proxy
+ * included), so a proxy never reads such a host its own way past rules that never saw its address.
  */
 internal fun requireOneReading(urlHost: String) {
     val host = socketHost(urlHost)
     if (':' in host || urlHost.startsWith('[')) {
         if (parseIpLiteral(host) == null) throw IOException("$urlHost is not an IP address")
+        val percent = host.indexOf('%')
+        if (percent >= 0 && !isZoneText(host.substring(percent + 1))) {
+            throw IOException("$urlHost is not an IP address: its zone is not unreserved or percent-encoded text (RFC 6874)")
+        }
         return
+    }
+    if (host.any { it.code >= 0x80 }) {
+        throw IOException(
+            "$host is not an ASCII host name: the engine does not convert internationalised names; use its A-label (xn--...)",
+        )
+    }
+    if ('%' in host) {
+        throw IOException("$host is percent-encoded: the engine does not decode a host (RFC 3986 section 3.2.2); write it decoded")
     }
     val h = host.lowercase().removeSuffix(".")
     if (AltSvcDestination.numericV4(h) && AltSvcDestination.inetAton(h) == null) {
         throw IOException("$host is neither a host name nor an IP address that every platform reads alike; it is not looked up")
     }
 }
+
+/** RFC 6874 `ZoneID = 1*( unreserved / pct-encoded )`, in ASCII. */
+private fun isZoneText(zone: String): Boolean {
+    if (zone.isEmpty()) return false
+    var i = 0
+    while (i < zone.length) {
+        val c = zone[i]
+        if (c == '%') {
+            if (i + 2 >= zone.length) return false
+            if (!isHexDigit(zone[i + 1]) || !isHexDigit(zone[i + 2])) return false
+            i += 3
+        } else {
+            if (!(c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '-' || c == '.' || c == '_' || c == '~')) return false
+            i++
+        }
+    }
+    return true
+}
+
+private fun isHexDigit(c: Char): Boolean = c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F'
 
 /**
  * Fails with an [IOException] when [address], which [host] (an address literal of a URL, or a numeric host) names itself,

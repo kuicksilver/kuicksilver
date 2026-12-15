@@ -120,7 +120,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   through a proxy too, as it already failed directly. An IPv4-mapped host meets the IPv4 `no_proxy` entries, and
   WinINet's `<local>` takes a dot-less number for no name. Before, a part with a leading zero counted as decimal to the
   `no_proxy` ranges, `127.1` was not loopback to them, the SOCKS target took `+1` for a number, and an https request
-  through a proxy sent such a host on unchanged for the proxy to read its own way.
+  through a proxy sent such a host on unchanged for the proxy to read its own way. A percent-encoded host
+  (`%31%32%37.0.0.1`), a host with non-ASCII characters (`１２７.0.0.1`, `bücher.test`: the engine does not convert
+  internationalised names, the URL carries the A-label) and an IPv6 zone that is not RFC 6874 text fail the same way:
+  Ktor keeps such a host as written, and a proxy could decode it to another host than the one the rules saw.
 - Ktor client: one clock for every expiry and backoff. The broken-alternative marks (an HTTP/3 alternative avoided
   after it failed while HTTP/1.1 worked), the resumption backoff after `ServerConnectionIdChanged`, the
   HTTP_1_1_REQUIRED routes, and the TTLs of the HTTPS records, the NAT64 prefix, the proxy answers and a WPAD detection

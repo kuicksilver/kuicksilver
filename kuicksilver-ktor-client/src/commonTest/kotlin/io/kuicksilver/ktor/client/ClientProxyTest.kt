@@ -296,7 +296,13 @@ class ClientProxyTest {
                         val e = kotlin.test.assertFailsWith<kotlinx.io.IOException>(host) { c.get("https://$host/") }
                         assertTrue("every platform reads alike" in e.message.orEmpty(), "$host: $e")
                     }
-                    kotlin.test.assertFails { c.get("https://[::ffff:0127.0.0.1]/") }
+                    val mapped = kotlin.test.assertFailsWith<kotlinx.io.IOException> { c.get("https://[::ffff:0127.0.0.1]/") }
+                    assertTrue("is not an IP address" in mapped.message.orEmpty(), "$mapped")
+                    // a proxy could decode these to 127.0.0.1 or another name, past what no_proxy and the loopback rule saw
+                    for (host in listOf("%31%32%37.0.0.1", "\uff11\uff12\uff17.0.0.1", "b\u00fccher.test")) {
+                        val e = kotlin.test.assertFailsWith<kotlinx.io.IOException>(host) { c.get("https://$host/") }
+                        assertTrue("not an ASCII host name" in e.message.orEmpty() || "percent-encoded" in e.message.orEmpty(), "$host: $e")
+                    }
                     assertEquals(emptyList(), connectHead(), "the proxy got no CONNECT")
                 }
             }

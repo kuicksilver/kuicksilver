@@ -26,6 +26,40 @@ import kotlin.time.Duration.Companion.milliseconds
 /** The application resolver ([Dns]): its address type, and what the engine makes of its answers ([familyResolver]). */
 class DnsTest {
     /**
+     * The one reading of a URL host: text a proxy or a platform could decode or map to another host than the one the proxy
+     * rules saw is refused (RFC 3986 section 3.2.2 percent-encoding, a non-ASCII name the engine does not convert to its
+     * A-label, a zone that is not RFC 6874 unreserved or percent-encoded text); a host name, an A-label, an IP literal
+     * with a zone are taken.
+     */
+    @Test fun negative_aHostWithMoreThanOneReadingIsRefused() {
+        for (host in listOf(
+            "%31%32%37.0.0.1",
+            "a%2eb.test",
+            "\uff11\uff12\uff17.0.0.1",
+            "b\u00fccher.test",
+            "fe80::1%",
+            "fe80::1%e\u00fc",
+            "fe80::1%a%zz",
+            "fe80::1%a@b",
+            "[fe80::1%25en 0]",
+        )) {
+            assertFailsWith<IOException>(host) { requireOneReading(host) }
+        }
+        for (host in listOf(
+            "x.test",
+            "xn--bcher-kva.test",
+            "127.0.0.1",
+            "[::1]",
+            "[fe80::1%25en0]",
+            "fe80::1%eth0",
+            "fe80::1%3",
+            "[fe80::1%25a%2Eb]",
+        )) {
+            requireOneReading(host)
+        }
+    }
+
+    /**
      * [e] is [cause] or was caused by it: coroutines' stack-trace recovery (on the JVM with assertions on) rethrows a copy
      * of an exception that crossed a `Deferred`, with the original as its cause.
      */
