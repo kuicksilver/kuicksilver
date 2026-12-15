@@ -41,6 +41,23 @@ class SocketHostTest {
         assertEquals("x.test:8080", Url("http://x.test:8080/").wireAuthority())
     }
 
+    /**
+     * An IPv6 literal goes in Host and `:authority` with its brackets also when the URL host has none (a Url built with
+     * `URLBuilder(host = "::1")`): RFC 9110 section 7.2's uri-host is an IP-literal in brackets. Before, only a zoned
+     * literal was bracketed, and `Host: ::1:8443` went out.
+     */
+    @Test fun negative_anUnbracketedIpv6HostIsSentBracketed() {
+        assertEquals("[::1]", wireHost("::1"))
+        assertEquals("[2001:db8::1]", wireHost("2001:db8::1"))
+        val url =
+            io.ktor.http
+                .URLBuilder(protocol = io.ktor.http.URLProtocol.HTTPS, host = "::1", port = 8443)
+                .build()
+        assertEquals("[::1]:8443", url.wireAuthority())
+        assertEquals("[::1]:8443", url.wireHostWithPort())
+        assertEquals("127.0.0.1", wireHost("127.0.0.1"))
+    }
+
     /** TLS verifies the certificate against the address without its zone, and sends no SNI for it (RFC 6066 section 3). */
     @Test fun negative_tlsTakesTheAddressWithoutItsZone() {
         val tls = KuicksilverEngineConfig().tlsConfigFor("[fe80::1%25en0]", listOf("h2"), quic = false)

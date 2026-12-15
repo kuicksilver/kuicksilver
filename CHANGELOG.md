@@ -132,7 +132,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   rules saw. A zone in a URL host (`[fe80::1%25en0]`, or `fe80::1%en0` as curl takes it) is a leniency for local use:
   RFC 9844 obsoletes zones in URIs, and a zone has meaning only on this host (RFC 4007), so the socket takes it decoded
   once and no request carries it (Host, `:authority`, `Alt-Used`); before, Host, `Alt-Used` and the CONNECT target sent
-  it as written. A zoned address goes through no proxy (HTTP CONNECT, absolute-form, SOCKS5): the proxy would take it on
+  it as written. An IPv6 host without brackets (a URL built with `URLBuilder(host = "::1")`) goes in them there too. A zoned address goes through no proxy (HTTP CONNECT, absolute-form, SOCKS5): the proxy would take it on
   its own link, so another node (RFC 4007 section 6); the request fails, as through CONNECT-UDP already.
 - Ktor client: one clock for every expiry and backoff of the engine. The broken-alternative marks (an HTTP/3 alternative
   avoided after it failed while HTTP/1.1 worked), the resumption backoff after `ServerConnectionIdChanged`, the

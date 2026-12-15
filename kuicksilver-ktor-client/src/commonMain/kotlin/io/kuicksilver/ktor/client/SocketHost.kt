@@ -51,15 +51,16 @@ private fun percentDecoded(text: String): String {
  * [host] (a URL host) as it goes in a request: in Host, `:authority`, a CONNECT target, the absolute-form, so to a server
  * or a proxy. An IPv6 literal goes without its zone: a zone identifier has meaning only on the node that wrote it (RFC
  * 4007 section 6; RFC 9844, which obsoletes RFC 6874's zones in URIs). Accepting a zone in a URL host at all is a
- * leniency for local use, as curl's.
+ * leniency for local use, as curl's. An IPv6 literal always gets its brackets (RFC 9110 section 7.2: `uri-host`), also when
+ * the URL host has none (a Url built with `URLBuilder(host = "::1")`).
  */
-internal fun wireHost(host: String): String = if ('%' !in host) host else uriHost(unbracketed(host).substringBefore('%'))
+internal fun wireHost(host: String): String = uriHost(unbracketed(host).substringBefore('%'))
 
 /** The `Alt-Used` value of an alternative (RFC 7838 section 5: `uri-host [":" port]`), without a zone ([wireHost]). */
 internal fun altUsedValue(
     host: String,
     port: Int,
-): String = "${uriHost(wireHost(host))}:$port"
+): String = "${wireHost(host)}:$port"
 
 /** The authority a request names ([wireHost]): the port only when it is not the scheme's default (RFC 9112 section 3.2). */
 internal fun io.ktor.http.Url.wireAuthority(): String = if (port == protocol.defaultPort) wireHost(host) else "${wireHost(host)}:$port"
