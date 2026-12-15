@@ -424,7 +424,7 @@ internal fun ConnectionCore.admitsPacketFrom(
         return false
     }
     admittedPn = pn
-    admittedPath = if (socket == paths.active.socket && paths.active.isRemote(from)) paths.active else paths.byRemote(socket, from)
+    admittedPath = paths.byRemote(socket, from) // the active path too: one path per socket and address
     return true
 }
 
@@ -541,11 +541,13 @@ internal fun ConnectionCore.settlePathOverflow(migrating: Boolean?) {
 }
 
 /**
- * The end of a packet whose source [admitsPacketFrom] made a path for: one made beside four gets its slot ([settlePathOverflow]), and one
- * whose first sight never came (the packet's frames ended it early: an error, a close, a handshake-time rule that returns first) goes
- * again, as it was never made before 0.3.0, unless the connection moved there meanwhile, which then opens it.
+ * The end of every packet. The gate's record of it ([ConnectionCore.admittedPath]) goes, so a path removed meanwhile is not kept. When
+ * [admitsPacketFrom] made a path for its source, one made beside four gets its slot ([settlePathOverflow]), and one whose first sight
+ * never came (the packet's frames ended it early: an error, a close, a handshake-time rule that returns first) goes again, as it was
+ * never made before 0.3.0, unless the connection moved there meanwhile, which then opens it.
  */
 internal fun ConnectionCore.settleAdmitted() {
+    admittedPath = null
     if (pathOverflow != null) settlePathOverflow(null)
     val p = gatePath ?: return
     val was = gateActive

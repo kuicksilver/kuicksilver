@@ -234,7 +234,7 @@ internal class PacketReceiver(
             lastOutcome = OUTCOME_NONE
             val ok = processPacket(data, from)
             // a path made beside four for this packet gets its slot even when its frames did not all run (an error, a refusal)
-            if (c.gatePath != null) c.settleAdmitted()
+            c.settleAdmitted()
             c.settleRetired()
             if (c.state == ConnectionState.Closed) return // ended by this packet (a switched server SCID): nothing more to read
             if (first == FIRST_NONE) {
@@ -834,7 +834,7 @@ internal class PacketReceiver(
                     ) {
                         if (!PacketHeaderCodec.parse(buf, off, b.bytes.size, c.localCid.length, hv)) break
                         processPacket(buf, b.from)
-                        if (c.gatePath != null) c.settleAdmitted()
+                        c.settleAdmitted()
                         c.settleRetired()
                         if (hv.packetEnd <=
                             off
