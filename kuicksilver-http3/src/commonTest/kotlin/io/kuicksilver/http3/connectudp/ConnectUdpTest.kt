@@ -474,6 +474,51 @@ class ConnectUdpTest {
             }
         }
 
+    /**
+     * RFC 6761 section 6.3: `localhost` and the names under it are the loopback addresses, asked of no resolver (the
+     * system's sent the AAAA query out, and connected to a public answer): refused as any loopback target.
+     */
+    @Test fun negative_localhostNamesAreLoopbackAndNeverLookedUp() =
+        h3Test {
+            val asked = kotlin.concurrent.atomics.AtomicInt(0)
+            val public = byteArrayOf(1, 1, 1, 1)
+            for (system in listOf(false, true)) {
+                val rig =
+                    rig { f ->
+                        if (system) {
+                            UdpProxyConfig(socketFactory = f)
+                        } else {
+                            UdpProxyConfig(
+                                resolver =
+                                    UdpProxyResolver {
+                                        asked.addAndFetch(1)
+                                        listOf(public)
+                                    },
+                                socketFactory = f,
+                            )
+                        }
+                    }
+                SystemResolver.lookupForTest = {
+                    asked.addAndFetch(1)
+                    listOf(public)
+                }
+                try {
+                    rig.use { r ->
+                        for (host in listOf("localhost", "app.localhost", "A.LOCALHOST.")) {
+                            val e =
+                                assertFailsWith<Http3Exception.ConnectRejected>(host) { r.pair.client.connectUdp(template, host, 53) }
+                            assertEquals(403, e.status, host)
+                            assertEquals("proxy; error=destination_ip_prohibited", e.headers["proxy-status"], host)
+                        }
+                        assertEquals(0, rig.socketsOpened.load())
+                    }
+                } finally {
+                    SystemResolver.lookupForTest = null
+                }
+            }
+            assertEquals(0, asked.load(), "a resolver was asked for a localhost name")
+        }
+
     /** Section 3.4 and 3: a value that breaks section 3 is answered 400, a path of another shape 404. */
     @Test fun negative_invalidTargetValuesAndPathsAreRefused() =
         h3Test {

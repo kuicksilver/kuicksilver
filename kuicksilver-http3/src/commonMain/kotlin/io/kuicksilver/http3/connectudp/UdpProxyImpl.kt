@@ -612,6 +612,9 @@ internal class UdpProxyImpl(
         host: String,
         client: ClientState,
     ): List<ByteArray> {
+        // RFC 6761 section 6.3: a localhost name is the loopback address, asked of no resolver ("SHOULD NOT send queries
+        // for localhost names to their configured caching DNS server(s)"); the target filter then judges it as one
+        if (isLocalhostName(host)) return listOf(byteArrayOf(127, 0, 0, 1), ByteArray(15) + 1)
         if (config.resolver === io.kuicksilver.http3.UdpProxyResolver.System) return SystemResolver.resolveFor(host, client.lookups)
         if (client.lookups.incrementAndFetch() > SystemResolver.MAX_PER_CLIENT) {
             client.lookups.decrementAndFetch()
@@ -1064,3 +1067,20 @@ internal class TokenBucket(
         tokens = minOf(burst.toDouble(), tokens + 1.0)
     }
 }
+
+/**
+ * Whether [name] is a localhost name of RFC 6761 section 6.3: `localhost` or a name under it, with or without the root's
+ * trailing dot, in any ASCII case (ktor-network's `isLocalhostName`, which this module does not depend on).
+ */
+internal fun isLocalhostName(name: String): Boolean {
+    val n = name.removeSuffix(".")
+    val start = n.length - LOCALHOST.length
+    if (start < 0) return false
+    for (i in LOCALHOST.indices) {
+        val c = n[start + i]
+        if ((if (c in 'A'..'Z') c + ('a' - 'A') else c) != LOCALHOST[i]) return false
+    }
+    return start == 0 || (start >= 2 && n[start - 1] == '.')
+}
+
+private const val LOCALHOST = "localhost"

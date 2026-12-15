@@ -246,7 +246,11 @@ public fun interface UdpTargetFilter {
     }
 }
 
-/** Resolves the DNS name a client gave as `target_host` for a [UdpProxy] (RFC 9298 section 3.1). */
+/**
+ * Resolves the DNS name a client gave as `target_host` for a [UdpProxy] (RFC 9298 section 3.1). It is never asked for
+ * `localhost` or a name under it: those are the loopback addresses (RFC 6761 section 6.3), which the target filter
+ * judges as any other (refused by default).
+ */
 @ExperimentalKuicksilverApi
 public fun interface UdpProxyResolver {
     /**

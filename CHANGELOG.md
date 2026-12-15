@@ -108,6 +108,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   first sender does not end within the connect timeout fails the call with `RequestBodyConsumedException`. Before, every
   streamed body's `417` was the call's answer over HTTP/3. A call cancelled while the first sender of a kept body (after
   a `417` or a coalesced `421`) was still being waited for left the application's channel open; it is cancelled now.
+- CONNECT-UDP proxy: a `target_host` of `localhost` or a name under it is the loopback addresses, asked of no resolver
+  (RFC 6761 section 6.3), and so refused with `destination_ip_prohibited` by the default target filter. Before, the
+  system's resolver was asked, its AAAA query could leave the host, and a public answer was connected to.
 - Ktor client: `localhost` and the names under it (`app.localhost`) are `::1` and `127.0.0.1` whatever resolver the
   application set (`network { dns }`), asked of no resolver and of no HTTPS record source (RFC 6761 section 6.3, as curl
   and Chromium do). Before, the proxy rules took them for loopback, but an application's resolver, DNS over HTTPS
