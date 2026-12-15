@@ -416,6 +416,116 @@ class MigrationBudgetTest {
     }
 
     /**
+     * T10: a download from the server while every datagram of the client's (its acknowledgements) is raced by a copy from a fresh
+     * address: the paths the copies get are within the budget, and the 4 MiB download is not starved: it completes within 1.2 times the rounds
+     * it takes with no copies at all (RFC 9000 section 21.1.3.2: an off-path observer cannot make the connection unusable).
+     */
+    @Test fun negative_aDownloadUnderAMigrationStormIsNotStarved() {
+        fun download(storm: Boolean): Int {
+            val (p, c) = connected()
+            p.use { _ ->
+                val s = p.server.connections().single()
+                val id = s.openStream(true)
+                val body = ByteArray(4 shl 20) { (it % 251).toByte() }
+                var sent = 0
+                val copies = ArrayList<ByteArray>()
+                if (storm) {
+                    p.filterToServer = { _, bytes ->
+                        copies += bytes
+                        false
+                    }
+                }
+                var k = 0
+                val got = ByteArray(body.size)
+                var have = 0
+                var rounds = 0
+                while (have < body.size && rounds < 200_000) {
+                    if (sent < body.size) sent += s.writeStream(id, body, sent, body.size - sent, true)
+                    p.step()
+                    for (b in copies) p.feed(p.server, b, spoofed(k++))
+                    for (b in copies) p.feed(p.server, b, p.clientAddr)
+                    copies.clear()
+                    while (have < body.size) {
+                        val n = c.readStream(id, got, have, body.size - have)
+                        if (n <= 0) break
+                        have += n
+                    }
+                    rounds++
+                }
+                assertEquals(body.size, have, "storm=$storm: the body arrived")
+                assertTrue(got.contentEquals(body))
+                assertTrue(s.paths.active.isRemote(p.clientAddr), "storm=$storm: the server stayed with the client")
+                assertNull(p.closed(s))
+                if (storm) assertTrue(s.newPathsRefused > 0, "copies were refused")
+                return rounds
+            }
+        }
+        val quiet = download(storm = false)
+        val stormy = download(storm = true)
+        assertTrue(stormy * 5 <= quiet * 6, "$stormy rounds under the storm, $quiet without (at most 1.2 times)")
+    }
+
+    /**
+     * T14: the client's move to the server's preferred address (RFC 9000 section 9.6, the server's own offer) takes the preferred
+     * socket's own token: it happens with the budget of new paths spent.
+     */
+    @Test fun theMoveToThePreferredAddressTakesItsOwnToken() {
+        val v4 = InetSocketAddress("10.0.0.3", 4433)
+        val p = EndpointPair(serverPreferred = io.kuicksilver.quic.PreferredAddress(v4, null))
+        p.use { _ ->
+            var budget: PathBudget? = null
+            p.onServerCreated = { s ->
+                val b = PathBudget(s.config.limits.newPathBurst, s.config.limits.newPathsPerSecond, s.now)
+                while (b.take(s.now, activeQuiet = true)) {}
+                s.pathBudget = b
+                budget = b
+            }
+            val c = p.connect()
+            assertTrue(
+                p.runUntil(kotlin.time.Duration.parse("10s")) {
+                    p.events[c].orEmpty().any {
+                        it is io.kuicksilver.quic.ConnectionEvent.PathChanged &&
+                            it.reason == io.kuicksilver.quic.PathChangeReason.PreferredAddress
+                    }
+                },
+                "the client moved to the preferred address",
+            )
+            val s = p.server.connections().single()
+            assertTrue(
+                p.runUntil(kotlin.time.Duration.parse("5s")) { s.paths.active.socket == io.kuicksilver.quic.PREFERRED_SOCKET },
+                "and the server with it",
+            )
+            assertTrue(assertNotNull(budget).preferredSpent, "by the preferred socket's own token")
+            assertEquals(0, budget.tokens)
+            assertNull(p.closed(s))
+        }
+    }
+
+    /**
+     * T14: with migration off a packet from another client address is dropped before the gate, as before 0.3.0: no budget is spent,
+     * nothing counts as refused by it, no path is made.
+     */
+    @Test fun withMigrationOffAnotherAddressNeverReachesTheGate() {
+        val p = EndpointPair(serverQuic = io.kuicksilver.quic.quicConfig { migration { allow = false } })
+        val c = p.connect()
+        assertTrue(p.confirmed(c))
+        p.use { _ ->
+            repeat(30) { p.step() }
+            val s = p.server.connections().single()
+            p.clientSource = InetSocketAddress("10.0.9.7", 40200)
+            val id = c.openStream(true)
+            repeat(100) {
+                c.writeStream(id, ByteArray(40) { 0x45 }, 0, 40, false)
+                p.step()
+            }
+            assertNull(s.pathBudget, "no budget was ever needed")
+            assertEquals(0L, s.newPathsRefused)
+            assertTrue(s.paths.all.none { it.isRemote(p.clientSource) }, "no path at the other address")
+            assertTrue(s.paths.active.isRemote(p.clientAddr))
+        }
+    }
+
+    /**
      * T8, RFC 9000 section 21.1.3.2(4): with the budget down to its reserve (an observer replayed the client's packets), the client
      * really rebinds and its old address is dead: its first packets from the new address may be refused while the active path still
      * counts as talking, but once that path was quiet for a PTO a retransmission takes the reserve, the path validates and the data
