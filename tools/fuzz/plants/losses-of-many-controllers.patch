@@ -1,8 +1,8 @@
 diff --git a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/recovery/LossDetection.kt b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/recovery/LossDetection.kt
-index 8f8927464..99fdd9b99 100644
+index 5829f2a0b..96f39c85e 100644
 --- a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/recovery/LossDetection.kt
 +++ b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/recovery/LossDetection.kt
-@@ -737,7 +737,7 @@ internal class LossDetection(
+@@ -742,7 +742,7 @@ internal class LossDetection(
                  val est = groupEst[g]
                  if (est != null && !groupPersistent[g] && p.ackEliciting) persistentStep(sp, g, est, p)
              }

@@ -87,8 +87,9 @@ internal class GroupTable(
 
     fun obj(id: Int): Any? = objects[id]
 
-    /** Forgets every pair (and the references to their objects). */
+    /** Forgets every pair (and the references to their objects); writes nothing when there is none ([NO_GROUPS]). */
     fun clear() {
+        if (size == 0) return
         for (id in 0 until size) {
             slots[slotOf[id]] = 0
             objects[id] = null
@@ -129,3 +130,12 @@ internal class GroupTable(
         }
     }
 }
+
+/**
+ * The table of a user that needs none yet (the loss grouping, ECN's paths, the controllers of an ACK frame before their first
+ * crowd): one shared by every connection and never written, so a connection holds no room for it. Its users replace it with a
+ * table of their own before the first [GroupTable.idOf] and test for it by identity. Made with the first connection, it also
+ * loads the class before any steady state: a class first loaded at a compiled loop's trap allocates there (about 18 KB on the
+ * JVM, CoreAllocationTest), at a moment only the JIT decides.
+ */
+internal val NO_GROUPS = GroupTable(0)

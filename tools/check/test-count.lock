@@ -6,6 +6,8 @@ kuicksilver-bench/src/jvmTest	io.kuicksilver.bench.CoreAllocationTest.steadyStat
 kuicksilver-bench/src/jvmTest	io.kuicksilver.bench.CoreAllocationTest.steadyStateReceivePathAllocatesZero
 kuicksilver-bench/src/jvmTest	io.kuicksilver.bench.CoreAllocationTest.steadyStateSendPathAllocatesZero
 kuicksilver-bench/src/jvmTest	io.kuicksilver.bench.CoreAllocationTest.steadyStateWithKeyUpdateAllocatesZero
+kuicksilver-bench/src/jvmTest	io.kuicksilver.bench.CoreClassLoadTest.aConnectionLoadsTheLossGroupingTable
+kuicksilver-bench/src/jvmTest	io.kuicksilver.bench.CoreClassLoadTest.theSteadyStateLoadsNoClass
 kuicksilver-bench/src/jvmTest	io.kuicksilver.bench.HandshakeAllocationTest.aConnectionStaysUnderItsAllocationCeiling
 kuicksilver-bench/src/jvmTest	io.kuicksilver.bench.IdleFootprintTest.anIdleHttp3ServerConnectionStaysUnderItsCeiling
 kuicksilver-bench/src/jvmTest	io.kuicksilver.bench.IdleFootprintTest.anIdleQuicServerCoreStaysUnderItsCeiling

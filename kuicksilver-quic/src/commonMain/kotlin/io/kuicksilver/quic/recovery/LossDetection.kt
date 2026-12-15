@@ -184,9 +184,10 @@ internal class LossDetection(
      * The lost packets of one detection grouped by path and controller ([detectLost]), each group's id its first packet's rank:
      * a peer that changes its address again and again leaves packets of any number of controllers in one detection, every one of
      * them hears of its losses, and the grouping stays linear in the lost packets. The table and the per-group arrays are made at
-     * the first detection that loses packets and given back to nothing when a space settles idle ([giveBackGroupRoom]).
+     * the first detection that loses packets and given back to nothing when a space settles idle ([giveBackGroupRoom]); until then
+     * the table is the shared [NO_GROUPS].
      */
-    private var lossGroups: GroupTable? = null
+    private var lossGroups = NO_GROUPS
     private var groupBytes = NO_INTS
     private var groupLargest = NO_LONGS
     private var groupEst = NO_RTTS
@@ -199,14 +200,14 @@ internal class LossDetection(
     private var persistentRtts = NO_RTTS
 
     /** Slots the grouping of lost packets ([detectLost]) examined, for the complexity tests. */
-    internal val lossGroupProbesForTest: Long get() = lossGroups?.probesForTest ?: 0L
+    internal val lossGroupProbesForTest: Long get() = lossGroups.probesForTest
 
     /** [holdsGroupRoom], for the tests. */
     internal val groupRoomForTest: Boolean get() = holdsGroupRoom
 
     /** Whether the grouping of lost packets, ECN or the listener ([LossListener.holdsIdleRoom]) holds room an idle connection gives back ([settleIdle]). */
     private val holdsGroupRoom: Boolean
-        get() = lossGroups != null || ecnPathIds != null || ecnPaths.size > ECN_PATHS_SCANNED || listener.holdsIdleRoom()
+        get() = lossGroups !== NO_GROUPS || ecnPathIds !== NO_GROUPS || ecnPaths.size > ECN_PATHS_SCANNED || listener.holdsIdleRoom()
 
     private val acked = ArrayList<SentPacket>()
 
@@ -408,7 +409,7 @@ internal class LossDetection(
      * ([holdsGroupRoom]); the few slots of ECN's scan go whenever a space settles.
      */
     private fun giveBackGroupRoom() {
-        lossGroups = null
+        lossGroups = NO_GROUPS
         groupBytes = NO_INTS
         groupLargest = NO_LONGS
         groupEst = NO_RTTS
@@ -417,7 +418,7 @@ internal class LossDetection(
         groupPrevSent = NO_LONGS
         groupPersistent = NO_BOOLEANS
         persistentRtts = NO_RTTS
-        ecnPathIds = null
+        ecnPathIds = NO_GROUPS
         ecnPaths = NO_INTS
         ecnMarkedPerPath = NO_INTS
         listener.onIdle()
@@ -566,17 +567,18 @@ internal class LossDetection(
 
     /**
      * The paths of the acknowledged packets of one ACK frame ([processEcn]) and their marked packets: the first
-     * [ECN_PATHS_SCANNED] found by a scan, more (any number may appear) through a table made then, ids in the order found.
+     * [ECN_PATHS_SCANNED] found by a scan, more (any number may appear) through a table made then ([NO_GROUPS] before), ids in
+     * the order found.
      */
     private var ecnPaths = NO_INTS
     private var ecnMarkedPerPath = NO_INTS
-    private var ecnPathIds: GroupTable? = null
+    private var ecnPathIds = NO_GROUPS
 
     /** The room of [ecnPaths], for the tests. */
     internal val ecnRoomForTest: Int get() = ecnPaths.size
 
     /** Slots the table of [processEcn] probed (the scan before it takes at most [ECN_PATHS_SCANNED] steps), for the complexity tests. */
-    internal val ecnTableProbesForTest: Long get() = ecnPathIds?.probesForTest ?: 0L
+    internal val ecnTableProbesForTest: Long get() = ecnPathIds.probesForTest
 
     /**
      * The ECN part of an ACK that raised the largest acknowledged packet (RFC 9000 section 13.4.2): the counts are compared with the
@@ -609,9 +611,11 @@ internal class LossDetection(
                 paths++
                 if (paths == ECN_PATHS_SCANNED + 1) {
                     // a crowd of paths: a table from now on, holding the scanned ones under their indices
-                    table = ecnPathIds ?: GroupTable().also { ecnPathIds = it }
-                    table.clear()
-                    for (j in 0 until paths) table.idOf(ecnPaths[j], null)
+                    if (ecnPathIds === NO_GROUPS) ecnPathIds = GroupTable()
+                    val t = ecnPathIds
+                    t.clear()
+                    for (j in 0 until paths) t.idOf(ecnPaths[j], null)
+                    table = t
                 }
             }
             if (p.ecnMarked) {
@@ -725,7 +729,8 @@ internal class LossDetection(
         // paths), the path id riding along for ECN and diagnostics; one pass gives each packet its group and follows each group's
         // persistent congestion run, then the groups report in the order of their first packets
         if (lostBytes > 0) {
-            val lossGroups = lossGroups ?: GroupTable().also { lossGroups = it }
+            if (lossGroups === NO_GROUPS) lossGroups = GroupTable()
+            val lossGroups = lossGroups
             lossGroups.clear() // also of a detection a throwing listener left halfway
             for (k in lost.indices) {
                 val p = lost[k]
