@@ -3,7 +3,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Negative controls of tools/check/guide-sync.sh on a fixture tree: a guide block found in its test passes; a guide line
 # missing from the test fails; an import block (a marker named `*imports`) that drops an import, adds one or reorders
-# them fails, while an ordinary block may be a subset of its test block.
+# them fails, while an ordinary block may be a subset of its test block. A module's Module.md: a block marked by the
+# `<!-- guide:<page>:<name> -->` line before its fence and found in a sample function (marker above the function) passes;
+# a line of it missing from the sample, a kotlin block without that line, and a marker inside the fence that no test
+# carries fail; `<!-- guide-sync: not compiled (...) -->` exempts a block there too.
 # Usage: tools/check/guide-sync-test.sh   (exit 1 when a control behaves wrongly)
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -49,4 +52,36 @@ guide $'import a.Second\nimport a.First\nimport a.Third\n' $'val one = First()\n
 expect fail "the same imports in another order" "same imports, other order"
 guide "$all" $'val four = Fourth()\n'
 expect fail "a sample line missing from the test" "guide line not found in the test"
+# Module.md, against a sample function of the module's commonTest
+mkdir -p "$tmp/kuicksilver-x/src/commonTest/kotlin/x/samples"
+cat > "$tmp/kuicksilver-x/src/commonTest/kotlin/x/samples/XSamples.kt" <<'K'
+package x.samples
+
+/** A sample. */
+// guide:module-x:first
+suspend fun firstCall(peer: Peer): String {
+    val conn = peer.connect()
+    val reply = conn.ask("ping")
+    conn.close()
+    return reply
+}
+K
+module() {   # module <the lines of its kotlin block> [the line before the fence]
+  printf '# Module kuicksilver-x\n\nA first call:\n\n%s\n```kotlin\n%s```\n' "${2-<!-- guide:module-x:first -->}" "$1" > "$tmp/kuicksilver-x/Module.md"
+}
+guide "$all" $'val one = First()\n'
+module $'val conn = peer.connect()\nval reply = conn.ask("ping")\nconn.close()\n'
+expect pass "a Module.md block found in its sample function"
+module $'val conn = peer.connect()\nconn.ask("pong")\n'
+expect fail "a Module.md line missing from the sample" "DRIFT module-x:first (kuicksilver-x/Module.md:5 vs kuicksilver-x/src/commonTest/kotlin/x/samples/XSamples.kt:4): guide line not found"
+module $'val conn = peer.connect()\n' ''
+expect fail "a Module.md kotlin block without the marker line" "kuicksilver-x/Module.md:6: a kotlin block without a guide marker"
+module $'// guide:module-x:other\nval conn = peer.connect()\n' ''
+expect fail "a marker inside the fence that no test carries" "DRIFT module-x:other (kuicksilver-x/Module.md:7): no test carries this marker"
+printf '# Module kuicksilver-x\n\n<!-- guide:module-x:first -->\n```kotlin\nval conn = peer.connect()\n```\n\n```kt\nval other = 1\n```\n' > "$tmp/kuicksilver-x/Module.md"
+expect fail "a Module.md \`\`\`kt block without the marker line" "kuicksilver-x/Module.md:8: a kotlin block without a guide marker"
+module $'val conn = peer.connect()\n' '<!-- guide-sync: not compiled (a fragment) -->'
+expect fail "the sample's marker then has no block" "DRIFT module-x:first (kuicksilver-x/src/commonTest/kotlin/x/samples/XSamples.kt:4): test marker without a guide block"
+rm "$tmp/kuicksilver-x/src/commonTest/kotlin/x/samples/XSamples.kt"
+expect pass "an exempt Module.md block"
 [ "$fails" = 0 ] && echo "guide-sync-test: all controls behave" || { echo "guide-sync-test: $fails control(s) failed"; exit 1; }

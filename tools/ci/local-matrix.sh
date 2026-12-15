@@ -266,8 +266,8 @@ step "lint: guide samples (guide-sync)"          bash tools/check/guide-sync.sh
 step "lint: guide-sync negative controls"        bash tools/check/guide-sync-test.sh
 step "lint: configuration tables vs the code"    bash tools/check/config-table.sh
 step "lint: config-table negative controls"      bash tools/check/config-table-test.sh
-step "lint: troubleshooting messages vs the code" bash tools/check/troubleshooting-msgs.sh
-step "lint: troubleshooting-msgs negative controls" bash tools/check/troubleshooting-msgs-test.sh
+step "lint: troubleshooting messages, keep rules vs the code" bash -c 'bash tools/check/troubleshooting-msgs.sh && python3 -I tools/check/keep-rules-doc.py'
+step "lint: troubleshooting negative controls" bash -c 'bash tools/check/troubleshooting-msgs-test.sh && bash tools/check/keep-rules-doc-test.sh'
 step "lint: llms-full.txt is current"            bash tools/check/llms-full.sh --check
 step "lint: llms-full negative controls"         bash tools/check/llms-full-test.sh
 step "lint: ktlint"                            $G lintKotlin

@@ -138,11 +138,11 @@ jobs:
       - name: 'lint: the published documentation names no local path (build-paths over the site sources)'
         # pages.yml scans the built pages too, but only after a push to main: a /tmp path in a guide sample failed there
         run: bash tools/ci/lint-gates.sh --verbose --group site-paths
-      - name: 'lint: guide code samples match GuideSamplesTest'
+      - name: 'lint: guide and Module.md code samples match their tests'
         run: bash tools/ci/lint-gates.sh --verbose --group guide-sync
       - name: 'lint: configuration tables match the configuration classes'
         run: bash tools/ci/lint-gates.sh --verbose --group config-table
-      - name: 'lint: troubleshooting messages exist in the source'
+      - name: 'lint: troubleshooting messages exist in the source, its keep rules are the shipped ones'
         run: bash tools/ci/lint-gates.sh --verbose --group troubleshooting
       - name: 'lint: FuzzCase.kt is the same in every fuzz package'
         run: bash tools/ci/lint-gates.sh --verbose --group fuzz-case-sync

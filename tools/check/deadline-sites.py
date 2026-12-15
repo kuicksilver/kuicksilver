@@ -57,7 +57,6 @@ other statements), or whose delay and cancel are in a function it calls; a timer
 async (a Timer, a scheduled executor, Channel ticker); invokeOnTimeout; Java sources and build scripts.
 Usage: deadline-sites.py [root]   (exit 1 on any finding)
 """
-import hashlib
 import os
 import re
 import sys
@@ -151,17 +150,8 @@ def enclosing(code, bodies, index, pos):
     if inner:
         return inner[0], " ".join(code[inner[1]:inner[2]].split())
     stack = ks.stack_at(index, pos)
-    line = " ".join(code[code.rfind("\n", 0, pos) + 1:(code.find("\n", pos) + 1 or len(code) + 1) - 1].split())
+    line = " ".join(ks.line_at(code, pos).split())
     return ("<init>" if any(f.kind in ("class", "object", "companion", "anon", "interface") for f in stack) else "<top>"), line
-
-
-def code_hash(pieces):
-    """`sha256:` and 12 hex digits of the judged code: each piece once, in the order of the file."""
-    seen = []
-    for p in pieces:
-        if p not in seen:
-            seen.append(p)
-    return "sha256:" + hashlib.sha256("\n".join(seen).encode()).hexdigest()[:12]
 
 
 def sites_of(text):
@@ -232,7 +222,7 @@ def main(argv):
             pieces.setdefault((f, fn, form), []).append(piece)
     for (f, fn, form), lines in sorted(sites.items()):
         n, at, judged_code = allow.get((f, fn, form), (0, None, None))
-        now = code_hash(pieces[(f, fn, form)])
+        now = ks.code_hash(pieces[(f, fn, form)])
         if n and judged_code != now:
             findings.append(f"{f}:{lines[0]} | {form} in {fn} | the code changed since {ALLOW}:{at} judged it "
                             f"({judged_code}, now {now}): judge its {form} site(s) again and write {now}")

@@ -4,8 +4,9 @@ HTTP/3 (RFC 9114) with QPACK (RFC 9204) over `kuicksilver-quic`: requests and re
 (RFC 9218), Extended CONNECT (RFC 9220), HTTP datagrams and capsules (RFC 9297) and WebTransport sessions. Guide:
 `docs/guide/http3.md`.
 
-A request on an HTTP/3 connection (from `docs/guide/http3.md`; the guide's tests compile its copy there):
+A request on an HTTP/3 connection (from `docs/guide/http3.md`; the module's samples compile this copy, which guide-sync compares):
 
+<!-- guide:module-http3:request -->
 ```kotlin
 val response = connection.request(http3Request("GET", "example.com", "/"))
 println(response.status)

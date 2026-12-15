@@ -3,8 +3,9 @@
 The Ktor server engine `embeddedServer(Kuicksilver)`: HTTP/2 and HTTP/1.1 over TLS on TCP and HTTP/3 on
 UDP on the same port, with Alt-Svc advertising. Guides: `docs/guide/ktor.md`, `docs/guide/deployment.md`.
 
-A first server (the quickstart's, `docs/guide/quickstart.md`; the guide's tests compile its copy there):
+A first server (the quickstart's, `docs/guide/quickstart.md`; the module's samples compile this copy, which guide-sync compares):
 
+<!-- guide:module-ktor-server:hello -->
 ```kotlin
 embeddedServer(Kuicksilver, configure = {
     tls { pemFiles("fullchain.pem", "privkey.pem") } // the key: unencrypted PKCS#8, "BEGIN PRIVATE KEY"

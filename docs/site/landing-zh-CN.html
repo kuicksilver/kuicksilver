@@ -32,10 +32,10 @@ suspend fun main() {
     client.close()
 }</code></pre>
 <p>对某个主机的第一个请求走 TCP（HTTP/2 或 HTTP/1.1）。如果服务器在 <code>Alt-Svc</code> 头中声明支持 HTTP/3，后续请求会切换到 HTTP/3；HTTP/3 失败时，客户端会自动回退到 TCP。整个应用只需创建一个 <code>HttpClient</code>：它保存连接以及从服务器获知的信息。</p>
-<h2 id="ios">iOS 的两种接入方式</h2>
+<h2 id="ios">iOS：你需要 Kuicksilver 吗</h2>
 <ul>
-<li><strong>Kotlin Multiplatform 应用</strong>（<code>shared</code> 模块）：依赖 klib，例如 <code>io.kuicksilver:kuicksilver-ktor-client</code>，Kuicksilver 会打包进你自己的框架。</li>
-<li><strong>纯 Swift 应用</strong>：通过 SwiftPM 使用 Swift 包 <a href="https://github.com/kuicksilver/kuicksilver-swift">kuicksilver-swift</a>（<code>Kuicksilver.xcframework</code>）。</li>
+<li><strong>只需要一个 HTTP 客户端，且不想在应用中携带 OpenSSL、也不想回答 App Store 的加密出口问题</strong>：使用 Apple 提供的方案。Ktor 的 Darwin 引擎（<code>HttpClient(Darwin)</code>）基于 <code>URLSession</code>，当服务器声明支持 HTTP/3 时（iOS 15 及以上），它会自行协商 HTTP/3。这是 Apple 的协议栈，不在 Kuicksilver 的控制范围和测试矩阵之内，因此 Kuicksilver 所记录的保证（严格遵循 RFC，各平台相同的错误、超时和信任设置）对它不适用。Kuicksilver 对 Apple 协议栈只做过一项检查：在 Safari 中针对 Ktor 服务器手动运行 WebTransport；<code>URLSession</code> 和 Darwin 引擎没有针对 Kuicksilver 服务器进行测试。</li>
+<li><strong>需要 WebTransport、CONNECT-UDP、直接使用 QUIC、在应用内运行服务器、Encrypted Client Hello，或在所有平台上行为一致</strong>：通过 Kotlin Multiplatform 使用 Kuicksilver（<code>shared</code> 模块）：依赖 klib，例如 <code>io.kuicksilver:kuicksilver-ktor-client</code>，Kuicksilver 会打包进你自己的框架。在 0.3.0 中，纯 Swift 应用需要添加一个小型 KMP 模块作为外观层；面向 Swift 的 API 计划在 0.4.0 提供。</li>
 </ul>
 <p>详细步骤、隐私清单和 App Store 相关规则见 <a href="@GUIDE@ios.html">iOS 指南</a>（英文）。</p>
 <h2 id="next">下一步</h2>

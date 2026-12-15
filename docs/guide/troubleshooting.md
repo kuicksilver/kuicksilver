@@ -69,6 +69,7 @@ Search this page for the exact text or code you see; the table sends you to the 
 | the server's error "accepting ended, the listener is closed", "accepting ended by a cancellation not the server's", "accepting failed", "the TCP selector died"; one TCP port refuses connections while the others work; the client's error "the TCP selector died" | [a TCP connector stops accepting](#a-tcp-connector-stops-accepting) |
 | `unrecognized_name`, `missing_extension` or `internal_error` from a server with an `sniSelector` | [SNI selector failures](#the-handshake-fails-with-unrecognized_name-missing_extension-or-internal_error-server-with-an-sniselector) |
 | `TlsException.Protocol` (with `openSslCode`), `TlsException.AlertReceived` | [other TLS failures](#the-handshake-fails-with-tlsexceptionprotocol-or-alertreceived) |
+| `wrong version number`, `packet length too long`, `http request`, `https proxy request`, `unexpected eof while reading`; "the peer does not speak TLS on this port", "a plain HTTP request on a TLS port" | [a peer that does not speak TLS](#a-peer-that-does-not-speak-tls-on-that-port) |
 | `TlsException.Config`, `QuicClientConfig` or `QuicServerConfig` cannot be built | [configuration cannot be built](#quicclientconfig-or-quicserverconfig-cannot-be-built) |
 | `"Idle timeout after 30s"` | [idle timeout](#idle-timeout-after-30s) |
 | `StatelessReset`, `ApplicationClosed` | [stateless reset or application close](#statelessreset-or-applicationclosed) |
@@ -223,7 +224,13 @@ The client closes with a TLS alert: `TransportClosed(code = 0x0100 + alert, init
 ("TLS alert received from the peer: <description> (<code>)") and counts it in `handshakesFailedTls`.
 
 Decide on `reason`, not on the message text ("certificate verification failed: <reason>", for example
-`Expired` or `HostnameMismatch(expected=…, presented=[…])`):
+`Expired` or `HostnameMismatch(expected=…, presented=[…])`). Since 0.3.0 the message adds, in parentheses, what the chain
+shows and the usual fix: the leaf's DNS names ("leaf for <names>": at most three, then "…"; each cut to 64 characters,
+any character that is not printable ASCII shown as `?`), how many certificates came ("<n> certificates presented"),
+the leaf's validity window for `Expired` and `NotYetValid` ("leaf valid <from> to <to>", in UTC) and, for
+`UnknownIssuer`, `HostnameMismatch`, `PinMismatch`, the date reasons and `NoCertificate`, the fix of the table below.
+The `<reason>` before the parentheses is the reason's own text as it stands: the names of `HostnameMismatch` and the
+text of `Custom` come unchanged from the certificate and the verifier.
 
 | `VerifyReason` | Alert | Usual cause and fix |
 |---|---|---|
@@ -257,6 +264,19 @@ alert: the peer refused, and its own log says why. Common causes:
 
 Turn on the `Debug` logger and look at the handshake lines, or capture the handshake with key logging
 ([Getting more information](#getting-more-information)).
+
+#### A peer that does not speak TLS on that port
+
+Over TCP, when OpenSSL's text names only the record layer, the message adds in parentheses what it usually means
+(0.3.0). `openSslCode` stays OpenSSL's: `openSslCode ushr 16` is 20 (the SSL library) and `openSslCode and 0xffff` the
+reason below. Decide on the code, not on the text.
+
+| OpenSSL's text (reason) | Hint in the message | Usual cause and fix |
+|---|---|---|
+| `wrong version number` (267), `packet length too long` (198) | "the peer does not speak TLS on this port: a plain HTTP or other non-TLS service, or a wrong port" | an `https://` URL for a plain-HTTP port, or a wrong port; on the client. Use `http://`, or the port that serves TLS |
+| `http request` (156) | "a plain HTTP request on a TLS port: the client used http:// for an https:// port" | on the server: a client sent `GET`, `POST`, `HEAD` or `PUT` where a ClientHello belongs. The client must use `https://` |
+| `https proxy request` (155) | "an HTTP proxy request on a TLS port: the client uses this server as its proxy" | on the server: a client sent `CONNECT`; its proxy setting names this server |
+| `unexpected eof while reading` (294) | "the peer closed the connection without a TLS alert: a middlebox, or a service that does not speak TLS" | a firewall or middlebox that cuts TLS, or a service that closes on bytes it does not understand. A proxy in the path: see [proxy selection](#requests-go-through-a-proxy-or-not-unexpectedly) |
 
 ### The handshake fails with an ALPN mismatch
 

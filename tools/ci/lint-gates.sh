@@ -27,12 +27,12 @@ checks=(
   "docs|code-refs|python3 -I tools/check/code-refs.py"
 )
 for c in test-discovery test-count test-sleeps env-apis rfc-tests reproducers fuzz-formats deadline-sites transport-closes \
-  test-hooks select-races race-tests wall-bounds tracked-hashes wildcard-binds sentinel kdoc-links verification-pins test-reads; do
+  test-hooks select-races race-tests wall-bounds tracked-hashes wildcard-binds sentinel kdoc-links verification-pins test-reads tracked-files; do
   checks+=("gates|$c|python3 -I tools/check/$c.py")
 done
 for t in ar-diff llvm-tool android-keep-rules doc-refs code-refs test-discovery test-bytecode test-count test-sleeps env-apis \
   rfc-tests reproducers fuzz-formats commit-msg deadline-sites transport-closes test-hooks select-races race-tests wall-bounds \
-  tracked-hashes wildcard-binds sentinel kdoc-links art7-loops verification-pins test-reads; do
+  tracked-hashes wildcard-binds sentinel kdoc-links art7-loops verification-pins test-reads tracked-files; do
   checks+=("negatives|$t-test|bash tools/check/$t-test.sh")
 done
 # the planted-bug controls' anchors still match the code (the full runs are fuzz.yml's weekly reproducers job)
@@ -72,6 +72,8 @@ checks+=(
   "config-table|config-table-test|bash tools/check/config-table-test.sh"
   "troubleshooting|troubleshooting-msgs|bash tools/check/troubleshooting-msgs.sh"
   "troubleshooting|troubleshooting-msgs-test|bash tools/check/troubleshooting-msgs-test.sh"
+  "troubleshooting|keep-rules-doc|python3 -I tools/check/keep-rules-doc.py"
+  "troubleshooting|keep-rules-doc-test|bash tools/check/keep-rules-doc-test.sh"
   "fuzz-case-sync|fuzz-case-sync|bash tools/check/fuzz-case-sync.sh"
   "fuzz-case-sync|fuzz-case-sync-test|bash tools/check/fuzz-case-sync-test.sh"
   "llms-full|llms-full|bash tools/check/llms-full.sh --check"

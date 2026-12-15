@@ -9,7 +9,9 @@
 # `CoroutineScope(ctx)`) and on a launch; a site in
 # a lambda judged under its function; a second site in a judged function; a stale entry; a seam verdict without a hook in
 # the started block (a hook elsewhere in the function does not count); a tested-each verdict naming one test, or a test
-# that does not exist; an entry without a reason, with an unknown verdict, a count of 0, or twice for one function.
+# that does not exist; an entry without a reason, with an unknown verdict, a count of 0, without a well-formed code hash,
+# or twice for one function; an edit to the code of a judged function (a comment, whitespace or code outside it changes
+# nothing).
 # Usage: select-races-test.sh
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -62,6 +64,8 @@ case_() { # <0|1> <what> <pattern> <path> <content>
   git -C "$r" rm -q --cached "$4"; rm "$r/$4"
 }
 allow() { printf '%s\n' "$@" > "$r/tools/check/select-races.allow"; }
+# the judged code of a function, computed here independently of the script: its body, whitespace runs one space
+hsh() { python3 -I -c 'import hashlib, sys; print("sha256:" + hashlib.sha256(" ".join(sys.argv[1].split()).encode()).hexdigest()[:12])' "$1"; }
 expect 0 "selects on what others own, one clause, comments, strings and tests pass" "0 site(s), 0 finding(s)"
 A="$m/A.kt"
 ASYNC='import kotlinx.coroutines.selects.select
@@ -121,8 +125,55 @@ suspend fun g(s: kotlinx.coroutines.CoroutineScope, stop: kotlinx.coroutines.Job
         select<Unit> { w.onJoin { }; stop.onJoin { } }
     }
 }'
-allow "$A | f | 1 | both-alike | both sides end with the same state"
+H=$(hsh '{ val started = s.async { 1 } return select { started.onAwait { true } stop.onJoin { false } } }')
+allow "$A | f | 1 | $H | both-alike | both sides end with the same state"
 case_ 0 "a judged site passes" "1 site(s), 0 finding(s)" "$A" "$ASYNC"
+case_ 0 "a comment and whitespace in the judged function change nothing" "1 site(s), 0 finding(s)" "$A" \
+'import kotlinx.coroutines.selects.select
+suspend fun f(s: kotlinx.coroutines.CoroutineScope, stop: kotlinx.coroutines.Job): Boolean {
+    // a comment the judgement does not depend on
+    val started = s.async { 1 }
+
+    return select {
+            started.onAwait { true } /* either side */
+            stop.onJoin { false }
+    }
+}'
+case_ 0 "code outside the judged function changes nothing" "1 site(s), 0 finding(s)" "$A" \
+"$ASYNC
+fun other() = 2"
+H2=$(hsh '{ val started = s.async { 1 } println( ) return select { started.onAwait { true } stop.onJoin { false } } }')
+allow "$A | f | 1 | $H2 | both-alike | both sides end with the same state"
+case_ 0 "a string's text changes nothing" "1 site(s), 0 finding(s)" "$A" \
+'import kotlinx.coroutines.selects.select
+suspend fun f(s: kotlinx.coroutines.CoroutineScope, stop: kotlinx.coroutines.Job): Boolean {
+    val started = s.async { 1 }
+    println("any text at all")
+    return select {
+        started.onAwait { true }
+        stop.onJoin { false }
+    }
+}'
+case_ 1 "negative: code in a string template is hashed" "the code changed since tools/check/select-races.allow:1 judged it ($H2, now sha256:" "$A" \
+'import kotlinx.coroutines.selects.select
+suspend fun f(s: kotlinx.coroutines.CoroutineScope, stop: kotlinx.coroutines.Job): Boolean {
+    val started = s.async { 1 }
+    println("${s.launch { stop.cancel() }}")
+    return select {
+        started.onAwait { true }
+        stop.onJoin { false }
+    }
+}'
+allow "$A | f | 1 | $H | both-alike | both sides end with the same state"
+case_ 1 "negative: an edit to the judged function fails until it is judged again" "$A:4 | select in f | the code changed since tools/check/select-races.allow:1 judged it ($H, now sha256:" "$A" \
+'import kotlinx.coroutines.selects.select
+suspend fun f(s: kotlinx.coroutines.CoroutineScope, stop: kotlinx.coroutines.Job): Boolean {
+    val started = s.async { 1 }
+    return select {
+        stop.onJoin { false }
+        started.onAwait { true }
+    }
+}'
 case_ 1 "a second site in a judged function" "judged 1: judge the new one" "$A" \
 'import kotlinx.coroutines.selects.select
 suspend fun f(s: kotlinx.coroutines.CoroutineScope, stop: kotlinx.coroutines.Job): Boolean {
@@ -145,8 +196,9 @@ suspend fun f(s: kotlinx.coroutines.CoroutineScope, stop: kotlinx.coroutines.Job
         stop.onJoin { false }
     }
 }'
-allow "$A | f | 1 | seam | the started block calls a test hook"
+allow "$A | f | 1 | $(hsh '{ val started = s.async { startedForTest?.invoke() 1 } return select { started.onAwait { true } stop.onJoin { false } } }') | seam | the started block calls a test hook"
 case_ 0 "a seam verdict whose started block calls a *ForTest hook" "1 site(s), 0 finding(s)" "$A" "$SEAMED"
+allow "$A | f | 1 | $H | seam | the started block calls a test hook"
 case_ 1 "a seam verdict without a hook in the started block" "judged seam (tools/check/select-races.allow:1), but no started block" "$A" "$ASYNC"
 case_ 1 "a hook elsewhere in the function is no seam" "but no started block of its clauses calls a *ForTest hook" "$A" \
 'import kotlinx.coroutines.selects.select
@@ -156,19 +208,23 @@ suspend fun f(s: kotlinx.coroutines.CoroutineScope, stop: kotlinx.coroutines.Job
     val started = s.async { 1 }
     return select { started.onAwait { true }; stop.onJoin { false } }
 }'
-allow "$A | f | 1 | tested-each | RaceTest.startedWins and RaceTest.stopWins force each side"
+allow "$A | f | 1 | $H | tested-each | RaceTest.startedWins and RaceTest.stopWins force each side"
 case_ 0 "a tested-each verdict naming two existing tests" "1 site(s), 0 finding(s)" "$A" "$ASYNC"
-allow "$A | f | 1 | tested-each | RaceTest.startedWins forces the started side"
+allow "$A | f | 1 | $H | tested-each | RaceTest.startedWins forces the started side"
 case_ 1 "a tested-each verdict naming one test" "the reason names 1 test(s) as Class.test" "$A" "$ASYNC"
-allow "$A | f | 1 | tested-each | RaceTest.startedWins and RaceTest.gone force each side"
+allow "$A | f | 1 | $H | tested-each | RaceTest.startedWins and RaceTest.gone force each side"
 case_ 1 "a tested-each verdict naming a test that does not exist" "not found: RaceTest.gone" "$A" "$ASYNC"
-allow "$A | f | 1 | both-alike |"
+allow "$A | f | 1 | $H | both-alike |"
 case_ 1 "an entry without a reason" "| allow | the entry needs" "$A" "$ASYNC"
-allow "$A | f | 1 | fine | both sides end with the same state"
+allow "$A | f | 1 | $H | fine | both sides end with the same state"
 case_ 1 "an entry with an unknown verdict" "verdict 'fine' is none of" "$A" "$ASYNC"
-allow "$A | f | 0 | both-alike | both sides end with the same state"
+allow "$A | f | 0 | $H | both-alike | both sides end with the same state"
 case_ 1 "an entry with a count of 0" "| allow | the entry needs" "$A" "$ASYNC"
-allow "$A | f | 1 | both-alike | both sides end with the same state" "$A | f | 1 | rechecked | the same site judged twice here"
+allow "$A | f | 1 | both-alike | both sides end with the same state"
+case_ 1 "an entry without the code hash (the old form)" "| allow | the entry needs" "$A" "$ASYNC"
+allow "$A | f | 1 | sha256:XYZ | both-alike | both sides end with the same state"
+case_ 1 "an entry with a malformed code hash" "| allow | the entry needs" "$A" "$ASYNC"
+allow "$A | f | 1 | $H | both-alike | both sides end with the same state" "$A | f | 1 | $H | rechecked | the same site judged twice here"
 case_ 1 "two entries for one function" "a second entry for $A | f (the first at line 1)" "$A" "$ASYNC"
 [ "$rc" = 0 ] && echo "select-races-test: all passed" || echo "select-races-test: FAILED" >&2
 exit $rc

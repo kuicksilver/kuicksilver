@@ -5,6 +5,7 @@ test-sleeps.py, env-apis.py, rfc-tests.py). Not a parser: it blanks comments, st
 templates included, so their braces do not count), keeps every newline and column, and walks the braces of what is left
 to tell class bodies from function bodies and lambdas. That is enough for code that lintKotlin formats."""
 import bisect
+import hashlib
 import os
 import re
 import subprocess
@@ -475,6 +476,23 @@ def function_bodies(code):
             k += 1
         out.append((m.group(1).strip("`"), start, k))
     return out
+
+
+def code_hash(pieces):
+    """`sha256:` and the first 12 hex digits of the SHA-256 of judged code (the registers of deadline-sites.py,
+    transport-closes.py and select-races.py): each piece once, whitespace runs one space, in the order given, joined by
+    newlines. A piece is blanked code (comments and string contents left out), so a comment or layout edit keeps it."""
+    seen = []
+    for p in pieces:
+        p = " ".join(p.split())
+        if p not in seen:
+            seen.append(p)
+    return "sha256:" + hashlib.sha256("\n".join(seen).encode()).hexdigest()[:12]
+
+
+def line_at(code, pos):
+    """The line of code that holds pos (without its newline)."""
+    return code[code.rfind("\n", 0, pos) + 1:(code.find("\n", pos) + 1 or len(code) + 1) - 1]
 
 
 def functions(code):

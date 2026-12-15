@@ -30,7 +30,7 @@ data class QuicFacts(
 )
 
 /**
- * Hears every QUIC connection of the engine (`http3 { connectionListener }`) and keeps, by connection ID, when it opened,
+ * Hears every QUIC connection of the engine (`observability { connectionListener }`) and keeps, by connection ID, when it opened,
  * how long its handshake took, the ALPN it agreed and what became of 0-RTT. The callbacks run on the endpoint loops, so the
  * map is replaced atomically, never locked; kq joins it with `QuicConnectionSnapshot.connectionId` of each response.
  */

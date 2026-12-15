@@ -34,7 +34,7 @@ KSL_TSAN=1 bash tools/c-test.sh                              # the same under Th
 bash tools/check/links.sh                                    # Markdown links
 bash tools/check/doc-refs.sh                                 # doc paths, anchors, symbols; private markers in docs and comments
 bash tools/check/rfc-table.sh                                # RFC compliance summary table format
-bash tools/check/guide-sync.sh                               # guide code samples match the GuideSamplesTest blocks
+bash tools/check/guide-sync.sh                               # guide code samples match the GuideSamplesTest blocks, Module.md code its samples/ functions
 bash tools/check/guide-sync-test.sh                          # negative controls of guide-sync.sh
 python3 tools/check/test-discovery.py                        # every @Test can run (none inside a function body, an object, ...)
 python3 tools/check/test-bytecode.py                         # the same in the compiled JVM test classes (after compileTestKotlinJvm)
@@ -58,6 +58,9 @@ need Docker. Prefer module-scoped tasks: the root `checkKotlinAbi` builds every 
   `llms.txt`.
 - A configuration option added or changed: its row in `docs/guide/configuration.md` (`bash tools/check/config-table.sh`).
 - A message quoted in `docs/guide/troubleshooting.md` changed: `bash tools/check/troubleshooting-msgs.sh`.
+- A `Module.md` code block or an `@sample` function changed: both together (the block's marker is
+  `<!-- guide:<page>:<name> -->` on the line before its fence; the functions are in the module's
+  `src/commonTest/kotlin/**/samples/`, each with `// guide:<page>:<name>` above it), then `bash tools/check/guide-sync.sh`.
 - A test added or removed: `python3 tools/check/test-count.py --update`.
 - A user-visible change: a line in `CHANGELOG.md` under `[Unreleased]`.
 - `bash tools/ci/lint-gates.sh --fast` (seconds), and the full `bash tools/ci/lint-gates.sh` before handing the branch

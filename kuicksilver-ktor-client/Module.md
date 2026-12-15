@@ -3,8 +3,9 @@
 The Ktor client engine `HttpClient(Kuicksilver)`: HTTP/3, and HTTP/2 or HTTP/1.1 over TLS, with Alt-Svc and HTTPS
 record discovery, racing and fallback. Guide: `docs/guide/ktor.md`.
 
-A first call (the quickstart's client, `docs/guide/quickstart.md`; the guide's tests compile its copy there):
+A first call (the quickstart's client, `docs/guide/quickstart.md`; the module's samples compile this copy, which guide-sync compares):
 
+<!-- guide:module-ktor-client:get -->
 ```kotlin
 val client = HttpClient(Kuicksilver) { // name the engine: HttpClient() alone may pick another one
     engine { tls { trust = TrustConfig.fromPemFile("ca.pem") } }

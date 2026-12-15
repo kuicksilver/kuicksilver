@@ -45,6 +45,12 @@ dokka {
         if (layout.projectDirectory.file("Module.md").asFile.exists()) includes.from(layout.projectDirectory.file("Module.md"))
         // test source sets are not API
         if (name.endsWith("Test")) suppress.set(true)
+        // the `@sample` targets of the KDoc in commonMain: functions under src/commonTest/kotlin/**/samples/, compiled with
+        // the tests on every target (and Module.md's code compared with them by tools/check/guide-sync.sh); one source set
+        // only, as Dokka refuses a sample root that two source sets share
+        if (name == "commonMain") {
+            samples.from(layout.projectDirectory.dir("src/commonTest/kotlin").asFileTree.matching { include("**/samples/**/*.kt") })
+        }
         // -Pkuicksilver.docs.reportUndocumented: a warning for every public declaration without KDoc, counted by tools/docs/site.sh
         reportUndocumented.set(providers.gradleProperty("kuicksilver.docs.reportUndocumented").map { it != "false" }.orElse(false))
         sourceLink {
