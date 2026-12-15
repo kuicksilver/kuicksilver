@@ -167,7 +167,8 @@ public suspend fun resolveFamily(
  * Whether [name] is a localhost name of RFC 6761 section 6.3: `localhost` or a name under it (`app.localhost`), with or
  * without the root's trailing dot, in any ASCII case (a letter outside ASCII that some case mapping turns into one of
  * these, the long s U+017F in place of the `s`, makes another name). `localhost.example.com` and `ip6-localhost` are
- * ordinary names.
+ * ordinary names, and so is a name with an empty label (`.localhost`, `a..localhost`): no domain name, so none falls
+ * within `localhost.`; the system's resolver refuses it without a query.
  */
 @InternalKuicksilverApi
 public fun isLocalhostName(name: String): Boolean {
@@ -178,8 +179,9 @@ public fun isLocalhostName(name: String): Boolean {
         val c = n[start + i]
         if ((if (c in 'A'..'Z') c + ('a' - 'A') else c) != LOCALHOST[i]) return false
     }
-    // the whole name, or a label of its own after at least one other
-    return start == 0 || (start >= 2 && n[start - 1] == '.')
+    // the whole name, or a label of its own after at least one other, with no empty label (`..localhost`, `a..localhost`
+    // and `.a.localhost` are no domain names, so none falls within `localhost.`)
+    return start == 0 || (start >= 2 && n[start - 1] == '.' && n[0] != '.' && ".." !in n.substring(0, start))
 }
 
 private const val LOCALHOST = "localhost"

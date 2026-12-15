@@ -209,7 +209,11 @@ class ResolveTcpTest {
             }
         }
 
-    /** Only the `localhost` label at the end makes a localhost name: every other name is still the resolver's to answer. */
+    /**
+     * Only the `localhost` label at the end makes a localhost name: every other name is still the resolver's to answer, a
+     * name with an empty label included (`..localhost`, `a..localhost`: no domain name, so none falls within `localhost.`
+     * of RFC 6761 section 6.3; the system's resolver refuses it without a query).
+     */
     @Test fun negative_namesThatOnlyLookLikeLocalhostAreLookedUp() =
         runBlocking<Unit> {
             val asked = ArrayList<String>()
@@ -227,6 +231,9 @@ class ResolveTcpTest {
                         "localhost.localdomain",
                         "ip6-localhost",
                         ".localhost",
+                        "..localhost",
+                        "a..localhost",
+                        ".a.localhost",
                         "localhost..",
                         "local-host",
                         "localho\u017ft", // the long s: an "s" to a case-insensitive comparison of Unicode, another name to DNS

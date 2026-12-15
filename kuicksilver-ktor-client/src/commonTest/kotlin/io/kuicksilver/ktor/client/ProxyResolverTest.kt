@@ -306,8 +306,8 @@ class ProxyResolverTest {
 
     /**
      * The proxy rules take a name for loopback exactly when the resolution answers it with loopback (ktor-network's
-     * isLocalhostName, RFC 6761 section 6.3): `.localhost` and `..localhost` are no localhost names, nor is one whose
-     * letters only a Unicode case mapping makes `localhost`.
+     * isLocalhostName, RFC 6761 section 6.3): a name with an empty label (`.localhost`, `..localhost`, `a..localhost`) is
+     * no localhost name, nor is one whose letters only a Unicode case mapping makes `localhost`.
      */
     @Test fun negative_theLoopbackRuleTakesTheResolutionsLocalhostNames() {
         @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
@@ -318,6 +318,7 @@ class ProxyResolverTest {
             "a.b.localhost.",
             ".localhost",
             "..localhost",
+            "a..localhost",
             "xlocalhost",
             "localhost.test",
             "localho\u017ft",

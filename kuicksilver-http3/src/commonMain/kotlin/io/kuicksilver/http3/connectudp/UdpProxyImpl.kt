@@ -1071,7 +1071,8 @@ internal class TokenBucket(
 
 /**
  * Whether [name] is a localhost name of RFC 6761 section 6.3: `localhost` or a name under it, with or without the root's
- * trailing dot, in any ASCII case (ktor-network's `isLocalhostName`, which this module does not depend on).
+ * trailing dot, in any ASCII case, with no empty label (ktor-network's `isLocalhostName`, which this module does not
+ * depend on).
  */
 internal fun isLocalhostName(name: String): Boolean {
     val n = name.removeSuffix(".")
@@ -1081,7 +1082,7 @@ internal fun isLocalhostName(name: String): Boolean {
         val c = n[start + i]
         if ((if (c in 'A'..'Z') c + ('a' - 'A') else c) != LOCALHOST[i]) return false
     }
-    return start == 0 || (start >= 2 && n[start - 1] == '.')
+    return start == 0 || (start >= 2 && n[start - 1] == '.' && n[0] != '.' && ".." !in n.substring(0, start))
 }
 
 private const val LOCALHOST = "localhost"

@@ -519,6 +519,14 @@ class ConnectUdpTest {
             assertEquals(0, asked.load(), "a resolver was asked for a localhost name")
         }
 
+    /** This module's copy of ktor-network's isLocalhostName takes the same names: a name with an empty label is none. */
+    @Test fun negative_localhostNamesAreTheResolutionsOnes() {
+        for (n in listOf("localhost", "LOCALHOST.", "a.localhost", "a.b.localhost.")) assertTrue(isLocalhostName(n), n)
+        for (n in listOf(".localhost", "..localhost", "a..localhost", ".a.localhost", "xlocalhost", "localhost.test", "localhost..")) {
+            assertFalse(isLocalhostName(n), n)
+        }
+    }
+
     /**
      * RFC 6761 section 6.3: the public [UdpProxyResolver.System] answers a localhost name itself, so an application
      * resolver that delegates to it, or a direct call, sends none to DNS. Before, only the proxy's own lookup checked.
