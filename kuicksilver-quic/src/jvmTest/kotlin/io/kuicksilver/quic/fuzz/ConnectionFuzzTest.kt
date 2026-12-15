@@ -114,7 +114,9 @@ class ConnectionFuzzTest {
  *   modulo 3, but for a byte of exactly 3: the client's datagrams queued towards the server come from the server's active peer address
  *   to its active local address (the client's NAT maps back to the address the server went to, and a router sends them to that
  *   server address; before 0.3.0's fuzzer review the byte 3 meant 0), and for a byte of exactly 4: toggles losing the server's
- *   datagrams to the client's newest socket's address (one direction to one address broken; before, 4 meant 1); [E_STRANGER] the
+ *   datagrams to the client's newest socket's address (one direction to one address broken; before, 4 meant 1); for a byte of
+ *   exactly 254 ([MIGRATE_STORM]): a copy of each client datagram queued towards the server, from a fresh address, goes ahead of
+ *   it (an off-path observer racing it; before 0.3.0 final, 254 meant 2); [E_STRANGER] the
  *   server's latest datagram reaches the client from an address it never used; [E_PREFERRED_LOSS] toggles losing everything sent
  *   to the preferred address; [E_CAPS] `[variant]` that side's socket (bit 1 on the server: its preferred-address socket) stops ECN marking (bit 0) or DF; on the client a byte of exactly 16 ([CAPS_CLIENT_SOCKET]) reads one more, `[b]`: client socket b shr 1 (modulo the sockets opened, the first one then the migration sockets in order) stops ECN marking (bit 0) or DF; [E_RETRY] `[variant]` a
  *   Retry to the client (0 the server's last one again, 1 a fresh valid one, 2 a bad integrity tag, 3 the client's own DCID as
@@ -214,6 +216,13 @@ internal object ConnProgram {
 
     /** The byte of [E_MIGRATE] that toggles losing the server's datagrams to the client's newest socket. */
     const val MIGRATE_DROP_TO_NEW_SOCKET = 4
+
+    /**
+     * The byte of [E_MIGRATE] for a migration storm: an off-path observer's copy of each of the client's datagrams queued towards the
+     * server, from a fresh address each, reaches the server ahead of it (RFC 9000 section 21.1.3.2). Before 0.3.0 final the byte meant
+     * closePath (254 modulo 3).
+     */
+    const val MIGRATE_STORM = 254
 
     /**
      * The byte of the client's [E_CAPS] that narrows a socket it names in a further byte, the first or a migration socket (0.3.0; no
@@ -1141,12 +1150,17 @@ internal class ConnectionFuzz(
                 when (v) {
                     ConnProgram.MIGRATE_REDIRECT -> "redirect"
                     ConnProgram.MIGRATE_DROP_TO_NEW_SOCKET -> "dropToNewSocket toggle"
+                    ConnProgram.MIGRATE_STORM -> "storm"
                     else -> listOf("addPath", "switchPath", "closePath")[v % 3]
                 }
             "PATH migrate $what"
         }
         if (v == ConnProgram.MIGRATE_REDIRECT) {
             redirect()
+            return
+        }
+        if (v == ConnProgram.MIGRATE_STORM) {
+            storm()
             return
         }
         if (v == ConnProgram.MIGRATE_DROP_TO_NEW_SOCKET) {
@@ -1179,6 +1193,22 @@ internal class ConnectionFuzz(
     }
 
     /** The client's queued datagrams come from the server's active peer address to the server's active local address. */
+    private var stormAddresses = 0
+
+    /** [ConnProgram.MIGRATE_STORM]: a copy of each queued client datagram, from a fresh address, goes ahead of it. */
+    private fun storm() {
+        val q = net.toServer
+        val n = minOf(q.size, 16)
+        for (i in 0 until n) {
+            val f = q[2 * i]
+            val k = stormAddresses++
+            q.add(
+                2 * i,
+                Flight(f.bytes, InetSocketAddress("10.66.${(k / 250) % 250}.${k % 250 + 1}", 50000 + k % 1000), f.to, f.ecn),
+            )
+        }
+    }
+
     private fun redirect() {
         val s = net.serverCore ?: return
         val to = if (s.path.socket == PREFERRED_SOCKET) EndpointNet.PREFERRED else EndpointNet.SERVER

@@ -70,6 +70,8 @@ internal object QuicReach {
             "migration.waitReleased.newId",
             "migration.waitReleased.retirePriorTo",
             "migration.socketCapsLost",
+            "paths.refused",
+            "paths.reserveSpent",
         )
 
     private val counts = ConcurrentHashMap<String, AtomicLong>()
@@ -139,6 +141,11 @@ internal object QuicReach {
         if (c.ecnCeEvents > 0) hit("ecn.ceCongestion")
         if (c.pathFallbacksForTest > 0) hit("migration.fallback")
         if (c.pathRevertsForTest > 0) hit("migration.reverted")
+        if (c.newPathsRefused > 0) hit("paths.refused")
+        // not in FEATURES: past the budget an abandonment needs five retirements with packets in flight within about an RTT, which
+        // only ungated handshake-time moves reach (LossAccountingAttackTest); PathBoundTest drives it with a budget that never runs out
+        if (c.packetsAbandoned > 0) hit("paths.abandoned")
+        if ((c.pathBudget?.reserveTaken ?: 0L) > 0) hit("paths.reserveSpent")
         for (w in io.kuicksilver.quic.core.WaitRelease.entries) {
             if (c.pathWaitReleasesForTest[w.ordinal] >
                 0

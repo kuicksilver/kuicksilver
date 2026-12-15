@@ -66,6 +66,9 @@ internal class ConnectionInvariants(
     lateinit var net: EndpointNet
 
     private companion object {
+        /** Gate-made paths whose times F4 compares. */
+        const val ADMITTED_KEPT = 32
+
         /** `KUICKSILVER_FUZZ_TRACE=1`: every datagram on standard output (debugging one input). */
         val TRACE = System.getenv("KUICKSILVER_FUZZ_TRACE") == "1"
     }
@@ -734,6 +737,7 @@ internal class ConnectionInvariants(
             if (c.state == ConnectionState.Confirmed) confirmed[side] = true
             for ((cid, t) in c.cids.peerTokensForTest()) if (t != null) seenTokens[side].getOrPut(hex(cid.toByteArray())) { t }
             pathRules(side, c)
+            boundRules(side, c)
             ecnCounts(side, c)
         }
         clientRules(net.client)
@@ -750,6 +754,59 @@ internal class ConnectionInvariants(
         if (ptb > 0) QuicReach.hit("pmtud.ptbAccepted")
         if (net.server.ptbIgnored + net.clientEp.ptbIgnored > 0) QuicReach.hit("pmtud.ptbIgnored")
         if (forgedRetries > 0 && net.client.retryReceivedForTest.not() && net.client.anyPeerPacket) QuicReach.hit("retry.forgedIgnored")
+    }
+
+    /** The server's gate-made paths: when each was made (F4), newest last, at most [ADMITTED_KEPT]. */
+    private val admittedAt = ArrayDeque<Long>()
+    private var hooked: ConnectionCore? = null
+
+    /**
+     * The bound on per-path state (docs/architecture.md, A1 and B1): F1 at most four paths; F2 every controller a stored packet or a
+     * lost-packet record refers to is a live path's or a retired one, at most eight; F3 at most `retiredControllers` retired, none a
+     * live path's; F4 the server's paths for new addresses within the budget (`newPathBurst` + one per second, the preferred socket's
+     * own token aside); F5 a refused packet is not recorded for acknowledgement; F6 a refusal leaves the connection open; F8 every
+     * path made by the gate had its first sight (`Path.opened`) by the end of the round. F7 is `recoveryViolationForTest`, checked
+     * every round by the harness.
+     */
+    private fun boundRules(
+        side: Int,
+        c: ConnectionCore,
+    ) {
+        pathBoundViolation(c)?.let { fail("${name(side)}: $it") }
+        if (side != 1) return
+        if (hooked !== c) {
+            hooked = c
+            admittedAt.clear()
+            c.pathAdmittedForTest = { p ->
+                if (p.socket != io.kuicksilver.quic.PREFERRED_SOCKET) {
+                    admittedAt.addLast(c.now.nanos)
+                    if (admittedAt.size > ADMITTED_KEPT) admittedAt.removeFirst()
+                    val burst = c.config.limits.newPathBurst
+                    val perSecond = c.config.limits.newPathsPerSecond
+                    val j = admittedAt.size - 1
+                    for (i in 0 until j) {
+                        val seconds = (admittedAt[j] - admittedAt[i]) / 1_000_000_000L
+                        // + 1: a token refills continuously, so a second may hold one more than its whole seconds
+                        if (j - i + 1 > burst + seconds * perSecond + 1) {
+                            fail("server made ${j - i + 1} paths for new addresses in ${seconds}s (budget $burst + $perSecond/s)")
+                        }
+                    }
+                }
+            }
+            c.pathRefusedForTest = { space, pn ->
+                if (c.loss
+                        .space(space)
+                        .ack
+                        .isDuplicate(pn)
+                ) {
+                    fail("server refused packet $pn of $space but recorded it for acknowledgement")
+                }
+                val st = c.state
+                if (st == ConnectionState.Closing || st == ConnectionState.Draining || st == ConnectionState.Closed) {
+                    fail("server closed on refusing packet $pn")
+                }
+            }
+        }
     }
 
     private fun pathRules(
@@ -872,4 +929,26 @@ internal class ConnectionInvariants(
     fun finish() {
         round()
     }
+}
+
+/**
+ * F1, F2, F3 and F8 of `ConnectionInvariants.boundRules` on one connection, for every fuzzer that drives one (the 0-RTT one too):
+ * the violation, or null.
+ */
+internal fun pathBoundViolation(c: ConnectionCore): String? {
+    val all = c.paths.all
+    if (all.size > 4) return "${all.size} paths (at most 4)"
+    val retired = c.paths.retired.orEmpty()
+    val limit = c.config.limits.retiredControllers
+    if (retired.size > limit) return "${retired.size} retired controllers (at most $limit)"
+    for (cc in retired) if (all.any { it.cc === cc }) return "a retired controller is a live path's"
+    val referenced = c.loss.controllersForTest()
+    for (cc in referenced) {
+        if (all.none { it.cc === cc } && retired.none { it === cc }) {
+            return "a controller neither live nor retired is referenced by its packets or lost records"
+        }
+    }
+    if (referenced.size > 4 + limit) return "${referenced.size} controllers referenced (at most ${4 + limit})"
+    for (p in all) if (!p.opened) return "path ${p.id} to ${p.remote} was made for a packet but never opened"
+    return null
 }

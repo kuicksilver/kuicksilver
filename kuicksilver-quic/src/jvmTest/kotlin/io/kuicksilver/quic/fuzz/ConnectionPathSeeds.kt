@@ -317,6 +317,38 @@ internal object ConnectionPathSeeds {
                     "128412121235f512121c24397c12121232e3f52403f901f40103f901f401127703121203f901f40103f901f4011277031212" +
                     "f577031212",
             )
+        // an off-path observer races copies of the client's datagrams from fresh addresses (RFC 9000 section 21.1.3.2): the server's
+        // budget of new paths admits four, refuses the rest unacknowledged; once the path it moved to (a copy's address) was quiet for
+        // a PTO, the next copy takes the reserve token
+        m["migration-storm"] =
+            b(0)
+                .bulk()
+                .run(6)
+                .path(0, E_MIGRATE, one(ConnProgram.MIGRATE_STORM))
+                .run(1)
+                .path(0, E_MIGRATE, one(ConnProgram.MIGRATE_STORM))
+                .run(1)
+                .tick(15)
+                .path(0, E_MIGRATE, one(ConnProgram.MIGRATE_STORM))
+                .run(4)
+                .build()
+        // the same storm while nothing of the server's reaches the client (no acknowledgement of its packets comes back): the paths the
+        // copies opened keep their PATH_CHALLENGEs in flight and retire controllers that hold them; every validation fails, and with no
+        // validated path left the connection closes (RFC 9000 section 9.3.2), never because of a refusal
+        m["storm-blackout"] =
+            b(0)
+                .run(6)
+                .block(1)
+                .apply {
+                    repeat(8) {
+                        bulk(bytes = 2_000)
+                        run(1)
+                        path(0, E_MIGRATE, one(ConnProgram.MIGRATE_STORM))
+                        run(1)
+                        tick(15)
+                    }
+                }.run(4)
+                .build()
         // the client migrates to a new socket on purpose, the server follows it, and its datagrams to the client stop: the new
         // address fails its validation, the server goes back to the previous one, under its re-validation (RFC 9000 sections 9.3.2,
         // 9.3.3), which fails too: no validated peer address is left and the connection closes
