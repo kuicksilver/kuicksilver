@@ -295,7 +295,10 @@ public class ConnectionCore internal constructor(
 
     /**
      * Tells the path what its socket can do; `ecnSend` starts ECN validation (the first ten packets go out ECT(0)). A client's probe of
-     * the server's preferred address from that path's socket (RFC 9000 section 9.6.3) gets the same.
+     * the server's preferred address from that path's socket (RFC 9000 section 9.6.3) gets the same, and so does every path made on
+     * that socket before it was first described: a server's endpoint describes a new connection once the datagrams queued for it
+     * were processed, and a path one of them made (a handshake-time candidate) took the capabilities the path had then, the portable
+     * ones (RFC 9000 section 13.4.2 validates ECN on every new path; section 14.2, DPLPMTUD).
      */
     public fun setPathCapabilities(
         path: PathId,
@@ -303,11 +306,15 @@ public class ConnectionCore internal constructor(
     ) {
         val p =
             paths.byId(path) ?: return
-        socketCapsToWrite()[socketKey(p.socket, p.remote)] = caps
+        val key = socketKey(p.socket, p.remote)
+        val map = socketCapsToWrite()
+        val first = key !in map
+        map[key] = caps
         applyCapabilities(p, caps)
         for (i in 0 until paths.all.size) {
             val q = paths.all[i]
-            if (q.carrier === p) applyCapabilities(q, caps)
+            if (q === p) continue
+            if (q.carrier === p || (first && q.socket == p.socket && socketKey(q.socket, q.remote) == key)) applyCapabilities(q, caps)
         }
     }
 

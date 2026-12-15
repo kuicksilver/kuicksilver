@@ -107,6 +107,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 - QUIC: a server with migration off (`migration { allow = false }`, or the loopback and link-local rule) still read
   0-RTT packets from a client address other than the connection's; they are now dropped as 1-RTT ones are.
+- QUIC: a path a server made while handling the datagrams queued for a new connection, before the endpoint described
+  the connection's socket (the second client address of a handshake-time rebinding), kept the portable capabilities:
+  no ECN validation and no DPLPMTUD on it (RFC 9000 sections 13.4.2 and 14.2). The socket's description now reaches
+  every path already on it.
 - QUIC: a 1-RTT packet that a server held until the end of the handshake was credited to its address's
   anti-amplification budget a second time when it was processed on a path made for it later (the path that held the
   address had gone with a handshake-time move), so the server could send more than three times what it had received

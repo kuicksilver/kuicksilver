@@ -917,6 +917,37 @@ class HandshakeRebindGapsTest {
         assertEquals(data, s.paths.takeResponseFor(p), "the PATH_RESPONSE owed there")
     }
 
+    /**
+     * The endpoint describes a new server connection's socket once the datagrams queued for it were processed: a path one of them
+     * made meanwhile (here the mirror's candidate, from a second Initial) took the portable capabilities the active path had then. It
+     * gets the socket's with the description, as a path made after it does: ECN validated on it (RFC 9000 section 13.4.2: "for each
+     * new connection, when switching to a server's preferred address, and on active connection migration to a new path") and
+     * DPLPMTUD (section 14.2: "An endpoint SHOULD use DPLPMTUD"). Found by the connection fuzzer (`connectionNull`, copies of the
+     * client's first Initial from two other addresses ahead of its own).
+     */
+    @Test fun negative_aPathMadeBeforeTheSocketWasDescribedGetsItsCapabilities() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = midHandshake(p)
+            val k = mirrored(s)
+            assertFalse(k.caps.ecnSend, "made before the description: the portable capabilities")
+            val caps =
+                io.kuicksilver.quic.IoCapabilities(
+                    ecnSend = true,
+                    ecnReceive = true,
+                    gsoMaxSegments = 1,
+                    gro = false,
+                    df = true,
+                    batch = 1,
+                )
+            s.setPathCapabilities(PathId.Initial, caps)
+            assertSame(caps, s.paths.active.caps)
+            assertSame(caps, k.caps, "the candidate on the same socket too")
+            assertTrue(k.ecn.state != io.kuicksilver.quic.EcnState.Disabled, "ECN validated on it")
+            if (s.config.pmtud) assertNotNull(k.pmtud, "and DPLPMTUD")
+        }
+    }
+
     /** A handshake-time move to an address the gate made a path at for a 0-RTT packet merges that path into the active one. */
     @Test fun aHandshakeMoveToAZeroRttPathsAddressMergesIt() {
         val p = EndpointPair()
