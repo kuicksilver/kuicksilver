@@ -393,6 +393,9 @@ internal class KuicksilverEngine(
     /** Test hook: runs when a network change starts its clears, inside [checkNetwork]'s lock and not cancellable. */
     internal var networkClearsForTest: (suspend () -> Unit)? = null
 
+    /** Test hook: runs before a followed network update of an unchanged value flushes the HTTPS records, under the lock. */
+    internal var recordsFlushForTest: (suspend () -> Unit)? = null
+
     /** The coroutine that follows `http3 { migration }`'s networks; the cleanup waits for it ([checkNetwork]'s clears). */
     private var networkFollower: Job? = null
 
@@ -406,7 +409,12 @@ internal class KuicksilverEngine(
                             followedNetwork = n?.toString()
                             followedNetworkKnown = true
                             try {
-                                checkNetwork()
+                                // RFC 9460 section 12: "Clients MUST ensure that their DNS cache is partitioned for each local
+                                // network, or flushed on network changes": every update the source reports flushes it, also one
+                                // whose value equals the last (an update of the network that the value does not tell apart),
+                                // under the check's lock as a change's clears; the Alt-Svc rule (RFC 7838 section 2.2) looks at
+                                // changed values only
+                                checkNetwork(flushRecords = true)
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {
@@ -418,11 +426,6 @@ internal class KuicksilverEngine(
                                     }
                                 }
                             }
-                            // RFC 9460 section 12: "Clients MUST ensure that their DNS cache is partitioned for each local network,
-                            // or flushed on network changes": every update the source reports flushes it, also one whose value
-                            // equals the last (an update of the network that the value does not tell apart); the Alt-Svc rule
-                            // above (RFC 7838 section 2.2) looks at changed values only
-                            httpsRecords?.onNetworkChanged()
                             firstFollowedNetwork.complete(Unit)
                             followedNetworkUpdates.value++
                         }
@@ -1042,7 +1045,7 @@ internal class KuicksilverEngine(
      * value came (requests wait for it until [firstNetworkDeadline], one deadline for all). Without either source the engine knows no network: null,
      * and nothing is compared.
      */
-    internal suspend fun checkNetwork(): String? {
+    internal suspend fun checkNetwork(flushRecords: Boolean = false): String? {
         val networkId = config.network.networkId
         if (networkId == null) {
             if (followedNetworks == null) return null
@@ -1058,10 +1061,14 @@ internal class KuicksilverEngine(
         }
         // one check at a time: a request that comes while another applies a change waits until the old network's state is
         // gone (RFC 9460 section 12), so none goes on with it once the new network was recorded
-        return networkCheckLock.withLock { applyNetworkCheck(networkId) }
+        return networkCheckLock.withLock { applyNetworkCheck(networkId, flushRecords) }
     }
 
-    private suspend fun applyNetworkCheck(networkId: (() -> String?)?): String? {
+    /** [checkNetwork] under its lock; [flushRecords]: the HTTPS records are flushed also without a change. */
+    private suspend fun applyNetworkCheck(
+        networkId: (() -> String?)?,
+        flushRecords: Boolean,
+    ): String? {
         var changed = false
         var storeFailure: Exception? = null
         val network =
@@ -1116,6 +1123,11 @@ internal class KuicksilverEngine(
                         @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
                         io.kuicksilver.ktor.network
                             .clearLookupCache() // the old network's resolver answered those
+                    }
+                } else if (flushRecords) {
+                    withContext(NonCancellable) {
+                        recordsFlushForTest?.invoke()
+                        httpsRecords?.onNetworkChanged()
                     }
                 }
             }

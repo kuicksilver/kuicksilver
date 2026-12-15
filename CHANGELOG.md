@@ -145,7 +145,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   the proxy answers and a failed WPAD detection are now forgotten on a network change as the other backoffs are, and a
   proxy lookup, WPAD detection or name lookup still running across the change is neither joined by later requests nor
   kept. Every request and WebTransport session now looks at the network first (before, a TCP-only or proxied request and
-  a WebTransport session did not); a `networkId` that throws fails no TCP-only or proxied request but is logged once per
+  a WebTransport session did not), and one that comes while a change is applied waits for its clears, the flush of the
+  HTTPS records on an update of the followed network with an unchanged value included; a `networkId` that throws fails no TCP-only or proxied request but is logged once per
   5 minutes (an HTTP/3 request and a WebTransport session fail on it, as HTTP/3 requests already did); an `AltSvcStore`
   that throws while the network is recorded sends `Auto` and `Preferred` requests on without Alt-Svc, neither used nor
   learned (over TCP; `Auto` through the origin's HTTPS records when they are looked up, so an ECH-reliant origin keeps

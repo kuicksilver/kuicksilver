@@ -23,6 +23,7 @@ import io.kuicksilver.tls.TlsIdentity
 import io.kuicksilver.tls.TlsRole
 import io.kuicksilver.tls.tlsConfig
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
@@ -422,6 +423,52 @@ class ClientHttpsRecordTest {
                     engine.followedNetworkUpdates.first { it >= 2 }
                     c.get("https://server.test:$port/")
                     assertEquals(2, records.asked.size, "asked again on the new network: ${records.asked}")
+                }
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    /**
+     * RFC 9460 section 12: an update of the followed network whose value equals the last still flushes the records, and a
+     * request that comes meanwhile waits for the flush, as for a change (one check at a time): it never goes on with the
+     * records about to be flushed. Before, the flush ran after the check, outside its lock, and the request took the old
+     * answer.
+     */
+    @Test fun negative_aRequestDuringASameValueUpdateWaitsForTheFlush() =
+        clientTest {
+            val (server, port) =
+                testServer(configure = {
+                    http3 {
+                        enabled = false
+                        altSvc = false
+                    }
+                }) { routing { get("/") { call.respondText("h1") } } }
+            try {
+                val name = "_$port._https.server.test"
+                val records = Records(mapOf(name to listOf(record(name, 1, ".", "h2"))))
+                val networks = kotlinx.coroutines.flow.MutableSharedFlow<Any?>(replay = 1)
+                networks.emit("wifi")
+                client(records.source, more = { http3 { migration = following(networks) } }).use { c ->
+                    coroutineScope {
+                        val engine = c.engine as KuicksilverEngine
+                        engine.followedNetworkUpdates.first { it >= 1 }
+                        c.get("https://server.test:$port/")
+                        assertEquals(1, records.asked.size, "${records.asked}")
+                        val entered = CompletableDeferred<Unit>()
+                        val gate = CompletableDeferred<Unit>()
+                        engine.recordsFlushForTest = {
+                            entered.complete(Unit)
+                            gate.await()
+                        }
+                        networks.emit("wifi")
+                        kotlinx.coroutines.withTimeout(10.seconds) { entered.await() }
+                        val r = async { c.get("https://server.test:$port/").bodyAsText() }
+                        assertEquals(null, kotlinx.coroutines.withTimeoutOrNull(500.milliseconds) { r.await() }, "waits for the flush")
+                        gate.complete(Unit)
+                        assertEquals("h1", kotlinx.coroutines.withTimeout(10.seconds) { r.await() })
+                        assertEquals(2, records.asked.size, "asked again after the flush: ${records.asked}")
+                    }
                 }
             } finally {
                 server.stopSuspend(0, 0)
