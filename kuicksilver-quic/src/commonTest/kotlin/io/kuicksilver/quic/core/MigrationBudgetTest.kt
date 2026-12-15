@@ -366,6 +366,17 @@ class MigrationBudgetTest {
         assertEquals(2L + 1L, b.reserveTaken)
     }
 
+    /** A full bucket keeps no time in reserve: the first token taken after a long pause comes back a full second later, not sooner. */
+    @Test fun aFullBucketStartsTheSecondOverWhenATokenIsTaken() {
+        val t0 = io.kuicksilver.quic.TimeMark(5_000_000_000L)
+        val b = PathBudget(4, 1, t0)
+        val ms = kotlin.time.Duration.parse("1ms")
+        val later = t0 + ms * 10_500 // ten and a half seconds with the bucket full
+        repeat(3) { assertTrue(b.take(later, activeQuiet = false)) }
+        assertFalse(b.take(later + ms * 500, activeQuiet = false), "half a second after: no token back")
+        assertTrue(b.take(later + ms * 1000, activeQuiet = false), "a second after: one")
+    }
+
     /**
      * T9, RFC 9000 section 21.1.3.2(3) ("cannot cause a connection to close"): a copy of every datagram of the client's, from a fresh
      * address and ahead of the genuine one, over 20 s: the connection stays open, refusals spend no glitch token, the paths made stay within the budget (four at

@@ -726,4 +726,59 @@ class HandshakeRebindGapsTest {
             assertEquals(0L, a.amplification.received, "its datagram counted when it arrived, not again (section 8.1)")
         }
     }
+
+    /**
+     * Each handshake-time move to another IP starts the active path's congestion control over (RFC 9000 section 9.4); the controller it
+     * had stays referenced by the packets sent to the old IP, so it is retired (`ConnectionCore.settleRetired`): over a dozen moves with
+     * packets in flight at each address, every controller a packet refers to is the path's own or a retired one, and at most
+     * `QuicLimits.retiredControllers` are retired.
+     */
+    @Test fun negative_repeatedHandshakeTimeIpChangesKeepTheControllersBounded() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = midHandshake(p)
+            for (k in 0 until 12) {
+                p.batch.clear()
+                s.poll(p.batch, p.now) // the flight, in flight to the current address
+                s.handshakePacketFrom(InetSocketAddress("10.9.$k.1", 40100 + k), 200L + k)
+                p.batch.clear()
+                s.poll(p.batch, p.now)
+                val live = s.paths.all.map { it.cc }
+                val retired = s.paths.retired.orEmpty()
+                assertTrue(retired.size <= s.config.limits.retiredControllers, "move $k: ${retired.size} retired")
+                for (cc in s.loss.controllersForTest()) {
+                    assertTrue(live.any { it === cc } || retired.any { it === cc }, "move $k: a controller neither live nor retired")
+                }
+            }
+        }
+    }
+
+    /**
+     * A move to another IP during the handshake starts the active path's RTT estimator over at the new address's epoch; a migration
+     * after the handshake to a path that never moved takes that path's epoch for loss detection, so its acknowledgements sample its
+     * RTT (RFC 9002 section 5; RFC 9000 section 9.4 keeps only the old path's packets out).
+     */
+    @Test fun aMigrationAfterAHandshakeTimeIpChangeStillSamplesTheRtt() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val c = p.connect()
+            p.step()
+            p.clientSource = InetSocketAddress("10.0.5.1", 40000)
+            repeat(60) { p.step() }
+            assertTrue(p.confirmed(c))
+            val s = p.server.connections().single()
+            assertTrue(s.paths.active.isRemote(p.clientSource), "the server followed the move")
+            assertTrue(s.paths.active.rttEpoch > 0, "its estimator started over during the handshake")
+            p.clientSource = InetSocketAddress("10.0.6.1", 40000)
+            val id = c.openStream(true)
+            repeat(200) {
+                c.writeStream(id, ByteArray(100) { 0x44 }, 0, 100, false)
+                p.step()
+            }
+            val a = s.paths.active
+            assertTrue(a.isRemote(p.clientSource), "migrated")
+            assertTrue(a.rtt.hasSample, "the new path's acknowledgements give RTT samples")
+            assertNull(p.closed(s))
+        }
+    }
 }
