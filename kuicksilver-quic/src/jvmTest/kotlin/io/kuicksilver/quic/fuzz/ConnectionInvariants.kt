@@ -791,6 +791,8 @@ internal class ConnectionInvariants(
     ) {
         pathBoundViolation(c)?.let { fail("${name(side)}: $it") }
         if (side != 1) return
+        // RFC 9000 section 8.1: a held long-header packet fed again would count its datagram toward a move's accounting twice
+        if (c.receiver.replayedHandshakeCounted != 0L) fail("server counted a held Initial or Handshake packet toward an address again")
         if (hooked !== c) {
             hooked = c
             admittedAt.clear()

@@ -124,6 +124,12 @@ internal class PacketReceiver(
      */
     internal var datagramCredited = false
 
+    /**
+     * Initial or Handshake packets fed again by [replayBuffered] that counted toward a handshake-time move's accounting: none should
+     * (see the call in processPacket), for the fuzz invariants.
+     */
+    internal var replayedHandshakeCounted = 0L
+
     /** The packets being fed again by [replayBuffered], whose datagrams [markDatagramCredited] may mark too. */
     private var replaying: List<Buffered>? = null
 
@@ -538,7 +544,11 @@ internal class PacketReceiver(
         ) {
             // only the highest-numbered packet of its space moves the path: a delayed older one from the old address does not move it
             // back (RFC 9000 section 9.3); every one counts toward its address's budget until a failed move freezes the path (then no
-            // other address matters before the handshake completes)
+            // other address matters before the handshake completes). The accounting dedupes the last datagram it counted only, so a
+            // held packet fed again here after a newer one would count its datagram twice (section 8.1): none is, as a server holds
+            // no Handshake packet that opens (the client's need the handshake secrets of our ServerHello, made with our Handshake read
+            // key; RFC 9001 section 4.1.4) and Initial keys are always there. The fuzz invariants check it ([replayedHandshakeCounted])
+            if (replaying != null) replayedHandshakeCounted++
             c.onHandshakeAddressChange(
                 socket,
                 from,
