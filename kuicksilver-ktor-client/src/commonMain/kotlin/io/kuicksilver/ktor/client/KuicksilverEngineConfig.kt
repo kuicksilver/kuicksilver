@@ -714,6 +714,8 @@ public class ClientNetworkConfig {
      * alternatives without `persist=1` (`http3 { expert { clearAltSvcOnNetworkChange } }`). Null (the default): not set; the
      * networks `http3 { migration }` follows ([Http3ConnectionMigration.networks]) are the network then, when it has them;
      * without either, the engine sees no network change and keeps no HTTPS records of its own (RFC 9460 section 12).
+     * Called at the start of every request and WebTransport session, one check at a time: it must return quickly and must
+     * not make a request with this client (that request would wait for the check that is calling it, so neither ends).
      */
     public var networkId: (() -> String?)? = null
 }
