@@ -1,0 +1,11 @@
+diff --git a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ConnectionCore.paths.kt b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ConnectionCore.paths.kt
+--- a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ConnectionCore.paths.kt
++++ b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ConnectionCore.paths.kt
+@@ -838,7 +838,6 @@
+     // 9.5 MAY); "MUST NOT reuse a connection ID when sending from more than one local address": a path that took another address of
+     // ours (its first datagram reached it) waits for a spare one
+     return if (mayKeepCurrentId(p, paths.active)) {
+-        linkCurrentId(p.lastRxDcidSeq)
+         remoteCid
+     } else {
+         null

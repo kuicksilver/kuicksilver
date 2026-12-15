@@ -1,0 +1,12 @@
+diff --git a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ConnectionCore.paths.kt b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ConnectionCore.paths.kt
+--- a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ConnectionCore.paths.kt
++++ b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ConnectionCore.paths.kt
+@@ -796,7 +796,7 @@
+         // issue a new one at once, and under a copy race every switch would cost a NEW_CONNECTION_ID that the race turns into the
+         // next switch. An ID [old] never sent with stays off it: probing [old]'s address with it would send it to a second
+         // destination (section 9.5: "MUST NOT reuse a connection ID when sending to more than one destination address")
+-        if (!oldWaited && (old.state == PathState.Validating || old.revalidateAt != TimeMark.NEVER)) {
++        if (old.state == PathState.Validating || old.revalidateAt != TimeMark.NEVER) {
+             oldPeer.heldByPath = true
+             old.peerCid = oldPeer
+         } else {
