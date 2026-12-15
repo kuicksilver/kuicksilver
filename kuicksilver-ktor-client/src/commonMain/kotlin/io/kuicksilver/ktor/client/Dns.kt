@@ -378,7 +378,7 @@ internal fun requireOneReading(urlHost: String) {
         if (parseIpLiteral(host) == null) throw IOException("$urlHost is not an IP address")
         val percent = host.indexOf('%')
         if (percent >= 0 && !isZoneText(urlZone(host.substring(percent + 1)))) {
-            throw IOException("$urlHost is not an IP address: its zone is not unreserved or percent-encoded text")
+            throw IOException("$urlHost is not an IP address: its zone is not unreserved or percent-encoded ASCII text (no NUL)")
         }
         return
     }
@@ -396,7 +396,11 @@ internal fun requireOneReading(urlHost: String) {
     }
 }
 
-/** `1*( unreserved / pct-encoded )` in ASCII: the zone text the engine takes (the grammar of the obsoleted RFC 6874). */
+/**
+ * `1*( unreserved / pct-encoded )` in ASCII: the zone text the engine takes (the grammar of the obsoleted RFC 6874), its
+ * percent-encoded octets ASCII other than NUL: a NUL would end the zone early in the platform's scope lookup (a C
+ * string), and an octet of 0x80 or more names no interface in ASCII.
+ */
 private fun isZoneText(zone: String): Boolean {
     if (zone.isEmpty()) return false
     var i = 0
@@ -405,6 +409,8 @@ private fun isZoneText(zone: String): Boolean {
         if (c == '%') {
             if (i + 2 >= zone.length) return false
             if (!isHexDigit(zone[i + 1]) || !isHexDigit(zone[i + 2])) return false
+            val octet = zone.substring(i + 1, i + 3).toInt(16)
+            if (octet == 0 || octet >= 0x80) return false
             i += 3
         } else {
             if (!(c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '-' || c == '.' || c == '_' || c == '~')) return false

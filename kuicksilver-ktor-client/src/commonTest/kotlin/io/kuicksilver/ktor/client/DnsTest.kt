@@ -28,7 +28,7 @@ class DnsTest {
     /**
      * The one reading of a URL host: text a proxy or a platform could decode or map to another host than the one the proxy
      * rules saw is refused (RFC 3986 section 3.2.2 percent-encoding, a non-ASCII name the engine does not convert to its
-     * A-label, a zone that is not unreserved or percent-encoded text); a host name, an A-label, an IP literal
+     * A-label, a zone that is not unreserved or percent-encoded ASCII text other than NUL); a host name, an A-label, an IP literal
      * with a zone are taken.
      */
     @Test fun negative_aHostWithMoreThanOneReadingIsRefused() {
@@ -43,6 +43,12 @@ class DnsTest {
             "fe80::1%a%zz",
             "fe80::1%a@b",
             "[fe80::1%25en 0]",
+            // a NUL would cut the zone short in the platform's scope lookup (a C string), an octet of 0x80 or more is no
+            // ASCII name of an interface: both refused (before, `en0%00x` reached the lookup as `en0`)
+            "[fe80::1%25en0%00x]",
+            "fe80::1%en%00",
+            "[fe80::1%25%C3%A9]",
+            "[fe80::1%25en%80]",
         )) {
             assertFailsWith<IOException>(host) { requireOneReading(host) }
         }
