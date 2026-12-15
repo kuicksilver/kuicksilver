@@ -98,5 +98,27 @@ expect 1 "a wrong count of the kuicksilver-native blocks" "'the three blocks bel
 page two one "$NATIVE" "$ART7"
 sed -i.bak 's/The one Android 7 blocks:/The Android 7 rules:/' "$r/docs/guide/troubleshooting.md"; rm -f "$r/docs/guide/troubleshooting.md.bak"
 expect 1 "a count phrase the page dropped" "| count | the page no longer says"
+# a rule whose `{` opens on the next line keeps its members
+cat > "$r/kuicksilver-quic/consumer-rules.pro" <<'EOF'
+-keepclassmembers,allowobfuscation,allowshrinking class io.kuicksilver.quic.A
+{
+    private void perform(...);
+}
+EOF
+page two one "$NATIVE" "$ART7"
+expect 0 "a shipped rule with its brace on the next line matches the page's one-line form" "0 finding(s)"
+cat > "$r/kuicksilver-quic/consumer-rules.pro" <<'EOF'
+-keepclassmembers,allowobfuscation,allowshrinking class io.kuicksilver.quic.A
+{
+    private void performRenamed(...);
+}
+EOF
+git -C "$r" add -A
+expect 1 "a member renamed in a rule whose brace is on the next line" "kuicksilver-quic/consumer-rules.pro:1 | missing |"
+printf '%s\n' '-keepclassmembers,allowobfuscation,allowshrinking class io.kuicksilver.quic.A {' '    private void perform(...);' '}' \
+  > "$r/kuicksilver-quic/consumer-rules.pro"
+page two one "$NATIVE" "$ART7"
+printf '\nAgain: the two Android 7 blocks above.\n' >> "$r/docs/guide/troubleshooting.md"; git -C "$r" add -A
+expect 1 "a second occurrence of a count phrase with an old count" "'the two Android 7 blocks' says 2, but there are 1"
 [ "$rc" = 0 ] && echo "keep-rules-doc-test: all passed" || echo "keep-rules-doc-test: FAILED" >&2
 exit $rc

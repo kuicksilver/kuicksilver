@@ -7,14 +7,14 @@ to a module's consumer-rules.pro (an Android 7 block that keeps a helper out of 
 page is lost in exactly the builds that read the page, and a rule the page keeps after the module dropped it is dead text.
 
 Read: every tracked `<module>/consumer-rules.pro` and every ```proguard block of the troubleshooting page. A rule is a line
-that starts with `-` and, when it opens a `{`, the lines up to the `}` that closes it; compared with comments left out,
+that starts with `-` and, when it (or the next line of code) opens a `{`, the lines up to the `}` that closes it; compared with comments left out,
 each line stripped and every run of whitespace one space. Findings:
   - a rule of a consumer-rules.pro that no proguard block of the page holds (`missing`);
   - a rule of the page that no consumer-rules.pro holds (`not shipped`), or that the page lists twice;
   - a count the page states that is not the count of the rules: "the <n> blocks below (`kuicksilver-native`" (the rules
     of kuicksilver-native/consumer-rules.pro), "<n> blocks that keep helpers out of R8's inlining" and "The <n> Android 7
     blocks" (the `-keepclassmembers` rules with `allowshrinking`, the Android 7 ones, of every module); each phrase must
-    be on the page, a number in words (one to twelve) or digits.
+    be on the page, every occurrence of it is checked, a number in words (one to twelve) or digits.
 Usage: keep-rules-doc.py [root]   (exit 1 on any finding)
 """
 import os
@@ -43,6 +43,15 @@ def rules_of(lines, first):
             continue
         at, body = first + i, [" ".join(text.split())]
         depth = text.count("{") - text.count("}")
+        if depth == 0 and "{" not in text:  # the class specification's `{` may open on a later line
+            j = i + 1
+            while j < len(lines) and not lines[j].split("#", 1)[0].strip():
+                j += 1
+            nxt = lines[j].split("#", 1)[0].strip() if j < len(lines) else ""
+            if nxt.startswith("{"):
+                i = j
+                body[0] += " " + " ".join(nxt.split())  # compared as if on the rule's line
+                depth = nxt.count("{") - nxt.count("}")
         while depth > 0 and i + 1 < len(lines):
             i += 1
             t = lines[i].split("#", 1)[0].strip()
@@ -101,13 +110,14 @@ def main(argv):
                          if r.startswith("-keepclassmembers") and "allowshrinking" in r.splitlines()[0])}
     flat = " ".join(page.split())
     for pattern, kind, what in COUNTS:
-        m = re.search(pattern, flat)
-        if not m:
+        ms = list(re.finditer(pattern, flat))
+        if not ms:
             findings.append(f"{DOC} | count | the page no longer says /{pattern}/: state the count of {what} "
                             f"({count[kind]}) again, or change {os.path.basename(__file__)}")
-        elif number(m.group(1)) != count[kind]:
-            findings.append(f"{DOC} | count | '{m.group(0)}' says {number(m.group(1))}, but there are {count[kind]}: "
-                            f"{what}")
+        for m in ms:  # every occurrence: a second copy of the phrase must not keep an old count
+            if number(m.group(1)) != count[kind]:
+                findings.append(f"{DOC} | count | '{m.group(0)}' says {number(m.group(1))}, but there are {count[kind]}: "
+                                f"{what}")
     for x in findings:
         print(x)
     print(f"keep-rules-doc: {len(shipped)} shipped rule(s), {len(listed)} on the page, {len(findings)} finding(s)",
