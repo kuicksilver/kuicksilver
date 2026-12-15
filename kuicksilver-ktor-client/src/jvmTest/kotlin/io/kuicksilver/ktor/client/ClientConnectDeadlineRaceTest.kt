@@ -172,7 +172,7 @@ class ClientConnectDeadlineRaceTest {
     /** An HTTP/3 connection the race made as the connect timeout fires is the connection, not closed and failed. */
     @Test fun negative_anH3ConnectionMadeAsTheConnectTimeoutFiresIsUsed() =
         race { millis ->
-            if (!quicServerSupported()) {
+            if (!quicServerExpected) {
                 reached = true
                 return@race
             }

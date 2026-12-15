@@ -409,7 +409,7 @@ class ClientExpectTest {
                     assertEquals("ok", c.get("https://127.0.0.1:$port/") { header("TE", "gzip") }.bodyAsText())
                 }
             }
-            if (quicServerSupported()) {
+            if (quicServerExpected) {
                 coroutineScope {
                     val ep = expectingH3(Seen(), teInto = te)
                     try {

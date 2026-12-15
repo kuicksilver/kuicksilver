@@ -1025,7 +1025,7 @@ class ClientWebSocketCloseOrderTest {
      */
     @Test fun negative_anH3ServerResetReadAsT2FiresIsAnsweredWithReset() =
         raceAtT2("server reset") { closeWait, reached ->
-            if (!quicServerSupported()) return@raceAtT2 "server reset".also { reached[0] = true }
+            if (!quicServerExpected) return@raceAtT2 "server reset".also { reached[0] = true }
             val hook = Events()
             val ep =
                 Http3Endpoint.bind(

@@ -179,24 +179,16 @@ internal const val SAME_PORT_ATTEMPTS = 20
 private var ipv6LoopbackProbe: Boolean? = null
 
 /**
- * Whether this host has an IPv6 loopback a test can bind: [::1]:0 binds (a UDP socket, closed at once). Only this says a
- * test with a socket on ::1 cannot run here; the port it needs being taken on ::1 is another matter, which
- * [bindOnSamePort] retries with a fresh pair. Learned once.
+ * Whether this host has an IPv6 loopback a test can bind: [::1]:0 binds a UDP socket of the platform's own (`java.net` on
+ * the JVM and Android, the system's socket call on Kotlin/Native), closed at once. Never a socket of the stack under test:
+ * a probe through it would turn its own failure on ::1 into a skipped test. Only this says a test with a socket on ::1
+ * cannot run here; the port it needs being taken on ::1 is another matter, which [bindOnSamePort] retries with a fresh
+ * pair. Learned once.
  */
-internal suspend fun ipv6LoopbackAvailable(): Boolean =
-    ipv6LoopbackProbe ?: run {
-        try {
-            // a DatagramIo binds ::1 itself: ktor-network on Native binds ::1 as the wildcard :: (KTOR-10017)
-            io.kuicksilver.quic.DatagramIo
-                .open(InetSocketAddress("::1", 0))
-                .close()
-            true
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (_: Throwable) {
-            false
-        }
-    }.also { ipv6LoopbackProbe = it }
+internal suspend fun ipv6LoopbackAvailable(): Boolean = ipv6LoopbackProbe ?: platformIpv6LoopbackBinds().also { ipv6LoopbackProbe = it }
+
+/** Whether [::1]:0 binds a UDP socket of the platform's own (not this library's); [ipv6LoopbackAvailable] caches it. */
+internal expect fun platformIpv6LoopbackBinds(): Boolean
 
 internal fun clientTest(block: suspend () -> Unit) = clientTest(60.seconds, block)
 
@@ -206,35 +198,13 @@ internal fun clientTest(
     block: suspend () -> Unit,
 ) = runBlocking { withTimeout(timeout) { block() } }
 
-private var quicServerProbe: Boolean? = null
-
 /**
- * Whether a QUIC server can run here: the JVM and Android always, Kotlin/Native where the accelerated UDP transport exists
- * (ADR-0006). Learned once by binding a server endpoint the way the Ktor server engine does, so the H3 tests turn on by
- * themselves on every platform that gains a QUIC server.
+ * Whether a QUIC server must run on this platform: declared per platform, never probed. ADR-0006: every target has the
+ * accelerated socket since 0.2.0, so the JVM, Android and every Kotlin/Native target run one; a test that needs it runs
+ * there and fails when the server does not come up. A probe that turned an UnsupportedOperationException from the bind
+ * into a skip would hide exactly the regression the test is for.
  */
-internal suspend fun quicServerSupported(): Boolean =
-    quicServerProbe ?: run {
-        val config =
-            QuicEndpointConfig
-                .Builder()
-                .apply {
-                    server =
-                        QuicServerConfig
-                            .Builder(
-                                tlsConfig(TlsRole.Server) {
-                                    identity = ClientFixtures.identity()
-                                    alpn = listOf(Http3Endpoint.H3)
-                                },
-                            ).build()
-                }.build()
-        try {
-            QuicEndpoint.bind(InetSocketAddress("127.0.0.1", 0), config).closeAndJoin()
-            true
-        } catch (_: UnsupportedOperationException) {
-            false
-        }
-    }.also { quicServerProbe = it }
+internal expect val quicServerExpected: Boolean
 
-/** A [clientTest] that needs a QUIC server (HTTP/3 peer): it passes without running where no QUIC server can run. */
-internal fun h3Test(block: suspend () -> Unit) = clientTest { if (quicServerSupported()) block() }
+/** A [clientTest] that needs a QUIC server (HTTP/3 peer): it runs wherever [quicServerExpected] says one must work. */
+internal fun h3Test(block: suspend () -> Unit) = clientTest { if (quicServerExpected) block() }

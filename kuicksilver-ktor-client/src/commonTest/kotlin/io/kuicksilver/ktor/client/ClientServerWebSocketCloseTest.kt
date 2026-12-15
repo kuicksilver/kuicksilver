@@ -39,7 +39,7 @@ class ClientServerWebSocketCloseTest {
         transport: Transport,
         clientFirst: Boolean,
     ) = clientTest {
-        if (transport == Transport.H3 && !quicServerSupported()) return@clientTest
+        if (transport == Transport.H3 && !quicServerExpected) return@clientTest
         val (server, port) =
             testServer(plain = transport == Transport.H1Plain, configure = { if (transport == Transport.H2) http2 { enabled = true } }) {
                 install(ServerWebSockets)

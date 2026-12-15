@@ -33,7 +33,7 @@ import io.kuicksilver.ktor.client.Http3Discovery
 import io.kuicksilver.ktor.client.Kuicksilver
 import io.kuicksilver.ktor.client.KuicksilverEngineConfig
 import io.kuicksilver.ktor.client.TestCerts
-import io.kuicksilver.ktor.client.quicServerSupported
+import io.kuicksilver.ktor.client.quicServerExpected
 import io.kuicksilver.testing.sentinel.LeakSentinel
 import io.kuicksilver.tls.Certificate
 import io.kuicksilver.tls.TlsIdentity
@@ -189,7 +189,7 @@ abstract class ClientLoader(
         val failures = ArrayList<Pair<ContractMode, Throwable>>()
         for (mode in ContractMode.entries) {
             if (!this.rule.shouldRun(mode.engineName) || !rule.shouldRun(mode.engineName)) continue
-            if (mode == ContractMode.H3 && !runBlocking { quicServerSupported() }) continue // no QUIC server on this platform (ADR-0006)
+            if (mode == ContractMode.H3 && !quicServerExpected) continue // no QUIC server on this platform (ADR-0006)
             ContractServer.ports
             ContractServer.mode = mode
             var last: Throwable? = null

@@ -87,7 +87,7 @@ class ClientHostPinsTest {
     @Test fun negative_aMismatchFailsOnEveryProtocolNamingTheHostAndTheChain() =
         clientTest {
             for ((http2, discovery) in listOf(false to null, true to null) +
-                (if (quicServerSupported()) listOf(false to Http3Discovery.H3Only) else emptyList())) {
+                (if (quicServerExpected) listOf(false to Http3Discovery.H3Only) else emptyList())) {
                 val (server, port) = server(http2 = http2, http3 = discovery != null)
                 try {
                     client(discovery) {

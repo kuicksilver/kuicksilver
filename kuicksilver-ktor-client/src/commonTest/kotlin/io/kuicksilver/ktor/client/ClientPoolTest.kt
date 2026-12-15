@@ -147,7 +147,7 @@ class ClientPoolTest {
             }
             assertEquals(1, accepted, "the idle HTTP/1.1 connection is reused")
             // HTTP/3
-            if (!quicServerSupported()) return@clientTest
+            if (!quicServerExpected) return@clientTest
             coroutineScope {
                 val ep = h3Origin()
                 try {

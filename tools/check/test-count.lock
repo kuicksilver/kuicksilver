@@ -1944,6 +1944,9 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientFallback
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientFallbackTest.refusedRetryAfterRejectionDoesNotMarkBroken
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientFallbackTest.streamErrorDoesNotMarkAlternativeBroken
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientFallbackTest.streamedBodyNotReplayedAfterMidUploadFailure
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientFixturesTest.negative_aFailureOfAnH3TestIsTheTests
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientFixturesTest.negative_anH3TestRunsWhereverAQuicServerIsExpected
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientFixturesTest.theIpv6LoopbackCheckIsThePlatformsOwn
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1FramingTest.bareLfEndsTheLinesOfAResponseHead
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1FramingTest.chunkedTrailersAreAccepted
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1FramingTest.closeDelimitedResponseIsReadToTheEnd

@@ -350,7 +350,7 @@ class ClientDnsTest {
             }
             try {
                 val modes =
-                    if (quicServerSupported()) {
+                    if (quicServerExpected) {
                         listOf(
                             null,
                             Http3Discovery.H3Only,
@@ -380,7 +380,7 @@ class ClientDnsTest {
             val (server, port) = testServer { routing { get("/") { call.respondText("reached") } } }
             try {
                 val modes =
-                    if (quicServerSupported()) {
+                    if (quicServerExpected) {
                         listOf(
                             null,
                             Http3Discovery.H3Only,
