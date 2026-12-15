@@ -19,8 +19,9 @@ Decide this first:
   ([App Store: Do you need your own crypto at all?](app-store.md#5-do-you-need-your-own-crypto-at-all)). Be clear about
   what that path is: Apple's stack, outside Kuicksilver's control and outside its test matrix. Do not expect the
   guarantees Kuicksilver documents (RFC-strict behaviour, the same errors, timeouts and trust settings as on the other
-  platforms). Kuicksilver checks interoperability with Apple's stack (the Safari rows of
-  [interop.md](../spec/interop.md)), nothing more.
+  platforms). What Kuicksilver checks of Apple's stack is one manual run, nothing more: Safari's WebTransport over HTTP/3
+  against the Ktor server (the Safari row of [interop.md](../spec/interop.md#interop-webtransport-browsers-2026-10-22-and-2026-10-23)).
+  No test runs `URLSession` or Ktor's Darwin engine against a Kuicksilver server.
 - **WebTransport, CONNECT-UDP, raw QUIC, a server inside the app, Encrypted Client Hello, or the same behaviour on every
   platform:** use Kuicksilver through Kotlin Multiplatform, as this page describes, together with the OpenSSL and App
   Store steps of [app-store.md](app-store.md).
