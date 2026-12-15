@@ -60,6 +60,9 @@ benchmark {
 }
 tasks.named<Test>("jvmTest") {
     useJUnitPlatform(); maxHeapSize = "1g"
+    // each test's printed figure inside its own <testcase>: the benchmark history of the documentation site reads them by
+    // test (tools/docs/history.py BENCH), and several tests of one class print the same label
+    reports.junitXml.isOutputPerTestCase = true
     // IdleFootprintTest walks a connection reflectively, java.base collections included
     jvmArgs("--add-opens=java.base/java.util=ALL-UNNAMED", "--add-opens=java.base/java.util.concurrent=ALL-UNNAMED",
         "--add-opens=java.base/java.util.concurrent.atomic=ALL-UNNAMED", "--add-opens=java.base/java.lang=ALL-UNNAMED")

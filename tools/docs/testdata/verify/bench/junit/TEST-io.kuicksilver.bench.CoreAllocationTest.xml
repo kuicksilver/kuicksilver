@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="CoreAllocationTest[jvm]" tests="6" skipped="0" failures="0" errors="0" timestamp="2026-12-01T10:00:00.000Z" hostname="fixture-private-host" time="9.1">
+  <properties/>
+  <testcase name="steadyStateSendPathAllocatesZero()[jvm]" classname="io.kuicksilver.bench.CoreAllocationTest" time="1.5">
+    <system-out><![CDATA[allocation gate (client→server): 4096 bytes over 100003 packets in 50000 steps, 114 MiB received
+]]></system-out>
+  </testcase>
+  <testcase name="steadyStateReceivePathAllocatesZero()[jvm]" classname="io.kuicksilver.bench.CoreAllocationTest" time="1.5">
+    <system-out><![CDATA[allocation gate (server→client): 2048 bytes over 100001 packets in 50000 steps, 114 MiB received
+]]></system-out>
+  </testcase>
+  <testcase name="steadyStateWithKeyUpdateAllocatesZero()[jvm]" classname="io.kuicksilver.bench.CoreAllocationTest" time="1.5">
+    <system-out><![CDATA[allocation gate (client→server): 5120 bytes over 100002 packets in 50000 steps, 114 MiB received
+]]></system-out>
+  </testcase>
+  <testcase name="steadyStateDatagramsAllocatesZero()[jvm]" classname="io.kuicksilver.bench.CoreAllocationTest" time="1.5">
+    <system-out><![CDATA[allocation gate (client→server, datagrams): 0 bytes over 100000 packets in 50000 steps, 0 MiB received
+]]></system-out>
+  </testcase>
+  <testcase name="steadyStateCubicAllocatesZero()[jvm]" classname="io.kuicksilver.bench.CoreAllocationTest" time="1.5">
+    <system-out><![CDATA[allocation gate (client→server): 4100 bytes over 100003 packets in 50000 steps, 114 MiB received
+]]></system-out>
+  </testcase>
+  <testcase name="steadyStateBbrAllocatesZero()[jvm]" classname="io.kuicksilver.bench.CoreAllocationTest" time="1.5">
+    <failure message="allocated 99999 bytes">fixture-private-path</failure>
+    <system-out><![CDATA[allocation gate (client→server): 99999 bytes over 100003 packets in 50000 steps, 114 MiB received
+]]></system-out>
+  </testcase>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

@@ -27,6 +27,8 @@ Two steps, so that the CI jobs upload a few kilobytes of counts instead of their
         --autobahn-manifest FILE    the same for tools/interop/autobahn.sh (build/autobahn/variants.txt; the variants
                                     are the server and the client)
         --interop-runner IMAGE:GLOB QUIC Interop Runner result files (tools/interop/run-local.sh)
+        --bench GLOB                the kuicksilver-bench JUnit XML reports: the allocation gate and idle footprint figures
+                                    their tests print (tools/docs/history.py BENCH)
   verify.py build --sha SHA --version V --ref REF --src REPO --out VERSION_DIR [--meta FILE --data DIR]
                   [--fuzz-meta FILE --fuzz-stats DIR] [--fuzz-targets FILE] [--perf-meta FILE --perf DIR] [--base-url URL]
       writes VERSION_DIR/verify/*.html (English), VERSION_DIR/<lang>/verify/*.html, VERSION_DIR/verify/badges/*.svg and
@@ -45,8 +47,23 @@ Two steps, so that the CI jobs upload a few kilobytes of counts instead of their
       pages, the new "no data" pages stay (a warning). It decides the verify section only and never stops the site.
   verify.py check-pairs --sources DIR
       every test class of the engine interop sources (DIR) has a row in tools/docs/engine-pairs.tsv (exit 1 otherwise)
+  verify.py bench-entry --kind ci --sha SHA --version V --date DATE --meta FILE --data DIR [--release R] --out FILE
+  verify.py bench-entry --kind perf|loops --version V --date DATE --meta FILE --results DIR --jobs FILE [--release R] --out FILE
+      one entry of the benchmark history (tools/docs/history.py): ci from a successful build.yml push run on main of SHA
+      and its verify-* records (checked as build does: data of another commit or run is refused, exit 1); perf from a
+      perf.yml run's result files, loops from the loops-bench-windows JMH report, each with the runner type of its jobs
+      (--jobs: gh api .../runs/ID/jobs, .jobs; a run on another branch than main, or without jobs, is refused). DATE is
+      the commit date (stored in UTC), V the build's default version at the commit, R whether the commit is an ancestor
+      of the tag v<V without -SNAPSHOT>: in, after (the tag exists and does not contain it) or open (no tag yet).
+      No figure in the run: no file is written, exit 0
+  verify.py history add --site SITE [--entries DIR]
+      appends the entries of DIR (*.json) to SITE/data/bench-history.jsonl that it lacks; when the file does not exist yet
+      it is first seeded with the sizes of the published versions' verify/data.json
+  verify.py history render --site SITE --dir DIR [--base-url URL]
+      renders the verify pages of SITE/DIR again from their data.json, every language, with the history of SITE; a
+      data.json of another schema is left as it is (a note)
 
-Tests: tools/docs/verify-test.sh (fixtures in tools/docs/testdata/verify/).
+Tests: tools/docs/verify-test.sh and tools/docs/history-test.sh (fixtures in tools/docs/testdata/verify/).
 """
 import argparse
 import glob
@@ -66,7 +83,7 @@ SITE_URL = "https://kuicksilver.github.io/kuicksilver/"
 SCHEMA = 2   # 2: run_attempt
 # the version of verify/data.json (the model the pages are rendered from): raise it with any change of its keys, so that
 # keep never renders an older one with code that reads it differently
-MODEL_SCHEMA = 2   # 2: dir and snapshot (the development snapshot /dev/)
+MODEL_SCHEMA = 3   # 2: dir and snapshot (the development snapshot /dev/); 3: bench (the allocation figures)
 SHA = re.compile(r"^[0-9a-f]{40}$")
 # the platform matrix, in this order; a target without a record shows "no data"
 TARGETS = ["jvm", "android", "iosArm64", "iosSimulatorArm64", "macosArm64", "linuxX64", "linuxArm64", "mingwX64"]
@@ -84,6 +101,7 @@ def _load(name, file):
 
 i18n = _load("ksl_i18n", "i18n.py")
 site = _load("ksl_site", "site.py")
+history = _load("ksl_history", "history.py")
 
 STYLE = site.STYLE + """
 header nav.lang { display: flex; gap: 12px; font-size: 14px; }
@@ -95,6 +113,16 @@ header nav.lang a[aria-current] { font-weight: 600; color: var(--fg); text-decor
 @media (prefers-color-scheme: dark) { .pass { color: #3fb950; } .fail { color: #f85149; } .warn { color: #d29922; } }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .badges img { margin-right: 6px; }
+figure.metric { margin: 8px 0 4px; overflow-x: auto; }
+svg.chart { max-width: 100%; height: auto; }
+svg.chart .grid { stroke: var(--line); stroke-width: 1; }
+svg.chart .boundary { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; }
+svg.chart .axis { fill: var(--muted); font-size: 11px; font-family: inherit; }
+svg.chart .line { fill: none; stroke: var(--link); stroke-width: 2; stroke-linejoin: round; }
+svg.chart .dot { fill: var(--link); stroke: var(--bg); stroke-width: 2; }
+svg.chart .spread { stroke: var(--link); stroke-width: 2; opacity: .5; }
+svg.chart .hit { fill: transparent; }
+svg.chart g:hover .dot { r: 5; }
 """
 
 
@@ -197,7 +225,7 @@ def collect(args):
         return files
 
     rec = {"schema": SCHEMA, "sha": sha, "run_id": int(run_id), "run_attempt": int(attempt), "lane": args.lane, "host": args.host, "results": [],
-           "cases": [], "compiled": [], "sizes": [], "conformance": [], "interop_runner": [], "fuzz_regression": None}
+           "cases": [], "compiled": [], "sizes": [], "conformance": [], "interop_runner": [], "fuzz_regression": None, "bench": {}}
     fuzz = {"tests": 0, "failed": 0}
     case_modules = set(args.cases or [])
     for spec in args.junit or []:
@@ -311,6 +339,12 @@ def collect(args):
                     for cell in cells or []:
                         rec["interop_runner"].append({"image": image, "server": server, "client": client,
                                                       "case": cell.get("name", ""), "result": cell.get("result", "")})
+    for pattern in args.bench or []:
+        rec["bench"].update(history.bench_figures(matched("--bench", pattern, _files(pattern))))
+    if args.bench:
+        for key in history.BENCH_KEYS:
+            if key not in rec["bench"]:
+                print(f"verify.py collect: --bench: no figure {key} (its test did not run or print it)", file=sys.stderr)
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as f:
         json.dump(rec, f, indent=1, sort_keys=True)
@@ -600,6 +634,11 @@ def build_model(args):
                 r["failed"] += 1
                 r["failures"].append(cell["case"])
     sizes = [s for rec in records for s in rec["sizes"]]
+    bench = {}
+    for rec in records:
+        for k, v in (rec.get("bench") or {}).items():
+            if k in history.BENCH_KEYS and isinstance(v, int):
+                bench[k] = {"key": k, "value": v, "host": rec["host"]}
     return {
         "sha": args.sha,
         "version": args.version,
@@ -617,6 +656,8 @@ def build_model(args):
         "runner": sorted(runner.values(), key=lambda r: (r["image"], r["peer"], r["role"])),
         "fuzz": fuzz_model(args.src, args.fuzz_targets, args.fuzz_meta, args.fuzz_stats, records),
         "sizes": sizes,
+        # the figures of the kuicksilver-bench tests (allocation gate, idle footprint), in history.BENCH order
+        "bench": [bench[k] for k in history.BENCH_KEYS if k in bench],
         "perf": perf_model(args.perf_meta, args.perf, args.sha),
         "benchmarks": benchmarks_summary(args.src),
         "rfc": rfc_summary(os.path.join(args.src, "docs", "spec", "rfc-compliance.md")),
@@ -884,8 +925,16 @@ def page_sizes(m, model):
 
 
 def page_benchmarks(m, model):
-    out = [f"<p>{esc(m('benchmarks.intro'))} <a href=\"{gh(model, 'docs/benchmarks.md')}\">docs/benchmarks.md</a></p>",
-           f"<h2>{esc(m('benchmarks.perf'))}</h2>"]
+    out = [f"<p>{esc(m('benchmarks.intro'))} <a href=\"{gh(model, 'docs/benchmarks.md')}\">docs/benchmarks.md</a></p>"]
+    out.append(f"<h2>{esc(m('benchmarks.thisCommit'))}</h2>")
+    if model.get("bench"):
+        out.append(table([esc(m("col.figure")), esc(m("col.value")), esc(m("col.where"))],
+                         [[esc(metric_label(m, b["key"])), num(b["value"]) + " B", esc(b["host"])] for b in model["bench"]], nums=(1,)))
+        out.append(f'<p class="note">{esc(m("benchmarks.thisCommitNote"))}</p>')
+    else:
+        out.append(nodata(m, "benchmarks.thisCommitNone"))
+    out.append(page_history(m, model))
+    out.append(f"<h2>{esc(m('benchmarks.perf'))}</h2>")
     p = model["perf"]
     if p and p["this_commit"] and p["cells"]:
         out.append(table([esc(m(k)) for k in ("col.server", "col.client", "col.measurement", "col.status", "col.kbps")],
@@ -914,6 +963,129 @@ def page_benchmarks(m, model):
         out.append(table([esc(m(k)) for k in ("col.server", "col.client", "col.runs", "col.hsPerS")],
                          [[esc(h["server"]), esc(h["client"]), num(h["runs"]), f"{h['median']:.0f}"] for h in b["handshakes"]],
                          nums=(2, 3)))
+    return "\n".join(out)
+
+
+def metric_label(m, key):
+    """A metric's name in the page's language; file, target and peer names stay as they are."""
+    parts = key.split(".")
+    if key in history.BENCH_KEYS:
+        return m("metric." + key)
+    if parts[0] == "size" and len(parts) >= 3 and parts[1] in ("aar", "aar-so", "jni", "jar", "klib", "framework", "zip"):
+        return m("metric.size." + parts[1], name=".".join(parts[2:]))
+    if parts[0] == "perf" and len(parts) == 4:
+        return m("metric.perf", measurement=parts[1], server=parts[2], client=parts[3])
+    if parts[0] == "loops" and len(parts) >= 2:
+        return m("metric.loops", name=" ".join(parts[1:]))
+    return key
+
+
+def fmt_value(v, unit):
+    """A value with its unit, the same in every language: bytes as integers (sizes in KiB), rates without decimals."""
+    if unit == "B":
+        return num(int(round(v))) + " B"
+    if unit == "KiB":   # v in bytes
+        return kib(v)
+    return f"{v:,.0f}".replace(",", "\u202f") + " " + esc(unit)
+
+
+def fmt_change(m, row, unit):
+    """A version row's change (plain text): a percentage of the previous median, or from a median of 0 the absolute change
+    ("+4 096 B (from 0)")."""
+    z = row.get("change_from_zero")
+    if z is not None:
+        return m("benchmarks.fromZero", change=("+" if z > 0 else "-") + html.unescape(fmt_value(abs(z), unit)))
+    c = row["change"]
+    return "—" if c is None else ("±0.0 %" if abs(c) < 0.05 else f"{c:+.1f} %")
+
+
+def _version_cell(m, row):
+    if row.get("after"):
+        label = m("benchmarks.afterRelease", version=row["version"])
+    else:
+        label = m("benchmarks.inProgress", version=row["version"]) if row["in_progress"] else row["version"]
+    if row["stats"] is None:
+        label += " — " + m("benchmarks.fewRuns", n=row["n"], min=history.MIN_NOISY_RUNS)
+    return esc(label)
+
+
+def _span(row):
+    f, l = row["first"], row["last"]
+    if f is l or f["sha"] == l["sha"]:
+        return f"<code>{esc(short(f['sha']))}</code> {esc(f['date'][:10])}"
+    return (f"<code>{esc(short(f['sha']))}</code> {esc(f['date'][:10])} – <code>{esc(short(l['sha']))}</code> "
+            f"{esc(l['date'][:10])}")
+
+
+def _versions_table(m, metric, unit):
+    rows = []
+    for r in metric["versions"]:
+        st = r["stats"]
+        cells = [fmt_value(st[k], unit) for k in ("median", "min", "max")] if st else ["—", "—", "—"]
+        rows.append([_version_cell(m, r), num(r["n"])] + cells + [esc(fmt_change(m, r, unit)), _span(r)])
+    return table([esc(m(k)) for k in ("col.version", "col.commits" if metric["kind"] == "ci" else "col.runs", "col.median",
+                                      "col.min", "col.max", "col.change", "col.span")], rows, nums=(1, 2, 3, 4, 5))
+
+
+def _metric_html(m, metric):
+    unit = "KiB" if metric["key"].startswith("size.") else metric["unit"]
+    label = metric_label(m, metric["key"])
+    pts = metric["points"]
+    shown, ranges = history.downsample(pts)
+    noisy = metric["kind"] in history.NOISY
+
+    def describe(p):
+        where = p["runner"] if noisy else p["host"]
+        spread = f" (± {fmt_value(p['spread'], unit)})" if p.get("spread") else ""
+        return (f"{short(p['sha'])} · {p['date'][:10]} · {p.get('label') or p['version']} · {where}: "
+                f"{html.unescape(fmt_value(p['value'], unit))}{html.unescape(spread)}")
+
+    out = [f"<h4>{esc(label)}</h4>",
+           f'<figure class="metric">{history.chart(shown, label, lambda v: html.unescape(fmt_value(v, unit)), describe)}</figure>']
+    if ranges:
+        out.append(f'<p class="prov">{esc(m("benchmarks.downsampled", n=len(pts), ranges=ranges))}</p>')
+    if noisy:
+        out.append(table([esc(m(k)) for k in ("col.date", "col.commit", "col.version", "col.runner", "col.value", "col.spread", "col.run")],
+                         [[esc(p["run_date"][:16].replace("T", " ")), f"<code>{esc(short(p['sha']))}</code>", esc(p.get("label") or p["version"]),
+                           esc(p["runner"]), fmt_value(p["value"], unit),
+                           ("± " + fmt_value(p["spread"], unit)) if p.get("spread") is not None else "—",
+                           f'<a href="{REPO_URL}/actions/runs/{int(p["run_id"])}">{esc(m("prov.link", id=p["run_id"]))}</a>']
+                          for p in pts], nums=(4, 5)))
+    else:
+        hosts = sorted({p["host"] for p in pts if p["host"]}) or ["—"]
+        out.append(f'<p class="prov">{esc(m("benchmarks.conditions", hosts=", ".join(hosts), n=len(pts), first=pts[0]["date"][:10], last=pts[-1]["date"][:10]))}</p>')
+    out.append(_versions_table(m, metric, unit))
+    return "\n".join(out)
+
+
+def page_history(m, model):
+    out = [f"<h2>{esc(m('benchmarks.history'))}</h2>"]
+    h = model.get("history")
+    if h is None:
+        return "\n".join(out + [f'<p class="note">{esc(m("benchmarks.historyPending"))}</p>'])
+    out.append(f"<p>{esc(m('benchmarks.historyIntro'))}</p>")
+    ci = [x for x in h["metrics"] if x["kind"] == "ci"]
+    noisy = [x for x in h["metrics"] if x["kind"] in history.NOISY]
+    if h.get("ignored"):
+        out.append(f'<p class="warn">{esc(m("benchmarks.historyIgnored", n=h["ignored"]))}</p>')
+    if not ci:
+        out.append(nodata(m, "benchmarks.historyNone"))
+    else:
+        out.append(f'<p class="prov">{esc(m("benchmarks.historyRange", n=h["commits"], first=h["first"][:10], last=h["last"][:10]))}'
+                   + (f' {esc(m("benchmarks.historySeeded", n=h["seeded"]))}' if h["seeded"] else "") + "</p>")
+        for group in ("alloc", "idle", "size"):
+            mine = [x for x in ci if x["key"].split(".")[0] == group]
+            if not mine:
+                continue
+            title = esc(m("benchmarks.group." + ("sizes" if group == "size" else group)))
+            body = "\n".join(_metric_html(m, x) for x in mine)
+            out.append(f"<details><summary><h3>{title}</h3></summary>\n{body}\n</details>" if group == "size" else f"<h3>{title}</h3>\n{body}")
+    out.append(f"<h3>{esc(m('benchmarks.group.noisy'))}</h3>")
+    out.append(f'<p class="note">{esc(m("benchmarks.noisyIntro", min=history.MIN_NOISY_RUNS))}</p>')
+    if noisy:
+        out.extend(_metric_html(m, x) for x in noisy)
+    else:
+        out.append(nodata(m, "benchmarks.noisyNone"))
     return "\n".join(out)
 
 
@@ -972,7 +1144,12 @@ def frame(model):
     return lay
 
 
-def render(model, langs, out, base_url):
+def render(model, langs, out, base_url, history_summary=None):
+    """The pages of the model; history_summary (history.summarize) is shown on the benchmarks page and never stored in
+    data.json, which stays the model of the commit alone."""
+    stored = model
+    if history_summary is not None:
+        model = dict(model, history=history_summary)
     renderers = {"platforms": page_platforms, "interop": page_interop, "conformance": page_conformance,
                  "fuzzing": page_fuzzing, "sizes": page_sizes, "benchmarks": page_benchmarks, "rfc": page_rfc, "how": page_how}
     written, lay = [], frame(model)
@@ -1002,7 +1179,7 @@ def render(model, langs, out, base_url):
             written.append(path)
     for name, svg in badges(model).items():
         site.write(os.path.join(out, "verify", "badges", name + ".svg"), svg)
-    site.write(os.path.join(out, "verify", "data.json"), json.dumps(model, indent=1, sort_keys=True, ensure_ascii=False) + "\n")
+    site.write(os.path.join(out, "verify", "data.json"), json.dumps(stored, indent=1, sort_keys=True, ensure_ascii=False) + "\n")
     return written
 
 
@@ -1105,6 +1282,116 @@ def keep(args):
     return 0
 
 
+def bench_entry(args):
+    """One history entry (tools/docs/history.py) written to --out; none when the run has no figure."""
+    if not history.VERSION.match(args.version):
+        sys.exit(f"verify.py bench-entry: '{args.version}' is not a version")
+    if not history.DATE.match(args.date):
+        sys.exit(f"verify.py bench-entry: '{args.date}' is not an ISO 8601 date")
+    try:
+        meta = load_json(args.meta)
+        if not isinstance(meta, dict):
+            raise history.Invalid("--meta is no run")
+        if args.kind == "ci":
+            if not args.sha or not SHA.match(args.sha):
+                sys.exit("verify.py bench-entry: --kind ci needs --sha")
+            _, records = load_ci(args.meta, args.data, args.sha)
+            entry = history.ci_entry(meta, records, args.sha, args.version, args.date, args.release)
+        else:
+            if meta.get("conclusion") not in ("success", "failure") or not SHA.match(str(meta.get("headSha", ""))):
+                raise history.Invalid(f"run {meta.get('databaseId')}: conclusion {meta.get('conclusion')!r}, commit {meta.get('headSha')!r}")
+            if meta.get("headBranch") != "main":
+                raise history.Invalid(f"run {meta.get('databaseId')} is on {meta.get('headBranch')!r}, not main")
+            if meta.get("event") != "workflow_dispatch":
+                raise history.Invalid(f"run {meta.get('databaseId')} was started by {meta.get('event')!r}, not by hand")
+            if args.sha and meta.get("headSha") != args.sha:
+                raise Refused(f"run {meta.get('databaseId')} is of commit {meta.get('headSha')}, not {args.sha}")
+            # the runner type is part of every noisy point: a run whose jobs could not be read is no entry
+            jobs = load_json(args.jobs) if args.jobs and os.path.isfile(args.jobs) else None
+            if not isinstance(jobs, list) or not jobs or not all(isinstance(j, dict) for j in jobs):
+                raise history.Invalid(f"run {meta.get('databaseId')}: no list of its jobs in --jobs")
+            make = history.perf_entry if args.kind == "perf" else history.loops_entry
+            entry = make(meta, args.results or "", jobs, args.version, args.date, args.release)
+    except (Refused, history.Invalid) as e:
+        print(f"verify.py bench-entry: refused: {e}", file=sys.stderr)
+        return 1
+    if entry is None:
+        print(f"verify.py bench-entry: run {meta.get('databaseId')} has no figure: no entry", file=sys.stderr)
+        return 0
+    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
+    with open(args.out, "w", encoding="utf-8") as f:
+        json.dump(entry, f, indent=1, sort_keys=True, ensure_ascii=False)
+    print(f"verify.py bench-entry: {args.kind} run {entry['run_id']} of {entry['sha'][:12]}: {len(entry['metrics'])} figures",
+          file=sys.stderr)
+    return 0
+
+
+def _published_dirs(root):
+    """The version directories and dev of a site (not latest/, a copy of one of them)."""
+    if not os.path.isdir(root):
+        return []
+    return sorted(d for d in os.listdir(root) if (site.VERSION.match(d) or d == "dev") and os.path.isdir(os.path.join(root, d)))
+
+
+def history_add(args):
+    path = os.path.join(args.site, history.HISTORY_FILE)
+    new = []
+    if not os.path.exists(path):
+        new = history.seed_entries(args.site, _published_dirs(args.site))
+        print(f"verify.py history: no {history.HISTORY_FILE} yet: seeded with the sizes of {len(new)} published version(s)",
+              file=sys.stderr)
+    for f in sorted(glob.glob(os.path.join(args.entries, "*.json"))) if args.entries else []:
+        try:
+            new.append(history.validate(load_json(f)))
+        except (ValueError, history.Invalid) as e:
+            print(f"verify.py history: {os.path.basename(f)} is not an entry ({e})", file=sys.stderr)
+            return 1
+    n = history.add(path, new) if new else 0
+    entries, bad = history.read(path)
+    print(f"verify.py history: {n} entries added, {len(entries)} in the history" + (f", {bad} unreadable lines skipped" if bad else ""),
+          file=sys.stderr)
+    return 0
+
+
+def history_summary(site_root):
+    entries, bad = history.read(os.path.join(site_root, history.HISTORY_FILE))
+    released = []
+    if os.path.isdir(site_root):
+        released = [d for d in os.listdir(site_root) if site.VERSION.match(d) and site.kind_of(d) in ("final", "prerelease")]
+    summary = history.summarize(entries, released)
+    summary["ignored"] = bad
+    return summary
+
+
+def history_render(args):
+    import shutil
+    import tempfile
+    vdir = os.path.join(args.site, args.dir)
+    model = _model_of(vdir)
+    if model is None:
+        print(f"verify.py history: {args.dir} has no verify/data.json: nothing to render", file=sys.stderr)
+        return 0
+    if model.get("schema") != MODEL_SCHEMA:
+        _note(f"the verify pages of {args.dir} have data.json schema {model.get('schema')}, this verify.py reads {MODEL_SCHEMA}: "
+              "they are left as they are (the history shows from their next publication)")
+        return 0
+    langs = i18n.load(args.messages)
+    tmp = tempfile.mkdtemp(prefix="verify-history-")
+    try:
+        try:
+            render(model, langs, tmp, args.base_url or f"{SITE_URL}{model.get('dir') or model['version']}/", history_summary(args.site))
+        except Exception as e:   # the published pages stay as they are; the history itself is never held back by them
+            _note(f"the verify pages of {args.dir} do not render with this verify.py ({type(e).__name__}: {e}): left as they are")
+            return 0
+        for m in langs.values():
+            shutil.rmtree(os.path.join(vdir, m.prefix, "verify"), ignore_errors=True)
+            shutil.copytree(os.path.join(tmp, m.prefix, "verify"), os.path.join(vdir, m.prefix, "verify"))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    print(f"verify.py history: rendered the verify pages of {args.dir} with the history", file=sys.stderr)
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -1117,7 +1404,7 @@ def main():
     c.add_argument("--run-attempt")
     c.add_argument("--allow-empty", action="store_true", help="a source that matches nothing is not an error")
     for opt in ("--junit", "--cases", "--gtest", "--compiled", "--size", "--skip-module", "--h2spec-manifest", "--h3spec-manifest",
-                "--autobahn-manifest", "--interop-runner"):
+                "--autobahn-manifest", "--interop-runner", "--bench"):
         c.add_argument(opt, action="append")
     b = sub.add_parser("build")
     b.add_argument("--sha", required=True)
@@ -1142,6 +1429,27 @@ def main():
     k.add_argument("--old", required=True)
     k.add_argument("--base-url")
     k.add_argument("--messages", default=os.path.join(HERE, "messages"))
+    e = sub.add_parser("bench-entry")
+    e.add_argument("--kind", required=True, choices=history.KINDS)
+    e.add_argument("--sha")
+    e.add_argument("--version", required=True)
+    e.add_argument("--date", required=True, help="the commit date (ISO 8601)")
+    e.add_argument("--meta", required=True)
+    e.add_argument("--data", help="ci: the downloaded verify-* artifacts")
+    e.add_argument("--results", help="perf, loops: the downloaded result files")
+    e.add_argument("--jobs", help="perf, loops: the run's jobs (gh api .../jobs --jq .jobs)")
+    e.add_argument("--release", choices=history.RELEASE, help="in, after or open: the commit and the tag v<version> (history.py)")
+    e.add_argument("--out", required=True)
+    h = sub.add_parser("history")
+    hs = h.add_subparsers(dest="action", required=True)
+    ha = hs.add_parser("add")
+    ha.add_argument("--site", required=True)
+    ha.add_argument("--entries")
+    hr = hs.add_parser("render")
+    hr.add_argument("--site", required=True)
+    hr.add_argument("--dir", required=True)
+    hr.add_argument("--base-url")
+    hr.add_argument("--messages", default=os.path.join(HERE, "messages"))
     p = sub.add_parser("check-pairs")
     p.add_argument("--sources", required=True)
     p.add_argument("--pairs", default=os.path.join(HERE, "engine-pairs.tsv"))
@@ -1150,6 +1458,10 @@ def main():
         return collect(args)
     if args.cmd == "keep":
         return keep(args)
+    if args.cmd == "bench-entry":
+        return bench_entry(args)
+    if args.cmd == "history":
+        return history_add(args) if args.action == "add" else history_render(args)
     if args.cmd == "check-pairs":
         return check_pairs(args.sources, args.pairs)
     return build(args)

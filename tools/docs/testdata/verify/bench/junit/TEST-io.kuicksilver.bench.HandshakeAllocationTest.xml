@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="HandshakeAllocationTest[jvm]" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-12-01T10:00:00.000Z" hostname="fixture-private-host" time="3.0">
+  <properties/>
+  <testcase name="aConnectionStaysUnderItsAllocationCeiling()[jvm]" classname="io.kuicksilver.bench.HandshakeAllocationTest" time="3.0"/>
+  <system-out><![CDATA[handshake allocation: 112652 bytes per connection (client and server)
+]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

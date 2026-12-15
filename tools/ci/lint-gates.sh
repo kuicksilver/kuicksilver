@@ -79,6 +79,7 @@ checks+=(
   "translations|translations|python3 -I tools/check/translations.py"
   "translations|translations-test|bash tools/check/translations-test.sh"
   "verify-pages|verify-test|bash tools/docs/verify-test.sh"
+  "verify-pages|history-test|bash tools/docs/history-test.sh"
   "spdx|spdx|bash tools/check/spdx.sh ."
   'shell|syntax|rc=0; while IFS= read -r f; do bash -n "$f" || rc=1; done < <(git ls-files "*.sh"); exit $rc'
   'shell|shellcheck|if ! command -v shellcheck > /dev/null; then [ "${CI:-}" != true ] || { echo "no shellcheck"; exit 1; }; echo "shellcheck not installed: skipped"; exit 77; fi; git ls-files "*.sh" | xargs shellcheck -S error'

@@ -822,6 +822,14 @@ jobs:
         run: . tools/ci/matrix.sh && $G "${KSL_SIM_ARGS[@]}"
       - name: 'bench: allocation gate'
         run: $G :kuicksilver-bench:jvmTest
+      - name: 'verify: the allocation gate figures for the documentation site (tools/docs/verify.py)'
+        # the bytes each test of the gate printed (its JUnit XML, output per test case), for the benchmark history of the
+        # pages (tools/docs/history.py); its own lane, as the step runs after the apple lane's record is written
+        run: |
+          python3 -I tools/docs/verify.py collect --lane apple-bench --host 'macOS arm64' --out "$RUNNER_TEMP/verify-bench/apple-bench.json" \
+            --bench 'kuicksilver-bench/build/test-results/jvmTest/*.xml'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'verify-apple-bench-a${{ github.run_attempt }}', path: '${{ runner.temp }}/verify-bench', if-no-files-found: error, retention-days: 30 }
       - name: 'jvm: every compiled test method can run'
         # the class files of the steps above (and soak's): a test method returning a value, static or private, or in an
         # abstract class nothing extends, is one no runner calls (tools/check/test-bytecode.py)

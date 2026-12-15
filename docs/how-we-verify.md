@@ -286,6 +286,16 @@ failures stay under 0.5 %.
 
 Benchmarks are measurements on one host, not promises; read the caveats of each page before quoting them.
 
+The site's benchmarks page (`verify/benchmarks.html` of each version and of `/dev/`) keeps a history over commits: every
+successful `build.yml` push run on `main` adds the deterministic figures it already produces (the allocation gate and
+the idle footprint of the `kuicksilver-bench` tests, the artifact sizes of the sizes page) to
+`data/bench-history.jsonl` on the `gh-pages` branch, and the page draws a chart per figure and gives each version its
+median, minimum and maximum over its commits and the change from the previous version (the version in progress is
+`main`'s; commits on `main` after a release tag that still name that version are a row of their own, "after X.Y.Z").
+[`perf.yml`](../.github/workflows/perf.yml) runs and the Windows loops benchmark run on shared runners: they
+are shown as separate runs with their runner and the spread they reported, and count in a version's figures only from
+three runs of that version ([benchmarks.md, History in CI](benchmarks.md#history-in-ci)).
+
 | What | Result | Source, date |
 |---|---|---|
 | Goodput, 10 MB in the runner's simulator (10 Mbit/s link), Kuicksilver server | 9273–9434 kbit/s median against quiche, quinn and msquic clients | [benchmarks.md, Goodput](benchmarks.md#goodput), 2026-10-21 |

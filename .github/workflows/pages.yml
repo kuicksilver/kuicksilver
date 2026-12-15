@@ -5,8 +5,9 @@
 # main's tip under /dev/, /latest/ (a copy of the newest final release; until there is one, of the newest prerelease
 # built here by hand, else of /dev/), and a landing page that lists them (tools/docs/site.py).
 #
-#   resolve ─┬─ openssl-mingw ── build (xcode-27; releases only) ─┬─ publish ── deploy (actions/deploy-pages)
-#            └─ verify (actions: read; both channels) ─────────────┘
+#   resolve ─┬─ openssl-mingw ── build (xcode-27; releases only) ─┬─ publish ─┬─ history ── deploy (actions/deploy-pages)
+#            ├─ verify (actions: read; both channels) ─────────────┘           │
+#            └─ history-entry (actions: read; every build.yml push run, every perf.yml run) ┘
 #
 # Two channels, decided by resolve:
 #   release  a published release (not a prerelease), or by hand with `version`: build checks out the tag and builds the
@@ -20,8 +21,9 @@
 #            so a snapshot's pages and its numbers are of one commit and one run. A run triggered for a commit that is no
 #            longer main's tip publishes nothing (the newer push has its own run).
 # workflow_run runs with this repository's main-branch workflow and token whatever triggered it, so resolve accepts only
-# a successful build.yml run of event push on main from this repository (never a pull request or a fork), and every
-# job keeps its least privilege: contents: read, actions: read only where runs are read, contents: write only in publish,
+# a successful build.yml run of event push, or perf.yml run started by hand, on main from this repository (never a pull
+# request or a fork; a perf.yml run only adds benchmark history entries), and every
+# job keeps its least privilege: contents: read, actions: read only where runs are read, contents: write only in publish and history,
 # pages and id-token only in deploy.
 # verify builds the "How we verify" pages (<dir>/verify/, ru/verify/, zh/verify/; tools/docs/verify.py) from the newest
 # successful build.yml run of exactly that commit (for dev from a workflow_run: the triggering run), its verify-*
@@ -31,12 +33,25 @@
 # all the versions (tools/docs/site.py index: /latest/, the landing page, each version's index page and search index,
 # and the version switcher in the header of every version's pages), and pushes, retrying on a concurrent update; deploy publishes gh-pages as it is at that moment, so
 # deployments in any order leave the newest state online.
+# The benchmark history (tools/docs/history.py; the benchmarks page of "How we verify"): every successful build.yml push
+# run on main, main's tip or not, is one entry in data/bench-history.jsonl on gh-pages. history-entry makes it from that
+# run's verify-* artifacts (the allocation gate and idle footprint figures, the artifact sizes; a record of another commit
+# or run fails it as in verify), again for the last 5 successful push runs on main (a point a failed run of this
+# workflow missed comes back with the next one), and one entry for each recent perf.yml run on main and build.yml run by
+# hand with windows-loops-bench whose results are still kept (noisy: shown apart, with their runner and spread; a
+# successful perf.yml run on main starts this workflow too (a failed one comes in with the next push run), before its results expire). Each entry records whether its
+# commit is part of its version's release (an ancestor of the tag v<X.Y.Z>; history.py summarize). history appends
+# the entries the file lacks (append-only, deduplicated by run and attempt, so re-runs and retries add nothing; seeded once
+# with the published versions' sizes when the file is missing), renders the verify pages of /dev/ and of the published
+# directory again with the history, and pushes with the same retry as publish. It has no concurrency group: a waiting job
+# of a group can be replaced by a newer one, and its entry would be lost. A run that is no longer main's tip only adds its
+# entry and renders /dev/ (whichever commit /dev/ shows) again.
 name: pages
 on:
   release:
     types: [published]
   workflow_run:
-    workflows: [build]
+    workflows: [build, perf]   # perf: only the benchmark history (history-entry, history)
     types: [completed]
     branches: [main]
   workflow_dispatch:
@@ -61,13 +76,15 @@ env:
 jobs:
   resolve:
     # a published prerelease does not start the site (docs/release.md, "Prereleases on GitHub only"); a workflow_run only
-    # for a successful push run of build.yml on main in this repository
+    # for a successful push run of build.yml, or a successful perf.yml run started by hand, on main in this repository
     if: >-
       (github.event_name == 'release' && !github.event.release.prerelease) ||
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' &&
-       github.event.workflow_run.head_repository.full_name == github.repository)
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       ((github.event.workflow_run.name == 'build' && github.event.workflow_run.event == 'push') ||
+        (github.event.workflow_run.name == 'perf' && github.event.workflow_run.event == 'workflow_dispatch')))
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -79,6 +96,8 @@ jobs:
       sha: ${{ steps.resolve.outputs.sha }}
       date: ${{ steps.resolve.outputs.date }}         # the commit date (shown on a dev snapshot)
       run: ${{ steps.resolve.outputs.run }}           # the triggering build.yml run (workflow_run), else empty
+      perf: ${{ steps.resolve.outputs.perf }}         # the triggering perf.yml run (workflow_run), else empty
+      record: ${{ steps.resolve.outputs.record }}     # true: the triggering run is a benchmark history entry (workflow_run)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -94,6 +113,7 @@ jobs:
           IN_REF: ${{ inputs.ref }}
           RUN_SHA: ${{ github.event.workflow_run.head_sha }}
           RUN_ID: ${{ github.event.workflow_run.id }}
+          WF_NAME: ${{ github.event.workflow_run.name }}
         run: |
           out() { echo "$1=$2" >> "$GITHUB_OUTPUT"; }
           release() { # <version>
@@ -104,9 +124,7 @@ jobs:
           dev() { # <commit sha> [triggering run]
             git merge-base --is-ancestor "$1" origin/main || { echo "::error::$1 is not on main"; exit 1; }
             # the release this commit prepares: the build's default version (build-logic, kuicksilver.kmp)
-            v=$(git show "$1:build-logic/src/main/kotlin/kuicksilver.kmp.gradle.kts" \
-              | sed -n 's/^version = providers.gradleProperty("kuicksilver.version").getOrElse("\([^"]*\)")$/\1/p')
-            [ -n "$v" ] || { echo "::error::no default version in build-logic at $1"; exit 1; }
+            v=$(bash tools/docs/version-at.sh "$1") || { echo "::error::no default version in build-logic at $1"; exit 1; }
             out channel dev; out version "$v"; out dir dev; out sha "$1"; out date "$(git log -1 --format=%cI "$1")"; out run "${2:-}"
           }
           case "$EVENT" in
@@ -120,9 +138,21 @@ jobs:
                 dev "$sha"
               else echo "::error::give either version (a release) or ref (a dev snapshot)"; exit 1; fi ;;
             workflow_run)
-              # only main's tip: a run that finished after a newer push leaves /dev/ to that push's run
-              if [ "$RUN_SHA" != "$(git rev-parse origin/main)" ]; then echo "$RUN_SHA is no longer main's tip: nothing to publish"; out channel ""
-              else dev "$RUN_SHA" "$RUN_ID"; fi ;;
+              if [ "$WF_NAME" = perf ]; then
+                # a perf.yml run publishes no pages: history-entry records it (and the other recent runs), history renders
+                [[ "$RUN_ID" =~ ^[0-9]+$ ]] || { echo "::error::unexpected run id '$RUN_ID'"; exit 1; }
+                echo "perf.yml run $RUN_ID: benchmark history only"; out channel ""; out run ""; out perf "$RUN_ID"; out sha "$RUN_SHA"
+                out record true; exit 0
+              fi
+              [ "$WF_NAME" = build ] || { echo "::error::unexpected workflow '$WF_NAME'"; exit 1; }
+              # only main's tip: a run that finished after a newer push leaves /dev/ to that push's run; its figures still
+              # go into the benchmark history (history-entry), if the commit is still on main
+              if [ "$RUN_SHA" != "$(git rev-parse origin/main)" ]; then
+                echo "$RUN_SHA is no longer main's tip: nothing to publish"; out channel ""
+                if git merge-base --is-ancestor "$RUN_SHA" origin/main && v=$(bash tools/docs/version-at.sh "$RUN_SHA"); then
+                  out version "$v"; out sha "$RUN_SHA"; out date "$(git log -1 --format=%cI "$RUN_SHA")"; out run "$RUN_ID"; out record true
+                else echo "$RUN_SHA is not on main: no benchmark history entry"; fi
+              else dev "$RUN_SHA" "$RUN_ID"; out record true; fi ;;
             *) echo "::error::unexpected event $EVENT"; exit 1 ;;
           esac
 
@@ -332,6 +362,114 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+  history-entry:
+    # the benchmark history entries (tools/docs/verify.py bench-entry): the triggering build.yml push run, the last
+    # successful push runs on main again (one this workflow missed), and the recent perf.yml and windows-loops-bench runs
+    # on main whose results are still kept (history adds only what it lacks). By hand only from main: this job runs the
+    # verify.py of the ref it was started on
+    needs: resolve
+    if: >-
+      needs.resolve.outputs.record == 'true' &&
+      (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read     # gh run view / list / download on build.yml and perf.yml of this repository
+      contents: read
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}   # this workflow's verify.py, and main's history and tags: the version, date and release of a run's commit
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 'history: the entries of the run, of the last push runs and of recent perf.yml and loops runs'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ needs.resolve.outputs.run }}
+          PERF: ${{ needs.resolve.outputs.perf }}
+          SHA: ${{ needs.resolve.outputs.sha }}
+          VERSION: ${{ needs.resolve.outputs.version }}
+          DATE: ${{ needs.resolve.outputs.date }}
+        run: |
+          d="$RUNNER_TEMP/history-in"; out="$RUNNER_TEMP/history-entries"; mkdir -p "$d" "$out"
+          echo "${RUN:-$PERF}" > "$out/run.txt"   # the artifact is never empty
+          # <commit> <version>: in (an ancestor of the tag v<X.Y.Z>, X.Y.Z the version without -SNAPSHOT: part of that
+          # release), after (the tag exists and does not contain it: main still names X.Y.Z-SNAPSHOT after the release),
+          # open (no tag yet). fetch-depth 0 brought every tag
+          release_of() {
+            local base=${2%-SNAPSHOT}
+            if ! git rev-parse -q --verify "refs/tags/v$base^{commit}" > /dev/null; then echo open
+            elif git merge-base --is-ancestor "$1" "refs/tags/v$base"; then echo in
+            else echo after; fi
+          }
+          # a ci entry: <build.yml push run id> <commit> <version> <commit date>; status 1 when it cannot be made
+          ci() {
+            local id=$1 dir="$d/ci-$1"
+            mkdir -p "$dir/data" || return 1
+            gh run view "$id" --repo "$REPO" --json databaseId,attempt,headSha,headBranch,createdAt,url,event,conclusion > "$dir/meta.json" || return 1
+            gh run download "$id" --repo "$REPO" --pattern 'verify-*' --dir "$dir/data" \
+              || echo "::warning::build.yml run $id has no verify-* artifacts: no history entry for it"
+            python3 -I tools/docs/verify.py bench-entry --kind ci --sha "$2" --version "$3" --date "$4" --release "$(release_of "$2" "$3")" \
+              --meta "$dir/meta.json" --data "$dir/data" --out "$out/ci-$id.json"
+          }
+          # the triggering run: a record of another commit or run fails the job, as in verify
+          if [ -n "$RUN" ]; then ci "$RUN" "$SHA" "$VERSION" "$DATE" || { echo "::error::no history entry for build.yml run $RUN"; exit 1; }; fi
+          # the last successful push runs on main again: a point lost to a failed or skipped run of this workflow comes back
+          # with the next one (an entry that is there already adds nothing). Only a warning when one cannot be read
+          ids=$(gh run list --repo "$REPO" --workflow build.yml --branch main --event push --status success --limit 5 --json databaseId --jq '.[].databaseId') \
+            || { echo "::warning::the last build.yml push runs could not be listed"; ids=""; }
+          for id in $ids; do
+            [ "$id" != "$RUN" ] || continue
+            sha=$(gh run view "$id" --repo "$REPO" --json headSha --jq .headSha) || { echo "::warning::build.yml run $id could not be read"; continue; }
+            if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || ! git merge-base --is-ancestor "$sha" origin/main; then echo "build.yml run $id: $sha is not on main"; continue; fi
+            v=$(bash tools/docs/version-at.sh "$sha") || { echo "::warning::build.yml run $id: no version at $sha"; continue; }
+            ci "$id" "$sha" "$v" "$(git log -1 --format=%cI "$sha")" || echo "::warning::build.yml run $id: no history entry"
+          done
+          # a noisy run: <kind> <run id> <artifact names>; only a run of a commit on main, its results only (not -logs). Called
+          # as `noisy ... || warn`: a run that cannot be read (its jobs included: the runner type is part of each point) is
+          # left out, it never fails the job
+          noisy() {
+            local kind=$1 id=$2 names=$3 dir="$d/$1-$2" sha v a
+            mkdir -p "$dir/results" || return 1
+            gh run view "$id" --repo "$REPO" --json databaseId,attempt,headSha,headBranch,createdAt,url,event,conclusion > "$dir/meta.json" || return 1
+            sha=$(jq -r .headSha "$dir/meta.json") || return 1
+            if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || ! git merge-base --is-ancestor "$sha" origin/main; then echo "$kind run $id: $sha is not on main"; return 0; fi
+            for a in $names; do gh run download "$id" --repo "$REPO" --name "$a" --dir "$dir/results/$a" || return 1; done
+            gh api "repos/$REPO/actions/runs/$id/jobs" --paginate --jq '[.jobs[] | select(.name | test("^(perf|windows-loops-bench)")) | {name, labels, runner_group_name}]' \
+              > "$dir/jobs.pages" || return 1
+            jq -s 'add // []' "$dir/jobs.pages" > "$dir/jobs.json" || return 1
+            jq -e 'length > 0' "$dir/jobs.json" > /dev/null || { echo "$kind run $id: no measuring job listed"; return 1; }
+            v=$(bash tools/docs/version-at.sh "$sha") || return 1
+            python3 -I tools/docs/verify.py bench-entry --kind "$kind" --version "$v" --date "$(git log -1 --format=%cI "$sha")" \
+              --release "$(release_of "$sha" "$v")" --meta "$dir/meta.json" --results "$dir/results" --jobs "$dir/jobs.json" \
+              --out "$out/$kind-$id.json"
+          }
+          artifacts() { # <run id> <jq filter on the name>: the run's artifacts that have not expired
+            gh api "repos/$REPO/actions/runs/$1/artifacts" --paginate --jq ".artifacts[] | select(.expired | not) | .name | select($2)"
+          }
+          # perf.yml keeps its results 30 days and starts this workflow when it finishes on main; the last 5 also cover a
+          # run whose own start of it failed
+          ids=$(gh run list --repo "$REPO" --workflow perf.yml --branch main --status completed --limit 5 --json databaseId --jq '.[].databaseId') \
+            || { echo "::warning::the perf.yml runs could not be listed"; ids=""; }
+          for id in $({ [ -z "$PERF" ] || echo "$PERF"; printf '%s\n' "$ids"; } | sort -un); do
+            names=$(artifacts "$id" 'startswith("perf-") and (endswith("-logs") | not) and . != "perf-interop-image"') || names=""
+            [ -z "$names" ] || noisy perf "$id" "$names" || echo "::warning::perf.yml run $id: no history entry"
+          done
+          ids=$(gh run list --repo "$REPO" --workflow build.yml --branch main --event workflow_dispatch --status completed --limit 10 --json databaseId --jq '.[].databaseId') \
+            || { echo "::warning::the build.yml runs by hand could not be listed"; ids=""; }
+          for id in $ids; do
+            names=$(artifacts "$id" '. == "loops-bench-windows"') || names=""
+            [ -z "$names" ] || noisy loops "$id" "$names" || echo "::warning::build.yml run $id: no loops history entry"
+          done
+          ls "$out"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: history-entries
+          path: ${{ runner.temp }}/history-entries
+          retention-days: 1
+          if-no-files-found: error
+
   publish:
     needs: [resolve, build, verify]
     # build is skipped for dev (verify brings the snapshot's guide and API reference)
@@ -420,11 +558,76 @@ jobs:
           done
           echo "::error::gh-pages could not be updated after 5 attempts"; exit 1
 
+  history:
+    # the benchmark history on gh-pages (header): after publish, so that the pages it renders again are the new ones. By
+    # hand only from main: it pushes gh-pages with the verify.py of the ref it was started on
+    needs: [resolve, history-entry, publish]
+    if: >-
+      ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') &&
+      (needs.history-entry.result == 'success' || needs.publish.result == 'success') }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write   # push the gh-pages branch
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}   # this workflow's tools/docs/verify.py and site.py
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.history-entry.result == 'success'
+        with:
+          name: history-entries
+          path: ${{ runner.temp }}/entries
+      - name: 'pages: the benchmark history on gh-pages'
+        env:
+          DIR: ${{ needs.publish.result == 'success' && needs.resolve.outputs.dir || '' }}
+          SHA: ${{ needs.resolve.outputs.sha }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          basic="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$basic"
+          auth="AUTHORIZATION: basic $basic"
+          url="https://github.com/$REPO.git"
+          mkdir -p "$RUNNER_TEMP/entries"
+          # one attempt on the current gh-pages, as in publish: 0 pushed or nothing to do, 1 the push lost a race
+          update() {
+            local site="$RUNNER_TEMP/gh-pages" rc=0 d
+            rm -rf "$site"
+            git -c http.extraheader="$auth" ls-remote --exit-code --heads "$url" gh-pages > /dev/null || rc=$?
+            case "$rc" in
+              0) git -c http.extraheader="$auth" clone --quiet --depth 1 --branch gh-pages --single-branch "$url" "$site" || exit 1 ;;
+              2) echo "no gh-pages yet: the history starts with the first publication"; return 0 ;;
+              *) echo "::error::git ls-remote $url failed ($rc)"; exit 1 ;;
+            esac
+            python3 -I tools/docs/verify.py history add --site "$site" --entries "$RUNNER_TEMP/entries" || exit 1
+            # /dev/ whichever commit it shows, and the directory this run published
+            for d in $(printf '%s\n' dev "$DIR" | sort -u); do
+              [ -z "$d" ] || python3 -I tools/docs/verify.py history render --site "$site" --dir "$d" || exit 1
+            done
+            python3 -I tools/docs/site.py index "$site" || exit 1
+            python3 -I tools/docs/site.py check "$site" || exit 1
+            # nothing of a runner in what this job wrote: the history file and the pages it rendered
+            scan=(); for d in data dev $DIR; do [ ! -e "$site/$d" ] || scan+=("$site/$d"); done
+            [ ${#scan[@]} = 0 ] || python3 -I tools/check/build-paths.py "${scan[@]}" || exit 1
+            git -C "$site" add -A || exit 1
+            if git -C "$site" diff --cached --quiet; then echo "gh-pages already has this history"; return 0; fi
+            git -C "$site" -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit --quiet -m "Benchmark history: $SHA" || exit 1
+            git -C "$site" -c http.extraheader="$auth" push --quiet "$url" HEAD:refs/heads/gh-pages || return 1
+          }
+          for attempt in 1 2 3 4 5 6 7 8; do
+            if update; then exit 0; fi
+            echo "gh-pages moved during the update (attempt $attempt): again on the new tip"; sleep $((attempt * 10))
+          done
+          echo "::error::gh-pages could not be updated after 8 attempts"; exit 1
+
   deploy:
-    needs: publish
+    needs: [publish, history]
     # without an explicit condition the job inherits success() over every ancestor, and a dev snapshot skips build,
-    # so deploy was skipped although publish had pushed gh-pages
-    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    # so deploy was skipped although publish had pushed gh-pages; a run that only adds a history entry skips publish
+    if: ${{ !cancelled() && (needs.publish.result == 'success' || needs.history.result == 'success') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read    # check out gh-pages
