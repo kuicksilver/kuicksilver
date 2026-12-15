@@ -98,4 +98,16 @@ public class ConnectionStats internal constructor(
      */
     @property:ExperimentalKuicksilverApi
     public val idleTimeout: Duration = Duration.INFINITE,
+    /**
+     * Server: packets from client addresses no path had that got none (the budget of new paths was spent, or no path could give
+     * way) and were dropped unprocessed and unacknowledged (RFC 9000 sections 9.3, 21.9). 0 for a client.
+     */
+    @property:ExperimentalKuicksilverApi
+    public val newPathsRefused: Long = 0,
+    /**
+     * Packets taken out of flight without a congestion signal because the congestion controller that counted them was retired with
+     * its path and too many such controllers were kept (their frames were sent again on the active path).
+     */
+    @property:ExperimentalKuicksilverApi
+    public val packetsAbandoned: Long = 0,
 )

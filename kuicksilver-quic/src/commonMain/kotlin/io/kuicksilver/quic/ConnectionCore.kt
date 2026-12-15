@@ -1098,6 +1098,8 @@ public class ConnectionCore internal constructor(
             datagramsDroppedSend,
             datagramsDroppedSocket,
             timers.effectiveIdle(config.maxIdleTimeout, peerIdleMs, pto()),
+            newPathsRefused,
+            packetsAbandoned,
         )
 
     /**

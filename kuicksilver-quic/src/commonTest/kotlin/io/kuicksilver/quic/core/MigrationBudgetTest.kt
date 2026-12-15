@@ -245,6 +245,7 @@ class MigrationBudgetTest {
             assertEquals(3, admitted.size, "three tokens, the reserve withheld")
             assertEquals(7, refused.size)
             assertEquals(7L, s.newPathsRefused)
+            assertEquals(7L, s.stats.newPathsRefused, "in the stats")
             assertEquals(REFUSED_MIGRATION_RATE, s.lastRefusal)
             for (pn in refused) {
                 assertFalse(

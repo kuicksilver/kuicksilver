@@ -43,6 +43,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   serve HTTP/3, with the reason; without it the server starts on HTTP/2 and HTTP/1.1 with a warning, as before, and a
   health check over TCP does not show the loss. The KDoc of `endpoint { loops }` said such a connector serves "HTTP/1.1
   only": it serves HTTP/2 too.
+- QUIC: `ConnectionStats.newPathsRefused` (packets from new client addresses a server refused a path) and
+  `ConnectionStats.packetsAbandoned` (packets of a retired congestion controller taken out of flight), both
+  experimental.
 
 ### Changed
 

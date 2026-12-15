@@ -74,6 +74,7 @@ class PathBoundTest {
                 assertBounded(s, "after address $k")
             }
             assertTrue(s.packetsAbandoned > 0, "the oldest controllers' packets were abandoned")
+            assertEquals(s.packetsAbandoned, s.stats.packetsAbandoned, "in the stats")
             assertNull(p.closed(s))
         }
     }
