@@ -66,10 +66,14 @@ public suspend fun HttpClient.webTransport(
     // the kill switch, as for H3Only requests: WebTransport has no TCP fallback, so it fails before any connection
     if (!engine.http3Allowed()) throw UnsupportedOperationException("WebTransport needs HTTP/3, which http3 { allowed } turns off")
     // as every request's route: a host platforms read differently goes nowhere, and the network is looked at first (a
-    // throwing networkId or AltSvcStore fails the session, as it fails an HTTP/3 request); a session HTTP/3 is off for
-    // never reads the network
+    // throwing networkId fails the session, as it fails an HTTP/3 request; a throwing AltSvcStore does not: the session
+    // reads no Alt-Svc); a session HTTP/3 is off for never reads the network
     requireOneReading(url.host)
-    engine.checkNetwork()
+    try {
+        engine.checkNetwork()
+    } catch (_: AltSvcStoreBehindException) {
+        // the engine's own state took the network; only the store is behind, which the session does not use
+    }
     val policy = engine.config.http3.webTransport.proxyPolicy
     val viaConnectUdp =
         engine.config.proxies.connectUdp

@@ -153,8 +153,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   5 minutes (an HTTP/3 request and a WebTransport session fail on it, as HTTP/3 requests already did); an `AltSvcStore`
   that throws while the network is recorded sends `Auto` and `Preferred` requests on without Alt-Svc, neither used nor
   learned (over TCP; `Auto` through the origin's HTTPS records when they are looked up, so an ECH-reliant origin keeps
-  ECH; `ProtocolReason.AltSvcStoreFailed`, logged once per 5 minutes) until it works, and fails `H3Only` requests and
-  WebTransport sessions; and with the networks `http3 { migration }` follows the first request may wait up to 200 ms for
+  ECH; `ProtocolReason.AltSvcStoreFailed`, logged once per 5 minutes) until it works, while `H3Only` requests and
+  WebTransport sessions, which read no Alt-Svc, go on over HTTP/3; and with the networks `http3 { migration }` follows the first request may wait up to 200 ms for
   the first network after the engine starts, as HTTP/3 requests already did. The Alt-Svc `ma` freshness stays on the
   wall clock, which a stored entry needs across restarts, and ktor-network's kept name lookups (on the JVM and Android
   only: the JDK's `networkaddress.cache.ttl`, Android's 2 seconds) stay on `System.nanoTime`, as those platforms' own

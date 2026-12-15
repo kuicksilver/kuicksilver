@@ -893,7 +893,7 @@ internal class KuicksilverEngine(
         // an Alt-Svc store that did not take the network change: Alt-Svc is neither used nor learned until it does (RFC
         // 7838 section 2.2 needs the store's entries partitioned by network), so the request goes on without it: Auto
         // through the origin's HTTPS records when they are looked up (RFC 9848 section 5.3: no ClientHello before them),
-        // else over TCP; H3Only fails
+        // else over TCP; H3Only, which reads no Alt-Svc, goes on over HTTP/3 below
         if (seen.exceptionOrNull() is AltSvcStoreBehindException && config.http3.discovery != Http3Discovery.H3Only) {
             if (config.http3.discovery == Http3Discovery.Auto && records != null && hasHttpsRecords(url.host)) {
                 return autoWithRecords(
@@ -917,7 +917,7 @@ internal class KuicksilverEngine(
                     upgradeDns ?: config.newRequestDns(events.dnsObserver(data)),
             )
         }
-        val network = seen.getOrThrow()
+        val network = seen.networkOrThrow() // a store that is behind: only H3Only comes here, and it uses no Alt-Svc
         return when {
             config.http3.discovery == Http3Discovery.H3Only -> {
                 d.alternative(target.host, target.port, AlternativeSource.H3Only)
@@ -964,7 +964,8 @@ internal class KuicksilverEngine(
      * `networkId` fails them (the records must not be the old network's, RFC 9460 section 12); a store that is behind
      * ([AltSvcStoreBehindException]) sends an `Auto` or `Preferred` request on without Alt-Svc
      * ([ProtocolReason.AltSvcStoreFailed]): `Auto` through the origin's HTTPS records when they are looked up, else over
-     * TCP; it fails an `H3Only` one. With the networks `http3 { migration }`
+     * TCP; an `H3Only` request and a WebTransport session, which read no Alt-Svc, go on over HTTP/3. With the networks
+     * `http3 { migration }`
      * follows, the first request waits for the first network at most [FIRST_NETWORK_WAIT] after the engine started, as
      * every HTTP/3 request does.
      */
@@ -980,7 +981,7 @@ internal class KuicksilverEngine(
                     if (e is AltSvcStoreBehindException) {
                         "the network could not be checked: the Alt-Svc store threw while it was recorded; requests go on " +
                             "without Alt-Svc (over TCP, or to the endpoints of HTTPS records) until it works (an H3Only request " +
-                            "fails); reported at most once per 5 minutes"
+                            "and a WebTransport session go on over HTTP/3); reported at most once per 5 minutes"
                     } else {
                         "the network could not be checked: networkId threw; a request over TCP goes on, one over HTTP/3 or " +
                             "through HTTPS records fails; reported at most once per 5 minutes"

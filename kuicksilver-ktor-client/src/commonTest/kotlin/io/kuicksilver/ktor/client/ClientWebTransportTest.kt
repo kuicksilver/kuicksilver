@@ -85,6 +85,36 @@ class ClientWebTransportTest {
             }
         }
 
+    /**
+     * An [AltSvcStore] that throws while the network is recorded fails no WebTransport session: the session reads no
+     * Alt-Svc, so it goes on (RFC 7838 section 2.2 keeps only Alt-Svc from such a store). Before, it failed.
+     */
+    @Test fun negative_aStoreThatIsBehindFailsNoSession() =
+        h3Test {
+            val (server, port) =
+                testServer(configure = { http3 { webTransport { enabled = true } } }) {
+                    routing { webTransport("/wt") { session -> session.closed.await() } }
+                }
+            try {
+                val inner = InMemoryAltSvcStore()
+                val store =
+                    object : AltSvcStore by inner {
+                        override var networkId: String?
+                            get() = inner.networkId
+                            set(_) = error("store unavailable")
+                    }
+                testClient(Http3Discovery.Auto, engine = {
+                    network { networkId = { "wifi" } }
+                    http3 { altSvcStore = store }
+                }).use { client ->
+                    val session = client.webTransport("https://127.0.0.1:$port/wt")
+                    session.close(0, "done")
+                }
+            } finally {
+                server.stopSuspend(100, 1000)
+            }
+        }
+
     private class OtherEngine : HttpClientEngineBase("other") {
         override val config: HttpClientEngineConfig = HttpClientEngineConfig()
 

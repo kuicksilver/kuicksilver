@@ -65,7 +65,7 @@ and the accept queue, handshakes ([Deploying: Observability](deployment.md#obser
 **Client.** `engine { observability { eventListener = ... } }` takes a `KuicksilverEventListener`, an abstract class with an empty method
 per event in the manner of OkHttp's `EventListener`: `callStart`, `callEnd` (protocol and status) or `callFailed`;
 `protocolSelected` with a `ProtocolReason` (`Configuration`, `NotSecure`, `ExistingConnection`, `Race`, `NoAlternative`,
-`BrokenAlternative`, `WebSocket`, `Fallback`, `Proxy`, `Http3Disabled`, `HttpsRecord`, `AltSvcStoreFailed` (an `AltSvcStore` of yours threw while the network was recorded: TCP without Alt-Svc until it works); on the TCP path it comes once the
+`BrokenAlternative`, `WebSocket`, `Fallback`, `Proxy`, `Http3Disabled`, `HttpsRecord`, `AltSvcStoreFailed` (an `AltSvcStore` of yours threw while the network was recorded: no Alt-Svc until it works, over TCP or to the endpoints of HTTPS records; `H3Only` calls and WebTransport sessions go on over HTTP/3); on the TCP path it comes once the
 connection is in hand, with `HTTP_2_0` when the server picked `h2`, since 0.3.0); `raceEnded` (winner, head start, why HTTP/3 lost); `altSvcUsed`,
 `httpsRecordUsed` (an endpoint of the origin's HTTPS record) and `altSvcMarkedBroken`; `fallback` from HTTP/3 to TCP,
 with the HTTP/3 failure itself (not the `FallbackReason`, which is on the response, below); `retry` (a request the server

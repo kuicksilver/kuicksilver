@@ -273,8 +273,9 @@ class ClientPoolTest {
         }
 
     /**
-     * An [AltSvcStore] that keeps throwing while the network is recorded fails no `Auto` request: it goes over TCP without
-     * Alt-Svc (none used, none learned) until the store works, with one warning; `H3Only` has no TCP and fails.
+     * An [AltSvcStore] that keeps throwing while the network is recorded fails no request: `Auto` goes over TCP without
+     * Alt-Svc (none used, none learned) until the store works, with one warning; `H3Only`, which reads no Alt-Svc, goes on
+     * over HTTP/3 (before, it failed).
      */
     @Test fun negative_aStoreThatKeepsThrowingSendsAutoOverTcp() =
         clientTest {
@@ -327,10 +328,16 @@ class ClientPoolTest {
                 }
                 assertEquals(1, warned.load(), lastWarning.load())
                 assertTrue("without Alt-Svc (over TCP" in lastWarning.load(), lastWarning.load())
+                assertTrue("H3Only request and a WebTransport session go on" in lastWarning.load(), lastWarning.load())
                 testClient(Http3Discovery.H3Only, engine = {
                     network { networkId = { "wifi" } }
                     http3 { altSvcStore = store }
-                }).use { c -> assertFails { c.get(url) } }
+                }).use { c ->
+                    val r = c.get(url)
+                    assertEquals("ok", r.bodyAsText())
+                    assertEquals(HttpProtocolVersion.HTTP_3_0, r.version)
+                    assertEquals(emptyList(), inner.get(AltSvcStore.originOf(io.ktor.http.Url(url))), "no Alt-Svc learned")
+                }
             } finally {
                 server.stop(100, 500)
             }
