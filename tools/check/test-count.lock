@@ -4662,6 +4662,8 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.H1RequestHe
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.H1RequestHeadCheckTest.unicodeSpaceInsideAFieldValueIsAccepted
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.H1RequestHeadCheckTest.validRequestTargetsAreServed
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.H1RequestHeadCheckTest.validTargetThatStartsWithTwoSlashesIsServed
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.HeadLimitedInputCancelTest.aCancelDropsWhatIsBufferedAtTheNextRead
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.HeadLimitedInputCancelTest.negative_aCancelUnderAReadKeepsWhatTheReadTook
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.HeadMethodScanTest.headIsRecognizedWhateverTheSegments
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.HeadMethodScanTest.negative_eachByteIsInspectedOnce
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.HttpDateCacheTest.oneFormattingPerSecond

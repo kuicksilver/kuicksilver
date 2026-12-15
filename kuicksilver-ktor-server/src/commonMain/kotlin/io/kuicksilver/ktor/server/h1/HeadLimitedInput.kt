@@ -14,7 +14,12 @@ import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.Buffer
 import kotlinx.io.Source
+import kotlin.concurrent.atomics.AtomicBoolean
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.time.Duration
+
+/** Test hook: runs inside [HeadLimitedInput.awaitContent] each time bytes moved into its buffer, before it looks again. */
+internal var headInputMovedForTest: ((HeadLimitedInput) -> Unit)? = null
 
 /**
  * The input of an HTTP/1.1 connection as its pipeline reads it, with a size limit on request heads. Ktor's
@@ -29,7 +34,7 @@ import kotlin.time.Duration
  * The bytes pass through a buffer of this channel, which takes from [source] only what a read asks for (at least
  * [CHUNK] bytes outside a head), so what is already buffered when the next head starts stays small.
  */
-@OptIn(InternalAPI::class)
+@OptIn(InternalAPI::class, ExperimentalAtomicApi::class)
 internal class HeadLimitedInput(
     private val source: ByteReadChannel,
     private val maxHeadBytes: Int,
@@ -52,6 +57,14 @@ internal class HeadLimitedInput(
 
     private val buffer = Buffer()
 
+    /** Set by [cancel], from any thread; the buffer is emptied by its reader alone ([dropIfCancelled]). */
+    private val dropRequested = AtomicBoolean(false)
+
+    /** Empties the buffer when a [cancel] asked for it: on the reader's own thread, never under a read. */
+    private fun dropIfCancelled() {
+        if (dropRequested.exchange(false)) buffer.clear()
+    }
+
     /** Bytes the current head may still take from [source]; negative outside a head. */
     private var headBudget = -1L
 
@@ -73,6 +86,7 @@ internal class HeadLimitedInput(
 
     /** A request head starts at the next unread byte. */
     fun startHead() {
+        dropIfCancelled()
         headBudget = (maxHeadBytes - buffer.size).coerceAtLeast(0)
         exceeded = false
         keptFieldValues = emptyList()
@@ -105,6 +119,7 @@ internal class HeadLimitedInput(
         bodyTimeout = timeout
         bodyGate = gate
         bodyTimedOut = timedOut
+        dropIfCancelled()
         bodyBytesArrived = buffer.size
     }
 
@@ -158,7 +173,10 @@ internal class HeadLimitedInput(
      * Whether a read finds a byte at once, buffered here or in [source], or the end of the input: no wait. Only while no
      * other coroutine reads this channel.
      */
-    fun hasInput(): Boolean = !buffer.exhausted() || source.closedCause != null || source.isClosedForRead || !source.readBuffer.exhausted()
+    fun hasInput(): Boolean {
+        dropIfCancelled()
+        return !buffer.exhausted() || source.closedCause != null || source.isClosedForRead || !source.readBuffer.exhausted()
+    }
 
     /**
      * Waits, taking nothing, for the connection's input to end while no request is being read from it (a handler runs,
@@ -172,6 +190,7 @@ internal class HeadLimitedInput(
      * its later requests could not be answered either.
      */
     suspend fun awaitEndUnread(): Boolean {
+        dropIfCancelled()
         while (true) {
             val unread = buffer.size + source.availableForRead
             if (unread >= WATCH_LIMIT) return true
@@ -186,9 +205,11 @@ internal class HeadLimitedInput(
     override val isClosedForRead: Boolean
         get() = buffer.exhausted() && (exceeded || source.isClosedForRead)
 
+    // the getters leave a cancel's drop to the next read ([awaitContent]): the read that took these bytes uses them first
     override val readBuffer: Source get() = buffer
 
     override suspend fun awaitContent(min: Int): Boolean {
+        dropIfCancelled() // a read under way keeps what it took: only the next one finds the buffer emptied
         while (buffer.size < min) {
             val want =
                 if (headBudget >= 0) {
@@ -206,6 +227,7 @@ internal class HeadLimitedInput(
             if (moved < 0) return false
             if (headBudget >= 0) headBudget -= moved
             if (bodyTimeout != null) bodyBytesArrived += moved
+            headInputMovedForTest?.invoke(this)
         }
         return true
     }
@@ -230,9 +252,15 @@ internal class HeadLimitedInput(
      * Drops what is buffered. The socket's channel is not cancelled: copies cancel their source when they fail or are
      * stopped (a body the handler left unread), and the pipeline may then still read and drop the rest of the input
      * before it closes the connection, which it always does after such a failure.
+     *
+     * From any thread: an upgraded connection's end cancels the input while the WebSocket frame guard, whose own
+     * cancellation does not wait for it, may still be reading. The buffer is emptied by the reader at its next read
+     * ([dropIfCancelled]), never under a read: a `Buffer.clear` from the cancelling thread could drop the bytes a read had
+     * just taken, or break the buffer's segments under it (ktor-client's copy of this class was fixed the same way). Unlike
+     * the client's, later reads do not fail: the pipeline may read on and drop the rest.
      */
     override fun cancel(cause: Throwable?) {
-        buffer.clear()
+        dropRequested.store(true)
     }
 
     private companion object {
