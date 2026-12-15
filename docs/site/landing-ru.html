@@ -31,10 +31,10 @@ suspend fun main() {
     client.close()
 }</code></pre>
 <p>Первый запрос к хосту идёт по TCP (HTTP/2 или HTTP/1.1). Если сервер объявляет HTTP/3 в заголовке <code>Alt-Svc</code>, следующие запросы переходят на HTTP/3, а при сбое HTTP/3 клиент сам возвращается на TCP. Создайте один <code>HttpClient</code> на всё приложение: он хранит соединения и то, что узнал о серверах.</p>
-<h2 id="ios">iOS: два пути</h2>
+<h2 id="ios">iOS: нужен ли вам Kuicksilver</h2>
 <ul>
-<li><strong>Приложение на Kotlin Multiplatform</strong> (модуль <code>shared</code>): подключите klib-библиотеки, например <code>io.kuicksilver:kuicksilver-ktor-client</code>, — Kuicksilver войдёт в ваш собственный фреймворк.</li>
-<li><strong>Приложение только на Swift</strong>: Swift-пакет <a href="https://github.com/kuicksilver/kuicksilver-swift">kuicksilver-swift</a> с <code>Kuicksilver.xcframework</code> через SwiftPM.</li>
+<li><strong>Нужен только HTTP-клиент, и вы не хотите везти OpenSSL в приложении и отвечать на вопросы App Store об экспорте шифрования</strong>: используйте то, что даёт Apple. Движок Darwin из Ktor (<code>HttpClient(Darwin)</code>) работает поверх <code>URLSession</code>, который сам договаривается об HTTP/3, если сервер его объявляет (iOS 15 и новее). Это стек Apple: он вне контроля Kuicksilver и вне его тестовой матрицы, поэтому гарантий, которые описывает Kuicksilver (строгое следование RFC, одинаковые ошибки, тайм-ауты и настройки доверия на всех платформах), здесь нет. Из стека Apple Kuicksilver проверил только одно: ручной прогон WebTransport в Safari против сервера Ktor; <code>URLSession</code> и движок Darwin против сервера Kuicksilver не тестируются.</li>
+<li><strong>WebTransport, CONNECT-UDP, QUIC напрямую, сервер внутри приложения, Encrypted Client Hello или одинаковое поведение на всех платформах</strong>: Kuicksilver через Kotlin Multiplatform (модуль <code>shared</code>): подключите klib-библиотеки, например <code>io.kuicksilver:kuicksilver-ktor-client</code>, — Kuicksilver войдёт в ваш собственный фреймворк. Приложению только на Swift в 0.3.0 нужен небольшой KMP-модуль как фасад; API, удобный для Swift, запланирован на 0.4.0.</li>
 </ul>
 <p>Подробности, манифест конфиденциальности и правила App Store — в <a href="@GUIDE@ios.html">руководстве по iOS</a> (англ.).</p>
 <h2 id="next">Дальше</h2>

@@ -110,14 +110,14 @@ kotlin {
 
 ## Swift only
 
-An app with no Kotlin of its own uses the Swift package
-[kuicksilver-swift](https://github.com/kuicksilver/kuicksilver-swift), whose binary target is
-`Kuicksilver.xcframework` of the GitHub release, from 0.3.0
-([iOS guide, Swift only](guide/ios.md#swift-only-kuicksilverxcframework-and-swiftpm)):
-
-```swift
-.package(url: "https://github.com/kuicksilver/kuicksilver-swift", .upToNextMinor(from: "0.3.0")),
-```
+**Not a supported way to build an app in 0.3.0.** An app with no Kotlin of its own adds one small Kotlin
+Multiplatform module as its facade (as [`samples/ios`](../samples/ios/README.md) does) and uses Kuicksilver from there,
+as above; a Swift-friendly API is planned for 0.4.0. The Swift package
+[kuicksilver-swift](https://github.com/kuicksilver/kuicksilver-swift) (binary target `Kuicksilver.xcframework` of the
+GitHub release) exists, but its API is the Objective-C header Kotlin/Native generates, which Swift cannot use safely as
+it stands ([iOS guide, Swift only](guide/ios.md#swift-only-kuicksilverxcframework-and-swiftpm) says why). An app that
+needs only an HTTP client can use Ktor's Darwin engine on `URLSession` instead
+([iOS guide: Do you need Kuicksilver on iOS?](guide/ios.md#do-you-need-kuicksilver-on-ios)).
 
 ## Modules
 
