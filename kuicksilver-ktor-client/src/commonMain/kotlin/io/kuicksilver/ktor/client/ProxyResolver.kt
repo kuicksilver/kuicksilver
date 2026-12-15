@@ -12,6 +12,7 @@ import io.ktor.http.decodeURLPart
 import io.ktor.http.isSecure
 import io.kuicksilver.annotations.DelicateKuicksilverApi
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
+import io.kuicksilver.ktor.network.isLocalhostName
 import io.kuicksilver.ktor.network.parseIpv4Literal
 import io.kuicksilver.quic.KuicksilverLogger
 import io.kuicksilver.quic.LogLevel
@@ -242,10 +243,14 @@ private fun splitHostPort(
 /** RFC 3986 `unreserved` and `sub-delims` (section 3.2.2 `reg-name`, without `pct-encoded`; also IPv4 addresses). */
 private val HOST_CHARS: Set<Char> = (('a'..'z') + ('A'..'Z') + ('0'..'9') + "-._~!$&'()*+,;=".toList()).toSet()
 
-/** `localhost`, a name under `.localhost` (RFC 6761 section 6.3), 127.0.0.0/8, ::1 or an IPv4-mapped loopback. */
+/**
+ * `localhost` or a name under it (RFC 6761 section 6.3, the names the resolution answers with loopback: ktor-network's
+ * isLocalhostName), 127.0.0.0/8, ::1 or an IPv4-mapped loopback.
+ */
+@OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
 internal fun isLoopback(host: String): Boolean {
+    if (isLocalhostName(host)) return true
     val h = host.lowercase().removeSuffix(".")
-    if (h == "localhost" || h.endsWith(".localhost")) return true
     val ip = literalAddressOf(h) ?: return false
     return when (ip.size) {
         4 -> {

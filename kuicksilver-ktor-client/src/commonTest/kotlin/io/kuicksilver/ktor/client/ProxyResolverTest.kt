@@ -304,6 +304,34 @@ class ProxyResolverTest {
         assertEquals(ResolvedProxy.http("p.test", 1), parseWinInetProxy("p.test:1", "<local>", io.ktor.http.Url("http://167772161/")))
     }
 
+    /**
+     * The proxy rules take a name for loopback exactly when the resolution answers it with loopback (ktor-network's
+     * isLocalhostName, RFC 6761 section 6.3): `.localhost` and `..localhost` are no localhost names, nor is one whose
+     * letters only a Unicode case mapping makes `localhost`.
+     */
+    @Test fun negative_theLoopbackRuleTakesTheResolutionsLocalhostNames() {
+        @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+        for (name in listOf(
+            "localhost",
+            "LOCALHOST.",
+            "a.localhost",
+            "a.b.localhost.",
+            ".localhost",
+            "..localhost",
+            "xlocalhost",
+            "localhost.test",
+            "localho\u017ft",
+            "a.localho\u017ft",
+        )) {
+            assertEquals(
+                io.kuicksilver.ktor.network
+                    .isLocalhostName(name),
+                isLoopback(name),
+                name,
+            )
+        }
+    }
+
     /** Whether a URL host is an IP address (no HTTPS records): the client's one parser, plus the numeric forms; ASCII only. */
     @Test fun negative_isIpLiteralTakesTheOneParser() {
         for (t in listOf("10.0.0.1", "[::1]", "::1", "127.1", "2130706433", "0x7f.1")) assertTrue(isIpLiteral(t), t)
