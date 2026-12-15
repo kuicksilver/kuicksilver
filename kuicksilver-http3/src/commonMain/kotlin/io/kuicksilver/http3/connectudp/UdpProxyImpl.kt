@@ -613,8 +613,9 @@ internal class UdpProxyImpl(
         client: ClientState,
     ): List<ByteArray> {
         // RFC 6761 section 6.3: a localhost name is the loopback address, asked of no resolver ("SHOULD NOT send queries
-        // for localhost names to their configured caching DNS server(s)"); the target filter then judges it as one
-        if (isLocalhostName(host)) return listOf(byteArrayOf(127, 0, 0, 1), ByteArray(15) + 1)
+        // for localhost names to their configured caching DNS server(s)"), the application's included (the System one
+        // answers it itself too); the target filter then judges it as one
+        if (isLocalhostName(host)) return SystemResolver.localhostAnswer()
         if (config.resolver === io.kuicksilver.http3.UdpProxyResolver.System) return SystemResolver.resolveFor(host, client.lookups)
         if (client.lookups.incrementAndFetch() > SystemResolver.MAX_PER_CLIENT) {
             client.lookups.decrementAndFetch()

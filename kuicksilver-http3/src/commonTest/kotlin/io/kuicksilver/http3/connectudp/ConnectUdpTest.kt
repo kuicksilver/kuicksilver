@@ -519,6 +519,29 @@ class ConnectUdpTest {
             assertEquals(0, asked.load(), "a resolver was asked for a localhost name")
         }
 
+    /**
+     * RFC 6761 section 6.3: the public [UdpProxyResolver.System] answers a localhost name itself, so an application
+     * resolver that delegates to it, or a direct call, sends none to DNS. Before, only the proxy's own lookup checked.
+     */
+    @Test fun negative_theSystemResolverAnswersLocalhostNamesItself() =
+        h3Test {
+            val asked = kotlin.concurrent.atomics.AtomicInt(0)
+            SystemResolver.lookupForTest = {
+                asked.addAndFetch(1)
+                listOf(byteArrayOf(1, 1, 1, 1))
+            }
+            try {
+                for (host in listOf("localhost", "app.localhost", "A.LOCALHOST.")) {
+                    val answer = UdpProxyResolver.System.resolve(host)
+                    assertEquals(listOf(listOf<Byte>(127, 0, 0, 1), (ByteArray(15) + 1).toList()), answer.map { it.toList() }, host)
+                }
+                assertEquals(1, UdpProxyResolver.System.resolve("example.test").size)
+            } finally {
+                SystemResolver.lookupForTest = null
+            }
+            assertEquals(1, asked.load(), "the system resolver was asked for a localhost name")
+        }
+
     /** Section 3.4 and 3: a value that breaks section 3 is answered 400, a path of another shape 404. */
     @Test fun negative_invalidTargetValuesAndPathsAreRefused() =
         h3Test {
