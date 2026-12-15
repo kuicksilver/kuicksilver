@@ -760,11 +760,17 @@ internal class ConnectionInvariants(
     private val admittedAt = ArrayDeque<Long>()
     private var hooked: ConnectionCore? = null
 
+    /** F6 over time: the datagram of the last 1-RTT packet refused (-1: none since the last round) and the glitch tokens spent then. */
+    private var refusedDatagram = -1L
+    private var glitchAtRefusal = 0L
+
     /**
      * The bound on per-path state (docs/architecture.md, A1 and B1): F1 at most four paths; F2 every controller a stored packet or a
      * lost-packet record refers to is a live path's or a retired one, at most eight; F3 at most `retiredControllers` retired, none a
      * live path's; F4 the server's paths for new addresses within the budget (`newPathBurst` + one per second, the preferred socket's
-     * own token aside); F5 a refused packet is not recorded for acknowledgement; F6 a refusal leaves the connection open; F8 every
+     * own token aside); F5 a refused packet is not recorded for acknowledgement; F6 a refusal leaves the connection open and spends no
+     * glitch token, checked when it happens and again at the end of the round when no datagram came after a refused 1-RTT packet
+     * (nothing follows a short header in its datagram, so all the rest of that datagram's handling ran by then); F8 every
      * path made by the gate had its first sight (`Path.opened`) by the end of the round; F9 no two paths hold one peer address on one
      * socket (packets find their path by both). F7 is `recoveryViolationForTest`, checked every round by the harness.
      */
@@ -774,9 +780,21 @@ internal class ConnectionInvariants(
     ) {
         pathBoundViolation(c)?.let { fail("${name(side)}: $it") }
         if (side != 1) return
+        if (hooked === c && refusedDatagram >= 0) {
+            if (c.receiver.datagramSeq == refusedDatagram) {
+                val spent = c.glitch?.spent ?: 0L
+                if (spent != glitchAtRefusal) fail("server spent ${spent - glitchAtRefusal} glitch token(s) on a datagram it refused")
+                val st = c.state
+                if (st == ConnectionState.Closing || st == ConnectionState.Draining || st == ConnectionState.Closed) {
+                    fail("server closed after refusing a packet, with nothing received since")
+                }
+            }
+            refusedDatagram = -1L
+        }
         if (hooked !== c) {
             hooked = c
             admittedAt.clear()
+            refusedDatagram = -1L
             c.pathAdmittedForTest = { p ->
                 if (p.socket != io.kuicksilver.quic.PREFERRED_SOCKET) {
                     admittedAt.addLast(c.now.nanos)
@@ -804,6 +822,10 @@ internal class ConnectionInvariants(
                 val st = c.state
                 if (st == ConnectionState.Closing || st == ConnectionState.Draining || st == ConnectionState.Closed) {
                     fail("server closed on refusing packet $pn")
+                }
+                if (!c.receiver.inZeroRtt) {
+                    refusedDatagram = c.receiver.datagramSeq
+                    glitchAtRefusal = c.glitch?.spent ?: 0L
                 }
             }
         }
