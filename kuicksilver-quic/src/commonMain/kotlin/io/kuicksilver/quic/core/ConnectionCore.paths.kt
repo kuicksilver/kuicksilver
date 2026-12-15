@@ -461,7 +461,7 @@ private fun ConnectionCore.pathOfPacket(
     return paths.byRemote(socket, from)
 }
 
-/** Paths of [Paths.all] older than [now] by this much and still validating may give way to a probe ([Paths.victim]). */
+/** Paths of [Paths.all] older than `now` by this much and still validating may give way to a probe ([Paths.victim]). */
 private fun ConnectionCore.probeCutoff(): TimeMark = now - maxOf(pto() * 3, PATH_IDLE_TIMEOUT)
 
 /**
@@ -1526,7 +1526,7 @@ private fun ConnectionCore.mergePathsAt(p: Path) {
 }
 
 /**
- * [p] took [from], an address no path had: it is credited what [handshakeCredit] counted from there (RFC 9000 section 8.1). The datagram
+ * [p] took [from], an address no path had: it is credited what `handshakeCredit` counted from there (RFC 9000 section 8.1). The datagram
  * being processed, when among them, now counts toward a path at its source ([PacketReceiver.markDatagramCredited]): a held packet of
  * it fed again on a path made later is not credited it again.
  */
@@ -2095,11 +2095,11 @@ private fun ConnectionCore.onRestored() {
 }
 
 /**
- * The retired controllers ([Paths.retired]) are settled, outside every walk of loss detection over its sent lists ([LossDetection.busy]):
+ * The retired controllers ([Paths.retired]) are settled, outside every walk of loss detection over its sent lists (`LossDetection.busy`):
  * after each packet received, each run of the timers, before each send and after an application's `closePath`. A controller that is a
  * path's again stays a path's; a built-in one with nothing in flight is let go, and so is every one once no packet is stored at all; an
  * application's controller is not trusted for its count and waits. Past `QuicLimits.retiredControllers` the oldest one's packets are
- * abandoned ([LossDetection.abandon], [requeueAbandoned]): with the four paths, at most eight controllers are referenced at all, so
+ * abandoned (`LossDetection.abandon`, [requeueAbandoned]): with the four paths, at most eight controllers are referenced at all, so
  * neither memory nor the work of one loss detection grows with the addresses a peer used (RFC 9002 section 7: per-path congestion
  * control; RFC 9000 section 9.4: the old path's packets "MUST NOT contribute" to the new path's, which an abandonment never does).
  */
