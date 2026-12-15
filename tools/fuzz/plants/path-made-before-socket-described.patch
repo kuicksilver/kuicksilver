@@ -1,0 +1,12 @@
+diff --git a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/ConnectionCore.kt b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/ConnectionCore.kt
+--- a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/ConnectionCore.kt
++++ b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/ConnectionCore.kt
+@@ -314,7 +314,7 @@ public class ConnectionCore internal constructor(
+         for (i in 0 until paths.all.size) {
+             val q = paths.all[i]
+             if (q === p) continue
+-            if (q.carrier === p || (first && q.socket == p.socket && socketKey(q.socket, q.remote) == key)) applyCapabilities(q, caps)
++            if (q.carrier === p) applyCapabilities(q, caps) // planted: a path made before the description keeps the portable capabilities
+         }
+     }
+ 

@@ -10,6 +10,7 @@ kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTe
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-linked-id-follows-a-changed-client-id	6dbe0ef01525b955	339a50c9dd0ec40f
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-losses-of-many-controllers	821666a57687425f	8dff723bb2fa5cd8
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-new-path-budget-bypassed	bf395a667def3a6e	2c20e04ba2e933bd
+kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-path-made-before-socket-described	55d8ee64493490f0	b41316fb8a35772b
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-path-responses-queued-at-close	8ffda3177c9cc362	667491558fe5a597
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-preferred-fallback-before-move	2bd3c0f8a099f72e	ed84e5afebfcc5b7
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-preferred-move-then-old-path-revalidated	b009ae8ea2a08129	06702e7721c0b57e
