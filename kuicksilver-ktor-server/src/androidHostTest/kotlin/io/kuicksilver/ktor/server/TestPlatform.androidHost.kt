@@ -19,3 +19,5 @@ internal actual suspend fun ipv6LoopbackOnHost(udp: Boolean): Boolean =
 
 /** The JVM and Android always run a QUIC server. */
 internal actual val quicServerExpected: Boolean = true
+
+internal actual fun testHeapLimitBytes(): Long? = Runtime.getRuntime().maxMemory().takeIf { it != Long.MAX_VALUE }

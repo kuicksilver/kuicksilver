@@ -73,6 +73,12 @@ internal expect suspend fun ipv6LoopbackOnHost(udp: Boolean): Boolean
  */
 internal expect val quicServerExpected: Boolean
 
+/**
+ * The most this test process's heap can hold (`Runtime.maxMemory()` on the JVM and Android, an Android 10 image's
+ * growth limit is 48 MiB); null on Kotlin/Native, whose heap has no fixed bound.
+ */
+internal expect fun testHeapLimitBytes(): Long?
+
 // Every test selector of this module runs on Dispatchers.IO, as ktor-network wants it: an ActorSelectorManager blocks its
 // thread in select() (up to 500 ms) while a read is pending, and on Dispatchers.Default (two threads on a two-core device,
 // the CI emulators) a few of them starve the QUIC loops and TLS pumps that run there.

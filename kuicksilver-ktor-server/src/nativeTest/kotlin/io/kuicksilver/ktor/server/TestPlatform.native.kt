@@ -22,3 +22,5 @@ internal actual suspend fun ipv6LoopbackOnHost(udp: Boolean): Boolean {
 
 /** Every Kotlin/Native target has the accelerated socket since 0.2.0 (ADR-0006): a QUIC server runs on all of them. */
 internal actual val quicServerExpected: Boolean = true
+
+internal actual fun testHeapLimitBytes(): Long? = null
