@@ -1880,11 +1880,13 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.negative_aHugeAnswerIsBounded
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.negative_aLiteralIsNeverAskedFor
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.negative_aRefusedLocalhostConnectDoesNotWaitForTheResolver
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.negative_aRequestsResolutionAnswersLocalhostNamesItself
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.negative_aStalledBlockingDnsEndsAtTheConnectTimeout
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.negative_aStalledDnsEndsAtTheConnectTimeout
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.negative_aSystemAnswerOfTheUnspecifiedAddressIsNeverConnected
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.negative_anUnspecifiedAnswerIsNeverConnected
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.negative_anUnusableLiteralIsNeverConnected
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.negative_localhostNamesAreLoopbackWhateverTheResolver
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.negative_theDefaultEngineRefusesAnAmbiguousNumericHost
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.negative_theResolvedAddressNeverStandsInForTheName
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.negative_theResolvedAddressNeverStandsInForTheNameOverHttp3
@@ -2366,7 +2368,9 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.idleH3ConnectionIsClosedAndForgotten
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.negative_aNetworkChangeForgetsTheHttp11RequiredRoutes
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.negative_aQuicConnectionMadeAsItsAttemptIsCancelledIsClosed
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.negative_aThrowingAltSvcStoreLosesNoNetworkChange
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.negative_aThrowingNetworkIdFailsNoTcpRequest
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.negative_anHttp3RequestReadsTheNetworkOnce
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.negative_anIdleConnectionTakenAsTheCallerIsCancelledGoesBackToThePool
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.negative_connectionWhoseTransportEndedIsNotReused
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.negative_connectionWhoseTransportEndsBeforeItIsCountedIsNotUsed
@@ -2596,6 +2600,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebTrans
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebTransportTest.echoAgainstKuicksilverServer
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebTransportTest.negative_aConnectionClosingAsASessionJoinsIsPassedOver
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebTransportTest.negative_aRefusalWithoutOurSessionsOpensNoFurtherConnection
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebTransportTest.negative_aWebTransportSessionTakesTheHostAndTheNetworkAsARequestDoes
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebTransportTest.negative_afterCloseFails
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebTransportTest.negative_h1OnlyRefused
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebTransportTest.negative_nonKuicksilverEngineFails
@@ -2645,6 +2650,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negati
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negative_aCallerThatStopsWaitingLeavesNoQueuedBlockingLookup
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negative_aCancellationTheDnsThrowsOnItsOwnIsAFailure
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negative_aDnsFailureIsTheLookupsFailure
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negative_aHostWithMoreThanOneReadingIsRefused
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negative_aHugeAnswerIsCappedPerFamily
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negative_aNumericHostIsNeverAskedFor
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negative_ipAddressRefusesWhatIsNoLiteral
@@ -2786,7 +2792,9 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverT
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.loopbackAlwaysDirect
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_aDotlessNumericHostIsNotLocalToWinInet
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_aLeadingZeroOctetIsNoLiteralToTheProxyRules
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_aLookupFromTheOldNetworkIsNotJoinedNorKeptAfterAChange
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_aMappedHostMeetsItsIpv4Entries
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_aWpadDetectionFromTheOldNetworkMarksNoFailure
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_brokenPercentEncodingInUserInfoKeepsTheSecretOutOfTheMessage
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_failedPacFallsToTheNextEntryWithAWarning
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_hungResolverFailsAtConnectTimeout
@@ -3474,6 +3482,7 @@ kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ReadSideFail
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ResolveTcpTest.answersAreKeptForTheirTtl
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ResolveTcpTest.ipv4LiteralsAreStrict
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ResolveTcpTest.localhostNamesAreLoopbackWithoutALookup
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ResolveTcpTest.negative_aLookupFromBeforeAClearIsNotJoinedNorKept
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ResolveTcpTest.negative_invalidIpv6LiteralIsNotLookedUp
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ResolveTcpTest.negative_namesThatOnlyLookLikeLocalhostAreLookedUp
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ResolveTcpTest.negative_stalledAaaaLookupsDoNotBlockALookupsOfOtherNames
