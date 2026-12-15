@@ -79,6 +79,13 @@ internal class Path(
      */
     var handshakeCandidate: Boolean = false
 
+    /**
+     * Server: the path the gate made for a packet from a new address (`ConnectionCore.admitsPacketFrom`, before its frames) had its first
+     * sight: a PATH_CHALLENGE or the packet's end set it up as a path the client opened (`onPathChallenge`, `onPathPacket`). True for
+     * every path made anywhere else.
+     */
+    var opened: Boolean = true
+
     /** Server: the client's non-probing packets arrived on this preferred-socket path before its validation finished (RFC 9000 section 9.6.1). */
     var preferredMovePending: Boolean = false
 
@@ -399,10 +406,30 @@ internal class Paths(
             maxPaths
         ) {
             if (!evict) return null
-            val victim = victim(abandonValidatingHeardBefore) ?: return null
-            remove(victim)
-            onEvicted?.invoke(victim)
-        } // remove(): its queued PATH_RESPONSEs go too
+            evict(victim(abandonValidatingHeardBefore) ?: return null)
+        }
+        return place(socket, remote, cc, initialRtt, now)
+    }
+
+    /**
+     * A new path for [remote] beside [maxPaths] others: the server's gate makes it before the frames of the packet that opens it, and one
+     * path gives way once they were read (`ConnectionCore.settlePathOverflow`), so [all] holds one more only during that packet.
+     */
+    fun addBeyondLimit(
+        socket: PathId?,
+        remote: InetSocketAddress,
+        cc: CongestionController,
+        initialRtt: Duration,
+        now: TimeMark,
+    ): Path = place(socket, remote, cc, initialRtt, now)
+
+    private fun place(
+        socket: PathId?,
+        remote: InetSocketAddress,
+        cc: CongestionController,
+        initialRtt: Duration,
+        now: TimeMark,
+    ): Path {
         val id = PathId(nextId++)
         val p = Path(id, remote, socket ?: id, cc, initialRtt)
         p.lastReceivedAt = now
@@ -412,11 +439,28 @@ internal class Paths(
         return p
     }
 
-    private fun victim(abandonValidatingHeardBefore: TimeMark?): Path? {
+    /** Drops [victim] to make room for a new path (its queued PATH_RESPONSEs go too) and tells [onEvicted]. */
+    fun evict(victim: Path) {
+        remove(victim)
+        onEvicted?.invoke(victim)
+    }
+
+    /** More paths than [maxPaths]: one made by [addBeyondLimit] waits for another to give way. */
+    val isOverFull: Boolean get() = all.size > maxPaths
+
+    /**
+     * The path that gives way to a new one: never the active or the last validated one, nor [except]; a path neither validating nor
+     * active first, then the validating path heard from longest ago, provided nothing arrived on it since [abandonValidatingHeardBefore]
+     * (null: validating paths stay). Null when none may go.
+     */
+    fun victim(
+        abandonValidatingHeardBefore: TimeMark?,
+        except: Path? = null,
+    ): Path? {
         var best: Path? = null
         for (i in 0 until all.size) {
             val p = all[i]
-            if (p === active || p === lastValidated) continue
+            if (p === active || p === lastValidated || p === except) continue
             if (p.state != PathState.Validating) return p
             if (abandonValidatingHeardBefore != null &&
                 p.lastReceivedAt < abandonValidatingHeardBefore &&
@@ -547,6 +591,12 @@ internal class Paths(
             }
         }
         return null
+    }
+
+    /** The index of the first response owed to [path] from another local address than its own, or -1. */
+    fun nextStrayResponseFor(path: Path): Int {
+        for (i in 0 until responses) if (responsePath[i] === path && responseFrom[i] != null) return i
+        return -1
     }
 
     /** The index of the first response owed from another local address than its path's ([responseFrom] set), or -1. */

@@ -860,7 +860,7 @@ class PreferredAddressTest {
             val other = (0L..4L).first { it != before && s.cids.localCidOf(it) != null }
             s.rxDcidSeq = other
             val moved = InetSocketAddress("10.0.0.9", 40001)
-            s.onPathPacket(PathId.Initial, moved, s.largestNonProbingPn + 1, nonProbing = true, datagramBytes = 1200)
+            s.pathPacket(PathId.Initial, moved, s.largestNonProbingPn + 1, nonProbing = true, datagramBytes = 1200)
             assertTrue(s.path.isRemote(moved), "migrated")
             assertEquals(other, s.activeDcidSeq, "the ID of the packet that moved it")
         }
@@ -880,11 +880,11 @@ class PreferredAddressTest {
             s.now = p.now
             val pn = s.largestNonProbingPn
             // a non-probing packet of the client on the preferred address: a path there under validation, the move pending
-            s.onPathPacket(io.kuicksilver.quic.PREFERRED_SOCKET, p.clientAddr, pn + 1, nonProbing = true, datagramBytes = 1200)
+            s.pathPacket(io.kuicksilver.quic.PREFERRED_SOCKET, p.clientAddr, pn + 1, nonProbing = true, datagramBytes = 1200)
             val pp = s.paths.all.single { it.socket == io.kuicksilver.quic.PREFERRED_SOCKET }
             assertTrue(pp.preferredMovePending && pp.state == PathState.Validating, "$pp")
             // a newer one on the original address
-            s.onPathPacket(PathId.Initial, p.clientAddr, pn + 2, nonProbing = true, datagramBytes = 100)
+            s.pathPacket(PathId.Initial, p.clientAddr, pn + 2, nonProbing = true, datagramBytes = 100)
             // the server's challenge on the preferred path goes out, and is answered
             p.batch.clear()
             s.poll(p.batch, p.now)

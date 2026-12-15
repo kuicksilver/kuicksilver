@@ -5660,6 +5660,9 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LifecycleTest.sentReaso
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LifecycleTest.statsReflectRecovery
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LifecycleTest.statsTellTheIdleTimeoutInForce
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LossBurstTest.alternatingLossOnALongPathKeepsTheConnection
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.MigrationBudgetTest.aChallengeFromANewAddressIsAnsweredOrTheWholePacketIsDropped
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.MigrationBudgetTest.aProbeWithNothingToAnswerLeavesTheValidationsAlone
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.MigrationBudgetTest.aValidationTheSamePacketCompletesKeepsItsSlot
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.NativeLeakTest.closedByTheClient
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.NativeLeakTest.closedByTheServer
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.NativeLeakTest.negative_aTicketOfAnotherVersionIsClosed

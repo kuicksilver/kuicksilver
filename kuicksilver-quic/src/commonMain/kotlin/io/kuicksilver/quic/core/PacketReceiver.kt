@@ -55,6 +55,9 @@ internal class PacketReceiver(
 
         /** Authenticated, but it reached the server's original address after the connection moved to its preferred one. */
         private const val OUTCOME_LEFT_ADDRESS = 3
+
+        /** Authenticated, from a new client address the server did not take (`ConnectionCore.admitsPacketFrom`): dropped unprocessed. */
+        private const val OUTCOME_PATH_REFUSED = 4
     }
 
     private val hv = PacketHeaderView()
@@ -102,6 +105,9 @@ internal class PacketReceiver(
     internal var local: InetSocketAddress? = null
     internal var from: InetSocketAddress? = null
     internal var datagramLength = 0
+
+    /** The number of the packet being processed, once it was decrypted (-1 before). */
+    internal var packetNumber = -1L
 
     /** Datagrams handed to [onDatagram] so far: tells packets of one datagram from those of the next. */
     internal var datagramSeq = 0L
@@ -190,11 +196,15 @@ internal class PacketReceiver(
             }
             lastOutcome = OUTCOME_NONE
             val ok = processPacket(data, from)
+            // a path made beside four for this packet gets its slot even when its frames did not all run (an error, a refusal)
+            if (c.pathOverflow != null) c.settlePathOverflow(null)
             if (c.state == ConnectionState.Closed) return // ended by this packet (a switched server SCID): nothing more to read
             if (first == FIRST_NONE) {
                 // a duplicate (or a packet from the address the connection left) was decrypted: the check may be skipped
                 first =
-                    if (ok || lastOutcome == OUTCOME_DUPLICATE || lastOutcome == OUTCOME_LEFT_ADDRESS) {
+                    if (ok || lastOutcome == OUTCOME_DUPLICATE || lastOutcome == OUTCOME_LEFT_ADDRESS ||
+                        lastOutcome == OUTCOME_PATH_REFUSED
+                    ) {
                         FIRST_HANDLED
                     } else if (lastOutcome == OUTCOME_DISCARDED_SPACE) {
                         FIRST_STALE
@@ -418,6 +428,7 @@ internal class PacketReceiver(
             c.fail(TransportError.PROTOCOL_VIOLATION, 0, "reserved header bits set", null)
             return true
         } // sections 17.2 and 17.3.1: checked once both protections are off, on every authenticated packet (a duplicate too)
+        packetNumber = pn
         if (sp.ack.isDuplicate(pn)) {
             c.duplicatesDropped++
             lastOutcome = OUTCOME_DUPLICATE
@@ -435,6 +446,17 @@ internal class PacketReceiver(
             c.leftAddressDropped++
             c.qlog?.packetDropped(type, pn, hv.packetEnd - headerStart(), "rejected", "left_address", now)
             lastOutcome = OUTCOME_LEFT_ADDRESS
+            return false
+        }
+        // a packet from a client address the server has no path for: the path is made here, before any frame (RFC 9000 section 8.2.2:
+        // a PATH_CHALLENGE that is processed "MUST" be answered, "on the network path where the PATH_CHALLENGE frame was received"),
+        // or the whole packet is dropped unprocessed and unacknowledged, as the network might have lost it (section 9.3: "If the
+        // recipient permits the migration"; section 9's shape for an address it refuses: dropped, no Stateless Reset, no close).
+        // Authenticated first, so no Stateless Reset hides behind it
+        if ((type == PacketType.OneRtt || type == PacketType.ZeroRtt) && !c.admitsPacketFrom(socket, from, pn, datagramLength)) {
+            c.qlog?.packetDropped(type, pn, hv.packetEnd - headerStart(), "rejected", c.lastRefusal, now)
+            c.pathRefusedForTest?.invoke(space, pn)
+            lastOutcome = OUTCOME_PATH_REFUSED
             return false
         }
         val pnLen = (data[headerStart()].toInt() and 0x03) + 1
@@ -568,8 +590,10 @@ internal class PacketReceiver(
         }
         if (type == PacketType.OneRtt) {
             c.finishPathResponses()
-            c.onPathPacket(socket, from, pn, !reader.probingOnly, datagramLength)
+            c.onPathPacket(socket, from, pn, !reader.probingOnly)
             c.onFirstOneRttFromClient()
+        } else if (type == PacketType.ZeroRtt) {
+            c.onEarlyPathPacket(socket, from)
         }
         return true
     }
@@ -746,6 +770,7 @@ internal class PacketReceiver(
                     ) {
                         if (!PacketHeaderCodec.parse(buf, off, b.bytes.size, c.localCid.length, hv)) break
                         processPacket(buf, b.from)
+                        if (c.pathOverflow != null) c.settlePathOverflow(null)
                         if (hv.packetEnd <=
                             off
                         ) {

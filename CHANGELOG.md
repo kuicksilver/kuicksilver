@@ -102,6 +102,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- QUIC: a server with four paths already could process a packet from a further client address and leave a PATH_CHALLENGE
+  in it unanswered (the path for its response was found only after the frames ran); the server now decides before the
+  frames whether such a packet gets a path, and refuses it unprocessed and unacknowledged when no path may give way, so
+  every challenge it processes is answered on its own path (RFC 9000 section 8.2.2: "MUST respond", "on the network path
+  where the PATH_CHALLENGE frame was received"). A refused address takes no glitch token and counts in
+  `newPathsRefused`.
 - QUIC: when a client moved to another IP during the handshake, the server took the acknowledgement of its flight sent to
   the old IP as the first RTT sample of the estimator it had just started over for the new one; packets sent to an
   address before its RTT estimator starts over now give no sample (RFC 9000 section 9.4: packets sent on the old path

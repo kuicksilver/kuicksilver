@@ -1,0 +1,203 @@
+// Copyright 2026 The Kuicksilver Authors
+// SPDX-License-Identifier: Apache-2.0
+package io.kuicksilver.quic.core
+
+import io.ktor.network.sockets.InetSocketAddress
+import io.kuicksilver.annotations.DelicateKuicksilverApi
+import io.kuicksilver.annotations.ExperimentalKuicksilverApi
+import io.kuicksilver.native.KslLoader
+import io.kuicksilver.quic.ConnectionCore
+import io.kuicksilver.quic.PathState
+import io.kuicksilver.quic.endpoint.EndpointPair
+import io.kuicksilver.quic.recovery.SpaceId
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * The server's gate for packets from new client addresses (`ConnectionCore.admitsPacketFrom`, RFC 9000 sections 8.2.2, 9, 9.3 and
+ * 21.9): the path is made before the packet's frames are processed, or the whole packet is refused unprocessed and unacknowledged.
+ */
+@OptIn(ExperimentalKuicksilverApi::class, DelicateKuicksilverApi::class)
+class MigrationBudgetTest {
+    @BeforeTest fun load() = KslLoader.ensureLoaded()
+
+    private val fifth = InetSocketAddress("10.0.3.5", 45000)
+
+    private fun connected(): Pair<EndpointPair, ConnectionCore> {
+        val p = EndpointPair()
+        val c = p.connect()
+        assertTrue(p.confirmed(c))
+        repeat(30) { p.step() }
+        return p to c
+    }
+
+    /** Three more paths on [s], validating and heard from just now: no slot can be freed for a probe. */
+    private fun fillWithValidations(s: ConnectionCore) {
+        for (k in 1..3) {
+            val x =
+                s.paths.add(
+                    s.paths.active.socket,
+                    InetSocketAddress("10.0.1.$k", 50000),
+                    s.config.congestionController(),
+                    s.config.newPathInitialRtt,
+                    evict = false,
+                    now = s.now,
+                )!!
+            s.startValidation(x)
+        }
+        assertEquals(4, s.paths.all.size)
+        assertTrue(
+            s.paths.all
+                .filter { it !== s.paths.active }
+                .all { it.state == PathState.Validating },
+        )
+    }
+
+    private fun send(
+        c: ConnectionCore,
+        bytes: Int = 100,
+    ) {
+        val id = c.openStream(true)
+        c.writeStream(id, ByteArray(bytes) { 0x41 }, 0, bytes, true)
+    }
+
+    /**
+     * T11, RFC 9000 section 8.2.2: "On receiving a PATH_CHALLENGE frame, an endpoint MUST respond", and "on the network path where the
+     * PATH_CHALLENGE frame was received". Four paths, the three besides the active one validating and heard from recently; a client
+     * probe with a PATH_CHALLENGE from a fifth address. In order (a number above the largest non-probing one: it could migrate), the
+     * oldest validation gives way (section 8.2.4) and the challenge is answered from there. Reordered (an older number: a probe), no
+     * slot may be freed, and the packet is refused whole: not processed, not acknowledged, no glitch token. Until 0.3.0 the packet was
+     * processed and acknowledged and its challenge left unanswered.
+     */
+    @Test fun aChallengeFromANewAddressIsAnsweredOrTheWholePacketIsDropped() {
+        val (p, c) = connected()
+        p.use { _ ->
+            val s = p.server.connections().single()
+            fillWithValidations(s)
+            p.clientListensOnSource = false
+            c.testInjectPathChallenges = 1
+            p.clientSource = fifth
+            p.step()
+            p.clientSource = p.clientAddr
+            val q = assertNotNull(s.paths.byRemote(s.paths.active.socket, fifth), "in order: a path for the challenge")
+            assertEquals(4, s.paths.all.size)
+            repeat(3) { p.step() }
+            assertTrue(p.sentElsewhere.any { it.first == fifth && it.second.size >= 1200 }, "the challenge is answered there")
+            assertEquals(0L, s.newPathsRefused)
+            assertTrue(q.state != PathState.Closed)
+        }
+        val (r, d) = connected()
+        r.use { _ ->
+            val s = r.server.connections().single()
+            fillWithValidations(s)
+            r.clientListensOnSource = false
+            d.testInjectPathChallenges = 1
+            val held = ArrayList<ByteArray>()
+            r.filterToServer = { _, bytes ->
+                held += bytes
+                false
+            }
+            r.step() // the probe leaves the client and is held back by the network
+            r.filterToServer = { _, _ -> true }
+            assertTrue(held.isNotEmpty())
+            send(d)
+            r.step() // a later, non-probing packet from the active address arrives first
+            val refused = ArrayList<Long>()
+            s.pathRefusedForTest = { space, pn ->
+                assertEquals(SpaceId.Application, space)
+                refused += pn
+            }
+            val glitches = s.stats.glitchTokensSpent
+            val responses = s.pathResponsesSentForTest
+            val received = s.stats.packetsReceived
+            for (b in held) r.feed(r.server, b, fifth)
+            assertEquals(received, s.stats.packetsReceived, "nothing of it was processed")
+            assertTrue(refused.isNotEmpty(), "the reordered probe is refused")
+            assertEquals(refused.size.toLong(), s.newPathsRefused)
+            assertNull(s.paths.byRemote(s.paths.active.socket, fifth), "no path for it")
+            for (pn in refused) {
+                assertFalse(
+                    s.loss
+                        .space(SpaceId.Application)
+                        .ack
+                        .isDuplicate(pn),
+                    "packet $pn is not recorded",
+                )
+            }
+            repeat(3) { r.step() }
+            assertFalse(r.sentElsewhere.any { it.first == fifth }, "nothing goes to the refused address")
+            assertEquals(responses, s.pathResponsesSentForTest, "no challenge was processed")
+            assertEquals(glitches, s.stats.glitchTokensSpent, "a refusal costs no glitch token")
+            assertNull(r.closed(s))
+        }
+    }
+
+    /**
+     * The gate makes the path before the frames, but which path gives way is decided after them, as before 0.3.0: a client whose NAT
+     * rebinds while it answers a validation sends the PATH_RESPONSE from its new address, and the path that response validates stays
+     * although it was the validation heard from longest ago when the packet arrived (RFC 9000 section 8.2.3: "A PATH_RESPONSE frame
+     * received on any network path validates the path on which the PATH_CHALLENGE was sent"); the next oldest validation gives way
+     * (section 8.2.4).
+     */
+    @Test fun aValidationTheSamePacketCompletesKeepsItsSlot() {
+        val (p, _) = connected()
+        p.use { _ ->
+            val s = p.server.connections().single()
+            val a = s.paths.active
+            val v =
+                (1..3).map { k ->
+                    s.paths
+                        .add(
+                            a.socket,
+                            InetSocketAddress("10.0.1.$k", 50000),
+                            s.config.congestionController(),
+                            s.config.newPathInitialRtt,
+                            evict = false,
+                            now = s.now,
+                        )!!
+                        .also {
+                            s.startValidation(it)
+                            it.lastReceivedAt = s.now - kotlin.time.Duration.parse("${10 - k}s")
+                        }
+                }
+            val oldest = v.first()
+            val data = s.newChallengeData(oldest)
+            val pn = s.largestNonProbingPn + 1
+            assertTrue(s.admitsPacketFrom(a.socket, fifth, pn, 1200), "a packet that could migrate: admitted beside the four")
+            assertEquals(5, s.paths.all.size, "one more only while its frames are read")
+            s.onPathResponse(data) // the packet's frames: it answers the oldest validation
+            assertEquals(PathState.Validated, oldest.state)
+            s.onPathPacket(a.socket, fifth, pn, nonProbing = true)
+            assertEquals(4, s.paths.all.size)
+            assertTrue(oldest in s.paths.all, "the validation the packet completed keeps its slot")
+            assertFalse(v[1] in s.paths.all, "the next oldest validation gave way")
+            assertNotNull(s.paths.byRemote(a.socket, fifth))
+            assertNull(s.pathOverflow)
+        }
+    }
+
+    /**
+     * A probe from a fifth address that carries no PATH_CHALLENGE (nothing owed on its path) while every validation was heard from
+     * recently is processed, and its address is ignored as before 0.3.0: the path the gate made for it goes again, the validations
+     * keep their slots.
+     */
+    @Test fun aProbeWithNothingToAnswerLeavesTheValidationsAlone() {
+        val (p, _) = connected()
+        p.use { _ ->
+            val s = p.server.connections().single()
+            fillWithValidations(s)
+            val before = s.paths.all.toList()
+            val pn = s.largestNonProbingPn + 1
+            assertTrue(s.admitsPacketFrom(s.paths.active.socket, fifth, pn, 1200))
+            s.onPathPacket(s.paths.active.socket, fifth, pn, nonProbing = false)
+            assertEquals(before, s.paths.all, "the validations stay")
+            assertNull(s.paths.byRemote(s.paths.active.socket, fifth))
+            assertNull(s.pathOverflow)
+        }
+    }
+}

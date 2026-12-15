@@ -290,10 +290,10 @@ class HandshakeRebindGapsTest {
                 s.rxDcidSeq = 0
                 s.activeDcidSeq = 0
                 a.lastRxDcidSeq = 0
-                s.onPathPacket(a.socket, old, 10, nonProbing = true, datagramBytes = 1200)
+                s.pathPacket(a.socket, old, 10, nonProbing = true, datagramBytes = 1200)
                 val q = assertNotNull(s.paths.byRemote(a.socket, old))
                 assertSame(q, s.paths.active, "the client's 1-RTT packet from the address the move left")
-                s.onPathPacket(a.socket, other, 11, nonProbing = true, datagramBytes = 1200)
+                s.pathPacket(a.socket, other, 11, nonProbing = true, datagramBytes = 1200)
                 assertSame(a, s.paths.active, "a newer one from the address the move went to")
                 assertSame(fb, s.handshakeFallback, "nothing validated that address yet")
                 if (holderGone) s.paths.remove(q) // given up before the deadline (a fifth address took its slot)
@@ -348,11 +348,11 @@ class HandshakeRebindGapsTest {
             a.lastRxDcidSeq = 0
             var pn = s.largestNonProbingPn + 10
             s.rxDcidSeq = 1
-            s.onPathPacket(a.socket, a.remote, pn++, nonProbing = false, datagramBytes = 1200)
+            s.pathPacket(a.socket, a.remote, pn++, nonProbing = false, datagramBytes = 1200)
             assertEquals(1, s.activeDcidSeq)
             val n = InetSocketAddress("10.0.0.9", 40009)
             s.rxDcidSeq = 1
-            s.onPathPacket(a.socket, n, pn, nonProbing = true, datagramBytes = 1200)
+            s.pathPacket(a.socket, n, pn, nonProbing = true, datagramBytes = 1200)
             val np = assertNotNull(s.paths.byRemote(a.socket, n))
             assertSame(a, s.paths.active, "$id also went to $old, where the client used sequence 0 only")
             assertNull(s.dcidFor(np))
@@ -389,11 +389,11 @@ class HandshakeRebindGapsTest {
             a.lastRxDcidSeq = 0
             var pn = s.largestNonProbingPn + 10
             s.rxDcidSeq = 1
-            s.onPathPacket(a.socket, a.remote, pn++, nonProbing = false, datagramBytes = 1200)
+            s.pathPacket(a.socket, a.remote, pn++, nonProbing = false, datagramBytes = 1200)
             assertEquals(1, s.activeDcidSeq)
             val n = InetSocketAddress("10.0.0.9", 40009)
             s.rxDcidSeq = 1
-            s.onPathPacket(a.socket, n, pn, nonProbing = true, datagramBytes = 1200)
+            s.pathPacket(a.socket, n, pn, nonProbing = true, datagramBytes = 1200)
             val np = assertNotNull(s.paths.byRemote(a.socket, n))
             assertSame(a, s.paths.active, "$id also went to $other, where the client used sequence 0 only")
             assertNull(s.dcidFor(np))

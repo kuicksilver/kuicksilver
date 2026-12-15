@@ -249,7 +249,7 @@ internal class FrameDispatcher(
     }
 
     override fun pathChallenge(data: Long) {
-        c.onPathChallenge(data, r.socket, r.from!!, r.datagramLength)
+        c.onPathChallenge(data, r.socket, r.from!!)
     }
 
     override fun pathResponse(data: Long) {

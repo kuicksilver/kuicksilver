@@ -908,6 +908,22 @@ public class ConnectionCore internal constructor(
     /** Server: authenticated packets dropped because they reached the original address after [leftOriginalAddress]. */
     internal var leftAddressDropped = 0L
 
+    /** Server: authenticated packets from a new client address dropped unprocessed because no path was made for it (`admitsPacketFrom`). */
+    internal var newPathsRefused = 0L
+
+    /** Why `admitsPacketFrom` refused last, the qlog `packet_dropped` reason: `path_limit` (no slot may be freed). */
+    internal var lastRefusal: String = io.kuicksilver.quic.core.REFUSED_PATH_LIMIT
+
+    /**
+     * Server: the path `admitsPacketFrom` made beside four others for the packet being processed, until one of them gives way once its
+     * frames were read (`settlePathOverflow`), and the rule the gate admitted it by.
+     */
+    internal var pathOverflow: io.kuicksilver.quic.core.Path? = null
+    internal var overflowCutoff: TimeMark = TimeMark.NEVER
+
+    /** Test hook: a packet of this space and number was refused by `admitsPacketFrom`. */
+    internal var pathRefusedForTest: ((io.kuicksilver.quic.recovery.SpaceId, Long) -> Unit)? = null
+
     /** Server: the endpoint's preferred address, advertised in the transport parameters (RFC 9000 section 9.6); null: none. */
     internal var preferredAddress: PreferredAddress? = null
 

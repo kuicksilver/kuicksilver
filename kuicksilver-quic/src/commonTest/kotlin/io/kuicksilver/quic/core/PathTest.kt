@@ -3662,11 +3662,11 @@ class PathTest {
             assertTrue(left >= 0)
             repeat(2) {
                 s.rxDcidSeq = left + 1
-                s.onPathPacket(a.socket, a.remote, 1_000_000L + it, true, 1200)
+                s.pathPacket(a.socket, a.remote, 1_000_000L + it, true, 1200)
             }
             assertTrue(a.waitsForPeerCid, "the client used another ID of ours there: the kept ID must not go there")
             s.rxDcidSeq = left
-            s.onPathPacket(a.socket, a.remote, 1_000_002L, true, 1200)
+            s.pathPacket(a.socket, a.remote, 1_000_002L, true, 1200)
             assertFalse(a.waitsForPeerCid, "the ID it used before: section 9.5's MAY")
         }
     }
