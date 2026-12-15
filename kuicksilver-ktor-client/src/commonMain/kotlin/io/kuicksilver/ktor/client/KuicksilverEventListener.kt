@@ -146,8 +146,8 @@ public abstract class KuicksilverEventListener {
      * [FamilyDns] are asked once per family (RFC 8305 section 3), often both at once; null when one lookup answers both (a
      * plain [Dns]). Each host and family is looked up once per request (again only after a lookup whose caller was cancelled),
      * so the h3/h1 race and a fallback share it.
-     * No lookup, and no event, for an address literal, a host with the form of an IPv4 address, or the addresses an HTTPS
-     * answer carried. [dnsEnd] follows once. May run concurrently with the call's other DNS events, on another thread.
+     * No lookup, and no event, for an address literal, a host with the form of an IPv4 address, `localhost` or a name
+     * under it (the loopback addresses, RFC 6761 section 6.3), or the addresses an HTTPS answer carried. [dnsEnd] follows once. May run concurrently with the call's other DNS events, on another thread.
      */
     public open fun dnsStart(
         request: HttpRequestData,

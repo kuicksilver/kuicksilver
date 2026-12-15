@@ -75,6 +75,14 @@ class ClientWebTransportTest {
                 val e = assertFailsWith<IllegalStateException> { c.webTransport("https://127.0.0.1:9/wt") }
                 assertEquals("no network", e.message)
             }
+            // HTTP/3 switched off is the answer first: the network is not read for a session that cannot run
+            testClient(Http3Discovery.H3Only, engine = {
+                network { networkId = { error("no network") } }
+                http3 { allowed = { false } }
+            }).use { c ->
+                val e = assertFailsWith<UnsupportedOperationException> { c.webTransport("https://127.0.0.1:9/wt") }
+                assertTrue("http3 { allowed }" in e.message.orEmpty(), "$e")
+            }
         }
 
     private class OtherEngine : HttpClientEngineBase("other") {
