@@ -543,6 +543,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   its frames follow: they are discarded like every late frame on a stream we reset (RFC 9113 section 5.4.2: a
   `RST_STREAM` is the last frame an endpoint sends on a stream). The peer's reset used to make the core forget that it
   had reset the stream, and the next frame on it was answered with `RST_STREAM` `STREAM_CLOSED`.
+- Ktor server, HTTP/2: a call cancelled before it answered (the server's stop past its grace period, a call the
+  application cancelled) resets its stream with `CANCEL` (RFC 9113 section 7), as HTTP/3 resets it with
+  `H3_REQUEST_CANCELLED`; it was reset with `INTERNAL_ERROR`, which now only a call that failed gets.
 
 ## [0.3.0-rc1] - 2026-12-08
 

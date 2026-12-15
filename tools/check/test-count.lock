@@ -4098,6 +4098,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2Respon
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2ResponseTest.headAnd304KeepTheApplicationsLengthAlone
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2ResponseTest.idleConnectionGetsGoAwayAndCloses
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2ResponseTest.largeBytesResponseGoesOutWhole
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2ResponseTest.negative_aCancelledCallIsResetWithCancel
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2ResponseTest.negative_bytesNotMatchingTheirLengthSendNoData
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2ResponseTest.negative_callWithoutAResponseResetsItsStream
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2ResponseTest.negative_clientGrantingNoWindowGetsItsStreamReset
