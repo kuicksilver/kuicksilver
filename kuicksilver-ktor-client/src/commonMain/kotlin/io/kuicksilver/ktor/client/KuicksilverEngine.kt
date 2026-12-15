@@ -472,8 +472,9 @@ internal class KuicksilverEngine(
                         }
                         step { altSvcUpdate {} } // a snapshot no request took (an expiry dropped on lookup)
                         step { migrationJob.cancel() } // the migrators end before their connections
-                        // the network follower's clears are not cancellable and touch the HTTP/3 sessions: they end first
-                        step { networkFollower?.join() }
+                        // the network follower's clears are not cancellable and touch the HTTP/3 sessions: they end first,
+                        // waited for a bounded time (a source that ignores cancellation, a blocking emitter, holds no close)
+                        step { joinNetworkFollower() }
                         // at the same time (the waits do not add up): what the HTTP/3 connections sent last (a failed call's
                         // reset) reaches the server before their close, within 1 s; a failure of that wait is its own (the
                         // endpoints below close whatever happened)
@@ -492,6 +493,24 @@ internal class KuicksilverEngine(
         // the leak sentinel's record of this engine (off in production: one read): it ends once the cleanup after close() ran
         val leak = LeakRegistry.open("client.engine")
         if (leak != 0L) cleanup.invokeOnCompletion { LeakRegistry.close(leak) }
+    }
+
+    /**
+     * Waits at most [FOLLOWER_JOIN_WAIT] for the cancelled network follower; one that does not end (its `networks` Flow
+     * ignores cancellation) is warned about and left: what it may still clear is mutex-guarded and finds the pools closed.
+     */
+    private suspend fun joinNetworkFollower() {
+        val follower = networkFollower ?: return
+        if (withTimeoutOrNull(FOLLOWER_JOIN_WAIT) { follower.join() } != null) return
+        runCatching {
+            if (events.logger.isEnabled(LogLevel.Warn)) {
+                events.logger.log(
+                    LogLevel.Warn,
+                    "the network source of http3 { migration } did not end within $FOLLOWER_JOIN_WAIT of close() (its Flow does " +
+                        "not take cancellation); the client closes without waiting for it",
+                )
+            }
+        }
     }
 
     /** Set by [close]: new calls fail at once, the ones already made finish before the cleanup runs. */
@@ -2349,6 +2368,9 @@ internal val MAX_HTTPS_RECORD_QUERY = 30.seconds
  * they go on without a known network and without waiting.
  */
 internal val FIRST_NETWORK_WAIT = kotlin.time.Duration.parse("200ms")
+
+/** How long the cleanup after close() waits for the cancelled network follower ([KuicksilverEngine.joinNetworkFollower]). */
+internal val FOLLOWER_JOIN_WAIT = kotlin.time.Duration.parse("2s")
 
 /**
  * Whether [host] may have HTTPS records to look up: no IP address, and no localhost name, which RFC 6761 section 6.3 has

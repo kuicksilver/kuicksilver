@@ -439,8 +439,9 @@ class ClientAltSvcTest {
         }
 
     /**
-     * The engine's cleanup waits for the network follower's clears (not cancellable) before it closes the HTTP/3
-     * connections and frees their sessions: a clear running into a freed session store crashed the process.
+     * The engine's cleanup waits for the network follower's clears (not cancellable, they touch the HTTP/3 sessions) before
+     * it closes the HTTP/3 connections, so no clear runs into a pool being closed. (The macosArm64 crash that showed the
+     * follower came from the order of initialization: the follower read the check's lock before its initializer ran.)
      */
     @Test
     fun negative_theCleanupWaitsForTheNetworkFollowersClears() =
@@ -470,6 +471,57 @@ class ClientAltSvcTest {
             assertEquals(null, kotlinx.coroutines.withTimeoutOrNull(300.milliseconds) { engine.cleanup.join() }, "waits for the clears")
             gate.complete(Unit)
             kotlinx.coroutines.withTimeout(10.seconds) { engine.cleanup.join() }
+        }
+
+    /**
+     * A network source that ignores cancellation (here it waits, not cancellable, after its first value) holds no client
+     * close: the cleanup waits for the follower a bounded time, warns, and goes on. Before, it waited for ever.
+     */
+    @Test
+    fun negative_aSourceThatIgnoresCancellationHoldsNoClose() =
+        clientTest {
+            val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val networks =
+                kotlinx.coroutines.flow.flow<Any?> {
+                    emit("wifi")
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { release.await() }
+                }
+            val migration =
+                object : Http3ConnectionMigration {
+                    override fun start(
+                        connection: io.kuicksilver.quic.QuicConnection,
+                        scope: kotlinx.coroutines.CoroutineScope,
+                    ) = error("no HTTP/3 connection in this test")
+
+                    override val networks = networks
+                }
+            val warned = kotlin.concurrent.atomics.AtomicReference("")
+            val log =
+                object : io.kuicksilver.quic.KuicksilverLogger {
+                    override fun isEnabled(level: io.kuicksilver.quic.LogLevel) = level >= io.kuicksilver.quic.LogLevel.Warn
+
+                    override fun log(
+                        level: io.kuicksilver.quic.LogLevel,
+                        message: String,
+                        cause: Throwable?,
+                    ) {
+                        if ("network source" in message) warned.store(message)
+                    }
+                }
+            try {
+                val c =
+                    testClient(Http3Discovery.Auto, engine = {
+                        http3 { this.migration = migration }
+                        observability { logger = log }
+                    })
+                val engine = c.engine as KuicksilverEngine
+                engine.followedNetworkUpdates.first { it >= 1 }
+                c.close()
+                kotlinx.coroutines.withTimeout(20.seconds) { engine.cleanup.join() }
+                assertTrue("did not end" in warned.load(), warned.load())
+            } finally {
+                release.complete(Unit)
+            }
         }
 
     /**
