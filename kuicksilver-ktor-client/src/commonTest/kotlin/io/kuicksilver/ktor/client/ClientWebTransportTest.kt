@@ -54,6 +54,29 @@ import kotlin.time.Duration.Companion.seconds
 class ClientWebTransportTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
+    /**
+     * A WebTransport session takes the host as a request does: one that platforms read differently is refused before any
+     * connection (the JDK reads `::ffff:010.0.0.1` as 10.0.0.1, the native stack refuses it), and the network is looked at
+     * first, a throwing `networkId` failing the session as it fails an HTTP/3 request.
+     */
+    @Test fun negative_aWebTransportSessionTakesTheHostAndTheNetworkAsARequestDoes() =
+        clientTest {
+            testClient(Http3Discovery.H3Only).use { c ->
+                for (host in listOf("0x7f.1", "010.0.0.1", "4294967296")) {
+                    val e = assertFailsWith<kotlinx.io.IOException>(host) { c.webTransport("https://$host:9/wt") }
+                    assertTrue("every platform reads alike" in e.message.orEmpty(), "$host: $e")
+                }
+                for (host in listOf("[::ffff:010.0.0.1]", "[::ffff:0127.0.0.1]")) {
+                    val e = assertFailsWith<kotlinx.io.IOException>(host) { c.webTransport("https://$host:9/wt") }
+                    assertTrue("is not an IP address" in e.message.orEmpty(), "$host: $e")
+                }
+            }
+            testClient(Http3Discovery.H3Only, engine = { network { networkId = { error("no network") } } }).use { c ->
+                val e = assertFailsWith<IllegalStateException> { c.webTransport("https://127.0.0.1:9/wt") }
+                assertEquals("no network", e.message)
+            }
+        }
+
     private class OtherEngine : HttpClientEngineBase("other") {
         override val config: HttpClientEngineConfig = HttpClientEngineConfig()
 

@@ -60,6 +60,10 @@ public suspend fun HttpClient.webTransport(
             ?: throw IllegalStateException("webTransport needs the Kuicksilver engine, not ${engine::class.simpleName}")
     val url = Url(urlString)
     require(url.protocol == URLProtocol.HTTPS) { "WebTransport needs an https URL, not ${url.protocol.name}" }
+    // as every request's route: a host platforms read differently goes nowhere, and the network is looked at first (a
+    // throwing networkId or AltSvcStore fails the session, as it fails an HTTP/3 request)
+    requireOneReading(url.host)
+    engine.checkNetwork()
     if (!engine.config.http3.enabled) {
         throw UnsupportedOperationException("WebTransport needs HTTP/3, which http3 { enabled = false } turns off")
     }

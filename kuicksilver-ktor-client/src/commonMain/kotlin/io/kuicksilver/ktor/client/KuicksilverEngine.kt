@@ -965,7 +965,7 @@ internal class KuicksilverEngine(
      * value came (requests wait for it until [firstNetworkDeadline], one deadline for all). Without either source the engine knows no network: null,
      * and nothing is compared.
      */
-    private suspend fun checkNetwork(): String? {
+    internal suspend fun checkNetwork(): String? {
         val networkId = config.network.networkId
         if (networkId == null) {
             if (followedNetworks == null) return null

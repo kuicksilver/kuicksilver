@@ -108,15 +108,15 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   first sender does not end within the connect timeout fails the call with `RequestBodyConsumedException`. Before, every
   streamed body's `417` was the call's answer over HTTP/3. A call cancelled while the first sender of a kept body (after
   a `417` or a coalesced `421`) was still being waited for left the application's channel open; it is cancelled now.
-- Ktor client: the proxy rules (loopback, `no_proxy` ranges, the SOCKS target) read a host the way the connect path does.
-  The client has one IP literal parser, ktor-network's dotted-decimal rules for IPv4 and ASCII hex groups without a sign
-  for IPv6, and a numeric host every platform reads alike (`127.1`) is the address the request's resolution answers for
-  it, and goes to a `socks5h` proxy as that address. A host that platforms read differently (`010.0.0.1`, `0x7f.1`,
-  `4294967296`, IPv6 text that is no literal) fails every request before any route, through a proxy too, as it already
-  failed directly. An IPv4-mapped host meets the IPv4 `no_proxy` entries, and WinINet's `<local>` takes a dot-less
-  number for no name. Before, a part with a leading zero counted as decimal to the `no_proxy` ranges, `127.1` was not
-  loopback to them, the SOCKS target took `+1` for a number, and an https request through a proxy sent such a host on
-  unchanged for the proxy to read its own way.
+- Ktor client: the proxy rules (loopback, `no_proxy` ranges, the SOCKS target) read a host the way the connect path
+  does. The client has one IP literal parser, ktor-network's dotted-decimal rules for IPv4 and ASCII hex groups without
+  a sign for IPv6, and a numeric host every platform reads alike (`127.1`) is the address the request's resolution
+  answers for it, and goes to a `socks5h` proxy as that address. A host that platforms read differently (`010.0.0.1`,
+  `0x7f.1`, `4294967296`, IPv6 text that is no literal) fails every request and WebTransport session before any route,
+  through a proxy too, as it already failed directly. An IPv4-mapped host meets the IPv4 `no_proxy` entries, and
+  WinINet's `<local>` takes a dot-less number for no name. Before, a part with a leading zero counted as decimal to the
+  `no_proxy` ranges, `127.1` was not loopback to them, the SOCKS target took `+1` for a number, and an https request
+  through a proxy sent such a host on unchanged for the proxy to read its own way.
 - Ktor client: one clock for every expiry and backoff. The broken-alternative marks (an HTTP/3 alternative avoided
   after it failed while HTTP/1.1 worked), the resumption backoff after `ServerConnectionIdChanged`, the
   HTTP_1_1_REQUIRED routes, and the TTLs of the HTTPS records, the NAT64 prefix, the proxy answers and a WPAD detection
@@ -130,11 +130,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   caches a monotonic clock that stops in deep sleep on Android and iOS. The three backoffs share one schedule (5 minutes
   doubling to 2 days); the HTTP_1_1_REQUIRED routes, the proxy answers and a failed WPAD detection are now forgotten on
   a network change as the other backoffs are, and a proxy lookup, WPAD detection or name lookup still running across the
-  change is neither joined by later requests nor kept. Every request now looks at the network first (before, a TCP-only or
-  proxied one did not); there a `networkId` or `AltSvcStore` that throws fails no request but is logged once per 5
-  minutes, and with the networks `http3 { migration }` follows the first request may wait up to 200 ms for the first
-  network after the engine starts, as HTTP/3 requests already did. The Alt-Svc `ma` freshness stays on the wall clock,
-  which a stored entry needs across restarts.
+  change is neither joined by later requests nor kept. Every request and WebTransport session now looks at the network
+  first (before, a TCP-only or proxied request and a WebTransport session did not); for a TCP-only or proxied request a
+  `networkId` or `AltSvcStore` that throws fails no request but is logged once per 5 minutes (an HTTP/3 request and a
+  WebTransport session fail on it, as HTTP/3 requests already did), and with the networks `http3 { migration }` follows
+  the first request may wait up to 200 ms for the first network after the engine starts, as HTTP/3 requests already did.
+  The Alt-Svc `ma` freshness stays on the wall clock, which a stored entry needs across restarts.
 - HTTP/2 and HTTP/3: `:scheme` is now compared case-insensitively (RFC 3986 section 3.1) and reaches the application in
   lowercase, so a request with `:scheme` `HTTPS` or `Http` gets the same `:authority` rules as `https` (no userinfo, an
   authority required); before, only the lowercase spelling did, and the userinfo could reach Ktor's `Host`. A `host`
