@@ -271,6 +271,64 @@ class ClientPoolTest {
             }
         }
 
+    /**
+     * An app's [AltSvcStore] that throws while the network is recorded loses no network change: the proxy answers kept on the
+     * old network are still forgotten, a later change is still seen, and the store is brought up to date once it works.
+     */
+    @Test fun negative_aThrowingAltSvcStoreLosesNoNetworkChange() =
+        clientTest {
+            val (server, port) = testServer { routing { get("/") { call.respondText("ok") } } }
+            try {
+                var network = "wifi"
+                var storeThrows = true
+                val inner = InMemoryAltSvcStore()
+                val store =
+                    object : AltSvcStore by inner {
+                        override var networkId: String?
+                            get() = inner.networkId
+                            set(value) {
+                                if (storeThrows) error("store unavailable")
+                                inner.networkId = value
+                            }
+
+                        override fun clearNonPersistent() {
+                            if (storeThrows) error("store unavailable")
+                            inner.clearNonPersistent()
+                        }
+                    }
+                val calls = kotlin.concurrent.atomics.AtomicInt(0)
+                testClient(engine = {
+                    network { networkId = { network } }
+                    http3 { altSvcStore = store }
+                    proxies {
+                        resolver =
+                            ProxyResolver {
+                                calls.addAndFetch(1)
+                                null
+                            }
+                    }
+                }).use { c ->
+                    val url = "https://127.0.0.1:$port/"
+                    repeat(2) { assertEquals("ok", c.get(url).bodyAsText()) }
+                    assertEquals(1, calls.load())
+                    network = "cellular"
+                    assertEquals("ok", c.get(url).bodyAsText())
+                    assertEquals(2, calls.load(), "the change is seen although the store threw")
+                    assertEquals("ok", c.get(url).bodyAsText())
+                    assertEquals(2, calls.load(), "one change, cleared once")
+                    network = "ethernet"
+                    assertEquals("ok", c.get(url).bodyAsText())
+                    assertEquals(3, calls.load(), "a later change is seen too")
+                    storeThrows = false
+                    assertEquals("ok", c.get(url).bodyAsText())
+                    assertEquals("ethernet", inner.networkId, "the store catches up once it works")
+                    assertEquals(3, calls.load())
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
     /** The proxy answers kept are forgotten on a network change (a PAC script may answer otherwise there). */
     @Test fun aNetworkChangeForgetsTheProxyAnswers() =
         clientTest {

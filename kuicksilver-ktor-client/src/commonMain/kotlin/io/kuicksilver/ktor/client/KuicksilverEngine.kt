@@ -370,6 +370,14 @@ internal class KuicksilverEngine(
     private var lastNetwork: String? = null
     private var networkSeen = false
 
+    /**
+     * The [AltSvcStore] has not yet taken the last network [checkNetwork] saw (its `clearNonPersistent` or `networkId`
+     * threw): the next check tries again. [storeCompares]: it still is to be compared with the store's network (the first one
+     * seen, from `networkId`), not cleared outright.
+     */
+    private var storeBehind = false
+    private var storeCompares = false
+
     /** The cleanup that runs once every request finished after [close]; internal so a test can wait for it. */
     internal val cleanup: Job
 
@@ -853,8 +861,10 @@ internal class KuicksilverEngine(
     /**
      * [checkNetwork] at the start of every request (before 0.3.0 final only the HTTP/3 paths and the HTTPS record upgrade
      * looked at the network; a TCP-only or proxied request, CONNECT-UDP included, did not): a throwing `networkId` or
-     * [AltSvcStore] fails no request here; it is logged (Warn, at most once per 5 minutes) and what the engine keeps per
-     * network stays as it was. The HTTP/3 paths check again and fail on such a throw, as before. With the networks `http3 { migration }`
+     * [AltSvcStore] fails no request here; it is logged (Warn, at most once per 5 minutes). A throwing `networkId` leaves what
+     * the engine keeps per network as it was (no network was read); a throwing store still lets a change clear what the engine
+     * keeps itself, and the store is brought up to date at the next check. The HTTP/3 paths check again and fail on such a
+     * throw, as before. With the networks `http3 { migration }`
      * follows, the first request waits for the first network at most [FIRST_NETWORK_WAIT] after the engine started, as
      * every HTTP/3 request does.
      */
@@ -970,39 +980,49 @@ internal class KuicksilverEngine(
             if (!followedNetworkKnown) return null
         }
         var changed = false
-        val network =
-            altSvcUpdate {
+        try {
+            return altSvcUpdate {
                 val fromNetworkId = networkId != null
                 val id = if (networkId != null) networkId() else followedNetwork
+                // what the engine keeps itself is settled first: an app's store that throws below loses no change
                 if (networkSeen) {
                     if (id != lastNetwork) {
                         brokenAltSvc.onNetworkChanged()
-                        altSvc.onNetworkChanged(config.http3.expert.clearAltSvcOnNetworkChange)
                         changed = true
+                        storeBehind = true
+                        storeCompares = false
                     }
-                } else if (!fromNetworkId || id != altSvc.network) {
+                } else {
                     // learned on another network, on one nobody recorded, or before the followed source said which one
                     // (RFC 7838 section 3.1: "cached alternative services will be cleared when the client detects a network
                     // change"); the HTTPS records kept meanwhile go too
-                    altSvc.onNetworkChanged(config.http3.expert.clearAltSvcOnNetworkChange)
                     changed = !fromNetworkId
+                    storeBehind = true
+                    storeCompares = fromNetworkId
                 }
                 networkSeen = true
                 lastNetwork = id
-                if (fromNetworkId) altSvc.network = id
+                if (storeBehind) {
+                    if (!storeCompares || id != altSvc.network) {
+                        altSvc.onNetworkChanged(config.http3.expert.clearAltSvcOnNetworkChange)
+                    }
+                    if (fromNetworkId) altSvc.network = id
+                    storeBehind = false
+                }
                 id
             }
-        if (changed) {
-            h3.clearResumptionBackoff(null) // the backoff and the tickets stored during it
-            h1.h2Refused.onNetworkChanged()
-            proxies.onNetworkChanged() // the answers (a PAC script's included) and a WPAD detection that found nothing
-            httpsRecords?.onNetworkChanged()
-            Nat64.system.reset() // RFC 7050 section 3: the new network's Pref64::/n is discovered when needed
-            @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
-            io.kuicksilver.ktor.network
-                .clearLookupCache() // the old network's resolver answered those
+        } finally {
+            if (changed) {
+                h3.clearResumptionBackoff(null) // the backoff and the tickets stored during it
+                h1.h2Refused.onNetworkChanged()
+                proxies.onNetworkChanged() // the answers (a PAC script's included) and a WPAD detection that found nothing
+                httpsRecords?.onNetworkChanged()
+                Nat64.system.reset() // RFC 7050 section 3: the new network's Pref64::/n is discovered when needed
+                @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+                io.kuicksilver.ktor.network
+                    .clearLookupCache() // the old network's resolver answered those
+            }
         }
-        return network
     }
 
     /** One received ALTSVC frame waiting to be learned: [seq] orders it among all frames of this engine. */
