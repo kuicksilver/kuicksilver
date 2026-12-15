@@ -5688,6 +5688,10 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.NativeLeakTest.negative
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.NativeLeakTest.negative_zeroRttKeysDroppedOnTheirTimer
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.NativeLeakTest.negative_zeroRttRejected
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.NativeLeakTest.zeroRttAccepted
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathBoundTest.aClosedClientPathWithPacketsInFlightRetiresItsController
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathBoundTest.aPeerChurningAddressesKeepsAtMostEightControllers
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathBoundTest.aRetiredControllerIsReleasedOnceNothingIsInFlight
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathBoundTest.abandonedPacketsAreSentAgainOnTheActivePathWithoutACongestionSignal
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathGapsTest.negative_aClientChangingItsIdOnTheActivePathIsWhatOtherPathsCompareWith
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathGapsTest.negative_aFailedPathHasNoChallengePending
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathGapsTest.negative_aFallbackNeverTakesTheCurrentIdWithoutSeeingTheClientUseIt
@@ -6508,6 +6512,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.GroupTableTest.nega
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.GroupTableTest.pairsGetDenseIdsInFirstSeenOrderByKeyAndIdentity
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.LossDetectionTest.aBurstsRecordsHalveForEachIdlePeriodDownToTwo
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.LossDetectionTest.aDiscardedSpaceKeepsNoRecords
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.LossDetectionTest.aForgottenControllerLeavesTheLostRecords
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.LossDetectionTest.aListenerHoldingRoomIsToldWhenTheSpaceSettlesIdle
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.LossDetectionTest.aLostPacketAcknowledgedLaterIsASpuriousLoss
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.LossDetectionTest.aLostPacketNeverAcknowledgedSettlesAfterThePersistentCongestionPeriod
@@ -6515,6 +6520,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.LossDetectionTest.a
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.LossDetectionTest.aSpaceEmptiedBeforeAnRttSampleWaitsThreeInitialPtos
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.LossDetectionTest.aSpaceThatSendsAgainWithinThePeriodKeepsItsRecords
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.LossDetectionTest.aTimeThresholdLossAcknowledgedLaterIsSpuriousToo
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.LossDetectionTest.abandonedPacketsLeaveWithoutALossOrACongestionEvent
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.LossDetectionTest.ackOfOldestPacketIsSublinear
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.LossDetectionTest.ackOfTombstoneRangeIsSublinear
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.LossDetectionTest.ackOnlyPacketsNotStored

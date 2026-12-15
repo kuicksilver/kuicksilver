@@ -63,7 +63,12 @@ public interface CongestionController {
     /** The path's datagram size changed to [maxDatagramSize] bytes (PMTUD, RFC 9000 section 14); windows counted in datagrams follow it. */
     public fun onMtuUpdate(maxDatagramSize: Int)
 
-    /** Packets of a discarded packet number space leave the in-flight count without a congestion event (RFC 9002 section 6.4). */
+    /**
+     * Packets leave the in-flight count without a congestion event (RFC 9002 section 6.4): those of a discarded packet number space,
+     * and those of a controller whose path is gone once the connection keeps too many such controllers (their packets are
+     * abandoned and their frames sent again on the active path). A controller that keeps external state (metrics) sees them as
+     * discarded, not lost, and is not called again after an abandonment.
+     */
     public fun onDiscarded(bytes: Int)
 
     /** Congestion window in bytes. */

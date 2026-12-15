@@ -500,8 +500,28 @@ internal class Paths(
         b: TimeMark,
     ): Boolean = a != TimeMark.NEVER && (b == TimeMark.NEVER || a > b)
 
+    /**
+     * Controllers of removed paths and of paths whose IP changed (`resetForNewIp`), oldest first, while packets they counted may
+     * still be in flight: null until the first. `ConnectionCore.settleRetired` releases them, and abandons the oldest one's
+     * packets past `QuicLimits.retiredControllers`.
+     */
+    var retired: ArrayList<io.kuicksilver.quic.CongestionController>? = null
+
+    /** [cc] stops being a path's current controller (a removal, a reset): kept while its packets may be in flight. */
+    fun retire(cc: io.kuicksilver.quic.CongestionController) {
+        val r = retired ?: ArrayList<io.kuicksilver.quic.CongestionController>(4).also { retired = it }
+        for (i in 0 until r.size) if (r[i] === cc) return
+        r += cc
+    }
+
+    /** Whether [cc] is the controller of a path of [all]. */
+    fun isLive(cc: io.kuicksilver.quic.CongestionController): Boolean {
+        for (i in 0 until all.size) if (all[i].cc === cc) return true
+        return false
+    }
+
     fun remove(p: Path) {
-        all.remove(p)
+        if (all.remove(p)) retire(p.cc)
         p.state = PathState.Closed
         dropResponses { it === p }
         if (p.owner === this) {

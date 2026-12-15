@@ -1017,6 +1017,55 @@ class LossDetectionTest {
         assertEquals(2 * 1200L, ld.bytesInFlight, "packets 20 and 21 only")
     }
 
+    /**
+     * Abandonment of a retired controller's packets (RFC 9002 section 6.4's model: out of flight without a congestion signal): they
+     * leave the history and the bytes in flight, the dying controller alone is told ([LossListener.onDiscarded]); no loss, no
+     * congestion event, no lost-packet record, nothing for the other controller. A later ACK for an abandoned number is ignored: no
+     * error (it was sent), no RTT sample, no acknowledgement reported.
+     */
+    @Test fun abandonedPacketsLeaveWithoutALossOrACongestionEvent() {
+        val (ld, l) = ld()
+        ld.handshakeConfirmed = true
+        ld.peerAddressValidated = true
+        val dying = io.kuicksilver.quic.NewReno()
+        val live = io.kuicksilver.quic.NewReno()
+        for (pn in 0L..3L) send(ld, SpaceId.Application, pn, t0, size = 1000, pathId = 1, cc = dying)
+        for (pn in 4L..5L) send(ld, SpaceId.Application, pn, t0, size = 1200, pathId = 0, cc = live)
+        send(ld, SpaceId.Handshake, 0L, t0, size = 500, pathId = 1, cc = dying)
+        val seen = ArrayList<String>()
+        val n = ld.abandon(dying, t0 + 1.milliseconds) { space, p -> seen += "$space:${p.pn}" }
+        assertEquals(5, n)
+        assertEquals(listOf("Handshake:0", "Application:0", "Application:1", "Application:2", "Application:3"), seen)
+        assertEquals(2 * 1200L, ld.bytesInFlight, "only the live controller's packets stay in flight")
+        assertTrue(l.discarded.all { it.first === dying }, "the dying controller alone is told")
+        assertEquals(4500, l.discarded.sumOf { it.second })
+        assertTrue(l.lost.isEmpty() && l.events.isEmpty() && l.lossByCc.isEmpty(), "no loss and no congestion event: ${l.events}")
+        assertEquals(2, ld.space(SpaceId.Application).ackElicitingInFlight)
+        assertEquals(0, ld.space(SpaceId.Handshake).ackElicitingInFlight)
+        assertTrue(ld.controllersForTest().none { it === dying }, "nothing refers to the dying controller")
+        ld.onAck(SpaceId.Application, ack(0L to 3L), t0 + 50.milliseconds)
+        assertTrue(l.acked.isEmpty(), "an ACK of abandoned numbers acknowledges nothing")
+        assertEquals(0, l.rttSamples, "and gives no RTT sample")
+        assertEquals(2 * 1200L, ld.bytesInFlight)
+    }
+
+    /** A lost-packet record of a released controller no longer refers to it ([LossDetection.forget]), its spurious loss still counts. */
+    @Test fun aForgottenControllerLeavesTheLostRecords() {
+        val (ld, l) = ld()
+        ld.handshakeConfirmed = true
+        ld.peerAddressValidated = true
+        val gone = io.kuicksilver.quic.NewReno()
+        for (pn in 0L..2L) send(ld, SpaceId.Application, pn, t0, pathId = 1, cc = gone)
+        for (pn in 3L..5L) send(ld, SpaceId.Application, pn, t0 + 1.milliseconds)
+        ld.onAck(SpaceId.Application, ack(5L to 5L), t0 + 50.milliseconds)
+        assertEquals(listOf(0L, 1L, 2L), l.lost)
+        assertTrue(ld.controllersForTest().any { it === gone })
+        ld.forget(gone)
+        assertTrue(ld.controllersForTest().none { it === gone })
+        ld.onAck(SpaceId.Application, ack(5L to 5L, 0L to 0L), t0 + 60.milliseconds)
+        assertEquals(listOf(0L), l.spurious, "the record still finds a spurious loss")
+    }
+
     /** A controller's packets far apart in the lost ones (12 controllers taking turns) still make one event with all their bytes. */
     @Test fun lossesOfControllersTakingTurnsAreSummedPerController() {
         val (ld, l) = ld()

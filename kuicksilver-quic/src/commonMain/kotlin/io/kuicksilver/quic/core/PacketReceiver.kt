@@ -198,6 +198,7 @@ internal class PacketReceiver(
             val ok = processPacket(data, from)
             // a path made beside four for this packet gets its slot even when its frames did not all run (an error, a refusal)
             if (c.pathOverflow != null) c.settlePathOverflow(null)
+            c.settleRetired()
             if (c.state == ConnectionState.Closed) return // ended by this packet (a switched server SCID): nothing more to read
             if (first == FIRST_NONE) {
                 // a duplicate (or a packet from the address the connection left) was decrypted: the check may be skipped
@@ -771,6 +772,7 @@ internal class PacketReceiver(
                         if (!PacketHeaderCodec.parse(buf, off, b.bytes.size, c.localCid.length, hv)) break
                         processPacket(buf, b.from)
                         if (c.pathOverflow != null) c.settlePathOverflow(null)
+                        c.settleRetired()
                         if (hv.packetEnd <=
                             off
                         ) {

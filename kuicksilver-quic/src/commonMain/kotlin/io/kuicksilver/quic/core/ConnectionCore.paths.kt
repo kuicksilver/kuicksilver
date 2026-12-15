@@ -365,6 +365,7 @@ private fun ConnectionCore.resetForNewIp(
     old: InetSocketAddress,
 ) {
     if (sameIp(old, p.remote)) return
+    paths.retire(p.cc) // what it counted stays with it until acknowledged, lost or abandoned ([settleRetired])
     p.cc = config.congestionController()
     p.pacer =
         io.kuicksilver.quic.recovery
@@ -1969,4 +1970,42 @@ internal fun ConnectionCore.dropHandshakeCandidate() {
 
 private fun ConnectionCore.onRestored() {
     qlog?.metricsUpdated(stats, now)
+}
+
+/**
+ * The retired controllers ([Paths.retired]) are settled, outside every walk of loss detection over its sent lists ([LossDetection.busy]):
+ * after each packet received, each run of the timers, before each send and after an application's `closePath`. A controller that is a
+ * path's again stays a path's; a built-in one with nothing in flight is let go, and so is every one once no packet is stored at all; an
+ * application's controller is not trusted for its count and waits. Past `QuicLimits.retiredControllers` the oldest one's packets are
+ * abandoned ([LossDetection.abandon], [requeueAbandoned]): with the four paths, at most eight controllers are referenced at all, so
+ * neither memory nor the work of one loss detection grows with the addresses a peer used (RFC 9002 section 7: per-path congestion
+ * control; RFC 9000 section 9.4: the old path's packets "MUST NOT contribute" to the new path's, which an abandonment never does).
+ */
+internal fun ConnectionCore.settleRetired() {
+    val r = paths.retired ?: return
+    if (r.isEmpty() || loss.busy) return
+    if (loss.storesNothing()) {
+        for (i in 0 until r.size) loss.forget(r[i])
+        r.clear()
+        return
+    }
+    var i = 0
+    while (i < r.size) {
+        val cc = r[i]
+        if (paths.isLive(cc)) {
+            r.removeAt(i)
+        } else if (cc.bytesInFlight == 0L &&
+            (cc is io.kuicksilver.quic.NewReno || cc is io.kuicksilver.quic.Cubic || cc is io.kuicksilver.quic.Bbr)
+        ) {
+            loss.forget(cc)
+            r.removeAt(i)
+        } else {
+            i++
+        }
+    }
+    while (r.size > config.limits.retiredControllers) {
+        val cc = r.removeAt(0)
+        loss.abandon(cc, now) { space, p -> requeueAbandoned(space, p) }
+        loss.forget(cc)
+    }
 }

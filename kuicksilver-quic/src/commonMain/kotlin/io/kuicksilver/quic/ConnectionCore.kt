@@ -64,6 +64,7 @@ import io.kuicksilver.quic.core.runDueTimers
 import io.kuicksilver.quic.core.runsPmtud
 import io.kuicksilver.quic.core.serverWithKeys
 import io.kuicksilver.quic.core.setMtu
+import io.kuicksilver.quic.core.settleRetired
 import io.kuicksilver.quic.core.startValidation
 import io.kuicksilver.quic.core.switchPath
 import io.kuicksilver.quic.flow.RecvFlowController
@@ -911,6 +912,9 @@ public class ConnectionCore internal constructor(
     /** Server: authenticated packets from a new client address dropped unprocessed because no path was made for it (`admitsPacketFrom`). */
     internal var newPathsRefused = 0L
 
+    /** Packets whose controller was retired past `QuicLimits.retiredControllers`: out of flight, their frames queued again. */
+    internal var packetsAbandoned = 0L
+
     /** Why `admitsPacketFrom` refused last, the qlog `packet_dropped` reason: `path_limit` (no slot may be freed). */
     internal var lastRefusal: String = io.kuicksilver.quic.core.REFUSED_PATH_LIMIT
 
@@ -1182,6 +1186,7 @@ public class ConnectionCore internal constructor(
         // last receiving and processing a packet") and keep it; onTimeout closes it. NEVER while closing: the close goes out
         if (idleDeadline() <= now) return 0
         this.now = now
+        settleRetired()
         // a reverted path with no connection ID of the peer it may use: nothing can go out (RFC 9000 sections 9.3, 9.5)
         if (paths.active.waitsForPeerCid) return 0
         if (tlsDirty) {
@@ -1220,6 +1225,7 @@ public class ConnectionCore internal constructor(
      */
     public fun onTimeout(now: TimeMark) {
         runDueTimers(now)
+        settleRetired()
     }
 
     /**
@@ -1550,6 +1556,7 @@ public class ConnectionCore internal constructor(
             releasePathCid(it)
         }
         forgetSocketIfUnused(p.socket)
+        settleRetired()
     }
 
     /** Glitch tokens spent per frame type (index 31 for anything above; 0 for an undecryptable packet, 1 for a PING flood), for diagnostics. */

@@ -557,6 +557,15 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   `RST_STREAM` is the last frame an endpoint sends on a stream). The peer's reset used to make the core forget that it
   had reset the stream, and the next frame on it was answered with `RST_STREAM` `STREAM_CLOSED`.
 
+### Security
+
+- QUIC: the congestion controllers of a connection's removed paths are bounded: a controller outlives its path only
+  while its packets may still be acknowledged, at most four of them (with the four paths, at most eight referenced at
+  all), and past that the oldest one's packets leave the in-flight accounting without a congestion signal and their
+  frames are sent again on the active path (RFC 9002 sections 6.4 and 7). Before, a peer that used many addresses kept
+  a controller, and the work of each loss detection, per address for as long as the packets sent there stayed
+  unacknowledged. qlog writes such packets as `packet_lost` with the reason `path_abandoned`.
+
 ## [0.3.0-rc1] - 2026-12-08
 
 ### Added
