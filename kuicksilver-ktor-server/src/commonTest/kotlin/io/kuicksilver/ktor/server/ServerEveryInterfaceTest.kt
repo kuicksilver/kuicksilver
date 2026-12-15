@@ -85,17 +85,17 @@ class ServerEveryInterfaceTest {
         }
 
     /** Whether this host has an IPv6 loopback to bind (TCP and UDP on `::1`), asked of the platform's own sockets. */
-    private suspend fun ipv6Loopback(): Boolean =
+    private fun ipv6LoopbackAvailable(): Boolean =
         io.kuicksilver.ktor.server
-            .ipv6Loopback(udp = true)
+            .ipv6LoopbackAvailable(udp = true)
 
     /**
      * After a test's IPv4 part: on a host without an IPv6 loopback (the platform's own probe, never the engine's
      * `ipv6Bindable()`, whose answer is the subject) the IPv6 part did not run, and the test is reported skipped rather
      * than passed. Gating on the engine's own answer let an engine that stopped binding `::` pass with IPv4 alone.
      */
-    private suspend fun skipWithoutIpv6() {
-        if (!ipv6Loopback()) {
+    private fun skipWithoutIpv6() {
+        if (!ipv6LoopbackAvailable()) {
             io.kuicksilver.ktor.server.contract
                 .skipTest("no IPv6 loopback on this host: the IPv6 part did not run")
         }
@@ -122,7 +122,7 @@ class ServerEveryInterfaceTest {
                     port = 0
                 }
             }) { port, token ->
-                val hosts = if (ipv6Loopback()) listOf("127.0.0.1", "[::1]") else listOf("127.0.0.1")
+                val hosts = if (ipv6LoopbackAvailable()) listOf("127.0.0.1", "[::1]") else listOf("127.0.0.1")
                 for (host in hosts) {
                     client(null).use { c ->
                         val r = c.get("https://$host:$port/")
@@ -144,7 +144,7 @@ class ServerEveryInterfaceTest {
                 plainConnector { port = 0 }
                 http3 { enabled = false }
             }) { port, token ->
-                val hosts = if (ipv6Loopback()) listOf("127.0.0.1", "[::1]") else listOf("127.0.0.1")
+                val hosts = if (ipv6LoopbackAvailable()) listOf("127.0.0.1", "[::1]") else listOf("127.0.0.1")
                 for (host in hosts) {
                     client(null).use { c ->
                         assertEquals("HTTP/1.1", body(c.get("http://$host:$port/").bodyAsText(), token), host)
@@ -171,13 +171,13 @@ class ServerEveryInterfaceTest {
                 val v6 = listOf("::1", "::1", "::1", "::1")
                 client(null).use { c ->
                     assertEquals(v4, addresses(c, "https://127.0.0.1:$port/addresses", token), "HTTP/2")
-                    if (ipv6Loopback()) assertEquals(v6, addresses(c, "https://[::1]:$port/addresses", token), "HTTP/2")
+                    if (ipv6LoopbackAvailable()) assertEquals(v6, addresses(c, "https://[::1]:$port/addresses", token), "HTTP/2")
                 }
                 // HTTP/3: the local address is the one the client sent to, as the accelerated UDP socket reports it on the
                 // JVM and Native alike (IP_PKTINFO / IPV6_PKTINFO, unmapped), never the wildcard the socket is bound to
                 client(Http3Discovery.H3Only).use { c ->
                     assertEquals(v4, addresses(c, "https://127.0.0.1:$port/addresses", token), "HTTP/3")
-                    if (ipv6Loopback()) assertEquals(v6, addresses(c, "https://[::1]:$port/addresses", token), "HTTP/3")
+                    if (ipv6LoopbackAvailable()) assertEquals(v6, addresses(c, "https://[::1]:$port/addresses", token), "HTTP/3")
                 }
             }
             skipWithoutIpv6()
@@ -195,7 +195,7 @@ class ServerEveryInterfaceTest {
                         listOf("127.0.0.1", "127.0.0.1", "127.0.0.1", "127.0.0.1"),
                         addresses(c, "http://127.0.0.1:$port/addresses", token),
                     )
-                    if (ipv6Loopback()) {
+                    if (ipv6LoopbackAvailable()) {
                         assertEquals(listOf("::1", "::1", "::1", "::1"), addresses(c, "http://[::1]:$port/addresses", token))
                     }
                 }
@@ -270,7 +270,7 @@ class ServerEveryInterfaceTest {
             if (!datagramIoSplitSupportedForTest()) {
                 // the split needs an IPv6 socket on `::` next to the IPv4 one: every platform with the accelerated socket
                 // (all of them, quicServerExpected) opens it where the host has IPv6, so only a host without IPv6 skips
-                if (quicServerExpected && ipv6Loopback()) fail("the accelerated socket cannot open a wildcard as two sockets")
+                if (quicServerExpected && ipv6LoopbackAvailable()) fail("the accelerated socket cannot open a wildcard as two sockets")
                 return@h3ServerTest io.kuicksilver.ktor.server.contract
                     .skipTest("no split UDP socket on this host (no IPv6)")
             }
@@ -328,7 +328,7 @@ class ServerEveryInterfaceTest {
                         port = 0
                     }
                 }) { port, token ->
-                    val hosts = if (ipv6Loopback()) listOf("127.0.0.1", "[::1]") else listOf("127.0.0.1")
+                    val hosts = if (ipv6LoopbackAvailable()) listOf("127.0.0.1", "[::1]") else listOf("127.0.0.1")
                     for (host in hosts) {
                         client(Http3Discovery.H3Only).use { c ->
                             assertEquals("HTTP/3", body(c.get("https://$host:$port/").bodyAsText(), token), host)

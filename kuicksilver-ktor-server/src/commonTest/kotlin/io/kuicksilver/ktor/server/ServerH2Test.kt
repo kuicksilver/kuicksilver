@@ -267,7 +267,7 @@ class ServerH2Test {
     @Test fun serverHostWithoutAuthorityIsBracketedIpv6() =
         serverTest {
             // the host is asked, not the server: its start failing is this test's failure
-            if (!ipv6Loopback()) {
+            if (!ipv6LoopbackAvailable()) {
                 return@serverTest io.kuicksilver.ktor.server.contract
                     .skipTest("needs an IPv6 loopback")
             }

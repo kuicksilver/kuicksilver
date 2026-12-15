@@ -8,7 +8,7 @@ import platform.posix.AF_INET6
  * The operating system's own sockets, bound to the literal `::1` (no name lookup; neither Kuicksilver's sockets nor
  * ktor-network's, which bind the wildcard `::` for an IPv6 address on Native, KTOR-10017).
  */
-internal actual suspend fun ipv6LoopbackOnHost(udp: Boolean): Boolean =
+internal actual fun platformIpv6LoopbackBinds(udp: Boolean): Boolean =
     bindsIpv6Loopback(datagram = false) && (!udp || bindsIpv6Loopback(datagram = true))
 
 /** Whether a socket of the platform (a TCP one, or with [datagram] a UDP one) binds `[::1]:0`; it is closed at once. */
