@@ -90,7 +90,7 @@ class CoreClassLoadTest {
                 val d = driver(l)
                 call(d, "setCase", case)
                 assertTrue(call(d, "handshake") as Boolean, "handshake ($case)")
-                call(d, "run", 10_000L)
+                call(d, "run", CoreAllocationTest.WARM_UP_PACKETS)
                 val before = l.defined.size
                 call(d, "run", 50_000L)
                 if (case == "keyUpdate") assertTrue(call(d, "initiateKeyUpdate") as Boolean, "key update allowed")
