@@ -197,6 +197,19 @@ class ClientPoolTest {
             }
         }
 
+    /** The engine's resumption backoff is timed by the boot clock (no wall clock step ends it), not by an injected one. */
+    @Test
+    fun negative_theEnginesResumptionBackoffRunsOnTheBootClock() =
+        clientTest {
+            testClient(Http3Discovery.H3Only).use { c ->
+                val backoff = (c.engine as KuicksilverEngine).h3.noResumption
+                val before = bootTimeMillis()
+                val read = backoff.clockForTest()
+                val after = bootTimeMillis()
+                assertTrue(read in before..after, "$read in $before..$after")
+            }
+        }
+
     @Test fun perRouteLimitHoldsAndEveryRequestCompletes() =
         clientTest {
             val c = Concurrency(limit = 3)

@@ -666,11 +666,7 @@ internal class H3Pool(
      * `ServerConnectionIdChanged`, an msquic server given a ClientHello of 3 or more datagrams. Their connections use a full
      * handshake, whose ClientHello fits 2 datagrams, instead of the alternative being marked broken ([ResumptionBackoff]).
      */
-    internal val noResumption =
-        ResumptionBackoff(clock) {
-            io.ktor.util.date
-                .getTimeMillis()
-        }
+    internal val noResumption = ResumptionBackoff() // on the boot clock: no wall clock step ends it, sleep counts
 
     /** The number of session tickets the pool holds (tests: a 0-RTT test waits for its ticket before it drops the connection). */
     internal suspend fun ticketsForTest(): Int = tickets.size()

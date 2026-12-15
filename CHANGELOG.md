@@ -102,6 +102,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client: the resumption backoff after `ServerConnectionIdChanged` runs on a boot clock, never stepped and counting
+  sleep (Android `elapsedRealtime`, Linux `CLOCK_BOOTTIME`, Apple `mach_continuous_time`, Windows `GetTickCount64`,
+  the JVM's `System.nanoTime`). Before, a period ended on whichever of the monotonic and the wall clock passed it first,
+  so a wall clock stepped forward (NTP, a user) ended it early and the next connection resumed to the host again.
 - HTTP/2 and HTTP/3: `:scheme` is now compared case-insensitively (RFC 3986 section 3.1) and reaches the application in
   lowercase, so a request with `:scheme` `HTTPS` or `Http` gets the same `:authority` rules as `https` (no userinfo, an
   authority required); before, only the lowercase spelling did, and the userinfo could reach Ktor's `Host`. A `host`

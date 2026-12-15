@@ -2356,6 +2356,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.negative_connectionWhoseTransportEndedIsNotReused
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.negative_connectionWhoseTransportEndsBeforeItIsCountedIsNotUsed
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.negative_hostCaseDoesNotSplitTheConnectionsOfAnOrigin
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.negative_theEnginesResumptionBackoffRunsOnTheBootClock
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.negative_theResumptionBackoffOfAHostIgnoresItsCase
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.perRouteLimitHoldsAndEveryRequestCompletes
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.totalLimitHoldsAcrossRoutes
@@ -3188,13 +3189,15 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.H3FailureFa
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.H3WebSocketStreamEndTest.aWholeStreamNotCutGetsAFin
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.H3WebSocketStreamEndTest.negative_aSessionCutByTheCloseWaitWithFramesQueuedIsReset
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.H3WebSocketStreamEndTest.negative_aWriterThatEndedInsideAFrameIsReset
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.ResumptionBackoffTest.aPeriodEndsWhenItsClockPassesIt
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.ResumptionBackoffTest.clearForgetsOneHost
-kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.ResumptionBackoffTest.eitherClockEndsTheBackoff
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.ResumptionBackoffTest.negative_aMarkWhileTheBackoffLivesChangesNothing
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.ResumptionBackoffTest.negative_aNetworkChangeForgetsTheBackoff
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.ResumptionBackoffTest.negative_theBackoffRunsOnTheBootClockAlone
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.ResumptionBackoffTest.negative_theEndOfAPeriodIsSettledOnce
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.ResumptionBackoffTest.negative_theHostListIsBounded
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.ResumptionBackoffTest.theBackoffDoublesUpToTwoDaysAndEnds
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.ResumptionBackoffTest.theBootClockIsMonotonic
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.ResumptionBackoffTest.theForgettingCallsNameTheHostsThatHadAMark
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.TouchedBodyTest.aStopBeforeAByteIsTakenLeavesTheChannelForTheRepeat
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.TouchedBodyTest.negative_aStopAfterTheSettleCancelsAtOnce
