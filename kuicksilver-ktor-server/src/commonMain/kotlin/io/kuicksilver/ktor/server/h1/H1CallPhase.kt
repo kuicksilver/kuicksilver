@@ -38,12 +38,13 @@ private val H1CallPhase = PipelinePhase("KuicksilverH1Call")
  *
  * As in Ktor's phase, a failure that is the connection's own (a `ChannelIOException`: the client went away) is only
  * logged (`logError`), and kept as the call's failure for the call site ([keptCallFailure]); every other one goes to
- * `handleFailure` with the routing call when there is one (logging, then a status from `defaultExceptionStatusCode`), and
- * is kept as well when the response was committed before it (nothing can answer it then: a cut response). Whatever the application throws once the call's own coroutine was cancelled
- * (the client reset the stream or went away, the engine is stopping) is only logged too (a cancellation at debug) and ends
- * the phase without throwing: past this phase Ktor's last-resort handler would log it as an unhandled server error at
- * ERROR (with its stack trace, per cancelled request) and try a 500 on the dead stream. The engine's call sites go on with
- * that failure after the pipeline ([failureAfterPipeline]). The phase ends with `finish()`, so interceptors that someone else added to
+ * `handleFailure` with the routing call when there is one (logging, then a status from `defaultExceptionStatusCode`),
+ * and is kept as well when the response was committed before it (nothing can answer it then: a cut response). Whatever
+ * the application throws once the call's own coroutine was cancelled (the client reset the stream or went away, the
+ * engine is stopping) is only logged too (a cancellation at debug) and ends the phase without throwing: past this phase
+ * Ktor's last-resort handler would log it as an unhandled server error at ERROR (with its stack trace, per cancelled
+ * request) and try a 500 on the dead stream. The engine's call sites go on with that failure after the pipeline
+ * ([failureAfterPipeline]). The phase ends with `finish()`, so interceptors that someone else added to
  * `EnginePipeline.Call` do not run for this engine's calls.
  */
 internal fun EnginePipeline.installH1CallHandling() {
@@ -76,17 +77,18 @@ internal fun EnginePipeline.installH1CallHandling() {
                 }
 
                 error is ChannelIOException -> {
-                    // the connection's own failure (the client went away): only logged, but still the call's failure, which
-                    // the call site reports (requestEnded) without answering it
+                    // the connection's own failure (the client went away): only logged, but still the call's
+                    // failure, which the call site reports (requestEnded) without answering it
                     logError(call, error)
                     call.attributes.put(KeptCallFailureKey, error)
                 }
 
                 else -> {
-                    // a failure after the response was committed (its head went out: a streamed response the client cut,
-                    // whose write failed with the connection's error, or the application's own failure mid-response)
-                    // cannot be answered any more: handleFailure only logs it, and the call failed all the same, so it is
-                    // kept for the call site (requestEnded) too. Dropped here, a cut response ended as a success
+                    // a failure after the response was committed (its head went out: a streamed response the
+                    // client cut, whose write failed with the connection's error, or the application's own failure
+                    // mid-response) cannot be answered any more: handleFailure only logs it, and the call failed all
+                    // the same, so it is kept for the call site (requestEnded) too. Dropped here, a cut response
+                    // ended as a success
                     val committed = call.response.isCommitted
                     handleFailure(routingCallOf(call) ?: call, error)
                     if (committed) call.attributes.put(KeptCallFailureKey, error)
@@ -108,18 +110,20 @@ private fun routingCallOf(call: ApplicationCall): ApplicationCall? {
 }
 
 /**
- * What [installH1CallHandling] logged and kept as the call's failure: what the application threw once its call's coroutine
- * was cancelled, the connection's own failure (a `ChannelIOException`), or a failure after the response was committed.
+ * What [installH1CallHandling] logged and kept as the call's failure: what the application threw once its call's
+ * coroutine was cancelled, the connection's own failure (a `ChannelIOException`), or a failure after the response was
+ * committed.
  */
 private val KeptCallFailureKey = AttributeKey<Throwable>("KuicksilverKeptCallFailure")
 
 /**
  * What the application threw once [this] call's coroutine was cancelled (the client's reset, its connection gone, the
  * engine stopping), the connection's own failure under the call (a `ChannelIOException`: the client went away), or a
- * failure after the response was committed (a streamed response the client cut): [installH1CallHandling] logged it and ended the pipeline without throwing it, so that Ktor's
- * last-resort handler would not log it again as an unhandled server error. The engine's call site throws it after the
- * pipeline, as the call's failure; it is already logged, and nobody is left to answer, so the call site does not hand it
- * to `handleFailure`. Null when the call ended any other way, a call answered before its cancellation among them.
+ * failure after the response was committed (a streamed response the client cut): [installH1CallHandling] logged it and
+ * ended the pipeline without throwing it, so that Ktor's last-resort handler would not log it again as an unhandled
+ * server error. The engine's call site throws it after the pipeline, as the call's failure; it is already logged, and
+ * nobody is left to answer, so the call site does not hand it to `handleFailure`. Null when the call ended any other
+ * way, a call answered before its cancellation among them.
  */
 internal fun ApplicationCall.keptCallFailure(): Throwable? = attributes.getOrNull(KeptCallFailureKey)
 

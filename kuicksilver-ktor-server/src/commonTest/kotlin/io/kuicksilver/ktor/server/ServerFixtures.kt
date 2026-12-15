@@ -56,7 +56,7 @@ internal class MemoryNonceReservation : io.kuicksilver.quic.QuicLbNonceReservati
 /**
  * Whether this host has an IPv6 loopback to bind, asked of the operating system with a plain socket of the platform (a
  * TCP listener on `::1`, and with [udp] a datagram socket too, for an HTTP/3 listener: java.net on the JVM and Android,
- * ktor-network's own sockets on Kotlin/Native), never of the server under test nor of Kuicksilver's sockets. A test
+ * the system's socket and bind on Kotlin/Native), never of the server under test nor of Kuicksilver's sockets. A test
  * that needs one calls [skipTest] when this is false, which the JVM reports as a skipped test. The tests used to take
  * any failure of the server's own start for a host without IPv6 and return: an engine that could no longer bind `::1`
  * at all then passed every one of them; and a probe through Kuicksilver's own bind skipped them the same way once that
