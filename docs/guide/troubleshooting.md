@@ -225,9 +225,12 @@ The client closes with a TLS alert: `TransportClosed(code = 0x0100 + alert, init
 
 Decide on `reason`, not on the message text ("certificate verification failed: <reason>", for example
 `Expired` or `HostnameMismatch(expected=…, presented=[…])`). Since 0.3.0 the message adds, in parentheses, what the chain
-shows and the usual fix: the leaf's names ("leaf for <names>"), how many certificates came ("<n> certificates presented"),
+shows and the usual fix: the leaf's DNS names ("leaf for <names>": at most three, then "…"; each cut to 64 characters,
+any character that is not printable ASCII shown as `?`), how many certificates came ("<n> certificates presented"),
 the leaf's validity window for `Expired` and `NotYetValid` ("leaf valid <from> to <to>", in UTC) and, for
-`UnknownIssuer`, `HostnameMismatch`, `PinMismatch`, the date reasons and `NoCertificate`, the fix of the table below. Peer text in it is cut to 64 characters, any that is not printable ASCII shown as `?`.
+`UnknownIssuer`, `HostnameMismatch`, `PinMismatch`, the date reasons and `NoCertificate`, the fix of the table below.
+The `<reason>` before the parentheses is the reason's own text as it stands: the names of `HostnameMismatch` and the
+text of `Custom` come unchanged from the certificate and the verifier.
 
 | `VerifyReason` | Alert | Usual cause and fix |
 |---|---|---|
