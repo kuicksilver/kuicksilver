@@ -869,6 +869,127 @@ class HandshakeRebindGapsTest {
     }
 
     /**
+     * A path the gate made for a 0-RTT packet from [x] during the handshake, its PATH_CHALLENGE ([data]) owed an answer there, with
+     * more received from [x] than a handshake-time move counts and something sent there already.
+     */
+    private fun gatePathAt(
+        s: ConnectionCore,
+        x: InetSocketAddress,
+        data: Long,
+        pn: Long,
+    ): Path {
+        val socket = s.paths.active.socket
+        assertTrue(s.admitsPacketFrom(socket, x, pn, 1200))
+        s.onPathChallenge(data, socket, x)
+        s.onEarlyPathPacket(socket, x)
+        if (s.gatePath != null) s.settleAdmitted()
+        val q = assertNotNull(s.paths.byRemote(socket, x))
+        q.amplification.onReceived(3000)
+        q.amplification.onSent(500)
+        return q
+    }
+
+    /**
+     * After a handshake-time move, restore or mirror took [x] for [p] while the gate's path [q] for a 0-RTT packet held it: one path
+     * at [x] (packets find their path by socket and address: the fuzz invariant F9), [p], owing [q]'s PATH_RESPONSE there (RFC 9000
+     * section 8.2.2, the same network path) and keeping the address's accounting (section 8.1): the larger count received, as each
+     * counts datagrams of that address only, and all that either sent.
+     */
+    private fun assertMerged(
+        s: ConnectionCore,
+        p: Path,
+        q: Path,
+        x: InetSocketAddress,
+        data: Long,
+        received: Long,
+        sent: Long,
+    ) {
+        assertTrue(p.isRemote(x))
+        assertFalse(q in s.paths.all, "the gate's path went into the other")
+        val all = s.paths.all
+        for (i in all.indices) {
+            for (j in i + 1 until all.size) {
+                assertTrue(all[i].socket != all[j].socket || !all[i].isRemote(all[j].remote), "two paths at ${all[j].remote}")
+            }
+        }
+        assertEquals(received, p.amplification.received, "the larger count received")
+        assertEquals(sent, p.amplification.sent, "all sent there by either")
+        assertEquals(data, s.paths.takeResponseFor(p), "the PATH_RESPONSE owed there")
+    }
+
+    /** A handshake-time move to an address the gate made a path at for a 0-RTT packet merges that path into the active one. */
+    @Test fun aHandshakeMoveToAZeroRttPathsAddressMergesIt() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = midHandshake(p)
+            val x = InetSocketAddress("10.0.7.1", 40300)
+            val q = gatePathAt(s, x, 91L, 5)
+            val received = q.amplification.received
+            val sent = q.amplification.sent
+            s.handshakePacketFrom(x, 100)
+            val a = s.paths.active
+            // the move starts the address over and credits what came from it: less than the gate's path counted
+            assertMerged(s, a, q, x, 91L, received, sent)
+            p.batch.clear()
+            assertTrue(s.paths.queueResponse(91L, a)) // owed again, as it was before the check took it
+            val n = s.poll(p.batch, p.now)
+            assertTrue((0 until n).any { p.batch.address(it) == x }, "the answer leaves on the merged path")
+        }
+    }
+
+    /** The mirror's candidate at an address the gate made a path at for a 0-RTT packet takes that path. */
+    @Test fun aMirrorAtAZeroRttPathsAddressMergesIt() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = midHandshake(p)
+            val q = gatePathAt(s, other, 92L, 5)
+            val received = q.amplification.received
+            val sent = q.amplification.sent
+            val k = mirrored(s)
+            assertMerged(s, k, q, other, 92L, received, sent)
+        }
+    }
+
+    /** A restore to the address a move left, where the gate made a path for a 0-RTT packet since, takes that path. */
+    @Test fun aRestoreToAZeroRttPathsAddressMergesIt() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = midHandshake(p)
+            val a = s.paths.active
+            val old = a.remote
+            val sentBefore = a.amplification.sent
+            s.handshakePacketFrom(other, 100)
+            s.dropHandshakeCandidate()
+            assertNull(s.paths.byRemote(a.socket, old))
+            val q = gatePathAt(s, old, 93L, 5)
+            val received = q.amplification.received
+            val sent = q.amplification.sent
+            s.handshakePacketFrom(old, 200)
+            assertSame(a, s.paths.active)
+            assertNull(s.handshakeFallback, "restored")
+            assertMerged(s, a, q, old, 93L, maxOf(received, a.amplification.received), sentBefore + sent)
+        }
+    }
+
+    /**
+     * RFC 9000 section 8.1 for a restore: the datagram that takes the path back counts toward the restored accounting, so a packet of
+     * it held for the handshake's end is not credited it again ([PacketReceiver.markDatagramCredited]).
+     */
+    @Test fun aRestoreCountsTheDatagramBeingProcessed() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = midHandshake(p)
+            val old = s.paths.active.remote
+            s.handshakePacketFrom(other, 100)
+            s.dropHandshakeCandidate()
+            s.receiver.datagramCredited = false
+            s.onHandshakeAddressChange(PathId.Initial, old, 1200, s.receiver.creditSeq, initial = false, newest = true)
+            assertTrue(s.paths.active.isRemote(old), "restored")
+            assertTrue(s.receiver.datagramCredited, "the datagram counted there")
+        }
+    }
+
+    /**
      * T16: a 0-RTT packet with a PATH_CHALLENGE from a new address during the handshake passes the gate as a 1-RTT one does: admitted,
      * its path is made and the challenge answered there (RFC 9000 section 8.2.2); with the budget spent, the whole packet is refused
      * and nothing is made.

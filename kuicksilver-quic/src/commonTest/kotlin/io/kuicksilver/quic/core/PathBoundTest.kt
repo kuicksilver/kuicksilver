@@ -13,6 +13,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -168,6 +169,32 @@ class PathBoundTest {
             val live = s.paths.all.map { it.cc }
             assertTrue(s.loss.controllersForTest().all { cc -> live.any { it === cc } }, "only live controllers are referenced")
             assertNull(p.closed(s))
+        }
+    }
+
+    /**
+     * A retired controller that is a path's own again (the path it was retired from came back, or took it over) keeps its lost-packet
+     * records when nothing is stored any more: a late acknowledgement of a packet declared lost still reaches it as a spurious loss;
+     * only the controllers no path has are let go.
+     */
+    @Test fun aRetiredControllerAPathHasAgainKeepsItsLostRecords() {
+        val (p, _) = connected()
+        p.use { _ ->
+            val s = p.server.connections().single()
+            repeat(100) { p.step() }
+            assertTrue(s.loss.storesNothing(), "quiet: nothing stored")
+            val cc = s.paths.active.cc
+            val lost = s.loss.space(io.kuicksilver.quic.recovery.SpaceId.Application).lostCc
+            lost[0] = cc // a record of a packet the active path's controller declared lost
+            s.paths.retire(cc)
+            s.settleRetired()
+            assertTrue(
+                s.paths.retired
+                    .orEmpty()
+                    .isEmpty(),
+                "settled",
+            )
+            assertSame(cc, lost[0], "the live path's controller keeps its record")
         }
     }
 

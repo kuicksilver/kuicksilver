@@ -1597,7 +1597,9 @@ class ZeroRttTest {
      * in the middle of the handshake. The gate makes a path for the first 0-RTT packet from there (its PATH_CHALLENGE, if any, is
      * answered there, RFC 9000 section 8.2.2), and the client's Handshake packet from the same address moves the active path onto it
      * (section 9.3.3's handshake-time rebind): one path holds the address, the active one, never two (packets find their path by
-     * socket and address). Until the fix the gate's path stayed beside the moved active path, unvalidated, for good.
+     * socket and address). Until the fix the gate's path stayed beside the moved active path, unvalidated, for good. The active
+     * path takes the gate path's accounting of the address (section 8.1): at least what the gate's path had received from there and
+     * had sent there just before (the unit tests of HandshakeRebindGapsTest check the exact counts and the PATH_RESPONSE owed).
      */
     @Test fun negative_zeroRttFromARebindingAddressLeavesOnePathThere() {
         val request = "x".repeat(6000)
@@ -1611,7 +1613,18 @@ class ZeroRttTest {
             true
         }
         var got = ""
+        var gate: Path? = null
+        var gateSent = 0L
+        var gateReceived = 0L
+        var merged = false
         repeat(400) {
+            p.server?.let { s ->
+                if (s.pathAdmittedForTest == null) s.pathAdmittedForTest = { q -> if (gate == null) gate = q }
+                gate?.takeIf { it in s.paths.all }?.let {
+                    gateSent = it.amplification.sent
+                    gateReceived = it.amplification.received
+                }
+            }
             p.step()
             for (k in p.toServer.indices) {
                 val d = p.toServer[k]
@@ -1620,8 +1633,16 @@ class ZeroRttTest {
             p.server?.let { s ->
                 got += streamText(s, id)
                 assertSharedRemotes(s)
+                val g = gate
+                if (g != null && !merged && g !in s.paths.all && s.paths.active.isRemote(moved)) {
+                    merged = true
+                    val a = s.paths.active.amplification
+                    assertTrue(a.sent >= gateSent, "sent there by the gate's path counts: ${a.sent} < $gateSent")
+                    assertTrue(a.validated || a.received >= gateReceived, "received ${a.received} < $gateReceived")
+                }
             }
         }
+        assertTrue(merged, "the gate made a path for a 0-RTT packet from the new address, and the move took it")
         val s = assertNotNull(p.server)
         assertEquals(request, got, "the request arrived whole")
         assertTrue(s.paths.active.isRemote(moved), "the active path followed the client")
