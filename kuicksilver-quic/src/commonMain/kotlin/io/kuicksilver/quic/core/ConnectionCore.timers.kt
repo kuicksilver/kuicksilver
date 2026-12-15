@@ -14,6 +14,7 @@ import io.kuicksilver.quic.recovery.CongestionEvent
 import io.kuicksilver.quic.recovery.CongestionKind
 import io.kuicksilver.quic.recovery.GroupTable
 import io.kuicksilver.quic.recovery.LossListener
+import io.kuicksilver.quic.recovery.NO_GROUPS
 import io.kuicksilver.quic.recovery.SentFrames
 import io.kuicksilver.quic.recovery.SentPacket
 import io.kuicksilver.quic.recovery.SpaceId
@@ -397,7 +398,7 @@ internal class ConnectionLossListener(
      */
     private var priorCcs = NO_CCS
     private var priorCount = 0
-    private var priorTable: GroupTable? = null
+    private var priorTable = NO_GROUPS
     private var priorBytes = NO_PRIOR
     private var priorCwnd = NO_PRIOR
 
@@ -420,7 +421,7 @@ internal class ConnectionLossListener(
             giveBackPrior()
         } else {
             priorCcs.fill(null, 0, priorCount)
-            priorTable?.clear()
+            priorTable.clear()
         }
         priorCount = 0
     }
@@ -430,7 +431,7 @@ internal class ConnectionLossListener(
         priorCcs = arrayOfNulls(PRIOR_SCANNED)
         priorBytes = LongArray(PRIOR_SCANNED)
         priorCwnd = LongArray(PRIOR_SCANNED)
-        priorTable = null
+        priorTable = NO_GROUPS
     }
 
     /**
@@ -442,23 +443,23 @@ internal class ConnectionLossListener(
         priorCcs = NO_CCS
         priorBytes = NO_PRIOR
         priorCwnd = NO_PRIOR
-        priorTable = null
+        priorTable = NO_GROUPS
         priorCount = 0
     }
 
-    override fun holdsIdleRoom(): Boolean = priorCcs.size > PRIOR_SCANNED || priorTable != null
+    override fun holdsIdleRoom(): Boolean = priorCcs.size > PRIOR_SCANNED || priorTable !== NO_GROUPS
 
     /** The room of [priorCcs] / [priorBytes] / [priorCwnd], and whether a table backs them, for the tests. */
     internal val priorCapacityForTest: Int get() = priorBytes.size
-    internal val priorTableForTest: Boolean get() = priorTable != null
+    internal val priorTableForTest: Boolean get() = priorTable !== NO_GROUPS
 
     /** Slots [priorIndex]'s table probed (the scan before it takes at most [PRIOR_SCANNED] steps), for the complexity tests. */
-    internal val priorTableProbesForTest: Long get() = priorTable?.probesForTest ?: 0L
+    internal val priorTableProbesForTest: Long get() = priorTable.probesForTest
 
     /** [cc]'s slot in [priorBytes] / [priorCwnd], taken at its first event of the frame. */
     private fun priorIndex(cc: io.kuicksilver.quic.CongestionController): Int {
         val table = priorTable
-        val crowd = table != null && priorCount > PRIOR_SCANNED
+        val crowd = table !== NO_GROUPS && priorCount > PRIOR_SCANNED
         if (crowd) {
             val found = table.find(0, cc)
             if (found >= 0) return found
@@ -480,7 +481,7 @@ internal class ConnectionLossListener(
             table.idOf(0, cc) // its id is i: the table holds the frame's controllers under their indices
         } else if (i == PRIOR_SCANNED) {
             // a crowd of controllers: a table from now on, holding the scanned ones (and this one) under their indices
-            val t = table ?: GroupTable().also { priorTable = it }
+            val t = if (table === NO_GROUPS) GroupTable().also { priorTable = it } else table
             t.clear()
             for (j in 0..i) t.idOf(0, priorCcs[j])
         }

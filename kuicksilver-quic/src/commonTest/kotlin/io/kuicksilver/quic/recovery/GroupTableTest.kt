@@ -4,11 +4,25 @@ package io.kuicksilver.quic.recovery
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class GroupTableTest {
     private class Obj
+
+    /**
+     * [NO_GROUPS] is one table for every connection: it has no slots, so a user that forgot to make its own table fails at its
+     * first pair instead of sharing one with every other connection; clearing it writes nothing.
+     */
+    @Test fun negative_theSharedEmptyTableRefusesEveryPair() {
+        assertFailsWith<IllegalStateException> { NO_GROUPS.idOf(0, null) }
+        assertFailsWith<IllegalStateException> { NO_GROUPS.idOf(3, Obj()) }
+        assertFailsWith<IllegalStateException> { NO_GROUPS.find(0, null) }
+        NO_GROUPS.clear()
+        assertEquals(0, NO_GROUPS.size)
+        assertEquals(0L, NO_GROUPS.probesForTest, "nothing probed, nothing written")
+    }
 
     @Test fun pairsGetDenseIdsInFirstSeenOrderByKeyAndIdentity() {
         val t = GroupTable(initialIds = 1)

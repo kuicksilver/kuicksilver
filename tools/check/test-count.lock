@@ -6,6 +6,8 @@ kuicksilver-bench/src/jvmTest	io.kuicksilver.bench.CoreAllocationTest.steadyStat
 kuicksilver-bench/src/jvmTest	io.kuicksilver.bench.CoreAllocationTest.steadyStateReceivePathAllocatesZero
 kuicksilver-bench/src/jvmTest	io.kuicksilver.bench.CoreAllocationTest.steadyStateSendPathAllocatesZero
 kuicksilver-bench/src/jvmTest	io.kuicksilver.bench.CoreAllocationTest.steadyStateWithKeyUpdateAllocatesZero
+kuicksilver-bench/src/jvmTest	io.kuicksilver.bench.CoreClassLoadTest.aConnectionLoadsTheLossGroupingTable
+kuicksilver-bench/src/jvmTest	io.kuicksilver.bench.CoreClassLoadTest.theSteadyStateLoadsNoClass
 kuicksilver-bench/src/jvmTest	io.kuicksilver.bench.HandshakeAllocationTest.aConnectionStaysUnderItsAllocationCeiling
 kuicksilver-bench/src/jvmTest	io.kuicksilver.bench.IdleFootprintTest.anIdleHttp3ServerConnectionStaysUnderItsCeiling
 kuicksilver-bench/src/jvmTest	io.kuicksilver.bench.IdleFootprintTest.anIdleQuicServerCoreStaysUnderItsCeiling
@@ -6500,6 +6502,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.GroupTableTest.coll
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.GroupTableTest.findGivesTheIdOfAPairWithoutGivingOne
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.GroupTableTest.negative_aThrowingHashCodeIsNeverCalled
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.GroupTableTest.negative_probesStayLinearInThePairs
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.GroupTableTest.negative_theSharedEmptyTableRefusesEveryPair
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.GroupTableTest.pairsGetDenseIdsInFirstSeenOrderByKeyAndIdentity
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.LossDetectionTest.aBurstsRecordsHalveForEachIdlePeriodDownToTwo
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.LossDetectionTest.aDiscardedSpaceKeepsNoRecords

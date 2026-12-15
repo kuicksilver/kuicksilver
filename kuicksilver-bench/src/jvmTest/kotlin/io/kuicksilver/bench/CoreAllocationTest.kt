@@ -11,6 +11,17 @@ import kotlin.test.assertTrue
  * window covers the sender's write + poll and the receiver's handleDatagram + read for every datagram moved.
  */
 class CoreAllocationTest {
+    internal companion object {
+        /**
+         * Packets before the window. The JIT's first optimizing (C2) compile of a method makes the thread that asks for it
+         * create every string constant of the method's class not made yet (HotSpot's CompileBroker::compile_method resolves
+         * them first): once per class and process, 4 352 B for StreamManager's 54 (JFR: byte[] and String charged to
+         * StreamManager.onFramesAcked at its entry, beside its level-4 compile). After 10 000 packets that request still fell
+         * in the window in four runs of five (BBR 13.0 to 13.7 KB alone); after 50 000 in none of six (8.0 to 8.8 KB).
+         */
+        const val WARM_UP_PACKETS = 50_000L
+    }
+
     private val mx = ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
     private fun allocated(): Long = mx.currentThreadAllocatedBytes
 
@@ -18,7 +29,7 @@ class CoreAllocationTest {
         CoreLoopback(streams = 1, payload = 1200, reverse = reverse, useDatagrams = datagrams, quic = quic).use { loop ->
             assertTrue(loop.handshake(), "handshake")
             var packets = 0L
-            while (packets < 10_000) packets += loop.step()                     // warm-up: windows grow, JIT settles
+            while (packets < WARM_UP_PACKETS) packets += loop.step()            // warm-up: windows grow, JIT settles
             packets = 0; val before = allocated()
             val trace = System.getenv("KUICKSILVER_ALLOC_TRACE") != null; var last = before; var steps = 0; val sb = StringBuilder()
             if (trace) System.err.println("window start ${java.time.Instant.now()}")
