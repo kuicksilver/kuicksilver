@@ -224,7 +224,10 @@ class ServerH1ClientGoneTest {
     @Test fun negative_aClientResetCancelsAnUnansweredHandlerAfterItsBody() =
         serverTest {
             for (tls in listOf(false, true)) {
-                clientResetsWhileTheHandlerWaits(tls, "POST /idle HTTP/1.1\r\nHost: server.test\r\nContent-Length: 5\r\n\r\nhello") { idle ->
+                clientResetsWhileTheHandlerWaits(
+                    tls,
+                    "POST /idle HTTP/1.1\r\nHost: server.test\r\nContent-Length: 5\r\n\r\nhello",
+                ) { idle ->
                     routing { post("/idle") { idle.run { assertEquals("hello", call.receiveText()) } } }
                 }
             }

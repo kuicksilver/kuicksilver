@@ -84,7 +84,9 @@ class ServerEveryInterfaceTest {
         }
 
     /** Whether this host has an IPv6 loopback to bind (TCP and UDP on `::1`), asked of the platform's own sockets. */
-    private suspend fun ipv6Loopback(): Boolean = io.kuicksilver.ktor.server.ipv6Loopback(udp = true)
+    private suspend fun ipv6Loopback(): Boolean =
+        io.kuicksilver.ktor.server
+            .ipv6Loopback(udp = true)
 
     private class TokenMismatch(
         message: String,

@@ -19,9 +19,9 @@ import io.kuicksilver.ktor.network.abort
 import io.kuicksilver.ktor.network.bytesSent
 import io.kuicksilver.ktor.network.guardWriteChannel
 import io.kuicksilver.ktor.network.openDeliveringReadChannel
-import io.kuicksilver.ktor.server.h1.keptCallFailure
 import io.kuicksilver.ktor.server.h1.failureAfterPipeline
 import io.kuicksilver.ktor.server.h1.httpDateNow
+import io.kuicksilver.ktor.server.h1.keptCallFailure
 import io.kuicksilver.ktor.server.h2.H2AltSvc
 import io.kuicksilver.ktor.server.h2.H2Call
 import io.kuicksilver.ktor.server.h2.WebSocketOverH2
