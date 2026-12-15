@@ -1131,6 +1131,34 @@ class RequestTest {
             }
         }
 
+    /**
+     * RFC 9110 section 6.5.1: a sender MUST NOT generate `host` (section 7.2) or `content-length` (section 8.6) in trailers.
+     * `finish` with either throws IllegalArgumentException and abandons the response with H3_REQUEST_CANCELLED (RFC 9114
+     * section 4.1.1): the client sees a failed body, never a trailer section.
+     */
+    @Test fun negative_ownTrailersRefuseHostAndContentLength() =
+        h3Test {
+            H3Pair.open().useScoped { p ->
+                for (field in listOf("host" to "victim.example", "content-length" to "0")) {
+                    val resp =
+                        async {
+                            runCatching {
+                                val r = p.client.request(get())
+                                r.body.readAllBytes()
+                                r.trailers.await()
+                            }
+                        }
+                    val w = p.server.acceptRequest().respond(200)
+                    w.output.writeStringUtf8("partial")
+                    w.output.flush()
+                    assertFailsWith<IllegalArgumentException>("$field") { w.finish(Http3Headers.of("x-ok" to "1", field)) }
+                    val got = withTimeout(5.seconds) { resp.await() }
+                    assertTrue(got.isFailure, "$field: the client got trailers ${got.getOrNull()}")
+                    assertEquals(Http3ErrorCode.REQUEST_CANCELLED, assertIs<Http3Exception.Protocol>(got.exceptionOrNull()).h3Code)
+                }
+            }
+        }
+
     /** Request trailers the server would reject reach the caller as IllegalArgumentException; the exchange is abandoned. */
     @Test fun invalidClientTrailersFailRequest() =
         h3Test {

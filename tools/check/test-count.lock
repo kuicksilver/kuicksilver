@@ -299,11 +299,16 @@ kuicksilver-http2/src/commonTest	io.kuicksilver.http2.hpack.HpackRfcVectorsTest.
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.hpack.HuffmanTableParityTest.sha256KnownAnswer
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.hpack.HuffmanTableParityTest.tableMatchesGenerator
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.hpack.StaticTableTest.rfc7541AppendixA
+kuicksilver-http2/src/commonTest	io.kuicksilver.http2.message.H2MessagesTest.buildRequestLowercasesTheScheme
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.message.H2MessagesTest.hostAndAuthorityCompareAsTheSameOrigin
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.message.H2MessagesTest.negative_extendedConnectNeedsTheSetting
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.message.H2MessagesTest.negative_extendedConnectProtocolIsAToken
+kuicksilver-http2/src/commonTest	io.kuicksilver.http2.message.H2MessagesTest.negative_hostFieldCarriesNoUserinfo
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.message.H2MessagesTest.negative_invalidOwnRequestIsIllegalArgument
+kuicksilver-http2/src/commonTest	io.kuicksilver.http2.message.H2MessagesTest.negative_schemeAndAuthorityLookalikes
+kuicksilver-http2/src/commonTest	io.kuicksilver.http2.message.H2MessagesTest.negative_schemeComparedCaseInsensitively
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.message.H2MessagesTest.negative_teIsRequestOnly
+kuicksilver-http2/src/commonTest	io.kuicksilver.http2.message.H2MessagesTest.negative_trailersCarryNoAuthorityOrHost
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.message.H2MessagesTest.requestControlDataComesFirstWithAuthority
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.message.H2MessagesTest.responseStatusAndContentLength
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.message.HttpFieldVectorsTest.authorities
@@ -376,6 +381,7 @@ kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2RuntimeTest.nega
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2RuntimeTest.negative_invalidResponseFieldsAreNeverSent
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2RuntimeTest.negative_lostInOrderWhoseGoAwayDispatchThrowsStillClosesTheTransport
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2RuntimeTest.negative_noServerPrefaceFailsTheRequestsAtTheDeadline
+kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2RuntimeTest.negative_ownTrailersRefuseHostAndContentLength
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2RuntimeTest.negative_pingTimeoutClosesConnection
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2RuntimeTest.negative_prefaceDeadlineBeyondTheSettingsAckTimeout
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2RuntimeTest.negative_pushPromiseIsProtocolError
@@ -631,6 +637,7 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.PriorityFieldTest.
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.PriorityFieldTest.unknownMembersOfEveryTypeAreHarmless
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.PriorityFieldTest.unterminatedStringFailsTheField
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.PseudoHeadersTest.authorityHostMismatch
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.PseudoHeadersTest.buildRequestLowercasesTheScheme
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.PseudoHeadersTest.buildRequestRoundTrip
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.PseudoHeadersTest.connectAuthorityOnly
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.PseudoHeadersTest.contentLengthOverflowIsMalformed
@@ -642,9 +649,13 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.PseudoHeadersTest.
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.PseudoHeadersTest.negative_classicConnectNeedsAPort
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.PseudoHeadersTest.negative_explicitDefaultPriorityOnAConnectIsSent
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.PseudoHeadersTest.negative_h3AuthoritySyntax
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.PseudoHeadersTest.negative_h3HostFieldCarriesNoUserinfo
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.PseudoHeadersTest.negative_h3MethodMustBeToken
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.PseudoHeadersTest.negative_h3PathMustBeAbsoluteOrAsterisk
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.PseudoHeadersTest.negative_h3SchemeAndAuthorityLookalikes
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.PseudoHeadersTest.negative_h3SchemeComparedCaseInsensitively
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.PseudoHeadersTest.negative_h3SecondHostRejected
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.PseudoHeadersTest.negative_h3TrailersCarryNoAuthorityOrHost
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.PseudoHeadersTest.negative_h3UserinfoInAuthorityRejected
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.PseudoHeadersTest.negative_protocolIsAToken
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.PseudoHeadersTest.priorityReplacesThePriorityHeader
@@ -1108,6 +1119,7 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.RequestTest.manyIn
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.RequestTest.negative_clientNeverSendsRequestRejected
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.RequestTest.negative_contentLengthWhereNoneIsAllowedIsRefused
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.RequestTest.negative_endlessInformationalIsExcessiveLoad
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.RequestTest.negative_ownTrailersRefuseHostAndContentLength
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.RequestTest.negative_protocolNeedsTheServersConnectSetting
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.RequestTest.negative_receivedFailsWithAResetBody
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.RequestTest.negative_requestContentMustMatchItsContentLength
@@ -2781,6 +2793,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverT
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.windowsPacSendsCredentialsOnlyWhenAsked
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.windowsRemembersThatWpadFoundNothing
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.windowsRunsPacBeforeTheFixedProxy
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.wininetProxySchemeAnyCase
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.wininetProxyStringParsed
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.QuicRaceFailureTest.aTimeoutCarriesEveryAttempt
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.QuicRaceFailureTest.everyAddressRefusedIsARefusal
@@ -4111,10 +4124,12 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2Test.n
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2Test.negative_fieldRulesOfSection82
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2Test.negative_h2cPrefaceOnPlainConnectorRejected
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2Test.negative_headerBlockSlowerThanTimeoutCloses
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2Test.negative_noUserinfoReachesTheApplicationsHost
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2Test.negative_oversizedFieldSectionAndConnectAreAnswered
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2Test.negative_prefaceSlowerThanTimeoutCloses
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2Test.negative_pseudoHeaderRulesOfSection83
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2Test.negative_requestBodyStallIs408
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2Test.negative_schemeCaseAndTrailerPseudoHeaders
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2Test.neverIndexedFieldsCrossBothEngines
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2Test.routingParametersHeadersBodyRoundTrip
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2Test.serverHostWithoutAuthorityIsBracketedIpv6
@@ -4181,6 +4196,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH3Test.h
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH3Test.hundredRequestsOneConnection
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH3Test.negative_clientWithoutUniStreamCreditDoesNotStopAccepting
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH3Test.negative_ephemeralPortDoesNotRetryAConfigurationError
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH3Test.negative_noUserinfoReachesTheApplicationsHost
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH3Test.negative_unfinishedRequestHeadIsRejectedAtTheRequestHeadDeadline
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH3Test.postEchoLargeBody
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH3Test.schemeAndDefaultPortFollowTheRequest
@@ -4637,6 +4653,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h2.ClientSigna
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h2.ClientSignalTest.parsesACompleteSet
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h3.H3AuthorityTest.defaultPortFollowsTheScheme
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h3.H3AuthorityTest.hostAndPort
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h3.H3AuthorityTest.negative_hostFieldDropsUserinfo
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.AcceptSelectorClosedJvmTest.negative_aForcedStopWithALiveConnectionClosesTheSelectorQuietly
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.AcceptSelectorClosedJvmTest.negative_aSelectorClosedRightAfterTheStartEndsTheListenerAndSaysSo
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.AcceptSelectorClosedJvmTest.negative_anAcceptAfterTheSelectorClosedEndsTheListenerWithoutACrash

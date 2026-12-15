@@ -1557,7 +1557,8 @@ internal class H2Runtime(
     ) {
         // RFC 9113 section 8.5: nothing but DATA on a connected stream (the client would treat a HEADERS as a stream error)
         check(!lock.withLock { s.tunnel }) { "no trailers on the tunnel of stream ${s.id} (RFC 9113 section 8.5)" }
-        checkOwnSection(s, null, fields)
+        // RFC 9110 section 6.5.1: no field whose definition does not permit trailers (host, content-length)
+        checkOwnSection(s, H2Messages.ownTrailerFault(fields), fields)
         guarded(s) { sendHeaders(s.id, fields, endStream = true, neverIndexed = neverIndexed) }
         lock.withLock { s.localEnded = true }
     }
@@ -1567,7 +1568,7 @@ internal class H2Runtime(
      * token names, values without NUL, CR, LF or anything above U+00FF (HPACK carries octets), no connection-specific
      * field, no `te`, and a `:status` of three digits that HTTP/2 allows (never 101, section 8.6). A section that breaks
      * them is never sent: the stream is reset with INTERNAL_ERROR, so it is not left half-open, and the caller gets an
-     * IllegalArgumentException. [statusFault] is the status's own fault, if any.
+     * IllegalArgumentException. [statusFault] is a fault found before: the status's own, or a trailer field's.
      */
     private fun checkOwnSection(
         s: StreamRt,

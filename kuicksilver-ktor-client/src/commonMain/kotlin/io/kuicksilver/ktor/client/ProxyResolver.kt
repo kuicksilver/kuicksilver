@@ -429,7 +429,9 @@ internal fun parseWinInetProxy(
             val (h, p) = splitHostPort(v.substring("https://".length).substringBefore('/'), defaultPort = 443)
             return ResolvedProxy.https(h, p)
         }
-        val (h, p) = splitHostPort(v.removePrefix("http://").removePrefix("HTTP://").substringBefore('/'), defaultPort = 80)
+        // a scheme in any case (RFC 3986 section 3.1): `Http://p` is the proxy p
+        val bare = if (v.startsWith("http://", ignoreCase = true)) v.substring("http://".length) else v
+        val (h, p) = splitHostPort(bare.substringBefore('/'), defaultPort = 80)
         return ResolvedProxy.http(h, p)
     }
     val own = if (url.protocol.isSecure()) byScheme["https"] else byScheme["http"]

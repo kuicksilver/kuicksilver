@@ -46,6 +46,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -1139,12 +1140,54 @@ class ServerH3Test {
                 }
             try {
                 h3(port) { c ->
-                    for ((scheme, expected) in listOf("http" to "http 80", "https" to "https 443")) {
+                    // a scheme is case-insensitive and reaches the application lowercase (RFC 3986 sections 3.1, 6.2.2.1)
+                    for ((scheme, expected) in listOf(
+                        "http" to "http 80",
+                        "https" to "https 443",
+                        "HTTP" to "http 80",
+                        "hTtPs" to "https 443",
+                    )) {
                         val r = c.request(http3Request("GET", "server.test", "/") { this.scheme = scheme })
                         assertEquals(expected, r.body.readFullBody().decodeToString())
                     }
                     val r = c.request(http3Request("GET", "server.test:8443", "/") { this.scheme = "http" })
                     assertEquals("http 8443", r.body.readFullBody().decodeToString())
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /**
+     * The `Host` the application sees is `uri-host [ ":" port ]` (RFC 9110 section 7.2): the userinfo a scheme other than
+     * http and https lets `:authority` carry is not part of it, and http and https in any case refuse it (RFC 9114 section
+     * 4.3.1, RFC 3986 section 3.1), the client already.
+     */
+    @Test fun negative_noUserinfoReachesTheApplicationsHost() =
+        h3ServerTest {
+            val (server, port) =
+                tlsServer {
+                    routing {
+                        get(
+                            "/",
+                        ) {
+                            call.respondText(
+                                "${call.request.headers["Host"]}|${call.request.local.serverHost}|${call.request.local.scheme}",
+                            )
+                        }
+                    }
+                }
+            try {
+                h3(port) { c ->
+                    val r = c.request(http3Request("GET", "u:p@server.test", "/") { scheme = "ftp" })
+                    assertEquals("server.test|server.test|ftp", r.body.readFullBody().decodeToString())
+                    val port8443 = c.request(http3Request("GET", "u@server.test:8443", "/") { scheme = "FTP" })
+                    assertEquals("server.test:8443|server.test|ftp", port8443.body.readFullBody().decodeToString())
+                    for (s in listOf("HTTPS", "Http", "hTtPs")) {
+                        assertFailsWith<IllegalArgumentException>(s) {
+                            c.request(http3Request("GET", "user:pw@server.test", "/") { scheme = s })
+                        }
+                    }
                 }
             } finally {
                 server.stop(100, 500)

@@ -79,6 +79,13 @@
     {"fields": [[":method", "GET"], [":scheme", "https"], [":authority", "example.com"], [":path", "relative"]], "valid": false},
     {"fields": [[":method", "GET"], [":scheme", "https"], [":authority", "example.com"], [":path", "/a b"]], "valid": false},
     {"fields": [[":method", "GET"], [":scheme", "https"], [":authority", "user@example.com"], [":path", "/"]], "valid": false},
+    {"fields": [[":method", "GET"], [":scheme", "HTTPS"], [":authority", "user:pw@example.com"], [":path", "/"]], "valid": false},
+    {"fields": [[":method", "GET"], [":scheme", "Http"], [":authority", "user@example.com"], [":path", "/"]], "valid": false},
+    {"fields": [[":method", "GET"], [":scheme", "hTtPs"], [":path", "/"]], "valid": false},
+    {"fields": [[":method", "GET"], [":scheme", "HTTPS"], [":path", "/"], ["host", "user@example.com"]], "valid": false},
+    {"fields": [[":method", "GET"], [":scheme", "HTTPS"], [":authority", "example.com"], [":path", "/"]], "valid": true},
+    {"fields": [[":method", "GET"], [":scheme", "ftp"], [":path", "/"], ["host", "u:p@example.com"]], "valid": false},
+    {"fields": [[":method", "GET"], [":scheme", "ftp"], [":authority", "u:p@example.com"], [":path", "/"]], "valid": true},
     {"fields": [[":method", "GET"], [":scheme", "https"], [":authority", "example.com"], [":path", "/"], ["host", "other.example"]], "valid": false},
     {"fields": [[":method", "GET"], [":scheme", "https"], [":path", "/"], ["host", "a.example"], ["host", "a.example"]], "valid": false},
     {"fields": [[":method", "GET"], [":method", "GET"], [":scheme", "https"], [":authority", "example.com"], [":path", "/"]], "valid": false},
@@ -120,6 +127,9 @@
     {"fields": [[":status", "200"]], "valid": false},
     {"fields": [["connection", "close"]], "valid": false},
     {"fields": [["te", "trailers"]], "valid": false},
-    {"fields": [["X-Upper", "1"]], "valid": false}
+    {"fields": [["X-Upper", "1"]], "valid": false},
+    {"fields": [[":authority", "example.com"]], "valid": false},
+    {"fields": [["grpc-status", "0"], [":scheme", "https"]], "valid": false},
+    {"fields": [["host", "example.com"]], "valid": true}
   ]
 }
