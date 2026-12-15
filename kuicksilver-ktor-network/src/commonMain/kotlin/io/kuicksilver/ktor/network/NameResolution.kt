@@ -269,10 +269,20 @@ private val lookupCache = LinkedHashMap<Pair<String, Boolean>, Cached>()
 
 internal const val MAX_CACHED: Int = 1000
 
-/** Forgets the kept answers: a new network, whose resolver may answer otherwise. */
+/** Counts [clearLookupCache] calls (under [lookupLock]): a lookup that started before one is not kept. */
+private var lookupGeneration = 0L
+
+/**
+ * Forgets the kept answers: a new network, whose resolver may answer otherwise. The lookups in flight are no longer joined,
+ * and their answers, which may come later, are not kept.
+ */
 @InternalKuicksilverApi
 public suspend fun clearLookupCache() {
-    lookupLock.withLock { lookupCache.clear() }
+    lookupLock.withLock {
+        lookupCache.clear()
+        lookupsInFlight.clear()
+        lookupGeneration++
+    }
 }
 
 /** Forgets the kept answers (tests). */
@@ -296,6 +306,7 @@ private suspend fun sharedLookup(
             if (caching) {
                 lookupCache[key]?.let { c -> if (c.fresh()) return c.answer.getOrThrow() else lookupCache.remove(key) }
             }
+            val generation = lookupGeneration
             lookupsInFlight[key] ?: GlobalScope
                 .async(if (ipv6) lookupDispatcherV6 else lookupDispatcherV4, CoroutineStart.LAZY) {
                     var answer: Result<List<TcpAddress>>? = null
@@ -309,7 +320,7 @@ private suspend fun sharedLookup(
                         withContext(NonCancellable) {
                             lookupLock.withLock {
                                 if (lookupsInFlight[key] === self) lookupsInFlight.remove(key)
-                                answer?.takeIf { caching }?.let { a -> keep(key, a) }
+                                answer?.takeIf { caching && lookupGeneration == generation }?.let { a -> keep(key, a) }
                             }
                         }
                     }

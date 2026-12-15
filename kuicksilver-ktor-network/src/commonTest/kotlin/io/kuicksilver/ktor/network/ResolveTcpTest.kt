@@ -148,6 +148,44 @@ class ResolveTcpTest {
         }
 
     /**
+     * A lookup started before [clearLookupCache] (a network change) and answering after it is neither joined by later
+     * callers nor kept: they ask again, and the answer kept is the new network's.
+     */
+    @Test fun negative_aLookupFromBeforeAClearIsNotJoinedNorKept() =
+        runBlocking<Unit> {
+            val entered = CompletableDeferred<Unit>()
+            val gate = CompletableDeferred<Unit>()
+            val calls = AtomicInt(0)
+            blockingLookupForTest = { _, _ ->
+                if (calls.addAndFetch(1) == 1) {
+                    entered.complete(Unit)
+                    runBlocking { gate.await() }
+                    listOf(TcpAddress(byteArrayOf(10, 0, 0, 1), 0))
+                } else {
+                    listOf(TcpAddress(byteArrayOf(10, 0, 0, 2), 0))
+                }
+            }
+            try {
+                cacheTtlForTest = LookupTtl(30, 10)
+                clearLookupCacheForTest()
+                val old = async(Dispatchers.IO) { resolveFamily("moved.test", false) }
+                withTimeout(10.seconds) { entered.await() }
+                clearLookupCacheForTest()
+                val fresh = listOf(TcpAddress(byteArrayOf(10, 0, 0, 2), 0))
+                assertEquals(fresh, withTimeout(10.seconds) { resolveFamily("moved.test", false) }, "not joined: asked again")
+                gate.complete(Unit)
+                assertEquals(listOf(TcpAddress(byteArrayOf(10, 0, 0, 1), 0)), withTimeout(10.seconds) { old.await() })
+                assertEquals(fresh, resolveFamily("moved.test", false), "the old answer is not kept")
+                assertEquals(2, calls.load())
+            } finally {
+                gate.complete(Unit)
+                cacheTtlForTest = null
+                clearLookupCacheForTest()
+                blockingLookupForTest = null
+            }
+        }
+
+    /**
      * RFC 6761 section 6.3: `localhost` and every name under it are answered here with the loopback address of the family
      * asked for, and never reach the system's resolver. Android's hosts file names `localhost` for 127.0.0.1 only, so its
      * AAAA query went to the network's DNS server, and a connection to `localhost` waited for that server.

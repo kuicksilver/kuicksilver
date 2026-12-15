@@ -48,20 +48,45 @@ internal const val WPAD_RETRY_MILLIS: Long = 5 * 60_000
 internal class WpadFailures(
     private val clock: ExpiryClock = ExpiryClock(),
 ) {
-    private val failedAt = AtomicReference<ExpiryClock.Mark?>(null)
+    /** [failedAt]: when detection last found no script, on the network [generation] counts to (its changes). */
+    private class State(
+        val generation: Long,
+        val failedAt: ExpiryClock.Mark?,
+    )
+
+    private val state = AtomicReference(State(0, null))
 
     /** Detection found no script less than [WPAD_RETRY_MILLIS] ago. */
     fun recentlyFailed(): Boolean {
-        val t = failedAt.load() ?: return false
+        val t = state.load().failedAt ?: return false
         return clock.elapsedMillis(t) < WPAD_RETRY_MILLIS
     }
 
-    fun failed() = failedAt.store(clock.mark())
+    /** The network a detection starts on: its result is recorded only while that network lasts ([failed], [found]). */
+    fun network(): Long = state.load().generation
 
-    fun found() = failedAt.store(null)
+    fun failed(network: Long) = record(network, clock.mark())
+
+    fun found(network: Long) = record(network, null)
+
+    private fun record(
+        network: Long,
+        failedAt: ExpiryClock.Mark?,
+    ) {
+        while (true) {
+            val s = state.load()
+            if (s.generation != network) return // a detection of an earlier network: the new one is detected anew
+            if (state.compareAndSet(s, State(network, failedAt))) return
+        }
+    }
 
     /** A network change: the next lookup runs detection again (the new network may have a script). */
-    fun onNetworkChanged() = found()
+    fun onNetworkChanged() {
+        while (true) {
+            val s = state.load()
+            if (state.compareAndSet(s, State(s.generation + 1, null))) return
+        }
+    }
 }
 
 /**
@@ -95,24 +120,25 @@ internal fun runWinPac(
         configUrl: String?,
     ): WinPacCall = call(detect, configUrl, false).let { if (it === WinPacCall.LoginFailure) call(detect, configUrl, true) else it }
     var noWpad = false
+    val network = wpad.network()
     if (s.autoDetect) {
         if (wpad.recentlyFailed()) {
             noWpad = true
         } else {
             when (val r = once(true, null)) {
                 is WinPacCall.Answer -> {
-                    wpad.found()
+                    wpad.found(network)
                     return r.answer
                 }
 
                 WinPacCall.NoWpad -> {
-                    wpad.failed()
+                    wpad.failed(network)
                     noWpad = true
                 }
 
                 // a script detection found that failed: the configured URL, if any, is next
                 WinPacCall.LoginFailure, WinPacCall.Failed -> {
-                    wpad.found()
+                    wpad.found(network)
                 }
             }
         }

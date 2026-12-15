@@ -326,11 +326,56 @@ class ProxyResolverTest {
             routing.lookup(Url("https://x.test/"))
             assertEquals(2, calls, "asked again on the new network")
             val wpad = WpadFailures(ExpiryClock { 0 })
-            wpad.failed()
+            wpad.failed(wpad.network())
             assertTrue(wpad.recentlyFailed())
             wpad.onNetworkChanged()
             assertFalse(wpad.recentlyFailed())
         }
+
+    /**
+     * A lookup started on the old network and answering after a change is neither joined by the new network's requests nor
+     * kept for them: they ask the resolver again and keep its new answer.
+     */
+    @Test fun negative_aLookupFromTheOldNetworkIsNotJoinedNorKeptAfterAChange() =
+        runBlocking {
+            val entered = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val calls = kotlin.concurrent.atomics.AtomicInt(0)
+            val resolver =
+                ProxyResolver {
+                    if (calls.addAndFetch(1) == 1) {
+                        entered.complete(Unit)
+                        gate.await()
+                        ResolvedProxy.http("old.test", 1)
+                    } else {
+                        ResolvedProxy.http("new.test", 1)
+                    }
+                }
+            val routing = ProxyRouting(KuicksilverEngineConfig().apply { proxies { this.resolver = resolver } }, NoLog)
+            val url = Url("https://x.test/")
+            val old = async { routing.lookup(url) }
+            entered.await()
+            routing.onNetworkChanged()
+            assertEquals(ResolvedProxy.http("new.test", 1), routing.lookup(url), "not joined: asked again")
+            assertEquals(2, calls.load())
+            gate.complete(Unit)
+            assertEquals(ResolvedProxy.http("old.test", 1), old.await(), "the old request keeps its own answer")
+            assertEquals(ResolvedProxy.http("new.test", 1), routing.lookup(url), "the old answer is not kept")
+            assertEquals(2, calls.load())
+        }
+
+    /** A WPAD detection that ran across a network change marks nothing: the new network is detected again. */
+    @Test fun negative_aWpadDetectionFromTheOldNetworkMarksNoFailure() {
+        val wpad = WpadFailures(ExpiryClock { 0 })
+        val detectOnly = IeProxySettings(autoDetect = true, autoConfigUrl = null, proxy = null, bypass = null)
+        runWinPac(detectOnly, wpad) { _, _, _ ->
+            wpad.onNetworkChanged() // the change comes while detection runs
+            WinPacCall.NoWpad
+        }
+        assertFalse(wpad.recentlyFailed(), "the old network's result")
+        runWinPac(detectOnly, wpad) { _, _, _ -> WinPacCall.NoWpad }
+        assertTrue(wpad.recentlyFailed())
+    }
 
     @Test fun wininetProxyStringParsed() {
         val list = "http=a:1;https=b:2;socks=c:3"

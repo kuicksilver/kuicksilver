@@ -129,7 +129,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   TTLs took the larger of a monotonic and the wall clock's elapsed times, the HTTP_1_1_REQUIRED routes and the proxy
   caches a monotonic clock that stops in deep sleep on Android and iOS. The three backoffs share one schedule (5 minutes
   doubling to 2 days); the HTTP_1_1_REQUIRED routes, the proxy answers and a failed WPAD detection are now forgotten on
-  a network change as the other backoffs are. Every request now looks at the network first (before, a TCP-only or
+  a network change as the other backoffs are, and a proxy lookup, WPAD detection or name lookup still running across the
+  change is neither joined by later requests nor kept. Every request now looks at the network first (before, a TCP-only or
   proxied one did not); there a `networkId` or `AltSvcStore` that throws fails no request but is logged once per 5
   minutes, and with the networks `http3 { migration }` follows the first request may wait up to 200 ms for the first
   network after the engine starts, as HTTP/3 requests already did. The Alt-Svc `ma` freshness stays on the wall clock,

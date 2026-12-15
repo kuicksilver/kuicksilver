@@ -825,6 +825,9 @@ internal class ProxyRouting(
     private val lock = Mutex()
     private val cache = LinkedHashMap<String, Pair<ResolvedProxy?, ExpiryClock.Mark>>()
     private val inFlight = HashMap<String, kotlinx.coroutines.Deferred<ResolvedProxy?>>()
+
+    /** Counts the network changes (under [lock]): an answer asked for on an earlier network is not kept. */
+    private var generation = 0L
     private val slots = kotlinx.coroutines.sync.Semaphore(MAX_ROUTES)
     private val warned = AtomicInt(0)
     private val noted = AtomicInt(0)
@@ -848,9 +851,17 @@ internal class ProxyRouting(
     /** See [explicitProxy]; a proxy the engine cannot use fails every request with the same exception. */
     fun explicit(): ResolvedProxy? = explicitProxy.getOrThrow()
 
-    /** A network change: the answers kept go, and the resolver's own memory of the last network ([WarningProxyResolver]). */
+    /**
+     * A network change: the answers kept go, the calls in flight are no longer joined (their answers, which may come
+     * later, are the old network's and are not kept), and the resolver's own memory of the last network
+     * ([WarningProxyResolver]) goes too.
+     */
     suspend fun onNetworkChanged() {
-        lock.withLock { cache.clear() }
+        lock.withLock {
+            cache.clear()
+            inFlight.clear()
+            generation++
+        }
         (config.proxies.resolver as? WarningProxyResolver)?.onNetworkChanged()
     }
 
@@ -861,9 +872,14 @@ internal class ProxyRouting(
         val resource = if (url.protocol.name == "ws" || url.protocol.name == "wss") url.encodedPathAndQuery else ""
         val key = "${url.protocol.name}://${url.host}:${url.port}$resource"
         val now = clock.mark()
-        lock.withLock { cache[key]?.takeIf { clock.elapsedMillis(it.second) < TTL_MILLIS }?.let { return it.first } }
+        val asked =
+            lock.withLock {
+                cache[key]?.takeIf { clock.elapsedMillis(it.second) < TTL_MILLIS }?.let { return it.first }
+                generation
+            }
         val proxy = resolve(resolver, key, url)
         lock.withLock {
+            if (generation != asked) return proxy // the network changed meanwhile: this answer is the old one's
             cache.remove(key)
             if (cache.size >= MAX_ROUTES) cache.remove(cache.keys.first()) // the oldest answer goes
             cache[key] = proxy to now
@@ -909,12 +925,13 @@ internal class ProxyRouting(
         key: String,
         url: Url,
     ): kotlinx.coroutines.Deferred<ResolvedProxy?> {
-        lock.withLock { inFlight[key]?.takeUnless { it.isCompleted } }?.let { return it }
+        fun joinable() = inFlight[key]?.takeUnless { it.isCompleted } // a network change removed the older calls
+        lock.withLock { joinable() }?.let { return it }
         slots.acquire()
         var started = false
         try {
             return lock.withLock {
-                inFlight[key]?.takeUnless { it.isCompleted } ?: kotlinx.coroutines.GlobalScope
+                joinable() ?: kotlinx.coroutines.GlobalScope
                     .async(resolverDispatcher) {
                         if (resolver is WarningProxyResolver) {
                             resolver.proxyFor(url, ::warnOnce, config.proxies.pacFullWebSocketUrl)
