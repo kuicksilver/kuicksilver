@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Copyright 2026 The Kuicksilver Authors
 # SPDX-License-Identifier: Apache-2.0
-# Negative controls of tools/check/tracked-files.py on a scratch repository. Pass: text files, a placeholder home
-# (/Users/someone/, /home/builder/), a fixture's `$tmp/home/x/`, binary fuzz inputs under tools/fuzz/corpus/ and
-# tools/fuzz/ksl/seeds/, an untracked .pyc. Fail, each named: a tracked .pyc, a file under __pycache__/, a .DS_Store, a
-# binary file elsewhere under tools/, a /Users/<name>/ path (also inside a binary file), a /home/<name>/ path, a
-# C:\Users\<name>\ path, and a configured private name (KSL_PRIVACY_NAMES).
+# Negative controls of tools/check/tracked-files.py on a scratch repository. Pass: text files, the home directories of
+# the placeholder accounts (someone, builder), a fixture's home directory under $tmp, binary fuzz inputs under
+# tools/fuzz/corpus/ and tools/fuzz/ksl/seeds/, an untracked .pyc. Fail, each named: a tracked .pyc, a file under
+# __pycache__/, a .DS_Store, a binary file elsewhere under tools/, the macOS, Linux and Windows home directory of a
+# real-looking account (also inside a binary file), and a configured private name (KSL_PRIVACY_NAMES).
 # Usage: tracked-files-test.sh
 set -uo pipefail
 export PYTHONDONTWRITEBYTECODE=1
