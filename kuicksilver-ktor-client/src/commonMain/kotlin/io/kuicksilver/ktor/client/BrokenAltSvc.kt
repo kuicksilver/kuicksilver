@@ -10,20 +10,18 @@ package io.kuicksilver.ktor.client
  * alternative broke as a [FallbackReason] (not the failure itself, which would outlive its call), for the diagnostics of
  * the calls it sends to HTTP/1.1.
  *
- * A mark ends on whichever of two clocks gets there first: the monotonic [clock] (`monotonicMillis()`; the marks live in
- * memory only), so a backward step of the wall clock cannot extend a backoff, and the [wallClock], which goes on while a
- * device sleeps: on Android and iOS the monotonic clock stops in deep sleep, and a backoff must not stretch over hours of
- * it. A forward step of the wall clock ends marks early, the safe side. (A sleep-aware clock helper is being added on
- * another branch for the HTTPS record cache; the two are to be unified.)
+ * A mark is timed by one [clock], in the engine the boot clock ([bootTimeMillis]; the marks live in memory only): never
+ * stepped, so no wall clock step ends a backoff early or extends it, and counting sleep, so a device asleep does not
+ * stretch it (on the JVM, `System.nanoTime`, a desktop that slept can only make a backoff last longer). Before 0.3.0
+ * final a mark ended on whichever of a monotonic clock and the wall clock passed it first, and a wall clock stepped
+ * forward ended it early.
  */
 @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
 internal class BrokenAltSvc(
     internal val clock: () -> Long,
-    private val wallClock: () -> Long = clock,
 ) {
     private class Mark(
         val until: Long,
-        val untilWall: Long,
         val level: Int,
         val reason: FallbackReason,
     )
@@ -58,7 +56,7 @@ internal class BrokenAltSvc(
         val level = marks[key(origin, alt)]?.let { it.level + 1 } ?: 0
         val duration = (BASE_MILLIS shl minOf(level, 20)).coerceAtMost(MAX_MILLIS)
         marks.remove(key(origin, alt))
-        marks[key(origin, alt)] = Mark(clock() + duration, wallClock() + duration, level, reason)
+        marks[key(origin, alt)] = Mark(clock() + duration, level, reason)
         marks.evictEldest(AltSvcCache.MAX_ORIGINS)
         if (markedOnNetwork) return null
         markedOnNetwork = true
@@ -70,8 +68,8 @@ internal class BrokenAltSvc(
         alt: String,
     ): Boolean = marks[key(origin, alt)]?.let(::live) ?: false
 
-    /** Neither clock has passed the mark's end. */
-    private fun live(m: Mark): Boolean = m.until > clock() && m.untilWall > wallClock()
+    /** The clock has not passed the mark's end. */
+    private fun live(m: Mark): Boolean = m.until > clock()
 
     /** Why [alt] of [origin] is broken, or null when it is not (never marked, or the mark expired). */
     fun brokenReason(
@@ -105,7 +103,7 @@ internal class BrokenAltSvc(
         val k = key(origin, alt)
         val m = marks[k] ?: return
         if (m.reason != FallbackReason.QuicStalled || live(m)) return
-        if (m.level == 0) marks.remove(k) else marks[k] = Mark(m.until, m.untilWall, m.level - 1, m.reason)
+        if (m.level == 0) marks.remove(k) else marks[k] = Mark(m.until, m.level - 1, m.reason)
     }
 
     /** The backoff level of [alt]'s mark, live or expired, or -1 without one (tests). */
@@ -121,7 +119,7 @@ internal class BrokenAltSvc(
     ) {
         val k = key(origin, alt)
         val m = marks[k] ?: return
-        marks[k] = Mark(clock() - 1, wallClock() - 1, m.level, m.reason)
+        marks[k] = Mark(clock() - 1, m.level, m.reason)
     }
 
     fun onNetworkChanged() {

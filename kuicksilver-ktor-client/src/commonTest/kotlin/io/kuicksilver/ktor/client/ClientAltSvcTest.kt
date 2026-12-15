@@ -564,14 +564,18 @@ class ClientAltSvcTest {
         }
 
     /**
-     * Broken marks live in memory only, so they run on a monotonic clock: a step of the wall clock can neither extend nor
-     * cut a mark's backoff. Before, the engine gave them the wall clock (epoch milliseconds).
+     * Pins the wiring: the engine's broken marks read the boot clock (never stepped, sleep counted), so no wall clock step
+     * ends one early and a device asleep does not stretch it. Before 0.3.0 final the engine gave them a monotonic clock from
+     * its start plus the wall clock, ending on whichever passed first.
      */
-    @Test fun negative_brokenMarksRunOnAMonotonicClock() =
+    @Test fun negative_theEnginesBrokenMarksRunOnTheBootClock() =
         clientTest {
             testClient(Http3Discovery.Auto).use { c ->
                 val clock = (c.engine as KuicksilverEngine).brokenAltSvc.clock
-                assertTrue(clock() < 3_600_000, "a monotonic clock from the engine's start, not epoch time: ${clock()}")
+                val before = bootTimeMillis()
+                val read = clock()
+                val after = bootTimeMillis()
+                assertTrue(read in before..after, "$read in $before..$after")
             }
         }
 

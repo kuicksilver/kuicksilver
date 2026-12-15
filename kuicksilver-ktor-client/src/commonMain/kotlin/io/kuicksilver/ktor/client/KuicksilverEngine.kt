@@ -307,7 +307,7 @@ internal class KuicksilverEngine(
     internal val altSvcWriteLock = Mutex()
 
     /** Broken alternatives and networks where QUIC worked; internal for tests. */
-    internal val brokenAltSvc = BrokenAltSvc(monotonicMillis(), ::getTimeMillis) // ends on either: wall steps, deep sleep
+    internal val brokenAltSvc = BrokenAltSvc(::bootTimeMillis) // never stepped, sleep counted
 
     /**
      * One Warn line when the first alternative is marked broken on a network (ADR-0026): the per-call line of the protocol

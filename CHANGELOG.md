@@ -108,10 +108,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   first sender does not end within the connect timeout fails the call with `RequestBodyConsumedException`. Before, every
   streamed body's `417` was the call's answer over HTTP/3. A call cancelled while the first sender of a kept body (after
   a `417` or a coalesced `421`) was still being waited for left the application's channel open; it is cancelled now.
-- Ktor client: the resumption backoff after `ServerConnectionIdChanged` runs on a boot clock, never stepped and counting
-  sleep (Android `elapsedRealtimeNanos`, Linux `CLOCK_BOOTTIME`, Apple `mach_continuous_time`, Windows `GetTickCount64`);
-  on the JVM on `System.nanoTime`, never stepped, so on a desktop that slept a period can only last longer. Before, a period ended on whichever of the monotonic and the wall clock passed it first,
-  so a wall clock stepped forward (NTP, a user) ended it early and the next connection resumed to the host again.
+- Ktor client: the broken-alternative marks (an HTTP/3 alternative avoided after it failed while HTTP/1.1 worked) and
+  the resumption backoff after `ServerConnectionIdChanged` run on a boot clock, never stepped and counting sleep
+  (Android `elapsedRealtimeNanos`, Linux `CLOCK_BOOTTIME`, Apple `mach_continuous_time`, Windows `GetTickCount64`); on
+  the JVM on `System.nanoTime`, never stepped, so on a desktop that slept a period can only last longer. Before, a
+  period ended on whichever of a monotonic clock and the wall clock passed it first, so a wall clock stepped forward
+  (NTP, a user) ended it early: the alternative was tried again, or the next connection resumed to the host again. The
+  Alt-Svc `ma` freshness stays on the wall clock, which a stored entry needs across restarts.
 - HTTP/2 and HTTP/3: `:scheme` is now compared case-insensitively (RFC 3986 section 3.1) and reaches the application in
   lowercase, so a request with `:scheme` `HTTPS` or `Http` gets the same `:authority` rules as `https` (no userinfo, an
   authority required); before, only the lowercase spelling did, and the userinfo could reach Ktor's `Host`. A `host`
