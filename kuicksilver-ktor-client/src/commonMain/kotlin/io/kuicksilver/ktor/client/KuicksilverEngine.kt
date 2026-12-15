@@ -981,6 +981,18 @@ internal class KuicksilverEngine(
             }
             if (!followedNetworkKnown) return null
         }
+        // one check at a time: a request that comes while another applies a change waits until the old network's state is
+        // gone (RFC 9460 section 12), so none goes on with it once the new network was recorded
+        return networkCheckLock.withLock { applyNetworkCheck(networkId) }
+    }
+
+    /** Serializes [checkNetwork]'s update of the network and its clears. */
+    private val networkCheckLock = Mutex()
+
+    /** Test hook: runs when a network change starts its clears, inside [checkNetwork]'s lock and not cancellable. */
+    internal var networkClearsForTest: (suspend () -> Unit)? = null
+
+    private suspend fun applyNetworkCheck(networkId: (() -> String?)?): String? {
         var changed = false
         try {
             return altSvcUpdate {
@@ -1014,15 +1026,20 @@ internal class KuicksilverEngine(
                 id
             }
         } finally {
+            // not cancellable: the clears wait for locks, and a request cancelled meanwhile must not leave them half done
+            // (the change, recorded, is not seen again)
             if (changed) {
-                h3.clearResumptionBackoff(null) // the backoff and the tickets stored during it
-                h1.h2Refused.onNetworkChanged()
-                proxies.onNetworkChanged() // the answers (a PAC script's included) and a WPAD detection that found nothing
-                httpsRecords?.onNetworkChanged()
-                Nat64.system.reset() // RFC 7050 section 3: the new network's Pref64::/n is discovered when needed
-                @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
-                io.kuicksilver.ktor.network
-                    .clearLookupCache() // the old network's resolver answered those
+                withContext(NonCancellable) {
+                    networkClearsForTest?.invoke()
+                    h3.clearResumptionBackoff(null) // the backoff and the tickets stored during it
+                    h1.h2Refused.onNetworkChanged()
+                    proxies.onNetworkChanged() // the answers (a PAC script's included) and a WPAD detection that found nothing
+                    httpsRecords?.onNetworkChanged()
+                    Nat64.system.reset() // RFC 7050 section 3: the new network's Pref64::/n is discovered when needed
+                    @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+                    io.kuicksilver.ktor.network
+                        .clearLookupCache() // the old network's resolver answered those
+                }
             }
         }
     }

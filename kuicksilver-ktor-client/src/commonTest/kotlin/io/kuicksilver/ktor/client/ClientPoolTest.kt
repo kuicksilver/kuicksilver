@@ -329,6 +329,90 @@ class ClientPoolTest {
             }
         }
 
+    /**
+     * A request that comes while another applies a network change waits until that change's clears are done: once the new
+     * network is recorded, no request goes on with the old network's state (here, the proxy answer kept).
+     */
+    @Test fun negative_aRequestDuringANetworkChangeWaitsForItsClears() =
+        clientTest {
+            val (server, port) = testServer { routing { get("/") { call.respondText("ok") } } }
+            try {
+                var network = "wifi"
+                testClient(engine = {
+                    network { networkId = { network } }
+                    proxies { resolver = ProxyResolver { null } }
+                }).use { c ->
+                    coroutineScope {
+                        val engine = c.engine as KuicksilverEngine
+                        val url = "https://127.0.0.1:$port/"
+                        assertEquals("ok", c.get(url).bodyAsText())
+                        val entered = CompletableDeferred<Unit>()
+                        val gate = CompletableDeferred<Unit>()
+                        engine.networkClearsForTest = {
+                            entered.complete(Unit)
+                            gate.await()
+                        }
+                        network = "cellular"
+                        val a = async { c.get(url).bodyAsText() }
+                        withTimeout(10.seconds) { entered.await() }
+                        engine.networkClearsForTest = null
+                        val b = async { c.get(url).bodyAsText() }
+                        assertEquals(null, kotlinx.coroutines.withTimeoutOrNull(500.milliseconds) { b.await() }, "waits for the clears")
+                        gate.complete(Unit)
+                        assertEquals("ok", withTimeout(10.seconds) { a.await() })
+                        assertEquals("ok", withTimeout(10.seconds) { b.await() })
+                    }
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /** The request that saw a network change finishes its clears although it is cancelled while they run. */
+    @Test fun negative_aCancelledRequestStillFinishesTheClearsOfAChange() =
+        clientTest {
+            val (server, port) = testServer { routing { get("/") { call.respondText("ok") } } }
+            try {
+                var network = "wifi"
+                val calls = AtomicInt(0)
+                testClient(engine = {
+                    network { networkId = { network } }
+                    proxies {
+                        resolver =
+                            ProxyResolver {
+                                calls.addAndFetch(1)
+                                null
+                            }
+                    }
+                }).use { c ->
+                    coroutineScope {
+                        val engine = c.engine as KuicksilverEngine
+                        val url = "https://127.0.0.1:$port/"
+                        assertEquals("ok", c.get(url).bodyAsText())
+                        assertEquals(1, calls.load())
+                        val entered = CompletableDeferred<Unit>()
+                        val gate = CompletableDeferred<Unit>()
+                        engine.networkClearsForTest = {
+                            entered.complete(Unit)
+                            gate.await() // a clear waiting for a lock another coroutine holds
+                        }
+                        network = "cellular"
+                        val a = launch { c.get(url) }
+                        withTimeout(10.seconds) { entered.await() }
+                        a.cancel()
+                        gate.complete(Unit)
+                        withTimeout(10.seconds) { a.join() }
+                        engine.networkClearsForTest = null
+                        assertEquals("ok", c.get(url).bodyAsText())
+                        // asked again on the new network (the cancelled request may have asked once itself, after the clears)
+                        assertTrue(calls.load() >= 2, "the old network's proxy answer was cleared: ${calls.load()}")
+                    }
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
     /** An HTTP/3 request reads the network once: the check at its start is the one its HTTP/3 path goes on. */
     @Test fun negative_anHttp3RequestReadsTheNetworkOnce() =
         clientTest {
