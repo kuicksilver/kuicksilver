@@ -1,5 +1,5 @@
 diff --git a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/recovery/LossDetection.kt b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/recovery/LossDetection.kt
-index 5829f2a0b..96f39c85e 100644
+index 0d15b6907..3cd40eaa2 100644
 --- a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/recovery/LossDetection.kt
 +++ b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/recovery/LossDetection.kt
 @@ -742,7 +742,7 @@ internal class LossDetection(

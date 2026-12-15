@@ -16,7 +16,8 @@ package io.kuicksilver.quic.recovery
 internal class GroupTable(
     initialIds: Int = 8,
 ) {
-    private var slots = IntArray(slotsFor(initialIds)) // id + 1 of the pair in each slot, 0: empty
+    // id + 1 of the pair in each slot, 0: empty; none for no ids ([NO_GROUPS]): every idOf then goes to grow, which refuses
+    private var slots = if (initialIds == 0) IntArray(0) else IntArray(slotsFor(initialIds))
     private var keys = IntArray(initialIds)
     private var objects = arrayOfNulls<Any>(initialIds)
     private var slotOf = IntArray(initialIds)
@@ -71,6 +72,7 @@ internal class GroupTable(
         key: Int,
         obj: Any?,
     ): Int {
+        check(slots.isNotEmpty()) { SHARED }
         val mask = slots.size - 1
         var i = hash(key, obj) and mask
         while (true) {
@@ -98,6 +100,7 @@ internal class GroupTable(
     }
 
     private fun grow() {
+        check(slots.isNotEmpty()) { SHARED }
         slots = IntArray(slots.size * 2)
         val mask = slots.size - 1
         for (id in 0 until size) {
@@ -109,6 +112,8 @@ internal class GroupTable(
     }
 
     private companion object {
+        const val SHARED = "NO_GROUPS is shared by every connection, never written"
+
         fun slotsFor(ids: Int): Int {
             var n = 16
             while (n < 2 * ids) n *= 2
@@ -134,8 +139,9 @@ internal class GroupTable(
 /**
  * The table of a user that needs none yet (the loss grouping, ECN's paths, the controllers of an ACK frame before their first
  * crowd): one shared by every connection and never written, so a connection holds no room for it. Its users replace it with a
- * table of their own before the first [GroupTable.idOf] and test for it by identity. Made with the first connection, it also
- * loads the class before any steady state: a class first loaded at a compiled loop's trap allocates there (about 18 KB on the
- * JVM, CoreAllocationTest), at a moment only the JIT decides.
+ * table of their own before the first [GroupTable.idOf] and test for it by identity; it has no slots, so a [GroupTable.idOf] or
+ * [GroupTable.find] on it throws instead of letting connections write one table at once. Made on the JVM with the first
+ * connection (the first access to this file's class), it also loads the class before any steady state: a class first loaded at
+ * a compiled loop's trap allocates there (about 18 KB, CoreAllocationTest), at a moment only the JIT decides.
  */
 internal val NO_GROUPS = GroupTable(0)

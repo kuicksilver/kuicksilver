@@ -19,7 +19,8 @@ import kotlin.test.assertTrue
 class CoreClassLoadTest {
     /**
      * Defines every class of the test's class path itself (the JDK's come from the platform loader) and records their names; the
-     * native bridge's come from the test's loader, as a JVM loads a native library into one class loader only.
+     * native bridge's (`io.kuicksilver.native`: `KslLoader` loads libksl for `KslNative`'s external functions) come from the
+     * test's loader, as a JVM loads a native library into one class loader only.
      */
     private class RecordingLoader(urls: Array<URL>) : URLClassLoader(urls, ClassLoader.getPlatformClassLoader()) {
         val defined: MutableList<String> = Collections.synchronizedList(ArrayList())
@@ -33,8 +34,19 @@ class CoreClassLoadTest {
         override fun findClass(name: String): Class<*> = super.findClass(name).also { defined += name }
     }
 
+    /**
+     * The test's class path, as Gradle's test worker puts it in `java.class.path`; a launcher that passes it otherwise (an IDE's
+     * argument file or class loader) fails here, with the reason, rather than with a class the copy cannot find.
+     */
     private fun loader(): RecordingLoader {
         val urls = System.getProperty("java.class.path").split(File.pathSeparator).filter { it.isNotEmpty() }.map { File(it).toURI().toURL() }
+        val own = CoreClassLoadTest::class.java.protectionDomain.codeSource.location
+        val core = io.kuicksilver.quic.ConnectionCore::class.java.protectionDomain.codeSource.location
+        assertTrue(
+            own in urls && core in urls,
+            "java.class.path lacks the test's classes ($own) or the transport's ($core): run this test through Gradle's jvmTest, " +
+                "whose worker puts the whole test class path there",
+        )
         return RecordingLoader(urls.toTypedArray())
     }
 
@@ -68,19 +80,24 @@ class CoreClassLoadTest {
         }
     }
 
-    /** After the warm-up of [CoreAllocationTest], its window of 100 000 packets loads no class (default, Cubic's and BBR's). */
+    /**
+     * After the warm-up of [CoreAllocationTest], each of its windows of 100 000 packets loads no class: the send path (default,
+     * Cubic's and BBR's controller), the receive path, DATAGRAM frames and a key update halfway (RFC 9001 section 6).
+     */
     @Test fun theSteadyStateLoadsNoClass() {
-        for (cc in listOf("default", "cubic", "bbr")) {
+        for (case in listOf("default", "cubic", "bbr", "receive", "datagrams", "keyUpdate")) {
             loader().use { l ->
                 val d = driver(l)
-                call(d, "setController", cc)
-                assertTrue(call(d, "handshake") as Boolean, "handshake ($cc)")
+                call(d, "setCase", case)
+                assertTrue(call(d, "handshake") as Boolean, "handshake ($case)")
                 call(d, "run", 10_000L)
                 val before = l.defined.size
-                call(d, "run", 100_000L)
+                call(d, "run", 50_000L)
+                if (case == "keyUpdate") assertTrue(call(d, "initiateKeyUpdate") as Boolean, "key update allowed")
+                call(d, "run", 50_000L)
                 val loaded = l.defined.toList().drop(before)
                 call(d, "close")
-                assertEquals(emptyList(), loaded, "classes loaded in the steady state ($cc)")
+                assertEquals(emptyList(), loaded, "classes loaded in the steady state ($case)")
             }
         }
     }
@@ -89,18 +106,26 @@ class CoreClassLoadTest {
 /** Drives a [CoreLoopback] for [CoreClassLoadTest] from its own class loader (reflection: the classes differ from the test's). */
 class SteadyStateDriver {
     private var quic = io.kuicksilver.quic.QuicConfig.Default
+    private var reverse = false
+    private var datagrams = false
     private var loop: CoreLoopback? = null
 
-    fun setController(name: String) {
+    /** One of [CoreAllocationTest]'s windows: "cubic", "bbr", "receive" (server writes), "datagrams"; else the default send path. */
+    fun setCase(name: String) {
         quic =
             when (name) {
                 "cubic" -> io.kuicksilver.quic.quicConfig { congestionController = { io.kuicksilver.quic.Cubic() } }
                 "bbr" -> io.kuicksilver.quic.quicConfig { congestionController = { io.kuicksilver.quic.Bbr() } }
                 else -> io.kuicksilver.quic.QuicConfig.Default
             }
+        reverse = name == "receive"
+        datagrams = name == "datagrams"
     }
 
-    fun handshake(): Boolean = CoreLoopback(streams = 1, payload = 1200, quic = quic).also { loop = it }.handshake()
+    fun handshake(): Boolean =
+        CoreLoopback(streams = 1, payload = 1200, reverse = reverse, useDatagrams = datagrams, quic = quic).also { loop = it }.handshake()
+
+    fun initiateKeyUpdate(): Boolean = loop!!.initiateKeyUpdate()
 
     fun run(packets: Long) {
         val l = loop!!

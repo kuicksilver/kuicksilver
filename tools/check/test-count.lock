@@ -6442,6 +6442,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.GroupTableTest.coll
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.GroupTableTest.findGivesTheIdOfAPairWithoutGivingOne
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.GroupTableTest.negative_aThrowingHashCodeIsNeverCalled
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.GroupTableTest.negative_probesStayLinearInThePairs
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.GroupTableTest.negative_theSharedEmptyTableRefusesEveryPair
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.GroupTableTest.pairsGetDenseIdsInFirstSeenOrderByKeyAndIdentity
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.LossDetectionTest.aBurstsRecordsHalveForEachIdlePeriodDownToTwo
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.recovery.LossDetectionTest.aDiscardedSpaceKeepsNoRecords

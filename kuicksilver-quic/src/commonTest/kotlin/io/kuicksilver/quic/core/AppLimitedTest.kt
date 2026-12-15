@@ -220,6 +220,7 @@ class AppLimitedTest {
             assertTrue(large >= 4_000, "the table finds the controllers of the crowd: $large probes for 8 000 events")
             assertTrue(large <= 4L * 2 * 4_000, "at most 4 probes per event on average: $large for 8 000")
             assertTrue(large <= 6 * small, "4 times the events, at most 6 times the probes: $small, then $large")
+            assertEquals(0, io.kuicksilver.quic.recovery.NO_GROUPS.size, "the crowd of controllers had a table of its own")
         }
     }
 

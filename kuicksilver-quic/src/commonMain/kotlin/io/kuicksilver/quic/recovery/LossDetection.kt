@@ -596,7 +596,7 @@ internal class LossDetection(
     ) {
         var paths = 0
         var totalMarked = 0
-        var table: GroupTable? = null
+        var table = NO_GROUPS // the scan until a crowd of paths
         for (k in acked.indices) {
             val p = acked[k]
             val i = ecnPathIndex(p.pathId, paths, table)
@@ -653,13 +653,13 @@ internal class LossDetection(
         }
     }
 
-    /** The index of [pid] among the [paths] of [processEcn]'s frame so far, or [paths] for a new one ([table] once there are many). */
+    /** The index of [pid] among the [paths] of [processEcn]'s frame so far, or [paths] for a new one ([table] once there are many, [NO_GROUPS] before). */
     private fun ecnPathIndex(
         pid: Int,
         paths: Int,
-        table: GroupTable?,
+        table: GroupTable,
     ): Int {
-        if (table != null) return table.idOf(pid, null)
+        if (table !== NO_GROUPS) return table.idOf(pid, null)
         for (j in 0 until paths) if (ecnPaths[j] == pid) return j
         return paths
     }

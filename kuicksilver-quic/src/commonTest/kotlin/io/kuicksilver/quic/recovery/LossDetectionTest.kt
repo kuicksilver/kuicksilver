@@ -1015,6 +1015,7 @@ class LossDetectionTest {
         val expected: List<Pair<Any?, Int>> = ccs.mapIndexed { i, cc -> cc to 1000 + i }
         assertEquals(expected, l.lossByCc, "one loss event per controller, in order")
         assertEquals(2 * 1200L, ld.bytesInFlight, "packets 20 and 21 only")
+        assertEquals(0, NO_GROUPS.size, "the grouping had a table of its own")
     }
 
     /** A controller's packets far apart in the lost ones (12 controllers taking turns) still make one event with all their bytes. */
@@ -1323,6 +1324,7 @@ class LossDetectionTest {
         ld.onAck(SpaceId.Application, ack(from to pn - 1, ecn = longArrayOf(pn, 0, 0)), t0 + 110.milliseconds)
         assertEquals((8 downTo 0).map { "$it:${again[it]}" }, l.ecnPaths, "in the order found, each with its own count")
         assertEquals(listOf(true), l.ecnValid.distinct())
+        assertEquals(0, NO_GROUPS.size, "the crowd of paths had a table of its own")
     }
 
     /**
