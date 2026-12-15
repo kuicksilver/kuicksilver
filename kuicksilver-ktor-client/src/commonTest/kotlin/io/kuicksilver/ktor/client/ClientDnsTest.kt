@@ -132,6 +132,37 @@ class ClientDnsTest {
             }
         }
 
+    /**
+     * No HTTPS record lookup is made for a localhost name (RFC 6761 section 6.3), neither for the upgrade of an `http`
+     * request (RFC 9460 section 9.5) nor on the `Auto` HTTP/3 path; nothing listens on port 9, the requests fail.
+     */
+    @Test fun negative_noHttpsRecordLookupForALocalhostName() =
+        clientTest {
+            for (discovery in listOf(Http3Discovery.Auto, Http3Discovery.Preferred)) {
+                var lookups = 0
+                testClient(discovery, engine = {
+                    connectTimeout = 300.milliseconds
+                    network {
+                        httpsRecords =
+                            HttpsRecordsForTest {
+                                lookups++
+                                emptyList()
+                            }
+                    }
+                }).use { c ->
+                    for (url in listOf(
+                        "http://localhost:9/",
+                        "http://app.localhost:9/",
+                        "https://localhost:9/",
+                        "https://app.localhost:9/",
+                    )) {
+                        runCatching { c.get(url) }
+                    }
+                }
+                assertEquals(0, lookups, "$discovery: an HTTPS record lookup for a localhost name")
+            }
+        }
+
     /** A resolution of one request answers localhost names itself: the application's resolver is never asked. */
     @Test fun negative_aRequestsResolutionAnswersLocalhostNamesItself() =
         runBlocking<Unit> {
