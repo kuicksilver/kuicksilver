@@ -162,7 +162,7 @@ python3 tools/check/test-count.py                                # every test is
 python3 tools/check/test-sleeps.py                               # sleeps in tests may only go down (test-sleeps.lock, --update lowers it)
 python3 tools/check/env-apis.py                                  # no host-name lookup in library or test code (counted in env-apis.allow)
 bash tools/check/commit-msg.sh --range main..HEAD                # a conventional type in every commit subject of the branch; cited hashes in its history
-bash tools/check/guide-sync.sh                                   # the guides' code samples match their GuideSamplesTest blocks
+bash tools/check/guide-sync.sh                                   # the guides' code samples match their GuideSamplesTest blocks, Module.md's its samples/ functions
 bash tools/check/guide-sync-test.sh                              # negative controls of guide-sync.sh
 bash tools/docs/site.sh 0.3.0-SNAPSHOT build/site                # the documentation site (Dokka API reference + guide as HTML); install lines in the script; fails when the API counts differ from tools/docs/api-baseline.properties
 ./gradlew -Pkuicksilver.docs.reportUndocumented :dokkaGenerate   # the API reference alone, warning on every public declaration without KDoc
@@ -260,7 +260,12 @@ again) does the same on GitHub-hosted runners; the release gate is `tools/ci/loc
 - **Documentation.** Every Kotlin block of a guide page is compiled and run by a `GuideSamplesTest` (or
   `ZeroRttGuideSamplesTest`) in the `jvmTest` source set of the module it is about, marked `// guide:<page>:<name>` in
   both places; change both together. `tools/check/guide-sync.sh` fails on a block that differs from its test, and on a
-  block with no marker unless the line before it is `<!-- guide-sync: not compiled (<why>) -->` (a build script, say). Behaviour that touches an RFC or a
+  block with no marker unless the line before it is `<!-- guide-sync: not compiled (<why>) -->` (a build script, say).
+  The code of a module's `Module.md` (its page in the API reference) is checked the same way: the marker is the line
+  before the fence, `<!-- guide:<page>:<name> -->` (Dokka keeps it as an HTML comment, so the page shows none), and the
+  test side is a sample function in the module's `src/commonTest/kotlin/**/samples/`, compiled with the tests on every
+  target, with `// guide:<page>:<name>` on the line above it. Those functions are also the `@sample` targets of the
+  KDoc (Dokka reads them through `samples.from` in `build-logic`). Behaviour that touches an RFC or a
   threat updates `docs/spec/rfc-compliance.md` (the summary row and its details in `docs/spec/rfc/<rfc>.md`) or
   `docs/spec/threat-model.md` in the same pull request.
 
