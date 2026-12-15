@@ -2373,11 +2373,6 @@ internal val FIRST_NETWORK_WAIT = kotlin.time.Duration.parse("200ms")
 internal val FOLLOWER_JOIN_WAIT = kotlin.time.Duration.parse("2s")
 
 /**
- * Whether [host] may have HTTPS records to look up: no IP address, and no localhost name, which RFC 6761 section 6.3 has
- * answered negatively for every query type other than an address one, without a query (as curl and Chromium do).
- */
-@OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
-/**
  * [KuicksilverEngine.checkNetwork] recorded [network] and cleared what the engine keeps per network, but the application's
  * [AltSvcStore] threw while taking it ([cause]); the store is tried again at the next check.
  */
@@ -2386,6 +2381,11 @@ internal class AltSvcStoreBehindException(
     cause: Exception,
 ) : Exception("the AltSvcStore threw while the network was recorded; Alt-Svc is not used until it works", cause)
 
+/**
+ * Whether [host] may have HTTPS records to look up: no IP address, and no localhost name, which RFC 6761 section 6.3 has
+ * answered negatively for every query type other than an address one, without a query (as curl and Chromium do).
+ */
+@OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
 internal fun hasHttpsRecords(host: String): Boolean =
     !isIpLiteral(host) &&
         !io.kuicksilver.ktor.network
