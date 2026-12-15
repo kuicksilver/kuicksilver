@@ -679,4 +679,51 @@ class HandshakeRebindGapsTest {
             assertTrue(p.events[s]!!.any { it is io.kuicksilver.quic.ConnectionEvent.PathValidated && it.path == a.id })
         }
     }
+
+    /**
+     * RFC 9000 section 8.1 counts each byte received from an address once. A 1-RTT packet held for the handshake's end counted toward
+     * its address's budget when its datagram arrived; when the path that held that address is gone by the time the packet is fed again
+     * (a handshake-time move took the active path elsewhere and its candidate was dropped), the path made for the packet starts with
+     * nothing received from it: until 0.3.0 it was credited the datagram again, and the server could send three times its bytes on
+     * top of what it had already sent there.
+     */
+    @Test fun negative_aHeldPacketReplayedOnANewPathIsNotCreditedTwice() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val c = p.connect()
+            p.batch.clear()
+            val n = c.poll(p.batch, p.now)
+            var s: ConnectionCore? = null
+            for (i in 0 until n) {
+                val d = p.batch.buffer(i).toByteArray(p.batch.length(i))
+                if (s == null) s = p.feed(p.server, d, p.clientAddr) else p.feedNoAdmit(p.server, d, p.clientAddr)
+            }
+            val srv = assertNotNull(s)
+            p.batch.clear()
+            val m = srv.poll(p.batch, p.now)
+            for (i in 0 until m) p.feed(p.client, p.batch.buffer(i).toByteArray(p.batch.length(i)), p.serverAddr)
+            assertTrue(c.state != ConnectionState.Handshaking, "the client has the server's flight")
+            val id = c.openStream(true)
+            c.writeStream(id, ByteArray(6000) { 0x43 }, 0, 6000, false)
+            val fromClient = ArrayList<ByteArray>()
+            repeat(4) {
+                p.batch.clear()
+                val k = c.poll(p.batch, p.now)
+                for (i in 0 until k) fromClient += p.batch.buffer(i).toByteArray(p.batch.length(i))
+            }
+            val held = fromClient.first { it[0].toInt() and 0x80 == 0 } // a datagram of 1-RTT packets only
+            p.feedNoAdmit(p.server, held, p.clientAddr)
+            assertEquals(ConnectionState.Handshaking, srv.state)
+            assertTrue(srv.receiver.bufferedCount > 0, "held for the handshake's end")
+            // the active path moves to [other] and the address left, its candidate, is dropped
+            srv.handshakePacketFrom(other, 1000)
+            assertTrue(srv.paths.active.isRemote(other))
+            srv.dropHandshakeCandidate()
+            assertNull(srv.paths.byRemote(PathId.Initial, p.clientAddr))
+            for (d in fromClient) if (d[0].toInt() and 0x80 != 0) p.feedNoAdmit(p.server, d, other)
+            assertTrue(srv.state != ConnectionState.Handshaking, "the client's Finished completed the handshake")
+            val a = assertNotNull(srv.paths.byRemote(PathId.Initial, p.clientAddr), "the held packet's path")
+            assertEquals(0L, a.amplification.received, "its datagram counted when it arrived, not again (section 8.1)")
+        }
+    }
 }

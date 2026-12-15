@@ -437,10 +437,11 @@ private fun ConnectionCore.pathOfPacket(
     if (role == TlsRole.Client) {
         val p = paths.add(socket, from, config.congestionController(), config.newPathInitialRtt, now = now) ?: return null
         p.local = paths.active.local
-        p.amplification.onReceived(receiver.datagramLength)
+        p.amplification.onReceived(receiver.datagramCredit)
+        receiver.markDatagramCredited()
         return p
     }
-    if (!admitsPacketFrom(socket, from, receiver.packetNumber, receiver.datagramLength)) return null
+    if (!admitsPacketFrom(socket, from, receiver.packetNumber, receiver.datagramCredit)) return null
     return paths.byRemote(socket, from)
 }
 
@@ -486,6 +487,7 @@ private fun ConnectionCore.admitNewPath(
     // a new client address: our end is the address its datagram reached; one the socket could not tell keeps the current source
     p.local = serverLocal(receiver.local) ?: paths.active.local
     p.amplification.onReceived(datagramBytes)
+    if (datagramBytes > 0) receiver.markDatagramCredited()
     p.opened = false
     return true
 }
@@ -1474,6 +1476,21 @@ internal class HandshakeCredit(
     }
 }
 
+/**
+ * [p] took [from], an address no path had: it is credited what [handshakeCredit] counted from there (RFC 9000 section 8.1). The datagram
+ * being processed, when among them, now counts toward a path at its source ([PacketReceiver.markDatagramCredited]): a held packet of
+ * it fed again on a path made later is not credited it again.
+ */
+private fun ConnectionCore.creditHandshakeBytes(
+    p: Path,
+    from: InetSocketAddress,
+) {
+    val credit = handshakeCredit?.takeIf { it.from == from }
+    handshakeCredit = null
+    p.amplification.onReceived((credit?.bytes ?: 0L).toInt())
+    if (credit != null && credit.lastDatagram == receiver.creditSeq) receiver.markDatagramCredited()
+}
+
 /** [afterInput]: the datagram from [from] that recorded a pending move went through TLS; it moves the path if it completed the ClientHello. */
 internal fun ConnectionCore.onHandshakeDatagramDone(from: InetSocketAddress) {
     if (writeKeys[3] != null) applyHandshakeMove(from, completesClientHello = true)
@@ -1538,8 +1555,7 @@ private fun ConnectionCore.applyHandshakeMove(
     resetForNewIp(p, old)
     p.validatedAt = TimeMark.NEVER
     p.amplification.reset()
-    p.amplification.onReceived((handshakeCredit?.takeIf { it.from == from }?.bytes ?: 0L).toInt())
-    handshakeCredit = null
+    creditHandshakeBytes(p, from)
     lastReceivedOnActivePath = now
     if (completesClientHello) {
         // validated by the client's first Handshake packet (onInitialPathValidated), its acknowledgements or a PATH_RESPONSE
@@ -1672,6 +1688,9 @@ internal class HandshakeFallback(
 
     fun isAddress(a: InetSocketAddress): Boolean = remote == a || (remote.port == a.port && remoteKey == AddressClass.ipKey(a))
 
+    /** Datagram number [datagram] was counted in [receivedSince]. */
+    fun holds(datagram: Long): Boolean = lastDatagram == datagram
+
     fun credit(
         datagram: Long,
         size: Int,
@@ -1757,6 +1776,7 @@ internal fun ConnectionCore.restoreHandshakeAddress(
         resetForNewIp(p, old)
         reached = fallback.addressValidated || fallback.reached
         p.amplification.restore(fallback.received + fallback.receivedSince, fallback.sent, reached)
+        if (fallback.holds(receiver.creditSeq)) receiver.markDatagramCredited()
     }
     if (p.state == PathState.Validating && p.challengeDeadline > now) {
         // the candidate's challenge to this address is still outstanding: its answer validates the address; one reached before
@@ -1892,8 +1912,7 @@ private fun ConnectionCore.openHandshakeMirror(from: InetSocketAddress) {
     handshakeRebindTo = from
     k.handshakeCandidate = true
     linkCurrentId(0L) // the flight goes to [from] with the current ID too, as on a handshake-time move (applyHandshakeMove)
-    k.amplification.onReceived((handshakeCredit?.takeIf { it.from == from }?.bytes ?: 0L).toInt())
-    handshakeCredit = null
+    creditHandshakeBytes(k, from)
     handshakeCandidate = k
     handshakeMirror = true
 }

@@ -87,6 +87,8 @@ internal class PacketReceiver(
         val ecn: io.kuicksilver.quic.Ecn,
         val datagramLength: Int,
         val arrivedAt: TimeMark,
+        val seq: Long,
+        var credited: Boolean,
     )
 
     private val buffered = ArrayList<Buffered>()
@@ -111,6 +113,30 @@ internal class PacketReceiver(
 
     /** Datagrams handed to [onDatagram] so far: tells packets of one datagram from those of the next. */
     internal var datagramSeq = 0L
+
+    /** The datagram the packet being processed came in: [datagramSeq], or a held packet's own while it is fed again. */
+    internal var creditSeq = 0L
+
+    /**
+     * The bytes of datagram [creditSeq] already count toward the anti-amplification budget of a path at its source: RFC 9000 section 8.1
+     * counts each byte received from an address once, so a path made later for a packet of it (by the gate, or for a held packet fed
+     * again once the path that held the address is gone) is not credited them again.
+     */
+    internal var datagramCredited = false
+
+    /** The packets being fed again by [replayBuffered], whose datagrams [markDatagramCredited] may mark too. */
+    private var replaying: List<Buffered>? = null
+
+    /** What a path made now for the packet being processed may be credited: the datagram's bytes, or nothing once they counted. */
+    val datagramCredit: Int get() = if (datagramCredited) 0 else datagramLength
+
+    /** The bytes of datagram [creditSeq] were credited to a path at its source: every packet of it, held or fed again, knows. */
+    fun markDatagramCredited() {
+        datagramCredited = true
+        for (b in buffered) if (b.seq == creditSeq) b.credited = true
+        replaying?.let { list -> for (b in list) if (b.seq == creditSeq) b.credited = true }
+    }
+
     private var datagramEcn: io.kuicksilver.quic.Ecn = io.kuicksilver.quic.Ecn.NotEct
 
     /** The accounting of a received datagram without looking inside it. */
@@ -118,12 +144,11 @@ internal class PacketReceiver(
         length: Int,
         from: InetSocketAddress,
         socket: PathId,
-    ) {
+    ): Boolean {
         c.bytesReceived += length
-        c.paths
-            .byRemote(socket, from)
-            ?.amplification
-            ?.onReceived(length) // per-path bytes; RFC 9000 sections 8.1 and 9.3.1: an unvalidated path has a 3x budget
+        val p = c.paths.byRemote(socket, from) ?: return false
+        p.amplification.onReceived(length) // per-path bytes; RFC 9000 sections 8.1 and 9.3.1: an unvalidated path has a 3x budget
+        return true
     }
 
     fun onDatagram(
@@ -142,11 +167,13 @@ internal class PacketReceiver(
         this.from = from
         datagramLength = length
         datagramSeq++
+        creditSeq = datagramSeq
+        datagramCredited = false
         if (c.role == TlsRole.Client && c.paths.byRemote(socket, from) == null) {
             c.datagramsDropped++
             return
         } // RFC 9000 section 9: a client discards packets from an unknown server address
-        countOnly(length, from, socket)
+        datagramCredited = countOnly(length, from, socket)
         datagramEcn = ecn // a socket that cannot read marks delivers NotEct itself (ADR-0006)
         var off = 0
         // the first packet of the datagram: FIRST_NONE until one parsed, then whether it was handled (processed, held, or an
@@ -369,7 +396,7 @@ internal class PacketReceiver(
             val bytes = ByteArray(hv.packetEnd - hv.pnOffset + (hv.pnOffset - headerStart()))
             val start = headerStart()
             data.copyTo(bytes, start, 0, bytes.size)
-            buffered += Buffered(level, bytes, from, socket, local, datagramEcn, datagramLength, now)
+            buffered += Buffered(level, bytes, from, socket, local, datagramEcn, datagramLength, now, creditSeq, datagramCredited)
             // a 1-RTT packet held for the handshake's end counts as handled: its datagram is no Stateless Reset candidate (RFC 9000
             // section 10.3.1; the client's reset tokens come in 1-RTT frames the server has not processed yet)
             return beforeFinished
@@ -454,7 +481,7 @@ internal class PacketReceiver(
         // or the whole packet is dropped unprocessed and unacknowledged, as the network might have lost it (section 9.3: "If the
         // recipient permits the migration"; section 9's shape for an address it refuses: dropped, no Stateless Reset, no close).
         // Authenticated first, so no Stateless Reset hides behind it
-        if ((type == PacketType.OneRtt || type == PacketType.ZeroRtt) && !c.admitsPacketFrom(socket, from, pn, datagramLength)) {
+        if ((type == PacketType.OneRtt || type == PacketType.ZeroRtt) && !c.admitsPacketFrom(socket, from, pn, datagramCredit)) {
             c.qlog?.packetDropped(type, pn, hv.packetEnd - headerStart(), "rejected", c.lastRefusal, now)
             c.pathRefusedForTest?.invoke(space, pn)
             lastOutcome = OUTCOME_PATH_REFUSED
@@ -500,7 +527,7 @@ internal class PacketReceiver(
                 socket,
                 from,
                 datagramLength,
-                datagramSeq,
+                creditSeq,
                 initial = type == PacketType.Initial,
                 newest = pn > sp.ack.largestReceived,
             ) // a NAT rebinding in the middle of the handshake (interop rebind cases)
@@ -753,6 +780,9 @@ internal class PacketReceiver(
         val savedLength = datagramLength
         val savedEcn = datagramEcn
         val savedArrival = arrivedAt
+        val savedSeq = creditSeq
+        val savedCredited = datagramCredited
+        replaying = again
         try {
             for (b in again) {
                 if (c.state == ConnectionState.Draining || c.state == ConnectionState.Closed) break
@@ -765,6 +795,8 @@ internal class PacketReceiver(
                     datagramLength = b.datagramLength
                     datagramEcn = b.ecn
                     arrivedAt = b.arrivedAt
+                    creditSeq = b.seq
+                    datagramCredited = b.credited
                     var off = 0
                     while (off <
                         b.bytes.size
@@ -791,6 +823,9 @@ internal class PacketReceiver(
             datagramLength = savedLength
             datagramEcn = savedEcn
             arrivedAt = savedArrival
+            replaying = null
+            creditSeq = savedSeq
+            datagramCredited = savedCredited || again.any { it.seq == savedSeq && it.credited }
         }
     }
 
