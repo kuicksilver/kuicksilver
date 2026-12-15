@@ -317,6 +317,9 @@ kuicksilver-http2/src/commonTest	io.kuicksilver.http2.message.HttpFieldVectorsTe
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.message.HttpFieldVectorsTest.responses
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.message.HttpFieldVectorsTest.trailers
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.message.HttpFieldVectorsTest.values
+kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2AnswerOrderTest.anInterimAnswerWakesTheWaiterWithoutAResponse
+kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2AnswerOrderTest.negative_aFinalResponseIsThereWhenTheAnswerWakesAWaiter
+kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2AnswerOrderTest.negative_aResetBeforeAnyAnswerWakesTheWaiterWithItsFailure
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2BodyCancelTest.aCancelAfterThePeersResetSendsNoRstStream
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2BodyCancelTest.cancelAfterTheEndChangesNothing
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2BodyCancelTest.cancelDuringAReadLeavesTheReadersBytes
