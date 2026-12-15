@@ -551,7 +551,7 @@ internal class KuicksilverEngine(
         val logger = events.logger
         try {
             if (!logger.isEnabled(LogLevel.Warn)) return
-            val authority = data.url.requestAuthority()
+            val authority = data.url.wireAuthority()
             logger.log(
                 LogLevel.Warn,
                 "the request's Host field \"$given\" names another authority than its URL's (\"$authority\") and is not sent: " +

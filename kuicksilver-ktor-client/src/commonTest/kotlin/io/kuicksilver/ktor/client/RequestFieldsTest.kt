@@ -269,4 +269,22 @@ class RequestFieldsTest {
         assertEquals("[::1]:8080", differs("http://[::1]/", "[::1]:8080"))
         assertEquals(null, differs("http://[::1]:8080/", "[::1]:8080"))
     }
+
+    /**
+     * The Host field is compared with the authority that is sent ([wireAuthority]): for a zoned URL host that is the address
+     * without its zone, so a Host field naming exactly it is no other authority. Before, the zone was compared too and
+     * such a field was warned about.
+     */
+    @Test fun negative_hostFieldDiffersComparesTheAuthorityThatIsSent() {
+        fun differs(host: String) =
+            hostFieldDiffers(
+                HttpRequestBuilder()
+                    .apply {
+                        url("http://[fe80::1%25en0]:8080/")
+                        headers.append("host", host)
+                    }.build(),
+            )
+        assertEquals(null, differs("[fe80::1]:8080"))
+        assertEquals("[fe80::1%25en0]:8080", differs("[fe80::1%25en0]:8080"))
+    }
 }

@@ -56,11 +56,9 @@ internal fun hostFieldDiffers(request: HttpRequestData): String? {
     val values = request.headers.getAll(HttpHeaders.Host) ?: return null
     val given = values.joinToString(", ").trim { it == ' ' || it == '\t' }
     val default = ":${request.url.protocol.defaultPort}"
-    return if (given.removeSuffix(default).equals(request.url.requestAuthority(), ignoreCase = true)) null else given
+    // the authority that is sent (no zone, brackets for IPv6): a field naming exactly it is no other authority
+    return if (given.removeSuffix(default).equals(request.url.wireAuthority(), ignoreCase = true)) null else given
 }
-
-/** The authority a request for this URL names: its host, with its port unless that is the scheme's default (RFC 9110 section 4.2.3). */
-internal fun Url.requestAuthority(): String = if (port == protocol.defaultPort) host else "$host:$port"
 
 /**
  * A 417 (Expectation Failed) answered a request that went out with `Expect: 100-continue` over HTTP/2 or HTTP/3, and the
