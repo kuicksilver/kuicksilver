@@ -1160,7 +1160,8 @@ internal class KuicksilverEngine(
 
     /**
      * An ALTSVC frame (RFC 7838 section 4) from an HTTP/2 connection to the origin of [url]: learned as an `Alt-Svc` header
-     * of a response is, in [Http3Discovery.Auto] (the mode that learns), and never through a proxy (the pool passes none).
+     * of a response is, in [Http3Discovery.Auto] (the mode that learns), and never through a proxy (the pool passes none);
+     * dropped while the store is behind (RFC 7838 section 2.2, [learnAltSvcFrameBatch]).
      * Called on the connection's reader without blocking: the frame waits in [pendingAltSvcFrames], replacing an older one
      * of its origin, and one coroutine learns the waiting frames in order, so the last frame an origin sent is the one that
      * holds (an `h3` then a `clear` ends cleared) and a flood costs no more than one value per origin. Internal for tests.
@@ -1252,6 +1253,8 @@ internal class KuicksilverEngine(
         frames: Array<PendingAltSvcFrame>,
         failures: ArrayList<Exception>,
     ) {
+        // a store that is behind learns nothing until it took the network (RFC 7838 section 2.2): the frames are dropped
+        if (storeBehind) return
         for (f in frames) {
             // a store that throws (an application's own) loses this frame, not the ones after it
             try {
@@ -1288,6 +1291,8 @@ internal class KuicksilverEngine(
         r: HttpResponseData,
         verifiedTls: Boolean,
     ) = altSvcUpdate {
+        // a store that is behind learns nothing until it took the network (RFC 7838 section 2.2)
+        if (storeBehind) return@altSvcUpdate
         altSvc.onResponse(
             url,
             r.statusCode.value,

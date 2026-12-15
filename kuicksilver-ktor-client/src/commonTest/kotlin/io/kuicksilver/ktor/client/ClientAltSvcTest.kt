@@ -671,6 +671,51 @@ class ClientAltSvcTest {
         }
 
     /**
+     * RFC 7838 section 2.2: while the store has not taken the network (its `networkId` setter throws), nothing is learned
+     * into it, neither from a response's `Alt-Svc` while the `http3 { allowed }` kill switch is off (which otherwise keeps
+     * learning) nor from an ALTSVC frame. Before, both were stored, under the old network's partition.
+     */
+    @Test fun negative_aStoreThatIsBehindLearnsNothing() =
+        clientTest {
+            val (server, port) =
+                testServer {
+                    routing {
+                        get("/") {
+                            call.response.headers.append("Alt-Svc", "h3=\":${call.request.local.localPort}\"")
+                            call.respondText("ok")
+                        }
+                    }
+                }
+            try {
+                val inner = InMemoryAltSvcStore()
+                val store =
+                    object : AltSvcStore by inner {
+                        override var networkId: String?
+                            get() = inner.networkId
+                            set(_) = error("store unavailable")
+                    }
+                val url = io.ktor.http.Url("https://127.0.0.1:$port/")
+                testClient(Http3Discovery.Auto, engine = {
+                    network { networkId = { "wifi" } }
+                    http3 {
+                        altSvcStore = store
+                        allowed = { false }
+                    }
+                }).use { c ->
+                    val engine = c.engine as KuicksilverEngine
+                    assertEquals("ok", c.get(url).bodyAsText())
+                    assertEquals(emptyList(), inner.get(AltSvcStore.originOf(url)), "learned while switched off")
+                    val framed = io.ktor.http.Url("https://framed.example/")
+                    engine.onAltSvcFrame(framed, "h3=\":443\"")
+                    engine.altSvcFramesApplied.first { it >= engine.altSvcFramesReceived }
+                    assertEquals(emptyList(), inner.get(AltSvcStore.originOf(framed)), "learned from an ALTSVC frame")
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /**
      * `clearAlternativeServices()` says when it could not do everything: a store without `clear()` (written before 0.3.0)
      * gets the origins seen during this run removed, and the call answers false so the application can clear the rest.
      */
