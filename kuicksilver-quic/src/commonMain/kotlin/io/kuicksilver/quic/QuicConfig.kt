@@ -39,7 +39,23 @@ internal class QuicLimits(
     val glitchRefillPerSecond: Int = 33,
     /** Rotate to an unused peer connection ID after this many 1-RTT packets (RFC 9000 section 9.5). */
     val cidRotationPackets: Int = 10_000,
-)
+    /**
+     * Congestion controllers of removed or reset paths kept while their packets may still be acknowledged; past this many the
+     * oldest one's packets are abandoned (with the four paths, at most eight controllers are referenced at all).
+     */
+    val retiredControllers: Int = 4,
+    /** Server: paths for new client addresses made at once (the token bucket's size) and per second after (its refill). */
+    val newPathBurst: Int = 4,
+    val newPathsPerSecond: Int = 1,
+) {
+    init {
+        require(retiredControllers >= 0) { "retiredControllers must not be negative, was $retiredControllers" }
+        require(newPathBurst >= 0) { "newPathBurst must not be negative, was $newPathBurst" }
+        require(newPathsPerSecond in 0..io.kuicksilver.quic.core.MAX_NEW_PATHS_PER_SECOND) {
+            "newPathsPerSecond must be within 0..${io.kuicksilver.quic.core.MAX_NEW_PATHS_PER_SECOND}, was $newPathsPerSecond"
+        }
+    }
+}
 
 /** Transport settings of a connection (docs/guide/quic.md, "Configuration"); build one with [quicConfig]. */
 public class QuicConfig private constructor(

@@ -9,6 +9,7 @@ import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.native.PacketBuffer
 import io.kuicksilver.native.of
+import io.kuicksilver.native.toByteArray
 import io.kuicksilver.quic.ConnectionAdmission
 import io.kuicksilver.quic.ConnectionCore
 import io.kuicksilver.quic.ConnectionEvent
@@ -661,6 +662,39 @@ class PreferredAddressTest {
         return Triple(c, movedServer(p)!!, held)
     }
 
+    /**
+     * A packet dropped on the original address after the move is dropped unprocessed, as one the gate refuses: its key phase changes
+     * nothing (RFC 9001 section 6.2 takes a key update from a packet "successfully processed"). A copy there of the client's first
+     * packet after its key update leaves the server's keys as they were; the packet itself on the preferred address completes it.
+     */
+    @Test fun negative_aPacketDroppedOnTheOriginalAddressDoesNotCommitAKeyUpdate() {
+        val p = EndpointPair(serverPreferred = PreferredAddress(v4, null))
+        p.use { _ ->
+            val (c, s, _) = moveHoldingOriginal(p)
+            repeat(30) { p.step() }
+            assertTrue(c.initiateKeyUpdate(p.now), "the client starts a key update")
+            val id = c.openStream(true)
+            c.writeStream(id, ByteArray(100), 0, 100, false)
+            p.batch.clear()
+            val n = c.poll(p.batch, p.now)
+            assertTrue(n > 0)
+            val first = p.batch.buffer(0).toByteArray(p.batch.length(0))
+            val generation = s.keyPhase!!.generation
+            val dropped = s.leftAddressDropped
+            p.feed(p.server, first, p.clientAddr) // to the original address
+            assertEquals(dropped + 1, s.leftAddressDropped, "dropped there")
+            assertEquals(generation, s.keyPhase!!.generation, "the dropped packet did not complete the key update")
+            val b = PacketBuffer.of(first)
+            try {
+                p.server.handleDatagram(b, first.size, p.clientAddr, Ecn.NotEct, p.now, io.kuicksilver.quic.PREFERRED_SOCKET, null)
+            } finally {
+                b.close()
+            }
+            assertEquals(generation + 1, s.keyPhase!!.generation, "the packet on the preferred address did")
+            assertNull(p.closed(s))
+        }
+    }
+
     @Test fun negative_delayedPacketOnTheOriginalAddressAfterTheMoveSendsNothingThere() {
         // RFC 9000 section 9.6.2: once moved, the server "begins sending non-probing packets to the client exclusively from its
         // preferred IP address" and "MAY continue to process delayed packets that are received on the old IP address". A packet the
@@ -860,7 +894,7 @@ class PreferredAddressTest {
             val other = (0L..4L).first { it != before && s.cids.localCidOf(it) != null }
             s.rxDcidSeq = other
             val moved = InetSocketAddress("10.0.0.9", 40001)
-            s.onPathPacket(PathId.Initial, moved, s.largestNonProbingPn + 1, nonProbing = true, datagramBytes = 1200)
+            s.pathPacket(PathId.Initial, moved, s.largestNonProbingPn + 1, nonProbing = true, datagramBytes = 1200)
             assertTrue(s.path.isRemote(moved), "migrated")
             assertEquals(other, s.activeDcidSeq, "the ID of the packet that moved it")
         }
@@ -880,11 +914,11 @@ class PreferredAddressTest {
             s.now = p.now
             val pn = s.largestNonProbingPn
             // a non-probing packet of the client on the preferred address: a path there under validation, the move pending
-            s.onPathPacket(io.kuicksilver.quic.PREFERRED_SOCKET, p.clientAddr, pn + 1, nonProbing = true, datagramBytes = 1200)
+            s.pathPacket(io.kuicksilver.quic.PREFERRED_SOCKET, p.clientAddr, pn + 1, nonProbing = true, datagramBytes = 1200)
             val pp = s.paths.all.single { it.socket == io.kuicksilver.quic.PREFERRED_SOCKET }
             assertTrue(pp.preferredMovePending && pp.state == PathState.Validating, "$pp")
             // a newer one on the original address
-            s.onPathPacket(PathId.Initial, p.clientAddr, pn + 2, nonProbing = true, datagramBytes = 100)
+            s.pathPacket(PathId.Initial, p.clientAddr, pn + 2, nonProbing = true, datagramBytes = 100)
             // the server's challenge on the preferred path goes out, and is answered
             p.batch.clear()
             s.poll(p.batch, p.now)

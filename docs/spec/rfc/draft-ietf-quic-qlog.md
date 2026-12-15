@@ -137,6 +137,11 @@ supports up to 0.3" (`net/quic/qlog/qlog.go:192-196`).
   `$ApplicationError` socket (section 8.11.23); in a CONNECTION_CLOSE frame it is left to `error_code_value`.
 - a peer's NEW_CONNECTION_ID or RETIRE_CONNECTION_ID `sequence_number` or `retire_prior_to` above 2^32 - 1 (uint32 in
   section 8.11.15, 62 bits in RFC 9000) is written as it came, not clamped.
+- `packet_lost` (quic-events-04 section 7.5) of a packet whose path's congestion controller was retired past
+  `QuicLimits.retiredControllers` carries `details` `{"reason":"path_abandoned"}` and no `trigger`: the packet was
+  abandoned, not detected lost by any of the section's triggers (0.3.0, `ConnectionCore.settleRetired`). The `details`
+  member is ours, as in `packet_dropped` (section 5.7), whose `rejected` packets from a new client address name
+  `migration_rate` or `path_limit` there (`admitsPacketFrom`).
 - not an extension, but a reading: a CONNECTION_CLOSE frame's CRYPTO_ERROR goes in `error_code_value` alone, since section
   8.11.19 does not list the CryptoError that section 8.11.22 points to.
 

@@ -1,0 +1,12 @@
+diff --git a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/PacketReceiver.kt b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/PacketReceiver.kt
+--- a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/PacketReceiver.kt
++++ b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/PacketReceiver.kt
+@@ -481,7 +481,7 @@ internal class PacketReceiver(
+         // or the whole packet is dropped unprocessed and unacknowledged, as the network might have lost it (section 9.3: "If the
+         // recipient permits the migration"; section 9's shape for an address it refuses: dropped, no Stateless Reset, no close).
+         // Authenticated first, so no Stateless Reset hides behind it
+-        if ((type == PacketType.OneRtt || type == PacketType.ZeroRtt) && !c.admitsPacketFrom(socket, from, pn, datagramCredit)) {
++        if ((type == PacketType.OneRtt || type == PacketType.ZeroRtt) && !c.admitsPacketFrom(socket, from, pn, datagramLength)) {
+             c.qlog?.packetDropped(type, pn, hv.packetEnd - headerStart(), "rejected", c.lastRefusal, now)
+             c.pathRefusedForTest?.invoke(space, pn)
+             lastOutcome = OUTCOME_PATH_REFUSED

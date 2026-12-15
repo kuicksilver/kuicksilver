@@ -176,6 +176,12 @@ internal class LossDetection(
 
     /** Only acknowledgements of packets sent on this path produce RTT samples. */
     var activePath: Int = 0
+
+    /**
+     * And only of packets sent to its address since its estimator started over ([io.kuicksilver.quic.core.Path.rttEpoch]): RFC 9000
+     * section 9.4, "Packets sent on the old path MUST NOT contribute to congestion control or RTT estimation for the new path".
+     */
+    var rttEpochFrom: Int = 0
     private val spaces = Array(3) { PacketNumberSpace(SpaceId.entries[it], ackRanges = config.limits.ackRanges) }
     private val event = CongestionEvent()
     private val lost = ArrayList<SentPacket>()
@@ -257,12 +263,33 @@ internal class LossDetection(
         timerBase = now
     }
 
+    /**
+     * True while [onAck] or [onTimeout] runs: their listener calls may remove a path, whose controller is then retired, but its
+     * packets are abandoned ([abandon]) only once the walk over the sent lists is over (`ConnectionCore.settleRetired`).
+     */
+    var busy: Boolean = false
+        private set
+
     fun onAck(
         space: SpaceId,
         ack: AckFrameView,
         now: TimeMark,
         /** When the packet carrying the ACK arrived: earlier than [now] for one that waited for its keys (RFC 9002 section 5.3). */
         arrivedAt: TimeMark = now,
+    ) {
+        busy = true
+        try {
+            onAckFrame(space, ack, now, arrivedAt)
+        } finally {
+            busy = false
+        }
+    }
+
+    private fun onAckFrame(
+        space: SpaceId,
+        ack: AckFrameView,
+        now: TimeMark,
+        arrivedAt: TimeMark,
     ) {
         val sp = this.space(space)
         if (ack.largest >
@@ -322,7 +349,9 @@ internal class LossDetection(
         visitedForTest += sent.trim()
         pruneAcked(sp)
         val largestNewlyAcked = acked[0] // the walk goes downwards: the first match is the largest
-        if (largestNewlyAcked.pn == ack.largest && largestNewlyAcked.ackEliciting && largestNewlyAcked.pathId == activePath) {
+        if (largestNewlyAcked.pn == ack.largest && largestNewlyAcked.ackEliciting && largestNewlyAcked.pathId == activePath &&
+            largestNewlyAcked.addressEpoch >= rttEpochFrom
+        ) {
             val maxMicros = Long.MAX_VALUE / 1000 shr peerAckDelayExponent
             val ackDelay =
                 (
@@ -949,6 +978,15 @@ internal class LossDetection(
 
     /** Runs the expired timer: lost packets are reported through the listener; a PTO returns the probe to send. */
     fun onTimeout(now: TimeMark): PtoProbe? {
+        busy = true
+        try {
+            return onTimer(now)
+        } finally {
+            busy = false
+        }
+    }
+
+    private fun onTimer(now: TimeMark): PtoProbe? {
         val loss = earliestLossTime()
         if (loss <= now) {
             val sp = space(timerSpace)
@@ -988,6 +1026,75 @@ internal class LossDetection(
         }
         sp.sent.trim()
         markIfEmpty(sp, now)
+    }
+
+    /**
+     * Abandons the packets [cc] counted, in every space: a retired controller past `QuicLimits.retiredControllers` (RFC 9002
+     * section 6.4's model: out of flight without a congestion signal). [each] sees each first to queue its frames again; an in-flight
+     * one is taken off [bytesInFlight] and off [cc] alone ([LossListener.onDiscarded]). No loss is reported or remembered, no RTT
+     * sample or persistent-congestion run: nothing of a live path changes. Never while [busy]. Returns how many went.
+     */
+    fun abandon(
+        cc: io.kuicksilver.quic.CongestionController,
+        now: TimeMark,
+        each: (SpaceId, SentPacket) -> Unit,
+    ): Int {
+        check(!busy) { "abandon inside a walk over the sent lists" }
+        var n = 0
+        for (s in spaces.indices) {
+            val sp = spaces[s]
+            if (sp.sent.isEmpty()) continue
+            val id = SpaceId.entries[s]
+            for (i in sp.sent.start until sp.sent.end) {
+                val p = sp.sent.at(i) ?: continue
+                if (p.cc !== cc) continue
+                each(id, p)
+                if (p.inFlight) {
+                    bytesInFlight -= p.size
+                    listener.onDiscarded(cc, p.size)
+                }
+                if (p.ackEliciting) sp.ackElicitingInFlight--
+                sp.sent.removeAt(i)
+                sp.release(p)
+                n++
+            }
+            sp.sent.trim()
+            markIfEmpty(sp, now)
+        }
+        return n
+    }
+
+    /** No lost-packet record refers to [cc] any more: a released or abandoned controller is not kept alive by the ring. */
+    fun forget(cc: io.kuicksilver.quic.CongestionController) {
+        for (s in spaces.indices) {
+            val lost = spaces[s].lostCc
+            for (i in lost.indices) if (lost[i] === cc) lost[i] = null
+        }
+    }
+
+    /** No packet is stored in any space. */
+    fun storesNothing(): Boolean {
+        for (s in spaces.indices) if (!spaces[s].sent.isEmpty()) return false
+        return true
+    }
+
+    /** Every controller a stored packet or a lost-packet record refers to (the fuzz harness's bound on them). */
+    internal fun controllersForTest(): List<io.kuicksilver.quic.CongestionController> {
+        val out = ArrayList<io.kuicksilver.quic.CongestionController>()
+
+        fun add(c: io.kuicksilver.quic.CongestionController) {
+            if (out.none { it === c }) out += c
+        }
+        for (sp in spaces) {
+            for (i in sp.sent.start until sp.sent.end) {
+                sp.sent
+                    .at(i)
+                    ?.cc
+                    ?.let { add(it) }
+            }
+            for (c in sp.lostCc) if (c != null) add(c)
+        }
+        return out
     }
 
     fun discard(

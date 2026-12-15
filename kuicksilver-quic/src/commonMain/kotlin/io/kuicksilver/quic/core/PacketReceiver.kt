@@ -55,6 +55,9 @@ internal class PacketReceiver(
 
         /** Authenticated, but it reached the server's original address after the connection moved to its preferred one. */
         private const val OUTCOME_LEFT_ADDRESS = 3
+
+        /** Authenticated, from a new client address the server did not take (`ConnectionCore.admitsPacketFrom`): dropped unprocessed. */
+        private const val OUTCOME_PATH_REFUSED = 4
     }
 
     private val hv = PacketHeaderView()
@@ -84,6 +87,8 @@ internal class PacketReceiver(
         val ecn: io.kuicksilver.quic.Ecn,
         val datagramLength: Int,
         val arrivedAt: TimeMark,
+        val seq: Long,
+        var credited: Boolean,
     )
 
     private val buffered = ArrayList<Buffered>()
@@ -103,8 +108,51 @@ internal class PacketReceiver(
     internal var from: InetSocketAddress? = null
     internal var datagramLength = 0
 
+    /** The number of the packet being processed, once it was decrypted (-1 before). */
+    internal var packetNumber = -1L
+
     /** Datagrams handed to [onDatagram] so far: tells packets of one datagram from those of the next. */
     internal var datagramSeq = 0L
+
+    /** The datagram the packet being processed came in: [datagramSeq], or a held packet's own while it is fed again. */
+    internal var creditSeq = 0L
+
+    /**
+     * The bytes of datagram [creditSeq] already count toward the anti-amplification budget of a path at its source: RFC 9000 section 8.1
+     * counts each byte received from an address once, so a path made later for a packet of it (by the gate, or for a held packet fed
+     * again once the path that held the address is gone) is not credited them again.
+     */
+    internal var datagramCredited = false
+
+    /**
+     * Initial or Handshake packets fed again by [replayBuffered] that counted toward a handshake-time move's accounting: none should
+     * (see the call in processPacket), for the fuzz invariants.
+     */
+    internal var replayedHandshakeCounted = 0L
+
+    /** The packets being fed again by [replayBuffered], whose datagrams [markDatagramCredited] may mark too. */
+    private var replaying: List<Buffered>? = null
+
+    /** What a path made now for the packet being processed may be credited: the datagram's bytes, or nothing once they counted. */
+    val datagramCredit: Int get() = if (datagramCredited) 0 else datagramLength
+
+    /** The bytes of datagram [creditSeq] were credited to a path at its source: every packet of it, held or fed again, knows. */
+    fun markDatagramCredited() {
+        datagramCredited = true
+        for (b in buffered) if (b.seq == creditSeq) b.credited = true
+        replaying?.let { list -> for (b in list) if (b.seq == creditSeq) b.credited = true }
+    }
+
+    /**
+     * Datagram [seq] was counted toward a handshake-time move's accounting of its address (`HandshakeCredit`, `HandshakeFallback`): its
+     * held packets are no longer credited it when fed again on a path made later. The accounting goes to the path that takes the
+     * address, or nowhere when it is thrown away (then the datagram counts for nothing, below what RFC 9000 section 8.1 allows).
+     */
+    fun markHeldCounted(seq: Long) {
+        for (b in buffered) if (b.seq == seq) b.credited = true
+        replaying?.let { list -> for (b in list) if (b.seq == seq) b.credited = true }
+    }
+
     private var datagramEcn: io.kuicksilver.quic.Ecn = io.kuicksilver.quic.Ecn.NotEct
 
     /** The accounting of a received datagram without looking inside it. */
@@ -112,12 +160,11 @@ internal class PacketReceiver(
         length: Int,
         from: InetSocketAddress,
         socket: PathId,
-    ) {
+    ): Boolean {
         c.bytesReceived += length
-        c.paths
-            .byRemote(socket, from)
-            ?.amplification
-            ?.onReceived(length) // per-path bytes; RFC 9000 sections 8.1 and 9.3.1: an unvalidated path has a 3x budget
+        val p = c.paths.byRemote(socket, from) ?: return false
+        p.amplification.onReceived(length) // per-path bytes; RFC 9000 sections 8.1 and 9.3.1: an unvalidated path has a 3x budget
+        return true
     }
 
     fun onDatagram(
@@ -136,11 +183,13 @@ internal class PacketReceiver(
         this.from = from
         datagramLength = length
         datagramSeq++
+        creditSeq = datagramSeq
+        datagramCredited = false
         if (c.role == TlsRole.Client && c.paths.byRemote(socket, from) == null) {
             c.datagramsDropped++
             return
         } // RFC 9000 section 9: a client discards packets from an unknown server address
-        countOnly(length, from, socket)
+        datagramCredited = countOnly(length, from, socket)
         datagramEcn = ecn // a socket that cannot read marks delivers NotEct itself (ADR-0006)
         var off = 0
         // the first packet of the datagram: FIRST_NONE until one parsed, then whether it was handled (processed, held, or an
@@ -190,11 +239,16 @@ internal class PacketReceiver(
             }
             lastOutcome = OUTCOME_NONE
             val ok = processPacket(data, from)
+            // a path made beside four for this packet gets its slot even when its frames did not all run (an error, a refusal)
+            c.settleAdmitted()
+            c.settleRetired()
             if (c.state == ConnectionState.Closed) return // ended by this packet (a switched server SCID): nothing more to read
             if (first == FIRST_NONE) {
                 // a duplicate (or a packet from the address the connection left) was decrypted: the check may be skipped
                 first =
-                    if (ok || lastOutcome == OUTCOME_DUPLICATE || lastOutcome == OUTCOME_LEFT_ADDRESS) {
+                    if (ok || lastOutcome == OUTCOME_DUPLICATE || lastOutcome == OUTCOME_LEFT_ADDRESS ||
+                        lastOutcome == OUTCOME_PATH_REFUSED
+                    ) {
                         FIRST_HANDLED
                     } else if (lastOutcome == OUTCOME_DISCARDED_SPACE) {
                         FIRST_STALE
@@ -303,7 +357,12 @@ internal class PacketReceiver(
         // the preferred socket carries 1-RTT packets of connections that moved there, nothing else (RFC 9000 section 9.6)
         if (socket == io.kuicksilver.quic.PREFERRED_SOCKET && type != PacketType.OneRtt) return false
         // migration off, or to loopback/link-local (threat-model 3.14)
-        if (type == PacketType.OneRtt && c.role == TlsRole.Server && !c.path.isRemote(from) && !c.migrationAllowedFrom(from)) return false
+        // (0-RTT as 1-RTT: either may come from another address, and neither is taken from one the server does not follow)
+        if ((type == PacketType.OneRtt || type == PacketType.ZeroRtt) && c.role == TlsRole.Server && !c.path.isRemote(from) &&
+            !c.migrationAllowedFrom(from)
+        ) {
+            return false
+        }
         // RFC 9369 section 4.1: a server takes 0-RTT only in the original version, whatever the negotiated one
         if (type == PacketType.ZeroRtt && hv.version != c.originalVersion.version) return false
         // client: the Initial keys of another version are tried for this packet only; they stay once it authenticates
@@ -358,7 +417,8 @@ internal class PacketReceiver(
             val bytes = ByteArray(hv.packetEnd - hv.pnOffset + (hv.pnOffset - headerStart()))
             val start = headerStart()
             data.copyTo(bytes, start, 0, bytes.size)
-            buffered += Buffered(level, bytes, from, socket, local, datagramEcn, datagramLength, now)
+            val counted = datagramCredited || c.handshakeCounted(from, creditSeq)
+            buffered += Buffered(level, bytes, from, socket, local, datagramEcn, datagramLength, now, creditSeq, counted)
             // a 1-RTT packet held for the handshake's end counts as handled: its datagram is no Stateless Reset candidate (RFC 9000
             // section 10.3.1; the client's reset tokens come in 1-RTT frames the server has not processed yet)
             return beforeFinished
@@ -366,6 +426,7 @@ internal class PacketReceiver(
         val sp = c.loss.space(space)
         val kp = if (type == PacketType.OneRtt) c.keyPhase else null
         val pn: Long
+        var phaseBit = false
         if (kp != null) {
             // RFC 9001 section 6: header protection first (its key never changes), then the Key Phase bit picks the AEAD key
             pn =
@@ -380,20 +441,13 @@ internal class PacketReceiver(
                 )
             if (pn < 0) return false
             val bit = data[headerStart()].toInt() and 0x04 != 0
+            phaseBit = bit
             val aead = kp.readKey(bit, pn)
             if (!PacketProtection.openPayload(data, headerStart(), hv.pnOffset, hv.packetEnd, pn, aead)) {
                 c.onAuthenticationFailure(aead.aead)
                 return false
                 // discarded silently (RFC 9000 section 12.2): anyone who sees a connection ID can forge these, so they must not spend glitch
                 // tokens
-            }
-            try {
-                kp.onAuthenticated(bit, pn, now, c.pto())
-            } catch (
-                e: QuicWireException,
-            ) {
-                c.fail(e.code, e.frameType, e.message ?: "", e)
-                return true
             }
         } else {
             pn = PacketProtection.removeHeaderProtection(data, headerStart(), hv.pnOffset, hv.packetEnd, sp.ack.largestReceived, key, mask)
@@ -418,6 +472,11 @@ internal class PacketReceiver(
             c.fail(TransportError.PROTOCOL_VIOLATION, 0, "reserved header bits set", null)
             return true
         } // sections 17.2 and 17.3.1: checked once both protections are off, on every authenticated packet (a duplicate too)
+        packetNumber = pn
+        // RFC 9001 section 6: what the packet's key phase tells (a peer's key update, a misordered or reused number) is taken once the
+        // packet is kept, after the gate: a packet refused there is dropped as the network might have lost it and changes nothing
+        // (section 6.2 and RFC 9000 section 9.3, "If the recipient permits the migration")
+        if (kp != null && sp.ack.isDuplicate(pn) && !commitKeyPhase(kp, phaseBit, pn)) return true
         if (sp.ack.isDuplicate(pn)) {
             c.duplicatesDropped++
             lastOutcome = OUTCOME_DUPLICATE
@@ -432,11 +491,24 @@ internal class PacketReceiver(
             socket != io.kuicksilver.quic.PREFERRED_SOCKET &&
             c.path.socket == io.kuicksilver.quic.PREFERRED_SOCKET
         ) {
+            // dropped unprocessed, as a refused packet: its key phase changes nothing either (RFC 9001 section 6.2)
             c.leftAddressDropped++
             c.qlog?.packetDropped(type, pn, hv.packetEnd - headerStart(), "rejected", "left_address", now)
             lastOutcome = OUTCOME_LEFT_ADDRESS
             return false
         }
+        // a packet from a client address the server has no path for: the path is made here, before any frame (RFC 9000 section 8.2.2:
+        // a PATH_CHALLENGE that is processed "MUST" be answered, "on the network path where the PATH_CHALLENGE frame was received"),
+        // or the whole packet is dropped unprocessed and unacknowledged, as the network might have lost it (section 9.3: "If the
+        // recipient permits the migration"; section 9's shape for an address it refuses: dropped, no Stateless Reset, no close).
+        // Authenticated first, so no Stateless Reset hides behind it
+        if ((type == PacketType.OneRtt || type == PacketType.ZeroRtt) && !c.admitsPacketFrom(socket, from, pn, datagramCredit)) {
+            c.qlog?.packetDropped(type, pn, hv.packetEnd - headerStart(), "rejected", c.lastRefusal, now)
+            c.pathRefusedForTest?.invoke(space, pn)
+            lastOutcome = OUTCOME_PATH_REFUSED
+            return false
+        }
+        if (kp != null && !commitKeyPhase(kp, phaseBit, pn)) return true
         val pnLen = (data[headerStart()].toInt() and 0x03) + 1
         reader.buf = data
         reader.pos = hv.pnOffset + pnLen
@@ -472,12 +544,16 @@ internal class PacketReceiver(
         ) {
             // only the highest-numbered packet of its space moves the path: a delayed older one from the old address does not move it
             // back (RFC 9000 section 9.3); every one counts toward its address's budget until a failed move freezes the path (then no
-            // other address matters before the handshake completes)
+            // other address matters before the handshake completes). The accounting dedupes the last datagram it counted only, so a
+            // held packet fed again here after a newer one would count its datagram twice (section 8.1): none is, as a server holds
+            // no Handshake packet that opens (the client's need the handshake secrets of our ServerHello, made with our Handshake read
+            // key; RFC 9001 section 4.1.4) and Initial keys are always there. The fuzz invariants check it ([replayedHandshakeCounted])
+            if (replaying != null) replayedHandshakeCounted++
             c.onHandshakeAddressChange(
                 socket,
                 from,
                 datagramLength,
-                datagramSeq,
+                creditSeq,
                 initial = type == PacketType.Initial,
                 newest = pn > sp.ack.largestReceived,
             ) // a NAT rebinding in the middle of the handshake (interop rebind cases)
@@ -568,8 +644,10 @@ internal class PacketReceiver(
         }
         if (type == PacketType.OneRtt) {
             c.finishPathResponses()
-            c.onPathPacket(socket, from, pn, !reader.probingOnly, datagramLength)
+            c.onPathPacket(socket, from, pn, !reader.probingOnly)
             c.onFirstOneRttFromClient()
+        } else if (type == PacketType.ZeroRtt) {
+            c.onEarlyPathPacket(socket, from)
         }
         return true
     }
@@ -711,6 +789,21 @@ internal class PacketReceiver(
 
     private fun headerStart(): Int = if (hv.type == PacketType.OneRtt) hv.dcidOff - 1 else hv.dcidOff - 6
 
+    /** [KeyPhase.onAuthenticated] for a 1-RTT packet that is kept; false when it closed the connection (a key update error). */
+    private fun commitKeyPhase(
+        kp: KeyPhase,
+        bit: Boolean,
+        pn: Long,
+    ): Boolean {
+        try {
+            kp.onAuthenticated(bit, pn, now, c.pto())
+        } catch (e: QuicWireException) {
+            c.fail(e.code, e.frameType, e.message ?: "", e)
+            return false
+        }
+        return true
+    }
+
     /**
      * Packets kept until their keys arrived are fed again (they already counted toward the amplification budget). Each one is processed
      * under the socket, source, ECN mark and length of its own datagram, not of the datagram that brought the keys (RFC 9000 section
@@ -728,6 +821,9 @@ internal class PacketReceiver(
         val savedLength = datagramLength
         val savedEcn = datagramEcn
         val savedArrival = arrivedAt
+        val savedSeq = creditSeq
+        val savedCredited = datagramCredited
+        replaying = again
         try {
             for (b in again) {
                 if (c.state == ConnectionState.Draining || c.state == ConnectionState.Closed) break
@@ -740,12 +836,16 @@ internal class PacketReceiver(
                     datagramLength = b.datagramLength
                     datagramEcn = b.ecn
                     arrivedAt = b.arrivedAt
+                    creditSeq = b.seq
+                    datagramCredited = b.credited
                     var off = 0
                     while (off <
                         b.bytes.size
                     ) {
                         if (!PacketHeaderCodec.parse(buf, off, b.bytes.size, c.localCid.length, hv)) break
                         processPacket(buf, b.from)
+                        c.settleAdmitted()
+                        c.settleRetired()
                         if (hv.packetEnd <=
                             off
                         ) {
@@ -764,6 +864,9 @@ internal class PacketReceiver(
             datagramLength = savedLength
             datagramEcn = savedEcn
             arrivedAt = savedArrival
+            replaying = null
+            creditSeq = savedSeq
+            datagramCredited = savedCredited || again.any { it.seq == savedSeq && it.credited }
         }
     }
 

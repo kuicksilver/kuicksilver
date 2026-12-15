@@ -32,6 +32,34 @@ class HandshakeRebindGapsTest {
 
     private val other = InetSocketAddress("10.0.0.1", 40002)
 
+    /**
+     * The server of [p] after the client's first flight, its own flight delivered to the client, and the client's datagrams with 6000
+     * bytes of stream data on top (its Handshake packets and the 1-RTT ones the server holds until the handshake's end), not delivered.
+     */
+    private fun handshakeWithClientData(p: EndpointPair): Triple<ConnectionCore, ConnectionCore, List<ByteArray>> {
+        val c = p.connect()
+        p.batch.clear()
+        val n = c.poll(p.batch, p.now)
+        var s: ConnectionCore? = null
+        for (i in 0 until n) {
+            val d = p.batch.buffer(i).toByteArray(p.batch.length(i))
+            if (s == null) s = p.feed(p.server, d, p.clientAddr) else p.feedNoAdmit(p.server, d, p.clientAddr)
+        }
+        val srv = assertNotNull(s)
+        p.batch.clear()
+        val m = srv.poll(p.batch, p.now)
+        for (i in 0 until m) p.feed(p.client, p.batch.buffer(i).toByteArray(p.batch.length(i)), p.serverAddr)
+        val id = c.openStream(true)
+        c.writeStream(id, ByteArray(6000) { 0x43 }, 0, 6000, false)
+        val fromClient = ArrayList<ByteArray>()
+        repeat(4) {
+            p.batch.clear()
+            val k = c.poll(p.batch, p.now)
+            for (i in 0 until k) fromClient += p.batch.buffer(i).toByteArray(p.batch.length(i))
+        }
+        return Triple(srv, c, fromClient)
+    }
+
     /** The server of [p] once the client's first flight arrived: it holds its 1-RTT keys and is still handshaking. */
     private fun midHandshake(p: EndpointPair): ConnectionCore {
         val c = p.connect()
@@ -251,7 +279,24 @@ class HandshakeRebindGapsTest {
      * move's deadline the path goes back to the address it left, validated as it was, with the time it was validated then.
      */
     @Test fun negative_theRevertAtTheDeadlineRestoresTheValidatedAddress() {
-        val p = EndpointPair()
+        for (quic in budgets) {
+            revertAtTheDeadline(quic)
+        }
+    }
+
+    /**
+     * The server limits the revert tests run under: the default, and T15's budget of a single new path (its reserve), which the
+     * handshake-time moves and reverts never spend (Initial and Handshake packets pass no gate; RFC 9000 section 9.3.2 is reached
+     * whatever the budget).
+     */
+    private val budgets =
+        listOf(
+            io.kuicksilver.quic.QuicConfig.Default,
+            io.kuicksilver.quic.quicConfig { limits = io.kuicksilver.quic.QuicLimits(newPathBurst = 1) },
+        )
+
+    private fun revertAtTheDeadline(quic: io.kuicksilver.quic.QuicConfig) {
+        val p = EndpointPair(serverQuic = quic)
         p.use { _ ->
             val s = midHandshake(p)
             val t0 = s.now
@@ -276,45 +321,53 @@ class HandshakeRebindGapsTest {
      * same address as the other; when nothing showed the client there, the two paths' own validations decide.
      */
     @Test fun negative_aRevertAfterAMigrationAwayAndBackGoesToThePathAtTheFallbackAddress() {
-        for ((reached, holderGone) in listOf(true to false, false to false, true to true)) {
-            val p = EndpointPair()
-            p.use { _ ->
-                val s = midHandshake(p)
-                val a = s.paths.active
-                val old = a.remote
-                s.handshakePacketFrom(other, 100)
-                val fb = assertNotNull(s.handshakeFallback)
-                if (reached) s.onHandshakePathAcked(PathId.Initial.value, fb.epoch)
-                assertEquals(reached, fb.reached)
-                s.confirmHandshake()
-                s.rxDcidSeq = 0
-                s.activeDcidSeq = 0
-                a.lastRxDcidSeq = 0
-                s.onPathPacket(a.socket, old, 10, nonProbing = true, datagramBytes = 1200)
-                val q = assertNotNull(s.paths.byRemote(a.socket, old))
-                assertSame(q, s.paths.active, "the client's 1-RTT packet from the address the move left")
-                s.onPathPacket(a.socket, other, 11, nonProbing = true, datagramBytes = 1200)
-                assertSame(a, s.paths.active, "a newer one from the address the move went to")
-                assertSame(fb, s.handshakeFallback, "nothing validated that address yet")
-                if (holderGone) s.paths.remove(q) // given up before the deadline (a fifth address took its slot)
-                s.now = fb.deadline
-                s.revertHandshakeMove(fb)
-                assertNull(s.handshakeFallback)
-                assertEquals(1, s.paths.all.count { it.socket == a.socket && it.isRemote(old) }, "one path per socket and address")
-                if (holderGone) {
-                    assertSame(a, s.paths.active)
-                    assertTrue(a.isRemote(old), "nothing else holds the address: the active path takes it back")
-                    assertEquals(PathState.Validated, a.state)
-                } else if (reached) {
-                    assertEquals(1, s.paths.all.count { it.socket == a.socket && it.isRemote(other) })
-                    assertSame(q, s.paths.active, "back to the address the client was reached at")
-                    assertEquals(PathState.Validated, q.state)
-                    assertEquals(if (fb.validated) fb.validatedAt else s.now, q.validatedAt, "validated when the client was reached")
-                } else {
-                    assertEquals(1, s.paths.all.count { it.socket == a.socket && it.isRemote(other) })
-                    assertSame(a, s.paths.active, "no validated address to go back to: the validations under way decide")
-                    assertEquals(PathState.Validating, a.state)
-                    assertEquals(PathState.Validating, q.state)
+        for (quic in budgets) {
+            for ((reached, holderGone) in listOf(true to false, false to false, true to true)) {
+                val p = EndpointPair(serverQuic = quic)
+                p.use { _ ->
+                    val s = midHandshake(p)
+                    val a = s.paths.active
+                    val old = a.remote
+                    s.handshakePacketFrom(other, 100)
+                    val fb = assertNotNull(s.handshakeFallback)
+                    if (reached) s.onHandshakePathAcked(PathId.Initial.value, fb.epoch)
+                    assertEquals(reached, fb.reached)
+                    s.confirmHandshake()
+                    s.rxDcidSeq = 0
+                    s.activeDcidSeq = 0
+                    a.lastRxDcidSeq = 0
+                    if (!s.pathPacket(a.socket, old, 10, nonProbing = true, datagramBytes = 1200)) {
+                        // a budget of one new path is its reserve: refused while the active path talks, the client's retransmission
+                        // once it was quiet for a PTO takes it (the refused packet was not recorded, so it is no duplicate)
+                        assertEquals(1, quic.limits.newPathBurst, "refused only with the single-path budget")
+                        s.now += s.pto()
+                        assertTrue(s.pathPacket(a.socket, old, 10, nonProbing = true, datagramBytes = 1200))
+                    }
+                    val q = assertNotNull(s.paths.byRemote(a.socket, old))
+                    assertSame(q, s.paths.active, "the client's 1-RTT packet from the address the move left")
+                    s.pathPacket(a.socket, other, 11, nonProbing = true, datagramBytes = 1200)
+                    assertSame(a, s.paths.active, "a newer one from the address the move went to")
+                    assertSame(fb, s.handshakeFallback, "nothing validated that address yet")
+                    if (holderGone) s.paths.remove(q) // given up before the deadline (a fifth address took its slot)
+                    s.now = fb.deadline
+                    s.revertHandshakeMove(fb)
+                    assertNull(s.handshakeFallback)
+                    assertEquals(1, s.paths.all.count { it.socket == a.socket && it.isRemote(old) }, "one path per socket and address")
+                    if (holderGone) {
+                        assertSame(a, s.paths.active)
+                        assertTrue(a.isRemote(old), "nothing else holds the address: the active path takes it back")
+                        assertEquals(PathState.Validated, a.state)
+                    } else if (reached) {
+                        assertEquals(1, s.paths.all.count { it.socket == a.socket && it.isRemote(other) })
+                        assertSame(q, s.paths.active, "back to the address the client was reached at")
+                        assertEquals(PathState.Validated, q.state)
+                        assertEquals(if (fb.validated) fb.validatedAt else s.now, q.validatedAt, "validated when the client was reached")
+                    } else {
+                        assertEquals(1, s.paths.all.count { it.socket == a.socket && it.isRemote(other) })
+                        assertSame(a, s.paths.active, "no validated address to go back to: the validations under way decide")
+                        assertEquals(PathState.Validating, a.state)
+                        assertEquals(PathState.Validating, q.state)
+                    }
                 }
             }
         }
@@ -348,11 +401,11 @@ class HandshakeRebindGapsTest {
             a.lastRxDcidSeq = 0
             var pn = s.largestNonProbingPn + 10
             s.rxDcidSeq = 1
-            s.onPathPacket(a.socket, a.remote, pn++, nonProbing = false, datagramBytes = 1200)
+            s.pathPacket(a.socket, a.remote, pn++, nonProbing = false, datagramBytes = 1200)
             assertEquals(1, s.activeDcidSeq)
             val n = InetSocketAddress("10.0.0.9", 40009)
             s.rxDcidSeq = 1
-            s.onPathPacket(a.socket, n, pn, nonProbing = true, datagramBytes = 1200)
+            s.pathPacket(a.socket, n, pn, nonProbing = true, datagramBytes = 1200)
             val np = assertNotNull(s.paths.byRemote(a.socket, n))
             assertSame(a, s.paths.active, "$id also went to $old, where the client used sequence 0 only")
             assertNull(s.dcidFor(np))
@@ -389,11 +442,11 @@ class HandshakeRebindGapsTest {
             a.lastRxDcidSeq = 0
             var pn = s.largestNonProbingPn + 10
             s.rxDcidSeq = 1
-            s.onPathPacket(a.socket, a.remote, pn++, nonProbing = false, datagramBytes = 1200)
+            s.pathPacket(a.socket, a.remote, pn++, nonProbing = false, datagramBytes = 1200)
             assertEquals(1, s.activeDcidSeq)
             val n = InetSocketAddress("10.0.0.9", 40009)
             s.rxDcidSeq = 1
-            s.onPathPacket(a.socket, n, pn, nonProbing = true, datagramBytes = 1200)
+            s.pathPacket(a.socket, n, pn, nonProbing = true, datagramBytes = 1200)
             val np = assertNotNull(s.paths.byRemote(a.socket, n))
             assertSame(a, s.paths.active, "$id also went to $other, where the client used sequence 0 only")
             assertNull(s.dcidFor(np))
@@ -677,6 +730,418 @@ class HandshakeRebindGapsTest {
             assertFalse(a.challengePending)
             p.drain(s)
             assertTrue(p.events[s]!!.any { it is io.kuicksilver.quic.ConnectionEvent.PathValidated && it.path == a.id })
+        }
+    }
+
+    /**
+     * RFC 9000 section 8.1 again, when the bytes of a held packet's datagram count first toward a handshake-time move's accounting of
+     * its address ([HandshakeFallback], as [HandshakeCredit]) with other datagrams after it: the path that takes that accounting knew
+     * only the last datagram as counted, so the held packet, fed again once that path was gone, was credited its datagram a second time
+     * (found by review). The held packet knows its datagram counted, whether the count came before it was held or after.
+     */
+    @Test fun negative_aHeldPacketCountedByAMoveWithLaterDatagramsIsNotCreditedTwice() {
+        for (countFirst in listOf(false, true)) {
+            val p = EndpointPair()
+            p.use { _ ->
+                val c = p.connect()
+                p.batch.clear()
+                val n = c.poll(p.batch, p.now)
+                var s: ConnectionCore? = null
+                for (i in 0 until n) {
+                    val d = p.batch.buffer(i).toByteArray(p.batch.length(i))
+                    if (s == null) s = p.feed(p.server, d, p.clientAddr) else p.feedNoAdmit(p.server, d, p.clientAddr)
+                }
+                val srv = assertNotNull(s)
+                p.batch.clear()
+                val m = srv.poll(p.batch, p.now)
+                for (i in 0 until m) p.feed(p.client, p.batch.buffer(i).toByteArray(p.batch.length(i)), p.serverAddr)
+                val id = c.openStream(true)
+                c.writeStream(id, ByteArray(6000) { 0x43 }, 0, 6000, false)
+                val fromClient = ArrayList<ByteArray>()
+                repeat(4) {
+                    p.batch.clear()
+                    val k = c.poll(p.batch, p.now)
+                    for (i in 0 until k) fromClient += p.batch.buffer(i).toByteArray(p.batch.length(i))
+                }
+                val held = fromClient.first { it[0].toInt() and 0x80 == 0 }
+                val a = p.clientAddr
+                // a move to the other address, the candidate at the address left dropped: a fallback for it, no path there
+                srv.onHandshakeAddressChange(PathId.Initial, other, 1200, 1000, initial = false, newest = true)
+                assertTrue(srv.paths.active.isRemote(other))
+                srv.dropHandshakeCandidate()
+                assertNull(srv.paths.byRemote(PathId.Initial, a))
+                assertNotNull(srv.handshakeFallback)
+                // D1 from there: an older Handshake packet the fallback counts, and the held 1-RTT one
+                val d1 = srv.receiver.datagramSeq + 1
+                if (countFirst) srv.onHandshakeAddressChange(PathId.Initial, a, held.size, d1, initial = false, newest = false)
+                p.feedNoAdmit(p.server, held, a)
+                assertEquals(d1, srv.receiver.datagramSeq)
+                assertTrue(srv.receiver.bufferedCount > 0)
+                if (!countFirst) srv.onHandshakeAddressChange(PathId.Initial, a, held.size, d1, initial = false, newest = false)
+                // D2 from there, newest: the path goes back with D1 and D2 counted
+                srv.onHandshakeAddressChange(PathId.Initial, a, 1200, d1 + 1000, initial = false, newest = true)
+                assertTrue(srv.paths.active.isRemote(a), "restored")
+                // and to the other address again, the candidate dropped
+                srv.onHandshakeAddressChange(PathId.Initial, other, 1200, d1 + 2000, initial = false, newest = true)
+                assertTrue(srv.paths.active.isRemote(other))
+                srv.dropHandshakeCandidate()
+                assertNull(srv.paths.byRemote(PathId.Initial, a))
+                for (d in fromClient) if (d[0].toInt() and 0x80 != 0) p.feedNoAdmit(p.server, d, other)
+                assertTrue(srv.state != ConnectionState.Handshaking, "complete")
+                val q = assertNotNull(srv.paths.byRemote(PathId.Initial, a), "the held packet's path")
+                assertEquals(0L, q.amplification.received, "D1 counted once (countFirst $countFirst)")
+            }
+        }
+    }
+
+    /**
+     * As above with the move's accounting of a new address ([HandshakeCredit], no fallback): an Initial of datagram D1 counted it, a
+     * 1-RTT packet of D1 was held behind it, D2 from there moved the path with both, and a move on dropped that address. The held
+     * packet, fed again on a path made later at that address, is not credited D1 a second time (RFC 9000 section 8.1).
+     */
+    @Test fun negative_aHeldPacketAfterAnAddressCountIsNotCreditedTwice() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val (srv, _, fromClient) = handshakeWithClientData(p)
+            val held = fromClient.first { it[0].toInt() and 0x80 == 0 }
+            val x = InetSocketAddress("10.0.9.9", 41000)
+            assertNull(srv.handshakeFallback)
+            val d1 = srv.receiver.datagramSeq + 1
+            srv.onHandshakeAddressChange(PathId.Initial, x, held.size, d1, initial = false, newest = false)
+            assertNotNull(srv.handshakeCredit)
+            p.feedNoAdmit(p.server, held, x)
+            assertEquals(d1, srv.receiver.datagramSeq)
+            assertTrue(srv.receiver.bufferedCount > 0)
+            srv.onHandshakeAddressChange(PathId.Initial, x, 1200, d1 + 1000, initial = false, newest = true)
+            assertTrue(srv.paths.active.isRemote(x))
+            srv.onHandshakeAddressChange(PathId.Initial, other, 1200, d1 + 2000, initial = false, newest = true)
+            assertTrue(srv.paths.active.isRemote(other))
+            assertNull(srv.paths.byRemote(PathId.Initial, x))
+            for (d in fromClient) if (d[0].toInt() and 0x80 != 0) p.feedNoAdmit(p.server, d, other)
+            assertTrue(srv.state != ConnectionState.Handshaking, "complete")
+            val q = assertNotNull(srv.paths.byRemote(PathId.Initial, x), "the held packet's path")
+            assertEquals(0L, q.amplification.received, "D1 counted once")
+        }
+    }
+
+    /**
+     * RFC 9000 section 8.1 counts each byte received from an address once. A 1-RTT packet held for the handshake's end counted toward
+     * its address's budget when its datagram arrived; when the path that held that address is gone by the time the packet is fed again
+     * (a handshake-time move took the active path elsewhere and its candidate was dropped), the path made for the packet starts with
+     * nothing received from it: until 0.3.0 it was credited the datagram again, and the server could send three times its bytes on
+     * top of what it had already sent there.
+     */
+    @Test fun negative_aHeldPacketReplayedOnANewPathIsNotCreditedTwice() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val c = p.connect()
+            p.batch.clear()
+            val n = c.poll(p.batch, p.now)
+            var s: ConnectionCore? = null
+            for (i in 0 until n) {
+                val d = p.batch.buffer(i).toByteArray(p.batch.length(i))
+                if (s == null) s = p.feed(p.server, d, p.clientAddr) else p.feedNoAdmit(p.server, d, p.clientAddr)
+            }
+            val srv = assertNotNull(s)
+            p.batch.clear()
+            val m = srv.poll(p.batch, p.now)
+            for (i in 0 until m) p.feed(p.client, p.batch.buffer(i).toByteArray(p.batch.length(i)), p.serverAddr)
+            assertTrue(c.state != ConnectionState.Handshaking, "the client has the server's flight")
+            val id = c.openStream(true)
+            c.writeStream(id, ByteArray(6000) { 0x43 }, 0, 6000, false)
+            val fromClient = ArrayList<ByteArray>()
+            repeat(4) {
+                p.batch.clear()
+                val k = c.poll(p.batch, p.now)
+                for (i in 0 until k) fromClient += p.batch.buffer(i).toByteArray(p.batch.length(i))
+            }
+            val held = fromClient.first { it[0].toInt() and 0x80 == 0 } // a datagram of 1-RTT packets only
+            p.feedNoAdmit(p.server, held, p.clientAddr)
+            assertEquals(ConnectionState.Handshaking, srv.state)
+            assertTrue(srv.receiver.bufferedCount > 0, "held for the handshake's end")
+            // the active path moves to [other] and the address left, its candidate, is dropped
+            srv.handshakePacketFrom(other, 1000)
+            assertTrue(srv.paths.active.isRemote(other))
+            srv.dropHandshakeCandidate()
+            assertNull(srv.paths.byRemote(PathId.Initial, p.clientAddr))
+            for (d in fromClient) if (d[0].toInt() and 0x80 != 0) p.feedNoAdmit(p.server, d, other)
+            assertTrue(srv.state != ConnectionState.Handshaking, "the client's Finished completed the handshake")
+            val a = assertNotNull(srv.paths.byRemote(PathId.Initial, p.clientAddr), "the held packet's path")
+            assertEquals(0L, a.amplification.received, "its datagram counted when it arrived, not again (section 8.1)")
+        }
+    }
+
+    /**
+     * Each handshake-time move to another IP starts the active path's congestion control over (RFC 9000 section 9.4); the controller it
+     * had stays referenced by the packets sent to the old IP, so it is retired (`ConnectionCore.settleRetired`): over a dozen moves with
+     * packets in flight at each address, every controller a packet refers to is the path's own or a retired one, and at most
+     * `QuicLimits.retiredControllers` are retired.
+     */
+    @Test fun negative_repeatedHandshakeTimeIpChangesKeepTheControllersBounded() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = midHandshake(p)
+            for (k in 0 until 12) {
+                p.batch.clear()
+                s.poll(p.batch, p.now) // the flight, in flight to the current address
+                s.handshakePacketFrom(InetSocketAddress("10.9.$k.1", 40100 + k), 200L + k)
+                p.batch.clear()
+                s.poll(p.batch, p.now)
+                val live = s.paths.all.map { it.cc }
+                val retired = s.paths.retired.orEmpty()
+                assertTrue(retired.size <= s.config.limits.retiredControllers, "move $k: ${retired.size} retired")
+                for (cc in s.loss.controllersForTest()) {
+                    assertTrue(live.any { it === cc } || retired.any { it === cc }, "move $k: a controller neither live nor retired")
+                }
+            }
+        }
+    }
+
+    /**
+     * A move to another IP during the handshake starts the active path's RTT estimator over at the new address's epoch; a migration
+     * after the handshake to a path that never moved takes that path's epoch for loss detection, so its acknowledgements sample its
+     * RTT (RFC 9002 section 5; RFC 9000 section 9.4 keeps only the old path's packets out).
+     */
+    @Test fun aMigrationAfterAHandshakeTimeIpChangeStillSamplesTheRtt() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val c = p.connect()
+            p.step()
+            p.clientSource = InetSocketAddress("10.0.5.1", 40000)
+            repeat(60) { p.step() }
+            assertTrue(p.confirmed(c))
+            val s = p.server.connections().single()
+            assertTrue(s.paths.active.isRemote(p.clientSource), "the server followed the move")
+            assertTrue(s.paths.active.rttEpoch > 0, "its estimator started over during the handshake")
+            p.clientSource = InetSocketAddress("10.0.6.1", 40000)
+            val id = c.openStream(true)
+            repeat(200) {
+                c.writeStream(id, ByteArray(100) { 0x44 }, 0, 100, false)
+                p.step()
+            }
+            val a = s.paths.active
+            assertTrue(a.isRemote(p.clientSource), "migrated")
+            assertTrue(a.rtt.hasSample, "the new path's acknowledgements give RTT samples")
+            assertNull(p.closed(s))
+        }
+    }
+
+    /**
+     * A path the gate made for a 0-RTT packet from [x] during the handshake, its PATH_CHALLENGE ([data]) owed an answer there, with
+     * more received from [x] than a handshake-time move counts and something sent there already.
+     */
+    private fun gatePathAt(
+        s: ConnectionCore,
+        x: InetSocketAddress,
+        data: Long,
+        pn: Long,
+    ): Path {
+        val socket = s.paths.active.socket
+        assertTrue(s.admitsPacketFrom(socket, x, pn, 1200))
+        s.onPathChallenge(data, socket, x)
+        s.onEarlyPathPacket(socket, x)
+        if (s.gatePath != null) s.settleAdmitted()
+        val q = assertNotNull(s.paths.byRemote(socket, x))
+        q.amplification.onReceived(3000)
+        q.amplification.onSent(500)
+        return q
+    }
+
+    /**
+     * After a handshake-time move, restore or mirror took [x] for [p] while the gate's path [q] for a 0-RTT packet held it: one path
+     * at [x] (packets find their path by socket and address: the fuzz invariant F9), [p], owing [q]'s PATH_RESPONSE there (RFC 9000
+     * section 8.2.2, the same network path) and keeping the address's accounting (section 8.1): the larger count received, as each
+     * counts datagrams of that address only, and all that either sent.
+     */
+    private fun assertMerged(
+        s: ConnectionCore,
+        p: Path,
+        q: Path,
+        x: InetSocketAddress,
+        data: Long,
+        received: Long,
+        sent: Long,
+    ) {
+        assertTrue(p.isRemote(x))
+        assertFalse(q in s.paths.all, "the gate's path went into the other")
+        val all = s.paths.all
+        for (i in all.indices) {
+            for (j in i + 1 until all.size) {
+                assertTrue(all[i].socket != all[j].socket || !all[i].isRemote(all[j].remote), "two paths at ${all[j].remote}")
+            }
+        }
+        assertEquals(received, p.amplification.received, "the larger count received")
+        assertEquals(sent, p.amplification.sent, "all sent there by either")
+        assertEquals(data, s.paths.takeResponseFor(p), "the PATH_RESPONSE owed there")
+    }
+
+    /**
+     * The endpoint describes a new server connection's socket once the datagrams queued for it were processed: a path one of them
+     * made meanwhile (here the mirror's candidate, from a second Initial) took the portable capabilities the active path had then. It
+     * gets the socket's with the description, as a path made after it does: ECN validated on it (RFC 9000 section 13.4.2: "for each
+     * new connection, when switching to a server's preferred address, and on active connection migration to a new path") and
+     * DPLPMTUD (section 14.2: "An endpoint SHOULD use DPLPMTUD"). Found by the connection fuzzer (`connectionNull`, copies of the
+     * client's first Initial from two other addresses ahead of its own).
+     */
+    @Test fun negative_aPathMadeBeforeTheSocketWasDescribedGetsItsCapabilities() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = midHandshake(p)
+            val k = mirrored(s)
+            assertFalse(k.caps.ecnSend, "made before the description: the portable capabilities")
+            val caps =
+                io.kuicksilver.quic.IoCapabilities(
+                    ecnSend = true,
+                    ecnReceive = true,
+                    gsoMaxSegments = 1,
+                    gro = false,
+                    df = true,
+                    batch = 1,
+                )
+            s.setPathCapabilities(PathId.Initial, caps)
+            assertSame(caps, s.paths.active.caps)
+            assertSame(caps, k.caps, "the candidate on the same socket too")
+            assertTrue(k.ecn.state != io.kuicksilver.quic.EcnState.Disabled, "ECN validated on it")
+            if (s.config.pmtud) assertNotNull(k.pmtud, "and DPLPMTUD")
+        }
+    }
+
+    /**
+     * Only the socket's first description reaches the paths already on it: a later one (what the socket reports after, through
+     * `updateSocketCapabilities` for a loss, or a client describing its own path again) changes the path it names only, and the other
+     * path's ECN validation and DPLPMTUD search go on as they were.
+     */
+    @Test fun aLaterDescriptionOfTheSocketLeavesItsOtherPathsAlone() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = midHandshake(p)
+            val k = mirrored(s)
+            val caps =
+                io.kuicksilver.quic.IoCapabilities(
+                    ecnSend = true,
+                    ecnReceive = true,
+                    gsoMaxSegments = 1,
+                    gro = false,
+                    df = true,
+                    batch = 1,
+                )
+            s.setPathCapabilities(PathId.Initial, caps)
+            assertSame(caps, k.caps)
+            val search = k.pmtud
+            val ecn = k.ecn.state
+            val again =
+                io.kuicksilver.quic.IoCapabilities(
+                    ecnSend = true,
+                    ecnReceive = true,
+                    gsoMaxSegments = 2,
+                    gro = false,
+                    df = true,
+                    batch = 2,
+                )
+            s.setPathCapabilities(PathId.Initial, again)
+            assertSame(again, s.paths.active.caps, "the path named")
+            assertSame(caps, k.caps, "the other path keeps the first description")
+            assertSame(search, k.pmtud, "its search goes on")
+            assertEquals(ecn, k.ecn.state)
+        }
+    }
+
+    /** A handshake-time move to an address the gate made a path at for a 0-RTT packet merges that path into the active one. */
+    @Test fun aHandshakeMoveToAZeroRttPathsAddressMergesIt() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = midHandshake(p)
+            val x = InetSocketAddress("10.0.7.1", 40300)
+            val q = gatePathAt(s, x, 91L, 5)
+            val received = q.amplification.received
+            val sent = q.amplification.sent
+            s.handshakePacketFrom(x, 100)
+            val a = s.paths.active
+            // the move starts the address over and credits what came from it: less than the gate's path counted
+            assertMerged(s, a, q, x, 91L, received, sent)
+            p.batch.clear()
+            assertTrue(s.paths.queueResponse(91L, a)) // owed again, as it was before the check took it
+            val n = s.poll(p.batch, p.now)
+            assertTrue((0 until n).any { p.batch.address(it) == x }, "the answer leaves on the merged path")
+        }
+    }
+
+    /** The mirror's candidate at an address the gate made a path at for a 0-RTT packet takes that path. */
+    @Test fun aMirrorAtAZeroRttPathsAddressMergesIt() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = midHandshake(p)
+            val q = gatePathAt(s, other, 92L, 5)
+            val received = q.amplification.received
+            val sent = q.amplification.sent
+            val k = mirrored(s)
+            assertMerged(s, k, q, other, 92L, received, sent)
+        }
+    }
+
+    /** A restore to the address a move left, where the gate made a path for a 0-RTT packet since, takes that path. */
+    @Test fun aRestoreToAZeroRttPathsAddressMergesIt() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = midHandshake(p)
+            val a = s.paths.active
+            val old = a.remote
+            val sentBefore = a.amplification.sent
+            s.handshakePacketFrom(other, 100)
+            s.dropHandshakeCandidate()
+            assertNull(s.paths.byRemote(a.socket, old))
+            val q = gatePathAt(s, old, 93L, 5)
+            val received = q.amplification.received
+            val sent = q.amplification.sent
+            s.handshakePacketFrom(old, 200)
+            assertSame(a, s.paths.active)
+            assertNull(s.handshakeFallback, "restored")
+            assertMerged(s, a, q, old, 93L, maxOf(received, a.amplification.received), sentBefore + sent)
+        }
+    }
+
+    /**
+     * RFC 9000 section 8.1 for a restore: the datagram that takes the path back counts toward the restored accounting, so a packet of
+     * it held for the handshake's end is not credited it again ([PacketReceiver.markDatagramCredited]).
+     */
+    @Test fun aRestoreCountsTheDatagramBeingProcessed() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = midHandshake(p)
+            val old = s.paths.active.remote
+            s.handshakePacketFrom(other, 100)
+            s.dropHandshakeCandidate()
+            s.receiver.datagramCredited = false
+            s.onHandshakeAddressChange(PathId.Initial, old, 1200, s.receiver.creditSeq, initial = false, newest = true)
+            assertTrue(s.paths.active.isRemote(old), "restored")
+            assertTrue(s.receiver.datagramCredited, "the datagram counted there")
+        }
+    }
+
+    /**
+     * T16: a 0-RTT packet with a PATH_CHALLENGE from a new address during the handshake passes the gate as a 1-RTT one does: admitted,
+     * its path is made and the challenge answered there (RFC 9000 section 8.2.2); with the budget spent, the whole packet is refused
+     * and nothing is made.
+     */
+    @Test fun aZeroRttChallengeFromANewAddressIsAnsweredOrTheWholePacketIsRefused() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = midHandshake(p)
+            val socket = s.paths.active.socket
+            val x = InetSocketAddress("10.0.7.1", 40300)
+            assertTrue(s.admitsPacketFrom(socket, x, 5, 1200))
+            s.onPathChallenge(91L, socket, x)
+            s.onEarlyPathPacket(socket, x)
+            if (s.gatePath != null) s.settleAdmitted()
+            val q = assertNotNull(s.paths.byRemote(socket, x), "a path for the 0-RTT packet's address")
+            assertEquals(91L, s.paths.takeResponseFor(q), "its challenge answered there")
+            val budget = assertNotNull(s.pathBudget)
+            while (budget.take(s.now, activeQuiet = true)) {}
+            val y = InetSocketAddress("10.0.7.2", 40301)
+            val refused = s.newPathsRefused
+            assertFalse(s.admitsPacketFrom(socket, y, 6, 1200), "the budget spent: refused")
+            assertNull(s.paths.byRemote(socket, y))
+            assertEquals(refused + 1, s.newPathsRefused)
         }
     }
 }

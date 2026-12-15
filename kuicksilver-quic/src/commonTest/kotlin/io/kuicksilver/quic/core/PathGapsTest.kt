@@ -485,11 +485,11 @@ class PathGapsTest {
             val a = s.paths.active
             val moved = InetSocketAddress(a.remote.ipLiteral(), a.remote.port + 7)
             s.largestNonProbingPn = 100
-            s.onPathPacket(a.socket, a.remote, 3000, nonProbing = false, datagramBytes = 1200)
+            s.pathPacket(a.socket, a.remote, 3000, nonProbing = false, datagramBytes = 1200)
             assertEquals(100, s.largestNonProbingPn, "a probing packet")
             s.rxDcidSeq = 0
             s.activeDcidSeq = 3
-            s.onPathPacket(a.socket, moved, 2000, nonProbing = true, datagramBytes = 1200)
+            s.pathPacket(a.socket, moved, 2000, nonProbing = true, datagramBytes = 1200)
             assertTrue(s.paths.active.isRemote(moved), "the highest-numbered non-probing packet moves the connection")
             assertEquals(0, s.activeDcidSeq, "the ID of ours that packet carried (sequence 0) is the one in use on the new path")
         }
@@ -505,17 +505,17 @@ class PathGapsTest {
             val s = serverOf(p)
             val a = s.paths.active
             val b = InetSocketAddress("10.0.0.8", 40008)
-            s.onPathPacket(a.socket, b, 10, nonProbing = false, datagramBytes = 1200) // a probe: path under validation
+            s.pathPacket(a.socket, b, 10, nonProbing = false, datagramBytes = 1200) // a probe: path under validation
             val q = assertNotNull(s.paths.byRemote(a.socket, b))
             s.onPathFailed(q)
             assertEquals(PathState.Failed, q.state)
             s.now = q.standbyUntil + 1.seconds
             q.state = PathState.Validated // validated again meanwhile
             q.validatedAt = s.now
-            s.onPathPacket(a.socket, b, 11, nonProbing = false, datagramBytes = 1200)
+            s.pathPacket(a.socket, b, 11, nonProbing = false, datagramBytes = 1200)
             assertEquals(PathState.Validated, q.state, "a validated path is not validated again on its next packet")
             q.state = PathState.Failed
-            s.onPathPacket(a.socket, b, 12, nonProbing = false, datagramBytes = 1200)
+            s.pathPacket(a.socket, b, 12, nonProbing = false, datagramBytes = 1200)
             assertEquals(PathState.Validating, q.state, "a failed one after its standby is")
         }
     }
@@ -533,16 +533,16 @@ class PathGapsTest {
             val b = InetSocketAddress("10.0.0.8", 40008)
             s.activeDcidSeq = 0
             s.rxDcidSeq = 0
-            s.onPathPacket(a.socket, b, 10, nonProbing = false, datagramBytes = 1200)
+            s.pathPacket(a.socket, b, 10, nonProbing = false, datagramBytes = 1200)
             val q = assertNotNull(s.paths.byRemote(a.socket, b))
             assertTrue(q.peerDcidKnown)
             assertFalse(q.peerChangedDcid)
             s.rxDcidSeq = 1
-            s.onPathPacket(a.socket, b, 11, nonProbing = false, datagramBytes = 1200)
+            s.pathPacket(a.socket, b, 11, nonProbing = false, datagramBytes = 1200)
             assertTrue(q.peerChangedDcid, "another ID of ours this time")
             val c2 = InetSocketAddress("10.0.0.8", 40010)
             s.rxDcidSeq = -1 // a packet whose ID of ours is not known
-            s.onPathPacket(a.socket, c2, 12, nonProbing = false, datagramBytes = 1200)
+            s.pathPacket(a.socket, c2, 12, nonProbing = false, datagramBytes = 1200)
             val q2 = assertNotNull(s.paths.byRemote(a.socket, c2))
             assertFalse(q2.peerDcidKnown, "nothing shown")
         }
@@ -595,7 +595,7 @@ class PathGapsTest {
         p.use { _ ->
             val s = serverOf(p)
             val b = InetSocketAddress("10.0.0.8", 40008)
-            s.onPathPacket(s.paths.active.socket, b, 10, nonProbing = false, datagramBytes = 1200)
+            s.pathPacket(s.paths.active.socket, b, 10, nonProbing = false, datagramBytes = 1200)
             val n = assertNotNull(s.paths.byRemote(s.paths.active.socket, b))
             s.paths.active = n
             assertFalse(n.amplification.validated)
@@ -616,7 +616,7 @@ class PathGapsTest {
         p.use { _ ->
             val s = serverOf(p)
             val b = InetSocketAddress("10.0.0.8", 40008)
-            s.onPathPacket(s.paths.active.socket, b, 10, nonProbing = false, datagramBytes = 1200)
+            s.pathPacket(s.paths.active.socket, b, 10, nonProbing = false, datagramBytes = 1200)
             val q = assertNotNull(s.paths.byRemote(s.paths.active.socket, b))
             assertEquals(PathState.Validating, q.state)
             val d = s.newChallengeData(q)
@@ -660,7 +660,7 @@ class PathGapsTest {
             val a = s.paths.active
             s.largestNonProbingPn = 100
             for (i in 1..3) {
-                s.onPathPacket(
+                s.pathPacket(
                     a.socket,
                     InetSocketAddress("10.0.1.$i", 5000),
                     50L + i,
@@ -671,7 +671,7 @@ class PathGapsTest {
             assertEquals(4, s.paths.all.size)
             assertTrue(s.paths.all.count { it.state == PathState.Validating } == 3)
             val fifth = InetSocketAddress("10.0.2.1", 5000)
-            s.onPathPacket(a.socket, fifth, 200, nonProbing = false, datagramBytes = 1200)
+            s.pathPacket(a.socket, fifth, 200, nonProbing = false, datagramBytes = 1200)
             assertEquals(4, s.paths.all.size)
             assertNull(s.paths.byRemote(a.socket, fifth), "a probe: the live validations keep their slots")
         }
@@ -748,7 +748,7 @@ class PathGapsTest {
         p.use { _ ->
             val s = serverOf(p)
             val b = InetSocketAddress("10.0.0.8", 40008)
-            s.onPathPacket(s.paths.active.socket, b, 10, nonProbing = false, datagramBytes = 1200)
+            s.pathPacket(s.paths.active.socket, b, 10, nonProbing = false, datagramBytes = 1200)
             val q = assertNotNull(s.paths.byRemote(s.paths.active.socket, b))
             assertTrue(q.challengePending)
             s.onPathFailed(q)
@@ -839,7 +839,10 @@ class PathGapsTest {
     /**
      * PATH_CHALLENGE from a new address (RFC 9000 section 8.2.2): the path made for it counts the datagram toward its
      * anti-amplification budget (section 8.1) and notes the ID of ours the client used there (section 9.5); a queue of owed responses
-     * at its hard bound closes the connection rather than leaving a challenge unanswered.
+     * at its hard bound closes the connection rather than leaving a challenge unanswered. With every slot taken by validations heard
+     * from recently, a packet that could migrate (above the largest non-probing number) abandons the oldest (section 8.2.4) and its
+     * challenge is answered; a probe is refused whole, before its frames, so no challenge is processed and left unanswered (until
+     * 0.3.0 it was, for a glitch token).
      */
     @Test fun negative_aPathChallengeFromANewAddress() {
         val p = EndpointPair()
@@ -848,7 +851,7 @@ class PathGapsTest {
             val b = InetSocketAddress("10.0.0.8", 40008)
             s.activeDcidSeq = 0
             s.rxDcidSeq = 0
-            s.onPathChallenge(7, s.paths.active.socket, b, 1200)
+            s.pathChallenge(7, s.paths.active.socket, b, 1200)
             val q = assertNotNull(s.paths.byRemote(s.paths.active.socket, b))
             assertEquals(1200L, q.amplification.received)
             assertTrue(q.peerDcidKnown)
@@ -861,15 +864,16 @@ class PathGapsTest {
             while (s.paths.responses < Paths.MAX_RESPONSES) s.paths.queueResponse(1, s.paths.active)
             val e =
                 kotlin.test.assertFailsWith<io.kuicksilver.quic.wire.QuicWireException> {
-                    s.onPathChallenge(8, s.paths.active.socket, s.paths.active.remote, 100)
+                    s.pathChallenge(8, s.paths.active.socket, s.paths.active.remote, 100)
                 }
             assertEquals(io.kuicksilver.quic.TransportError.PROTOCOL_VIOLATION, e.code)
         }
-        val f = EndpointPair()
+        // the slots alone decide here: a budget of new paths (MigrationBudgetTest) that never runs out
+        val f = EndpointPair(serverQuic = io.kuicksilver.quic.quicConfig { limits = io.kuicksilver.quic.QuicLimits(newPathBurst = 1000) })
         f.use { _ ->
             val s = serverOf(f)
             for (i in 1..3) {
-                s.onPathPacket(
+                s.pathPacket(
                     s.paths.active.socket,
                     InetSocketAddress("10.0.1.$i", 5000),
                     10L + i,
@@ -879,9 +883,22 @@ class PathGapsTest {
             }
             assertEquals(4, s.paths.all.size)
             val before = s.stats.glitchTokensSpent
-            s.onPathChallenge(9, s.paths.active.socket, InetSocketAddress("10.0.2.1", 5000), 1200)
-            assertNull(s.paths.byRemote(s.paths.active.socket, InetSocketAddress("10.0.2.1", 5000)), "no slot: no path")
-            assertEquals(before + 1, s.stats.glitchTokensSpent, "a challenge that cannot be answered costs a glitch token")
+            val probe = InetSocketAddress("10.0.2.1", 5000)
+            assertFalse(s.pathChallenge(9, s.paths.active.socket, probe, 1200), "a probe frees no slot: refused")
+            assertNull(s.paths.byRemote(s.paths.active.socket, probe), "no slot: no path")
+            assertEquals(0, s.paths.responses, "nothing processed, nothing owed")
+            assertEquals(1L, s.newPathsRefused)
+            assertEquals(before, s.stats.glitchTokensSpent, "a refused address costs no glitch token")
+            val mover = InetSocketAddress("10.0.2.2", 5000)
+            assertTrue(s.pathChallenge(10, s.paths.active.socket, mover, 1200, pn = s.largestNonProbingPn + 1))
+            val q =
+                assertNotNull(
+                    s.paths.byRemote(s.paths.active.socket, mover),
+                    "a packet that could migrate takes the oldest validation's slot",
+                )
+            assertTrue(s.paths.hasResponseFor(q), "its challenge is answered")
+            assertEquals(4, s.paths.all.size)
+            assertEquals(before, s.stats.glitchTokensSpent)
         }
     }
 
@@ -970,7 +987,7 @@ class PathGapsTest {
                 val qId = s.remoteCid
                 val n = InetSocketAddress("10.0.0.9", 40009)
                 s.rxDcidSeq = if (rebindOfFallback) 1 else 0
-                s.onPathPacket(q.socket, n, s.largestNonProbingPn + 1, nonProbing = true, datagramBytes = 1200)
+                s.pathPacket(q.socket, n, s.largestNonProbingPn + 1, nonProbing = true, datagramBytes = 1200)
                 val np = assertNotNull(s.paths.byRemote(q.socket, n))
                 if (rebindOfFallback) {
                     assertSame(np, s.paths.active, "a rebinding of the active path: the current ID may follow")
@@ -1002,13 +1019,13 @@ class PathGapsTest {
             q.local = failed.local
             q.peerCid = assertNotNull(s.cids.takePathPeer())
             s.rxDcidSeq = 0
-            s.onPathChallenge(7, x.socket, x.remote, 1200) // the client's probe from x: the failed path's ID
+            s.pathChallenge(7, x.socket, x.remote, 1200) // the client's probe from x: the failed path's ID
             assertTrue(x.peerDcidKnown && !x.peerChangedDcid, "same ID as the failed path")
             leaveSpares(s, 0)
             s.onPathFailed(failed)
             assertSame(q, s.paths.active)
             s.rxDcidSeq = 0
-            s.onPathPacket(x.socket, x.remote, s.largestNonProbingPn + 1, nonProbing = true, datagramBytes = 1200)
+            s.pathPacket(x.socket, x.remote, s.largestNonProbingPn + 1, nonProbing = true, datagramBytes = 1200)
             assertSame(q, s.paths.active, "no move to x with the fallback path's ID")
             assertNull(s.dcidFor(x))
         }
@@ -1035,7 +1052,7 @@ class PathGapsTest {
                 k.local = failed.local
                 k.state = PathState.Failed
                 s.rxDcidSeq = 0
-                s.onPathChallenge(3, k.socket, a, 1200) // the client's probe from there, with sequence 0
+                s.pathChallenge(3, k.socket, a, 1200) // the client's probe from there, with sequence 0
                 assertTrue(k.peerDcidKnown && !k.peerChangedDcid)
                 leaveSpares(s, 0)
                 val id = s.remoteCid
@@ -1045,7 +1062,7 @@ class PathGapsTest {
                 assertEquals(id, s.remoteCid)
                 val n = InetSocketAddress("10.0.0.9", 40009)
                 s.rxDcidSeq = if (sameId) 0 else 1
-                s.onPathPacket(k.socket, n, s.largestNonProbingPn + 1, nonProbing = true, datagramBytes = 1200)
+                s.pathPacket(k.socket, n, s.largestNonProbingPn + 1, nonProbing = true, datagramBytes = 1200)
                 val np = assertNotNull(s.paths.byRemote(k.socket, n))
                 if (sameId) {
                     assertSame(np, s.paths.active, "a rebinding with the ID the client used wherever $id went")
@@ -1075,11 +1092,11 @@ class PathGapsTest {
                 val x = addValidated(s, failed.socket, InetSocketAddress("10.0.0.7", 40007))
                 x.local = failed.local
                 s.rxDcidSeq = xSeq
-                s.onPathChallenge(7, x.socket, x.remote, 1200) // the client's probe from x
+                s.pathChallenge(7, x.socket, x.remote, 1200) // the client's probe from x
                 assertEquals(xSeq != 0L, x.peerChangedDcid)
                 leaveSpares(s, 0)
                 s.rxDcidSeq = 1
-                s.onPathPacket(failed.socket, failed.remote, s.largestNonProbingPn + 1, nonProbing = true, datagramBytes = 1200)
+                s.pathPacket(failed.socket, failed.remote, s.largestNonProbingPn + 1, nonProbing = true, datagramBytes = 1200)
                 assertEquals(1, s.activeDcidSeq)
                 val id = s.remoteCid
                 s.onPathFailed(failed)
@@ -1119,19 +1136,19 @@ class PathGapsTest {
                 if (case != "single-changed") {
                     val b = InetSocketAddress("10.0.0.8", 40008)
                     s.rxDcidSeq = 0
-                    s.onPathPacket(f.socket, b, pn, nonProbing = true, datagramBytes = 1200)
+                    s.pathPacket(f.socket, b, pn, nonProbing = true, datagramBytes = 1200)
                     on = assertNotNull(s.paths.byRemote(f.socket, b))
                     assertSame(on, s.paths.active, "a NAT rebinding: the current ID follows (section 9.5's MAY)")
                     assertEquals(id, s.remoteCid)
                 }
                 s.rxDcidSeq = 1
                 val second = if (case == "linked-late") pn - 1 else pn + 1
-                s.onPathPacket(on.socket, on.remote, second, nonProbing = false, datagramBytes = 1200)
+                s.pathPacket(on.socket, on.remote, second, nonProbing = false, datagramBytes = 1200)
                 assertEquals(1, s.activeDcidSeq)
                 pn += 2
                 val n = InetSocketAddress("10.0.0.9", 40009)
                 s.rxDcidSeq = 1
-                s.onPathPacket(on.socket, n, pn, nonProbing = true, datagramBytes = 1200)
+                s.pathPacket(on.socket, n, pn, nonProbing = true, datagramBytes = 1200)
                 val np = assertNotNull(s.paths.byRemote(on.socket, n))
                 if (case == "single-changed") {
                     assertSame(np, s.paths.active, "the ID went to one address only, where the client changed to sequence 1")
@@ -1161,7 +1178,7 @@ class PathGapsTest {
             var pn = s.largestNonProbingPn + 10
             for (to in listOf(b, f.remote, b, f.remote)) {
                 s.rxDcidSeq = 0
-                s.onPathPacket(f.socket, to, pn++, nonProbing = true, datagramBytes = 1200)
+                s.pathPacket(f.socket, to, pn++, nonProbing = true, datagramBytes = 1200)
                 assertTrue(s.paths.active.isRemote(to), "the rebinding to $to is followed")
                 assertEquals(id, s.remoteCid)
             }
@@ -1185,11 +1202,11 @@ class PathGapsTest {
             val b = InetSocketAddress("10.0.0.8", 40008)
             var pn = s.largestNonProbingPn + 10
             s.rxDcidSeq = 0
-            s.onPathPacket(f.socket, b, pn++, nonProbing = true, datagramBytes = 1200)
+            s.pathPacket(f.socket, b, pn++, nonProbing = true, datagramBytes = 1200)
             val pb = assertNotNull(s.paths.byRemote(f.socket, b))
             assertSame(pb, s.paths.active)
             s.rxDcidSeq = 1
-            s.onPathPacket(pb.socket, b, pn++, nonProbing = true, datagramBytes = 1200)
+            s.pathPacket(pb.socket, b, pn++, nonProbing = true, datagramBytes = 1200)
             val frame = PacketBuffer.of(ByteArray(8) { 0x66 } + ByteArray(16) { 0x44 })
             try {
                 s.onNewConnectionId(40, 40, frame, 0, 8, 8)
@@ -1200,7 +1217,7 @@ class PathGapsTest {
             assertTrue(fresh.toByteArray().all { it == 0x66.toByte() }, "the retired ID was replaced")
             val n = InetSocketAddress("10.0.0.9", 40009)
             s.rxDcidSeq = 1
-            s.onPathPacket(pb.socket, n, pn, nonProbing = true, datagramBytes = 1200)
+            s.pathPacket(pb.socket, n, pn, nonProbing = true, datagramBytes = 1200)
             val np = assertNotNull(s.paths.byRemote(pb.socket, n))
             assertSame(np, s.paths.active, "$fresh went to $b only, where the client uses sequence 1")
             assertEquals(fresh, s.remoteCid)
@@ -1227,7 +1244,7 @@ class PathGapsTest {
                 k.local = failed.local
                 k.state = PathState.Failed
                 s.rxDcidSeq = 1
-                s.onPathChallenge(3, k.socket, a, 1200) // the client's probe from there, with sequence 1
+                s.pathChallenge(3, k.socket, a, 1200) // the client's probe from there, with sequence 1
                 assertTrue(k.peerDcidKnown && k.peerChangedDcid)
                 val n = InetSocketAddress("10.0.0.9", 40009)
                 val q = s.paths.add(failed.socket, n, s.config.congestionController(), s.config.newPathInitialRtt, evict = false)!!
@@ -1239,7 +1256,7 @@ class PathGapsTest {
                 assertSame(k, s.paths.active, "the revert")
                 assertTrue(k.waitsForPeerCid, "$id went where the client used sequence 0")
                 s.rxDcidSeq = 1
-                s.onPathPacket(q.socket, n, s.largestNonProbingPn + 1, nonProbing = true, datagramBytes = 1200)
+                s.pathPacket(q.socket, n, s.largestNonProbingPn + 1, nonProbing = true, datagramBytes = 1200)
                 if (ownId) {
                     assertSame(q, s.paths.active, "a migration to a path with an ID of its own")
                     assertTrue(s.remoteCid != id)
@@ -1276,7 +1293,7 @@ class PathGapsTest {
             x.local = failed.local
             var pn = s.largestNonProbingPn + 10
             s.rxDcidSeq = 0
-            s.onPathPacket(x.socket, x.remote, pn++, nonProbing = false, datagramBytes = 1200) // a probing packet from x, sequence 0
+            s.pathPacket(x.socket, x.remote, pn++, nonProbing = false, datagramBytes = 1200) // a probing packet from x, sequence 0
             assertTrue(x.peerDcidKnown && !x.peerChangedDcid)
             // validated before, its revalidation (section 9.3.3) not sent yet: no fallback as it is, the revert's last validated address
             x.state = PathState.Validating
@@ -1290,11 +1307,11 @@ class PathGapsTest {
             assertFalse(x.waitsForPeerCid, "the client used sequence 0 at both: $id is kept (section 9.5's MAY)")
             assertEquals(id, s.remoteCid)
             s.rxDcidSeq = 1
-            s.onPathPacket(x.socket, x.remote, pn++, nonProbing = false, datagramBytes = 1200)
+            s.pathPacket(x.socket, x.remote, pn++, nonProbing = false, datagramBytes = 1200)
             assertEquals(1, s.activeDcidSeq)
             val n = InetSocketAddress("10.0.0.9", 40009)
             s.rxDcidSeq = 1
-            s.onPathPacket(x.socket, n, pn, nonProbing = true, datagramBytes = 1200)
+            s.pathPacket(x.socket, n, pn, nonProbing = true, datagramBytes = 1200)
             val np = assertNotNull(s.paths.byRemote(x.socket, n))
             assertSame(x, s.paths.active, "$id also went to ${failed.remote}, where the client used sequence 0 only")
             assertNull(s.dcidFor(np))
@@ -1319,29 +1336,29 @@ class PathGapsTest {
             var pn = s.largestNonProbingPn + 10
             val b = InetSocketAddress("10.0.0.8", 40008)
             s.rxDcidSeq = 0
-            s.onPathPacket(f.socket, b, pn++, nonProbing = true, datagramBytes = 1200)
+            s.pathPacket(f.socket, b, pn++, nonProbing = true, datagramBytes = 1200)
             val pb = assertNotNull(s.paths.byRemote(f.socket, b))
             assertSame(pb, s.paths.active)
             assertEquals(id, s.remoteCid)
             s.rxDcidSeq = 1
-            s.onPathPacket(pb.socket, b, pn++, nonProbing = false, datagramBytes = 1200)
+            s.pathPacket(pb.socket, b, pn++, nonProbing = false, datagramBytes = 1200)
             assertEquals(1, s.activeDcidSeq)
             s.paths.remove(f) // given up: the revert below goes to k
             val a = InetSocketAddress("10.0.0.7", 40007)
             val k = addValidated(s, pb.socket, a)
             k.local = pb.local
             s.rxDcidSeq = 1
-            s.onPathChallenge(7, k.socket, a, 1200) // the client's probe from there, with sequence 1
+            s.pathChallenge(7, k.socket, a, 1200) // the client's probe from there, with sequence 1
             s.onPathFailed(pb)
             assertSame(k, s.paths.active, "the revert")
             assertTrue(k.waitsForPeerCid, "$id went to ${f.remote}, where the client used sequence 0 only")
             s.rxDcidSeq = 1
-            s.onPathPacket(k.socket, a, pn++, nonProbing = false, datagramBytes = 1200)
+            s.pathPacket(k.socket, a, pn++, nonProbing = false, datagramBytes = 1200)
             assertTrue(k.waitsForPeerCid, "sequence 1 never showed at ${f.remote}: the wait goes on")
             p.batch.clear()
             assertEquals(0, s.poll(p.batch, p.now), "nothing leaves toward $a")
             s.rxDcidSeq = 0
-            s.onPathPacket(k.socket, a, pn, nonProbing = false, datagramBytes = 1200)
+            s.pathPacket(k.socket, a, pn, nonProbing = false, datagramBytes = 1200)
             assertFalse(k.waitsForPeerCid, "sequence 0, as at every address $id went to: a rebinding (section 9.5's MAY)")
             assertEquals(id, s.remoteCid)
         }
@@ -1365,21 +1382,21 @@ class PathGapsTest {
             val pn = s.largestNonProbingPn + 10
             s.rxDcidSeq = 1
             s.rxDcidNewest = false
-            s.onPathPacket(a.socket, a.remote, pn - 5, nonProbing = false, datagramBytes = 1200)
+            s.pathPacket(a.socket, a.remote, pn - 5, nonProbing = false, datagramBytes = 1200)
             assertEquals(0, s.activeDcidSeq, "an older packet: the client uses sequence 0 here")
             val n = InetSocketAddress("10.0.0.9", 40009)
             s.rxDcidSeq = 1
             s.rxDcidNewest = true
-            s.onPathChallenge(9, a.socket, n, 1200)
+            s.pathChallenge(9, a.socket, n, 1200)
             val np = assertNotNull(s.paths.byRemote(a.socket, n))
             assertNull(s.dcidFor(np), "the client never used sequence 1 where $id went")
             val b = InetSocketAddress("10.0.0.8", 40008)
             s.rxDcidSeq = 0
-            s.onPathChallenge(8, a.socket, b, 1200)
+            s.pathChallenge(8, a.socket, b, 1200)
             val pb = assertNotNull(s.paths.byRemote(a.socket, b))
             s.rxDcidSeq = 1
             s.rxDcidNewest = false
-            s.onPathPacket(a.socket, b, pn - 8, nonProbing = false, datagramBytes = 1200) // an older one from there, sequence 1
+            s.pathPacket(a.socket, b, pn - 8, nonProbing = false, datagramBytes = 1200) // an older one from there, sequence 1
             assertEquals(0, pb.lastRxDcidSeq, "b's newest packet carried sequence 0")
             assertFalse(pb.peerChangedDcid)
             s.rxDcidNewest = true
@@ -1403,7 +1420,7 @@ class PathGapsTest {
             k.local = InetSocketAddress("10.0.0.3", 443) // another address of ours on the same socket
             var pn = s.largestNonProbingPn + 10
             s.rxDcidSeq = 0
-            s.onPathPacket(k.socket, k.remote, pn++, nonProbing = false, datagramBytes = 1200) // a probing packet, sequence 0
+            s.pathPacket(k.socket, k.remote, pn++, nonProbing = false, datagramBytes = 1200) // a probing packet, sequence 0
             assertEquals(0, k.lastRxDcidSeq)
             leaveSpares(s, 0)
             val id = s.remoteCid
@@ -1414,7 +1431,7 @@ class PathGapsTest {
             assertEquals(-2, peer.linkedDcidSeq, "linked to no ID the client can show")
             val n = InetSocketAddress("10.0.0.9", 40009)
             s.rxDcidSeq = k.lastRxDcidSeq
-            s.onPathPacket(k.socket, n, pn, nonProbing = true, datagramBytes = 1200)
+            s.pathPacket(k.socket, n, pn, nonProbing = true, datagramBytes = 1200)
             val np = assertNotNull(s.paths.byRemote(k.socket, n))
             assertEquals(k.local, np.local)
             assertNull(s.dcidFor(np), "$id never left ${k.local}")
@@ -1440,12 +1457,12 @@ class PathGapsTest {
             val pn = s.largestNonProbingPn + 20
             s.rxDcidSeq = 1
             s.rxDcidNewest = true
-            s.onPathPacket(a.socket, n, pn, nonProbing = false, datagramBytes = 1200) // the probe, sequence 1
+            s.pathPacket(a.socket, n, pn, nonProbing = false, datagramBytes = 1200) // the probe, sequence 1
             val np = assertNotNull(s.paths.byRemote(a.socket, n))
             assertEquals(1, np.lastRxDcidSeq)
             s.rxDcidSeq = 0
             s.rxDcidNewest = false
-            s.onPathPacket(a.socket, n, pn - 5, nonProbing = true, datagramBytes = 1200)
+            s.pathPacket(a.socket, n, pn - 5, nonProbing = true, datagramBytes = 1200)
             s.rxDcidNewest = true
             assertSame(np, s.paths.active, "the newest non-probing packet moves the connection")
             assertEquals(1, s.activeDcidSeq, "the newest packet from there carried sequence 1")
@@ -1524,12 +1541,12 @@ class PathGapsTest {
             s.activeDcidSeq = 0
             s.rxDcidSeq = -1
             val unknown = InetSocketAddress("10.0.0.8", 40008)
-            s.onPathChallenge(1, a.socket, unknown, 1200)
+            s.pathChallenge(1, a.socket, unknown, 1200)
             val q = assertNotNull(s.paths.byRemote(a.socket, unknown))
             assertNull(s.dcidFor(q), "nothing shown from there: no ID to send with")
             s.rxDcidSeq = 0
             val same = InetSocketAddress("10.0.0.8", 40010)
-            s.onPathChallenge(2, a.socket, same, 1200)
+            s.pathChallenge(2, a.socket, same, 1200)
             val r = assertNotNull(s.paths.byRemote(a.socket, same))
             assertEquals(s.remoteCid, s.dcidFor(r), "the client used the current ID from there: it may follow")
         }

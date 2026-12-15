@@ -295,10 +295,13 @@ internal class QlogWriter(
         zeroRtt: Boolean,
         pn: Long,
         now: TimeMark,
+        /** Why, when no loss detection decided it ("path_abandoned": its controller was retired, its frames are sent again). */
+        reason: String? = null,
     ) = event(
         now,
         "recovery:packet_lost",
-        "\"header\":{\"packet_type\":\"${if (zeroRtt) "0RTT" else packetType(space)}\",\"packet_number\":$pn}",
+        "\"header\":{\"packet_type\":\"${if (zeroRtt) "0RTT" else packetType(space)}\",\"packet_number\":$pn}" +
+            (if (reason == null) "" else ",\"details\":{\"reason\":\"$reason\"}"),
     )
 
     fun metricsUpdated(

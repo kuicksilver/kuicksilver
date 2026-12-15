@@ -1030,6 +1030,7 @@ internal class ZeroRttConnectionFuzz(
             c.streams.invariantViolationForTest()?.let { throw IllegalStateException("${name(side)}: $it") }
             c.streams.sendCreditViolationForTest()?.let { throw IllegalStateException("${name(side)}: $it") }
             c.recoveryViolationForTest()?.let { throw IllegalStateException("${name(side)}: $it") }
+            pathBoundViolation(c)?.let { throw IllegalStateException("${name(side)}: $it") }
             val settled = side == 1 || answeredOrClosed()
             // the 0-RTT hold first: a hold left after the answer is named as such, before the streams it names
             for ((key, value) in c.sizesForTest().entries.sortedBy { it.key != "zeroRttHeld" }) {

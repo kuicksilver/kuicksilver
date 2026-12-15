@@ -48,6 +48,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   with each module's tests on every target, and `tools/check/guide-sync.sh` compares the module pages' code with them.
 - Troubleshooting: the hint a TCP TLS failure's message carries for OpenSSL's record-layer texts ("wrong version
   number", "http request", ...) and what `TlsException.Verify`'s message adds, each with its usual cause.
+- QUIC: `ConnectionStats.newPathsRefused` (packets from new client addresses a server refused a path) and
+  `ConnectionStats.packetsAbandoned` (packets of a retired congestion controller taken out of flight), both
+  experimental.
 
 ### Changed
 
@@ -107,6 +110,30 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- QUIC: a server with migration off (`migration { allow = false }`, or the loopback and link-local rule) still read
+  0-RTT packets from a client address other than the connection's; they are now dropped as 1-RTT ones are.
+- QUIC: a path a server made while handling the datagrams queued for a new connection, before the endpoint described
+  the connection's socket (the second client address of a handshake-time rebinding), kept the portable capabilities:
+  no ECN validation and no DPLPMTUD on it (RFC 9000 sections 13.4.2 and 14.2). The socket's description now reaches
+  every path already on it.
+- QUIC: a 1-RTT packet that a server held until the end of the handshake was credited to its address's
+  anti-amplification budget a second time when it was processed on a path made for it later (the path that held the
+  address had gone with a handshake-time move), so the server could send more than three times what it had received
+  from that address before validating it (RFC 9000 section 8.1: "MUST NOT send more than three times as many bytes as
+  the number of bytes they have received"). Each received datagram now counts once.
+- QUIC: the runtime remembered the peer addresses of at most eight paths between two drains of a connection's events;
+  a further path dropped meanwhile reported the connection's address in its events instead of its own. The table now
+  grows.
+- QUIC: a server with four paths already could process a packet from a further client address and leave a PATH_CHALLENGE
+  in it unanswered (the path for its response was found only after the frames ran); the server now decides before the
+  frames whether such a packet gets a path, and refuses it unprocessed and unacknowledged when no path may give way, so
+  every challenge it processes is answered on its own path (RFC 9000 section 8.2.2: "MUST respond", "on the network path
+  where the PATH_CHALLENGE frame was received"). A refused address takes no glitch token and counts in
+  `newPathsRefused`.
+- QUIC: when a client moved to another IP during the handshake, the server took the acknowledgement of its flight sent to
+  the old IP as the first RTT sample of the estimator it had just started over for the new one; packets sent to an
+  address before its RTT estimator starts over now give no sample (RFC 9000 section 9.4: packets sent on the old path
+  "MUST NOT contribute to congestion control or RTT estimation for the new path").
 - HTTP/2 and HTTP/3: `:scheme` is now compared case-insensitively (RFC 3986 section 3.1) and reaches the application in
   lowercase, so a request with `:scheme` `HTTPS` or `Http` gets the same `:authority` rules as `https` (no userinfo, an
   authority required); before, only the lowercase spelling did, and the userinfo could reach Ktor's `Host`. A `host`
@@ -559,6 +586,21 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   meanwhile (a handler that has not answered yet, a streamed response gone quiet, the connection's last request); such a
   handler used to run until the server stopped. A client's half-close after a complete request (a FIN, or close_notify
   over TLS) does not: RFC 9112 section 9.6 says it does not mean the client lost interest in the response.
+
+### Security
+
+- QUIC: the congestion controllers of a connection's removed paths are bounded: a controller outlives its path only
+  while its packets may still be acknowledged, at most four of them (with the four paths, at most eight referenced at
+  all), and past that the oldest one's packets leave the in-flight accounting without a congestion signal and their
+  frames are sent again on the active path (RFC 9002 sections 6.4 and 7). Before, a peer that used many addresses kept
+  a controller, and the work of each loss detection, per address for as long as the packets sent there stayed
+  unacknowledged. qlog writes such packets as `packet_lost` with the reason `path_abandoned`.
+- QUIC: a server makes paths for new client addresses from a budget: four at once, then one per second, the last one
+  only once nothing arrived on the active path for a PTO (so copies of the client's packets raced from other sources
+  cannot hold up a real move); the first path on its preferred address has its own. A packet from a new address beyond
+  that is dropped before its frames and not acknowledged, so a genuine copy that follows is still processed; it costs
+  no glitch token and never closes the connection (RFC 9000 sections 9.3, 21.1.3.2 and 21.9). qlog writes it as
+  `packet_dropped` "rejected" with the reason `migration_rate`.
 
 ## [0.3.0-rc1] - 2026-12-08
 

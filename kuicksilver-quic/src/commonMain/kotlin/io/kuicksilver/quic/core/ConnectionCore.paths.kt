@@ -365,6 +365,7 @@ private fun ConnectionCore.resetForNewIp(
     old: InetSocketAddress,
 ) {
     if (sameIp(old, p.remote)) return
+    paths.retire(p.cc) // what it counted stays with it until acknowledged, lost or abandoned ([settleRetired])
     p.cc = config.congestionController()
     p.pacer =
         io.kuicksilver.quic.recovery
@@ -372,7 +373,12 @@ private fun ConnectionCore.resetForNewIp(
     p.rtt =
         io.kuicksilver.quic.recovery
             .RttEstimator(config.newPathInitialRtt)
-    if (p === paths.active) loss.rtt = p.rtt
+    // what went to the old IP samples nothing here any more (section 9.4: "MUST NOT contribute to ... RTT estimation for the new path")
+    p.rttEpoch = p.addressEpoch
+    if (p === paths.active) {
+        loss.rtt = p.rtt
+        loss.rttEpochFrom = p.rttEpoch
+    }
     setMtu(p, 1200)
     p.pmtud?.let { p.pmtud = newPmtud(1200) }
     // RFC 9000 section 13.4.2: "an endpoint validates the ECN counts for each network path"; what the old address showed says nothing
@@ -381,13 +387,188 @@ private fun ConnectionCore.resetForNewIp(
     p.ecnSince = now
 }
 
+/** The qlog `packet_dropped` reason of a packet from a new client address refused because no path slot may be freed. */
+internal const val REFUSED_PATH_LIMIT = "path_limit"
+
+/** qlog's reason for a packet refused because the budget of new paths is spent ([PathBudget]). */
+internal const val REFUSED_MIGRATION_RATE = "migration_rate"
+
+/**
+ * Whether an authenticated 0-RTT or 1-RTT packet [pn] from [from] on [socket] is processed, decided before any of its frames
+ * (`PacketReceiver`). Always on a client (it takes datagrams only from its paths' addresses) and from an address a path has. A server
+ * makes the path of a new address now, or refuses the packet (false), which is then dropped unprocessed and unacknowledged. Made
+ * here, so a PATH_CHALLENGE in it is always answered on its own path (RFC 9000 section 8.2.2: "MUST respond", "on the network path
+ * where the PATH_CHALLENGE frame was received"): before, the challenge found no slot after the packet was already being processed and
+ * was left unanswered. Four paths already: the packet is refused when no slot may be freed for it, by the rule its frames will have
+ * (a packet numbered above the largest non-probing one could migrate and may abandon any validation, section 8.2.4; a probe only one
+ * silent for max(3 x PTO, 5 s), quic-go's pathTimeout); otherwise the path is made beside the four and which one gives way is decided
+ * once its frames were read, as before 0.3.0 ([settlePathOverflow]: one validated by a PATH_RESPONSE in the same packet stays, and
+ * a probe takes no slot from a validation heard from recently unless none other can go). What depends on the frames (inheriting the congestion state on a NAT rebinding,
+ * the socket's ECN and DPLPMTUD, the validation) waits for the path's first sight ([Path.opened]: [onPathChallenge], [onPathPacket]).
+ * A refused address gets nothing (no path, no PATH_RESPONSE, no glitch token, no close): an observer can replay genuine packets from
+ * any source (section 21.1.3.2: it "cannot cause a connection to close"). A closing connection makes no path (it reads only
+ * CONNECTION_CLOSE, section 10.2.1).
+ */
+internal fun ConnectionCore.admitsPacketFrom(
+    socket: PathId,
+    from: InetSocketAddress,
+    pn: Long,
+    datagramBytes: Int,
+): Boolean {
+    if (role != TlsRole.Server || state == io.kuicksilver.quic.ConnectionState.Closing) return true
+    val admitted =
+        (socket == paths.active.socket && paths.active.isRemote(from)) || paths.byRemote(socket, from) != null ||
+            admitNewPath(socket, from, pn, datagramBytes)
+    if (!admitted) {
+        newPathsRefused++
+        return false
+    }
+    admittedPn = pn
+    admittedPath = paths.byRemote(socket, from) // the active path too: one path per socket and address
+    return true
+}
+
+/**
+ * The path of the packet being processed, from [from] on [socket]: the one [admitsPacketFrom] found or made before its frames. A frame
+ * of the same packet may have removed it since (an acknowledgement that settles a handshake-time candidate drops the candidate's path,
+ * `dropHandshakeCandidate`, which held that address): it is made again as before the frames (a client, which has no gate, takes it as
+ * it did before 0.3.0), which the removal left a slot for. Null only when no slot may be freed.
+ */
+private fun ConnectionCore.pathOfPacket(
+    socket: PathId,
+    from: InetSocketAddress,
+): Path? {
+    paths.byRemote(socket, from)?.let { return it }
+    if (role == TlsRole.Client) {
+        val p = paths.add(socket, from, config.congestionController(), config.newPathInitialRtt, now = now) ?: return null
+        p.local = paths.active.local
+        p.amplification.onReceived(receiver.datagramCredit)
+        receiver.markDatagramCredited()
+        return p
+    }
+    val pn = receiver.packetNumber
+    val gone = admittedPath
+    if (pn >= 0 && pn == admittedPn && gone != null && gone.socket == socket && gone.isRemote(from)) {
+        // the gate admitted this packet already: its path is made again without the budget or the slot rule refusing it, so the
+        // PATH_CHALLENGE it carries is answered (RFC 9000 section 8.2.2) and the packet is not counted as refused. The datagram was
+        // credited to the removed path: the new one takes that path's accounting of the address, what was received there and what
+        // was sent (section 8.1 is per address; crediting the datagram alone would forget the bytes sent), so the answer can leave
+        admitNewPath(socket, from, pn, 0, readmitted = true)
+        paths.byRemote(socket, from)?.amplification?.let { gone.amplification.run { it.restore(received, sent, validated) } }
+    } else if (!admitsPacketFrom(socket, from, pn, receiver.datagramCredit)) {
+        return null
+    }
+    return paths.byRemote(socket, from)
+}
+
+/** Paths of [Paths.all] older than `now` by this much and still validating may give way to a probe ([Paths.victim]). */
+private fun ConnectionCore.probeCutoff(): TimeMark = now - maxOf(pto() * 3, PATH_IDLE_TIMEOUT)
+
+/**
+ * [admitsPacketFrom] for an address no path has: makes its path, or false when no slot may be freed ("path_limit") or the budget of new
+ * paths is spent ("migration_rate", [PathBudget]: `QuicLimits.newPathBurst` at once, `newPathsPerSecond` after, the last token only
+ * once the active path was quiet for a PTO; the first path on the preferred socket has its own). [readmitted]: the gate admitted the
+ * packet being processed already and a frame of it removed its path since ([pathOfPacket]): made again without either rule.
+ */
+private fun ConnectionCore.admitNewPath(
+    socket: PathId,
+    from: InetSocketAddress,
+    pn: Long,
+    datagramBytes: Int,
+    readmitted: Boolean = false,
+): Boolean {
+    val full = paths.isFull
+    val cutoff = if (pn > largestNonProbingPn) TimeMark.NEVER else probeCutoff()
+    if (!readmitted) {
+        if (full && paths.victim(cutoff) == null) {
+            lastRefusal = REFUSED_PATH_LIMIT
+            return false
+        }
+        val budget = pathBudget ?: PathBudget(config.limits.newPathBurst, config.limits.newPathsPerSecond, now).also { pathBudget = it }
+        if (socket == io.kuicksilver.quic.PREFERRED_SOCKET && !budget.preferredSpent) {
+            budget.preferredSpent = true
+        } else if (!budget.take(now, activeQuiet = now - lastReceivedOnActivePath >= pto())) {
+            lastRefusal = REFUSED_MIGRATION_RATE
+            return false
+        }
+    }
+    val p: Path
+    if (!full) {
+        p = paths.add(socket, from, config.congestionController(), config.newPathInitialRtt, now = now)!!
+    } else {
+        // the slot is freed once the frames are read ([settlePathOverflow])
+        p = paths.addBeyondLimit(socket, from, config.congestionController(), config.newPathInitialRtt, now)
+        pathOverflow = p
+        overflowCutoff = cutoff
+    }
+    gatePath = p
+    gateActive = paths.active
+    if (!readmitted) pathAdmittedForTest?.invoke(p) // a path made again for the same packet is no new path of the budget
+    // a new client address: our end is the address its datagram reached; one the socket could not tell keeps the current source
+    p.local = serverLocal(receiver.local) ?: paths.active.local
+    p.amplification.onReceived(datagramBytes)
+    if (datagramBytes > 0) receiver.markDatagramCredited()
+    p.opened = false
+    return true
+}
+
+/**
+ * The path [admitsPacketFrom] made beside four others for the packet just processed gets its slot: the path that gives way is chosen
+ * now that the packet's frames were read, by the rule of before 0.3.0, when the path was made after them. [migrating]: the packet was
+ * non-probing and the newest such one (null: unknown, its frames did not all run), so it may abandon any validation (RFC 9000 section
+ * 8.2.4), a probe only one silent for long. When that rule frees none, the new path goes itself unless a PATH_CHALLENGE of the packet
+ * is owed a response on it: the address is ignored, as before 0.3.0 (a probe from a fifth address leaves validations heard from
+ * recently alone). Otherwise the gate's own rule decides, then any path neither active, nor last validated, nor this one gives way
+ * (a PATH_RESPONSE in the packet may have made the validation the gate counted on the last validated path): the challenge "MUST" be
+ * answered there (section 8.2.2).
+ */
+internal fun ConnectionCore.settlePathOverflow(migrating: Boolean?) {
+    val p = pathOverflow ?: return
+    pathOverflow = null
+    if (!paths.isOverFull || p !in paths.all) return // a frame of the packet removed a path meanwhile
+    val cutoff =
+        when (migrating) {
+            null -> overflowCutoff
+            true -> TimeMark.NEVER
+            false -> probeCutoff()
+        }
+    val victim =
+        paths.victim(cutoff, except = p)
+            ?: (if (!paths.hasResponseFor(p) && paths.nextStrayResponseFor(p) < 0 && p !== paths.active) p else null)
+            ?: paths.victim(overflowCutoff, except = p)
+            ?: paths.all.first { it !== p && it !== paths.active && it !== paths.lastValidated }
+    paths.evict(victim)
+}
+
+/**
+ * The end of every packet. The gate's record of it ([ConnectionCore.admittedPath]) goes, so a path removed meanwhile is not kept. When
+ * [admitsPacketFrom] made a path for its source, one made beside four gets its slot ([settlePathOverflow]), and one whose first sight
+ * never came (the packet's frames ended it early: an error, a close, a handshake-time rule that returns first) goes again, as it was
+ * never made before 0.3.0, unless the connection moved there meanwhile, which then opens it.
+ */
+internal fun ConnectionCore.settleAdmitted() {
+    admittedPath = null
+    if (pathOverflow != null) settlePathOverflow(null)
+    val p = gatePath ?: return
+    val was = gateActive
+    gatePath = null
+    gateActive = null
+    if (p.opened || p !in paths.all) return
+    p.opened = true
+    if (p === paths.active) {
+        initServerPath(p, was ?: p)
+        return
+    }
+    paths.remove(p)
+    releasePathCid(p)
+}
+
 /** A 1-RTT packet authenticated from [from] on [socket]: a new address becomes a path under validation; its highest-numbered non-probing packet moves the connection there (RFC 9000 section 9.3). */
 internal fun ConnectionCore.onPathPacket(
     socket: PathId,
     from: InetSocketAddress,
     pn: Long,
     nonProbing: Boolean,
-    datagramBytes: Int,
 ) {
     val active = paths.active
     if (active.isRemote(from) &&
@@ -410,30 +591,21 @@ internal fun ConnectionCore.onPathPacket(
         return
     }
     if (role == TlsRole.Client) return // servers do not migrate (preferred_address is not supported)
-    var p = paths.byRemote(socket, from)
-    if (p != null && p.handshakeCandidate) {
+    val p = pathOfPacket(socket, from) ?: return
+    if (p.handshakeCandidate) {
         // the handshake-time candidate's address: the server does not move there on a packet's source (an off-path copy carries the
         // same packets, RFC 9000 section 9.3.3), only once the address answers its own PATH_CHALLENGE (adoptHandshakeCandidate)
         p.lastReceivedAt = now
         if (nonProbing && pn > largestNonProbingPn) largestNonProbingPn = pn
         return
     }
-    if (p == null) {
-        // four paths already: a migration (the newest non-probing packet) may abandon the oldest validation (RFC 9000 section 8.2.4),
-        // a probe only one that has been silent for max(3 x PTO, 5 s) (quic-go's pathTimeout); otherwise the address is ignored
-        val migrating = nonProbing && pn > largestNonProbingPn
-        val idle = maxOf(pto() * 3, PATH_IDLE_TIMEOUT)
-        p = paths.add(
-            socket,
-            from,
-            config.congestionController(),
-            config.newPathInitialRtt,
-            now = now,
-            abandonValidatingHeardBefore = if (migrating) TimeMark.NEVER else now - idle,
-        ) ?: return
-        // a new client address: our end is the address its datagram reached; one the socket could not tell keeps the current source
-        p.local = serverLocal(receiver.local) ?: active.local
-        p.amplification.onReceived(datagramBytes)
+    if (!p.opened) {
+        // the path's first sight, made for this packet ([admitsPacketFrom]); made beside four, one of them gives way now
+        if (p === pathOverflow) {
+            settlePathOverflow(nonProbing && pn > largestNonProbingPn)
+            if (p.state == PathState.Closed) return // the address is ignored: no slot for a probe
+        }
+        p.opened = true
         // NAT rebinding keeps the congestion state (same network); the old address probes on a controller of its own. A move to our
         // preferred address changes the server's end of the path: fresh congestion state and RTT (RFC 9000 section 9.4); so does a
         // rebinding that reached another of our addresses (conservative: the path's other end may be another network path too)
@@ -469,6 +641,23 @@ internal fun ConnectionCore.onPathPacket(
             // the active path's: this packet's own ID only if it was that one (a probing packet with a higher number may have come first)
         }
     }
+}
+
+/**
+ * Server: a 0-RTT packet from [from] on [socket] was processed. A path made for it ([admitsPacketFrom]) that its frames did not set up
+ * (a PATH_CHALLENGE among them, [onPathChallenge]) gets its socket's ECN and DPLPMTUD now, as one first seen through a challenge;
+ * nothing moves before the handshake (RFC 9000 section 9), so it is validated only once a 1-RTT packet comes from there.
+ */
+internal fun ConnectionCore.onEarlyPathPacket(
+    socket: PathId,
+    from: InetSocketAddress,
+) {
+    if (role != TlsRole.Server) return
+    val p = paths.byRemote(socket, from) ?: return
+    if (p === pathOverflow) settlePathOverflow(false) // nothing migrates before the handshake is confirmed (section 9)
+    if (p.opened || p.state == PathState.Closed) return
+    p.opened = true
+    initServerPath(p, paths.active)
 }
 
 /**
@@ -777,6 +966,7 @@ internal fun ConnectionCore.switchPath(
     p.peerProbed = false
     loss.rtt = p.rtt
     loss.activePath = p.id.value
+    loss.rttEpochFrom = p.rttEpoch
     // RFC 9000 section 9.3.3: probe the previous path too, against off-path forwarding
     if (challengeOld && old.state == PathState.Validated) revalidatePreviousPath(old)
     // RFC 9000 section 9.5: the new path keeps the unused ID it probed with (or takes one); the old path keeps its own while it is still probed, otherwise it is retired
@@ -1124,22 +1314,13 @@ internal fun ConnectionCore.onPathChallenge(
     data: Long,
     socket: PathId,
     from: InetSocketAddress,
-    datagramBytes: Int,
 ) {
-    var p = paths.byRemote(socket, from)
-    if (p ==
-        null
-    ) {
-        p = paths.add(socket, from, config.congestionController(), config.newPathInitialRtt)
-        if (p ==
-            null
-        ) {
-            glitch(0x1a)
-            return
-        }
-        p.local = serverLocal(receiver.local) ?: paths.active.local // unknown destination: the current source
-        p.amplification.onReceived(datagramBytes)
-        if (role == TlsRole.Server) initServerPath(p, paths.active)
+    // a client takes datagrams only from its paths' addresses (PacketReceiver.onDatagram); a server made the path before the frames
+    // ([admitsPacketFrom]), so the challenge is answered on it
+    val p = pathOfPacket(socket, from) ?: return
+    if (!p.opened) {
+        p.opened = true
+        initServerPath(p, paths.active)
     }
     if (role == TlsRole.Server && p !== paths.active) {
         notePeerDcid(p)
@@ -1283,6 +1464,9 @@ internal fun ConnectionCore.onHandshakeAddressChange(
         val credit = handshakeCredit?.takeIf { it.from == from } ?: HandshakeCredit(from).also { handshakeCredit = it }
         credit.credit(datagram, datagramBytes)
     }
+    // the accounting may sum several datagrams while the path that takes it knows only the last: a packet of this one already held
+    // (or held after) must not be credited it again (section 8.1)
+    receiver.markHeldCounted(datagram)
     if (!newest) return
     val haveKeys = writeKeys[3] != null
     // with the keys already there, an Initial completes nothing: it moves the path only once the current address went quiet for a PTO;
@@ -1316,6 +1500,58 @@ internal class HandshakeCredit(
         bytes += size
     }
 }
+
+/**
+ * Server, during the handshake: [p] just took its address with a handshake-time move or restore, while a path the gate made for a
+ * 0-RTT packet from there ([admitsPacketFrom]) still holds it. Packets find their path by socket and address (RFC 9000 section 9: "The
+ * design of QUIC relies on endpoints retaining a stable address for the duration of the handshake"; one network path is one path), so
+ * that path goes into [p]: the PATH_RESPONSEs owed there are owed on [p] (the same network path, section 8.2.2), the address's
+ * anti-amplification accounting keeps the larger count received (each counts datagrams of that address only) and everything sent
+ * to it by either (section 8.1), and the path is removed with the client ID it took. A server reads no 1-RTT packet before the
+ * handshake completes (RFC 9001 section 5.7), so before then no other path holds an address but the gate's for 0-RTT.
+ */
+private fun ConnectionCore.mergePathsAt(p: Path) {
+    if (state != io.kuicksilver.quic.ConnectionState.Handshaking) return
+    var i = paths.all.size - 1
+    while (i >= 0) {
+        val q = paths.all[i--]
+        if (q === p || q.handshakeCandidate || q.socket != p.socket || !q.isRemote(p.remote)) continue
+        if (q === gatePath) gatePath = null
+        if (q === pathOverflow) pathOverflow = null
+        paths.moveResponses(q, p)
+        val a = p.amplification
+        val b = q.amplification
+        a.restore(maxOf(a.received, b.received), a.sent + b.sent, a.validated || b.validated)
+        paths.remove(q)
+        releasePathCid(q)
+    }
+}
+
+/**
+ * [p] took [from], an address no path had: it is credited what `handshakeCredit` counted from there (RFC 9000 section 8.1). The datagram
+ * being processed, when among them, now counts toward a path at its source ([PacketReceiver.markDatagramCredited]): a held packet of
+ * it fed again on a path made later is not credited it again.
+ */
+private fun ConnectionCore.creditHandshakeBytes(
+    p: Path,
+    from: InetSocketAddress,
+) {
+    val credit = handshakeCredit?.takeIf { it.from == from }
+    handshakeCredit = null
+    p.amplification.onReceived((credit?.bytes ?: 0L).toInt())
+    if (credit != null && credit.lastDatagram == receiver.creditSeq) receiver.markDatagramCredited()
+}
+
+/**
+ * Datagram [datagram] from [from] counts toward a handshake-time move's accounting of that address ([HandshakeCredit] or
+ * [HandshakeFallback]): a packet of it held now is not credited it again when fed again (RFC 9000 section 8.1).
+ */
+internal fun ConnectionCore.handshakeCounted(
+    from: InetSocketAddress,
+    datagram: Long,
+): Boolean =
+    handshakeFallback?.let { it.isAddress(from) && it.holds(datagram) } == true ||
+        handshakeCredit?.let { it.from == from && it.lastDatagram == datagram } == true
 
 /** [afterInput]: the datagram from [from] that recorded a pending move went through TLS; it moves the path if it completed the ClientHello. */
 internal fun ConnectionCore.onHandshakeDatagramDone(from: InetSocketAddress) {
@@ -1368,6 +1604,7 @@ private fun ConnectionCore.applyHandshakeMove(
         // back to the candidate's address: it brings its own budget and validation, and the address left becomes the candidate
         handshakeCredit = null
         swapWithHandshakeCandidate(p, k)
+        mergePathsAt(p)
         // one that was never challenged is now, as a new address would be (or, with the ClientHello's completion, left to the
         // client's Handshake packet)
         if (p.state != PathState.Validating && p.state != PathState.Validated && !completesClientHello) startValidation(p)
@@ -1381,8 +1618,8 @@ private fun ConnectionCore.applyHandshakeMove(
     resetForNewIp(p, old)
     p.validatedAt = TimeMark.NEVER
     p.amplification.reset()
-    p.amplification.onReceived((handshakeCredit?.takeIf { it.from == from }?.bytes ?: 0L).toInt())
-    handshakeCredit = null
+    creditHandshakeBytes(p, from)
+    mergePathsAt(p)
     lastReceivedOnActivePath = now
     if (completesClientHello) {
         // validated by the client's first Handshake packet (onInitialPathValidated), its acknowledgements or a PATH_RESPONSE
@@ -1515,6 +1752,9 @@ internal class HandshakeFallback(
 
     fun isAddress(a: InetSocketAddress): Boolean = remote == a || (remote.port == a.port && remoteKey == AddressClass.ipKey(a))
 
+    /** Datagram number [datagram] was counted in [receivedSince]. */
+    fun holds(datagram: Long): Boolean = lastDatagram == datagram
+
     fun credit(
         datagram: Long,
         size: Int,
@@ -1600,7 +1840,9 @@ internal fun ConnectionCore.restoreHandshakeAddress(
         resetForNewIp(p, old)
         reached = fallback.addressValidated || fallback.reached
         p.amplification.restore(fallback.received + fallback.receivedSince, fallback.sent, reached)
+        if (fallback.holds(receiver.creditSeq)) receiver.markDatagramCredited()
     }
+    mergePathsAt(p)
     if (p.state == PathState.Validating && p.challengeDeadline > now) {
         // the candidate's challenge to this address is still outstanding: its answer validates the address; one reached before
         // settles at the deadline rather than failing (as validateHandshakeAddress)
@@ -1735,8 +1977,8 @@ private fun ConnectionCore.openHandshakeMirror(from: InetSocketAddress) {
     handshakeRebindTo = from
     k.handshakeCandidate = true
     linkCurrentId(0L) // the flight goes to [from] with the current ID too, as on a handshake-time move (applyHandshakeMove)
-    k.amplification.onReceived((handshakeCredit?.takeIf { it.from == from }?.bytes ?: 0L).toInt())
-    handshakeCredit = null
+    creditHandshakeBytes(k, from)
+    mergePathsAt(k)
     handshakeCandidate = k
     handshakeMirror = true
 }
@@ -1852,4 +2094,42 @@ internal fun ConnectionCore.dropHandshakeCandidate() {
 
 private fun ConnectionCore.onRestored() {
     qlog?.metricsUpdated(stats, now)
+}
+
+/**
+ * The retired controllers ([Paths.retired]) are settled, outside every walk of loss detection over its sent lists (`LossDetection.busy`):
+ * after each packet received, each run of the timers, before each send and after an application's `closePath`. A controller that is a
+ * path's again stays a path's; a built-in one with nothing in flight is let go, and so is every one once no packet is stored at all; an
+ * application's controller is not trusted for its count and waits. Past `QuicLimits.retiredControllers` the oldest one's packets are
+ * abandoned (`LossDetection.abandon`, [requeueAbandoned]): with the four paths, at most eight controllers are referenced at all, so
+ * neither memory nor the work of one loss detection grows with the addresses a peer used (RFC 9002 section 7: per-path congestion
+ * control; RFC 9000 section 9.4: the old path's packets "MUST NOT contribute" to the new path's, which an abandonment never does).
+ */
+internal fun ConnectionCore.settleRetired() {
+    val r = paths.retired ?: return
+    if (r.isEmpty() || loss.busy) return
+    if (loss.storesNothing()) {
+        for (i in 0 until r.size) if (!paths.isLive(r[i])) loss.forget(r[i]) // a path's own again keeps its records, as below
+        r.clear()
+        return
+    }
+    var i = 0
+    while (i < r.size) {
+        val cc = r[i]
+        if (paths.isLive(cc)) {
+            r.removeAt(i)
+        } else if (cc.bytesInFlight == 0L &&
+            (cc is io.kuicksilver.quic.NewReno || cc is io.kuicksilver.quic.Cubic || cc is io.kuicksilver.quic.Bbr)
+        ) {
+            loss.forget(cc)
+            r.removeAt(i)
+        } else {
+            i++
+        }
+    }
+    while (r.size > config.limits.retiredControllers) {
+        val cc = r.removeAt(0)
+        loss.abandon(cc, now) { space, p -> requeueAbandoned(space, p) }
+        loss.forget(cc)
+    }
 }

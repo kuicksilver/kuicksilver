@@ -282,7 +282,7 @@ public final class io/kuicksilver/quic/ConnectionState : java/lang/Enum {
 }
 
 public final class io/kuicksilver/quic/ConnectionStats {
-	public synthetic fun <init> (JJJJJJIIIJJJJJJJIIIJJJJJJLio/kuicksilver/quic/EcnState;JJJJJILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (JJJJJJIIIJJJJJJJIIIJJJJJJLio/kuicksilver/quic/EcnState;JJJJJJJIILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getAckRanges ()I
 	public final fun getAuthenticationFailures ()J
 	public final fun getBytesInFlight ()J
@@ -304,6 +304,8 @@ public final class io/kuicksilver/quic/ConnectionStats {
 	public final fun getLostPackets ()J
 	public final fun getMemoryCeiling ()J
 	public final fun getMinRtt-UwyO8pc ()J
+	public final fun getNewPathsRefused ()J
+	public final fun getPacketsAbandoned ()J
 	public final fun getPacketsReceived ()J
 	public final fun getPacketsSent ()J
 	public final fun getPathBytesReceived ()J

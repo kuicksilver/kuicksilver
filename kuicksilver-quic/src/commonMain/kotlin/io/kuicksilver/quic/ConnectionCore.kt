@@ -64,6 +64,7 @@ import io.kuicksilver.quic.core.runDueTimers
 import io.kuicksilver.quic.core.runsPmtud
 import io.kuicksilver.quic.core.serverWithKeys
 import io.kuicksilver.quic.core.setMtu
+import io.kuicksilver.quic.core.settleRetired
 import io.kuicksilver.quic.core.startValidation
 import io.kuicksilver.quic.core.switchPath
 import io.kuicksilver.quic.flow.RecvFlowController
@@ -294,7 +295,10 @@ public class ConnectionCore internal constructor(
 
     /**
      * Tells the path what its socket can do; `ecnSend` starts ECN validation (the first ten packets go out ECT(0)). A client's probe of
-     * the server's preferred address from that path's socket (RFC 9000 section 9.6.3) gets the same.
+     * the server's preferred address from that path's socket (RFC 9000 section 9.6.3) gets the same, and so does every path made on
+     * that socket before it was first described: a server's endpoint describes a new connection once the datagrams queued for it
+     * were processed, and a path one of them made (a handshake-time candidate) took the capabilities the path had then, the portable
+     * ones (RFC 9000 section 13.4.2 validates ECN on every new path; section 14.2, DPLPMTUD).
      */
     public fun setPathCapabilities(
         path: PathId,
@@ -302,11 +306,15 @@ public class ConnectionCore internal constructor(
     ) {
         val p =
             paths.byId(path) ?: return
-        socketCapsToWrite()[socketKey(p.socket, p.remote)] = caps
+        val key = socketKey(p.socket, p.remote)
+        val map = socketCapsToWrite()
+        val first = key !in map
+        map[key] = caps
         applyCapabilities(p, caps)
         for (i in 0 until paths.all.size) {
             val q = paths.all[i]
-            if (q.carrier === p) applyCapabilities(q, caps)
+            if (q === p) continue
+            if (q.carrier === p || (first && q.socket == p.socket && socketKey(q.socket, q.remote) == key)) applyCapabilities(q, caps)
         }
     }
 
@@ -908,6 +916,43 @@ public class ConnectionCore internal constructor(
     /** Server: authenticated packets dropped because they reached the original address after [leftOriginalAddress]. */
     internal var leftAddressDropped = 0L
 
+    /** Server: authenticated packets from a new client address dropped unprocessed because no path was made for it (`admitsPacketFrom`). */
+    internal var newPathsRefused = 0L
+
+    /** Packets whose controller was retired past `QuicLimits.retiredControllers`: out of flight, their frames queued again. */
+    internal var packetsAbandoned = 0L
+
+    /**
+     * Server: the packet `admitsPacketFrom` admitted last (its number) and the path it found or made for it (its socket and source): a
+     * frame of it that finds that path removed (`pathOfPacket`) makes it again without asking the gate twice, with the removed path's
+     * accounting of the address (RFC 9000 section 8.1).
+     */
+    internal var admittedPn = -1L
+    internal var admittedPath: io.kuicksilver.quic.core.Path? = null
+
+    /** Why `admitsPacketFrom` refused last, the qlog `packet_dropped` reason: `path_limit` (no slot may be freed). */
+    internal var lastRefusal: String = io.kuicksilver.quic.core.REFUSED_PATH_LIMIT
+
+    /**
+     * Server: the path `admitsPacketFrom` made beside four others for the packet being processed, until one of them gives way once its
+     * frames were read (`settlePathOverflow`), and the rule the gate admitted it by.
+     */
+    internal var pathOverflow: io.kuicksilver.quic.core.Path? = null
+    internal var overflowCutoff: TimeMark = TimeMark.NEVER
+
+    /** Server: the budget of paths for new client addresses (`admitsPacketFrom`), made on the first packet from one. */
+    internal var pathBudget: io.kuicksilver.quic.core.PathBudget? = null
+
+    /** The path `admitsPacketFrom` made for the packet being processed, and the active path then, until `settleAdmitted`. */
+    internal var gatePath: io.kuicksilver.quic.core.Path? = null
+    internal var gateActive: io.kuicksilver.quic.core.Path? = null
+
+    /** Test hook: `admitsPacketFrom` made a path for a new client address. */
+    internal var pathAdmittedForTest: ((io.kuicksilver.quic.core.Path) -> Unit)? = null
+
+    /** Test hook: a packet of this space and number was refused by `admitsPacketFrom`. */
+    internal var pathRefusedForTest: ((io.kuicksilver.quic.recovery.SpaceId, Long) -> Unit)? = null
+
     /** Server: the endpoint's preferred address, advertised in the transport parameters (RFC 9000 section 9.6); null: none. */
     internal var preferredAddress: PreferredAddress? = null
 
@@ -1068,6 +1113,8 @@ public class ConnectionCore internal constructor(
             datagramsDroppedSend,
             datagramsDroppedSocket,
             timers.effectiveIdle(config.maxIdleTimeout, peerIdleMs, pto()),
+            newPathsRefused,
+            packetsAbandoned,
         )
 
     /**
@@ -1166,6 +1213,7 @@ public class ConnectionCore internal constructor(
         // last receiving and processing a packet") and keep it; onTimeout closes it. NEVER while closing: the close goes out
         if (idleDeadline() <= now) return 0
         this.now = now
+        settleRetired()
         // a reverted path with no connection ID of the peer it may use: nothing can go out (RFC 9000 sections 9.3, 9.5)
         if (paths.active.waitsForPeerCid) return 0
         if (tlsDirty) {
@@ -1177,6 +1225,7 @@ public class ConnectionCore internal constructor(
             if (state == ConnectionState.Draining || state == ConnectionState.Closed) return 0
         }
         val n = builder.poll(out, now)
+        settleRetired()
         armBlockedRepeat(now)
         if (discardInitialPending) {
             discardInitialPending = false
@@ -1204,6 +1253,7 @@ public class ConnectionCore internal constructor(
      */
     public fun onTimeout(now: TimeMark) {
         runDueTimers(now)
+        settleRetired()
     }
 
     /**
@@ -1534,6 +1584,7 @@ public class ConnectionCore internal constructor(
             releasePathCid(it)
         }
         forgetSocketIfUnused(p.socket)
+        settleRetired()
     }
 
     /** Glitch tokens spent per frame type (index 31 for anything above; 0 for an undecryptable packet, 1 for a PING flood), for diagnostics. */

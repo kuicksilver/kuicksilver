@@ -1,0 +1,19 @@
+diff --git a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/recovery/LossDetection.kt b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/recovery/LossDetection.kt
+--- a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/recovery/LossDetection.kt
++++ b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/recovery/LossDetection.kt
+@@ -1046,7 +1046,14 @@ internal class LossDetection(
+                 each(id, p)
+                 if (p.inFlight) {
+                     bytesInFlight -= p.size
+-                    listener.onDiscarded(cc, p.size)
++                    event.kind = CongestionKind.Lost // planted: the abandonment is a loss of the active path's controller
++                    event.bytes = p.size
++                    event.sentTime = p.timeSent
++                    event.now = now
++                    event.persistentCongestion = false
++                    event.pathId = activePath
++                    event.cc = null
++                    listener.onCongestion(event)
+                 }
+                 if (p.ackEliciting) sp.ackElicitingInFlight--
+                 sp.sent.removeAt(i)

@@ -380,6 +380,8 @@ internal fun ConnectionCore.onVersionNegotiation(offered: IntArray) {
     handshake.session.setTransportParameters(TransportParametersCodec.encode(localTpForTls(), role, 27))
     handshake.session.setQuicVersion(next.version)
     loss = LossDetection(rtt, config, role, ConnectionLossListener(this))
+    loss.rttEpochFrom = path.rttEpoch
+    paths.retired = null // no packet of the new history was counted by a retired controller
     path.cc = config.congestionController()
     path.pacer = Pacer()
     cryptoStreams =

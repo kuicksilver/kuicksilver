@@ -574,7 +574,8 @@ class PathTest {
      * bound. The record keeps the latest [ConnectionCore.TEST_RECORD_LIMIT] entries.
      */
     @Test fun negative_challengeRecordStaysBoundedUnderForgedAddresses() {
-        val (p, c) = connected()
+        // a budget of new paths that never runs out: every forged copy is challenged, more than the record keeps
+        val (p, c) = connected(serverQuic = QuicConfig.Builder().apply { limits = QuicLimits(newPathBurst = 1000) }.build())
         p.use { _ ->
             val s = p.server()
             repeat(100) { i ->
@@ -3662,11 +3663,11 @@ class PathTest {
             assertTrue(left >= 0)
             repeat(2) {
                 s.rxDcidSeq = left + 1
-                s.onPathPacket(a.socket, a.remote, 1_000_000L + it, true, 1200)
+                s.pathPacket(a.socket, a.remote, 1_000_000L + it, true, 1200)
             }
             assertTrue(a.waitsForPeerCid, "the client used another ID of ours there: the kept ID must not go there")
             s.rxDcidSeq = left
-            s.onPathPacket(a.socket, a.remote, 1_000_002L, true, 1200)
+            s.pathPacket(a.socket, a.remote, 1_000_002L, true, 1200)
             assertFalse(a.waitsForPeerCid, "the ID it used before: section 9.5's MAY")
         }
     }
@@ -3846,6 +3847,56 @@ class PathTest {
             assertEquals(io.kuicksilver.quic.ConnectionState.Confirmed, s.state)
             assertSame(failed, s.paths.active)
             assertEquals(PathState.Validating, failed.state, "the address went stale again: validated again, once")
+        }
+    }
+
+    /**
+     * RFC 9000 section 9.4: "Packets sent on the old path MUST NOT contribute to congestion control or RTT estimation for the new
+     * path." The client moves to another IP in the middle of the handshake; the Handshake packet that moves the server's path there
+     * (which starts its RTT estimator over, `resetForNewIp`) acknowledges the server's flight, all of it sent to the old IP. Until
+     * 0.3.0 that acknowledgement was the first sample of the fresh estimator (and reached the new controller's `onRttSample`).
+     */
+    @Test fun negative_rttOfAPacketToTheOldIpDoesNotFeedTheResetEstimator() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val c = p.connect()
+            p.step() // the client's Initial reaches the server, whose flight reaches the client
+            val s = p.server()
+            val before = s.paths.active.rtt
+            val cc = s.paths.active.cc
+            assertTrue(s.loss.storedPackets(io.kuicksilver.quic.recovery.SpaceId.Handshake) > 0, "the server's flight is in flight")
+            val moved = InetSocketAddress("10.0.0.9", 40000)
+            p.clientSource = moved
+            p.step() // the client's answer comes from the new IP and acknowledges that flight
+            assertTrue(s.paths.active.isRemote(moved), "the Handshake packet moved the path")
+            assertNotSame(before, s.paths.active.rtt, "a new IP starts the RTT estimator over")
+            assertNotSame(cc, s.paths.active.cc, "and the congestion controller")
+            assertFalse(s.paths.active.rtt.hasSample, "no sample from a packet sent to the old IP")
+            assertTrue(p.confirmed(c))
+            assertTrue(s.paths.active.rtt.hasSample, "packets to the new IP give samples")
+        }
+    }
+
+    /**
+     * The other side of [negative_rttOfAPacketToTheOldIpDoesNotFeedTheResetEstimator]: a move that changes only the port keeps the
+     * estimator and the controller (RFC 9000 section 9.4: "unless the only change in the peer's address is its port number"), and
+     * the acknowledgement of the flight sent to the old port is its sample as before.
+     */
+    @Test fun aPortOnlyMoveInTheHandshakeKeepsSamplingThePacketsSentBefore() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val c = p.connect()
+            p.step()
+            val s = p.server()
+            val before = s.paths.active.rtt
+            assertFalse(before.hasSample)
+            val moved = InetSocketAddress("10.0.0.1", 40009)
+            p.clientSource = moved
+            p.step()
+            assertTrue(s.paths.active.isRemote(moved), "the Handshake packet moved the path")
+            assertSame(before, s.paths.active.rtt, "a port-only change keeps the estimator")
+            assertTrue(before.hasSample, "the flight sent to the old port is sampled")
+            assertTrue(p.confirmed(c))
         }
     }
 }

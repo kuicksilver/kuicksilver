@@ -1591,6 +1591,107 @@ class ZeroRttTest {
             p.close()
         }
     }
+
+    /**
+     * T16: a resumed client's 0-RTT request (several datagrams) whose datagrams after the first come from a new address, a NAT rebinding
+     * in the middle of the handshake. The gate makes a path for the first 0-RTT packet from there (its PATH_CHALLENGE, if any, is
+     * answered there, RFC 9000 section 8.2.2), and the client's Handshake packet from the same address moves the active path onto it
+     * (section 9.3.3's handshake-time rebind): one path holds the address, the active one, never two (packets find their path by
+     * socket and address). Until the fix the gate's path stayed beside the moved active path, unvalidated, for good. The active
+     * path takes the gate path's accounting of the address (section 8.1): at least what the gate's path had received from there and
+     * had sent there just before (the unit tests of HandshakeRebindGapsTest check the exact counts and the PATH_RESPONSE owed).
+     */
+    @Test fun negative_zeroRttFromARebindingAddressLeavesOnePathThere() {
+        val request = "x".repeat(6000)
+        val (p, id) = resumed(ticket(), request)
+        val moved =
+            io.ktor.network.sockets
+                .InetSocketAddress("10.0.0.9", 40009)
+        val later = ArrayList<ByteArray>()
+        p.filterToServer = { i, b ->
+            if (i >= 1) later += b
+            true
+        }
+        var got = ""
+        var gate: Path? = null
+        var gateSent = 0L
+        var gateReceived = 0L
+        var merged = false
+        repeat(400) {
+            p.server?.let { s ->
+                if (s.pathAdmittedForTest == null) s.pathAdmittedForTest = { q -> if (gate == null) gate = q }
+                gate?.takeIf { it in s.paths.all }?.let {
+                    gateSent = it.amplification.sent
+                    gateReceived = it.amplification.received
+                }
+            }
+            p.step()
+            for (k in p.toServer.indices) {
+                val d = p.toServer[k]
+                if (later.any { it === d.bytes }) p.toServer[k] = io.kuicksilver.quic.Dgram(d.bytes, moved, d.ecn)
+            }
+            p.server?.let { s ->
+                got += streamText(s, id)
+                assertSharedRemotes(s)
+                val g = gate
+                if (g != null && !merged && g !in s.paths.all && s.paths.active.isRemote(moved)) {
+                    merged = true
+                    val a = s.paths.active.amplification
+                    assertTrue(a.sent >= gateSent, "sent there by the gate's path counts: ${a.sent} < $gateSent")
+                    assertTrue(a.validated || a.received >= gateReceived, "received ${a.received} < $gateReceived")
+                }
+            }
+        }
+        assertTrue(merged, "the gate made a path for a 0-RTT packet from the new address, and the move took it")
+        val s = assertNotNull(p.server)
+        assertEquals(request, got, "the request arrived whole")
+        assertTrue(s.paths.active.isRemote(moved), "the active path followed the client")
+        assertEquals(
+            1,
+            s.paths.all.count {
+                it.isRemote(moved)
+            },
+            "one path at the new address: ${s.paths.all.map { "${it.id}:${it.remote}:${it.state}" }}",
+        )
+        p.close()
+    }
+
+    /** T16: with migration off, a 0-RTT packet from another address is dropped as a 1-RTT one is: no path is made there. */
+    @Test fun negative_zeroRttFromAnotherAddressWithMigrationOffMakesNoPath() {
+        val off = quicConfig { migration { allow = false } }
+        val (p, _) = resumed(ticket(serverQuic = off), "x".repeat(6000), serverEarly = early(off), serverQuic = off)
+        val moved =
+            io.ktor.network.sockets
+                .InetSocketAddress("10.0.0.9", 40009)
+        val later = ArrayList<ByteArray>()
+        p.filterToServer = { i, b ->
+            if (i >= 1) later += b
+            true
+        }
+        repeat(60) {
+            p.step()
+            for (k in p.toServer.indices) {
+                val d = p.toServer[k]
+                if (later.any { it === d.bytes }) p.toServer[k] = io.kuicksilver.quic.Dgram(d.bytes, moved, d.ecn)
+            }
+            p.server?.let { s -> assertTrue(s.paths.all.none { it.isRemote(moved) }, "a path at the refused address") }
+        }
+        assertNotNull(p.server)
+        p.close()
+    }
+
+    /** No two paths of [s] share a socket and a peer address (packets find their path by both). */
+    private fun assertSharedRemotes(s: ConnectionCore) {
+        val all = s.paths.all
+        for (i in all.indices) {
+            for (j in i + 1 until all.size) {
+                assertTrue(
+                    all[i].socket != all[j].socket || !all[i].isRemote(all[j].remote),
+                    "two paths at ${all[i].remote}: ${all.map { "${it.id}:${it.remote}:${it.state}" }}",
+                )
+            }
+        }
+    }
 }
 
 /** A server whose NewSessionTickets announce [max] in their early_data extension instead of 0xffffffff. */

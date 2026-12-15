@@ -351,20 +351,7 @@ internal class ConnectionLossListener(
             }
         } // RFC 8899: a lost probe is not congestion, and fails at the later of the loss verdict and 1 s after it was sent
         // (processed in Pmtud.onTimeout); the black-hole verdict waits for the end of the ACK (checkPmtuBlackHoles)
-        val f = p.frames
-        for (i in 0 until f.cryptoCount) core.cryptoStreams.send[f.cryptoLevel[i]].onLost(f.cryptoOffset[i], f.cryptoLength[i])
-        if (f.streamCount > 0 || f.idCount > 0 || f.flags and SentFrames.STREAM_CONTROL != 0) core.streams.onFramesLost(f)
-        if (f.flags and SentFrames.HANDSHAKE_DONE != 0) core.sendHandshakeDone = true
-        core.requeueNewToken(f)
-        // a lost PATH_CHALLENGE is not resent here: the path's PTO-paced timer repeats it (RFC 9000 section 8.2.4), otherwise a dead path draws one 1200-byte probe per loss detection; PATH_RESPONSE is never retransmitted (section 13.3)
-        for (i in 0 until f.idCount) {
-            when (f.idKind[i]) {
-                SentFrames.ID_RETIRE_CONNECTION_ID -> core.cids.onRetireLost(f.idValue[i])
-                SentFrames.ID_NEW_CONNECTION_ID -> core.cids.onNewCidLost(f.idValue[i], core.now + core.pto() * 3)
-            }
-        }
-        // RFC 9221 section 5: never retransmitted, only reported
-        if (f.dgCount > 0) core.datagramSender?.let { s -> for (i in 0 until f.dgCount) if (f.dgId[i] >= 0) s.onLost(f.dgId[i]) }
+        core.requeueLostFrames(p.frames)
     }
 
     override fun onCongestion(event: CongestionEvent) {
@@ -571,3 +558,37 @@ private fun inCongestionRecovery(
         is io.kuicksilver.quic.Cubic -> cc.inCongestionRecovery(sentTime)
         else -> false
     }
+
+/**
+ * The frames of a packet declared lost or abandoned ([requeueAbandoned]) go out again: CRYPTO, STREAM and stream control,
+ * HANDSHAKE_DONE, NEW_TOKEN, connection ID frames; a DATAGRAM is reported lost.
+ */
+internal fun ConnectionCore.requeueLostFrames(f: SentFrames) {
+    for (i in 0 until f.cryptoCount) cryptoStreams.send[f.cryptoLevel[i]].onLost(f.cryptoOffset[i], f.cryptoLength[i])
+    if (f.streamCount > 0 || f.idCount > 0 || f.flags and SentFrames.STREAM_CONTROL != 0) streams.onFramesLost(f)
+    if (f.flags and SentFrames.HANDSHAKE_DONE != 0) sendHandshakeDone = true
+    requeueNewToken(f)
+    // a lost PATH_CHALLENGE is not resent here: the path's PTO-paced timer repeats it (RFC 9000 section 8.2.4), otherwise a dead path draws one 1200-byte probe per loss detection; PATH_RESPONSE is never retransmitted (section 13.3)
+    for (i in 0 until f.idCount) {
+        when (f.idKind[i]) {
+            SentFrames.ID_RETIRE_CONNECTION_ID -> cids.onRetireLost(f.idValue[i])
+            SentFrames.ID_NEW_CONNECTION_ID -> cids.onNewCidLost(f.idValue[i], now + pto() * 3)
+        }
+    }
+    // RFC 9221 section 5: never retransmitted, only reported
+    if (f.dgCount > 0) datagramSender?.let { s -> for (i in 0 until f.dgCount) if (f.dgId[i] >= 0) s.onLost(f.dgId[i]) }
+}
+
+/**
+ * A packet of a controller abandoned past `QuicLimits.retiredControllers` ([settleRetired]): its frames go out again on the active
+ * path as after a loss, under its window and pacer (RFC 9002 section 7), but nothing else of a loss happens: no ECN or DPLPMTUD
+ * verdict (the network lost nothing), no BBR loss, no congestion signal, not counted in `lostPackets`.
+ */
+internal fun ConnectionCore.requeueAbandoned(
+    space: SpaceId,
+    p: SentPacket,
+) {
+    packetsAbandoned++
+    qlog?.packetLost(space, p.zeroRtt, p.pn, now, reason = "path_abandoned")
+    requeueLostFrames(p.frames)
+}
