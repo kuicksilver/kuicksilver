@@ -5,7 +5,6 @@ package io.kuicksilver.quic.recovery
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class GroupTableTest {
@@ -89,15 +88,19 @@ class GroupTableTest {
         assertTrue(t.probesForTest - before <= 4L * n, "${t.probesForTest - before} probes for $n keys")
     }
 
-    @Test fun shrinkGivesBackTheRoomAndForgetsTheObjects() {
+    @Test fun findGivesTheIdOfAPairWithoutGivingOne() {
         val t = GroupTable()
-        repeat(1000) { t.idOf(it, Obj()) }
-        t.shrink(8)
+        val a = Obj()
+        val b = Obj()
+        assertEquals(-1, t.find(1, a))
         assertEquals(0, t.size)
-        assertEquals(8, t.capacityForTest)
-        assertEquals(0, t.idOf(5, null))
-        assertNull(t.obj(0))
-        repeat(100) { t.idOf(it + 10, null) }
-        assertEquals(101, t.size)
+        repeat(100) { t.idOf(it, if (it % 2 == 0) a else b) }
+        assertEquals(0, t.find(0, a))
+        assertEquals(51, t.find(51, b))
+        assertEquals(-1, t.find(51, a), "same key, another object")
+        assertEquals(-1, t.find(100, a))
+        assertEquals(100, t.size)
+        t.clear()
+        assertEquals(-1, t.find(0, a))
     }
 }

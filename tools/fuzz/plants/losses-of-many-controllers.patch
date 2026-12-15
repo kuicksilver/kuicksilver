@@ -1,8 +1,8 @@
 diff --git a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/recovery/LossDetection.kt b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/recovery/LossDetection.kt
-index 4d7ec17d1..35ee8384c 100644
+index 8f8927464..99fdd9b99 100644
 --- a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/recovery/LossDetection.kt
 +++ b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/recovery/LossDetection.kt
-@@ -676,7 +676,7 @@ internal class LossDetection(
+@@ -737,7 +737,7 @@ internal class LossDetection(
                  val est = groupEst[g]
                  if (est != null && !groupPersistent[g] && p.ackEliciting) persistentStep(sp, g, est, p)
              }
@@ -10,4 +10,4 @@ index 4d7ec17d1..35ee8384c 100644
 +            for (g in 0 until minOf(lossGroups.size, 9)) { // planted: one detection reports to at most 9 controllers, as before the fix
                  val persistent = groupPersistent[g]
                  if (persistent) {
-                     if (persistentPaths == persistentRtts.size) persistentRtts = persistentRtts.copyOf(persistentPaths * 2)
+                     if (persistentPaths == persistentRtts.size) persistentRtts = persistentRtts.copyOf(maxOf(4, persistentPaths * 2))

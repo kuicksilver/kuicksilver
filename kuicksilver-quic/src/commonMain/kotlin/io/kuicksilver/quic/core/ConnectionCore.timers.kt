@@ -73,8 +73,13 @@ internal const val BLOCKED_FAST_REPEATS = 32
 /** The datagram size assumed for a path that is gone. */
 private const val MIN_DATAGRAM = 1200
 
-/** Controllers whose state before an ACK frame [ConnectionLossListener] keeps room for between frames. */
-private const val PRIOR_KEPT = 8
+/** Controllers of one ACK frame [ConnectionLossListener] tells apart by a scan; more go through a [GroupTable]. */
+private const val PRIOR_SCANNED = 4
+
+// the listener's room for the controllers of a frame before its first ACK frame and once the connection settled idle: shared,
+// never written (size 0)
+private val NO_CCS = arrayOfNulls<io.kuicksilver.quic.CongestionController>(0)
+private val NO_PRIOR = LongArray(0)
 
 /**
  * The longest gap between repeats when neither side has an idle timeout (both sent max_idle_timeout 0). Nothing has to be kept
@@ -385,12 +390,16 @@ internal class ConnectionLossListener(
     }
 
     /**
-     * Controllers seen in the ACK frame being processed (ids of [priorTable]), their bytes in flight and window before it (the
-     * frame's losses included): a table, not a scan, as a frame may acknowledge packets of any number of controllers.
+     * Controllers seen in the ACK frame being processed, their bytes in flight and window before it (the frame's losses
+     * included): the first [PRIOR_SCANNED] found by a scan, more (a frame may acknowledge packets of any number of controllers)
+     * through a table made then; the room for more goes again after a frame of no more than [PRIOR_SCANNED], and all of it when
+     * the connection settles idle ([onIdle]).
      */
-    private val priorTable = GroupTable(PRIOR_KEPT)
-    private var priorBytes = LongArray(PRIOR_KEPT)
-    private var priorCwnd = LongArray(PRIOR_KEPT)
+    private var priorCcs = NO_CCS
+    private var priorCount = 0
+    private var priorTable: GroupTable? = null
+    private var priorBytes = NO_PRIOR
+    private var priorCwnd = NO_PRIOR
 
     /** Between an ACK frame's start and the next loss timer: its losses' controllers are snapshotted too. */
     private var inAckFrame = false
@@ -405,33 +414,79 @@ internal class ConnectionLossListener(
         inAckFrame = false
     }
 
-    /**
-     * Forgets the last frame's controllers; room for more than [PRIOR_KEPT] is given back after a frame that needed no more than
-     * that (a burst of controllers does not keep its arrays, a lasting crowd does not reallocate them every frame).
-     */
+    /** Forgets the last frame's controllers; after a frame of no more than [PRIOR_SCANNED] the room for more goes too. */
     private fun resetPrior() {
-        if (priorBytes.size > PRIOR_KEPT && priorTable.size <= PRIOR_KEPT) {
-            priorTable.shrink(PRIOR_KEPT)
-            priorBytes = LongArray(PRIOR_KEPT)
-            priorCwnd = LongArray(PRIOR_KEPT)
+        if (priorCcs.size > PRIOR_SCANNED && priorCount <= PRIOR_SCANNED) {
+            giveBackPrior()
         } else {
-            priorTable.clear()
+            priorCcs.fill(null, 0, priorCount)
+            priorTable?.clear()
         }
+        priorCount = 0
     }
 
-    /** The room of [priorTable] / [priorBytes] / [priorCwnd] that stays. */
+    /** Room for [PRIOR_SCANNED] controllers again, no table. */
+    private fun giveBackPrior() {
+        priorCcs = arrayOfNulls(PRIOR_SCANNED)
+        priorBytes = LongArray(PRIOR_SCANNED)
+        priorCwnd = LongArray(PRIOR_SCANNED)
+        priorTable = null
+    }
+
+    /**
+     * A space of the connection settled idle ([io.kuicksilver.quic.recovery.LossDetection.settleIdle], a timer, never inside an ACK
+     * frame's processing): the room for the controllers of a frame goes, the last frame's references to them with it. Only a
+     * crowd's room asks for this ([holdsIdleRoom]); the few scanned slots go when the space settles anyway.
+     */
+    override fun onIdle() {
+        priorCcs = NO_CCS
+        priorBytes = NO_PRIOR
+        priorCwnd = NO_PRIOR
+        priorTable = null
+        priorCount = 0
+    }
+
+    override fun holdsIdleRoom(): Boolean = priorCcs.size > PRIOR_SCANNED || priorTable != null
+
+    /** The room of [priorCcs] / [priorBytes] / [priorCwnd], and whether a table backs them, for the tests. */
     internal val priorCapacityForTest: Int get() = priorBytes.size
+    internal val priorTableForTest: Boolean get() = priorTable != null
+
+    /** Slots [priorIndex]'s table probed (the scan before it takes at most [PRIOR_SCANNED] steps), for the complexity tests. */
+    internal val priorTableProbesForTest: Long get() = priorTable?.probesForTest ?: 0L
 
     /** [cc]'s slot in [priorBytes] / [priorCwnd], taken at its first event of the frame. */
     private fun priorIndex(cc: io.kuicksilver.quic.CongestionController): Int {
-        val i = priorTable.idOf(0, cc)
-        if (!priorTable.lastWasNew) return i
-        if (i == priorBytes.size) {
-            priorBytes = priorBytes.copyOf(i * 2)
-            priorCwnd = priorCwnd.copyOf(i * 2)
+        val table = priorTable
+        val crowd = table != null && priorCount > PRIOR_SCANNED
+        if (crowd) {
+            val found = table.find(0, cc)
+            if (found >= 0) return found
+        } else {
+            for (i in 0 until priorCount) if (priorCcs[i] === cc) return i
         }
-        priorBytes[i] = cc.bytesInFlight
-        priorCwnd[i] = cc.cwnd
+        // read before anything changes: a controller that throws leaves the slots, the count and the table as they were
+        val bytes = cc.bytesInFlight
+        val cwnd = cc.cwnd
+        val i = priorCount
+        if (i == priorCcs.size) {
+            val n = maxOf(PRIOR_SCANNED, i * 2)
+            priorCcs = priorCcs.copyOf(n)
+            priorBytes = priorBytes.copyOf(n)
+            priorCwnd = priorCwnd.copyOf(n)
+        }
+        priorCcs[i] = cc
+        if (crowd) {
+            table.idOf(0, cc) // its id is i: the table holds the frame's controllers under their indices
+        } else if (i == PRIOR_SCANNED) {
+            // a crowd of controllers: a table from now on, holding the scanned ones (and this one) under their indices
+            val t = table ?: GroupTable().also { priorTable = it }
+            t.clear()
+            for (j in 0..i) t.idOf(0, priorCcs[j])
+        }
+        priorCount = i + 1
+        priorBytes[i] = bytes
+        priorCwnd[i] = cwnd
         return i
     }
 

@@ -66,6 +66,23 @@ internal class GroupTable(
         return id
     }
 
+    /** The id of ([key], [obj]), or -1 when the pair has none (none is given). */
+    fun find(
+        key: Int,
+        obj: Any?,
+    ): Int {
+        val mask = slots.size - 1
+        var i = hash(key, obj) and mask
+        while (true) {
+            probesForTest++
+            val s = slots[i]
+            if (s == 0) return -1
+            val id = s - 1
+            if (keys[id] == key && objects[id] === obj) return id
+            i = (i + 1) and mask
+        }
+    }
+
     fun key(id: Int): Int = keys[id]
 
     fun obj(id: Int): Any? = objects[id]
@@ -78,19 +95,6 @@ internal class GroupTable(
         }
         size = 0
     }
-
-    /** Gives back the room above [ids] pairs (empty first). */
-    fun shrink(ids: Int) {
-        clear()
-        if (keys.size <= ids) return
-        slots = IntArray(slotsFor(ids))
-        keys = IntArray(ids)
-        objects = arrayOfNulls(ids)
-        slotOf = IntArray(ids)
-    }
-
-    /** The capacity of the id arrays, for the tests. */
-    internal val capacityForTest: Int get() = keys.size
 
     private fun grow() {
         slots = IntArray(slots.size * 2)
