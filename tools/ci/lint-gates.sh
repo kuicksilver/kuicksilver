@@ -72,6 +72,8 @@ checks+=(
   "config-table|config-table-test|bash tools/check/config-table-test.sh"
   "troubleshooting|troubleshooting-msgs|bash tools/check/troubleshooting-msgs.sh"
   "troubleshooting|troubleshooting-msgs-test|bash tools/check/troubleshooting-msgs-test.sh"
+  "troubleshooting|keep-rules-doc|python3 -I tools/check/keep-rules-doc.py"
+  "troubleshooting|keep-rules-doc-test|bash tools/check/keep-rules-doc-test.sh"
   "fuzz-case-sync|fuzz-case-sync|bash tools/check/fuzz-case-sync.sh"
   "fuzz-case-sync|fuzz-case-sync-test|bash tools/check/fuzz-case-sync-test.sh"
   "llms-full|llms-full|bash tools/check/llms-full.sh --check"

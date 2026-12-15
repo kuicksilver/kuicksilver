@@ -142,7 +142,7 @@ jobs:
         run: bash tools/ci/lint-gates.sh --verbose --group guide-sync
       - name: 'lint: configuration tables match the configuration classes'
         run: bash tools/ci/lint-gates.sh --verbose --group config-table
-      - name: 'lint: troubleshooting messages exist in the source'
+      - name: 'lint: troubleshooting messages exist in the source, its keep rules are the shipped ones'
         run: bash tools/ci/lint-gates.sh --verbose --group troubleshooting
       - name: 'lint: FuzzCase.kt is the same in every fuzz package'
         run: bash tools/ci/lint-gates.sh --verbose --group fuzz-case-sync
