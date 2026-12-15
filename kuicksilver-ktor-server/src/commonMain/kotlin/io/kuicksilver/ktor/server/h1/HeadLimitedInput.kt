@@ -18,9 +18,6 @@ import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.time.Duration
 
-/** Test hook: runs inside [HeadLimitedInput.awaitContent] each time bytes moved into its buffer, before it looks again. */
-internal var headInputMovedForTest: ((HeadLimitedInput) -> Unit)? = null
-
 /**
  * The input of an HTTP/1.1 connection as its pipeline reads it, with a size limit on request heads. Ktor's
  * `parseRequest` bounds each line at 8 KiB but not the number of lines, so a head could be of any size. Between
@@ -44,6 +41,8 @@ internal class HeadLimitedInput(
     val maxLineBytes: Int = MAX_REQUEST_LINE_BYTES,
     /** The most field lines of a head ([checkRequestHead]). */
     val maxFieldLines: Int = DEFAULT_MAX_FIELD_LINES,
+    /** Test hook: runs inside [awaitContent] each time bytes moved into the buffer, before it looks again. */
+    private val movedForTest: ((HeadLimitedInput) -> Unit)? = null,
     /** Test hook: runs once a wait for body bytes under the body deadline returned, still inside the deadline. */
     private val bodyContentForTest: (suspend () -> Unit)? = null,
 ) : ByteReadChannel {
@@ -179,7 +178,7 @@ internal class HeadLimitedInput(
     }
 
     /**
-     * Waits, taking nothing, for the connection's input to end while no request is being read from it (a handler runs,
+     * Waits, taking nothing (it may drop a buffer a [cancel] marked), for the connection's input to end while no request is being read from it (a handler runs,
      * the pipeline waits for it): false once it ended cleanly (the client's half-close: a FIN, or close_notify over TLS),
      * its failure thrown once it failed (a reset; a TLS session that ended without close_notify, or with an alert). True,
      * without waiting for the end, once [WATCH_LIMIT] bytes wait unread here or in the source: a client pipelining its next
@@ -227,7 +226,7 @@ internal class HeadLimitedInput(
             if (moved < 0) return false
             if (headBudget >= 0) headBudget -= moved
             if (bodyTimeout != null) bodyBytesArrived += moved
-            headInputMovedForTest?.invoke(this)
+            movedForTest?.invoke(this)
         }
         return true
     }
@@ -253,11 +252,11 @@ internal class HeadLimitedInput(
      * stopped (a body the handler left unread), and the pipeline may then still read and drop the rest of the input
      * before it closes the connection, which it always does after such a failure.
      *
-     * From any thread: an upgraded connection's end cancels the input while the WebSocket frame guard, whose own
-     * cancellation does not wait for it, may still be reading. The buffer is emptied by the reader at its next read
-     * ([dropIfCancelled]), never under a read: a `Buffer.clear` from the cancelling thread could drop the bytes a read had
-     * just taken, or break the buffer's segments under it (ktor-client's copy of this class was fixed the same way). Unlike
-     * the client's, later reads do not fail: the pipeline may read on and drop the rest.
+     * A cancel may come from any thread; today its callers are this input's own readers (the upgraded connection's copy,
+     * a body reader once it was stopped). The mark keeps a read under way intact, as in ktor-client's copy of this class:
+     * the reader empties the buffer at its next read ([dropIfCancelled]), never under a read, where a `Buffer.clear` from
+     * another thread could drop the bytes the read had just taken or break the buffer's segments. Unlike the client's,
+     * later reads do not fail: the pipeline may read on and drop the rest.
      */
     override fun cancel(cause: Throwable?) {
         dropRequested.store(true)
