@@ -310,6 +310,28 @@ class ProxyResolverTest {
         for (t in listOf("x.test", "\u0661\u0662\u0667.0.0.1", "1.2.3.x", "a:b")) assertFalse(isIpLiteral(t), t)
     }
 
+    /** A network change forgets the proxy answers kept and a WPAD detection that found nothing. */
+    @Test fun aNetworkChangeForgetsTheProxyAnswersAndTheWpadFailure() =
+        runBlocking {
+            var calls = 0
+            val resolver =
+                ProxyResolver {
+                    calls++
+                    null
+                }
+            val routing = ProxyRouting(KuicksilverEngineConfig().apply { proxies { this.resolver = resolver } }, NoLog)
+            repeat(2) { routing.lookup(Url("https://x.test/")) }
+            assertEquals(1, calls)
+            routing.onNetworkChanged()
+            routing.lookup(Url("https://x.test/"))
+            assertEquals(2, calls, "asked again on the new network")
+            val wpad = WpadFailures(ExpiryClock { 0 })
+            wpad.failed()
+            assertTrue(wpad.recentlyFailed())
+            wpad.onNetworkChanged()
+            assertFalse(wpad.recentlyFailed())
+        }
+
     @Test fun wininetProxyStringParsed() {
         val list = "http=a:1;https=b:2;socks=c:3"
         assertEquals(ResolvedProxy.http("b", 2), parseWinInetProxy(list, null, Url("https://x.test/")))

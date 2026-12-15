@@ -122,13 +122,17 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   HTTP_1_1_REQUIRED routes, and the TTLs of the HTTPS records, the NAT64 prefix, the proxy answers and a WPAD detection
   that found nothing run on a boot clock, never stepped and counting sleep
   (Android `elapsedRealtimeNanos`, Linux `CLOCK_BOOTTIME`, Apple `mach_continuous_time`, Windows `GetTickCount64`); on
-  the JVM on `System.nanoTime`, never stepped, so on a desktop that slept a period can only last longer. Before, a
+  the JVM on `System.nanoTime`, never stepped, so on a desktop that slept a backoff can only last longer, and a TTL also
+  reads the wall clock and ends once either clock has seen it pass (RFC 1035 section 3.2.1). Before, a
   period ended on whichever of a monotonic clock and the wall clock passed it first, so a wall clock stepped forward
   (NTP, a user) ended it early: the alternative was tried again, or the next connection resumed to the host again; the
   TTLs took the larger of a monotonic and the wall clock's elapsed times, the HTTP_1_1_REQUIRED routes and the proxy
   caches a monotonic clock that stops in deep sleep on Android and iOS. The three backoffs share one schedule (5 minutes
-  doubling to 2 days), and the HTTP_1_1_REQUIRED routes are now forgotten on a network change as the other two are; a
-  request that goes over TCP alone now looks at the network too. The Alt-Svc `ma` freshness stays on the wall clock,
+  doubling to 2 days); the HTTP_1_1_REQUIRED routes, the proxy answers and a failed WPAD detection are now forgotten on
+  a network change as the other backoffs are. Every request now looks at the network first (before, a TCP-only or
+  proxied one did not); there a `networkId` or `AltSvcStore` that throws fails no request but is logged once per 5
+  minutes, and with the networks `http3 { migration }` follows the first request may wait up to 200 ms for the first
+  network after the engine starts, as HTTP/3 requests already did. The Alt-Svc `ma` freshness stays on the wall clock,
   which a stored entry needs across restarts.
 - HTTP/2 and HTTP/3: `:scheme` is now compared case-insensitively (RFC 3986 section 3.1) and reaches the application in
   lowercase, so a request with `:scheme` `HTTPS` or `Http` gets the same `:authority` rules as `https` (no userinfo, an

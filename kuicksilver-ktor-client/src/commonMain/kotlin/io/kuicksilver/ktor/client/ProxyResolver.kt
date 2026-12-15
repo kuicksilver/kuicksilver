@@ -86,6 +86,9 @@ internal interface WarningProxyResolver : ProxyResolver {
 
     override suspend fun proxyFor(url: Url): ResolvedProxy? = proxyFor(url) {}
 
+    /** The engine saw a network change: what the resolver remembers of the last network goes (a failed WPAD detection). */
+    fun onNetworkChanged() {}
+
     /**
      * [proxyFor] where a PAC script the settings name (a PAC URL or the script, never one WPAD found) gets a `wss` URL
      * whole when [pacFullWebSocketUrl] (`proxies { pacFullWebSocketUrl }`); see [pacTarget].
@@ -844,6 +847,12 @@ internal class ProxyRouting(
 
     /** See [explicitProxy]; a proxy the engine cannot use fails every request with the same exception. */
     fun explicit(): ResolvedProxy? = explicitProxy.getOrThrow()
+
+    /** A network change: the answers kept go, and the resolver's own memory of the last network ([WarningProxyResolver]). */
+    suspend fun onNetworkChanged() {
+        lock.withLock { cache.clear() }
+        (config.proxies.resolver as? WarningProxyResolver)?.onNetworkChanged()
+    }
 
     suspend fun lookup(url: Url): ResolvedProxy? {
         val resolver = config.proxies.resolver

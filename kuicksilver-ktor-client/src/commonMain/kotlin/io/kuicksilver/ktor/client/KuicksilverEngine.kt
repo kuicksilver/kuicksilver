@@ -730,6 +730,10 @@ internal class KuicksilverEngine(
         // a host that platforms read differently goes nowhere, directly or through a proxy: no rule (no_proxy, loopback)
         // may judge one address while a proxy reaches another
         requireOneReading(url.host)
+        // a new network first, on every path and before the proxy answer is read: what the engine keeps per network (the
+        // HTTP_1_1_REQUIRED routes, the proxy answers, the kept name lookups, the NAT64 prefixes) must not outlive it on a
+        // TCP-only or proxied request either
+        checkNetworkOrWarn()
         // RFC 9460 section 9.5: an http request first asks for the HTTPS records of its https URL (not through a proxy:
         // section 3.2, the engine does no SVCB resolution there)
         val records = httpsRecords
@@ -796,9 +800,6 @@ internal class KuicksilverEngine(
                     disabled -> ProtocolReason.Http3Disabled
                     else -> ProtocolReason.NotSecure
                 }
-            // a new network first, as on the HTTP/3 path: what the engine keeps per network (the HTTP_1_1_REQUIRED routes,
-            // the kept name lookups, the NAT64 prefixes) must not outlive it on a TCP-only request either
-            checkNetwork()
             // the kill switch turns HTTP/3 off, not HTTP/2: the TCP path still offers h2
             // no Alt-Svc is used or learned through a proxy
             val r = tcp(data, callContext, reason, d, dns = upgradeDns ?: config.newRequestDns(events.dnsObserver(data)), proxy = proxy)
@@ -848,6 +849,38 @@ internal class KuicksilverEngine(
             }
         }
     }
+
+    /**
+     * [checkNetwork] at the start of every request (before 0.3.0 final only the HTTP/3 paths and the HTTPS record upgrade
+     * looked at the network; a TCP-only or proxied request, CONNECT-UDP included, did not): a throwing `networkId` or
+     * [AltSvcStore] fails no request here; it is logged (Warn, at most once per 5 minutes) and what the engine keeps per
+     * network stays as it was. The HTTP/3 paths check again and fail on such a throw, as before. With the networks `http3 { migration }`
+     * follows, the first request waits for the first network at most [FIRST_NETWORK_WAIT] after the engine started, as
+     * every HTTP/3 request does.
+     */
+    private suspend fun checkNetworkOrWarn() {
+        try {
+            checkNetwork()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (networkCheckWarning.tryAcquire() && events.logger.isEnabled(LogLevel.Warn)) {
+                events.logger.log(
+                    LogLevel.Warn,
+                    "the network could not be checked (networkId or the Alt-Svc store threw); the request goes on",
+                    e,
+                )
+            }
+        }
+    }
+
+    /** Warns about a failing network check of [checkNetworkOrWarn] at most once per 5 minutes. */
+    private val networkCheckWarning =
+        RateLimitedWarning(
+            5.minutes,
+            io.kuicksilver.ktor.client.h1
+                .monotonicMillis(),
+        )
 
     /** Warns about a throwing `http3 { allowed }` at most once per 5 minutes; internal for tests (its clock). */
     internal val http3SwitchWarning =
@@ -962,6 +995,7 @@ internal class KuicksilverEngine(
         if (changed) {
             h3.clearResumptionBackoff(null) // the backoff and the tickets stored during it
             h1.h2Refused.onNetworkChanged()
+            proxies.onNetworkChanged() // the answers (a PAC script's included) and a WPAD detection that found nothing
             httpsRecords?.onNetworkChanged()
             Nat64.system.reset() // RFC 7050 section 3: the new network's Pref64::/n is discovered when needed
             @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)

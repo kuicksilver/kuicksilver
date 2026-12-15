@@ -239,6 +239,68 @@ class ClientPoolTest {
         }
 
     /**
+     * A TCP-only request looks at the network since 0.3.0 final; a `networkId` that throws fails none of them, as it failed
+     * none before: it is logged once (Warn) and the request goes on.
+     */
+    @Test fun negative_aThrowingNetworkIdFailsNoTcpRequest() =
+        clientTest {
+            val (server, port) = testServer { routing { get("/") { call.respondText("ok") } } }
+            try {
+                val warned = kotlin.concurrent.atomics.AtomicInt(0)
+                val log =
+                    object : io.kuicksilver.quic.KuicksilverLogger {
+                        override fun isEnabled(level: io.kuicksilver.quic.LogLevel) = level >= io.kuicksilver.quic.LogLevel.Warn
+
+                        override fun log(
+                            level: io.kuicksilver.quic.LogLevel,
+                            message: String,
+                            cause: Throwable?,
+                        ) {
+                            if ("network could not be checked" in message) warned.addAndFetch(1)
+                        }
+                    }
+                testClient(engine = {
+                    network { networkId = { error("no network") } }
+                    observability { logger = log }
+                }).use { c ->
+                    repeat(3) { assertEquals("ok", c.get("https://127.0.0.1:$port/").bodyAsText()) }
+                }
+                assertEquals(1, warned.load(), "once per 5 minutes")
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /** The proxy answers kept are forgotten on a network change (a PAC script may answer otherwise there). */
+    @Test fun aNetworkChangeForgetsTheProxyAnswers() =
+        clientTest {
+            val (server, port) = testServer { routing { get("/") { call.respondText("ok") } } }
+            try {
+                var network = "wifi"
+                val calls = kotlin.concurrent.atomics.AtomicInt(0)
+                testClient(engine = {
+                    network { networkId = { network } }
+                    proxies {
+                        resolver =
+                            ProxyResolver {
+                                calls.addAndFetch(1)
+                                null
+                            }
+                    }
+                }).use { c ->
+                    val url = "https://127.0.0.1:$port/"
+                    repeat(2) { assertEquals("ok", c.get(url).bodyAsText()) }
+                    assertEquals(1, calls.load())
+                    network = "cellular"
+                    assertEquals("ok", c.get(url).bodyAsText())
+                    assertEquals(2, calls.load(), "asked again on the new network")
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /**
      * Pins the wiring: the HTTP_1_1_REQUIRED routes and the client's expiries (records, NAT64, proxy answers, WPAD
      * failures: [ExpiryClock]'s default) read the boot clock.
      */

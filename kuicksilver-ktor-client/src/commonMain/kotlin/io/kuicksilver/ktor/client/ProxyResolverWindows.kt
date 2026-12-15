@@ -59,6 +59,9 @@ internal class WpadFailures(
     fun failed() = failedAt.store(clock.mark())
 
     fun found() = failedAt.store(null)
+
+    /** A network change: the next lookup runs detection again (the new network may have a script). */
+    fun onNetworkChanged() = found()
 }
 
 /**

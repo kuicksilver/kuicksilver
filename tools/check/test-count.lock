@@ -2358,6 +2358,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientOrderlyC
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientOrderlyCloseTest.negative_socketTimeoutFiresOnTimeAgainstAHungServer
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientOrderlyCloseTest.responseTimeoutEndsWithCloseNotify
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.aCancelledSetupLeavesTheWaitingCallsToSetUpAgain
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.aNetworkChangeForgetsTheProxyAnswers
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.h3ConnectionPastItsLifetimeIsReplaced
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.h3QueuedRequestTimesOutAsRequestTimeout
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.h3RequestsQueueOnExhaustedMaxStreams
@@ -2365,6 +2366,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.idleH3ConnectionIsClosedAndForgotten
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.negative_aNetworkChangeForgetsTheHttp11RequiredRoutes
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.negative_aQuicConnectionMadeAsItsAttemptIsCancelledIsClosed
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.negative_aThrowingNetworkIdFailsNoTcpRequest
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.negative_anIdleConnectionTakenAsTheCallerIsCancelledGoesBackToThePool
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.negative_connectionWhoseTransportEndedIsNotReused
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.negative_connectionWhoseTransportEndsBeforeItIsCountedIsNotUsed
@@ -2773,6 +2775,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyBasicCred
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyBasicCredentialsTest.negative_colonInUserIdOrControlCharactersAreRefusedForBasic
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyBasicCredentialsTest.negative_engineWithAnInvalidBasicUserIdFailsAtCreation
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyBasicCredentialsTest.validBasicCredentialsAreAccepted
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.aNetworkChangeForgetsTheProxyAnswersAndTheWpadFailure
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.anExpiredAnswerIsAskedAgainWhileTheOldCallIsStillListed
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.cfAnswerPicked
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.concurrentLookupsShareOneCall
@@ -3008,6 +3011,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.DnsMessage
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecordCacheTest.anEntryEndsWhenItsClockPassesTheTtl
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecordCacheTest.exchangeSourceBuildsRfc8484Query
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecordCacheTest.negative_aLocalhostNameIsAnsweredWithNoRecordsAndNeverAsked
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecordCacheTest.negative_aSleepTheBootClockMissedStillEndsAnEntry
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecordCacheTest.negative_cacheBytesAreBounded
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecordCacheTest.negative_exchangeThatFailsOrAnswersAnotherQuestionIsAFailedLookup
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecordCacheTest.negative_hangingLookupIsBoundedByTheQueryTimeout

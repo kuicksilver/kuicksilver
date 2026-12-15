@@ -93,6 +93,32 @@ class HttpsRecordCacheTest {
         assertNull(cache.addressesOf("a.example"))
     }
 
+    /**
+     * Where the boot clock stops in sleep (the JVM's `System.nanoTime`), the cache reads the wall clock too and an entry
+     * ends once either clock has seen its TTL pass (RFC 1035 section 3.2.1: the TTL bounds how long a record is kept): a
+     * desktop that slept an hour keeps no 60 s record. Elsewhere one clock, counting sleep, does it alone.
+     */
+    @Test fun negative_aSleepTheBootClockMissedStillEndsAnEntry() {
+        var boot = 0L
+        var wall = 1_000_000L
+        val cache = HttpsRecordCache(ExpiryClock({ boot }, { wall }))
+        cache.put("a.example", listOf(rec("a.example", 60)), null)
+        boot = 1_000 // a second awake, then the host slept for an hour: the boot clock did not see it
+        wall += 3_600_000
+        assertNull(cache.get("a.example"))
+        // the wall clock stepped back does not keep one longer: the boot clock still ends it
+        val c2 = HttpsRecordCache(ExpiryClock({ boot }, { wall }))
+        c2.put("b.example", listOf(rec("b.example", 60)), null)
+        wall -= 86_400_000
+        boot += 60_000
+        assertNull(c2.get("b.example"))
+        assertEquals(
+            !io.kuicksilver.ktor.client.bootClockCountsSleep,
+            ExpiryClock().readsWallForTest,
+            "the engine's reads the wall clock where the boot clock misses sleep",
+        )
+    }
+
     @Test fun oneLookupPerNameAndFailuresNotCached() =
         runTest {
             var calls = 0

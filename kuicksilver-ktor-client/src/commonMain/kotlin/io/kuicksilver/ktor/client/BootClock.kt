@@ -16,3 +16,9 @@ package io.kuicksilver.ktor.client
  *   host is suspended): a desktop that slept can only make what it times last longer, never shorter.
  */
 internal expect fun bootTimeMillis(): Long
+
+/**
+ * Whether [bootTimeMillis] goes on while the host sleeps: true on Android, Linux, Apple and Windows; false on the JVM, whose
+ * `System.nanoTime` stops while a desktop is suspended. An expiry ([ExpiryClock]) then also reads the wall clock.
+ */
+internal expect val bootClockCountsSleep: Boolean
