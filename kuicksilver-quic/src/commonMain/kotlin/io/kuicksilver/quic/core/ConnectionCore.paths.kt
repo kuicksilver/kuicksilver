@@ -372,7 +372,12 @@ private fun ConnectionCore.resetForNewIp(
     p.rtt =
         io.kuicksilver.quic.recovery
             .RttEstimator(config.newPathInitialRtt)
-    if (p === paths.active) loss.rtt = p.rtt
+    // what went to the old IP samples nothing here any more (section 9.4: "MUST NOT contribute to ... RTT estimation for the new path")
+    p.rttEpoch = p.addressEpoch
+    if (p === paths.active) {
+        loss.rtt = p.rtt
+        loss.rttEpochFrom = p.rttEpoch
+    }
     setMtu(p, 1200)
     p.pmtud?.let { p.pmtud = newPmtud(1200) }
     // RFC 9000 section 13.4.2: "an endpoint validates the ECN counts for each network path"; what the old address showed says nothing
@@ -777,6 +782,7 @@ internal fun ConnectionCore.switchPath(
     p.peerProbed = false
     loss.rtt = p.rtt
     loss.activePath = p.id.value
+    loss.rttEpochFrom = p.rttEpoch
     // RFC 9000 section 9.3.3: probe the previous path too, against off-path forwarding
     if (challengeOld && old.state == PathState.Validated) revalidatePreviousPath(old)
     // RFC 9000 section 9.5: the new path keeps the unused ID it probed with (or takes one); the old path keeps its own while it is still probed, otherwise it is retired

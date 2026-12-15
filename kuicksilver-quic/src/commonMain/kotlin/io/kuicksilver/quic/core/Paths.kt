@@ -88,6 +88,13 @@ internal class Path(
     /** The largest packet sent on this path: a Packet Too Big that claims a smaller one was too large is about another path, or forged. */
     var largestSent: Int = 0
     var rtt: RttEstimator = RttEstimator(initialRtt)
+
+    /**
+     * The [addressEpoch] from which [rtt] takes samples: the epoch of its start over for a new IP (`ConnectionCore.resetForNewIp`).
+     * A packet sent to the address before ([io.kuicksilver.quic.recovery.SentPacket.addressEpoch] below it) went on the old path,
+     * which "MUST NOT contribute to congestion control or RTT estimation for the new path" (RFC 9000 section 9.4).
+     */
+    var rttEpoch: Int = 0
     var pacer: Pacer = Pacer()
 
     /** The data of the latest PATH_CHALLENGE sent in this validation (0 before the first). */

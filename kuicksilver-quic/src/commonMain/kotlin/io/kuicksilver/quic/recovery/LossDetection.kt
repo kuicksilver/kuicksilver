@@ -176,6 +176,12 @@ internal class LossDetection(
 
     /** Only acknowledgements of packets sent on this path produce RTT samples. */
     var activePath: Int = 0
+
+    /**
+     * And only of packets sent to its address since its estimator started over ([io.kuicksilver.quic.core.Path.rttEpoch]): RFC 9000
+     * section 9.4, "Packets sent on the old path MUST NOT contribute to congestion control or RTT estimation for the new path".
+     */
+    var rttEpochFrom: Int = 0
     private val spaces = Array(3) { PacketNumberSpace(SpaceId.entries[it], ackRanges = config.limits.ackRanges) }
     private val event = CongestionEvent()
     private val lost = ArrayList<SentPacket>()
@@ -321,7 +327,9 @@ internal class LossDetection(
         visitedForTest += sent.trim()
         pruneAcked(sp)
         val largestNewlyAcked = acked[0] // the walk goes downwards: the first match is the largest
-        if (largestNewlyAcked.pn == ack.largest && largestNewlyAcked.ackEliciting && largestNewlyAcked.pathId == activePath) {
+        if (largestNewlyAcked.pn == ack.largest && largestNewlyAcked.ackEliciting && largestNewlyAcked.pathId == activePath &&
+            largestNewlyAcked.addressEpoch >= rttEpochFrom
+        ) {
             val maxMicros = Long.MAX_VALUE / 1000 shr peerAckDelayExponent
             val ackDelay =
                 (

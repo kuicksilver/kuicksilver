@@ -5738,6 +5738,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathSeenRecentlyTest.ne
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathSeenRecentlyTest.negative_anAddressValidatedJustNowWithNoPacketSinceCountsAsSeenRecently
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.aNewClientAddressTakesTheLocalAddressItsDatagramReached
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.aNewClientAddressWithAnUnknownDestinationKeepsTheServersSource
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.aPortOnlyMoveInTheHandshakeKeepsSamplingThePacketsSentBefore
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.aRevertToAPeerAddressThatUsedTheCurrentIdHereKeepsIt
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.aRevertToAnAddressNotHeardFromRecentlyValidatesItAgain
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.aRevertWithASpareIdUsesIt
@@ -5809,6 +5810,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.negative_owedP
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.negative_pathChallengeQueueCap
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.negative_pathResponseQueueHasAHardBound
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.negative_racedHandshakePacketDoesNotValidateTheSpoofedAddress
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.negative_rttOfAPacketToTheOldIpDoesNotFeedTheResetEstimator
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.negative_spoofedAddressKeptFreshFallsBackToTheClientWithinTheValidationTimeout
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.negative_spoofedCopyOfTheCompletingDatagramOnlyDelaysTheHandshake
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.negative_spoofedInitialFromNewAddressDoesNotSpinTimers

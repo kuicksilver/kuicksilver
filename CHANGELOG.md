@@ -102,6 +102,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- QUIC: when a client moved to another IP during the handshake, the server took the acknowledgement of its flight sent to
+  the old IP as the first RTT sample of the estimator it had just started over for the new one; packets sent to an
+  address before its RTT estimator starts over now give no sample (RFC 9000 section 9.4: packets sent on the old path
+  "MUST NOT contribute to congestion control or RTT estimation for the new path").
 - HTTP/2 and HTTP/3: `:scheme` is now compared case-insensitively (RFC 3986 section 3.1) and reaches the application in
   lowercase, so a request with `:scheme` `HTTPS` or `Http` gets the same `:authority` rules as `https` (no userinfo, an
   authority required); before, only the lowercase spelling did, and the userinfo could reach Ktor's `Host`. A `host`
