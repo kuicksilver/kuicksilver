@@ -4,8 +4,6 @@
 # with the same call), fails tools/check/art7-loops.sh, so does a line no site needs any more.
 # KSL_ART7_WRITE_LOCK=1 bash tools/check/art7-loops.sh <client AAR> <server AAR> rewrites this file.
 io.kuicksilver.http2.hpack.HpackDecoder.decodeFields | kotlin.jvm.functions.Function3.invoke | 1
-io.kuicksilver.http2.message.H2Messages.parseRequest | java.lang.CharSequence.charAt | 1
-io.kuicksilver.http2.message.H2Messages.parseRequest | java.lang.CharSequence.length | 1
 io.kuicksilver.http2.runtime.H2Runtime.checkHealth | java.util.concurrent.atomic.AtomicReferenceFieldUpdater.get | 1
 io.kuicksilver.http2.runtime.H2Runtime.checkHealth | kotlinx.coroutines.CompletableDeferred.await | 1
 io.kuicksilver.http2.runtime.H2Runtime.checkHealth | kotlinx.coroutines.CompletableDeferred.isCompleted | 1
