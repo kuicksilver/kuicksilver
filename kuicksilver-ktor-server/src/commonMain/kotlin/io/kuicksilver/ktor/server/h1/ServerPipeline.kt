@@ -673,8 +673,13 @@ internal fun CoroutineScope.startH1Pipeline(
                     async(start = CoroutineStart.UNDISPATCHED) {
                         try {
                             if (input.awaitEndUnread()) null else InputEnd.Clean
-                        } catch (e: Throwable) {
-                            // the watch's own cancellation (the block won) is no failure of the input
+                        } catch (e: CancellationException) {
+                            throw e // the watch's own cancellation (the block won) is no failure of the input
+                        } catch (e: Exception) {
+                            // what the watch throws is the input channel's failure (it only waits on the channel): an
+                            // IOException (a reset on the JVM, a TLS truncation or alert), or on Kotlin/Native ktor's
+                            // PosixException, which is no IOException, for a reset of a cleartext connection. An Error
+                            // is no input's end and goes on
                             currentCoroutineContext().ensureActive()
                             InputEnd.Failed(e)
                         }

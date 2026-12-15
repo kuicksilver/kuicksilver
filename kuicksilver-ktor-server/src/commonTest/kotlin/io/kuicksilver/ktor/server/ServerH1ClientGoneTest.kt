@@ -363,6 +363,50 @@ class ServerH1ClientGoneTest {
         }
 
     /**
+     * A TLS client whose transport ends without close_notify (a FIN after the request, no alert): the session's
+     * truncation (RFC 9846 section 6.1) is a failed input, not the client's half-close, so the unanswered handler is
+     * cancelled with the TLS failure as its cause. The client runs its session over its own TCP channels, so it can end
+     * the transport behind the session's back.
+     */
+    @Test fun negative_aTlsTruncationCancelsAnUnansweredHandler() =
+        serverTest {
+            val idle = Idle()
+            val ended = Ended()
+            server(tls = true, ended, { routing { get("/idle") { idle.run() } } }) { port ->
+                val selector = SelectorManager(Dispatchers.IO)
+                val session = kotlinx.coroutines.Job()
+                try {
+                    val tcp =
+                        io.kuicksilver.ktor.network
+                            .connectTcp(selector, InetSocketAddress("127.0.0.1", port))
+                    try {
+                        val rawOut = tcp.openWriteChannel(autoFlush = true)
+                        val tls =
+                            io.kuicksilver.tls.TlsConnection.client(
+                                tcp.openReadChannel(),
+                                rawOut,
+                                ServerFixtures.clientTls(),
+                                Dispatchers.IO + session,
+                            )
+                        tls.output.writeStringUtf8("GET /idle HTTP/1.1\r\nHost: server.test\r\n\r\n")
+                        tls.output.flush()
+                        withTimeout(10.seconds) { idle.started.await() }
+                        rawOut.flushAndClose() // a FIN, and no close_notify before it
+                        val cancelled = withTimeout(10.seconds) { idle.cancelled.await() }
+                        val chain = generateSequence<Throwable>(cancelled) { it.cause }.toList()
+                        assertTrue(chain.any { it is io.kuicksilver.tls.TlsException }, "cancelled for the truncation: $chain")
+                        assertNotNull(withTimeout(10.seconds) { ended.cause.await() }, "requestEnded reports the call with a cause")
+                    } finally {
+                        tcp.close()
+                    }
+                } finally {
+                    session.cancel()
+                    selector.close()
+                }
+            }
+        }
+
+    /**
      * Two handlers of one connection at once (a quiet streamed GET and the unanswered GET pipelined behind it, safe ones run
      * in parallel): the client's reset cancels both, not only the one the pipeline waits for.
      */

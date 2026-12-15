@@ -166,6 +166,10 @@ internal class HeadLimitedInput(
      * its failure thrown once it failed (a reset; a TLS session that ended without close_notify, or with an alert). True,
      * without waiting for the end, once [WATCH_LIMIT] bytes wait unread here or in the source: a client pipelining its next
      * requests, read in order later; the watch stops there. Only while no other coroutine reads this channel; cancellable.
+     *
+     * A failure seen here is the source's for good: pipelined bytes that came before it (fewer than [WATCH_LIMIT]) are not
+     * read any more, since the connection ends on it. That is accepted: after a reset no response reaches the client, so
+     * its later requests could not be answered either.
      */
     suspend fun awaitEndUnread(): Boolean {
         while (true) {
