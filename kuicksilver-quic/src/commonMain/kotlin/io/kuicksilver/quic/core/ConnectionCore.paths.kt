@@ -390,6 +390,9 @@ private fun ConnectionCore.resetForNewIp(
 /** The qlog `packet_dropped` reason of a packet from a new client address refused because no path slot may be freed. */
 internal const val REFUSED_PATH_LIMIT = "path_limit"
 
+/** qlog's reason for a packet refused because the budget of new paths is spent ([PathBudget]). */
+internal const val REFUSED_MIGRATION_RATE = "migration_rate"
+
 /**
  * Whether an authenticated 0-RTT or 1-RTT packet [pn] from [from] on [socket] is processed, decided before any of its frames
  * (`PacketReceiver`). Always on a client (it takes datagrams only from its paths' addresses) and from an address a path has. A server
@@ -444,27 +447,42 @@ private fun ConnectionCore.pathOfPacket(
 /** Paths of [Paths.all] older than [now] by this much and still validating may give way to a probe ([Paths.victim]). */
 private fun ConnectionCore.probeCutoff(): TimeMark = now - maxOf(pto() * 3, PATH_IDLE_TIMEOUT)
 
-/** [admitsPacketFrom] for an address no path has: makes its path, or false when no slot may be freed. */
+/**
+ * [admitsPacketFrom] for an address no path has: makes its path, or false when no slot may be freed ("path_limit") or the budget of new
+ * paths is spent ("migration_rate", [PathBudget]: `QuicLimits.newPathBurst` at once, `newPathsPerSecond` after, the last token only
+ * once the active path was quiet for a PTO; the first path on the preferred socket has its own).
+ */
 private fun ConnectionCore.admitNewPath(
     socket: PathId,
     from: InetSocketAddress,
     pn: Long,
     datagramBytes: Int,
 ): Boolean {
+    val full = paths.isFull
+    val cutoff = if (pn > largestNonProbingPn) TimeMark.NEVER else probeCutoff()
+    if (full && paths.victim(cutoff) == null) {
+        lastRefusal = REFUSED_PATH_LIMIT
+        return false
+    }
+    val budget = pathBudget ?: PathBudget(config.limits.newPathBurst, config.limits.newPathsPerSecond, now).also { pathBudget = it }
+    if (socket == io.kuicksilver.quic.PREFERRED_SOCKET && !budget.preferredSpent) {
+        budget.preferredSpent = true
+    } else if (!budget.take(now, activeQuiet = now - lastReceivedOnActivePath >= pto())) {
+        lastRefusal = REFUSED_MIGRATION_RATE
+        return false
+    }
     val p: Path
-    if (!paths.isFull) {
+    if (!full) {
         p = paths.add(socket, from, config.congestionController(), config.newPathInitialRtt, now = now)!!
     } else {
-        val cutoff = if (pn > largestNonProbingPn) TimeMark.NEVER else probeCutoff()
-        if (paths.victim(cutoff) == null) {
-            lastRefusal = REFUSED_PATH_LIMIT
-            return false
-        }
         // the slot is freed once the frames are read ([settlePathOverflow])
         p = paths.addBeyondLimit(socket, from, config.congestionController(), config.newPathInitialRtt, now)
         pathOverflow = p
         overflowCutoff = cutoff
     }
+    gatePath = p
+    gateActive = paths.active
+    pathAdmittedForTest?.invoke(p)
     // a new client address: our end is the address its datagram reached; one the socket could not tell keeps the current source
     p.local = serverLocal(receiver.local) ?: paths.active.local
     p.amplification.onReceived(datagramBytes)
@@ -498,6 +516,27 @@ internal fun ConnectionCore.settlePathOverflow(migrating: Boolean?) {
             ?: paths.victim(overflowCutoff, except = p)
             ?: paths.all.first { it !== p && it !== paths.active && it !== paths.lastValidated }
     paths.evict(victim)
+}
+
+/**
+ * The end of a packet whose source [admitsPacketFrom] made a path for: one made beside four gets its slot ([settlePathOverflow]), and one
+ * whose first sight never came (the packet's frames ended it early: an error, a close, a handshake-time rule that returns first) goes
+ * again, as it was never made before 0.3.0, unless the connection moved there meanwhile, which then opens it.
+ */
+internal fun ConnectionCore.settleAdmitted() {
+    if (pathOverflow != null) settlePathOverflow(null)
+    val p = gatePath ?: return
+    val was = gateActive
+    gatePath = null
+    gateActive = null
+    if (p.opened || p !in paths.all) return
+    p.opened = true
+    if (p === paths.active) {
+        initServerPath(p, was ?: p)
+        return
+    }
+    paths.remove(p)
+    releasePathCid(p)
 }
 
 /** A 1-RTT packet authenticated from [from] on [socket]: a new address becomes a path under validation; its highest-numbered non-probing packet moves the connection there (RFC 9000 section 9.3). */

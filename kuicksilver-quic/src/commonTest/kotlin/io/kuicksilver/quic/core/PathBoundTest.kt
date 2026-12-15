@@ -25,8 +25,10 @@ import kotlin.test.assertTrue
 class PathBoundTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
+    /** A budget of new paths (MigrationBudgetTest) that never runs out: every address the peer uses gets a path here. */
     private fun connected(): Pair<EndpointPair, ConnectionCore> {
-        val p = EndpointPair()
+        val p =
+            EndpointPair(serverQuic = io.kuicksilver.quic.quicConfig { limits = io.kuicksilver.quic.QuicLimits(newPathBurst = 100_000) })
         val c = p.connect()
         assertTrue(p.confirmed(c))
         repeat(30) { p.step() }
@@ -166,7 +168,9 @@ class PathBoundTest {
      * kept while they may be acknowledged, then released.
      */
     @Test fun aClosedClientPathWithPacketsInFlightRetiresItsController() {
-        val (p, c) = connected()
+        val p = EndpointPair()
+        val c = p.connect()
+        assertTrue(p.confirmed(c))
         p.use { _ ->
             val id = c.addPath(p.serverAddr, p.now)
             p.filterToServer = { _, _ -> false }

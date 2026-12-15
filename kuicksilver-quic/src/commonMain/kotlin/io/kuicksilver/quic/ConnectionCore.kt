@@ -925,6 +925,16 @@ public class ConnectionCore internal constructor(
     internal var pathOverflow: io.kuicksilver.quic.core.Path? = null
     internal var overflowCutoff: TimeMark = TimeMark.NEVER
 
+    /** Server: the budget of paths for new client addresses (`admitsPacketFrom`), made on the first packet from one. */
+    internal var pathBudget: io.kuicksilver.quic.core.PathBudget? = null
+
+    /** The path `admitsPacketFrom` made for the packet being processed, and the active path then, until `settleAdmitted`. */
+    internal var gatePath: io.kuicksilver.quic.core.Path? = null
+    internal var gateActive: io.kuicksilver.quic.core.Path? = null
+
+    /** Test hook: `admitsPacketFrom` made a path for a new client address. */
+    internal var pathAdmittedForTest: ((io.kuicksilver.quic.core.Path) -> Unit)? = null
+
     /** Test hook: a packet of this space and number was refused by `admitsPacketFrom`. */
     internal var pathRefusedForTest: ((io.kuicksilver.quic.recovery.SpaceId, Long) -> Unit)? = null
 
@@ -1198,6 +1208,7 @@ public class ConnectionCore internal constructor(
             if (state == ConnectionState.Draining || state == ConnectionState.Closed) return 0
         }
         val n = builder.poll(out, now)
+        settleRetired()
         armBlockedRepeat(now)
         if (discardInitialPending) {
             discardInitialPending = false

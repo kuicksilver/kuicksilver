@@ -130,6 +130,11 @@ stays the socket's only reader.
 **Architecture Invariant:** memory per connection is bounded by explicit ceilings (windows, queues, ranges), each refused
 before allocation; there is no separate byte budget.
 
+**Architecture Invariant:** per-path state is bounded whatever the number of addresses a peer uses: at most four paths, and
+every congestion controller a stored packet or a lost-packet record refers to is a live path's or one of at most four retired
+ones (A1); a server makes at most `newPathBurst + floor(T / 1 s)` paths for new client addresses over any interval T (B1),
+refusing a packet beyond that before its frames, unacknowledged.
+
 **API Boundary:** `QuicEndpoint`, `QuicConnection`, `QuicStream`, `QuicPath`, the configs and `QuicException` are the
 stable surface; `ConnectionCore`, `EndpointCore`, `CongestionController` and `DatagramSender` are
 `@ExperimentalKuicksilverApi`; implementing `DatagramIo` needs the same opt-in.

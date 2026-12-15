@@ -5661,8 +5661,14 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LifecycleTest.statsRefl
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LifecycleTest.statsTellTheIdleTimeoutInForce
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LossBurstTest.alternatingLossOnALongPathKeepsTheConnection
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.MigrationBudgetTest.aChallengeFromANewAddressIsAnsweredOrTheWholePacketIsDropped
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.MigrationBudgetTest.aGenuineCopyAfterARefusedSpoofedCopyIsProcessed
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.MigrationBudgetTest.aProbeWithNothingToAnswerLeavesTheValidationsAlone
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.MigrationBudgetTest.aRealRebindingUnderACopyRaceStillMoves
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.MigrationBudgetTest.aValidationTheSamePacketCompletesKeepsItsSlot
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.MigrationBudgetTest.legitimateMovesAreUnaffected
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.MigrationBudgetTest.negative_aMigrationStormNeverClosesTheConnection
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.MigrationBudgetTest.negative_newAddressesBeyondTheBudgetAreDroppedUnacknowledged
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.MigrationBudgetTest.theBudgetRefillsOnePathPerSecond
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.NativeLeakTest.closedByTheClient
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.NativeLeakTest.closedByTheServer
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.NativeLeakTest.negative_aTicketOfAnotherVersionIsClosed

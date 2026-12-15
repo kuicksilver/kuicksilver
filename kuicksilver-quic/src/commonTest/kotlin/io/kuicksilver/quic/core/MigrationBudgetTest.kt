@@ -200,4 +200,215 @@ class MigrationBudgetTest {
             assertNull(s.pathOverflow)
         }
     }
+
+    private fun spoofed(k: Int) = InetSocketAddress("10.7.${k / 200}.${k % 200 + 1}", 41000 + k)
+
+    /** [n] of the client's 1-RTT datagrams, each carrying stream data, held back by the network before they reach the server. */
+    private fun heldDatagrams(
+        p: EndpointPair,
+        c: ConnectionCore,
+        n: Int,
+    ): List<ByteArray> {
+        val held = ArrayList<ByteArray>()
+        p.filterToServer = { _, bytes ->
+            held += bytes
+            false
+        }
+        val id = c.openStream(true)
+        while (held.size < n) {
+            c.writeStream(id, ByteArray(30) { 0x43 }, 0, 30, false)
+            p.step()
+        }
+        p.filterToServer = { _, _ -> true }
+        return held.take(n)
+    }
+
+    /**
+     * T5, B2: copies of the client's packets raced from ten new addresses within 100 ms (an observer that sees them, RFC 9000 section
+     * 21.1.3.2): the first ones open paths while the budget lasts (four tokens, the last a reserve the active path's recent traffic
+     * withholds), the rest are refused whole: not acknowledged, no glitch token, no close, qlog's reason "migration_rate".
+     */
+    @Test fun negative_newAddressesBeyondTheBudgetAreDroppedUnacknowledged() {
+        val (p, c) = connected()
+        p.use { _ ->
+            val s = p.server.connections().single()
+            val held = heldDatagrams(p, c, 10)
+            val refused = ArrayList<Long>()
+            s.pathRefusedForTest = { _, pn -> refused += pn }
+            val admitted = ArrayList<io.kuicksilver.quic.core.Path>()
+            s.pathAdmittedForTest = { admitted += it }
+            val glitches = s.stats.glitchTokensSpent
+            for ((k, b) in held.withIndex()) {
+                p.feed(p.server, b, spoofed(k))
+                p.now += kotlin.time.Duration.parse("10ms")
+            }
+            assertEquals(3, admitted.size, "three tokens, the reserve withheld")
+            assertEquals(7, refused.size)
+            assertEquals(7L, s.newPathsRefused)
+            assertEquals(REFUSED_MIGRATION_RATE, s.lastRefusal)
+            for (pn in refused) {
+                assertFalse(
+                    s.loss
+                        .space(SpaceId.Application)
+                        .ack
+                        .isDuplicate(pn),
+                    "packet $pn is not recorded",
+                )
+            }
+            assertEquals(glitches, s.stats.glitchTokensSpent, "no glitch token")
+            assertNull(p.closed(s))
+            assertTrue(s.paths.all.size <= 4)
+        }
+    }
+
+    /**
+     * T7, B2: the genuine packets whose copies were refused arrive from the client's own address afterwards and are processed and
+     * acknowledged as if no copy had come (a recorded copy would have made each of them a duplicate, lost for good).
+     */
+    @Test fun aGenuineCopyAfterARefusedSpoofedCopyIsProcessed() {
+        val (p, c) = connected()
+        p.use { _ ->
+            val s = p.server.connections().single()
+            val held = heldDatagrams(p, c, 8)
+            val refused = ArrayList<Long>()
+            s.pathRefusedForTest = { _, pn -> refused += pn }
+            for ((k, b) in held.withIndex()) p.feed(p.server, b, spoofed(k))
+            assertTrue(refused.isNotEmpty())
+            val received = s.stats.packetsReceived
+            for (b in held) p.feed(p.server, b, p.clientAddr)
+            assertTrue(s.stats.packetsReceived >= received + refused.size, "the genuine packets were processed")
+            for (pn in refused) {
+                assertTrue(
+                    s.loss
+                        .space(SpaceId.Application)
+                        .ack
+                        .isDuplicate(pn),
+                    "packet $pn is recorded now",
+                )
+            }
+            repeat(50) { p.step() }
+            assertNull(p.closed(s))
+            assertNull(p.closed(c))
+        }
+    }
+
+    /** T6 and the reserve, at the bucket's level: four at once, one per second after, never two; the last one only when the active path is quiet. */
+    @Test fun theBudgetRefillsOnePathPerSecond() {
+        val t0 = io.kuicksilver.quic.TimeMark(5_000_000_000L)
+        val b = PathBudget(4, 1, t0)
+        repeat(3) { assertTrue(b.take(t0, activeQuiet = false)) }
+        assertFalse(b.take(t0, activeQuiet = false), "the reserve is withheld while the active path talks")
+        assertTrue(b.take(t0, activeQuiet = true), "and taken once it is quiet")
+        assertFalse(b.take(t0, activeQuiet = true))
+        val ms = kotlin.time.Duration.parse("1ms")
+        assertFalse(b.take(t0 + ms * 999, activeQuiet = true), "nothing before a second")
+        assertTrue(b.take(t0 + ms * 1000, activeQuiet = true), "one after a second")
+        assertFalse(b.take(t0 + ms * 1500, activeQuiet = true), "not two")
+        assertTrue(b.take(t0 + ms * 2000, activeQuiet = true))
+        assertTrue(b.take(t0 + ms * 60_000, activeQuiet = false), "full again after a long pause")
+        assertEquals(3, b.tokens)
+        assertEquals(2L + 1L, b.reserveTaken)
+    }
+
+    /**
+     * T9, RFC 9000 section 21.1.3.2(3) ("cannot cause a connection to close"): a copy of every datagram of the client's, from a fresh
+     * address and ahead of the genuine one, over 20 s: the connection stays open, refusals spend no glitch token, the paths made stay within the budget (four at
+     * once and one per second), so do the PATH_CHALLENGEs sent for them.
+     */
+    @Test fun negative_aMigrationStormNeverClosesTheConnection() {
+        val (p, c) = connected()
+        p.use { _ ->
+            val s = p.server.connections().single()
+            val admitted = ArrayList<io.kuicksilver.quic.core.Path>()
+            s.pathAdmittedForTest = { admitted += it }
+            val glitches = s.stats.glitchTokensSpent
+            val id = c.openStream(true)
+            val copies = ArrayList<ByteArray>()
+            p.filterToServer = { _, bytes ->
+                copies += bytes
+                false
+            }
+            val start = p.now
+            var k = 0
+            repeat(2000) {
+                if (it % 20 == 0) c.writeStream(id, ByteArray(20) { 0x44 }, 0, 20, false)
+                p.step()
+                // the observer's copy of each datagram wins the race (from a fresh address), the genuine one follows
+                for (b in copies) p.feed(p.server, b, spoofed(k++))
+                for (b in copies) p.feed(p.server, b, p.clientAddr)
+                copies.clear()
+                assertNull(p.closed(s), "open after $k copies")
+            }
+            val seconds = ((p.now - start).inWholeMilliseconds / 1000).toInt()
+            assertTrue(admitted.size <= 4 + seconds, "${admitted.size} paths in $seconds s")
+            assertEquals(glitches, s.stats.glitchTokensSpent, "no glitch token spent")
+            assertTrue(s.newPathsRefused > 0)
+            assertTrue(s.paths.all.size <= 4)
+            assertNull(p.closed(c))
+        }
+    }
+
+    /**
+     * T8, RFC 9000 section 21.1.3.2(4): with the budget down to its reserve (an observer replayed the client's packets), the client
+     * really rebinds and its old address is dead: its first packets from the new address may be refused while the active path still
+     * counts as talking, but once that path was quiet for a PTO a retransmission takes the reserve, the path validates and the data
+     * arrives; nothing closes.
+     */
+    @Test fun aRealRebindingUnderACopyRaceStillMoves() {
+        val (p, c) = connected()
+        p.use { _ ->
+            val s = p.server.connections().single()
+            val b = PathBudget(s.config.limits.newPathBurst, s.config.limits.newPathsPerSecond, s.now)
+            repeat(s.config.limits.newPathBurst - 1) { assertTrue(b.take(s.now, activeQuiet = false)) }
+            s.pathBudget = b
+            val moved = InetSocketAddress("10.0.9.1", 40100)
+            p.clientSource = moved
+            p.clientListens.remove(p.clientAddr)
+            p.clientListens += moved
+            val id = c.openStream(true)
+            val body = ByteArray(3000) { (it % 7).toByte() }
+            c.writeStream(id, body, 0, body.size, true)
+            assertTrue(p.runUntil(kotlin.time.Duration.parse("10s")) { s.paths.active.isRemote(moved) }, "the server moved")
+            assertEquals(0, b.tokens, "by the reserve")
+            val got = ByteArray(body.size)
+            var have = 0
+            assertTrue(
+                p.runUntil(kotlin.time.Duration.parse("10s")) {
+                    while (have < body.size) {
+                        val n = s.readStream(id, got, have, body.size - have)
+                        if (n <= 0) break
+                        have += n
+                    }
+                    have == body.size
+                },
+                "the data arrived: $have bytes",
+            )
+            assertNull(p.closed(s))
+            assertNull(p.closed(c))
+        }
+    }
+
+    /**
+     * T14: legitimate moves with the default budget refuse nothing: a NAT that rebinds the client every 5 s for a minute (port, then
+     * address, alternating), with data flowing.
+     */
+    @Test fun legitimateMovesAreUnaffected() {
+        val (p, c) = connected()
+        p.use { _ ->
+            val s = p.server.connections().single()
+            val id = c.openStream(true)
+            for (k in 1..12) {
+                val a = if (k % 2 == 0) InetSocketAddress("10.0.0.1", 40000 + k) else InetSocketAddress("10.0.$k.1", 40000)
+                p.clientSource = a
+                p.clientListens += a
+                repeat(500) {
+                    if (it % 50 == 0) c.writeStream(id, ByteArray(200) { 0x45 }, 0, 200, false)
+                    p.step()
+                }
+                assertTrue(s.paths.active.isRemote(a), "the server followed rebinding $k")
+            }
+            assertEquals(0L, s.newPathsRefused)
+            assertNull(p.closed(s))
+        }
+    }
 }

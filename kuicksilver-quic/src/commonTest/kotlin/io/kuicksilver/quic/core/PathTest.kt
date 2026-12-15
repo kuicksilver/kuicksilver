@@ -574,7 +574,8 @@ class PathTest {
      * bound. The record keeps the latest [ConnectionCore.TEST_RECORD_LIMIT] entries.
      */
     @Test fun negative_challengeRecordStaysBoundedUnderForgedAddresses() {
-        val (p, c) = connected()
+        // a budget of new paths that never runs out: every forged copy is challenged, more than the record keeps
+        val (p, c) = connected(serverQuic = QuicConfig.Builder().apply { limits = QuicLimits(newPathBurst = 1000) }.build())
         p.use { _ ->
             val s = p.server()
             repeat(100) { i ->

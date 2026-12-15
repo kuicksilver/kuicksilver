@@ -565,6 +565,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   frames are sent again on the active path (RFC 9002 sections 6.4 and 7). Before, a peer that used many addresses kept
   a controller, and the work of each loss detection, per address for as long as the packets sent there stayed
   unacknowledged. qlog writes such packets as `packet_lost` with the reason `path_abandoned`.
+- QUIC: a server makes paths for new client addresses from a budget: four at once, then one per second, the last one
+  only once nothing arrived on the active path for a PTO (so copies of the client's packets raced from other sources
+  cannot hold up a real move); the first path on its preferred address has its own. A packet from a new address beyond
+  that is dropped before its frames and not acknowledged, so a genuine copy that follows is still processed; it costs
+  no glitch token and never closes the connection (RFC 9000 sections 9.3, 21.1.3.2 and 21.9). qlog writes it as
+  `packet_dropped` "rejected" with the reason `migration_rate`.
 
 ## [0.3.0-rc1] - 2026-12-08
 

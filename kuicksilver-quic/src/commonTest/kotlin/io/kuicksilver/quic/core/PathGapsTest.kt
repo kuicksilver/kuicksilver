@@ -868,7 +868,8 @@ class PathGapsTest {
                 }
             assertEquals(io.kuicksilver.quic.TransportError.PROTOCOL_VIOLATION, e.code)
         }
-        val f = EndpointPair()
+        // the slots alone decide here: a budget of new paths (MigrationBudgetTest) that never runs out
+        val f = EndpointPair(serverQuic = io.kuicksilver.quic.quicConfig { limits = io.kuicksilver.quic.QuicLimits(newPathBurst = 1000) })
         f.use { _ ->
             val s = serverOf(f)
             for (i in 1..3) {

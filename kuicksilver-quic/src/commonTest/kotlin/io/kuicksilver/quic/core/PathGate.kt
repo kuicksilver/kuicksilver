@@ -20,6 +20,7 @@ internal fun ConnectionCore.pathPacket(
 ): Boolean {
     if (!admitsPacketFrom(socket, from, pn, datagramBytes)) return false
     onPathPacket(socket, from, pn, nonProbing)
+    if (gatePath != null) settleAdmitted() // the receiver's end of the packet
     return true
 }
 
@@ -37,6 +38,6 @@ internal fun ConnectionCore.pathChallenge(
 ): Boolean {
     if (!admitsPacketFrom(socket, from, pn, datagramBytes)) return false
     onPathChallenge(data, socket, from)
-    if (pathOverflow != null) settlePathOverflow(null) // the receiver's end of the packet
+    if (gatePath != null) settleAdmitted() // the receiver's end of the packet
     return true
 }
