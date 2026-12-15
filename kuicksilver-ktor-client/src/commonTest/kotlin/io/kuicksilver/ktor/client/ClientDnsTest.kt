@@ -1,6 +1,10 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
-@file:OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class, io.kuicksilver.annotations.InternalKuicksilverApi::class)
+@file:OptIn(
+    io.kuicksilver.annotations.ExperimentalKuicksilverApi::class,
+    io.kuicksilver.annotations.InternalKuicksilverApi::class,
+    kotlin.concurrent.atomics.ExperimentalAtomicApi::class,
+)
 
 package io.kuicksilver.ktor.client
 
@@ -139,13 +143,13 @@ class ClientDnsTest {
     @Test fun negative_noHttpsRecordLookupForALocalhostName() =
         clientTest {
             for (discovery in listOf(Http3Discovery.Auto, Http3Discovery.Preferred)) {
-                var lookups = 0
+                val lookups = kotlin.concurrent.atomics.AtomicInt(0)
                 testClient(discovery, engine = {
                     connectTimeout = 300.milliseconds
                     network {
                         httpsRecords =
                             HttpsRecordsForTest {
-                                lookups++
+                                lookups.addAndFetch(1)
                                 emptyList()
                             }
                     }
@@ -159,7 +163,7 @@ class ClientDnsTest {
                         runCatching { c.get(url) }
                     }
                 }
-                assertEquals(0, lookups, "$discovery: an HTTPS record lookup for a localhost name")
+                assertEquals(0, lookups.load(), "$discovery: an HTTPS record lookup for a localhost name")
             }
         }
 

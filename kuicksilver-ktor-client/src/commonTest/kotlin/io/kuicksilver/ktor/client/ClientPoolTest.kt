@@ -222,15 +222,15 @@ class ClientPoolTest {
         clientTest {
             val (server, port) = testServer { routing { get("/") { call.respondText("ok") } } }
             try {
-                var network = "wifi"
-                testClient(engine = { network { networkId = { network } } }).use { c ->
+                val network = kotlin.concurrent.atomics.AtomicReference("wifi")
+                testClient(engine = { network { networkId = { network.load() } } }).use { c ->
                     val url = "https://127.0.0.1:$port/"
                     assertEquals("ok", c.get(url).bodyAsText())
                     val refused = (c.engine as KuicksilverEngine).h1.h2Refused
                     refused.mark("refused.test")
                     assertEquals("ok", c.get(url).bodyAsText())
                     assertTrue(refused.isRefused("refused.test"), "the same network keeps it")
-                    network = "cellular"
+                    network.store("cellular")
                     assertEquals("ok", c.get(url).bodyAsText())
                     assertFalse(refused.isRefused("refused.test"), "the change forgot it")
                 }
@@ -344,26 +344,26 @@ class ClientPoolTest {
         clientTest {
             val (server, port) = testServer { routing { get("/") { call.respondText("ok") } } }
             try {
-                var network = "wifi"
-                var storeThrows = true
+                val network = kotlin.concurrent.atomics.AtomicReference("wifi")
+                val storeThrows = kotlin.concurrent.atomics.AtomicBoolean(true)
                 val inner = InMemoryAltSvcStore()
                 val store =
                     object : AltSvcStore by inner {
                         override var networkId: String?
                             get() = inner.networkId
                             set(value) {
-                                if (storeThrows) error("store unavailable")
+                                if (storeThrows.load()) error("store unavailable")
                                 inner.networkId = value
                             }
 
                         override fun clearNonPersistent() {
-                            if (storeThrows) error("store unavailable")
+                            if (storeThrows.load()) error("store unavailable")
                             inner.clearNonPersistent()
                         }
                     }
                 val calls = kotlin.concurrent.atomics.AtomicInt(0)
                 testClient(engine = {
-                    network { networkId = { network } }
+                    network { networkId = { network.load() } }
                     http3 { altSvcStore = store }
                     proxies {
                         resolver =
@@ -376,15 +376,15 @@ class ClientPoolTest {
                     val url = "https://127.0.0.1:$port/"
                     repeat(2) { assertEquals("ok", c.get(url).bodyAsText()) }
                     assertEquals(1, calls.load())
-                    network = "cellular"
+                    network.store("cellular")
                     assertEquals("ok", c.get(url).bodyAsText())
                     assertEquals(2, calls.load(), "the change is seen although the store threw")
                     assertEquals("ok", c.get(url).bodyAsText())
                     assertEquals(2, calls.load(), "one change, cleared once")
-                    network = "ethernet"
+                    network.store("ethernet")
                     assertEquals("ok", c.get(url).bodyAsText())
                     assertEquals(3, calls.load(), "a later change is seen too")
-                    storeThrows = false
+                    storeThrows.store(false)
                     assertEquals("ok", c.get(url).bodyAsText())
                     assertEquals("ethernet", inner.networkId, "the store catches up once it works")
                     assertEquals(3, calls.load())
@@ -402,9 +402,9 @@ class ClientPoolTest {
         clientTest {
             val (server, port) = testServer { routing { get("/") { call.respondText("ok") } } }
             try {
-                var network = "wifi"
+                val network = kotlin.concurrent.atomics.AtomicReference("wifi")
                 testClient(engine = {
-                    network { networkId = { network } }
+                    network { networkId = { network.load() } }
                     proxies { resolver = ProxyResolver { null } }
                 }).use { c ->
                     coroutineScope {
@@ -417,7 +417,7 @@ class ClientPoolTest {
                             entered.complete(Unit)
                             gate.await()
                         }
-                        network = "cellular"
+                        network.store("cellular")
                         val a = async { c.get(url).bodyAsText() }
                         withTimeout(10.seconds) { entered.await() }
                         engine.networkClearsForTest = null
@@ -438,10 +438,10 @@ class ClientPoolTest {
         clientTest {
             val (server, port) = testServer { routing { get("/") { call.respondText("ok") } } }
             try {
-                var network = "wifi"
+                val network = kotlin.concurrent.atomics.AtomicReference("wifi")
                 val calls = AtomicInt(0)
                 testClient(engine = {
-                    network { networkId = { network } }
+                    network { networkId = { network.load() } }
                     proxies {
                         resolver =
                             ProxyResolver {
@@ -461,7 +461,7 @@ class ClientPoolTest {
                             entered.complete(Unit)
                             gate.await() // a clear waiting for a lock another coroutine holds
                         }
-                        network = "cellular"
+                        network.store("cellular")
                         val a = launch { c.get(url) }
                         withTimeout(10.seconds) { entered.await() }
                         a.cancel()
@@ -502,10 +502,10 @@ class ClientPoolTest {
         clientTest {
             val (server, port) = testServer { routing { get("/") { call.respondText("ok") } } }
             try {
-                var network = "wifi"
+                val network = kotlin.concurrent.atomics.AtomicReference("wifi")
                 val calls = kotlin.concurrent.atomics.AtomicInt(0)
                 testClient(engine = {
-                    network { networkId = { network } }
+                    network { networkId = { network.load() } }
                     proxies {
                         resolver =
                             ProxyResolver {
@@ -517,7 +517,7 @@ class ClientPoolTest {
                     val url = "https://127.0.0.1:$port/"
                     repeat(2) { assertEquals("ok", c.get(url).bodyAsText()) }
                     assertEquals(1, calls.load())
-                    network = "cellular"
+                    network.store("cellular")
                     assertEquals("ok", c.get(url).bodyAsText())
                     assertEquals(2, calls.load(), "asked again on the new network")
                 }
