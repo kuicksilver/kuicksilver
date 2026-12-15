@@ -33,7 +33,7 @@ Verdicts:
 A site that may run beside a live writer has no verdict: it is fixed (stop the writer first, close from the writer, or end
 the channel with cancel(...), which touches neither buffer).
 An entry naming a site that is gone (fewer sites than its count) is a finding too, and so is an entry whose code hash is
-not the one of the code it judges. Comments and string literals are left out. Not seen: a transport channel under another name, a call through a helper (closeFromSocketClose, closeFromSocketAbort
+not the one of the code it judges. Comments and string literals are left out, the code of a string template (`${...}`) is not. Not seen: a transport channel under another name, a call through a helper (closeFromSocketClose, closeFromSocketAbort
 and closeTransportOutput are the designated ones), Java sources and build scripts.
 Usage: transport-closes.py [root]   (exit 1 on any finding)
 """
@@ -87,7 +87,7 @@ def enclosing(code, bodies, index, pos):
 
 def sites_of(path, text):
     """[(line, call, function, judged code)] of one Kotlin source."""
-    code = ks.blank(text)
+    code = ks.blank(text, templates=True)  # code inside a string template is code: it counts and is hashed
     found = [(m.start(), m.group(1)) for m in SITE.finditer(code)]
     for m in LET.finditer(code):
         body = code[m.end():ks._skip_group(code, m.end() - 1) - 1]

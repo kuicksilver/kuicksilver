@@ -31,7 +31,7 @@ Verdicts:
   tested-each  a test forces each outcome; the reason names at least two tests as Class.test, and each must exist in a
                test source set
 An entry naming a site that is gone (fewer sites than its count) is a finding too, and so is an entry whose code hash is
-not the one of the code it judges. Comments and string literals are left out. Not seen: a select whose clauses race work started in another function (a Job held in a field, a parameter), work
+not the one of the code it judges. Comments and string literals are left out, the code of a string template (`${...}`) is not. Not seen: a select whose clauses race work started in another function (a Job held in a field, a parameter), work
 started otherwise than by launch or async (a CompletableDeferred completed by a callback, `produce`, `actor`), a started
 Job reached through another name (`val j = x`) or assigned to a `var` declared earlier (`job = launch { }`), and races
 that are not selects (two coroutines that both complete one Deferred).
@@ -82,7 +82,7 @@ def enclosing(bodies, pos):
 
 def sites_of(text):
     """[(line, function, seam, judged code)] of one Kotlin source: the selects that race work the function started."""
-    code = ks.blank(text)
+    code = ks.blank(text, templates=True)  # code inside a string template is code: it counts and is hashed
     if "select" not in code:
         return []
     bodies = ks.function_bodies(code)

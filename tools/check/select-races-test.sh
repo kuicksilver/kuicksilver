@@ -142,6 +142,29 @@ suspend fun f(s: kotlinx.coroutines.CoroutineScope, stop: kotlinx.coroutines.Job
 case_ 0 "code outside the judged function changes nothing" "1 site(s), 0 finding(s)" "$A" \
 "$ASYNC
 fun other() = 2"
+H2=$(hsh '{ val started = s.async { 1 } println( ) return select { started.onAwait { true } stop.onJoin { false } } }')
+allow "$A | f | 1 | $H2 | both-alike | both sides end with the same state"
+case_ 0 "a string's text changes nothing" "1 site(s), 0 finding(s)" "$A" \
+'import kotlinx.coroutines.selects.select
+suspend fun f(s: kotlinx.coroutines.CoroutineScope, stop: kotlinx.coroutines.Job): Boolean {
+    val started = s.async { 1 }
+    println("any text at all")
+    return select {
+        started.onAwait { true }
+        stop.onJoin { false }
+    }
+}'
+case_ 1 "negative: code in a string template is hashed" "the code changed since tools/check/select-races.allow:1 judged it ($H2, now sha256:" "$A" \
+'import kotlinx.coroutines.selects.select
+suspend fun f(s: kotlinx.coroutines.CoroutineScope, stop: kotlinx.coroutines.Job): Boolean {
+    val started = s.async { 1 }
+    println("${s.launch { stop.cancel() }}")
+    return select {
+        started.onAwait { true }
+        stop.onJoin { false }
+    }
+}'
+allow "$A | f | 1 | $H | both-alike | both sides end with the same state"
 case_ 1 "negative: an edit to the judged function fails until it is judged again" "$A:4 | select in f | the code changed since tools/check/select-races.allow:1 judged it ($H, now sha256:" "$A" \
 'import kotlinx.coroutines.selects.select
 suspend fun f(s: kotlinx.coroutines.CoroutineScope, stop: kotlinx.coroutines.Job): Boolean {

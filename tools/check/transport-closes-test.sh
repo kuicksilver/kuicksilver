@@ -128,6 +128,20 @@ case_ 0 "a comment and whitespace in the judged function change nothing" "1 site
 case_ 0 "code outside the judged function changes nothing" "1 site(s), 1 judged, 0 finding(s)" "$A" \
 "$B
 fun other() = 2"
+# a string's text is no code (blanked with its quotes); a template's code is
+HS=$(python3 -I -c 'import hashlib; print("sha256:" + hashlib.sha256(b"{ println( ) rawOut.flushAndClose() }").hexdigest()[:12])')
+printf '%s | f | flushAndClose | 1 | %s | after-writer | the writer was joined before\n' "$A" "$HS" > "$r/tools/check/transport-closes.allow"
+case_ 0 "a string's text changes nothing" "1 site(s), 1 judged, 0 finding(s)" "$A" \
+'suspend fun f(rawOut: io.ktor.utils.io.ByteWriteChannel) {
+    println("another text than the judged one")
+    rawOut.flushAndClose()
+}'
+case_ 1 "negative: code in a string template is hashed" "the code changed since tools/check/transport-closes.allow:1 judged it ($HS, now sha256:" "$A" \
+'suspend fun f(rawOut: io.ktor.utils.io.ByteWriteChannel) {
+    println("${launch { rawOut.writeByte(0) }}")
+    rawOut.flushAndClose()
+}'
+printf '%s | f | flushAndClose | 1 | %s | after-writer | the writer was joined before\n' "$A" "$H" > "$r/tools/check/transport-closes.allow"
 case_ 1 "negative: an edit to the judged function fails until it is judged again" "| flushAndClose in f | the code changed since tools/check/transport-closes.allow:1 judged it ($H, now sha256:" "$A" \
 'suspend fun f(rawOut: io.ktor.utils.io.ByteWriteChannel) {
     launch { rawOut.writeByte(0) }
