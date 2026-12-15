@@ -102,6 +102,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- QUIC: the runtime remembered the peer addresses of at most eight paths between two drains of a connection's events;
+  a further path dropped meanwhile reported the connection's address in its events instead of its own. The table now
+  grows.
 - QUIC: a server with four paths already could process a packet from a further client address and leave a PATH_CHALLENGE
   in it unanswered (the path for its response was found only after the frames ran); the server now decides before the
   frames whether such a packet gets a path, and refuses it unprocessed and unacknowledged when no path may give way, so

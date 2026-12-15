@@ -611,27 +611,15 @@ internal class ConnectionRuntime(
      * keep one runtime per address it ever saw. Loop dispatcher only.
      */
 
-    /**
-     * The peer address of every path the core had at the start of this drain or the last one (at most eight: four paths, and the ones
-     * dropped since): a path the core drops before its event is drained (a failed preferred-address probe) still reports its own
-     * address, not the connection's. Loop dispatcher only.
-     */
-    private val seenIds = IntArray(8)
-    private val seenRemotes = arrayOfNulls<InetSocketAddress>(8)
-    private var seen = 0
+    /** The peer address of every path the core had at the start of this drain or the last one ([PathRemotes]). Loop dispatcher only. */
+    private val seenRemotes = PathRemotes()
 
     /** Each path reports its own peer address ([PathRuntime.remote]); a handshake-time rebinding moves it. Loop dispatcher only. */
     internal fun refreshPathRemotes() {
         val all = core.paths.all
         for (i in 0 until all.size) {
             val p = all[i]
-            var j = 0
-            while (j < seen && seenIds[j] != p.id.value) j++
-            if (j == seen) {
-                if (seen == seenIds.size) continue // cannot happen: at most four paths, and four dropped since the last drain
-                seenIds[seen++] = p.id.value
-            }
-            seenRemotes[j] = p.remote
+            seenRemotes.note(p.id.value, p.remote)
         }
         val list = pathList
         for (i in 0 until list.size) { // by index: the loop runs this for every flush, an iterator would be its only allocation
@@ -642,22 +630,12 @@ internal class ConnectionRuntime(
     }
 
     /** Drops the remembered addresses of paths the core no longer has, once their events were drained. */
-    private fun forgetDroppedRemotes() {
-        var k = 0
-        for (j in 0 until seen) {
-            if (core.paths.byId(PathId(seenIds[j])) == null) continue
-            seenIds[k] = seenIds[j]
-            seenRemotes[k++] = seenRemotes[j]
-        }
-        for (j in k until seen) seenRemotes[j] = null
-        seen = k
-    }
+    private fun forgetDroppedRemotes() = seenRemotes.retain { core.paths.byId(PathId(it)) != null }
 
     /** The peer address of path [id]: the core's, else the one last seen for it, else the connection's. */
     private fun lastRemote(id: PathId): InetSocketAddress {
         core.paths.byId(id)?.let { return it.remote }
-        for (j in 0 until seen) if (seenIds[j] == id.value) return seenRemotes[j]!!
-        return core.remoteAddress
+        return seenRemotes.remoteOf(id.value) ?: core.remoteAddress
     }
 
     private fun prunePaths() {
