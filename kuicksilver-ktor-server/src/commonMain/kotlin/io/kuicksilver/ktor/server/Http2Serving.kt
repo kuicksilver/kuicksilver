@@ -19,7 +19,7 @@ import io.kuicksilver.ktor.network.abort
 import io.kuicksilver.ktor.network.bytesSent
 import io.kuicksilver.ktor.network.guardWriteChannel
 import io.kuicksilver.ktor.network.openDeliveringReadChannel
-import io.kuicksilver.ktor.server.h1.cancelledCallFailure
+import io.kuicksilver.ktor.server.h1.keptCallFailure
 import io.kuicksilver.ktor.server.h1.failureAfterPipeline
 import io.kuicksilver.ktor.server.h1.httpDateNow
 import io.kuicksilver.ktor.server.h2.H2AltSvc
@@ -427,7 +427,7 @@ private suspend fun KuicksilverApplicationEngine.handleH2(
                 failure = error
                 // a stream that failed (reset by the client, the connection gone) takes no answer: Ktor's error response
                 // would only fail in turn; nor does a call cancelled under its handler (the call phase logged it)
-                if (!r.failed && error !== call.cancelledCallFailure()) {
+                if (!r.failed && error !== call.keptCallFailure()) {
                     try {
                         handleFailure(call, error)
                     } catch (e: CancellationException) {

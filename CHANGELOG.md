@@ -546,6 +546,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor server, HTTP/2: a call cancelled before it answered (the server's stop past its grace period, a call the
   application cancelled) resets its stream with `CANCEL` (RFC 9113 section 7), as HTTP/3 resets it with
   `H3_REQUEST_CANCELLED`; it was reset with `INTERNAL_ERROR`, which now only a call that failed gets.
+- Ktor server: a call whose response failed after it was committed (a streamed response the client cut, the
+  application's failure mid-response) ends with that failure as the `cause` of `requestEnded`; it was reported as a
+  success whenever the write failed before the connection's own end cancelled the call.
 
 ## [0.3.0-rc1] - 2026-12-08
 

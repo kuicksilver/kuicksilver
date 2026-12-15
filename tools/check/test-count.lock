@@ -3991,6 +3991,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1BodyTe
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1BodyTest.smallUnreadBodyKeepsTheConnection
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1BodyTest.statusPagesAnswerToABodyTimeoutStays
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1BodyTest.unreadBodyOfExactlyTheCapKeepsTheConnection
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1ClientGoneTest.negative_aStreamedResponseTheClientCutsEndsWithACause
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1ContentLengthTest.aLengthSaidTwiceGoesOutOnce
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1ContentLengthTest.negative_bytesThatDoNotMatchADeclaredLengthAreNotSent
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1ContentLengthTest.negative_noUnsafeRequestIsProcessedAfterACutResponse
