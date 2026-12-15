@@ -102,7 +102,9 @@ allocates without end is stopped only by the time limit (its thread is given up,
 
 `ProxyResolvers.Environment` reads the variables as curl does: `https_proxy`/`HTTPS_PROXY` for `https` and `wss`,
 `http_proxy` (lower case only) for `http` and `ws`, then `all_proxy`/`ALL_PROXY`; `no_proxy`/`NO_PROXY` exempts `*`,
-names with their subdomains (`example.com` covers `a.example.com`, not `badexample.com`), IP addresses and CIDR ranges;
+names with their subdomains (`example.com` covers `a.example.com`, not `badexample.com`), IP addresses and CIDR ranges
+(a host is matched as the address the client connects to: `127.1` is 127.0.0.1, and a numeric host with a leading-zero
+part such as `010.0.0.1`, which platforms read differently, is no address to the rules and is refused before any connection);
 an entry with a port (`example.com:8080`, `[2001:db8::1]:443`) exempts that port only, as Go does. On Windows
 environment names are case-insensitive, so there an `HTTP_PROXY` variable is read as `http_proxy` (curl has the same
 caveat).

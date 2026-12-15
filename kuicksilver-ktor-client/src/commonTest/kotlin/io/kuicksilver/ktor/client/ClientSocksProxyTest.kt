@@ -230,6 +230,41 @@ class ClientSocksProxyTest {
             }
         }
 
+    /**
+     * The SOCKS target takes the connect path's IP literals: a host that is none of them (`+1.2.3.4`, whose `+1` a
+     * number parser would take) goes to a `socks5h` proxy as the name it is (ATYP 3), as any other name does. Before, the
+     * target read `+1` as 1 and resolved the host here instead. A numeric host that platforms read differently (`010`,
+     * octal to inet_aton) is refused before any route, through a proxy as well as directly.
+     */
+    @Test fun negative_theSocksTargetTakesTheConnectPathsLiterals() =
+        clientTest {
+            val (server, port) = testServer(plain = true) { routing { get("/") { call.respondText("through") } } }
+            try {
+                socksProxy(port) { proxyPort, seen ->
+                    val asked = ArrayList<String>()
+                    val lock = kotlinx.coroutines.sync.Mutex()
+                    val dns =
+                        Dns { name ->
+                            lock.withLock { asked += name }
+                            listOf(IpAddress.parse("127.0.0.1"))
+                        }
+                    testClient(engine = {
+                        network { this.dns = dns }
+                        proxies { resolver = ProxyResolver { ResolvedProxy.socks5("proxy.test", proxyPort, remoteDns = true) } }
+                    }).use { c ->
+                        val e = kotlin.test.assertFailsWith<kotlinx.io.IOException> { c.get("http://010.0.0.1:$port/") }
+                        assertTrue("every platform reads alike" in e.message.orEmpty(), "$e")
+                        assertEquals("through", c.get("http://+1.2.3.4:$port/").bodyAsText())
+                    }
+                    assertEquals(listOf("proxy.test"), lock.withLock { asked.toList() })
+                    assertEquals(3, seen.atyp.await())
+                    assertEquals("+1.2.3.4", seen.destination.await().decodeToString())
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
     @Test fun socks5UsernamePassword() =
         clientTest {
             val (server, port) = testServer { routing { get("/") { call.respondText("authenticated") } } }

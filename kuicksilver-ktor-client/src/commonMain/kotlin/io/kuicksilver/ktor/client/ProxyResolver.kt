@@ -13,6 +13,7 @@ import io.ktor.http.isSecure
 import io.kuicksilver.annotations.DelicateKuicksilverApi
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.ktor.client.h1.monotonicMillis
+import io.kuicksilver.ktor.network.parseIpv4Literal
 import io.kuicksilver.quic.KuicksilverLogger
 import io.kuicksilver.quic.LogLevel
 import kotlinx.coroutines.Dispatchers
@@ -243,7 +244,7 @@ private val HOST_CHARS: Set<Char> = (('a'..'z') + ('A'..'Z') + ('0'..'9') + "-._
 internal fun isLoopback(host: String): Boolean {
     val h = host.lowercase().removeSuffix(".")
     if (h == "localhost" || h.endsWith(".localhost")) return true
-    val ip = parseIpLiteral(h) ?: return false
+    val ip = literalAddressOf(h) ?: return false
     return when (ip.size) {
         4 -> {
             ip[0] == 127.toByte()
@@ -276,7 +277,7 @@ internal class NoProxy private constructor(
         val h = socketHost(host).lowercase().removeSuffix(".")
 
         fun portOk(p: Int?) = p == null || p == port
-        val ip = parseIpLiteral(h)
+        val ip = literalAddressOf(h)
         if (ip != null) {
             return nets.any { (net, bits, p) -> portOk(p) && net.size == ip.size && prefixMatches(net, ip, bits) } ||
                 names.any { (n, p) -> portOk(p) && n == h }
@@ -351,49 +352,57 @@ private fun prefixMatches(
     return (net[bits / 8].toInt() and mask) == (ip[bits / 8].toInt() and mask)
 }
 
-/** The bytes of an IPv4 (dotted decimal) or IPv6 (RFC 4291 section 2.2, a `%zone` dropped) literal, or null. */
+/**
+ * The address the connect path reaches for the URL host [host] without a lookup, which the proxy rules judge (loopback,
+ * `NO_PROXY` ranges): an IP literal ([parseIpLiteral]), or a numeric IPv4 host in a form every platform reads alike, as
+ * the request's resolution answers it itself (`127.1`, `2130706433`: [numericAnswer]). Null for a host name, and for a
+ * numeric host platforms read differently (`010.0.0.1`, `0x7f.1`), which the connect path refuses to look up: to the
+ * proxy rules that is a name, and a proxy reads it its own way.
+ */
+internal fun literalAddressOf(host: String): ByteArray? {
+    parseIpLiteral(host)?.let { return it }
+    val h = host.lowercase().removeSuffix(".")
+    if (!AltSvcDestination.numericV4(h)) return null
+    return AltSvcDestination.inetAton(h)?.let { v -> ByteArray(4) { v[it].toByte() } }
+}
+
+/**
+ * The 4 or 16 bytes of the IP address literal [text], or null when it is no literal: the client's one parser, with the
+ * connect path's rules, so that what judges an address (loopback, `NO_PROXY` ranges, pins, the cleartext policy) judges
+ * the one connected to. IPv4 is ktor-network's `parseIpv4Literal`: dotted decimal, ASCII digits, no leading zero (an octet
+ * such as `010` is octal to the platform resolver, which the connect path leaves such a name to, so it is no literal
+ * here either). IPv6 is any RFC 4291 section 2.2 form of ASCII hex groups (no sign), a trailing IPv4 part by the same
+ * rules; brackets and a `%zone` are allowed and dropped.
+ */
+@OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
 internal fun parseIpLiteral(text: String): ByteArray? {
-    val s = socketHost(text).substringBefore('%')
-    if (':' !in s) {
-        val parts = s.split('.')
-        if (parts.size != 4) return null
-        return ByteArray(4) { i ->
-            (
-                parts[i].takeIf { it.length in 1..3 && it.all(Char::isDigit) }?.toInt()?.takeIf { it <= 255 }
-                    ?: return null
-            ).toByte()
-        }
+    val t = socketHost(text).substringBefore('%')
+    parseIpv4Literal(t)?.let { return it }
+    if (':' !in t) return null
+    var s = t
+    var tail4: ByteArray? = null
+    val last = s.lastIndexOf(':')
+    if ('.' in s.substring(last + 1)) {
+        tail4 = parseIpv4Literal(s.substring(last + 1)) ?: return null
+        s = s.substring(0, last + 1) + "0:0"
     }
-    val doubleColon = s.indexOf("::")
-    if (doubleColon >= 0 && s.indexOf("::", doubleColon + 1) >= 0) return null
+    val halves = s.split("::")
+    if (halves.size > 2) return null
 
-    fun groups(part: String): List<String> = if (part.isEmpty()) emptyList() else part.split(':')
-    val head = groups(if (doubleColon >= 0) s.substring(0, doubleColon) else s)
-    val tail = if (doubleColon >= 0) groups(s.substring(doubleColon + 2)) else emptyList()
-    val words = ArrayList<Int>()
-
-    fun addAll(gs: List<String>): Boolean {
-        for ((i, g) in gs.withIndex()) {
-            if ('.' in g) {
-                if (i != gs.lastIndex) return false
-                val v4 = parseIpLiteral(g) ?: return false
-                words += ((v4[0].toInt() and 0xff) shl 8) or (v4[1].toInt() and 0xff)
-                words += ((v4[2].toInt() and 0xff) shl 8) or (v4[3].toInt() and 0xff)
-            } else {
-                if (g.length !in 1..4) return false
-                words += g.toIntOrNull(16) ?: return false
-            }
-        }
-        return true
+    fun groups(x: String) = if (x.isEmpty()) emptyList() else x.split(':')
+    val head = groups(halves[0])
+    val tail = if (halves.size == 2) groups(halves[1]) else emptyList()
+    val n = head.size + tail.size
+    if ((halves.size == 1 && n != 8) || (halves.size == 2 && n > 7)) return null
+    val out = ByteArray(16)
+    for ((i, g) in (head + List(8 - n) { "0" } + tail).withIndex()) {
+        if (g.isEmpty() || g.length > 4 || !g.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return null
+        val v = g.toInt(16)
+        out[2 * i] = (v shr 8).toByte()
+        out[2 * i + 1] = v.toByte()
     }
-    if (!addAll(head)) return null
-    val headCount = words.size
-    if (!addAll(tail)) return null
-    val tailWords = words.subList(headCount, words.size).toList()
-    val zeros = 8 - words.size
-    if ((doubleColon < 0 && zeros != 0) || (doubleColon >= 0 && zeros < 1)) return null
-    val all = words.subList(0, headCount) + List(if (doubleColon >= 0) zeros else 0) { 0 } + tailWords
-    return ByteArray(16) { i -> (all[i / 2] shr (if (i % 2 == 0) 8 else 0)).toByte() }
+    tail4?.copyInto(out, 12)
+    return out
 }
 
 /**

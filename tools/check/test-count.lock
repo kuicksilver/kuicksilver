@@ -2429,6 +2429,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocksPro
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocksProxyTest.negative_socks5ProxyWithAnEmptyPasswordIsAConfigurationError
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocksProxyTest.negative_socksH3OnlyFails
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocksProxyTest.negative_socksReplyFailsTheRequest
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocksProxyTest.negative_theSocksTargetTakesTheConnectPathsLiterals
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocksProxyTest.plainHttpThroughSocksUsesOriginForm
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocksProxyTest.protocolSelectedReasonIsProxy
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocksProxyTest.proxyCredentialsSentPreemptivelyOnConnect
@@ -2774,6 +2775,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverT
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.httpsProxyUsedForWss
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.ipLiterals
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.loopbackAlwaysDirect
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_aLeadingZeroOctetIsNoLiteralToTheProxyRules
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_brokenPercentEncodingInUserInfoKeepsTheSecretOutOfTheMessage
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_failedPacFallsToTheNextEntryWithAWarning
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_hungResolverFailsAtConnectTimeout
@@ -2782,6 +2784,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverT
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_remoteFilePacUrlGetsTheOriginOnly
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_socks5UrlWithAnEmptyPasswordFails
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_textBeforeColonSlashSlashThatIsNoSchemeIsNotRepeated
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_theProxyRulesTakeTheConnectPathsLiterals
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_unsupportedOnlyPacAnswerFailsClosed
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_unsupportedProxySchemeFailsClosed
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_webTransportRefusedThroughResolvedProxy

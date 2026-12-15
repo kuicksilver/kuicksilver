@@ -229,6 +229,58 @@ class ProxyResolverTest {
         }
     }
 
+    /**
+     * The proxy decision is made on the address the connect path reaches. That path takes an IPv4 octet with a leading
+     * zero for no literal (ktor-network's parseIpv4Literal) and leaves the name to the platform resolver, which reads it
+     * as octal (`0127` is 87, `010` is 8). Before, the proxy rules read such an octet as decimal: `0127.0.0.1` counted as
+     * loopback and went direct, `010.0.0.1` matched a `NO_PROXY` of `10.0.0.0/8`. Now neither is a literal to them, so
+     * they are names: proxied unless a name entry covers them.
+     */
+    @Test fun negative_aLeadingZeroOctetIsNoLiteralToTheProxyRules() {
+        assertEquals(
+            "0127.0.0.1",
+            io.ktor.http
+                .Url("http://0127.0.0.1/")
+                .host,
+            "the URL keeps the host's text",
+        )
+        val r = env("http_proxy" to "http://p.test:1", "no_proxy" to "10.0.0.0/8")
+        assertEquals(ResolvedProxy.http("p.test", 1), r.at("http://0127.0.0.1/"))
+        assertEquals(ResolvedProxy.http("p.test", 1), r.at("http://010.0.0.1/"))
+        assertNull(r.at("http://10.0.0.1/"))
+        assertNull(r.at("http://127.0.0.1/"))
+        assertFalse(isLoopback("0127.0.0.1"))
+        assertFalse(NoProxy.parse("10.0.0.0/8").matches("010.0.0.1", 80))
+        // a numeric host every platform reads alike is the address the request's resolution answers for it
+        assertTrue(isLoopback("127.1"))
+        assertNull(r.at("http://127.1/"))
+        assertTrue(NoProxy.parse("10.0.0.0/8").matches("167772161", 80))
+        assertNull(r.at("http://167772161/"))
+        assertEquals(
+            ResolvedProxy.http("p.test", 1),
+            parseWinInetProxy("p.test:1", null, io.ktor.http.Url("http://0127.0.0.1/")),
+            "the Windows proxy settings take it for no loopback either",
+        )
+    }
+
+    /**
+     * One parser with the connect path's rules ([io.kuicksilver.ktor.client.h1.WebSocketConnecting]'s): digits are ASCII,
+     * an IPv6 group takes no sign. Before, `+1` passed as a group and an octet of other Unicode digits as a number.
+     */
+    @Test fun negative_theProxyRulesTakeTheConnectPathsLiterals() {
+        for (bad in listOf("0127.0.0.1", "010.0.0.1", "1.2.3.04", "::+1", "+1::", "\u0661\u0662\u0667.0.0.1", "::ffff:0127.0.0.1")) {
+            assertNull(parseIpLiteral(bad), bad)
+        }
+        for (t in listOf("10.0.0.1", "0.0.0.0", "::1", "[::1]", "fe80::1%eth0", "::ffff:1.2.3.4", "2001:db8::102:304")) {
+            assertContentEquals(
+                io.kuicksilver.ktor.client.h1.WebSocketConnecting
+                    .parseIpLiteral(t),
+                parseIpLiteral(t),
+                t,
+            )
+        }
+    }
+
     @Test fun wininetProxyStringParsed() {
         val list = "http=a:1;https=b:2;socks=c:3"
         assertEquals(ResolvedProxy.http("b", 2), parseWinInetProxy(list, null, Url("https://x.test/")))

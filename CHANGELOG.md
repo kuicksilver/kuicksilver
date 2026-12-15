@@ -108,6 +108,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   first sender does not end within the connect timeout fails the call with `RequestBodyConsumedException`. Before, every
   streamed body's `417` was the call's answer over HTTP/3. A call cancelled while the first sender of a kept body (after
   a `417` or a coalesced `421`) was still being waited for left the application's channel open; it is cancelled now.
+- Ktor client: the proxy rules (loopback, `no_proxy` ranges, the SOCKS target) read a host the way the connect path does.
+  The client has one IP literal parser, ktor-network's dotted-decimal rules for IPv4 and ASCII hex groups without a sign
+  for IPv6, and a numeric host every platform reads alike (`127.1`) is the address the request's resolution answers for
+  it. Before, a part with a leading zero (`010.0.0.1`) counted as decimal to the `no_proxy` ranges, `127.1` was not
+  loopback to them, and the SOCKS target took `+1` for a number.
 - Ktor client: the broken-alternative marks (an HTTP/3 alternative avoided after it failed while HTTP/1.1 worked) and
   the resumption backoff after `ServerConnectionIdChanged` run on a boot clock, never stepped and counting sleep
   (Android `elapsedRealtimeNanos`, Linux `CLOCK_BOOTTIME`, Apple `mach_continuous_time`, Windows `GetTickCount64`); on

@@ -2752,7 +2752,10 @@ internal class H1Pool(
         dns: RequestDns,
     ): List<Socks5Target> {
         val name = socketHost(host)
-        val literal = ':' in name || parseIpv4(name) != null
+        // the connect path's literals: a name it would leave to the resolver goes to the proxy as a name too
+        val literal =
+            io.kuicksilver.ktor.client
+                .parseIpLiteral(name) != null
         if (!literal && remoteDns) return listOf(Socks5Target.Domain(name))
         // the families that answered, as the WebSocket keys have them (remoteHosts): a stalled family holds nothing back
         return dns
@@ -2768,13 +2771,6 @@ internal class H1Pool(
 internal fun ResolvedProxy.tunnels(data: HttpRequestData): Boolean =
     kind == ResolvedProxy.Kind.Socks5 || data.url.protocol.isSecure() ||
         data.attributes.contains(io.ktor.client.plugins.websocket.WEBSOCKETS_KEY)
-
-/** Four dotted-decimal octets 0..255, or null. */
-private fun parseIpv4(s: String): List<Int>? =
-    s.split('.').takeIf { it.size == 4 }?.map { p ->
-        p.toIntOrNull()?.takeIf { it in 0..255 && p.isNotEmpty() && p.length <= 3 }
-            ?: return null
-    }
 
 /** Milliseconds on a monotonic clock, for idle and lifetime expiry. */
 internal fun monotonicMillis(): () -> Long {
