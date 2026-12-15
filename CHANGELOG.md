@@ -104,11 +104,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 - Ktor client, HTTP/3: a `417` to `Expect: 100-continue` repeats a request with a streamed body without the
   expectation when the stream had taken none of the body yet (RFC 9110 section 10.1.1, SHOULD), as HTTP/1.1 and HTTP/2
-  do; the body is kept for the repeat in one decision against the sender's first read, as for a `421`. Before, every
-  streamed body's `417` was the call's answer over HTTP/3.
+  do; the body is kept for the repeat in one decision against the sender's first read, as for a `421`. A kept body whose
+  first sender does not end within the connect timeout fails the call with `RequestBodyConsumedException`. Before, every
+  streamed body's `417` was the call's answer over HTTP/3. A call cancelled while the first sender of a kept body (after
+  a `417` or a coalesced `421`) was still being waited for left the application's channel open; it is cancelled now.
 - Ktor client: the resumption backoff after `ServerConnectionIdChanged` runs on a boot clock, never stepped and counting
-  sleep (Android `elapsedRealtime`, Linux `CLOCK_BOOTTIME`, Apple `mach_continuous_time`, Windows `GetTickCount64`,
-  the JVM's `System.nanoTime`). Before, a period ended on whichever of the monotonic and the wall clock passed it first,
+  sleep (Android `elapsedRealtimeNanos`, Linux `CLOCK_BOOTTIME`, Apple `mach_continuous_time`, Windows `GetTickCount64`);
+  on the JVM on `System.nanoTime`, never stepped, so on a desktop that slept a period can only last longer. Before, a period ended on whichever of the monotonic and the wall clock passed it first,
   so a wall clock stepped forward (NTP, a user) ended it early and the next connection resumed to the host again.
 - HTTP/2 and HTTP/3: `:scheme` is now compared case-insensitively (RFC 3986 section 3.1) and reaches the application in
   lowercase, so a request with `:scheme` `HTTPS` or `Http` gets the same `:authority` rules as `https` (no userinfo, an

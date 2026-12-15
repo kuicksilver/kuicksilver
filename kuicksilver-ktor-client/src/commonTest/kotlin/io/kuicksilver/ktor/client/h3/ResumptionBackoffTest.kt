@@ -54,7 +54,8 @@ class ResumptionBackoffTest {
     /**
      * A wall clock stepped forward (NTP, a user) must not end a backoff early, and before 0.3.0 final it did: a period ended
      * on whichever of the monotonic and the wall clock passed it first. Now one clock times it, by default the boot clock
-     * (never stepped, sleep counted): what the default backoff reads is that clock, read between two readings of it.
+     * (never stepped, sleep counted). This pins the wiring (what the default backoff reads is that clock, read between two
+     * readings of it); that the boot clock itself takes no wall clock step is the platform's, not testable here.
      */
     @Test fun negative_theBackoffRunsOnTheBootClockAlone() {
         val before = bootTimeMillis()

@@ -13,6 +13,7 @@ import kotlinx.cinterop.usePinned
 import platform.posix.AF_INET6
 import platform.posix.INVALID_SOCKET
 import platform.posix.SOCK_DGRAM
+import platform.posix.WSACleanup
 import platform.posix.WSADATA
 import platform.posix.WSAStartup
 import platform.posix.bind
@@ -25,16 +26,20 @@ import platform.posix.socket
  * address `::1` at offset 8, scope 0.
  */
 internal actual fun platformIpv6LoopbackBinds(): Boolean {
-    // reference-counted: one more WSAStartup of the process changes nothing for the library's own
+    // reference-counted: this WSAStartup and its WSACleanup change nothing for the library's own
     if (memScoped { WSAStartup(0x0202u, alloc<WSADATA>().ptr) } != 0) return false
-    val s = socket(AF_INET6, SOCK_DGRAM, 0)
-    if (s == INVALID_SOCKET) return false
     try {
-        val at = ByteArray(28)
-        at[0] = AF_INET6.toByte()
-        at[8 + 15] = 1
-        return at.usePinned { bind(s, it.addressOf(0).reinterpret(), at.size) } == 0
+        val s = socket(AF_INET6, SOCK_DGRAM, 0)
+        if (s == INVALID_SOCKET) return false
+        try {
+            val at = ByteArray(28)
+            at[0] = AF_INET6.toByte()
+            at[8 + 15] = 1
+            return at.usePinned { bind(s, it.addressOf(0).reinterpret(), at.size) } == 0
+        } finally {
+            closesocket(s)
+        }
     } finally {
-        closesocket(s)
+        WSACleanup()
     }
 }

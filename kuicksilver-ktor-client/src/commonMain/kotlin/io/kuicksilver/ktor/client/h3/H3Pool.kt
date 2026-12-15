@@ -3324,66 +3324,53 @@ internal class H3Pool(
             misdirectedForTest?.invoke(touch)
             // as over HTTP/2, only a body the stream took something of is consumed. The decision is one step: kept now, the
             // sender takes nothing more (it stops at its next read); then it is stopped and waited for, so it reads nothing
-            // while the repeat does
+            // while the repeat does. The kept channel belongs to the call from the keep on: a call cancelled while the sender
+            // is waited for ends it
             val kept = touch?.keep() == true
+            val k = if (kept) keepForRepeat(sent, data, callContext) else null
             sent?.touched?.settle() // kept: the repeat owns the channel; touched: nothing was put off. The call's watch goes
             response.body.cancel(H3Misdirected(false))
             // bounded: a sender that does not end (a trailers callback that ignores its cancellation) leaves the body for lost
-            val settled =
-                io.kuicksilver.tls.completedWithin(data.connectTimeoutMillis(config).milliseconds) {
-                    response.cancelAndJoinSender()
-                    true
-                } == true
+            val settled = joinSender(response, data)
             misdirectedSettledForTest?.invoke(touch?.readersForTest?.load() ?: 0)
             if (kept && !settled) {
-                sent?.channel?.cancel(H3Misdirected(true))
+                dropKept(k, data, H3Misdirected(true))
                 throw H3Misdirected(true)
-            }
-            if (kept) {
-                val channel = sent?.channel
-                if (channel != null) {
-                    val k = KeptRequestBody(channel)
-                    data.attributes.put(KeptRequestBodyKey, k)
-                    // a call that ends before its repeat took the channel ends the channel too
-                    callContext[Job]?.invokeOnCompletion { k.release(it) }
-                }
             }
             throw H3Misdirected(touch != null && !kept)
         }
         // a 417 to the expectation of a request whose body can be sent whole again: it goes once more without the
         // expectation (RFC 9110 section 10.1.1, SHOULD; execute). Over HTTP/3 the body does not wait for the server's answer
         // (the section lets a client send it at once), so a streamed body, which exists once, goes again only when the
-        // stream took none of it yet: kept now (one atomic decision against the sender's first take, as for a 421), the
-        // repeat sends it from its first byte; taken from, some of it went out and the 417 is the call's answer. The
-        // attempt's sender is stopped and waited for (bounded, as for a 421) and the answer dropped; a body made again has
-        // its own channel ended, so no writer of this attempt is left behind
+        // stream took none of it yet; taken from, some of it went out and the 417 is the call's answer
         if (response.status == 417 && expectsContinue(data)) {
             expectationFailedForTest?.invoke(touch)
-            val kept = touch?.keep() == true
-            if (kept || body.isReplayable()) {
-                val repeat = ExpectationFailedRepeat()
-                sent?.touched?.settle() // kept: the repeat owns the channel
-                val settled =
-                    io.kuicksilver.tls.completedWithin(data.connectTimeoutMillis(config).milliseconds) {
-                        response.cancelAndJoinSender()
-                        true
-                    } == true
-                val channel = sent?.channel
-                if (!kept || settled) {
-                    response.body.cancel(repeat)
-                    if (!kept) {
-                        channel?.cancel(repeat)
-                    } else if (channel != null) {
-                        val k = KeptRequestBody(channel)
-                        data.attributes.put(KeptRequestBodyKey, k)
-                        // a call that ends before its repeat took the channel ends the channel too
-                        callContext[Job]?.invokeOnCompletion { k.release(it) }
-                    }
-                    throw repeat
+            val repeat = ExpectationFailedRepeat()
+            if (touch?.keep() == true) {
+                // kept now (one atomic decision against the sender's first take, as for a 421), and the call's from here on:
+                // the repeat sends it from its first byte, a call that ends first ends it
+                val k = keepForRepeat(sent, data, callContext)
+                sent?.touched?.settle() // the repeat owns the channel
+                response.body.cancel(repeat)
+                if (!joinSender(response, data)) {
+                    // a sender that did not end may still read the channel: the body cannot be sent whole again
+                    dropKept(k, data, repeat)
+                    keptSenderLeftForTest?.invoke()
+                    throw RequestBodyConsumedException(
+                        "417 Expectation Failed to Expect: 100-continue, and the request's streamed body could not be " +
+                            "taken back from the first attempt",
+                        repeat,
+                    )
                 }
-                // kept, but a sender that did not end may still read the channel: the body cannot be sent whole again, and
-                // the 417 is the call's answer; nobody reads the channel any more
-                channel?.cancel(repeat)
+                throw repeat
+            }
+            if (body.isReplayable()) {
+                // a body made again: the answer is dropped, the attempt's sender stopped and waited for (bounded) and its own
+                // channel ended, so no writer of this attempt is left behind
+                response.body.cancel(repeat)
+                joinSender(response, data)
+                sent?.channel?.cancel(repeat)
+                throw repeat
             }
         }
         // a final head other than the 421's: a cancel the server's stop put off ends the application's writer now, not only
@@ -3400,6 +3387,42 @@ internal class H3Pool(
         }
         return finish(conn, data, callContext, response, requestTime, watch)
     }
+
+    /**
+     * The kept channel of [sent] handed to the repeat ([KeptRequestBodyKey]) and tied to the call at once: a call that ends
+     * before the repeat took it (also while the first attempt's sender is still waited for) cancels it.
+     */
+    private fun keepForRepeat(
+        sent: SentBody?,
+        data: HttpRequestData,
+        callContext: CoroutineContext,
+    ): KeptRequestBody? {
+        val channel = sent?.channel ?: return null
+        val k = KeptRequestBody(channel)
+        data.attributes.put(KeptRequestBodyKey, k)
+        callContext[Job]?.invokeOnCompletion { k.release(it) }
+        return k
+    }
+
+    /** A kept channel no repeat will send: taken back from the request and cancelled. */
+    private fun dropKept(
+        k: KeptRequestBody?,
+        data: HttpRequestData,
+        cause: Throwable,
+    ) {
+        data.attributes.remove(KeptRequestBodyKey)
+        k?.release(cause)
+    }
+
+    /** Stops the attempt's sender and waits for it, at most the connect timeout; whether it ended. */
+    private suspend fun joinSender(
+        response: Http3Response,
+        data: HttpRequestData,
+    ): Boolean =
+        io.kuicksilver.tls.completedWithin(data.connectTimeoutMillis(config).milliseconds) {
+            response.cancelAndJoinSender()
+            true
+        } == true
 
     /** The channel one attempt sends a request body from. */
     private class SentBody(
@@ -3421,6 +3444,10 @@ internal class H3Pool(
      */
     @kotlin.concurrent.Volatile
     internal var expectationFailedForTest: (suspend (TouchedBody.Mark?) -> Unit)? = null
+
+    /** Test hook: a 417's kept body was given up because the attempt's sender did not end within the connect timeout. */
+    @kotlin.concurrent.Volatile
+    internal var keptSenderLeftForTest: (() -> Unit)? = null
 
     /** Test hook: the gate of the next attempts' streamed bodies ([TouchedBody.Mark]), taken when each attempt starts. */
     @kotlin.concurrent.Volatile

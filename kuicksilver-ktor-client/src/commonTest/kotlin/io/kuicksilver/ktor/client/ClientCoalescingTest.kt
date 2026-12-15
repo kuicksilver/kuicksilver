@@ -1326,6 +1326,45 @@ class ClientCoalescingTest {
      * no sender was ever started (on a loaded runner the sender's side waited 10 s for a byte nobody would take). That
      * third order, where the body is repeated whole, is [h3AStopThatMetTheHeadsFlushLeavesABodyWrittenAtThe421Whole].
      */
+
+    /**
+     * The channel a 421 kept is the call's from the keep on: a call cancelled while the first attempt's sender is still
+     * waited for (held at its gate past its cancellation, with a byte ready) cancels the application's channel, which no
+     * repeat will read. Before, the hand-off to the repeat, and with it the release at the call's end, came after that wait.
+     */
+    @Test fun negative_h3ACallCancelledWhileThe421SenderIsJoinedEndsTheKeptChannel() =
+        h3MisdirectingServer { port ->
+            client(discovery = Http3Discovery.H3Only).use { c ->
+                c.h3("https://a.wild.test:$port/")
+                val body =
+                    io.ktor.utils.io
+                        .ByteChannel()
+                body.writeStringUtf8("x") // content at once: the sender goes straight to its gate
+                body.flush()
+                val hold = kotlinx.coroutines.CompletableDeferred<Unit>()
+                val decided = kotlinx.coroutines.CompletableDeferred<Unit>()
+                val pool = engine(c).h3
+                pool.beforeTakeForTest = { kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { hold.await() } }
+                pool.misdirectedForTest = {
+                    pool.beforeTakeForTest = null
+                    decided.complete(Unit)
+                }
+                try {
+                    kotlinx.coroutines.coroutineScope {
+                        val call = launch { c.post("https://b.wild.test:$port/echo") { setBody(body) } }
+                        decided.await()
+                        // the next suspension of the call after the hook is the join of the held sender
+                        call.cancel()
+                        hold.complete(Unit)
+                        call.join()
+                    }
+                    withTimeout(10.seconds) { while (body.closedCause == null) kotlinx.coroutines.yield() }
+                } finally {
+                    hold.complete(Unit)
+                }
+            }
+        }
+
     @Test fun negative_h3ABodyWrittenAsThe421IsHandledIsRepeatedWholeOrNotAtAll() =
         h3MisdirectingServer { port ->
             val payload = (0 until 48 * 1024).map { 'a' + it % 26 }.joinToString("")

@@ -207,4 +207,8 @@ internal fun clientTest(
 internal expect val quicServerExpected: Boolean
 
 /** A [clientTest] that needs a QUIC server (HTTP/3 peer): it runs wherever [quicServerExpected] says one must work. */
-internal fun h3Test(block: suspend () -> Unit) = clientTest { if (quicServerExpected) block() }
+internal fun h3Test(block: suspend () -> Unit) =
+    clientTest {
+        // a declared switch per platform, not a probe: where it is true a server that does not come up fails the test
+        if (quicServerExpected) block()
+    }

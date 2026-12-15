@@ -197,7 +197,7 @@ class ClientPoolTest {
             }
         }
 
-    /** The engine's resumption backoff is timed by the boot clock (no wall clock step ends it), not by an injected one. */
+    /** Pins the wiring: the engine's resumption backoff reads the boot clock, not another one. */
     @Test
     fun negative_theEnginesResumptionBackoffRunsOnTheBootClock() =
         clientTest {

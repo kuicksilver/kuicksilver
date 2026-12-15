@@ -1755,6 +1755,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalesci
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.negative_h2OffByDefaultNeverCoalesces
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.negative_h2TofuNeverCoalesces
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.negative_h3ABodyWrittenAsThe421IsHandledIsRepeatedWholeOrNotAtAll
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.negative_h3ACallCancelledWhileThe421SenderIsJoinedEndsTheKeptChannel
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.negative_h3ACertificateThatDoesNotCoverTheHostIsNotReused
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.negative_h3AFilingMadeBeforeTheChosenOneIsFiledIsCheckedAgain
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.negative_h3AFilingMadeMeanwhileIsCheckedAgain
@@ -1921,6 +1922,8 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEventLis
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEventListenerTest.h1CallsReportPoolAcquireAndRelease
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEventListenerTest.h3OnlyCallsReportProtocolAndPoolReuse
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEventListenerTest.loggerQlogAndConnectionListenerReachTheQuicEndpoint
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientExpectTest.negative_aCallCancelledWhileTheSenderIsJoinedEndsTheKeptChannel
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientExpectTest.negative_aKeptBodyWhoseSenderDoesNotEndFailsAsConsumed
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientExpectTest.negative_h2A417ToTheRepeatIsTheAnswer
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientExpectTest.negative_h2RepeatsWithoutTheExpectationAfterA417
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientExpectTest.negative_h3A417AfterTheStreamedBodyWasTakenIsTheAnswer
@@ -1928,6 +1931,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientExpectTe
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientExpectTest.negative_h3A417ToTheRepeatOfAKeptStreamedBodyIsTheAnswer
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientExpectTest.negative_h3RepeatsAStreamedBodyNotYetTakenAfterA417
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientExpectTest.negative_h3RepeatsWithoutTheExpectationAfterA417
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientExpectTest.negative_h3TheRepeatAfterA417TakesTheKeptChannel
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientExpectTest.negative_teTrailersReachesTheServer
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientFallbackTest.blockedUdpFallsBackAfterHardDelayAndMarksBroken
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientFallbackTest.closeAfterGoAwayDoesNotMarkBroken
