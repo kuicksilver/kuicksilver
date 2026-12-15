@@ -78,6 +78,8 @@ module $'val conn = peer.connect()\n' ''
 expect fail "a Module.md kotlin block without the marker line" "kuicksilver-x/Module.md:6: a kotlin block without a guide marker"
 module $'// guide:module-x:other\nval conn = peer.connect()\n' ''
 expect fail "a marker inside the fence that no test carries" "DRIFT module-x:other (kuicksilver-x/Module.md:7): no test carries this marker"
+printf '# Module kuicksilver-x\n\n<!-- guide:module-x:first -->\n```kotlin\nval conn = peer.connect()\n```\n\n```kt\nval other = 1\n```\n' > "$tmp/kuicksilver-x/Module.md"
+expect fail "a Module.md \`\`\`kt block without the marker line" "kuicksilver-x/Module.md:8: a kotlin block without a guide marker"
 module $'val conn = peer.connect()\n' '<!-- guide-sync: not compiled (a fragment) -->'
 expect fail "the sample's marker then has no block" "DRIFT module-x:first (kuicksilver-x/src/commonTest/kotlin/x/samples/XSamples.kt:4): test marker without a guide block"
 rm "$tmp/kuicksilver-x/src/commonTest/kotlin/x/samples/XSamples.kt"

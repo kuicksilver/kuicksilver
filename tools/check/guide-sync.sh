@@ -22,7 +22,7 @@
 # - A marker whose name ends in `imports` (`// guide:quic:imports`, `// guide:ktor:server-imports`) marks the import list
 #   of a test file of its own: there the guide block must equal the test block exactly, line for line. (A block that
 #   shows a few imports only, such as `guide:ktor:both-engines-aliases`, is named otherwise and compared as a subset.)
-# - Every ```kotlin block of a guide carries a marker, unless the line before the fence is
+# - Every ```kotlin (or ```kt) block of a guide carries a marker, unless the line before the fence is
 #   `<!-- guide-sync: not compiled (<why>) -->` (a build script, say).
 # - The modules' Module.md (the module pages of the API reference, which Dokka renders as they are) are read too. There
 #   the marker of a block is the line before its fence, `<!-- guide:<page>:<name> -->`, so the page shows no marker; it
@@ -90,7 +90,7 @@ for name, path in pages:
                 fence_lang, fence_at, fence_marked = line.strip()[3:].strip(), no, False
                 pending_optins = []   # an `@file:OptIn` above the first marker (the first line of a block) belongs to its block
                 fence_exempt = prev.strip().startswith('<!-- guide-sync: not compiled')
-            elif fence_lang == 'kotlin' and not fence_marked and not fence_exempt:
+            elif fence_lang in ('kotlin', 'kt') and not fence_marked and not fence_exempt:
                 unmarked.append(f'{name}:{fence_at}')
             in_code = not in_code; key = None
             fm = FENCE_MARK.match(prev) if opening and name.endswith('/Module.md') else None
