@@ -24,6 +24,11 @@
 #   shows a few imports only, such as `guide:ktor:both-engines-aliases`, is named otherwise and compared as a subset.)
 # - Every ```kotlin block of a guide carries a marker, unless the line before the fence is
 #   `<!-- guide-sync: not compiled (<why>) -->` (a build script, say).
+# - The modules' Module.md (the module pages of the API reference, which Dokka renders as they are) are read too. There
+#   the marker of a block is the line before its fence, `<!-- guide:<page>:<name> -->`, so the page shows no marker; it
+#   names the whole block (a `// guide:` line inside the block starts another one, as in a guide). The test side is
+#   usually a sample function of the module's `src/commonTest/kotlin/.../samples/` (the `@sample` targets of the KDoc),
+#   with its marker on the line above the function.
 set -euo pipefail
 root="${1:-$(cd "$(dirname "$0")/../.." && pwd)}"
 exec python3 - "$root" <<'PY'
@@ -31,6 +36,7 @@ import os, re, sys
 
 root = sys.argv[1]
 MARK = re.compile(r'^(\s*)//\s*guide:([a-z0-9-]+):([A-Za-z0-9_-]+)(?:\s*\(([^)]*)\))?\s*$')
+FENCE_MARK = re.compile(r'^\s*<!--\s*guide:([a-z0-9-]+):([A-Za-z0-9_-]+)\s*-->\s*$')   # Module.md: the line before the fence
 
 def strip_comments(line):
     out, i, in_str = [], 0, None
@@ -71,28 +77,37 @@ file_optins = {}   # key -> the @file:OptIn lines the guide block shows
 unmarked = []
 prev = ''
 gdir = os.path.join(root, 'docs', 'guide')
-for name in sorted(os.listdir(gdir)):
-    if not name.endswith('.md'): continue
-    path = os.path.join(gdir, name)
+pages = [(f'docs/guide/{n}', os.path.join(gdir, n)) for n in sorted(os.listdir(gdir)) if n.endswith('.md')]
+pages += [(f'{d}/Module.md', os.path.join(root, d, 'Module.md')) for d in sorted(os.listdir(root))
+          if d not in ('build', 'docs', 'samples') and not d.startswith('.') and os.path.isfile(os.path.join(root, d, 'Module.md'))]
+for name, path in pages:
     in_code, key = False, None
     for no, line in enumerate(open(path, encoding='utf-8'), 1):
         line = line.rstrip('\n')
         if line.lstrip().startswith('```'):
-            if not in_code:
+            opening = not in_code
+            if opening:
                 fence_lang, fence_at, fence_marked = line.strip()[3:].strip(), no, False
                 pending_optins = []   # an `@file:OptIn` above the first marker (the first line of a block) belongs to its block
                 fence_exempt = prev.strip().startswith('<!-- guide-sync: not compiled')
             elif fence_lang == 'kotlin' and not fence_marked and not fence_exempt:
-                unmarked.append(f'docs/guide/{name}:{fence_at}')
-            in_code = not in_code; key = None; prev = line; continue
+                unmarked.append(f'{name}:{fence_at}')
+            in_code = not in_code; key = None
+            fm = FENCE_MARK.match(prev) if opening and name.endswith('/Module.md') else None
+            if fm:
+                fence_marked = True
+                key = f'{fm.group(1)}:{fm.group(2)}'
+                if key in guides: print(f'DUPLICATE guide marker {key} at {name}:{no - 1}')
+                guides[key] = []; guide_where[key] = f'{name}:{no - 1}'
+            prev = line; continue
         prev = line
         if not in_code: continue
         if MARK.match(line): fence_marked = True
         m = MARK.match(line)
         if m:
             key = f'{m.group(2)}:{m.group(3)}' + (f' ({m.group(4)})' if m.group(4) else '')
-            if key in guides: print(f'DUPLICATE guide marker {key} at docs/guide/{name}:{no}')
-            guides[key] = []; guide_where[key] = f'docs/guide/{name}:{no}'
+            if key in guides: print(f'DUPLICATE guide marker {key} at {name}:{no}')
+            guides[key] = []; guide_where[key] = f'{name}:{no}'
             if pending_optins: file_optins.setdefault(key, []).extend(pending_optins); pending_optins = []
             continue
         if key is None:

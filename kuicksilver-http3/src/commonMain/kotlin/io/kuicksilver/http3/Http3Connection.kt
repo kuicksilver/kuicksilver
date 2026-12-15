@@ -75,6 +75,8 @@ public class Http3Connection private constructor(
      * its [Http3Request.body] with the exception it throws, so a coroutine writing the body is released, its next write
      * failing with that exception; except one that fails with [Http3Exception.RequestNotProcessed] whose `neverSent` is
      * true: that body was never read and can be sent again.
+     *
+     * @sample io.kuicksilver.http3.samples.requestOverHttp3
      */
     public suspend fun request(request: Http3Request): Http3Response {
         if (role != Http3Role.Client) {

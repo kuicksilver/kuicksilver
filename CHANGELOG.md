@@ -43,6 +43,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   serve HTTP/3, with the reason; without it the server starts on HTTP/2 and HTTP/1.1 with a warning, as before, and a
   health check over TCP does not show the loss. The KDoc of `endpoint { loops }` said such a connector serves "HTTP/1.1
   only": it serves HTTP/2 too.
+- API reference: `QuicEndpoint`, `QuicEndpoint.accept`, `Http3Connection.request` and the two `Kuicksilver` engine
+  factories (client and server) show a sample (`@sample`). The samples and the code of the module pages are compiled
+  with each module's tests on every target, and `tools/check/guide-sync.sh` compares the module pages' code with them.
+- Troubleshooting: the hint a TCP TLS failure's message carries for OpenSSL's record-layer texts ("wrong version
+  number", "http request", ...) and what `TlsException.Verify`'s message adds, each with its usual cause.
 
 ### Changed
 

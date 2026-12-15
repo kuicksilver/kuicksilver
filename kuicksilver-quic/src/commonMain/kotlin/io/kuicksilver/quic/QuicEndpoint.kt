@@ -17,6 +17,8 @@ import kotlin.time.Duration
  * `close()` closes every connection with CONNECTION_CLOSE (code 0) and then the socket. It is asynchronous: it returns at
  * once and the loop finishes the work, so a port reused right after may still be bound for a moment; `connect` and
  * `accept` throw [QuicException.EndpointClosing] from then on. [closeAndJoin] waits for that work.
+ *
+ * @sample io.kuicksilver.quic.samples.connectAndEcho
  */
 @SubclassOptInRequired(ExperimentalKuicksilverApi::class)
 public interface QuicEndpoint : AutoCloseable {
@@ -52,7 +54,11 @@ public interface QuicEndpoint : AutoCloseable {
         config: QuicClientConfig,
     ): QuicConnection = connect(remote, config)
 
-    /** The next accepted server connection (its handshake is complete, or with `QuicServerConfig.earlyData` its 0-RTT accepted). Throws [QuicException.EndpointClosing] once closed, also while handshaken connections were still queued (they close with the endpoint). */
+    /**
+     * The next accepted server connection (its handshake is complete, or with `QuicServerConfig.earlyData` its 0-RTT accepted). Throws [QuicException.EndpointClosing] once closed, also while handshaken connections were still queued (they close with the endpoint).
+     *
+     * @sample io.kuicksilver.quic.samples.acceptAndEcho
+     */
     public suspend fun accept(): QuicConnection
 
     /** The address the endpoint's socket is bound to, with the port the system picked when `bind` asked for port 0. */

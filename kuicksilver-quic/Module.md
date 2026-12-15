@@ -4,8 +4,9 @@ QUIC v1 and v2 (RFC 9000, 9001, 9002, 9369) for Kotlin Multiplatform: endpoints,
 (RFC 9221), connection migration and path MTU discovery, as a coroutine API over a sans-IO core. Guide:
 `docs/guide/quic.md`.
 
-A client connection and one stream (from `docs/guide/quic.md`; the guide's tests compile its copy there):
+A client connection and one stream (from `docs/guide/quic.md`; the module's samples compile this copy, which guide-sync compares):
 
+<!-- guide:module-quic:echo -->
 ```kotlin
 val client = QuicEndpoint.bind(InetSocketAddress("0.0.0.0", 0))
 val connection = client.connect(serverAddress, quicClientConfig(tlsClientConfig) { this.quic = quic })
