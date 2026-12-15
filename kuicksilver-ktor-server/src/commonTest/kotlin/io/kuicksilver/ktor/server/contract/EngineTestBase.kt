@@ -29,7 +29,7 @@ import io.ktor.util.logging.Logger
 import io.kuicksilver.ktor.client.Http3Discovery
 import io.kuicksilver.ktor.server.KuicksilverApplicationEngine
 import io.kuicksilver.ktor.server.TestCerts
-import io.kuicksilver.ktor.server.quicServerSupported
+import io.kuicksilver.ktor.server.quicServerExpected
 import io.kuicksilver.tls.Certificate
 import io.kuicksilver.tls.TlsIdentity
 import io.kuicksilver.tls.TrustConfig
@@ -141,7 +141,7 @@ abstract class EngineTestBase<TEngine : ApplicationEngine, TConfiguration : Appl
         val markers = testMarkers()
         if (http2Only || "Http2Only" in markers) return skipTest("HTTP/2 server push is not supported by Kuicksilver")
         if ((http1Only || "Http1Only" in markers) && protocol != ContractProtocol.H1) return skipTest("HTTP/1.1-only test")
-        if (protocol == ContractProtocol.H3 && !runBlocking { quicServerSupported() }) return skipTest("no QUIC server here")
+        if (protocol == ContractProtocol.H3 && !quicServerExpected) return skipTest("no QUIC server here")
         var last: Throwable? = null
         for (attempt in 0..retries) {
             unhandled.store(emptyList())

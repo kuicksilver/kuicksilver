@@ -5,9 +5,7 @@ package io.kuicksilver.ktor.server.contract
 /** No annotation reflection here: the common suites pass `http1Only`/`http2Only` to `runTest` instead. */
 internal actual fun EngineTestBase<*, *>.testMarkers(): Set<String> = emptySet()
 
-/** kotlin.test has no assumptions: the skipped test passes without running, and says so in the test output. */
-internal actual fun skipTest(reason: String) {
-    println("SKIPPED: $reason")
-}
+/** A skip JUnit 4 reports as one (an assumption that fails), as the JVM's does with JUnit 5: never a passed test. */
+internal actual fun skipTest(reason: String) = org.junit.Assume.assumeTrue(reason, false)
 
 internal actual val vendoredJvmContentSuite: Boolean = false

@@ -104,7 +104,10 @@ class ServerHttp3OptionsTest {
             } finally {
                 notServed.stop(100, 500)
             }
-            if (!quicServerSupported()) return@serverTest
+            if (!quicServerExpected) {
+                return@serverTest io.kuicksilver.ktor.server.contract
+                    .skipTest("no QUIC server on this platform")
+            }
             val (off, p2) =
                 tlsServer(configure = {
                     http3 {

@@ -543,6 +543,17 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   its frames follow: they are discarded like every late frame on a stream we reset (RFC 9113 section 5.4.2: a
   `RST_STREAM` is the last frame an endpoint sends on a stream). The peer's reset used to make the core forget that it
   had reset the stream, and the next frame on it was answered with `RST_STREAM` `STREAM_CLOSED`.
+- Ktor server, HTTP/2: a call cancelled before it answered (the server's stop past its grace period, a call the
+  application cancelled) resets its stream with `CANCEL` (RFC 9113 section 7), as HTTP/3 resets it with
+  `H3_REQUEST_CANCELLED`; it was reset with `INTERNAL_ERROR`, which now only a call that failed gets.
+- Ktor server: a call whose response failed after it was committed (a streamed response the client cut, the
+  application's failure mid-response) ends with that failure as the `cause` of `requestEnded`; it was reported as a
+  success whenever the write failed before the connection's own end cancelled the call.
+- Ktor server, HTTP/1.1: a client that goes away while its request's handler runs (it resets the connection, or ends a
+  TLS session without close_notify) cancels the handlers of the connection, also when nothing reads the connection
+  meanwhile (a handler that has not answered yet, a streamed response gone quiet, the connection's last request); such a
+  handler used to run until the server stopped. A client's half-close after a complete request (a FIN, or close_notify
+  over TLS) does not: RFC 9112 section 9.6 says it does not mean the client lost interest in the response.
 
 ## [0.3.0-rc1] - 2026-12-08
 

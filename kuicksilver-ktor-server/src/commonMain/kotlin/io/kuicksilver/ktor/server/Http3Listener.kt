@@ -18,9 +18,9 @@ import io.kuicksilver.http3.awaitAbandoned
 import io.kuicksilver.http3.handlerEnded
 import io.kuicksilver.http3.holdStreamUntilHandled
 import io.kuicksilver.http3.resetIfUnanswered
-import io.kuicksilver.ktor.server.h1.cancelledCallFailure
 import io.kuicksilver.ktor.server.h1.failureAfterPipeline
 import io.kuicksilver.ktor.server.h1.httpDateNow
+import io.kuicksilver.ktor.server.h1.keptCallFailure
 import io.kuicksilver.ktor.server.h3.H3Call
 import io.kuicksilver.ktor.server.h3.WebSocketOverH3
 import io.kuicksilver.quic.AdmissionDecision
@@ -437,7 +437,7 @@ private suspend fun KuicksilverApplicationEngine.handleHttp3(
             failure = error
             // a call cancelled under its handler takes no answer, and the call phase logged it: Ktor's error response
             // would only fail in turn, and its last-resort handler would log the cancellation as an unhandled server error
-            if (error !== call.cancelledCallFailure()) {
+            if (error !== call.keptCallFailure()) {
                 try {
                     handleFailure(call, error)
                 } catch (e: CancellationException) {

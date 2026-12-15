@@ -65,7 +65,12 @@ public abstract class KuicksilverServerEventListener {
         call: ApplicationCall,
     ) {}
 
-    /** [call] left the pipeline: `call.response.status()` holds what was answered; [cause] is the pipeline's failure, if any. */
+    /**
+     * [call] left the pipeline: `call.response.status()` holds what was answered; [cause] is the pipeline's failure, if
+     * any. A call that could not be completed has one: cancelled under its handler (the client reset the stream or went
+     * away, the server stopped), or failed after its response was committed (a streamed response the client cut, since
+     * 0.3.0). An exception the application threw before it answered, which Ktor answered with an error status, is not one.
+     */
     public open fun requestEnded(
         protocol: HttpProtocolVersion,
         call: ApplicationCall,

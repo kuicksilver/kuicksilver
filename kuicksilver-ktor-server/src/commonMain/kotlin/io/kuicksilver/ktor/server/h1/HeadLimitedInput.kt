@@ -4,6 +4,7 @@ package io.kuicksilver.ktor.server.h1
 
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.InternalAPI
+import io.ktor.utils.io.availableForRead
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -13,6 +14,8 @@ import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.Buffer
 import kotlinx.io.Source
+import kotlin.concurrent.atomics.AtomicBoolean
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.time.Duration
 
 /**
@@ -28,7 +31,7 @@ import kotlin.time.Duration
  * The bytes pass through a buffer of this channel, which takes from [source] only what a read asks for (at least
  * [CHUNK] bytes outside a head), so what is already buffered when the next head starts stays small.
  */
-@OptIn(InternalAPI::class)
+@OptIn(InternalAPI::class, ExperimentalAtomicApi::class)
 internal class HeadLimitedInput(
     private val source: ByteReadChannel,
     private val maxHeadBytes: Int,
@@ -38,6 +41,8 @@ internal class HeadLimitedInput(
     val maxLineBytes: Int = MAX_REQUEST_LINE_BYTES,
     /** The most field lines of a head ([checkRequestHead]). */
     val maxFieldLines: Int = DEFAULT_MAX_FIELD_LINES,
+    /** Test hook: runs inside [awaitContent] each time bytes moved into the buffer, before it looks again. */
+    private val movedForTest: ((HeadLimitedInput) -> Unit)? = null,
     /** Test hook: runs once a wait for body bytes under the body deadline returned, still inside the deadline. */
     private val bodyContentForTest: (suspend () -> Unit)? = null,
 ) : ByteReadChannel {
@@ -50,6 +55,14 @@ internal class HeadLimitedInput(
     internal val sourceForTest: ByteReadChannel get() = source
 
     private val buffer = Buffer()
+
+    /** Set by [cancel], from any thread; the buffer is emptied by its reader alone ([dropIfCancelled]). */
+    private val dropRequested = AtomicBoolean(false)
+
+    /** Empties the buffer when a [cancel] asked for it: on the reader's own thread, never under a read. */
+    private fun dropIfCancelled() {
+        if (dropRequested.exchange(false)) buffer.clear()
+    }
 
     /** Bytes the current head may still take from [source]; negative outside a head. */
     private var headBudget = -1L
@@ -72,6 +85,7 @@ internal class HeadLimitedInput(
 
     /** A request head starts at the next unread byte. */
     fun startHead() {
+        dropIfCancelled()
         headBudget = (maxHeadBytes - buffer.size).coerceAtLeast(0)
         exceeded = false
         keptFieldValues = emptyList()
@@ -104,6 +118,7 @@ internal class HeadLimitedInput(
         bodyTimeout = timeout
         bodyGate = gate
         bodyTimedOut = timedOut
+        dropIfCancelled()
         bodyBytesArrived = buffer.size
     }
 
@@ -157,14 +172,43 @@ internal class HeadLimitedInput(
      * Whether a read finds a byte at once, buffered here or in [source], or the end of the input: no wait. Only while no
      * other coroutine reads this channel.
      */
-    fun hasInput(): Boolean = !buffer.exhausted() || source.closedCause != null || source.isClosedForRead || !source.readBuffer.exhausted()
+    fun hasInput(): Boolean {
+        dropIfCancelled()
+        return !buffer.exhausted() || source.closedCause != null || source.isClosedForRead || !source.readBuffer.exhausted()
+    }
+
+    /**
+     * Waits, taking nothing (it may drop a buffer a [cancel] marked), for the connection's input to end while no request is being read from it (a handler runs,
+     * the pipeline waits for it): false once it ended cleanly (the client's half-close: a FIN, or close_notify over TLS),
+     * its failure thrown once it failed (a reset; a TLS session that ended without close_notify, or with an alert). True,
+     * without waiting for the end, once [WATCH_LIMIT] bytes wait unread here or in the source: a client pipelining its next
+     * requests, read in order later; the watch stops there. Only while no other coroutine reads this channel; cancellable.
+     *
+     * A failure seen here is the source's for good: pipelined bytes that came before it (fewer than [WATCH_LIMIT]) are not
+     * read any more, since the connection ends on it. That is accepted: after a reset no response reaches the client, so
+     * its later requests could not be answered either.
+     */
+    suspend fun awaitEndUnread(): Boolean {
+        dropIfCancelled()
+        while (true) {
+            val unread = buffer.size + source.availableForRead
+            if (unread >= WATCH_LIMIT) return true
+            // ktor-io's awaitContent throws a failed channel's cause; it answers false for an end with fewer bytes
+            if (!source.awaitContent(source.availableForRead + 1)) {
+                source.closedCause?.let { throw it }
+                return false
+            }
+        }
+    }
 
     override val isClosedForRead: Boolean
         get() = buffer.exhausted() && (exceeded || source.isClosedForRead)
 
+    // the getters leave a cancel's drop to the next read ([awaitContent]): the read that took these bytes uses them first
     override val readBuffer: Source get() = buffer
 
     override suspend fun awaitContent(min: Int): Boolean {
+        dropIfCancelled() // a read under way keeps what it took: only the next one finds the buffer emptied
         while (buffer.size < min) {
             val want =
                 if (headBudget >= 0) {
@@ -182,6 +226,7 @@ internal class HeadLimitedInput(
             if (moved < 0) return false
             if (headBudget >= 0) headBudget -= moved
             if (bodyTimeout != null) bodyBytesArrived += moved
+            movedForTest?.invoke(this)
         }
         return true
     }
@@ -206,13 +251,22 @@ internal class HeadLimitedInput(
      * Drops what is buffered. The socket's channel is not cancelled: copies cancel their source when they fail or are
      * stopped (a body the handler left unread), and the pipeline may then still read and drop the rest of the input
      * before it closes the connection, which it always does after such a failure.
+     *
+     * A cancel may come from any thread; today its callers are this input's own readers (the upgraded connection's copy,
+     * a body reader once it was stopped). The mark keeps a read under way intact, as in ktor-client's copy of this class:
+     * the reader empties the buffer at its next read ([dropIfCancelled]), never under a read, where a `Buffer.clear` from
+     * another thread could drop the bytes the read had just taken or break the buffer's segments. Unlike the client's,
+     * later reads do not fail: the pipeline may read on and drop the rest.
      */
     override fun cancel(cause: Throwable?) {
-        buffer.clear()
+        dropRequested.store(true)
     }
 
     private companion object {
         /** Bytes taken from the socket's channel at a time outside a head. */
         const val CHUNK = 8_192L
+
+        /** Unread bytes after which [awaitEndUnread] stops watching for the end (below ktor-io's 1 MiB channel size). */
+        const val WATCH_LIMIT = 64 * 1024
     }
 }

@@ -39,9 +39,23 @@ import kotlin.time.Duration.Companion.seconds
  * 16 MiB sent as one frame, echoed whole, then the client's Close, the server's, and the server's end of the connection.
  * The suite's run of int39 stopped at 9.2.1: after the 16 MiB Text echo of 9.1.6 the next connection's handshake was never
  * answered. Each connection here must be served, its echo whole, within a bound.
+ *
+ * Its memory is capped: the server holds a message whole (Ktor's frame) and once more as it serializes the echo, so the
+ * largest message is at most an eighth of the test process's heap ([testHeapLimitBytes]; every size on a JVM's default
+ * 512 MiB, up to 4 MiB on an Android 10 image's 48 MiB). The server's own bound is set to the largest message, so a message
+ * above it is refused rather than held. The client never holds a message: it writes 64 KiB at a time and drops what it
+ * reads.
  */
 class ServerWebSocketLargeEchoTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
+
+    private companion object {
+        /** Section 9.1's and 9.2's message sizes. */
+        val SIZES = listOf(65_536, 262_144, 1 shl 20, 4 shl 20, 8 shl 20, 16 shl 20)
+
+        /** The largest message is at most this part of the heap: the server holds it twice, the rest is the test's. */
+        const val HEAP_SHARE = 8
+    }
 
     private val mask = byteArrayOf(0x11, 0x22, 0x33, 0x44)
 
@@ -119,6 +133,13 @@ class ServerWebSocketLargeEchoTest {
 
     @Test fun messagesOf64KiBTo16MiBAreEchoedOneConnectionEach() =
         serverTest {
+            // 9.1.1 to 9.1.6 (Text), then 9.2.1 to 9.2.6 (Binary): 64 KiB, 256 KiB, 1, 4, 8 and 16 MiB
+            val heap = testHeapLimitBytes()
+            val sizes = SIZES.filter { heap == null || it <= heap / HEAP_SHARE }
+            assertTrue(sizes.isNotEmpty(), "a heap of $heap bytes takes not even the smallest message")
+            if (sizes != SIZES) {
+                println("ServerWebSocketLargeEchoTest: messages above ${sizes.last()} bytes left out, a heap of $heap bytes")
+            }
             val server =
                 embeddedServer(Kuicksilver, configure = {
                     plainConnector {
@@ -127,6 +148,7 @@ class ServerWebSocketLargeEchoTest {
                     }
                     http2 { enabled = false }
                     http3 { enabled = false }
+                    webSockets { maxMessageSize = sizes.last().toLong() }
                 }) {
                     install(WebSockets) { extensions { install(PerMessageDeflate) } }
                     routing {
@@ -156,11 +178,8 @@ class ServerWebSocketLargeEchoTest {
                         .first()
                         .port
                 withContext(Dispatchers.IO) {
-                    // 9.1.1 to 9.1.6 (Text), then 9.2.1 to 9.2.6 (Binary): 64 KiB, 256 KiB, 1, 4, 8 and 16 MiB
                     for (opcode in listOf(1, 2)) {
-                        for (size in listOf(65_536, 262_144, 1 shl 20, 4 shl 20, 8 shl 20, 16 shl 20)) {
-                            echoOnce(selector, port, opcode, size)
-                        }
+                        for (size in sizes) echoOnce(selector, port, opcode, size)
                     }
                 }
             } finally {

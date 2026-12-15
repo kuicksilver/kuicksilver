@@ -19,9 +19,9 @@ import io.kuicksilver.ktor.network.abort
 import io.kuicksilver.ktor.network.bytesSent
 import io.kuicksilver.ktor.network.guardWriteChannel
 import io.kuicksilver.ktor.network.openDeliveringReadChannel
-import io.kuicksilver.ktor.server.h1.cancelledCallFailure
 import io.kuicksilver.ktor.server.h1.failureAfterPipeline
 import io.kuicksilver.ktor.server.h1.httpDateNow
+import io.kuicksilver.ktor.server.h1.keptCallFailure
 import io.kuicksilver.ktor.server.h2.H2AltSvc
 import io.kuicksilver.ktor.server.h2.H2Call
 import io.kuicksilver.ktor.server.h2.WebSocketOverH2
@@ -354,7 +354,7 @@ private suspend fun closeWhenIdle(
  * tunnels), a request a gateway forwarded from early data and not replayable 425 (RFC 8470 section 5.1). The handler is cancelled
  * when the stream fails under it (the client's RST_STREAM, the connection), and then nothing is sent on the stream (RFC
  * 9113 section 5.4.2: no RST_STREAM in answer to one). A call that ends without a response on a live stream resets it
- * (INTERNAL_ERROR), never leaving it unanswered. Whatever the call throws ends this stream only (section 5.4.2: a stream
+ * (INTERNAL_ERROR; CANCEL for a call that was cancelled, the server's stop among them), never leaving it unanswered. Whatever the call throws ends this stream only (section 5.4.2: a stream
  * error affects the stream alone): it is logged, never passed to the connection. The stream is released at the end.
  */
 private suspend fun KuicksilverApplicationEngine.handleH2(
@@ -427,7 +427,7 @@ private suspend fun KuicksilverApplicationEngine.handleH2(
                 failure = error
                 // a stream that failed (reset by the client, the connection gone) takes no answer: Ktor's error response
                 // would only fail in turn; nor does a call cancelled under its handler (the call phase logged it)
-                if (!r.failed && error !== call.cancelledCallFailure()) {
+                if (!r.failed && error !== call.keptCallFailure()) {
                     try {
                         handleFailure(call, error)
                     } catch (e: CancellationException) {
@@ -450,8 +450,13 @@ private suspend fun KuicksilverApplicationEngine.handleH2(
         log.debug("HTTP/2 stream ${r.id} failed: $e")
     } finally {
         // a call that failed after its response was committed cannot get the 500 any more: the stream is reset, unless it
-        // already ended (section 5.4.2)
-        if (!answered && !r.failed) runCatching { r.reset(Http2ErrorCode.INTERNAL_ERROR) }
+        // already ended (section 5.4.2). INTERNAL_ERROR for a failure; CANCEL for a call that was cancelled (the server
+        // stopping past its grace period, a call the application cancelled): the request is abandoned on purpose, "the
+        // stream is no longer needed" (section 7), as HTTP/3 resets such a request with H3_REQUEST_CANCELLED, which CANCEL
+        // maps to (RFC 9114 appendix A.4.1)
+        if (!answered && !r.failed) {
+            runCatching { r.reset(if (cancelled != null) Http2ErrorCode.CANCEL else Http2ErrorCode.INTERNAL_ERROR) }
+        }
         val release = configuration.h2ReleaseForTest
         releaseH2Stream(r.id, log, cancelled) { if (release == null) r.release() else release(r, cancelled) }
     }

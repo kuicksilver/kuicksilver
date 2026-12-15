@@ -33,6 +33,7 @@ import io.kuicksilver.native.KslLoader
 import io.kuicksilver.tls.Certificate
 import io.kuicksilver.tls.TrustConfig
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withTimeout
 import kotlin.test.BeforeTest
@@ -247,6 +248,46 @@ class ServerH2ResponseTest {
                     val f = assertNotNull(raw.await { it.stream == 1 && it.type != RawFrame.WINDOW_UPDATE })
                     assertEquals(RawFrame.RST_STREAM, f.type, "$f")
                     assertEquals(0x2L, f.errorCode)
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /**
+     * A call cancelled before it answered (the server's stop past its grace period, a call the application cancelled) is
+     * reset with CANCEL (RFC 9113 section 7: "the stream is no longer needed"), never INTERNAL_ERROR: the server abandons
+     * the request on purpose, nothing failed. CANCEL is what H3_REQUEST_CANCELLED maps to (RFC 9114 appendix A.4.1), which
+     * the engine's HTTP/3 path sends for such a request; a call that fails after its response was committed keeps
+     * INTERNAL_ERROR ([negative_contentNotMatchingItsLengthResetsTheStream]). The call here cancels its own coroutine, as
+     * the stop's cancellation does, but with the connection kept: at the stop the connection usually closes before the
+     * reset can go out. Before, the cancellation was reset as an internal error. Twice on one connection, and the
+     * connection serves a request after them.
+     */
+    @Test fun negative_aCancelledCallIsResetWithCancel() =
+        serverTest {
+            val (server, port) =
+                h2TlsServer {
+                    routing {
+                        get("/cancelled") {
+                            call.coroutineContext.cancel(kotlinx.coroutines.CancellationException("the call is no longer needed"))
+                            kotlinx.coroutines.awaitCancellation()
+                        }
+                        get("/ok") { call.respondText("ok") }
+                    }
+                }
+            try {
+                RawH2Client.connect(port).use { raw ->
+                    raw.preface()
+                    for (id in listOf(1, 3)) {
+                        raw.headers(id, RawH2Client.get("/cancelled"))
+                        val f = assertNotNull(raw.await { it.stream == id && it.type != RawFrame.WINDOW_UPDATE }, "stream $id")
+                        assertEquals(RawFrame.RST_STREAM, f.type, "$f")
+                        assertEquals(0x8L, f.errorCode, "stream $id: CANCEL, not INTERNAL_ERROR")
+                    }
+                    raw.headers(5, RawH2Client.get("/ok"))
+                    val h = assertNotNull(raw.await { it.stream == 5 && it.type != RawFrame.WINDOW_UPDATE })
+                    assertEquals(RawFrame.HEADERS, h.type, "$h")
                 }
             } finally {
                 server.stop(100, 500)

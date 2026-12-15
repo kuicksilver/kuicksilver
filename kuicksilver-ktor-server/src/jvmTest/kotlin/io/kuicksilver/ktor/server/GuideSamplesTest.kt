@@ -167,7 +167,11 @@ class GuideSamplesTest {
     }
 
     @Test fun webTransportSample() {
-        if (!runBlocking { quicServerSupported() }) return
+        // a declared switch, not a probe: where a QUIC server must run (every platform) the sample runs and must work
+        if (!quicServerExpected) {
+            return io.kuicksilver.ktor.server.contract
+                .skipTest("no QUIC server here")
+        }
         val identity = TlsIdentity.fromPem(chainPem, keyPem.toCharArray())
         // guide:ktor:webtransport-server
         val server =
@@ -688,7 +692,7 @@ class GuideSamplesTest {
                             client("api.example.com", "proxy.internal", "http/1.1"),
                         )
                     assertTrue(tcp.startsWith("HTTP/1.1 421 "), "a request for another name than the SNI one: $tcp")
-                    if (quicServerSupported()) {
+                    if (quicServerExpected) {
                         val ep =
                             io.kuicksilver.http3.Http3Endpoint
                                 .bind(
