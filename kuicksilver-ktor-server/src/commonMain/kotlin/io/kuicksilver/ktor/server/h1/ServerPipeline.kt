@@ -357,6 +357,7 @@ internal var continueInterimForTest: (suspend () -> Unit)? = null
 internal var inputEndedForTest: ((failed: Boolean) -> Unit)? = null
 
 /** Test hook: runs as the HTTP/1.1 input watch starts, before it waits on the input (it may throw in the watch's place). */
+@kotlin.concurrent.Volatile
 internal var inputWatchForTest: (suspend () -> Unit)? = null
 
 private val PipelineName = CoroutineName("kuicksilver-h1-pipeline")
