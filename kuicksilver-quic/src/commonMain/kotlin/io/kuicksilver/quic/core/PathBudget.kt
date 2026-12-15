@@ -13,17 +13,18 @@ import io.kuicksilver.quic.TimeMark
  * off-path attacker cannot make a migration fail). The first new path on the server's preferred socket has a token of its own
  * (section 9.6: a client's move there is the server's own offer).
  */
+
+/**
+ * The most paths per second [PathBudget] refills: a token's interval in whole nanoseconds is 1e9 / perSecond, so more would make it 0.
+ * `QuicLimits` checks its `newPathsPerSecond` against it (and its `newPathBurst` against 0) once, when the limits are made.
+ */
+internal const val MAX_NEW_PATHS_PER_SECOND = 1_000_000_000
+
 internal class PathBudget(
     private val burst: Int,
     private val perSecond: Int,
     now: TimeMark,
 ) {
-    init {
-        // a token's interval in whole nanoseconds is 1e9 / perSecond: more than 1e9 per second would make it 0
-        require(perSecond in 0..1_000_000_000) { "newPathsPerSecond must be within 0..1_000_000_000, was $perSecond" }
-        require(burst >= 0) { "newPathBurst must not be negative, was $burst" }
-    }
-
     var tokens: Int = burst
         private set
 

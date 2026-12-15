@@ -51,8 +51,9 @@ internal class QuicLimits(
     init {
         require(retiredControllers >= 0) { "retiredControllers must not be negative, was $retiredControllers" }
         require(newPathBurst >= 0) { "newPathBurst must not be negative, was $newPathBurst" }
-        // the budget's interval is 1e9 / newPathsPerSecond nanoseconds: above 1e9 it would be 0 (PathBudget)
-        require(newPathsPerSecond in 0..1_000_000_000) { "newPathsPerSecond must be within 0..1_000_000_000, was $newPathsPerSecond" }
+        require(newPathsPerSecond in 0..io.kuicksilver.quic.core.MAX_NEW_PATHS_PER_SECOND) {
+            "newPathsPerSecond must be within 0..${io.kuicksilver.quic.core.MAX_NEW_PATHS_PER_SECOND}, was $newPathsPerSecond"
+        }
     }
 }
 

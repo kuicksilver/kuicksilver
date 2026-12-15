@@ -503,7 +503,7 @@ private fun ConnectionCore.admitNewPath(
     }
     gatePath = p
     gateActive = paths.active
-    pathAdmittedForTest?.invoke(p)
+    if (!readmitted) pathAdmittedForTest?.invoke(p) // a path made again for the same packet is no new path of the budget
     // a new client address: our end is the address its datagram reached; one the socket could not tell keeps the current source
     p.local = serverLocal(receiver.local) ?: paths.active.local
     p.amplification.onReceived(datagramBytes)
