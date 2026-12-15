@@ -84,7 +84,8 @@ implementation("io.kuicksilver:kuicksilver-ktor-client")   // or kuicksilver-kto
 ```
 
 Nothing to install on the system: OpenSSL is built into the library (version pinned in `gradle/openssl.toml`); on Linux,
-Kotlin/Native programs use glibc's libresolv and zlib. Android, iOS, Swift-only and Kotlin/Native setups, and the module list: [docs/install.md](docs/install.md).
+Kotlin/Native programs use glibc's libresolv and zlib. Android, iOS and Kotlin/Native setups (a Swift app without Kotlin is not supported in 0.3.0), and the module list:
+[docs/install.md](docs/install.md).
 
 ## Swap the Ktor engine
 
