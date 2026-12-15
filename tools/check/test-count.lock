@@ -5546,6 +5546,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.HandshakeLimitsTest.pto
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.HandshakeLimitsTest.ptoProbesStayWithinAmplificationBudget
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.HandshakeLimitsTest.serverDropsInitialBelow1200
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.HandshakeLimitsTest.unreadTlsInputCountsTowardHandshakeBuffer
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.HandshakeRebindGapsTest.negative_aHeldPacketReplayedOnANewPathIsNotCreditedTwice
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.HandshakeRebindGapsTest.negative_aMoveBackKeepsTheValidationUnderWayThere
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.HandshakeRebindGapsTest.negative_aMoveBackToTheCandidatesIpStartsCongestionOver
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.HandshakeRebindGapsTest.negative_aReachedAddressIsConfirmedThenSettled

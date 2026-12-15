@@ -3,7 +3,7 @@ diff --git a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/Pac
 +++ b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/PacketReceiver.kt
 @@ -456,7 +456,7 @@ internal class PacketReceiver(
          // Authenticated first, so no Stateless Reset hides behind it
-         if ((type == PacketType.OneRtt || type == PacketType.ZeroRtt) && !c.admitsPacketFrom(socket, from, pn, datagramLength)) {
+         if ((type == PacketType.OneRtt || type == PacketType.ZeroRtt) && !c.admitsPacketFrom(socket, from, pn, datagramCredit)) {
              c.qlog?.packetDropped(type, pn, hv.packetEnd - headerStart(), "rejected", c.lastRefusal, now)
 -            c.pathRefusedForTest?.invoke(space, pn)
 +            sp.ack.onPacketReceived(pn, true, now); c.pathRefusedForTest?.invoke(space, pn) // planted: recorded, as if the gate came after
