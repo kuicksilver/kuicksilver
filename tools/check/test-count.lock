@@ -3305,6 +3305,11 @@ kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.fuzz.CampaignTabl
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.fuzz.CampaignTableTest.negative_aRowWithSixFieldsFails
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.fuzz.CommittedCorpusReplayTest.everyCommittedInputPasses
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.fuzz.H1ResponseFuzzTest.h1Response
+kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.fuzz.PiecedInputTest.endsAfterTheLastPiece
+kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.fuzz.PiecedInputTest.negative_bytesHandedOverButNotReadAreNotTaken
+kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.fuzz.PiecedInputTest.negative_noPieceBeforeTheReaderWaitsForIt
+kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.fuzz.PiecedInputTest.negative_readsAfterACancelFail
+kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.fuzz.PiecedInputTest.pieceZeroHandsOverAll
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.fuzz.SvcbFuzzTest.svcbMessage
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.fuzz.TransferCodingVerdictTest.negative_aLongQuotedStringAndManyParametersDoNotOverflow
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.fuzz.TransferCodingVerdictTest.theListGrammarDecides

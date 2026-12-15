@@ -148,6 +148,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   a frame on one of them (section 6.1) is no longer reported as a reset of an idle stream; it also rejects a WINDOW_UPDATE
   on a peer stream that was never used, and a RST_STREAM there that answers no frame of the peer's. The library's
   behaviour was already correct.
+- Fuzzing: the HTTP/1.1 response target (`client.h1Response`) counts exactly the bytes the client engine took when a
+  server's bytes come in pieces. It fed them through a Ktor `ByteChannel`, whose `availableForRead` does not count bytes
+  flushed behind a read buffer that is not empty, so bytes still waiting in the channel were counted as taken and a
+  response body (of Content-Length 0, say) on a reused connection seemed to take the start of the next response. Each
+  piece now comes when the engine waits for more, from an input that knows what it handed over. The library's behaviour
+  was already correct.
 - Release and gate tooling: `local-release.sh` also refuses a tree whose `samples/http3-server` or
   `samples/webtransport-chat` snapshot fallback, or that of any other build file, is not the version's line. The
   planted-bug controls of the HTTP/1.1 and HTTP/3 fuzz targets match the code again (two anchors had drifted, so they

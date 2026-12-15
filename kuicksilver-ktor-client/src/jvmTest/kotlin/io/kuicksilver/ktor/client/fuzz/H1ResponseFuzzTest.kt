@@ -21,7 +21,6 @@ import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.InternalAPI
 import io.ktor.utils.io.availableForRead
 import io.ktor.utils.io.readBuffer
-import io.ktor.utils.io.writeFully
 import io.kuicksilver.ktor.client.h1.AfterResponse
 import io.kuicksilver.ktor.client.h1.HeadLimitedInput
 import io.kuicksilver.ktor.client.h1.ResponseFraming
@@ -31,9 +30,7 @@ import io.kuicksilver.ktor.client.h1.readResponseHeadBytes
 import io.kuicksilver.ktor.client.h1.responseFields
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.yield
 import kotlinx.io.Buffer
 import kotlinx.io.IOException
 import kotlinx.io.readByteArray
@@ -45,8 +42,9 @@ import kotlin.test.assertTrue
 /**
  * Fuzz target `h1Response`: input = [mode byte][what an HTTP/1.1 server sends on one connection]. Mode bits 0-1 choose the
  * request the responses answer (GET, HEAD, a POST with `Expect: 100-continue` whose body waits for a 100, GET again);
- * bits 2-7, when not 0, cut the server's bytes into pieces of that many bytes, each handed over on its own (a line or a
- * chunk split anywhere), else they come at once.
+ * bits 2-7, when not 0, cut the server's bytes into pieces of that many bytes, each handed over on its own when the engine
+ * waits for more (a line or a chunk split anywhere; [PiecedInput], which knows exactly how many bytes the engine took),
+ * else they come at once.
  *
  * The client engine's own reading of a response runs on them ([readResponse]: the head with the interim 1xx heads before
  * it, their byte bound, Ktor's parser, the fields as sent, the framing, the refusals of a faulty or too large framing, and
@@ -73,24 +71,10 @@ class H1ResponseFuzzTest {
         val piece = mode ushr 2
         val request = request(kind)
         runBlocking {
-            val source = ByteChannel()
-            var written = 0
-            val writer =
-                launch {
-                    var p = 0
-                    while (p < wire.size) {
-                        val n = if (piece == 0) wire.size else minOf(piece, wire.size - p)
-                        source.writeFully(wire, p, p + n)
-                        source.flush()
-                        written += n
-                        p += n
-                        yield()
-                    }
-                    source.flushAndClose()
-                }
+            val source = PiecedInput(wire, piece)
             val input = HeadLimitedInput(source, MAX_HEAD)
-            // the bytes the engine has taken from the connection: those written, less those still in either buffer
-            val taken = { written - source.availableForRead - (input.readBuffer as Buffer).size.toInt() }
+            // the bytes the engine has taken from the connection: those handed over, less those still in either buffer
+            val taken = { source.taken - (input.readBuffer as Buffer).size.toInt() }
             val callJob = Job()
             try {
                 while (true) {
@@ -153,7 +137,6 @@ class H1ResponseFuzzTest {
                 engineFailure(e)
             } finally {
                 callJob.cancel()
-                writer.cancel()
             }
         }
         runBlocking {
