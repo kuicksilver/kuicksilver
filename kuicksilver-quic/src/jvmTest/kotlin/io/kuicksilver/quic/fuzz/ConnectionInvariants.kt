@@ -765,8 +765,8 @@ internal class ConnectionInvariants(
      * lost-packet record refers to is a live path's or a retired one, at most eight; F3 at most `retiredControllers` retired, none a
      * live path's; F4 the server's paths for new addresses within the budget (`newPathBurst` + one per second, the preferred socket's
      * own token aside); F5 a refused packet is not recorded for acknowledgement; F6 a refusal leaves the connection open; F8 every
-     * path made by the gate had its first sight (`Path.opened`) by the end of the round. F7 is `recoveryViolationForTest`, checked
-     * every round by the harness.
+     * path made by the gate had its first sight (`Path.opened`) by the end of the round; F9 no two paths hold one peer address on one
+     * socket (packets find their path by both). F7 is `recoveryViolationForTest`, checked every round by the harness.
      */
     private fun boundRules(
         side: Int,
@@ -932,7 +932,7 @@ internal class ConnectionInvariants(
 }
 
 /**
- * F1, F2, F3 and F8 of `ConnectionInvariants.boundRules` on one connection, for every fuzzer that drives one (the 0-RTT one too):
+ * F1, F2, F3, F8 and F9 of `ConnectionInvariants.boundRules` on one connection, for every fuzzer that drives one (the 0-RTT one too):
  * the violation, or null.
  */
 internal fun pathBoundViolation(c: ConnectionCore): String? {
@@ -950,5 +950,13 @@ internal fun pathBoundViolation(c: ConnectionCore): String? {
     }
     if (referenced.size > 4 + limit) return "${referenced.size} controllers referenced (at most ${4 + limit})"
     for (p in all) if (!p.opened) return "path ${p.id} to ${p.remote} was made for a packet but never opened"
+    // F9: packets find their path by socket and peer address, so one network path is one path
+    for (i in all.indices) {
+        for (j in i + 1 until all.size) {
+            if (all[i].socket == all[j].socket && all[i].isRemote(all[j].remote)) {
+                return "paths ${all[i].id} and ${all[j].id} both hold ${all[j].remote} on socket ${all[j].socket}"
+            }
+        }
+    }
     return null
 }

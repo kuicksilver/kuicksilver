@@ -341,7 +341,12 @@ internal class PacketReceiver(
         // the preferred socket carries 1-RTT packets of connections that moved there, nothing else (RFC 9000 section 9.6)
         if (socket == io.kuicksilver.quic.PREFERRED_SOCKET && type != PacketType.OneRtt) return false
         // migration off, or to loopback/link-local (threat-model 3.14)
-        if (type == PacketType.OneRtt && c.role == TlsRole.Server && !c.path.isRemote(from) && !c.migrationAllowedFrom(from)) return false
+        // (0-RTT as 1-RTT: either may come from another address, and neither is taken from one the server does not follow)
+        if ((type == PacketType.OneRtt || type == PacketType.ZeroRtt) && c.role == TlsRole.Server && !c.path.isRemote(from) &&
+            !c.migrationAllowedFrom(from)
+        ) {
+            return false
+        }
         // RFC 9369 section 4.1: a server takes 0-RTT only in the original version, whatever the negotiated one
         if (type == PacketType.ZeroRtt && hv.version != c.originalVersion.version) return false
         // client: the Initial keys of another version are tried for this packet only; they stay once it authenticates

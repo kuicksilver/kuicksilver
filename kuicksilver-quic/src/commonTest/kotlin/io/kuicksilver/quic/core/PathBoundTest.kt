@@ -51,6 +51,13 @@ class PathBoundTest {
             assertTrue(live.any { it === cc } || retired.any { it === cc }, "$at: a controller referenced that is neither live nor retired")
         }
         assertTrue(referenced.size <= 8, "$at: ${referenced.size} controllers referenced")
+        for (i in s.paths.all.indices) {
+            for (j in i + 1 until s.paths.all.size) {
+                val a = s.paths.all[i]
+                val b = s.paths.all[j]
+                assertTrue(a.socket != b.socket || !a.isRemote(b.remote), "$at: two paths at ${b.remote}")
+            }
+        }
         assertNull(s.recoveryViolationForTest(), at)
     }
 

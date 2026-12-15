@@ -586,6 +586,14 @@ internal class Paths(
     /** Removes and returns the first queued response for [path] from its own local address, or null. */
     fun takeResponseFor(path: Path): Long? = take(path, null)
 
+    /** The responses owed on [from] are owed on [to], which took its address (the same network path, RFC 9000 section 8.2.2). */
+    fun moveResponses(
+        from: Path,
+        to: Path,
+    ) {
+        for (i in 0 until responses) if (responsePath[i] === from) responsePath[i] = to
+    }
+
     /** Removes and returns the first queued response for [path] owed from the local address [from], or null. */
     fun takeResponseFrom(
         path: Path,

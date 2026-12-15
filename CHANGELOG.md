@@ -105,6 +105,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- QUIC: a server with migration off (`migration { allow = false }`, or the loopback and link-local rule) still read
+  0-RTT packets from a client address other than the connection's; they are now dropped as 1-RTT ones are.
 - QUIC: a 1-RTT packet that a server held until the end of the handshake was credited to its address's
   anti-amplification budget a second time when it was processed on a path made for it later (the path that held the
   address had gone with a handshake-time move), so the server could send more than three times what it had received

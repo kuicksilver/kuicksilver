@@ -1477,6 +1477,32 @@ internal class HandshakeCredit(
 }
 
 /**
+ * Server, during the handshake: [p] just took its address with a handshake-time move or restore, while a path the gate made for a
+ * 0-RTT packet from there ([admitsPacketFrom]) still holds it. Packets find their path by socket and address (RFC 9000 section 9: "The
+ * design of QUIC relies on endpoints retaining a stable address for the duration of the handshake"; one network path is one path), so
+ * that path goes into [p]: the PATH_RESPONSEs owed there are owed on [p] (the same network path, section 8.2.2), the address's
+ * anti-amplification accounting keeps the larger count received (each counts datagrams of that address only) and everything sent
+ * to it by either (section 8.1), and the path is removed with the client ID it took. A server reads no 1-RTT packet before the
+ * handshake completes (RFC 9001 section 5.7), so before then no other path holds an address but the gate's for 0-RTT.
+ */
+private fun ConnectionCore.mergePathsAt(p: Path) {
+    if (state != io.kuicksilver.quic.ConnectionState.Handshaking) return
+    var i = paths.all.size - 1
+    while (i >= 0) {
+        val q = paths.all[i--]
+        if (q === p || q.handshakeCandidate || q.socket != p.socket || !q.isRemote(p.remote)) continue
+        if (q === gatePath) gatePath = null
+        if (q === pathOverflow) pathOverflow = null
+        paths.moveResponses(q, p)
+        val a = p.amplification
+        val b = q.amplification
+        a.restore(maxOf(a.received, b.received), a.sent + b.sent, a.validated || b.validated)
+        paths.remove(q)
+        releasePathCid(q)
+    }
+}
+
+/**
  * [p] took [from], an address no path had: it is credited what [handshakeCredit] counted from there (RFC 9000 section 8.1). The datagram
  * being processed, when among them, now counts toward a path at its source ([PacketReceiver.markDatagramCredited]): a held packet of
  * it fed again on a path made later is not credited it again.
@@ -1542,6 +1568,7 @@ private fun ConnectionCore.applyHandshakeMove(
         // back to the candidate's address: it brings its own budget and validation, and the address left becomes the candidate
         handshakeCredit = null
         swapWithHandshakeCandidate(p, k)
+        mergePathsAt(p)
         // one that was never challenged is now, as a new address would be (or, with the ClientHello's completion, left to the
         // client's Handshake packet)
         if (p.state != PathState.Validating && p.state != PathState.Validated && !completesClientHello) startValidation(p)
@@ -1556,6 +1583,7 @@ private fun ConnectionCore.applyHandshakeMove(
     p.validatedAt = TimeMark.NEVER
     p.amplification.reset()
     creditHandshakeBytes(p, from)
+    mergePathsAt(p)
     lastReceivedOnActivePath = now
     if (completesClientHello) {
         // validated by the client's first Handshake packet (onInitialPathValidated), its acknowledgements or a PATH_RESPONSE
@@ -1778,6 +1806,7 @@ internal fun ConnectionCore.restoreHandshakeAddress(
         p.amplification.restore(fallback.received + fallback.receivedSince, fallback.sent, reached)
         if (fallback.holds(receiver.creditSeq)) receiver.markDatagramCredited()
     }
+    mergePathsAt(p)
     if (p.state == PathState.Validating && p.challengeDeadline > now) {
         // the candidate's challenge to this address is still outstanding: its answer validates the address; one reached before
         // settles at the deadline rather than failing (as validateHandshakeAddress)
@@ -1913,6 +1942,7 @@ private fun ConnectionCore.openHandshakeMirror(from: InetSocketAddress) {
     k.handshakeCandidate = true
     linkCurrentId(0L) // the flight goes to [from] with the current ID too, as on a handshake-time move (applyHandshakeMove)
     creditHandshakeBytes(k, from)
+    mergePathsAt(k)
     handshakeCandidate = k
     handshakeMirror = true
 }
