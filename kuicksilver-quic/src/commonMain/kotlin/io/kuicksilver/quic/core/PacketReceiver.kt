@@ -484,7 +484,10 @@ internal class PacketReceiver(
         }
         // which of our IDs the peer used: a server answers a new address with its current ID only if that did not change (RFC 9000
         // section 9.5)
-        if (type == PacketType.OneRtt && c.role == TlsRole.Server) c.rxDcidSeq = c.cids.localSeqOf(data, hv.dcidOff, hv.dcidLen)
+        if (type == PacketType.OneRtt && c.role == TlsRole.Server) {
+            c.rxDcidSeq = c.cids.localSeqOf(data, hv.dcidOff, hv.dcidLen)
+            c.rxDcidNewest = pn > sp.ack.largestReceived
+        }
         // a client notes it per path for the diagnostics (ConnectionInfo.paths): one comparison per packet while the ID stays
         if (type == PacketType.OneRtt && c.role == TlsRole.Client) c.noteClientRxCid(socket, from, data, hv.dcidOff, hv.dcidLen)
         // until the first 1-RTT packet on the active path shows it, the client's Handshake packets there tell which of our IDs it uses:

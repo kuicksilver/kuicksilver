@@ -1,0 +1,18 @@
+diff --git a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ConnectionCore.paths.kt b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ConnectionCore.paths.kt
+--- a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ConnectionCore.paths.kt
++++ b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ConnectionCore.paths.kt
+@@ -1553,14 +1553,6 @@
+     // not take it too. The revert goes to that path as to the last validated peer address when the client was reached there (section
+     // 9.3.2); otherwise no address is validated to go back to, and the validations of both paths under way decide
+     val holder = paths.all.firstOrNull { it !== p && !it.handshakeCandidate && it.socket == p.socket && fallback.isAddress(it.remote) }
+-    if (holder != null) {
+-        if (fallback.validated || fallback.reached || fallback.addressValidated) {
+-            revertTo(p, holder)
+-            if (holder.validatedAt == TimeMark.NEVER) holder.validatedAt = if (fallback.validated) fallback.validatedAt else now
+-        }
+-        dropHandshakeCandidate()
+-        return
+-    }
+     restoreHandshakeAddress(fallback, resendAtOnce = true, reverting = true)
+     dropHandshakeCandidate()
+ }

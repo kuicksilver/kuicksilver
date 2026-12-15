@@ -113,6 +113,15 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - HTTP/3 CONNECT-UDP: a server's URI Template with a literal that reads as a `name=value` pair of a query expression
   before it (`{&x}&x=1`, `{?x}?x=1`) is now refused when it is parsed, as other templates a request cannot be matched
   against are; requests expanded from it got no match before.
+- QUIC: a server's connection ID of the client that had followed a NAT rebinding to a second client address (RFC 9000
+  section 9.5's MAY, the client's packets there carrying the same ID of ours) now follows it further only to addresses
+  whose packets carry that same ID, also when a revert or a handshake-time move took it there. A later change of the
+  client's ID on the active path, or a late packet with another ID of ours, let it reach an address where the client
+  used that other ID, linking the addresses it went to; which ID the client uses on a path is now what its
+  highest-numbered packet carried, not a late older one. A switch away from a revert that waited for an ID also no
+  longer probes the reverted path with the ID kept there. A
+  handshake-time move undone after the client's 1-RTT packets took the connection to the old address and back now goes
+  to the path at that address instead of giving the active path the same address as another path (section 9.3.2).
 - QUIC: after a server fell back from a failed path to another validated one (RFC 9000 section 9.3.2), it compared the
   connection ID of its own that a new client address showed with the one the client used on the failed path, not on the
   path now active: a NAT rebinding of the failed path then took the active path's connection ID of the client, which

@@ -398,7 +398,8 @@ internal fun ConnectionCore.onPathPacket(
         // connection left, so the current ID may follow it there (RFC 9000 section 9.5: "it MAY continue to use the current
         // connection ID with the new remote address while still sending from the same local address")
         if (active.waitsForPeerCid && rxDcidSeq >= 0 && rxDcidSeq == active.waitDcidSeq) releasePeerCidWait(active, WaitRelease.SameId)
-        if (rxDcidSeq >= 0) {
+        // only the highest-numbered packet so far tells which ID the client uses here now ([ConnectionCore.rxDcidNewest])
+        if (rxDcidSeq >= 0 && rxDcidNewest) {
             val changed = rxDcidSeq != activeDcidSeq
             activeDcidSeq = rxDcidSeq
             active.lastRxDcidSeq = rxDcidSeq
@@ -464,9 +465,8 @@ internal fun ConnectionCore.onPathPacket(
                 if (sameIp(from, active.remote)) PathChangeReason.NatRebinding else PathChangeReason.PeerMigration,
                 challengeOld = true,
             )
-            // this packet is the new active path's first: the ID of ours it carried is the one in use there (the early return above
-            // records it only for packets that arrive on the active path)
-            if (paths.active === p && rxDcidSeq >= 0) activeDcidSeq = rxDcidSeq
+            // the ID of ours the client uses there is what [p]'s highest-numbered packet carried (notePeerDcid), which switchPath made
+            // the active path's: this packet's own ID only if it was that one (a probing packet with a higher number may have come first)
         }
     }
 }
@@ -644,7 +644,7 @@ internal fun ConnectionCore.compareWithActiveDcid() {
 
 /** Server: records whether the 1-RTT packet just received on [p] carries another of our IDs than the active path's packets. */
 private fun ConnectionCore.notePeerDcid(p: Path) {
-    if (p !== paths.active && rxDcidSeq >= 0) {
+    if (p !== paths.active && rxDcidSeq >= 0 && rxDcidNewest) {
         p.lastRxDcidSeq = rxDcidSeq
         // unknown on the active path (a fallback to a path whose packets showed none): not "the same"
         p.peerDcidKnown = activeDcidSeq >= 0
@@ -767,6 +767,9 @@ internal fun ConnectionCore.switchPath(
     // path left would let a fallback path's ID follow the client to an address where it used the left path's ID, linking the two
     activeDcidSeq = p.lastRxDcidSeq
     compareWithActiveDcid()
+    // a revert waiting for an ID sent nothing with the current one (section 9.3: "it will not be able to send anything on the new
+    // path until the peer provides one"): that ID went only toward the address the connection left before, never toward [old]'s
+    val oldWaited = old.waitsForPeerCid
     old.waitsForPeerCid = false // a path that is not the active one sends with an ID of its own (dcidFor), or not at all
     old.keptPeer = null
     old.waitDcidSeq = -1L
@@ -791,8 +794,9 @@ internal fun ConnectionCore.switchPath(
     ) {
         // a deferred revalidation (revalidatePreviousPath) counts as a validation under way: retiring the ID now would have the client
         // issue a new one at once, and under a copy race every switch would cost a NEW_CONNECTION_ID that the race turns into the
-        // next switch
-        if (old.state == PathState.Validating || old.revalidateAt != TimeMark.NEVER) {
+        // next switch. An ID [old] never sent with stays off it: probing [old]'s address with it would send it to a second
+        // destination (section 9.5: "MUST NOT reuse a connection ID when sending to more than one destination address")
+        if (!oldWaited && (old.state == PathState.Validating || old.revalidateAt != TimeMark.NEVER)) {
             oldPeer.heldByPath = true
             old.peerCid = oldPeer
         } else {
@@ -834,6 +838,7 @@ internal fun ConnectionCore.dcidFor(p: Path): ConnectionId? {
     // 9.5 MAY); "MUST NOT reuse a connection ID when sending from more than one local address": a path that took another address of
     // ours (its first datagram reached it) waits for a spare one
     return if (mayKeepCurrentId(p, paths.active)) {
+        linkCurrentId(p.lastRxDcidSeq)
         remoteCid
     } else {
         null
@@ -943,12 +948,19 @@ private fun ConnectionCore.revertTo(
     val held = k.peerCid?.takeIf { cids.isActive(it) }
     val sameLocal = sameLocal(k.local, p.local)
     val keepCurrent = held == null && mayKeepCurrentId(k, p)
-    // the ID of ours the client used on the path the connection leaves: its packets from [k]'s address with that one (to the same local
-    // address) are section 9.5's case, and end a wait
-    val leftDcidSeq = if (sameLocal) activeDcidSeq else -1L
+    // the ID of ours the client used where the current ID went (on the path the connection leaves, or the one a link fixed): its
+    // packets from [k]'s address with that one (to the same local address) are section 9.5's case, and end a wait
+    val leftDcidSeq = if (sameLocal) currentIdClientSeq() else -1L
     if (held == null && !keepCurrent) {
         val spare = cids.takePathPeer()
-        if (spare != null) k.peerCid = spare else k.waitsForPeerCid = true
+        if (spare != null) {
+            k.peerCid = spare
+        } else {
+            k.waitsForPeerCid = true
+            linkCurrentId(leftDcidSeq) // the active path's ID changes with the switch below; the kept one went where the client used this
+        }
+    } else if (keepCurrent) {
+        linkCurrentId(k.lastRxDcidSeq)
     }
     if (k.state == PathState.Validating && k.validatedAt != TimeMark.NEVER) {
         // a re-validation under way: it goes on where it can send; on a path that waits for an ID it starts again once it can
@@ -1073,12 +1085,35 @@ private fun ConnectionCore.canSendOnAfter(
  * source address with the same Destination Connection ID field value, in which case it MAY continue to use the current connection ID
  * with the new remote address while still sending from the same local address." True only when the client's packets on [q] showed
  * the ID of ours it uses on [ref]'s path ([Path.peerDcidKnown] and not [Path.peerChangedDcid]: unknown is not "the same") and [q]
- * sends from [ref]'s socket and local address ("MUST NOT reuse a connection ID when sending from more than one local address").
+ * sends from [ref]'s socket and local address ("MUST NOT reuse a connection ID when sending from more than one local address"); once
+ * the current ID was linked to an ID of the client's ([linkCurrentId]), [q]'s packets must carry that one.
  */
 private fun ConnectionCore.mayKeepCurrentId(
     q: Path,
     ref: Path,
-): Boolean = role == TlsRole.Server && q.socket == ref.socket && sameLocal(q.local, ref.local) && q.peerDcidKnown && !q.peerChangedDcid
+): Boolean =
+    role == TlsRole.Server && q.socket == ref.socket && sameLocal(q.local, ref.local) && q.peerDcidKnown && !q.peerChangedDcid &&
+        (cids.currentPeer?.linkedDcidSeq ?: -1).let { it == -1 || q.lastRxDcidSeq == it.toLong() }
+
+/**
+ * Server: the current ID goes to a client address other than the one it was used toward, on the strength of the client's packets
+ * there carrying our ID [seq] (section 9.5's MAY, [mayKeepCurrentId]), or a revert keeps it while it waits for another one, with
+ * [seq] the ID the client used where the current one went. From then on, while it stays current, it follows the client only to
+ * addresses whose packets carry [seq]: the active path's ID may change afterwards (the client changes to another ID of ours there, or
+ * an older packet from another of its addresses arrives late), and an address with that other ID is no rebinding of every address
+ * the current ID went to, so it would link them. The first link of an ID fixes it.
+ */
+private fun ConnectionCore.linkCurrentId(seq: Long) {
+    val cur = cids.currentPeer ?: return
+    if (cur.linkedDcidSeq != -1) return
+    cur.linkedDcidSeq = if (seq in 0..Int.MAX_VALUE) seq.toInt() else -2
+}
+
+/** The ID of ours the client used where the current ID went: the one a link fixed ([linkCurrentId]), else the active path's. */
+private fun ConnectionCore.currentIdClientSeq(): Long {
+    val linked = cids.currentPeer?.linkedDcidSeq ?: -1
+    return if (linked == -1) activeDcidSeq else linked.toLong().coerceAtLeast(-1L)
+}
 
 /**
  * PATH_CHALLENGE from [from]: answered once, back on the network path it came by (RFC 9000 section 8.2.2), from the local address it
@@ -1306,6 +1341,12 @@ private fun ConnectionCore.applyHandshakeMove(
         return
     }
     val old = p.remote
+    // the current ID now goes to the new address as well as (the candidate) the one left: linked to the ID of ours the client used
+    // at both, the first one (sequence 0, which its long headers carry, or the original Destination Connection ID it chose, which
+    // stands for it: RFC 9000 section 5.1.1; its 1-RTT packets, the only ones that can show a later ID, wait for the handshake to
+    // complete, RFC 9001 section 5.7), so after the handshake it follows the client further only where its packets still carry that
+    // one (section 9.5). Always 0, not the sequence of the packet's DCID: the original DCID has none of its own
+    linkCurrentId(0L)
     val k = handshakeCandidate?.takeIf { it.isRemote(from) }
     if (fallback == null) {
         // a further move before the first is validated keeps the first one's address and deadline
@@ -1512,6 +1553,19 @@ internal fun ConnectionCore.revertHandshakeMove(fallback: HandshakeFallback) {
     handshakeMovesFrozen = true
     // the handshake completed and, when the path moved, the whole flight had gone to the old address only: the client read it there
     if (state != io.kuicksilver.quic.ConnectionState.Handshaking && fallback.flightOnlyThere) fallback.reached = true
+    // the client's 1-RTT packets took the connection to a path of its own at the address the move left and back (a copy race after
+    // the handshake): that path holds the address, and packets find their path by socket and address (Paths.byRemote), so [p] does
+    // not take it too. The revert goes to that path as to the last validated peer address when the client was reached there (section
+    // 9.3.2); otherwise no address is validated to go back to, and the validations of both paths under way decide
+    val holder = paths.all.firstOrNull { it !== p && !it.handshakeCandidate && it.socket == p.socket && fallback.isAddress(it.remote) }
+    if (holder != null) {
+        if (fallback.validated || fallback.reached || fallback.addressValidated) {
+            revertTo(p, holder)
+            if (holder.validatedAt == TimeMark.NEVER) holder.validatedAt = if (fallback.validated) fallback.validatedAt else now
+        }
+        dropHandshakeCandidate()
+        return
+    }
     restoreHandshakeAddress(fallback, resendAtOnce = true, reverting = true)
     dropHandshakeCandidate()
 }
@@ -1680,6 +1734,7 @@ private fun ConnectionCore.openHandshakeMirror(from: InetSocketAddress) {
     handshakeRebindFrom = p.remote
     handshakeRebindTo = from
     k.handshakeCandidate = true
+    linkCurrentId(0L) // the flight goes to [from] with the current ID too, as on a handshake-time move (applyHandshakeMove)
     k.amplification.onReceived((handshakeCredit?.takeIf { it.from == from }?.bytes ?: 0L).toInt())
     handshakeCredit = null
     handshakeCandidate = k

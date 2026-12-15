@@ -6,6 +6,7 @@ import io.ktor.network.sockets.InetSocketAddress
 import io.kuicksilver.annotations.DelicateKuicksilverApi
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.native.PacketBuffer
 import io.kuicksilver.native.of
 import io.kuicksilver.native.toByteArray
 import io.kuicksilver.quic.ConnectionCore
@@ -1090,6 +1091,420 @@ class PathGapsTest {
                 } else {
                     assertFalse(x.waitsForPeerCid, "x showed the sequence the client uses where $id goes")
                     assertEquals(id, s.remoteCid)
+                }
+            }
+        }
+    }
+
+    /**
+     * RFC 9000 section 9.5: the current ID followed a NAT rebinding to a second client address because the client's packets there
+     * carried the ID of ours it used at the first (sequence 0). A packet there with another ID of ours (sequence 1: the client changed
+     * to it, or an older packet from another of its addresses arrived late) makes sequence 1 the active path's, but the current ID
+     * also went to the first address, where the client never used sequence 1: a third address with sequence 1 is no rebinding of every
+     * address the ID went to, and sending it there would link the first and the third. With no spare ID the connection stays. Before
+     * the ID went to a second address the client's change to sequence 1 is followed as before.
+     */
+    @Test fun negative_anIdThatWentToTwoAddressesFollowsOnlyTheClientIdTheyShare() {
+        for (case in listOf("linked-changed", "linked-late", "single-changed")) {
+            val p = EndpointPair()
+            p.use { _ ->
+                val s = serverOf(p)
+                val f = s.paths.active
+                s.activeDcidSeq = 0
+                f.lastRxDcidSeq = 0
+                leaveSpares(s, 0)
+                val id = s.remoteCid
+                var pn = s.largestNonProbingPn + 10
+                var on = f
+                if (case != "single-changed") {
+                    val b = InetSocketAddress("10.0.0.8", 40008)
+                    s.rxDcidSeq = 0
+                    s.onPathPacket(f.socket, b, pn, nonProbing = true, datagramBytes = 1200)
+                    on = assertNotNull(s.paths.byRemote(f.socket, b))
+                    assertSame(on, s.paths.active, "a NAT rebinding: the current ID follows (section 9.5's MAY)")
+                    assertEquals(id, s.remoteCid)
+                }
+                s.rxDcidSeq = 1
+                val second = if (case == "linked-late") pn - 1 else pn + 1
+                s.onPathPacket(on.socket, on.remote, second, nonProbing = false, datagramBytes = 1200)
+                assertEquals(1, s.activeDcidSeq)
+                pn += 2
+                val n = InetSocketAddress("10.0.0.9", 40009)
+                s.rxDcidSeq = 1
+                s.onPathPacket(on.socket, n, pn, nonProbing = true, datagramBytes = 1200)
+                val np = assertNotNull(s.paths.byRemote(on.socket, n))
+                if (case == "single-changed") {
+                    assertSame(np, s.paths.active, "the ID went to one address only, where the client changed to sequence 1")
+                    assertEquals(id, s.remoteCid)
+                } else {
+                    assertSame(on, s.paths.active, "$id also went to ${f.remote}, where the client used sequence 0 only")
+                    assertNull(s.dcidFor(np))
+                }
+            }
+        }
+    }
+
+    /**
+     * RFC 9000 section 9.5's MAY stays usable once the current ID is linked to the client's ID: a NAT rebinding back and forth between
+     * two addresses with that ID is followed every time, with the same current ID and no spare ID needed.
+     */
+    @Test fun negative_aLinkedIdFollowsRebindingsBackAndForthWithTheSameClientId() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = serverOf(p)
+            val f = s.paths.active
+            s.activeDcidSeq = 0
+            f.lastRxDcidSeq = 0
+            leaveSpares(s, 0)
+            val id = s.remoteCid
+            val b = InetSocketAddress("10.0.0.8", 40008)
+            var pn = s.largestNonProbingPn + 10
+            for (to in listOf(b, f.remote, b, f.remote)) {
+                s.rxDcidSeq = 0
+                s.onPathPacket(f.socket, to, pn++, nonProbing = true, datagramBytes = 1200)
+                assertTrue(s.paths.active.isRemote(to), "the rebinding to $to is followed")
+                assertEquals(id, s.remoteCid)
+            }
+            assertEquals(0, s.cids.currentPeer?.linkedDcidSeq)
+        }
+    }
+
+    /**
+     * The link belongs to the ID it was made for: once the client's NEW_CONNECTION_ID retires the linked ID (Retire Prior To), the new
+     * current ID went only to the active path's address, so a rebinding with the ID the client now uses there may take it (RFC 9000
+     * section 9.5's MAY, relative to the active path again).
+     */
+    @Test fun negative_aRetiredLinkedIdLeavesNoLinkOnTheNextId() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = serverOf(p)
+            val f = s.paths.active
+            s.activeDcidSeq = 0
+            f.lastRxDcidSeq = 0
+            leaveSpares(s, 0)
+            val b = InetSocketAddress("10.0.0.8", 40008)
+            var pn = s.largestNonProbingPn + 10
+            s.rxDcidSeq = 0
+            s.onPathPacket(f.socket, b, pn++, nonProbing = true, datagramBytes = 1200)
+            val pb = assertNotNull(s.paths.byRemote(f.socket, b))
+            assertSame(pb, s.paths.active)
+            s.rxDcidSeq = 1
+            s.onPathPacket(pb.socket, b, pn++, nonProbing = true, datagramBytes = 1200)
+            val frame = PacketBuffer.of(ByteArray(8) { 0x66 } + ByteArray(16) { 0x44 })
+            try {
+                s.onNewConnectionId(40, 40, frame, 0, 8, 8)
+            } finally {
+                frame.close()
+            }
+            val fresh = s.remoteCid
+            assertTrue(fresh.toByteArray().all { it == 0x66.toByte() }, "the retired ID was replaced")
+            val n = InetSocketAddress("10.0.0.9", 40009)
+            s.rxDcidSeq = 1
+            s.onPathPacket(pb.socket, n, pn, nonProbing = true, datagramBytes = 1200)
+            val np = assertNotNull(s.paths.byRemote(pb.socket, n))
+            assertSame(np, s.paths.active, "$fresh went to $b only, where the client uses sequence 1")
+            assertEquals(fresh, s.remoteCid)
+        }
+    }
+
+    /**
+     * RFC 9000 sections 9.3.2 and 9.5: a revert waits for an ID on a path whose client used another ID of ours (sequence 1) than on
+     * the failed path (sequence 0); the current ID went only to the failed path's address and nothing left with it toward the reverted
+     * path. When the connection moves on from there, that ID goes nowhere new: the path left does not take it for its revalidation
+     * (section 9.3.3), and a client address whose packets carry the reverted path's ID (sequence 1) does not take it either.
+     */
+    @Test fun negative_aSwitchAwayFromARevertWaitingForAnIdTakesThatIdNowhere() {
+        for (ownId in listOf(true, false)) {
+            val p = EndpointPair()
+            p.use { _ ->
+                val s = serverOf(p)
+                val failed = s.paths.active
+                s.activeDcidSeq = 0
+                failed.lastRxDcidSeq = 0
+                val a = InetSocketAddress("10.0.0.8", 40008)
+                addValidated(s, io.kuicksilver.quic.PREFERRED_SOCKET, a) // not a fallback before the move (section 9.6.2): a revert
+                val k = s.paths.add(failed.socket, a, s.config.congestionController(), s.config.newPathInitialRtt, evict = false)!!
+                k.local = failed.local
+                k.state = PathState.Failed
+                s.rxDcidSeq = 1
+                s.onPathChallenge(3, k.socket, a, 1200) // the client's probe from there, with sequence 1
+                assertTrue(k.peerDcidKnown && k.peerChangedDcid)
+                val n = InetSocketAddress("10.0.0.9", 40009)
+                val q = s.paths.add(failed.socket, n, s.config.congestionController(), s.config.newPathInitialRtt, evict = false)!!
+                q.local = failed.local
+                if (ownId) q.peerCid = assertNotNull(s.cids.takePathPeer()) // the client probed it: it keeps the ID it was probed with
+                leaveSpares(s, 0)
+                val id = s.remoteCid
+                s.onPathFailed(failed)
+                assertSame(k, s.paths.active, "the revert")
+                assertTrue(k.waitsForPeerCid, "$id went where the client used sequence 0")
+                s.rxDcidSeq = 1
+                s.onPathPacket(q.socket, n, s.largestNonProbingPn + 1, nonProbing = true, datagramBytes = 1200)
+                if (ownId) {
+                    assertSame(q, s.paths.active, "a migration to a path with an ID of its own")
+                    assertTrue(s.remoteCid != id)
+                    val kId = s.dcidFor(k)
+                    assertTrue(kId != id, "$id never went to $a: the revalidation there does not take it")
+                } else {
+                    assertSame(k, s.paths.active, "$id never went where the client used sequence 1")
+                    assertNull(s.dcidFor(q))
+                }
+                p.batch.clear()
+                val sent = s.poll(p.batch, p.now)
+                for (i in 0 until sent) {
+                    val b = p.batch.buffer(i)
+                    val idBytes = id.toByteArray()
+                    assertFalse((idBytes.indices).all { b[1 + it] == idBytes[it] }, "nothing leaves with $id any more")
+                }
+            }
+        }
+    }
+
+    /**
+     * RFC 9000 sections 9.3.2 and 9.5: a revert to a path whose client used the failed path's ID of ours (sequence 0), validated
+     * before and being validated again, keeps the current ID (the MAY), so that ID went to both addresses. When the client then changes to sequence 1 on the path reverted to, a rebinding
+     * whose packets carry sequence 1 does not take it: the client never used sequence 1 at the failed path's address.
+     */
+    @Test fun negative_aRevertThatKeptTheCurrentIdFollowsOnlyTheIdBothAddressesShowed() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = serverOf(p)
+            val failed = s.paths.active
+            s.activeDcidSeq = 0
+            failed.lastRxDcidSeq = 0
+            val x = addValidated(s, failed.socket, InetSocketAddress("10.0.0.7", 40007))
+            x.local = failed.local
+            var pn = s.largestNonProbingPn + 10
+            s.rxDcidSeq = 0
+            s.onPathPacket(x.socket, x.remote, pn++, nonProbing = false, datagramBytes = 1200) // a probing packet from x, sequence 0
+            assertTrue(x.peerDcidKnown && !x.peerChangedDcid)
+            // validated before, its revalidation (section 9.3.3) not sent yet: no fallback as it is, the revert's last validated address
+            x.state = PathState.Validating
+            leaveSpares(s, 0)
+            val id = s.remoteCid
+            assertEquals(-1, s.cids.currentPeer?.linkedDcidSeq, "nothing went to x with $id yet")
+            val reverts = s.pathRevertsForTest
+            s.onPathFailed(failed)
+            assertSame(x, s.paths.active, "the revert")
+            assertEquals(reverts + 1, s.pathRevertsForTest)
+            assertFalse(x.waitsForPeerCid, "the client used sequence 0 at both: $id is kept (section 9.5's MAY)")
+            assertEquals(id, s.remoteCid)
+            s.rxDcidSeq = 1
+            s.onPathPacket(x.socket, x.remote, pn++, nonProbing = false, datagramBytes = 1200)
+            assertEquals(1, s.activeDcidSeq)
+            val n = InetSocketAddress("10.0.0.9", 40009)
+            s.rxDcidSeq = 1
+            s.onPathPacket(x.socket, n, pn, nonProbing = true, datagramBytes = 1200)
+            val np = assertNotNull(s.paths.byRemote(x.socket, n))
+            assertSame(x, s.paths.active, "$id also went to ${failed.remote}, where the client used sequence 0 only")
+            assertNull(s.dcidFor(np))
+        }
+    }
+
+    /**
+     * RFC 9000 sections 9.3.2 and 9.5: the current ID followed a NAT rebinding with the client's sequence 0, the client then changed to
+     * sequence 1 there, and that path failed. The revert to a path whose client showed sequence 1 waits for an ID: what ends the wait
+     * is a packet there with the ID the client used at every address the current ID went to (sequence 0), not the active path's latest
+     * (sequence 1, never used at the first address).
+     */
+    @Test fun negative_aRevertWaitingAfterALinkEndsOnlyWithTheLinkedClientId() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = serverOf(p)
+            val f = s.paths.active
+            s.activeDcidSeq = 0
+            f.lastRxDcidSeq = 0
+            leaveSpares(s, 0)
+            val id = s.remoteCid
+            var pn = s.largestNonProbingPn + 10
+            val b = InetSocketAddress("10.0.0.8", 40008)
+            s.rxDcidSeq = 0
+            s.onPathPacket(f.socket, b, pn++, nonProbing = true, datagramBytes = 1200)
+            val pb = assertNotNull(s.paths.byRemote(f.socket, b))
+            assertSame(pb, s.paths.active)
+            assertEquals(id, s.remoteCid)
+            s.rxDcidSeq = 1
+            s.onPathPacket(pb.socket, b, pn++, nonProbing = false, datagramBytes = 1200)
+            assertEquals(1, s.activeDcidSeq)
+            s.paths.remove(f) // given up: the revert below goes to k
+            val a = InetSocketAddress("10.0.0.7", 40007)
+            val k = addValidated(s, pb.socket, a)
+            k.local = pb.local
+            s.rxDcidSeq = 1
+            s.onPathChallenge(7, k.socket, a, 1200) // the client's probe from there, with sequence 1
+            s.onPathFailed(pb)
+            assertSame(k, s.paths.active, "the revert")
+            assertTrue(k.waitsForPeerCid, "$id went to ${f.remote}, where the client used sequence 0 only")
+            s.rxDcidSeq = 1
+            s.onPathPacket(k.socket, a, pn++, nonProbing = false, datagramBytes = 1200)
+            assertTrue(k.waitsForPeerCid, "sequence 1 never showed at ${f.remote}: the wait goes on")
+            p.batch.clear()
+            assertEquals(0, s.poll(p.batch, p.now), "nothing leaves toward $a")
+            s.rxDcidSeq = 0
+            s.onPathPacket(k.socket, a, pn, nonProbing = false, datagramBytes = 1200)
+            assertFalse(k.waitsForPeerCid, "sequence 0, as at every address $id went to: a rebinding (section 9.5's MAY)")
+            assertEquals(id, s.remoteCid)
+        }
+    }
+
+    /**
+     * RFC 9000 sections 9.3 and 9.5: which ID of ours the client uses on a path is what its highest-numbered packet there carried. An
+     * older packet the network delivered late with another ID (sequence 1, from before it changed to sequence 0) does not make
+     * sequence 1 the active path's, on the active path or another one: a new address whose packets carry sequence 1 does not take
+     * the current ID, and a path whose newest packet carried sequence 0 still may.
+     */
+    @Test fun negative_aLatePacketWithAnotherIdLeavesTheClientsIdAsItsNewestShowed() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = serverOf(p)
+            val a = s.paths.active
+            s.activeDcidSeq = 0
+            a.lastRxDcidSeq = 0
+            leaveSpares(s, 0)
+            val id = s.remoteCid
+            val pn = s.largestNonProbingPn + 10
+            s.rxDcidSeq = 1
+            s.rxDcidNewest = false
+            s.onPathPacket(a.socket, a.remote, pn - 5, nonProbing = false, datagramBytes = 1200)
+            assertEquals(0, s.activeDcidSeq, "an older packet: the client uses sequence 0 here")
+            val n = InetSocketAddress("10.0.0.9", 40009)
+            s.rxDcidSeq = 1
+            s.rxDcidNewest = true
+            s.onPathChallenge(9, a.socket, n, 1200)
+            val np = assertNotNull(s.paths.byRemote(a.socket, n))
+            assertNull(s.dcidFor(np), "the client never used sequence 1 where $id went")
+            val b = InetSocketAddress("10.0.0.8", 40008)
+            s.rxDcidSeq = 0
+            s.onPathChallenge(8, a.socket, b, 1200)
+            val pb = assertNotNull(s.paths.byRemote(a.socket, b))
+            s.rxDcidSeq = 1
+            s.rxDcidNewest = false
+            s.onPathPacket(a.socket, b, pn - 8, nonProbing = false, datagramBytes = 1200) // an older one from there, sequence 1
+            assertEquals(0, pb.lastRxDcidSeq, "b's newest packet carried sequence 0")
+            assertFalse(pb.peerChangedDcid)
+            s.rxDcidNewest = true
+        }
+    }
+
+    /**
+     * RFC 9000 section 9.5, "MUST NOT reuse a connection ID when sending from more than one local address": a revert to a path on
+     * another local address of ours waits for an ID, and the current ID, used only from the failed path's local address, is linked to
+     * no ID the client can show. A NAT rebinding on the reverted path's local address whose packets carry the ID its client used
+     * there does not take it, and nothing leaves toward the new address with it.
+     */
+    @Test fun negative_aRevertWaitingOnAnotherLocalAddressLinksTheIdToNone() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = serverOf(p)
+            val failed = s.paths.active
+            s.activeDcidSeq = 0
+            failed.lastRxDcidSeq = 0
+            val k = addValidated(s, failed.socket, InetSocketAddress("10.0.0.7", 40007))
+            k.local = InetSocketAddress("10.0.0.3", 443) // another address of ours on the same socket
+            var pn = s.largestNonProbingPn + 10
+            s.rxDcidSeq = 0
+            s.onPathPacket(k.socket, k.remote, pn++, nonProbing = false, datagramBytes = 1200) // a probing packet, sequence 0
+            assertEquals(0, k.lastRxDcidSeq)
+            leaveSpares(s, 0)
+            val id = s.remoteCid
+            val peer = assertNotNull(s.cids.currentPeer)
+            s.onPathFailed(failed)
+            assertSame(k, s.paths.active, "the revert")
+            assertTrue(k.waitsForPeerCid, "$id went from ${failed.local} only")
+            assertEquals(-2, peer.linkedDcidSeq, "linked to no ID the client can show")
+            val n = InetSocketAddress("10.0.0.9", 40009)
+            s.rxDcidSeq = k.lastRxDcidSeq
+            s.onPathPacket(k.socket, n, pn, nonProbing = true, datagramBytes = 1200)
+            val np = assertNotNull(s.paths.byRemote(k.socket, n))
+            assertEquals(k.local, np.local)
+            assertNull(s.dcidFor(np), "$id never left ${k.local}")
+            p.batch.clear()
+            s.poll(p.batch, p.now)
+            assertFalse(peer.sentTowards(AddressClass.ipKey(n), n.port), "nothing left with $id toward $n")
+        }
+    }
+
+    /**
+     * RFC 9000 sections 9.3 and 9.5 on a migration: a probing packet from a new address with a higher number came first (sequence 1),
+     * then the non-probing packet that moves the connection there, older, with another ID (sequence 0). The active path's ID is what
+     * the newest packet from there carried, the same on the path and for the connection.
+     */
+    @Test fun negative_aMigrationTakesTheClientIdOfTheNewestPacketFromThere() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = serverOf(p)
+            val a = s.paths.active
+            s.activeDcidSeq = 0
+            a.lastRxDcidSeq = 0
+            val n = InetSocketAddress("10.0.0.9", 40009)
+            val pn = s.largestNonProbingPn + 20
+            s.rxDcidSeq = 1
+            s.rxDcidNewest = true
+            s.onPathPacket(a.socket, n, pn, nonProbing = false, datagramBytes = 1200) // the probe, sequence 1
+            val np = assertNotNull(s.paths.byRemote(a.socket, n))
+            assertEquals(1, np.lastRxDcidSeq)
+            s.rxDcidSeq = 0
+            s.rxDcidNewest = false
+            s.onPathPacket(a.socket, n, pn - 5, nonProbing = true, datagramBytes = 1200)
+            s.rxDcidNewest = true
+            assertSame(np, s.paths.active, "the newest non-probing packet moves the connection")
+            assertEquals(1, s.activeDcidSeq, "the newest packet from there carried sequence 1")
+            assertEquals(s.activeDcidSeq, np.lastRxDcidSeq)
+        }
+    }
+
+    /**
+     * The client's 1-RTT packets themselves (RFC 9000 sections 9.3 and 9.5): the client moves from our first ID to the next one, and
+     * which one it uses is what its highest-numbered packet carried, however the network orders them. The newer packet first and the
+     * older one late leaves the newer one's ID, on the active path and on another path the older one comes from; in order, the newer
+     * one's ID too.
+     */
+    @Test fun negative_theClientsIdIsWhatItsHighestNumberedPacketCarried() {
+        for (case in listOf("late", "in-order", "late-elsewhere")) {
+            val p = EndpointPair()
+            p.use { _ ->
+                val c = p.connect()
+                assertTrue(p.confirmed(c))
+                repeat(5) { p.step() }
+                val s = p.server.connections().single()
+
+                fun ping(): ByteArray {
+                    assertTrue(c.requestPing())
+                    p.batch.clear()
+                    val sent = c.poll(p.batch, p.now)
+                    assertTrue(sent >= 1)
+                    return p.batch.buffer(sent - 1).toByteArray(p.batch.length(sent - 1))
+                }
+                val dA = ping()
+                val aSeq = assertNotNull(c.cids.currentPeer).seq
+                assertTrue(c.cids.rotatePeerCid(retireOld = false), "the server gave the client a spare ID")
+                c.remoteCid = c.cids.activePeerCid()
+                val dB = ping()
+                val bSeq = assertNotNull(c.cids.currentPeer).seq
+                assertTrue(bSeq != aSeq)
+                val o = InetSocketAddress("10.0.0.9", 40009)
+                when (case) {
+                    "late" -> {
+                        p.feedNoAdmit(p.server, dB, p.clientAddr)
+                        p.feedNoAdmit(p.server, dA, p.clientAddr)
+                    }
+
+                    "in-order" -> {
+                        p.feedNoAdmit(p.server, dA, p.clientAddr)
+                        p.feedNoAdmit(p.server, dB, p.clientAddr)
+                    }
+
+                    else -> {
+                        p.feedNoAdmit(p.server, dB, p.clientAddr)
+                        p.feedNoAdmit(p.server, dA, o)
+                    }
+                }
+                assertTrue(s.paths.active.isRemote(p.clientAddr))
+                assertEquals(bSeq, s.activeDcidSeq, case)
+                assertEquals(bSeq, s.paths.active.lastRxDcidSeq, case)
+                if (case == "late-elsewhere") {
+                    val q = assertNotNull(s.paths.byRemote(s.paths.active.socket, o))
+                    assertEquals(-1L, q.lastRxDcidSeq, "the older packet from $o shows no ID the client uses there")
                 }
             }
         }

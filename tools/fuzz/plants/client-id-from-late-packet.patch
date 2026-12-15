@@ -1,0 +1,22 @@
+diff --git a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ConnectionCore.paths.kt b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ConnectionCore.paths.kt
+--- a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ConnectionCore.paths.kt
++++ b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ConnectionCore.paths.kt
+@@ -398,8 +398,7 @@
+         // connection left, so the current ID may follow it there (RFC 9000 section 9.5: "it MAY continue to use the current
+         // connection ID with the new remote address while still sending from the same local address")
+         if (active.waitsForPeerCid && rxDcidSeq >= 0 && rxDcidSeq == active.waitDcidSeq) releasePeerCidWait(active, WaitRelease.SameId)
+-        // only the highest-numbered packet so far tells which ID the client uses here now ([ConnectionCore.rxDcidNewest])
+-        if (rxDcidSeq >= 0 && rxDcidNewest) {
++        if (rxDcidSeq >= 0) {
+             val changed = rxDcidSeq != activeDcidSeq
+             activeDcidSeq = rxDcidSeq
+             active.lastRxDcidSeq = rxDcidSeq
+@@ -645,7 +644,7 @@
+ 
+ /** Server: records whether the 1-RTT packet just received on [p] carries another of our IDs than the active path's packets. */
+ private fun ConnectionCore.notePeerDcid(p: Path) {
+-    if (p !== paths.active && rxDcidSeq >= 0 && rxDcidNewest) {
++    if (p !== paths.active && rxDcidSeq >= 0) {
+         p.lastRxDcidSeq = rxDcidSeq
+         // unknown on the active path (a fallback to a path whose packets showed none): not "the same"
+         p.peerDcidKnown = activeDcidSeq >= 0

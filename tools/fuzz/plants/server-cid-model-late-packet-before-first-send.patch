@@ -1,0 +1,12 @@
+diff --git a/kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/fuzz/ConnectionInvariants.kt b/kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/fuzz/ConnectionInvariants.kt
+--- a/kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/fuzz/ConnectionInvariants.kt
++++ b/kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/fuzz/ConnectionInvariants.kt
+@@ -444,7 +444,7 @@
+             serverCid(f)?.takeIf { f.bytes in clientDatagrams }?.let { ours ->
+                 oursFrom.getOrPut(f.from to f.to) { HashSet() } += ours
+                 val sent = clientDatagrams[f.bytes] ?: Long.MAX_VALUE // one not seen sent counts as the latest
+-                if (sent >= (lastOursFrom[f.from to f.to]?.first ?: -1L)) lastOursFrom[f.from to f.to] = sent to ours
++                lastOursFrom[f.from to f.to] = sent to ours
+                 // the client changed to another ID of ours where the server's latest ID goes: one more that may show there
+                 lastServerDcidTo[f.from to f.to]?.let { d -> serverDcidUses[d]?.get(f.from)?.add(ours) }
+             }

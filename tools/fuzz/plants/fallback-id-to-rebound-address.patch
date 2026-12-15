@@ -1,11 +1,11 @@
 diff --git a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ConnectionCore.paths.kt b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ConnectionCore.paths.kt
 --- a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ConnectionCore.paths.kt
 +++ b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ConnectionCore.paths.kt
-@@ -765,7 +765,6 @@ internal fun ConnectionCore.switchPath(
+@@ -765,7 +765,6 @@
      // fallback or revert of section 9.3.2), and every other path, the one left among them, compares with it: whether the client's
      // packets there carried another ID of ours than on this one (section 9.5), known only when both showed one. A comparison with the
      // path left would let a fallback path's ID follow the client to an address where it used the left path's ID, linking the two
 -    activeDcidSeq = p.lastRxDcidSeq
      compareWithActiveDcid()
-     old.waitsForPeerCid = false // a path that is not the active one sends with an ID of its own (dcidFor), or not at all
-     old.keptPeer = null
+     // a revert waiting for an ID sent nothing with the current one (section 9.3: "it will not be able to send anything on the new
+     // path until the peer provides one"): that ID went only toward the address the connection left before, never toward [old]'s

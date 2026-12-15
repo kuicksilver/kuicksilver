@@ -172,7 +172,7 @@ internal class ConnectionInvariants(
         socket: PathId,
     ) {
         val size = f.bytes.size
-        if (side == 0) clientDatagrams[f.bytes] = Unit
+        if (side == 0) clientDatagrams[f.bytes] = clientSent++
         if (c.state == ConnectionState.Draining) fail("${name(side)} sent a $size-byte datagram while draining (RFC 9000 section 10.2.2)")
         if (c.state == ConnectionState.Confirmed) confirmed[side] = true
         val path = pathFor(c, socket, f.to)
@@ -274,9 +274,10 @@ internal class ConnectionInvariants(
      * one that receives "packets from a new source address with the same Destination Connection ID ... MAY continue to use the current
      * connection ID with the new remote address while still sending from the same local address". The server may send the client's ID
      * [dcid] from [local] to a second client address only when a client datagram from there to [local] carried an ID of ours the client
-     * used from the first address while [dcid] was the server's latest ID there: the one it used when the server first sent [dcid] there,
-     * or one it changed to there before the server went on to another ID (the "same Destination Connection ID" as on the path [dcid]
-     * went to, which the client's own packets already link to the new address).
+     * used from the first address while [dcid] was the server's latest ID there: the one of the latest datagram it sent from there that
+     * arrived when the server first sent [dcid] there (not the latest to arrive: the packets of a new source address may carry an older
+     * ID of ours, from a datagram the network delivered late), or one it changed to there before the server went on to another ID (the
+     * "same Destination Connection ID" as on the path [dcid] went to, which the client's own packets already link to the new address).
      */
     private fun serverDestinations(
         dcid: String,
@@ -295,7 +296,7 @@ internal class ConnectionInvariants(
                 )
             }
         }
-        firsts[to] = LinkedHashSet<String>().also { set -> lastOursFrom[to to local]?.let { set += it } }
+        firsts[to] = LinkedHashSet<String>().also { set -> lastOursFrom[to to local]?.let { set += it.second } }
     }
 
     /**
@@ -327,11 +328,16 @@ internal class ConnectionInvariants(
      * The datagrams the client sent (arrays compare by identity), as forged ones a fuzz program injects from the client's address (a
      * Stateless Reset, say) carry IDs the client never used.
      */
-    private val clientDatagrams = WeakHashMap<ByteArray, Unit>()
+    private val clientDatagrams = WeakHashMap<ByteArray, Long>()
+    private var clientSent = 0L
 
-    /** The IDs of ours in client datagrams by (client address, server address), and the latest one. */
+    /**
+     * The IDs of ours in client datagrams by (client address, server address), and the one of the latest the client sent among them:
+     * a datagram the network delivers late (reordered, or from another of the client's addresses that a NAT rebinding merged with this
+     * one) does not show which ID the client uses there now.
+     */
     private val oursFrom = HashMap<Pair<InetSocketAddress, InetSocketAddress>, HashSet<String>>()
-    private val lastOursFrom = HashMap<Pair<InetSocketAddress, InetSocketAddress>, String>()
+    private val lastOursFrom = HashMap<Pair<InetSocketAddress, InetSocketAddress>, Pair<Long, String>>()
 
     /** RFC 9000 sections 8.1 and 9.3: three times what an unvalidated address sent, at most. */
     private fun amplification(
@@ -437,7 +443,8 @@ internal class ConnectionInvariants(
             receivedFrom[f.from] = (receivedFrom[f.from] ?: 0L) + size
             serverCid(f)?.takeIf { f.bytes in clientDatagrams }?.let { ours ->
                 oursFrom.getOrPut(f.from to f.to) { HashSet() } += ours
-                lastOursFrom[f.from to f.to] = ours
+                val sent = clientDatagrams[f.bytes] ?: Long.MAX_VALUE // one not seen sent counts as the latest
+                if (sent >= (lastOursFrom[f.from to f.to]?.first ?: -1L)) lastOursFrom[f.from to f.to] = sent to ours
                 // the client changed to another ID of ours where the server's latest ID goes: one more that may show there
                 lastServerDcidTo[f.from to f.to]?.let { d -> serverDcidUses[d]?.get(f.from)?.add(ours) }
             }

@@ -1,8 +1,11 @@
 # quic.connectionNull: <input> <SHA-256 of its bytes> <SHA-256 of the operations its program decodes> (16 hex digits each);
 # written by CommittedCorpusReplayTest with KUICKSILVER_FUZZ_FORMATS=record (docs/process.md)
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-challenge-record-unbounded	e3bfdf0373a85928	d429900585776416
+kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-client-id-from-late-packet	133929fad06493c5	f991db9c907d8aaa
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-empty-datagram-no-room	3a8ec6418efa192c	0636616d19ae13e4
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-fallback-id-to-rebound-address	b3a627391f473a65	81db09e2dc0cd0db
+kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-handshake-revert-onto-another-paths-address	f89bcaa8f543c17e	3751179fe5106f91
+kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-linked-id-follows-a-changed-client-id	6dbe0ef01525b955	339a50c9dd0ec40f
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-losses-of-many-controllers	821666a57687425f	8dff723bb2fa5cd8
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-path-responses-queued-at-close	8ffda3177c9cc362	667491558fe5a597
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-preferred-fallback-before-move	2bd3c0f8a099f72e	ed84e5afebfcc5b7
@@ -11,6 +14,8 @@ kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTe
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-reset-final-size-beyond-window	864bbe63d7984a55	9713c0e6bd02b888
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-retired-cids-unbounded	efb1081bc9ef2e74	2affdd6bc3eea704
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-server-cid-model-forged-datagram	06ed42799a882bda	d6b0a066f56db28a
+kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-server-cid-model-late-packet-before-first-send	4acb9427e4af6748	25620d97bb5f8434
+kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-waiting-revert-probed-with-the-kept-id	f1791b9b52a866a3	ec0a9763a67596c2
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/seed-crypto-past-sealed-handshake	a84f6a923fcbbcb6	77faf9bf72be4900
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/seed-crypto-past-sealed-initial	ced6c0627111a2e6	346db19366efc480
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/seed-frame-ack-to-client	ee24aafed8ea965a	36840ae91674d1ac
