@@ -9,7 +9,8 @@
 # `response.close()` in the server's HTTP/1.1 pipeline (not in another file), a flush of tls.output, `inner` in the
 # pipeline and `scope.output` in TcpListener (not `inner` elsewhere); a second site in a judged function; a site
 # moved to another function (and the old entry is stale); an entry without a reason, with an unknown call or verdict, a
-# count of 0, or twice for one function and call. A JVM main set counts.
+# count of 0, without a well-formed code hash, or twice for one function and call; an edit to the code of a judged
+# function (a comment, whitespace, a string's text or code outside it changes nothing). A JVM main set counts.
 # Usage: transport-closes-test.sh
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -114,8 +115,24 @@ case_ 1 "output.flush() in the HTTP/2 runtime" "$h/H2Runtime.kt:2 | flush in wri
 B='suspend fun f(rawOut: io.ktor.utils.io.ByteWriteChannel) {
     rawOut.flushAndClose()
 }'
-printf '%s | f | flushAndClose | 1 | after-writer | the writer was joined before\n' "$A" > "$r/tools/check/transport-closes.allow"
+# the judged code of f in B: its body, whitespace runs one space (computed here independently of the script)
+H=$(python3 -I -c 'import hashlib; print("sha256:" + hashlib.sha256(b"{ rawOut.flushAndClose() }").hexdigest()[:12])')
+printf '%s | f | flushAndClose | 1 | %s | after-writer | the writer was joined before\n' "$A" "$H" > "$r/tools/check/transport-closes.allow"
 case_ 0 "a judged site passes" "1 site(s), 1 judged, 0 finding(s)" "$A" "$B"
+case_ 0 "a comment and whitespace in the judged function change nothing" "1 site(s), 1 judged, 0 finding(s)" "$A" \
+'suspend fun f(rawOut: io.ktor.utils.io.ByteWriteChannel) {
+    // a comment the judgement does not depend on
+
+        rawOut.flushAndClose() /* and another */
+}'
+case_ 0 "code outside the judged function changes nothing" "1 site(s), 1 judged, 0 finding(s)" "$A" \
+"$B
+fun other() = 2"
+case_ 1 "negative: an edit to the judged function fails until it is judged again" "| flushAndClose in f | the code changed since tools/check/transport-closes.allow:1 judged it ($H, now sha256:" "$A" \
+'suspend fun f(rawOut: io.ktor.utils.io.ByteWriteChannel) {
+    launch { rawOut.writeByte(0) }
+    rawOut.flushAndClose()
+}'
 case_ 1 "a second site in a judged function" "$A:3 | flushAndClose in f | 2 sites (lines 2, 3), tools/check/transport-closes.allow:1 judged 1" "$A" \
 'suspend fun f(rawOut: io.ktor.utils.io.ByteWriteChannel) {
     rawOut.flushAndClose()
@@ -133,11 +150,13 @@ bad_entry() { # <what> <pattern> <entry>
   printf '%s\n' "$3" > "$r/tools/check/transport-closes.allow"
   case_ 1 "$1" "$2" "$A" "$B"
 }
-bad_entry "an entry without a reason" "| allow | the entry needs" "$A | f | flushAndClose | 1 | after-writer |"
-bad_entry "an entry with an unknown verdict" "verdict 'fine' is none of" "$A | f | flushAndClose | 1 | fine | the writer was joined before"
-bad_entry "an entry with an unknown call" "call 'shutdown' is none of" "$A | f | shutdown | 1 | after-writer | the writer was joined before"
-bad_entry "an entry with a count of 0" "| allow | the entry needs" "$A | f | flushAndClose | 0 | after-writer | the writer was joined before"
-printf '%s | f | flushAndClose | 1 | after-writer | the writer was joined before\n%s | f | flushAndClose | 1 | drain-lock | the same site judged a second time\n' "$A" "$A" > "$r/tools/check/transport-closes.allow"
+bad_entry "an entry without a reason" "| allow | the entry needs" "$A | f | flushAndClose | 1 | $H | after-writer |"
+bad_entry "an entry with an unknown verdict" "verdict 'fine' is none of" "$A | f | flushAndClose | 1 | $H | fine | the writer was joined before"
+bad_entry "an entry with an unknown call" "call 'shutdown' is none of" "$A | f | shutdown | 1 | $H | after-writer | the writer was joined before"
+bad_entry "an entry with a count of 0" "| allow | the entry needs" "$A | f | flushAndClose | 0 | $H | after-writer | the writer was joined before"
+bad_entry "an entry without the code hash (the old form)" "| allow | the entry needs" "$A | f | flushAndClose | 1 | after-writer | the writer was joined before"
+bad_entry "an entry with a malformed code hash" "| allow | the entry needs" "$A | f | flushAndClose | 1 | sha256:XYZ | after-writer | the writer was joined before"
+printf '%s | f | flushAndClose | 1 | %s | after-writer | the writer was joined before\n%s | f | flushAndClose | 1 | %s | drain-lock | the same site judged a second time\n' "$A" "$H" "$A" "$H" > "$r/tools/check/transport-closes.allow"
 case_ 1 "two entries for one function and call" "a second entry for $A | f | flushAndClose (the first at line 1)" "$A" "$B"
 rm "$r/tools/check/transport-closes.allow"
 case_ 1 "a JVM main set counts too" "kuicksilver-ktor-network/src/jvmCommonMain/kotlin/x/J.kt:2 | close in j |" "kuicksilver-ktor-network/src/jvmCommonMain/kotlin/x/J.kt" \

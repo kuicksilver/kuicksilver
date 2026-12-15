@@ -8,11 +8,14 @@ broke no test before (the HTTP/1.1 pipeline's wait for a request head against th
 the handler's end), and one outcome was wrong (a head that arrived as the server stopped was dropped). So each site has an
 entry in tools/check/select-races.allow:
 
-  <path> | <function> | <count> | <verdict> | <reason>
+  <path> | <function> | <count> | <code> | <verdict> | <reason>
 
 path and function: the file and the innermost named function around the select (a lambda counts as the function that
-holds it); count: the sites in that function (one more fails until it is judged and the count raised); reason: at least
-three words. A site: a `select { }` (or `selectUnbiased`, with type arguments, qualified or not) with at least two clauses
+holds it); count: the sites in that function (one more fails until it is judged and the count raised); code: `sha256:`
+and the first 12 hex digits of the SHA-256 of the judged code, so an edit to a judged function fails until it is judged
+again (the bodies of the functions of that name that hold a site, comments and string contents left out and every run of
+whitespace one space, each body once, in the order of the file; for `<top>`, the selects themselves; as in
+deadline-sites.py); the finding names the hash of the code as it is now; reason: at least three words. A site: a `select { }` (or `selectUnbiased`, with type arguments, qualified or not) with at least two clauses
 (`x.onAwait`, `onJoin`, `onReceive`, `onReceiveCatching`, `onSend`, `onTimeout(...)`), at least one of them on a Job or
 Deferred that the same function started with `launch` or `async` (`val x = launch`, `val x = scope.async(...)`, also
 through a labelled or constructed receiver: `this@f.async`, `CoroutineScope(ctx).launch`) before
@@ -27,8 +30,8 @@ Verdicts:
   both-alike   both outcomes end the same way (the next step reads the same state either way)
   tested-each  a test forces each outcome; the reason names at least two tests as Class.test, and each must exist in a
                test source set
-An entry naming a site that is gone (fewer sites than its count) is a finding too. Comments and string literals are left
-out. Not seen: a select whose clauses race work started in another function (a Job held in a field, a parameter), work
+An entry naming a site that is gone (fewer sites than its count) is a finding too, and so is an entry whose code hash is
+not the one of the code it judges. Comments and string literals are left out. Not seen: a select whose clauses race work started in another function (a Job held in a field, a parameter), work
 started otherwise than by launch or async (a CompletableDeferred completed by a callback, `produce`, `actor`), a started
 Job reached through another name (`val j = x`) or assigned to a `var` declared earlier (`job = launch { }`), and races
 that are not selects (two coroutines that both complete one Deferred).
@@ -78,7 +81,7 @@ def enclosing(bodies, pos):
 
 
 def sites_of(text):
-    """[(line, function, seam)] of one Kotlin source: the selects that race work the function started."""
+    """[(line, function, seam, judged code)] of one Kotlin source: the selects that race work the function started."""
     code = ks.blank(text)
     if "select" not in code:
         return []
@@ -107,7 +110,8 @@ def sites_of(text):
             if blk and SEAM.search(before[blk[0]:blk[1]]):
                 seam = True
         if clauses >= 2 and started:
-            out.append((code.count("\n", 0, m.start()) + 1, fname, seam))
+            piece = code[fn[1]:fn[2]] if fn else code[m.start():end]
+            out.append((code.count("\n", 0, m.start()) + 1, fname, seam, piece))
     return out
 
 
@@ -125,33 +129,40 @@ def test_names(root):
 
 def main(argv):
     root = os.path.abspath(argv[0] if argv else os.path.join(os.path.dirname(__file__), "..", ".."))
-    allow, findings, sites = {}, [], {}
+    allow, findings, sites, pieces = {}, [], {}, {}
     path = os.path.join(root, ALLOW)
     if os.path.exists(path):
         with open(path, encoding="utf-8") as fh:
             for i, line in enumerate(fh, 1):
                 if line.startswith("#") or not line.strip():
                     continue
-                parts = [p.strip() for p in line.rstrip("\n").split("|", 4)]
-                if len(parts) < 5 or not parts[2].isdigit() or int(parts[2]) < 1 or len(parts[4].split()) < 3:
-                    findings.append(f"{ALLOW}:{i} | allow | the entry needs `<path> | <function> | <count> | <verdict> | <reason>`")
+                parts = [p.strip() for p in line.rstrip("\n").split("|", 5)]
+                if len(parts) < 6 or not parts[2].isdigit() or int(parts[2]) < 1 or len(parts[5].split()) < 3 \
+                        or not re.fullmatch(r"sha256:[0-9a-f]{12}", parts[3]):
+                    findings.append(f"{ALLOW}:{i} | allow | the entry needs "
+                                    "`<path> | <function> | <count> | sha256:<12 hex> | <verdict> | <reason>`")
                     continue
-                if parts[3] not in VERDICTS:
-                    findings.append(f"{ALLOW}:{i} | allow | verdict '{parts[3]}' is none of {', '.join(VERDICTS)}")
+                if parts[4] not in VERDICTS:
+                    findings.append(f"{ALLOW}:{i} | allow | verdict '{parts[4]}' is none of {', '.join(VERDICTS)}")
                 key = (parts[0], parts[1])
                 if key in allow:
                     findings.append(f"{ALLOW}:{i} | allow | a second entry for {' | '.join(key)} (the first at line "
                                     f"{allow[key][2]}): one entry per function")
-                allow[key] = (int(parts[2]), parts[3], i, parts[4])
+                allow[key] = (int(parts[2]), parts[4], i, parts[5], parts[3])
     for f in ks.tracked(root):
         if not MAIN_KT.match(f):
             continue
-        for line, fn, seam in sites_of(ks.read(root, f)):
+        for line, fn, seam, piece in sites_of(ks.read(root, f)):
             sites.setdefault((f, fn), []).append((line, seam))
+            pieces.setdefault((f, fn), []).append(piece)
     tests = None
     for (f, fn), found in sorted(sites.items()):
-        n, verdict, at, reason = allow.get((f, fn), (0, None, None, ""))
+        n, verdict, at, reason, judged_code = allow.get((f, fn), (0, None, None, "", None))
         lines = [ln for ln, _ in found]
+        now = ks.code_hash(pieces[(f, fn)])
+        if n and judged_code != now:
+            findings.append(f"{f}:{lines[0]} | select in {fn} | the code changed since {ALLOW}:{at} judged it "
+                            f"({judged_code}, now {now}): judge its select(s) again and write {now}")
         if len(found) > n:
             if n:
                 findings.append(f"{f}:{lines[-1]} | select in {fn} | {len(found)} sites (lines {', '.join(map(str, lines))}), "
@@ -174,7 +185,7 @@ def main(argv):
             if len(named) < 2 or missing:
                 findings.append(f"{ALLOW}:{at} | tested-each | the reason names {len(named)} test(s) as Class.test"
                                 + (f", not found: {', '.join(missing)}" if missing else "") + "; it needs one per outcome")
-    for (f, fn), (n, _, at, _) in sorted(allow.items(), key=lambda x: x[1][2]):
+    for (f, fn), (n, _, at, _, _) in sorted(allow.items(), key=lambda x: x[1][2]):
         have = len(sites.get((f, fn), []))
         if have < n:
             findings.append(f"{ALLOW}:{at} | stale | {f} has {have} racing select(s) in {fn}, the entry judges {n}: lower the "
