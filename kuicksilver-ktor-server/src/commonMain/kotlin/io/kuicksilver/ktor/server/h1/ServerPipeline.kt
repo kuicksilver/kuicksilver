@@ -356,6 +356,9 @@ internal var continueInterimForTest: (suspend () -> Unit)? = null
 @kotlin.concurrent.Volatile
 internal var inputEndedForTest: ((failed: Boolean) -> Unit)? = null
 
+/** Test hook: runs as the HTTP/1.1 input watch starts, before it waits on the input (it may throw in the watch's place). */
+internal var inputWatchForTest: (suspend () -> Unit)? = null
+
 private val PipelineName = CoroutineName("kuicksilver-h1-pipeline")
 private val PipelineWriterName = CoroutineName("kuicksilver-h1-pipeline-writer")
 private val RequestHandlerName = CoroutineName("kuicksilver-h1-request")
@@ -672,16 +675,17 @@ internal fun CoroutineScope.startH1Pipeline(
                 val watch =
                     async(start = CoroutineStart.UNDISPATCHED) {
                         try {
+                            inputWatchForTest?.invoke()
                             if (input.awaitEndUnread()) null else InputEnd.Clean
-                        } catch (e: CancellationException) {
-                            throw e // the watch's own cancellation (the block won) is no failure of the input
-                        } catch (e: Exception) {
-                            // what the watch throws is the input channel's failure (it only waits on the channel): an
-                            // IOException (a reset on the JVM, a TLS truncation or alert), or on Kotlin/Native ktor's
-                            // PosixException, which is no IOException, for a reset of a cleartext connection. An Error
-                            // is no input's end and goes on
+                        } catch (e: Throwable) {
+                            if (e is Error) throw e
+                            // the watch's own cancellation (the block won) is no failure of the input
                             currentCoroutineContext().ensureActive()
-                            InputEnd.Failed(e)
+                            // the input's failure: an IOException (a reset, a TLS truncation or alert; ktor's channels
+                            // record a socket's failure as one on every platform), or a CancellationException seen while
+                            // the watch is still active, the channel's own close cause. Anything else is a bug, not a
+                            // client that is gone: it goes on and fails the connection
+                            if (e is IOException || e is CancellationException) InputEnd.Failed(e) else throw e
                         }
                     }
                 select {

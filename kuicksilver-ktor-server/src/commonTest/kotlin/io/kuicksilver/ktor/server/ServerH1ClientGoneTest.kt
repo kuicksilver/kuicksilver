@@ -57,6 +57,7 @@ class ServerH1ClientGoneTest {
 
     @AfterTest fun hooks() {
         io.kuicksilver.ktor.server.h1.inputEndedForTest = null
+        io.kuicksilver.ktor.server.h1.inputWatchForTest = null
     }
 
     /** What the event listener heard of the first call that is not `/ok`: its cause (null for a call that succeeded). */
@@ -366,7 +367,8 @@ class ServerH1ClientGoneTest {
      * A TLS client whose transport ends without close_notify (a FIN after the request, no alert): the session's
      * truncation (RFC 9846 section 6.1) is a failed input, not the client's half-close, so the unanswered handler is
      * cancelled with the TLS failure as its cause. The client runs its session over its own TCP channels, so it can end
-     * the transport behind the session's back.
+     * the transport behind the session's back. It pins the documented behaviour only: it stays green with the watch's
+     * catch of a failed input removed, so it is no proof of that catch.
      */
     @Test fun negative_aTlsTruncationCancelsAnUnansweredHandler() =
         serverTest {
@@ -402,6 +404,41 @@ class ServerH1ClientGoneTest {
                 } finally {
                     session.cancel()
                     selector.close()
+                }
+            }
+        }
+
+    /**
+     * A watch that fails for another reason than the input (a bug: here an IllegalStateException the hook throws in the
+     * watch's place) is no client that went away: it is not taken for one (no "client is gone" cancellation of the
+     * handlers, no `ClientConnectionLost`), it fails the connection with its own cause.
+     */
+    @Test fun negative_aWatchFailureThatIsNoInputFailureIsNotAGoneClient() =
+        serverTest {
+            val idle = Idle()
+            val bug = IllegalStateException("not the input")
+            io.kuicksilver.ktor.server.h1.inputWatchForTest = {
+                io.kuicksilver.ktor.server.h1.inputWatchForTest = null
+                throw bug
+            }
+            server(tls = false, Ended(), { routing { get("/idle") { idle.run() } } }) { port ->
+                val c = Conn.open(port, tls = false)
+                try {
+                    c.send("GET /idle HTTP/1.1\r\nHost: server.test\r\n\r\n")
+                    withTimeout(10.seconds) { idle.started.await() }
+                    val cancelled = withTimeout(10.seconds) { idle.cancelled.await() }
+                    val chain = generateSequence<Throwable>(cancelled) { it.cause }.toList()
+                    assertTrue(bug in chain, "the connection fails with the watch's own cause: $chain")
+                    assertTrue(
+                        chain.none {
+                            it.message.orEmpty().startsWith(
+                                "the client is gone",
+                            ) || it::class.simpleName == "ClientConnectionLost"
+                        },
+                        "not taken for a client that went away: $chain",
+                    )
+                } finally {
+                    c.close()
                 }
             }
         }
