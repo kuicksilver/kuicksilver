@@ -84,18 +84,21 @@ class ServerEveryInterfaceTest {
             }
         }
 
-    /** Whether this host has an IPv6 loopback to bind (TCP and UDP on `::1`), asked of the platform's own sockets. */
-    private fun ipv6LoopbackAvailable(): Boolean =
+    /**
+     * Whether this host has an IPv6 loopback to bind (a TCP listener on `::1`, and with [udp] a UDP socket too, for a test
+     * that serves HTTP/3), asked of the platform's own sockets.
+     */
+    private fun ipv6LoopbackAvailable(udp: Boolean = true): Boolean =
         io.kuicksilver.ktor.server
-            .ipv6LoopbackAvailable(udp = true)
+            .ipv6LoopbackAvailable(udp = udp)
 
     /**
      * After a test's IPv4 part: on a host without an IPv6 loopback (the platform's own probe, never the engine's
      * `ipv6Bindable()`, whose answer is the subject) the IPv6 part did not run, and the test is reported skipped rather
      * than passed. Gating on the engine's own answer let an engine that stopped binding `::` pass with IPv4 alone.
      */
-    private fun skipWithoutIpv6() {
-        if (!ipv6LoopbackAvailable()) {
+    private fun skipWithoutIpv6(udp: Boolean = true) {
+        if (!ipv6LoopbackAvailable(udp)) {
             io.kuicksilver.ktor.server.contract
                 .skipTest("no IPv6 loopback on this host: the IPv6 part did not run")
         }
@@ -144,14 +147,14 @@ class ServerEveryInterfaceTest {
                 plainConnector { port = 0 }
                 http3 { enabled = false }
             }) { port, token ->
-                val hosts = if (ipv6LoopbackAvailable()) listOf("127.0.0.1", "[::1]") else listOf("127.0.0.1")
+                val hosts = if (ipv6LoopbackAvailable(udp = false)) listOf("127.0.0.1", "[::1]") else listOf("127.0.0.1")
                 for (host in hosts) {
                     client(null).use { c ->
                         assertEquals("HTTP/1.1", body(c.get("http://$host:$port/").bodyAsText(), token), host)
                     }
                 }
             }
-            skipWithoutIpv6()
+            skipWithoutIpv6(udp = false)
         }
 
     /**
@@ -195,12 +198,12 @@ class ServerEveryInterfaceTest {
                         listOf("127.0.0.1", "127.0.0.1", "127.0.0.1", "127.0.0.1"),
                         addresses(c, "http://127.0.0.1:$port/addresses", token),
                     )
-                    if (ipv6LoopbackAvailable()) {
+                    if (ipv6LoopbackAvailable(udp = false)) {
                         assertEquals(listOf("::1", "::1", "::1", "::1"), addresses(c, "http://[::1]:$port/addresses", token))
                     }
                 }
             }
-            skipWithoutIpv6()
+            skipWithoutIpv6(udp = false)
         }
 
     /** `remoteHost remoteAddress localHost localAddress` of a call to [url], checked to come from this server ([token]). */
