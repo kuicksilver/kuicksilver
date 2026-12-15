@@ -52,6 +52,15 @@ class LossDetectionTest {
         var frameStarts = 0
         val ecnPaths = ArrayList<String>()
         var rttSamples = 0
+        var holdsRoom = false
+        var idles = 0
+
+        override fun holdsIdleRoom(): Boolean = holdsRoom
+
+        override fun onIdle() {
+            idles++
+            holdsRoom = false
+        }
 
         override fun onAckFrameStart() {
             frameStarts++
@@ -506,6 +515,82 @@ class LossDetectionTest {
         val acked = at + 10.milliseconds
         ld.onAck(SpaceId.Application, ack(first to first + n - 1), acked)
         return acked
+    }
+
+    /**
+     * The room of the loss grouping and of ECN beyond the few paths scanned is made at the first loss (a connection that never
+     * lost a packet holds none) and given back once the space is idle, like the records ([settleIdle]): an idle connection holds
+     * no more than one that never lost anything, however many controllers its losses once had.
+     */
+    @Test fun theLossGroupingsRoomIsMadeOnDemandAndGivenBackWhenIdle() {
+        val (ld, l) = confirmed()
+        assertFalse(ld.groupRoomForTest, "nothing before the first loss")
+        val first = List(12) { io.kuicksilver.quic.NewReno() }
+        for (i in 0 until 12) send(ld, SpaceId.Application, i.toLong(), t0, pathId = i, cc = first[i])
+        for (pn in 12L..14L) send(ld, SpaceId.Application, pn, t0 + 1.milliseconds, pathId = pn.toInt())
+        val at = t0 + 50.milliseconds
+        ld.onAck(SpaceId.Application, ack(14L to 14L), at)
+        ld.onAck(SpaceId.Application, ack(12L to 14L), at + 1.milliseconds)
+        assertEquals(0, ld.storedPackets(SpaceId.Application))
+        assertTrue(ld.groupRoomForTest, "the losses of 12 controllers made room")
+        assertEquals<List<Pair<Any?, Int>>>(first.map { it to 1200 }, l.lossByCc, "each of them heard of its loss")
+        assertNotEquals(TimeMark.NEVER, ld.settleDeadline(), "an empty space holding that room waits to give it back")
+        assertEquals(4, ld.ecnRoomForTest, "ECN's scan has its slots")
+        while (ld.settleDeadline() != TimeMark.NEVER) ld.settleIdle(ld.settleDeadline())
+        assertFalse(ld.groupRoomForTest, "given back")
+        assertEquals(0, ld.ecnRoomForTest, "ECN's slots too")
+        // and made again for the next losses, which reach every controller as the first ones did
+        l.lossByCc.clear()
+        val second = List(12) { io.kuicksilver.quic.NewReno() }
+        for (i in 20 until 32) send(ld, SpaceId.Application, i.toLong(), at + 10.seconds, pathId = i, cc = second[i - 20])
+        for (pn in 32L..34L) send(ld, SpaceId.Application, pn, at + 10.seconds + 1.milliseconds)
+        ld.onAck(SpaceId.Application, ack(34L to 34L), at + 10.seconds + 50.milliseconds)
+        assertTrue(ld.groupRoomForTest)
+        assertEquals<List<Pair<Any?, Int>>>(second.map { it to 1200 }, l.lossByCc, "each of the second crowd heard of its loss")
+    }
+
+    /**
+     * The losses of a crowd of controllers in the Handshake space make the grouping's room; that space is then discarded (it
+     * never settles), and the Application space, empty since before, had nothing to wait for: the discard makes it wait, so the
+     * room still goes.
+     */
+    @Test fun theRoomOfADiscardedSpacesLossesGoesWhenTheApplicationSpaceSettles() {
+        val (ld, _) = ld()
+        assertEquals(TimeMark.NEVER, ld.settleDeadline())
+        for (i in 0 until 12) send(ld, SpaceId.Handshake, i.toLong(), t0, pathId = i, cc = io.kuicksilver.quic.NewReno())
+        for (pn in 12L..14L) send(ld, SpaceId.Handshake, pn, t0 + 1.milliseconds)
+        ld.onAck(SpaceId.Handshake, ack(14L to 14L), t0 + 50.milliseconds)
+        assertTrue(ld.groupRoomForTest, "the losses of 12 controllers made room")
+        assertNotEquals(0, ld.storedPackets(SpaceId.Handshake), "two packets left: the Handshake space is not empty")
+        assertEquals(TimeMark.NEVER, ld.settleDeadline())
+        ld.discard(SpaceId.Handshake, t0 + 60.milliseconds)
+        assertNotEquals(TimeMark.NEVER, ld.settleDeadline(), "the empty Application space waits to give the room back")
+        while (ld.settleDeadline() != TimeMark.NEVER) ld.settleIdle(ld.settleDeadline())
+        assertFalse(ld.groupRoomForTest, "given back")
+    }
+
+    /**
+     * A listener that keeps room for a crowd ([LossListener.holdsIdleRoom], the connection's for the controllers of one ACK
+     * frame) makes an empty space wait to settle even when loss detection itself holds nothing, and hears when it does
+     * ([LossListener.onIdle]); without it the same exchange sets no deadline.
+     */
+    @Test fun aListenerHoldingRoomIsToldWhenTheSpaceSettlesIdle() {
+        for (holds in listOf(false, true)) {
+            val (ld, l) = confirmed()
+            l.holdsRoom = holds
+            send(ld, SpaceId.Application, 0, t0)
+            ld.onAck(SpaceId.Application, ack(0L to 0L), t0 + 50.milliseconds)
+            assertEquals(0, ld.storedPackets(SpaceId.Application))
+            if (!holds) {
+                assertEquals(TimeMark.NEVER, ld.settleDeadline(), "nothing to give back, no deadline")
+                continue
+            }
+            assertNotEquals(TimeMark.NEVER, ld.settleDeadline(), "the listener's room makes the empty space wait")
+            assertEquals(0, l.idles)
+            while (ld.settleDeadline() != TimeMark.NEVER) ld.settleIdle(ld.settleDeadline())
+            assertEquals(1, l.idles, "told once")
+            assertFalse(l.holdsRoom)
+        }
     }
 
     /**
@@ -1211,6 +1296,53 @@ class LossDetectionTest {
         send(ld, SpaceId.Application, 0, t0)
         ld.onAck(SpaceId.Application, ack(0L to 0L), t0 + 100.milliseconds, arrivedAt = t0)
         assertEquals(Duration.ZERO, ld.rtt.latest, "sampled at the arrival time, not at processing")
+    }
+
+    /**
+     * More paths in one ACK frame than the few told apart by a scan: each still gets its own marked count, once. The walk goes
+     * down the packet numbers, so the paths are found in the order of their largest packets (0, 1, ..., 8: the first four by a
+     * scan, the fifth switches to a table); the older packets below, of the scanned paths among others, are counted after the
+     * switch, and every path's count differs, so a scanned path counted under another's index shows.
+     */
+    @Test fun ecnVerdictOfManyPathsInOneFrameCountsEachPath() {
+        val (ld, l) = ld()
+        ld.handshakeConfirmed = true
+        val totals = intArrayOf(9, 7, 5, 3, 1, 2, 4, 6, 8)
+        var pn = 0L
+        for (p in 0 until 9) repeat(totals[p] - 1) { send(ld, SpaceId.Application, pn++, t0, marked = true, pathId = p) }
+        for (p in 8 downTo 0) send(ld, SpaceId.Application, pn++, t0, marked = true, pathId = p)
+        ld.onAck(SpaceId.Application, ack(0L to pn - 1, ecn = longArrayOf(pn, 0, 0)), t0 + 50.milliseconds)
+        assertEquals((0 until 9).map { "$it:${totals[it]}" }, l.ecnPaths, "in the order found, each with its own count")
+        // the next frame of the same paths finds them in the opposite order: the table kept from the first frame holds nothing
+        // of it (a path under its old index would take another's count)
+        l.ecnPaths.clear()
+        val from = pn
+        val again = intArrayOf(2, 4, 6, 8, 9, 7, 5, 3, 1)
+        for (p in 0 until 9) repeat(again[p] - 1) { send(ld, SpaceId.Application, pn++, t0 + 60.milliseconds, marked = true, pathId = p) }
+        for (p in 0 until 9) send(ld, SpaceId.Application, pn++, t0 + 60.milliseconds, marked = true, pathId = p)
+        ld.onAck(SpaceId.Application, ack(from to pn - 1, ecn = longArrayOf(pn, 0, 0)), t0 + 110.milliseconds)
+        assertEquals((8 downTo 0).map { "$it:${again[it]}" }, l.ecnPaths, "in the order found, each with its own count")
+        assertEquals(listOf(true), l.ecnValid.distinct())
+    }
+
+    /**
+     * Finding the paths of one ACK frame is linear in its packets however many paths they took: a scan of at most four, then a
+     * table, whose probes are counted (a crowd found by the scan alone probes nothing and fails too).
+     */
+    @Test fun negative_ecnPathsOfOneFrameAreFoundInLinearWork() {
+        fun work(n: Int): Long {
+            val (ld, l) = ld()
+            ld.handshakeConfirmed = true
+            for (i in 0 until 2 * n) send(ld, SpaceId.Application, i.toLong(), t0, marked = true, pathId = i % n)
+            ld.onAck(SpaceId.Application, ack(0L to 2L * n - 1, ecn = longArrayOf(2L * n, 0, 0)), t0 + 50.milliseconds)
+            assertEquals(n, l.ecnPaths.size)
+            return ld.ecnTableProbesForTest
+        }
+        val small = work(1_000)
+        val large = work(4_000)
+        assertTrue(large >= 4_000, "the table finds the paths of the crowd: $large probes for 8 000 packets")
+        assertTrue(large <= 4L * 2 * 4_000, "at most 4 probes per packet on average: $large for 8 000")
+        assertTrue(large <= 6 * small, "4 times the packets, at most 6 times the probes: $small, then $large")
     }
 
     /**

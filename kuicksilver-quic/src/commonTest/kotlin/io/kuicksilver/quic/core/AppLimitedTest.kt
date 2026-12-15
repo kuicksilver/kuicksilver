@@ -13,6 +13,7 @@ import io.kuicksilver.quic.recovery.CongestionKind
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -90,6 +91,232 @@ class AppLimitedTest {
         }
     }
 
+    /**
+     * One ACK frame acknowledging the packets of six controllers in turns (a b c d e f a b ...): each is judged by its own state
+     * before the frame, also once the fifth makes the listener switch from a scan to a table (the scanned ones keep their
+     * indices). a and b had their windows full and grow by all of them; c to f used half and stay (RFC 9002 section 7.8).
+     */
+    @Test fun controllersTakingTurnsInOneFrameAreEachJudgedByTheirOwnStateBefore() {
+        withListener { l ->
+            val ccs = List(6) { NewReno(1200) }
+            val packets = intArrayOf(10, 10, 5, 5, 5, 5)
+            for (i in ccs.indices) repeat(packets[i]) { ccs[i].onPacketSent(t0, 1200) }
+            l.onAckFrameStart()
+            val e = CongestionEvent()
+            for (round in 0 until 10) {
+                for (i in ccs.indices) {
+                    if (round >= packets[i]) continue
+                    e.kind = CongestionKind.Acked
+                    e.bytes = 1200
+                    e.sentTime = t0
+                    e.now = t0 + 50.milliseconds
+                    e.pathId = 0
+                    e.cc = ccs[i]
+                    l.onCongestion(e)
+                }
+            }
+            l.onAckProcessed(t0 + 50.milliseconds)
+            assertEquals(listOf(24_000L, 24_000L, 12_000L, 12_000L, 12_000L, 12_000L), ccs.map { it.cwnd })
+        }
+    }
+
+    /** An application's controller whose bytes in flight throw once when [armed]. */
+    private class ThrowsOnce(
+        val inner: NewReno,
+    ) : io.kuicksilver.quic.CongestionController by inner {
+        var armed = false
+        override val bytesInFlight: Long
+            get() {
+                if (armed) {
+                    armed = false
+                    throw IllegalStateException("planted: bytes in flight")
+                }
+                return inner.bytesInFlight
+            }
+    }
+
+    /**
+     * Two controllers of a frame throw when their state is read, the fifth (the one that switches the listener to a table)
+     * and the seventh (one the table takes): nothing changed before the read, so the rest of the frame still judges each
+     * controller by its own state before it, the throwers too at their next event (half their windows used: they stay). A
+     * controller put in the table or counted before its read would leave the table's ids and the slots apart. The table is
+     * the one an earlier frame of a crowd left (kept, emptied).
+     */
+    @Test fun controllersThrowingWhenReadLeaveEachControllerItsStateBefore() {
+        withListener { l ->
+            val crowd = List(20) { NewReno(1200).also { it.onPacketSent(t0, 1200) } }
+            l.onAckFrameStart()
+            for (cc in crowd) {
+                val e = CongestionEvent()
+                e.kind = CongestionKind.Acked
+                e.bytes = 1200
+                e.sentTime = t0
+                e.now = t0 + 40.milliseconds
+                e.pathId = 0
+                e.cc = cc
+                l.onCongestion(e)
+            }
+            l.onAckProcessed(t0 + 40.milliseconds)
+            assertTrue(l.priorTableForTest, "the crowd's table stays for the next frame")
+            val fifth = ThrowsOnce(NewReno(1200))
+            val seventh = ThrowsOnce(NewReno(1200))
+            val ccs = listOf(NewReno(1200), NewReno(1200), NewReno(1200), NewReno(1200), fifth, NewReno(1200), seventh, NewReno(1200))
+            val packets = intArrayOf(10, 10, 5, 5, 5, 5, 5, 10)
+            for (i in ccs.indices) repeat(packets[i]) { ccs[i].onPacketSent(t0, 1200) }
+            fifth.armed = true
+            seventh.armed = true
+            l.onAckFrameStart()
+            val e = CongestionEvent()
+            var thrown = 0
+            for (round in 0 until 10) {
+                for (i in ccs.indices) {
+                    if (round >= packets[i]) continue
+                    e.kind = CongestionKind.Acked
+                    e.bytes = 1200
+                    e.sentTime = t0
+                    e.now = t0 + 50.milliseconds
+                    e.pathId = 0
+                    e.cc = ccs[i]
+                    try {
+                        l.onCongestion(e)
+                    } catch (_: IllegalStateException) {
+                        thrown++
+                    }
+                }
+            }
+            l.onAckProcessed(t0 + 50.milliseconds)
+            assertEquals(2, thrown)
+            assertEquals(listOf(24_000L, 24_000L, 12_000L, 12_000L, 12_000L, 12_000L, 12_000L, 24_000L), ccs.map { it.cwnd })
+        }
+    }
+
+    /**
+     * Finding the controllers of one frame is linear in its events however many controllers there are: a scan of at most four,
+     * then a table, whose probes are counted (a crowd found by the scan alone probes nothing and fails too).
+     */
+    @Test fun negative_theControllersOfOneFrameAreFoundInLinearWork() {
+        withListener { l ->
+            fun work(n: Int): Long {
+                val ccs = List(n) { NewReno(1200).also { cc -> cc.onPacketSent(t0, 1200) } }
+                val before = l.priorTableProbesForTest
+                l.onAckFrameStart()
+                val e = CongestionEvent()
+                repeat(2) {
+                    for (cc in ccs) {
+                        e.kind = CongestionKind.Acked
+                        e.bytes = 600
+                        e.sentTime = t0
+                        e.now = t0 + 50.milliseconds
+                        e.pathId = 0
+                        e.cc = cc
+                        l.onCongestion(e)
+                    }
+                }
+                l.onAckProcessed(t0 + 50.milliseconds)
+                return l.priorTableProbesForTest - before
+            }
+            val small = work(1_000)
+            val large = work(4_000)
+            assertTrue(large >= 4_000, "the table finds the controllers of the crowd: $large probes for 8 000 events")
+            assertTrue(large <= 4L * 2 * 4_000, "at most 4 probes per event on average: $large for 8 000")
+            assertTrue(large <= 6 * small, "4 times the events, at most 6 times the probes: $small, then $large")
+        }
+    }
+
+    /** One ACK frame acknowledging `packets[i]` packets of `ccs[i]`, the controllers taking turns (one packet of each per round). */
+    private fun ackInTurns(
+        l: ConnectionLossListener,
+        ccs: List<io.kuicksilver.quic.CongestionController>,
+        packets: IntArray,
+        now: TimeMark,
+    ) {
+        l.onAckFrameStart()
+        val e = CongestionEvent()
+        for (round in 0 until packets.max()) {
+            for (i in ccs.indices) {
+                if (round >= packets[i]) continue
+                e.kind = CongestionKind.Acked
+                e.bytes = 1200
+                e.sentTime = t0
+                e.now = now
+                e.pathId = 0
+                e.cc = ccs[i]
+                l.onCongestion(e)
+            }
+        }
+        l.onAckProcessed(now)
+    }
+
+    /**
+     * Four controllers in turns, in the frame right after a crowd's: the crowd's table stays (emptied), but four are told apart
+     * by the scan, so a controller's repeat finds its own slot; a lookup in the table would take it for a new one and read its
+     * state after its earlier packets as the state before the frame.
+     */
+    @Test fun fourControllersAfterACrowdAreFoundByTheScan() {
+        withListener { l ->
+            val crowd = List(20) { NewReno(1200).also { it.onPacketSent(t0, 1200) } }
+            ackInTurns(l, crowd, IntArray(20) { 1 }, t0 + 40.milliseconds)
+            assertTrue(l.priorTableForTest, "the crowd's table stays for the next frame")
+            val ccs = List(4) { NewReno(1200) }
+            val packets = intArrayOf(10, 10, 5, 10)
+            for (i in ccs.indices) repeat(packets[i]) { ccs[i].onPacketSent(t0, 1200) }
+            ackInTurns(l, ccs, packets, t0 + 50.milliseconds)
+            assertEquals(listOf(24_000L, 24_000L, 12_000L, 24_000L), ccs.map { it.cwnd })
+        }
+    }
+
+    /**
+     * The room for the controllers of one frame goes when the connection settles idle ([ConnectionLossListener.onIdle]): a
+     * crowd's room (more slots, a table) asks the space to settle, and then all of it goes, the few scanned slots too; the
+     * next crowd makes it again and is judged as before.
+     */
+    @Test fun theRoomOfACrowdOfControllersGoesWhenTheConnectionSettlesIdle() {
+        withListener { l ->
+            l.onAckFrameStart()
+            val e = CongestionEvent()
+            for (cc in List(20) { NewReno(1200).also { it.onPacketSent(t0, 1200) } }) {
+                e.kind = CongestionKind.Acked
+                e.bytes = 1200
+                e.sentTime = t0
+                e.now = t0 + 50.milliseconds
+                e.pathId = 0
+                e.cc = cc
+                l.onCongestion(e)
+            }
+            l.onAckProcessed(t0 + 50.milliseconds)
+            assertTrue(l.holdsIdleRoom(), "the room of 20 controllers asks the space to settle")
+            l.onIdle()
+            assertFalse(l.holdsIdleRoom())
+            assertEquals(0, l.priorCapacityForTest)
+            assertFalse(l.priorTableForTest)
+            ackInTurns(l, List(2) { NewReno(1200).also { it.onPacketSent(t0, 1200) } }, intArrayOf(1, 1), t0 + 60.milliseconds)
+            assertEquals(4, l.priorCapacityForTest, "a frame of two makes the scanned slots")
+            assertFalse(l.holdsIdleRoom(), "which do not ask the space to settle")
+            l.onIdle() // but go when it does
+            assertEquals(0, l.priorCapacityForTest)
+            // a crowd after the room went: made again, and each controller still judged by its own state before the frame
+            val ccs = List(6) { NewReno(1200) }
+            val packets = intArrayOf(10, 5, 5, 5, 5, 10)
+            for (i in ccs.indices) repeat(packets[i]) { ccs[i].onPacketSent(t0, 1200) }
+            l.onAckFrameStart()
+            for (round in 0 until 10) {
+                for (i in ccs.indices) {
+                    if (round >= packets[i]) continue
+                    e.kind = CongestionKind.Acked
+                    e.bytes = 1200
+                    e.sentTime = t0
+                    e.now = t0 + 90.milliseconds
+                    e.pathId = 0
+                    e.cc = ccs[i]
+                    l.onCongestion(e)
+                }
+            }
+            l.onAckProcessed(t0 + 90.milliseconds)
+            assertTrue(l.priorTableForTest)
+            assertEquals(listOf(24_000L, 12_000L, 12_000L, 12_000L, 12_000L, 24_000L), ccs.map { it.cwnd })
+        }
+    }
+
     @Test fun theRoomForManyControllersOfOneFrameIsGivenBackAfterASmallerOne() {
         withListener { l ->
             val many = List(20) { NewReno(1200).also { it.onPacketSent(t0, 1200) } }
@@ -106,11 +333,13 @@ class AppLimitedTest {
             }
             l.onAckProcessed(t0 + 50.milliseconds)
             assertTrue(l.priorCapacityForTest >= 20, "room for the frame's 20 controllers")
+            assertTrue(l.priorTableForTest, "found through a table")
             val one = NewReno(1200)
             one.onPacketSent(t0, 1200)
             ackFrame(l, one, 1, t0, t0 + 60.milliseconds) // its start still sees the 20 of the frame before: kept
             ackFrame(l, one, 0, t0, t0 + 70.milliseconds)
-            assertEquals(8, l.priorCapacityForTest, "given back after a frame of one controller")
+            assertEquals(4, l.priorCapacityForTest, "given back after a frame of one controller")
+            assertFalse(l.priorTableForTest, "and the table with it")
         }
     }
 

@@ -686,7 +686,6 @@ io.kuicksilver.quic.core.ConnectionIdManager.peerStateForTest$io_kuicksilver_kui
 io.kuicksilver.quic.core.ConnectionIdManager.peerStateForTest$io_kuicksilver_kuicksilver_quic | java.util.Iterator.next | 1
 io.kuicksilver.quic.qlog.AsyncQlogSink$3.invokeSuspend | kotlinx.coroutines.channels.ChannelIterator.hasNext | 1
 io.kuicksilver.quic.qlog.AsyncQlogSink$3.invokeSuspend | kotlinx.coroutines.channels.ChannelIterator.next | 1
-io.kuicksilver.quic.recovery.LossDetection.detectLost-R7_EaNg | java.util.Collection.size | 2
 io.kuicksilver.quic.runtime.ConnectionRuntime$datagrams$1.invokeSuspend | kotlinx.coroutines.channels.Channel.receiveCatching-JP2dKIU | 1
 io.kuicksilver.quic.runtime.ConnectionRuntime$datagrams$1.invokeSuspend | kotlinx.coroutines.flow.FlowCollector.emit | 1
 io.kuicksilver.quic.runtime.ConnectionRuntime.drainDatagrams | kotlinx.coroutines.channels.Channel.trySend-JP2dKIU | 1
