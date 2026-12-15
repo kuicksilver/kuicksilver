@@ -8,14 +8,12 @@ import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpProtocolVersion
-import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import io.kuicksilver.ktor.client.Http3Discovery
 import io.kuicksilver.ktor.network.ipv6Bindable
-import io.kuicksilver.quic.DatagramIo
 import io.kuicksilver.quic.KuicksilverLogger
 import io.kuicksilver.quic.LogLevel
 import io.kuicksilver.quic.datagramIoSplitForTest
@@ -85,8 +83,8 @@ class ServerEveryInterfaceTest {
             }
         }
 
-    /** Whether this host has an IPv6 loopback to bind (a datagram socket on `::1`, closed at once). */
-    private suspend fun ipv6Loopback(): Boolean = runCatching { DatagramIo.open(InetSocketAddress("::1", 0)).close() }.isSuccess
+    /** Whether this host has an IPv6 loopback to bind (TCP and UDP on `::1`), asked of the platform's own sockets. */
+    private suspend fun ipv6Loopback(): Boolean = io.kuicksilver.ktor.server.ipv6Loopback(udp = true)
 
     private class TokenMismatch(
         message: String,

@@ -54,31 +54,24 @@ internal class MemoryNonceReservation : io.kuicksilver.quic.QuicLbNonceReservati
 }
 
 /**
- * Whether this host has an IPv6 loopback to bind, asked of the operating system with a socket of the test's own (a TCP
- * listener on `::1`, and with [udp] a datagram socket too, for an HTTP/3 listener), never of the server under test. A
- * test that needs one calls [skipTest] when this is false, which the JVM reports as a skipped test. The tests used to
- * take any failure of the server's own start for a host without IPv6 and return: an engine that could no longer bind
- * `::1` at all then passed every one of them.
+ * Whether this host has an IPv6 loopback to bind, asked of the operating system with a plain socket of the platform (a
+ * TCP listener on `::1`, and with [udp] a datagram socket too, for an HTTP/3 listener: java.net on the JVM and Android,
+ * ktor-network's own sockets on Kotlin/Native), never of the server under test nor of Kuicksilver's sockets. A test
+ * that needs one calls [skipTest] when this is false, which the JVM reports as a skipped test. The tests used to take
+ * any failure of the server's own start for a host without IPv6 and return: an engine that could no longer bind `::1`
+ * at all then passed every one of them; and a probe through Kuicksilver's own bind skipped them the same way once that
+ * bind broke.
  */
-internal suspend fun ipv6Loopback(udp: Boolean = false): Boolean {
-    val selector = SelectorManager(Dispatchers.IO)
-    try {
-        val tcp =
-            runCatching {
-                io.kuicksilver.ktor.network
-                    .bindTcp(selector, "::1", 0)
-                    .close()
-            }.isSuccess
-        if (!tcp || !udp) return tcp
-        return runCatching {
-            io.kuicksilver.quic.DatagramIo
-                .open(InetSocketAddress("::1", 0))
-                .close()
-        }.isSuccess
-    } finally {
-        selector.close()
-    }
-}
+internal suspend fun ipv6Loopback(udp: Boolean = false): Boolean = ipv6LoopbackOnHost(udp)
+
+/** [ipv6Loopback] through the platform's own sockets: whether a TCP listener (and with [udp] a datagram socket) binds `::1`. */
+internal expect suspend fun ipv6LoopbackOnHost(udp: Boolean): Boolean
+
+/**
+ * Whether a QUIC server must run on this platform: every target of the library has the accelerated socket since 0.2.0
+ * (ADR-0006), so a QUIC server runs on all of them, and a probe that finds none there is a failure, never a skip.
+ */
+internal expect val quicServerExpected: Boolean
 
 // Every test selector of this module runs on Dispatchers.IO, as ktor-network wants it: an ActorSelectorManager blocks its
 // thread in select() (up to 500 ms) while a read is pending, and on Dispatchers.Default (two threads on a two-core device,
@@ -259,8 +252,9 @@ private var quicServerProbe: Boolean? = null
 
 /**
  * Whether a QUIC server can run here: the JVM and Android always, Kotlin/Native where the accelerated UDP transport exists
- * (ADR-0006). Learned once by binding a server endpoint the way the engine does, so the HTTP/3 tests turn on by themselves
- * on every platform that gains a QUIC server.
+ * (ADR-0006). Learned once by binding a server endpoint the way the engine does. Where one must run ([quicServerExpected]:
+ * every target today) a refused bind fails the test instead of answering false: a platform that lost its QUIC server
+ * passed every HTTP/3 test without running it.
  */
 internal suspend fun quicServerSupported(): Boolean =
     quicServerProbe ?: run {
@@ -280,13 +274,28 @@ internal suspend fun quicServerSupported(): Boolean =
         try {
             QuicEndpoint.bind(InetSocketAddress("127.0.0.1", 0), config).closeAndJoin()
             true
-        } catch (_: UnsupportedOperationException) {
+        } catch (e: UnsupportedOperationException) {
+            if (quicServerExpected) {
+                throw AssertionError("a QUIC server must run on this platform, and its bind was refused: ${e.message}", e)
+            }
             false
         }
     }.also { quicServerProbe = it }
 
-/** A [serverTest] that needs the HTTP/3 listener: it passes without running where no QUIC server can run. */
-internal fun h3ServerTest(block: suspend () -> Unit) = serverTest { if (quicServerSupported()) block() }
+/**
+ * A [serverTest] that needs the HTTP/3 listener. Where no QUIC server can run, and none is expected to
+ * ([quicServerExpected]), the test is skipped ([skipTest]: the JVM reports it skipped, Native prints so); where one is
+ * expected and cannot run, it fails ([quicServerSupported]).
+ */
+internal fun h3ServerTest(block: suspend () -> Unit) =
+    serverTest {
+        if (quicServerSupported()) {
+            block()
+        } else {
+            io.kuicksilver.ktor.server.contract
+                .skipTest("no QUIC server on this platform")
+        }
+    }
 
 /** The status each call of this application reports (`call.response.status()`) once its pipeline is done, in call order. */
 internal fun Application.reportedStatuses(): kotlinx.coroutines.channels.Channel<io.ktor.http.HttpStatusCode?> {
