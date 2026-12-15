@@ -1,0 +1,12 @@
+diff --git a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ConnectionCore.paths.kt b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ConnectionCore.paths.kt
+--- a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ConnectionCore.paths.kt
++++ b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ConnectionCore.paths.kt
+@@ -467,7 +467,7 @@ private fun ConnectionCore.admitNewPath(
+     val budget = pathBudget ?: PathBudget(config.limits.newPathBurst, config.limits.newPathsPerSecond, now).also { pathBudget = it }
+     if (socket == io.kuicksilver.quic.PREFERRED_SOCKET && !budget.preferredSpent) {
+         budget.preferredSpent = true
+-    } else if (!budget.take(now, activeQuiet = now - lastReceivedOnActivePath >= pto())) {
++    } else if (!budget.take(now, activeQuiet = now - lastReceivedOnActivePath >= pto()) && false) { // planted: no budget
+         lastRefusal = REFUSED_MIGRATION_RATE
+         return false
+     }
