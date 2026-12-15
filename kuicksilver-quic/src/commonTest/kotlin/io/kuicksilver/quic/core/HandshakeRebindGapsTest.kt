@@ -269,6 +269,147 @@ class HandshakeRebindGapsTest {
     }
 
     /**
+     * RFC 9000 section 9.3.2 after the handshake: the client's 1-RTT packets took the connection from the address a handshake-time
+     * move went to onto a path of its own at the address the move left, and copies from the new address took it back, so the move's
+     * fallback address is now another path's. The revert at the move's deadline goes to that path when the client was reached at its
+     * address (one path per socket and peer address, as packets find their path: Paths.byRemote), never giving the active path the
+     * same address as the other; when nothing showed the client there, the two paths' own validations decide.
+     */
+    @Test fun negative_aRevertAfterAMigrationAwayAndBackGoesToThePathAtTheFallbackAddress() {
+        for ((reached, holderGone) in listOf(true to false, false to false, true to true)) {
+            val p = EndpointPair()
+            p.use { _ ->
+                val s = midHandshake(p)
+                val a = s.paths.active
+                val old = a.remote
+                s.handshakePacketFrom(other, 100)
+                val fb = assertNotNull(s.handshakeFallback)
+                if (reached) s.onHandshakePathAcked(PathId.Initial.value, fb.epoch)
+                assertEquals(reached, fb.reached)
+                s.confirmHandshake()
+                s.rxDcidSeq = 0
+                s.activeDcidSeq = 0
+                a.lastRxDcidSeq = 0
+                s.onPathPacket(a.socket, old, 10, nonProbing = true, datagramBytes = 1200)
+                val q = assertNotNull(s.paths.byRemote(a.socket, old))
+                assertSame(q, s.paths.active, "the client's 1-RTT packet from the address the move left")
+                s.onPathPacket(a.socket, other, 11, nonProbing = true, datagramBytes = 1200)
+                assertSame(a, s.paths.active, "a newer one from the address the move went to")
+                assertSame(fb, s.handshakeFallback, "nothing validated that address yet")
+                if (holderGone) s.paths.remove(q) // given up before the deadline (a fifth address took its slot)
+                s.now = fb.deadline
+                s.revertHandshakeMove(fb)
+                assertNull(s.handshakeFallback)
+                assertEquals(1, s.paths.all.count { it.socket == a.socket && it.isRemote(old) }, "one path per socket and address")
+                if (holderGone) {
+                    assertSame(a, s.paths.active)
+                    assertTrue(a.isRemote(old), "nothing else holds the address: the active path takes it back")
+                    assertEquals(PathState.Validated, a.state)
+                } else if (reached) {
+                    assertEquals(1, s.paths.all.count { it.socket == a.socket && it.isRemote(other) })
+                    assertSame(q, s.paths.active, "back to the address the client was reached at")
+                    assertEquals(PathState.Validated, q.state)
+                    assertEquals(if (fb.validated) fb.validatedAt else s.now, q.validatedAt, "validated when the client was reached")
+                } else {
+                    assertEquals(1, s.paths.all.count { it.socket == a.socket && it.isRemote(other) })
+                    assertSame(a, s.paths.active, "no validated address to go back to: the validations under way decide")
+                    assertEquals(PathState.Validating, a.state)
+                    assertEquals(PathState.Validating, q.state)
+                }
+            }
+        }
+    }
+
+    /**
+     * RFC 9000 section 9.5 after a handshake-time move: the current ID went to the address the move went to and, with the candidate's
+     * PATH_CHALLENGE, to the validated one it left; the client used our first ID (sequence 0) at both. After the handshake the client
+     * changes to sequence 1 on the active path; a rebinding whose packets carry sequence 1 does not take the current ID: the client
+     * never used sequence 1 at the address left.
+     */
+    @Test fun negative_anIdAHandshakeMoveTookToTwoAddressesFollowsOnlyTheFirstClientId() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = midHandshake(p)
+            val a = movedFromValidated(s)
+            val old = assertNotNull(s.handshakeCandidate).remote
+            val peer = assertNotNull(s.cids.currentPeer)
+            val id = s.remoteCid
+            p.batch.clear()
+            val sent = s.poll(p.batch, p.now)
+            assertTrue((0 until sent).any { p.batch.address(it) == old }, "the candidate's challenge to $old")
+            assertTrue(peer.sentTowards(AddressClass.ipKey(old), old.port), "$id went to $old")
+            s.confirmHandshake()
+            s.handshakeFallback = null
+            a.state = PathState.Validated
+            a.amplification.validated = true
+            s.dropHandshakeCandidate()
+            leaveSpares(s, 0)
+            s.activeDcidSeq = 0
+            a.lastRxDcidSeq = 0
+            var pn = s.largestNonProbingPn + 10
+            s.rxDcidSeq = 1
+            s.onPathPacket(a.socket, a.remote, pn++, nonProbing = false, datagramBytes = 1200)
+            assertEquals(1, s.activeDcidSeq)
+            val n = InetSocketAddress("10.0.0.9", 40009)
+            s.rxDcidSeq = 1
+            s.onPathPacket(a.socket, n, pn, nonProbing = true, datagramBytes = 1200)
+            val np = assertNotNull(s.paths.byRemote(a.socket, n))
+            assertSame(a, s.paths.active, "$id also went to $old, where the client used sequence 0 only")
+            assertNull(s.dcidFor(np))
+            p.batch.clear()
+            s.poll(p.batch, p.now)
+            assertFalse(peer.sentTowards(AddressClass.ipKey(n), n.port), "nothing left with $id toward $n")
+        }
+    }
+
+    /**
+     * The same through the mirror (RFC 9000 section 9.5): an Initial from another address before any Handshake packet of the client
+     * sends the flight there too, with the current ID, while the active path stays; the client used our first ID at both. After the
+     * handshake, with the client on sequence 1 on the active path, a rebinding with sequence 1 does not take the current ID.
+     */
+    @Test fun negative_anIdTheMirrorTookToTwoAddressesFollowsOnlyTheFirstClientId() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = midHandshake(p)
+            val a = s.paths.active
+            mirrored(s)
+            val peer = assertNotNull(s.cids.currentPeer)
+            val id = s.remoteCid
+            s.handshakeMirrorDue = true
+            p.batch.clear()
+            s.poll(p.batch, p.now)
+            assertTrue(peer.sentTowards(AddressClass.ipKey(other), other.port), "the flight went to $other with $id")
+            s.confirmHandshake()
+            s.handshakeFallback = null
+            a.state = PathState.Validated
+            a.amplification.validated = true
+            s.dropHandshakeCandidate()
+            leaveSpares(s, 0)
+            s.activeDcidSeq = 0
+            a.lastRxDcidSeq = 0
+            var pn = s.largestNonProbingPn + 10
+            s.rxDcidSeq = 1
+            s.onPathPacket(a.socket, a.remote, pn++, nonProbing = false, datagramBytes = 1200)
+            assertEquals(1, s.activeDcidSeq)
+            val n = InetSocketAddress("10.0.0.9", 40009)
+            s.rxDcidSeq = 1
+            s.onPathPacket(a.socket, n, pn, nonProbing = true, datagramBytes = 1200)
+            val np = assertNotNull(s.paths.byRemote(a.socket, n))
+            assertSame(a, s.paths.active, "$id also went to $other, where the client used sequence 0 only")
+            assertNull(s.dcidFor(np))
+        }
+    }
+
+    /** Retires spare peer IDs of [s] until [keep] are left. */
+    private fun leaveSpares(
+        s: ConnectionCore,
+        keep: Int,
+    ) {
+        fun spares() = s.cids.peerStateForTest().count { it.substringAfterLast(':').isEmpty() }
+        while (spares() > keep) s.cids.releasePathPeer(s.cids.takePathPeer()!!)
+    }
+
+    /**
      * A newer packet from the validated address the move left, after the candidate's challenge to it expired unanswered: the address
      * is confirmed with a fresh validation period, never left validating with a deadline in the past.
      */

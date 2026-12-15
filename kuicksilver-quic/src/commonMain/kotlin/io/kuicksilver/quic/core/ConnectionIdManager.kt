@@ -88,6 +88,14 @@ internal class ConnectionIdManager(
         var heldByPath = false
 
         /**
+         * Server: the ID of ours (its sequence number) the client used where this ID, as the current one, went to a further client
+         * address (RFC 9000 section 9.5's MAY, `linkCurrentId`); from then on it follows the client only to addresses whose packets
+         * carry that one. -1 while it went to one address only, -2 when linked to none the client can show (it follows nowhere more).
+         * An Int fits the object's padding.
+         */
+        var linkedDcidSeq = -1
+
+        /**
          * The remote addresses (IP and port) our packets carrying this ID went to, the latest [SENT_TOWARDS] of them: its reset token
          * counts only for a datagram from one of them (RFC 9000 section 10.3.1, "associated with the remote address on which the
          * datagram was received"). The first address is kept in [firstIp] and [firstPort]; the [ring] is made only when a

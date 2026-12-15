@@ -208,6 +208,13 @@ public class ConnectionCore internal constructor(
     internal var rxDcidSeq = -1L
 
     /**
+     * Whether that packet is the highest-numbered of its space so far: only such a one shows which ID the client uses now (an older one
+     * the network delivered late may carry an ID it used before, as only the highest-numbered packet moves the path, RFC 9000 section
+     * 9.3).
+     */
+    internal var rxDcidNewest = true
+
+    /**
      * Our ID the peer's packets on the active path carry, by sequence number (-1 until known: a 1-RTT packet there sets it, and the
      * client's Handshake packets there do until then).
      */
