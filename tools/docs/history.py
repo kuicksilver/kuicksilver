@@ -404,8 +404,9 @@ def base_version(v):
 def version_key(v):
     m = VERSION.match(v)
     pre = m.group(4)
-    kind, n = re.fullmatch(r"(alpha|beta|rc)(\d+)", pre).groups() if pre else ("", "0")
-    return (int(m.group(1)), int(m.group(2)), int(m.group(3)), pre is None, {"alpha": 1, "beta": 2, "rc": 3}.get(kind, 0), int(n))
+    # the same order as site.py's version_key: SNAPSHOT < alphaN < betaN < rcN < the final release, N numerically
+    kind, n = re.fullmatch(r"(SNAPSHOT|alpha|beta|rc)(\d*)", pre).groups() if pre else ("", "")
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3)), pre is None, {"alpha": 1, "beta": 2, "rc": 3}.get(kind, 0), int(n or 0))
 
 
 def _one_per(entries, key):
