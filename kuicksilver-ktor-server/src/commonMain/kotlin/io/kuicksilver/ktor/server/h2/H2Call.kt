@@ -23,6 +23,7 @@ import io.kuicksilver.ktor.server.PeerCertificatesKey
 import io.kuicksilver.ktor.server.ReceivedEarlyKey
 import io.kuicksilver.ktor.server.RequestPriorityKey
 import io.kuicksilver.ktor.server.h1Priority
+import io.kuicksilver.ktor.server.h3.hostField
 import io.kuicksilver.quic.StreamPriority
 import io.kuicksilver.tls.Certificate
 import kotlinx.coroutines.CoroutineScope
@@ -131,13 +132,17 @@ internal class H2Call(
     }
 
     companion object {
-        /** HTTP/2 fields as Ktor headers; `:authority` becomes `Host`, split `cookie` fields one (RFC 9113 section 8.2.3). */
+        /**
+         * HTTP/2 fields as Ktor headers; `:authority` becomes `Host` without the userinfo a scheme other than http and
+         * https may carry (Host is `uri-host [ ":" port ]`, RFC 9110 section 7.2), split `cookie` fields one (RFC 9113
+         * section 8.2.3).
+         */
         fun toKtorHeaders(r: H2ServerStream): Headers {
             val b = HeadersBuilder()
             val cookies = ArrayList<String>()
             for ((n, v) in r.fields) if (n == "cookie") cookies += v else b.append(n, v)
             if (cookies.isNotEmpty()) b.append("cookie", cookies.joinToString("; "))
-            if (b["host"] == null) r.authority?.let { b.append("host", it) }
+            if (b["host"] == null) r.authority?.let { b.append("host", hostField(it)) }
             return b.build()
         }
 

@@ -46,6 +46,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -224,6 +225,34 @@ class H2RuntimeTest {
             assertEquals(Http2ErrorCode.INTERNAL_ERROR, e.code)
             assertIs<IllegalArgumentException>(failure.await())
             s.release()
+        }
+
+    /**
+     * RFC 9110 section 6.5.1: "A sender MUST NOT generate a trailer field unless the sender knows the corresponding header
+     * field name's definition permits the field to be sent in trailers". `host` (section 7.2) and `content-length` (section
+     * 8.6) are fields this stack interprets for routing and framing: our trailers with either are never sent, the stream is
+     * reset with INTERNAL_ERROR and the handler's call fails with IllegalArgumentException; the client gets no trailers.
+     */
+    @Test fun negative_ownTrailersRefuseHostAndContentLength() =
+        runTest {
+            val (client, server, _) = pair()
+            for (field in listOf("host" to "victim.example", "content-length" to "0")) {
+                val failure = CompletableDeferred<Throwable?>()
+                val job =
+                    backgroundScope.launch {
+                        val r = server.requests.receive()
+                        r.respond(200)
+                        failure.complete(runCatching { r.trailers(listOf("x-ok" to "1", field)) }.exceptionOrNull())
+                        r.release()
+                    }
+                val s = client.get()
+                val e = assertFailsWith<Http2Exception.StreamReset>("$field") { s.response().also { s.body.readAll() } }
+                assertEquals(Http2ErrorCode.INTERNAL_ERROR, e.code, "$field")
+                assertIs<IllegalArgumentException>(failure.await(), "$field")
+                assertNull(s.trailers, "$field: no trailers reached the client")
+                job.join()
+                s.release()
+            }
         }
 
     @Test fun postBodyGoesWithinWindowsAndEnds() =

@@ -325,6 +325,68 @@ internal object HttpFieldVectors {
             Section(
                 listOf(
                     ":method" to "GET",
+                    ":scheme" to "HTTPS",
+                    ":authority" to "user:pw@example.com",
+                    ":path" to "/",
+                ),
+                false,
+            ),
+            Section(
+                listOf(
+                    ":method" to "GET",
+                    ":scheme" to "Http",
+                    ":authority" to "user@example.com",
+                    ":path" to "/",
+                ),
+                false,
+            ),
+            Section(
+                listOf(
+                    ":method" to "GET",
+                    ":scheme" to "hTtPs",
+                    ":path" to "/",
+                ),
+                false,
+            ),
+            Section(
+                listOf(
+                    ":method" to "GET",
+                    ":scheme" to "HTTPS",
+                    ":path" to "/",
+                    "host" to "user@example.com",
+                ),
+                false,
+            ),
+            Section(
+                listOf(
+                    ":method" to "GET",
+                    ":scheme" to "HTTPS",
+                    ":authority" to "example.com",
+                    ":path" to "/",
+                ),
+                true,
+            ),
+            Section(
+                listOf(
+                    ":method" to "GET",
+                    ":scheme" to "ftp",
+                    ":path" to "/",
+                    "host" to "u:p@example.com",
+                ),
+                false,
+            ),
+            Section(
+                listOf(
+                    ":method" to "GET",
+                    ":scheme" to "ftp",
+                    ":authority" to "u:p@example.com",
+                    ":path" to "/",
+                ),
+                true,
+            ),
+            Section(
+                listOf(
+                    ":method" to "GET",
                     ":scheme" to "https",
                     ":authority" to "example.com",
                     ":path" to "/",
@@ -607,6 +669,25 @@ internal object HttpFieldVectors {
                     "X-Upper" to "1",
                 ),
                 false,
+            ),
+            Section(
+                listOf(
+                    ":authority" to "example.com",
+                ),
+                false,
+            ),
+            Section(
+                listOf(
+                    "grpc-status" to "0",
+                    ":scheme" to "https",
+                ),
+                false,
+            ),
+            Section(
+                listOf(
+                    "host" to "example.com",
+                ),
+                true,
             ),
         )
 }

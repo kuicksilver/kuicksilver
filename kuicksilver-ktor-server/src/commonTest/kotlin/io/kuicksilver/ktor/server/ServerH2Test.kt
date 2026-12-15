@@ -725,6 +725,88 @@ class ServerH2Test {
             )
         }
 
+    /**
+     * A scheme is case-insensitive (RFC 3986 section 3.1, RFC 9110 section 4.2.3): `:scheme` `HTTPS` with userinfo in
+     * `:authority`, or with no authority at all, is as malformed as with `https` (RFC 9113 section 8.3.1); and pseudo-header
+     * fields in trailers are malformed (section 8.1).
+     */
+    @Test fun negative_schemeCaseAndTrailerPseudoHeaders() =
+        serverTest {
+            fun req(
+                scheme: String,
+                authority: String?,
+            ) = listOfNotNull(":method" to "GET", ":scheme" to scheme, authority?.let { ":authority" to it }, ":path" to "/x")
+            val post = listOf(":method" to "POST", ":scheme" to "https", ":authority" to "server.test", ":path" to "/x")
+            assertMalformed(
+                "HTTPS with userinfo" to { headers(it, req("HTTPS", "user:pw@server.test")) },
+                "Http with userinfo" to { headers(it, req("Http", "user@server.test")) },
+                "hTtPs with userinfo in host" to { headers(it, req("hTtPs", null) + ("host" to "user@server.test")) },
+                "HTTPS without an authority" to { headers(it, req("HTTPS", null)) },
+                "ftp with userinfo in host" to { headers(it, req("ftp", null) + ("host" to "u:p@server.test")) },
+                ":authority in trailers" to {
+                    headers(it, post, endStream = false)
+                    data(it, "abc".encodeToByteArray(), endStream = false)
+                    headers(it, listOf(":authority" to "victim.test"), endStream = true)
+                },
+                ":scheme in trailers" to {
+                    headers(it, post, endStream = false)
+                    headers(it, listOf("x-a" to "1", ":scheme" to "http"), endStream = true)
+                },
+            )
+        }
+
+    /**
+     * The `Host` the application sees is `uri-host [ ":" port ]` (RFC 9110 section 7.2): the userinfo a scheme other than
+     * http and https lets `:authority` carry is not part of it; and a `host` in the request's trailers stays out of the
+     * header section (RFC 9110 section 6.5.1: a recipient MUST NOT merge it).
+     */
+    @Test fun negative_noUserinfoReachesTheApplicationsHost() =
+        serverTest {
+            val (server, port) =
+                h2Server {
+                    routing {
+                        get("/") {
+                            call.respondText(
+                                "${call.request.headers["Host"]}|${call.request.local.serverHost}|${call.request.local.serverPort}",
+                            )
+                        }
+                        post("/") {
+                            val body = call.receiveText()
+                            call.respondText("${call.request.headers.getAll("Host")}|${call.request.local.serverHost}|$body")
+                        }
+                    }
+                }
+            try {
+                RawH2Client.connect(port).use { raw ->
+                    raw.preface()
+
+                    suspend fun body(id: Int): String {
+                        val frames = ArrayList<RawFrame>()
+                        assertNotNull(
+                            raw.await { f ->
+                                if (f.stream == id) frames += f
+                                f.stream == id && (f.endStream || f.type == RawFrame.RST_STREAM)
+                            },
+                        )
+                        assertEquals(RawFrame.HEADERS, frames.first().type, "$frames")
+                        return frames.filter { it.type == RawFrame.DATA }.fold(ByteArray(0)) { a, f -> a + f.payload }.decodeToString()
+                    }
+                    raw.headers(1, listOf(":method" to "GET", ":scheme" to "ftp", ":authority" to "u:p@server.test:8443", ":path" to "/"))
+                    assertEquals("server.test:8443|server.test|8443", body(1))
+                    raw.headers(
+                        3,
+                        listOf(":method" to "POST", ":scheme" to "https", ":authority" to "server.test", ":path" to "/"),
+                        endStream = false,
+                    )
+                    raw.data(3, "abc".encodeToByteArray(), endStream = false)
+                    raw.headers(3, listOf("host" to "victim.test"), endStream = true)
+                    assertEquals("[server.test]|server.test|abc", body(3))
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
     /** RFC 9113 section 8.1.1: content that does not match content-length. */
     @Test fun negative_contentLengthMismatch() =
         serverTest {

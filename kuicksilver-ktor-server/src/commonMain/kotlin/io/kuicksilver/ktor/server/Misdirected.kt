@@ -4,6 +4,7 @@ package io.kuicksilver.ktor.server
 
 import io.ktor.http.HttpStatusCode
 import io.kuicksilver.ktor.server.h3.authorityHost
+import io.kuicksilver.ktor.server.h3.hostField
 import io.kuicksilver.tls.Certificate
 import io.kuicksilver.tls.HostName
 import io.kuicksilver.tls.TlsException
@@ -83,7 +84,8 @@ internal fun misdirected(
     sni: SniChoice? = null,
 ): String? {
     if (trustedGateway || authority.isNullOrEmpty()) return null
-    val prefix = "421 Misdirected Request for $authority"
+    // logged: without the userinfo a scheme other than http and https may carry (credentials stay out of logs)
+    val prefix = "421 Misdirected Request for ${hostField(authority)}"
     // a plain connection: only an https target is misdirected (no certificate secures it); http targets are its own
     val leaf =
         local.firstOrNull()

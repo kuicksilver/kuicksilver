@@ -242,6 +242,16 @@ class ProxyResolverTest {
         assertNull(parseWinInetProxy(null, null, Url("https://x.test/")))
     }
 
+    /** A proxy URI's scheme is case-insensitive (RFC 3986 section 3.1): `Http://p:8080` is the proxy p, port 8080, not host `Http`. */
+    @Test fun wininetProxySchemeAnyCase() {
+        for (v in listOf("http://p:8080", "HTTP://p:8080", "Http://p:8080", "hTtP://p:8080/")) {
+            assertEquals(ResolvedProxy.http("p", 8080), parseWinInetProxy(v, null, Url("https://x.test/")), v)
+            assertEquals(ResolvedProxy.http("p", 8080), parseWinInetProxy("https=$v", null, Url("https://x.test/")), v)
+        }
+        assertEquals(ResolvedProxy.https("p", 8443), parseWinInetProxy("HtTpS://p:8443", null, Url("https://x.test/")))
+        assertNull(parseWinInetProxy("p:8080", "HTTP://*.corp.test", Url("https://x.corp.test/")))
+    }
+
     /**
      * An `https://` proxy URI is TLS to the proxy, port 443 unless given (as curl, despite its manual's 1080, Chrome and Go): in the
      * environment, with its credentials, and in Windows' settings, where `https=` alone only names the proxy of `https`

@@ -26,6 +26,12 @@ internal object FieldValidator {
 
     private fun Char.isAsciiLetter() = this in 'a'..'z' || this in 'A'..'Z'
 
+    /**
+     * [s] as a producer writes a scheme: lowercase (RFC 3986 section 3.1, "should only produce lowercase scheme names").
+     * Only a valid scheme is lowercased (ASCII only): anything else stays as it is for the request checks to refuse.
+     */
+    fun canonicalScheme(s: String): String = if (isScheme(s)) s.lowercase() else s
+
     /** A token (RFC 9110 section 5.6.2), any case: an HTTP method (section 9.1). */
     fun isToken(t: String): Boolean = t.isNotEmpty() && t.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in TCHAR_SYMBOLS }
 
@@ -245,9 +251,12 @@ internal object PseudoHeaders {
         if (method.isEmpty()) throw MalformedMessage("empty :method")
         if (!FieldValidator.isToken(method)) throw MalformedMessage(":method is not a token")
         val protocol = pseudo[":protocol"]
-        val scheme = pseudo[":scheme"]
+        val rawScheme = pseudo[":scheme"]
         // RFC 9114 section 4.3.1: the scheme portion of the target URI, so RFC 3986 section 3.1's syntax
-        if (!scheme.isNullOrEmpty() && !FieldValidator.isScheme(scheme)) throw MalformedMessage(":scheme is not a URI scheme")
+        if (!rawScheme.isNullOrEmpty() && !FieldValidator.isScheme(rawScheme)) throw MalformedMessage(":scheme is not a URI scheme")
+        // RFC 3986 section 3.1: "schemes are case-insensitive" (RFC 9110 section 4.2.3), normalised to lowercase (section
+        // 6.2.2.1; ASCII only, isScheme): `HTTPS` gets every rule of `https` below, and the application sees `https`
+        val scheme = rawScheme?.lowercase()
         val path = pseudo[":path"]
         // one host at most, equal to :authority when both are present (RFC 9114 section 4.3.1; quic-go rejects a second one)
         var host: String? = null
@@ -303,7 +312,8 @@ internal object PseudoHeaders {
             FieldValidator
                 .checkAuthority(
                     v,
-                    userinfo,
+                    // the Host field is `uri-host [ ":" port ]` for every scheme (RFC 9110 section 7.2): never userinfo
+                    userinfo && what != "host",
                     hostRequired,
                     portRequired = classicConnect,
                 )?.let { throw MalformedMessage("$it in $what") }
@@ -356,21 +366,33 @@ internal object PseudoHeaders {
         }
     }
 
-    /** Our own trailers: no pseudo-headers, no connection-specific fields, no `te` (RFC 9114 section 4.2); IllegalArgumentException otherwise. */
+    /**
+     * Our own trailers: no pseudo-headers, no connection-specific fields, no `te` (RFC 9114 section 4.2), and none of
+     * [NOT_IN_OWN_TRAILERS]; IllegalArgumentException otherwise.
+     */
     fun requireValidTrailers(fields: List<Pair<String, String>>) {
         try {
             parseTrailers(fields)
         } catch (e: MalformedMessage) {
             throw IllegalArgumentException("invalid trailers: ${e.reason}")
         }
+        for ((n, _) in fields) require(n !in NOT_IN_OWN_TRAILERS) { "invalid trailers: $n is not a trailer field (RFC 9110 section 6.5.1)" }
     }
+
+    /**
+     * The routing and framing fields this stack itself interprets, which a sender MUST NOT generate in trailers (RFC 9110
+     * section 6.5.1): `host` (section 7.2) and `content-length` (section 8.6). Other fields' definitions (section 6.5.1)
+     * are the application's to know. A peer's trailers that carry them are not malformed: the fields stay among the
+     * trailers, never merged into the header section (section 6.5.1).
+     */
+    private val NOT_IN_OWN_TRAILERS = setOf("host", "content-length")
 
     fun buildRequest(r: Http3Request): List<Pair<String, String>> {
         val out = ArrayList<Pair<String, String>>(4 + r.headers.size + 1)
         out += ":method" to r.method
         if (r.protocol != null) out += ":protocol" to r.protocol
         if (r.method != "CONNECT" || r.protocol != null) {
-            out += ":scheme" to r.scheme
+            out += ":scheme" to FieldValidator.canonicalScheme(r.scheme)
         }
         r.authority?.let { out += ":authority" to it }
         if (r.method != "CONNECT" || r.protocol != null) r.path?.let { out += ":path" to it }

@@ -291,6 +291,73 @@ class PseudoHeadersTest {
     }
 
     /**
+     * A scheme is case-insensitive (RFC 3986 section 3.1, RFC 9110 section 4.2.3), so `HTTPS` is `https`: its `:authority`
+     * MUST NOT carry userinfo and MUST be present (RFC 9114 section 4.3.1) whatever the case of `:scheme`, and the request
+     * reads back the normalised lowercase scheme (RFC 3986 section 6.2.2.1). netty@8b53199 and netty@17a4a22
+     * closed the same userinfo-to-Host path in netty.
+     */
+    @Test fun negative_h3SchemeComparedCaseInsensitively() {
+        val noAuthority = base.filter { it.first != ":authority" }
+        for (s in listOf("HTTPS", "Http", "hTtPs", "HTTP", "httpS")) {
+            bad(with(":scheme", s).map { if (it.first == ":authority") it.first to "user:pw@victim.example" else it })
+            bad(with(":scheme", s).map { if (it.first == ":authority") it.first to "user@victim.example" else it })
+            bad(noAuthority.map { if (it.first == ":scheme") it.first to s else it })
+            bad(noAuthority.map { if (it.first == ":scheme") it.first to s else it } + ("host" to "user@victim.example"))
+            bad(noAuthority.map { if (it.first == ":scheme") it.first to s else it } + ("host" to ""))
+            bad(
+                listOf(":method" to "CONNECT", ":protocol" to "websocket", ":scheme" to s, ":authority" to "u@a.example", ":path" to "/"),
+                connect = true,
+            )
+            assertEquals(s.lowercase(), PseudoHeaders.parseRequest(with(":scheme", s), false).scheme, s)
+        }
+    }
+
+    /**
+     * Self-attack on the case-insensitive scheme: whitespace, separators, control and non-ASCII lookalikes are no scheme
+     * (RFC 3986 section 3.1 is ASCII; `\u017f` and `\u212a` lowercase or uppercase into ASCII letters), so they never
+     * reach the lowercase comparison; userinfo hidden behind a backslash, a second `@` or a percent-encoded `@` stays
+     * userinfo or stays out of the host.
+     */
+    @Test fun negative_h3SchemeAndAuthorityLookalikes() {
+        for (s in listOf(
+            "https ",
+            " https",
+            "https\t",
+            "https:",
+            "https://",
+            "ht tps",
+            "http\u017f",
+            "\u212attp",
+            "\uff48ttps",
+            "h\u0000ttps",
+        )) {
+            bad(with(":scheme", s))
+        }
+        for (a in listOf(
+            "victim.example\\@evil",
+            "a@b@victim.example",
+            "user%40x@victim.example",
+            "@victim.example",
+            "USER@VICTIM.EXAMPLE",
+        )) {
+            for (s in listOf("https", "HTTPS", "Http")) bad(with(":scheme", s).map { if (it.first == ":authority") it.first to a else it })
+        }
+        // a percent-encoded `@` is no delimiter (RFC 3986 section 2.1): the reg-name keeps it, no userinfo is split off
+        assertEquals("victim%40evil.example", PseudoHeaders.parseRequest(with(":authority", "victim%40evil.example"), false).authority)
+    }
+
+    /**
+     * The Host field is `uri-host [ ":" port ]` (RFC 9110 section 7.2) for every scheme: userinfo is never part of it,
+     * even where the scheme lets `:authority` carry it.
+     */
+    @Test fun negative_h3HostFieldCarriesNoUserinfo() {
+        val ftp = listOf(":method" to "GET", ":scheme" to "ftp", ":path" to "/")
+        bad(ftp + ("host" to "u:p@h.example"))
+        bad(ftp + (":authority" to "u:p@h.example") + ("host" to "u:p@h.example"))
+        assertEquals("h.example", PseudoHeaders.parseRequest(ftp + ("host" to "h.example"), false).authority)
+    }
+
+    /**
      * `:authority` and `host` are an RFC 3986 authority, `host [":" port]` (RFC 9114 section 4.3.1, RFC 9110 section 7.2):
      * a path, query, fragment, space or bracket outside an IP literal is malformed. The value becomes Ktor's `Host`, which
      * HTTP/1.1 refuses with these characters (0.2.1 review).
@@ -368,6 +435,45 @@ class PseudoHeadersTest {
     @Test fun trailersWithoutPseudo() {
         assertEquals(1, PseudoHeaders.parseTrailers(listOf("x-checksum" to "1")).size)
         assertFailsWith<MalformedMessage> { PseudoHeaders.parseTrailers(listOf(":status" to "200")) }
+    }
+
+    /**
+     * Pseudo-header fields MUST NOT appear in a trailer section (RFC 9114 section 4.3): one there is malformed (section
+     * 4.1.2). A `host` there is no pseudo-header: a recipient keeps it among the trailers and MUST NOT merge it into the
+     * header section (RFC 9110 section 6.5.1), while our own trailers never carry it, nor `content-length`: a sender MUST
+     * NOT generate a field in trailers whose definition does not permit it (section 6.5.1, routing and framing).
+     */
+    @Test fun negative_h3TrailersCarryNoAuthorityOrHost() {
+        for (p in listOf(":authority", ":scheme", ":method", ":path", ":protocol", ":status", ":Authority")) {
+            assertFailsWith<MalformedMessage>(p) { PseudoHeaders.parseTrailers(listOf(p to "victim.example")) }
+            assertFailsWith<MalformedMessage>(p) { PseudoHeaders.parseTrailers(listOf("x-a" to "1", p to "victim.example")) }
+            assertFailsWith<IllegalArgumentException>(p) { PseudoHeaders.requireValidTrailers(listOf(p to "victim.example")) }
+        }
+        assertEquals(listOf("host" to "victim.example"), PseudoHeaders.parseTrailers(listOf("host" to "victim.example")).fields)
+        for (n in listOf("host", "content-length")) {
+            assertFailsWith<IllegalArgumentException>(n) { PseudoHeaders.requireValidTrailers(listOf(n to "1")) }
+        }
+        PseudoHeaders.requireValidTrailers(listOf("grpc-status" to "0", "x-checksum" to "1"))
+    }
+
+    /** A producer writes the scheme lowercase (RFC 3986 section 3.1); a value that is no scheme is left for the checks to refuse. */
+    @Test fun buildRequestLowercasesTheScheme() {
+        for ((given, sent) in listOf(
+            "HTTPS" to "https",
+            "Http" to "http",
+            "coAP+tcp" to "coap+tcp",
+            "\uff48ttps" to "\uff48ttps",
+            "\u212attp" to "\u212attp",
+        )) {
+            val f = PseudoHeaders.buildRequest(http3Request("GET", "a.example", "/") { scheme = given })
+            assertEquals(sent, f.single { it.first == ":scheme" }.second, given)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            PseudoHeaders.requireValidRequest(
+                PseudoHeaders.buildRequest(http3Request("GET", "a.example", "/") { scheme = "\u212attp" }),
+                false,
+            )
+        }
     }
 
     @Test fun buildRequestRoundTrip() {

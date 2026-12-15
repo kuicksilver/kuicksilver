@@ -124,6 +124,11 @@ class ServerMisdirectedRequestTest {
             misdirected(leaf, "http", "other.test", trustedGateway = false),
         )
         assertEquals(null, misdirected(emptyList(), "http", "other.test", trustedGateway = false), "plain: http is served")
+        // the logged reason names the authority without its userinfo (credentials of a scheme that allows it)
+        assertEquals(
+            "421 Misdirected Request for other.test:21: the certificate of this connection does not name it",
+            misdirected(leaf, "ftp", "user:secret@other.test:21", trustedGateway = false),
+        )
     }
 
     private fun status(response: String): String = response.substringAfter("HTTP/1.1 ").substringBefore(' ')

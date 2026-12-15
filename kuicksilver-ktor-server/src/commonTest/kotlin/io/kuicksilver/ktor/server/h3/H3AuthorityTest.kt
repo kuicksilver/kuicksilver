@@ -30,5 +30,15 @@ class H3AuthorityTest {
         assertEquals(80, defaultPort("http"))
         assertEquals(443, defaultPort("https"))
         assertEquals(443, defaultPort(null))
+        assertEquals(80, defaultPort("HTTP"))
+        assertEquals(443, defaultPort("HTTPS"))
+    }
+
+    /** The `Host` made from `:authority` is `uri-host [ ":" port ]` (RFC 9110 section 7.2): userinfo is never part of it. */
+    @Test fun negative_hostFieldDropsUserinfo() {
+        assertEquals("h.example:8080", hostField("u:p@h.example:8080"))
+        assertEquals("[::1]:9", hostField("u@[::1]:9"))
+        assertEquals("h.example", hostField("h.example"))
+        assertEquals("h.example", hostField("@h.example"))
     }
 }

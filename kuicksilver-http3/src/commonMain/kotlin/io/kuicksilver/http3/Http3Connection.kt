@@ -338,7 +338,8 @@ public interface Http3ResponseWriter {
      * Flushes [output], sends [trailers] if any, then FIN. Closing [output] without calling this ends the response without trailers.
      * Trailers above the peer's `SETTINGS_MAX_FIELD_SECTION_SIZE` throw [Http3Exception.FieldSectionTooLarge] and reset the
      * stream with H3_REQUEST_CANCELLED; trailers with a pseudo-header, a connection-specific field or `te` (RFC 9114 section
-     * 4.2) throw IllegalArgumentException and reset it the same way. Trailers on a 2xx to CONNECT, a tunnel where only DATA
+     * 4.2), or with `host` or `content-length` (their definitions do not permit trailers, RFC 9110 section 6.5.1), throw
+     * IllegalArgumentException and reset it the same way. Trailers on a 2xx to CONNECT, a tunnel where only DATA
      * may follow (RFC 9114 section 4.4), throw IllegalArgumentException before anything is sent: the stream stays as it
      * was, and `finish()` without trailers still ends it.
      */

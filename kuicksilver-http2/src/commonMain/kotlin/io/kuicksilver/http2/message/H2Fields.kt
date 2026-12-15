@@ -27,6 +27,12 @@ internal object H2Fields {
 
     private fun Char.isAsciiLetter() = this in 'a'..'z' || this in 'A'..'Z'
 
+    /**
+     * [s] as a producer writes a scheme: lowercase (RFC 3986 section 3.1, "should only produce lowercase scheme names").
+     * Only a valid scheme is lowercased (ASCII only): anything else stays as it is for the request checks to refuse.
+     */
+    fun canonicalScheme(s: String): String = if (isScheme(s)) s.lowercase() else s
+
     /** A token (RFC 9110 section 5.6.2), any case: an HTTP method (section 9.1). */
     fun isToken(t: String): Boolean = t.isNotEmpty() && t.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in TCHAR_SYMBOLS }
 
@@ -254,9 +260,12 @@ internal object H2Messages {
         val method = pseudo[":method"] ?: throw MalformedMessage(":method missing")
         if (!H2Fields.isToken(method)) throw MalformedMessage(":method is not a token")
         val protocol = pseudo[":protocol"]
-        val scheme = pseudo[":scheme"]
+        val rawScheme = pseudo[":scheme"]
         // section 8.3.1: the scheme portion of the target URI, so RFC 3986 section 3.1's syntax
-        if (!scheme.isNullOrEmpty() && !H2Fields.isScheme(scheme)) throw MalformedMessage(":scheme is not a URI scheme")
+        if (!rawScheme.isNullOrEmpty() && !H2Fields.isScheme(rawScheme)) throw MalformedMessage(":scheme is not a URI scheme")
+        // RFC 3986 section 3.1: "schemes are case-insensitive" (RFC 9110 section 4.2.3), normalised to lowercase (section
+        // 6.2.2.1; ASCII only, isScheme): `HTTPS` gets every rule of `https` below, and the application sees `https`
+        val scheme = rawScheme?.lowercase()
         val path = pseudo[":path"]
         var host: String? = null
         for ((n, v) in regular) {
@@ -311,7 +320,8 @@ internal object H2Messages {
             H2Fields
                 .checkAuthority(
                     v,
-                    userinfo,
+                    // the Host field is `uri-host [ ":" port ]` for every scheme (RFC 9110 section 7.2): never userinfo
+                    userinfo && what != "host",
                     hostRequired,
                     portRequired = classicConnect,
                 )?.let { throw MalformedMessage("$it in $what") }
@@ -320,7 +330,10 @@ internal object H2Messages {
         return H2Request(method, scheme, authority ?: host, path, protocol, checked, length)
     }
 
-    /** Whether two authorities name the same host and port (RFC 9110 section 4.2.3), the default port of [scheme] filled in. */
+    /**
+     * Whether two authorities name the same host and port (RFC 9110 section 4.2.3), the default port of [scheme] filled in,
+     * userinfo left out.
+     */
     private fun sameEntity(
         a: String,
         b: String,
@@ -334,7 +347,9 @@ internal object H2Messages {
             }
 
         fun norm(x: String): String {
-            val v = x.lowercase()
+            // userinfo is no part of the entity (RFC 3986 section 3.2; a scheme other than http and https may carry it in
+            // :authority, never in host, RFC 9110 section 7.2): both values get checkAuthority after this
+            val v = x.lowercase().substringAfterLast('@')
             val hostEnd = if (v.startsWith("[")) v.indexOf(']') + 1 else v.indexOf(':').let { if (it < 0) v.length else it }
             if (hostEnd <= 0) return v
             val port = v.substring(hostEnd).removePrefix(":")
@@ -376,6 +391,21 @@ internal object H2Messages {
     }
 
     /**
+     * Why our own trailer [fields] must not go out for a field among [NOT_IN_OWN_TRAILERS], or null:
+     * `H2Runtime.respondTrailers` checks it beside the field rules every section we send obeys.
+     */
+    fun ownTrailerFault(fields: List<Pair<String, String>>): String? =
+        fields.firstOrNull { it.first in NOT_IN_OWN_TRAILERS }?.let { "${it.first} is not a trailer field (RFC 9110 section 6.5.1)" }
+
+    /**
+     * The routing and framing fields this stack itself interprets, which a sender MUST NOT generate in trailers (RFC 9110
+     * section 6.5.1): `host` (section 7.2) and `content-length` (section 8.6). Other fields' definitions (section 6.5.1)
+     * are the application's to know. A peer's trailers that carry them are not malformed: the fields stay among the
+     * trailers, never merged into the header section (section 6.5.1).
+     */
+    private val NOT_IN_OWN_TRAILERS = setOf("host", "content-length")
+
+    /**
      * Our own request [fields] must pass the checks the peer applies ([parseRequest]): the caller gets
      * IllegalArgumentException instead of a stream the peer resets with PROTOCOL_ERROR. [connectProtocolEnabled]: the peer
      * sent SETTINGS_ENABLE_CONNECT_PROTOCOL = 1, without which `:protocol` MUST NOT be used (RFC 8441 section 4).
@@ -406,7 +436,7 @@ internal object H2Messages {
     ): List<Pair<String, String>> {
         val out = ArrayList<Pair<String, String>>(5 + fields.size)
         out += ":method" to method
-        out += ":scheme" to scheme
+        out += ":scheme" to H2Fields.canonicalScheme(scheme)
         out += ":authority" to authority
         out += ":path" to path
         if (protocol != null) out += ":protocol" to protocol

@@ -338,6 +338,8 @@ public class H2ServerStream internal constructor(
     /**
      * Sends trailers, which end the stream; fields named in [neverIndexed] as literals never indexed (RFC 7541 section
      * 6.2.3). Not on a CONNECT answered with a 2xx (IllegalStateException): only DATA go on a tunnel (RFC 9113 section 8.5).
+     * A field the response head could not carry, or `host` or `content-length` (their definitions do not permit trailers,
+     * RFC 9110 section 6.5.1), resets the stream with INTERNAL_ERROR and throws IllegalArgumentException.
      */
     public fun trailers(
         fields: List<Pair<String, String>>,

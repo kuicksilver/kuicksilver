@@ -145,11 +145,15 @@ internal class H3Call(
     }
 
     companion object {
-        /** HTTP/3 fields as Ktor headers; `:authority` becomes `Host` (HTTP/1.1 routing and `host()` matchers rely on it). */
+        /**
+         * HTTP/3 fields as Ktor headers; `:authority` becomes `Host` (HTTP/1.1 routing and `host()` matchers rely on it)
+         * without the userinfo a scheme other than http and https may carry: Host is `uri-host [ ":" port ]` (RFC 9110
+         * section 7.2).
+         */
         fun toKtorHeaders(r: Http3ServerRequest): Headers {
             val b = HeadersBuilder()
             appendFields(b, r)
-            if (b["host"] == null) r.authority?.let { b.append("host", it) }
+            if (b["host"] == null) r.authority?.let { b.append("host", hostField(it)) }
             return b.build()
         }
 
@@ -378,6 +382,9 @@ internal fun authorityHost(authority: String): String {
     return if (a.startsWith("[")) a.substringBefore("]") + "]" else a.substringBefore(':')
 }
 
+/** An authority (see [authorityHost]) as a Host field value, `uri-host [ ":" port ]` (RFC 9110 section 7.2): without userinfo. */
+internal fun hostField(authority: String): String = authority.substringAfterLast('@')
+
 /** The port of an authority (see [authorityHost]), or null when it has none. */
 internal fun authorityPort(authority: String): Int? {
     val a = authority.substringAfterLast('@')
@@ -385,8 +392,11 @@ internal fun authorityPort(authority: String): Int? {
     return a.substring(hostEnd).removePrefix(":").toIntOrNull()
 }
 
-/** The default port of [scheme] (RFC 9110 sections 4.2.1, 4.2.2): 80 for `http`, else 443 (`https`, or none for a classic CONNECT). */
-internal fun defaultPort(scheme: String?): Int = if (scheme == "http") 80 else 443
+/**
+ * The default port of [scheme] (RFC 9110 sections 4.2.1, 4.2.2): 80 for `http` in any case (RFC 3986 section 3.1), else
+ * 443 (`https`, or none for a classic CONNECT).
+ */
+internal fun defaultPort(scheme: String?): Int = if (scheme.equals("http", ignoreCase = true)) 80 else 443
 
 /** The response of a WebTransport call: the route's [WebTransportUpgrade] accepts the session and runs its handler. */
 internal class H3WebTransportResponse(

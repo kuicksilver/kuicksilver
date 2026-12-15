@@ -102,6 +102,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- HTTP/2 and HTTP/3: `:scheme` is now compared case-insensitively (RFC 3986 section 3.1) and reaches the application in
+  lowercase, so a request with `:scheme` `HTTPS` or `Http` gets the same `:authority` rules as `https` (no userinfo, an
+  authority required); before, only the lowercase spelling did, and the userinfo could reach Ktor's `Host`. A `host`
+  field with userinfo is malformed for every scheme, the server engines' `Host` made from `:authority` carries no
+  userinfo, nor does the server's 421 debug log line, the HTTP/3 server engine's default `serverPort` follows `:scheme`
+  in any case, the HTTP/2 and HTTP/3 clients send the scheme in lowercase, and our own trailers no longer carry `host`
+  or `content-length` (RFC 9110 section 6.5.1). The Windows proxy setting `Http://host:port` now names that proxy
+  instead of a host named `Http`.
 - HTTP/3 CONNECT-UDP: a server's URI Template with a literal that reads as a `name=value` pair of a query expression
   before it (`{&x}&x=1`, `{?x}?x=1`) is now refused when it is parsed, as other templates a request cannot be matched
   against are; requests expanded from it got no match before.
