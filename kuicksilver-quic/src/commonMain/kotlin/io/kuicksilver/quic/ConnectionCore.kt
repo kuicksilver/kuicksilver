@@ -916,12 +916,12 @@ public class ConnectionCore internal constructor(
     internal var packetsAbandoned = 0L
 
     /**
-     * Server: the packet `admitsPacketFrom` admitted last (its number, socket and source): a frame of it that finds the path gone
-     * (`pathOfPacket`) makes it again without asking the gate twice.
+     * Server: the packet `admitsPacketFrom` admitted last (its number) and the path it found or made for it (its socket and source): a
+     * frame of it that finds that path removed (`pathOfPacket`) makes it again without asking the gate twice, with the removed path's
+     * accounting of the address (RFC 9000 section 8.1).
      */
     internal var admittedPn = -1L
-    internal var admittedSocket: io.kuicksilver.quic.PathId = io.kuicksilver.quic.PathId.Initial
-    internal var admittedFrom: io.ktor.network.sockets.InetSocketAddress? = null
+    internal var admittedPath: io.kuicksilver.quic.core.Path? = null
 
     /** Why `admitsPacketFrom` refused last, the qlog `packet_dropped` reason: `path_limit` (no slot may be freed). */
     internal var lastRefusal: String = io.kuicksilver.quic.core.REFUSED_PATH_LIMIT

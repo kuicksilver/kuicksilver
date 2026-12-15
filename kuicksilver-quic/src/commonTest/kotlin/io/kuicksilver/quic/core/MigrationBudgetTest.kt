@@ -184,7 +184,9 @@ class MigrationBudgetTest {
     /**
      * A packet the gate admitted whose path an earlier frame of it removed (an acknowledgement that settles a handshake-time candidate
      * drops the candidate's path, which held the address): its PATH_CHALLENGE still gets its path back and its answer there (RFC 9000
-     * section 8.2.2), with the budget spent and nothing more taken from it, and the packet is not counted as refused.
+     * section 8.2.2), with the budget spent and nothing more taken from it, and the packet is not counted as refused. The datagram was
+     * credited to the removed path, so the path made again takes that path's accounting (section 8.1 is per address: what was received
+     * and sent there still counts), and the PATH_RESPONSE leaves within it.
      */
     @Test fun aChallengeAfterAFrameRemovedItsPathIsAnsweredWithoutTheGateAgain() {
         val (p, _) = connected()
@@ -194,18 +196,28 @@ class MigrationBudgetTest {
             assertTrue(s.pathChallenge(1L, socket, fifth, 1200), "a path for the address")
             s.paths.takeResponseFor(assertNotNull(s.paths.byRemote(socket, fifth)))
             val pn = s.largestNonProbingPn
-            assertTrue(s.admitsPacketFrom(socket, fifth, pn, 1200), "the next packet from there: its path exists")
+            val first = assertNotNull(s.paths.byRemote(socket, fifth))
+            first.amplification.onReceived(1200) // the next datagram from there, credited to its path on arrival (countOnly)
+            s.receiver.datagramCredited = true
+            assertTrue(s.admitsPacketFrom(socket, fifth, pn, s.receiver.datagramCredit), "the next packet from there: its path exists")
             s.receiver.packetNumber = pn
-            s.paths.remove(assertNotNull(s.paths.byRemote(socket, fifth))) // a frame before the challenge removed it
+            val received = first.amplification.received
+            val sent = first.amplification.sent
+            s.paths.remove(first) // a frame before the challenge removed it
             val budget = assertNotNull(s.pathBudget)
             while (budget.take(s.now, activeQuiet = true)) {}
             val refused = s.newPathsRefused
             s.onPathChallenge(77L, socket, fifth)
             if (s.gatePath != null) s.settleAdmitted()
             val q = assertNotNull(s.paths.byRemote(socket, fifth), "its path is made again")
-            assertEquals(77L, s.paths.takeResponseFor(q), "the challenge is answered on it")
             assertEquals(0, budget.tokens, "nothing more taken from the budget")
             assertEquals(refused, s.newPathsRefused, "not counted as refused")
+            assertEquals(received, q.amplification.received, "the address's bytes received, as on the removed path")
+            assertEquals(sent, q.amplification.sent, "and its bytes sent")
+            p.batch.clear()
+            val n = s.poll(p.batch, p.now)
+            assertTrue((0 until n).any { p.batch.address(it) == fifth }, "the PATH_RESPONSE leaves (budget ${q.amplification.budget()})")
+            assertNull(s.paths.takeResponseFor(q), "nothing left owed there")
         }
     }
 

@@ -424,8 +424,7 @@ internal fun ConnectionCore.admitsPacketFrom(
         return false
     }
     admittedPn = pn
-    admittedSocket = socket
-    admittedFrom = from
+    admittedPath = if (socket == paths.active.socket && paths.active.isRemote(from)) paths.active else paths.byRemote(socket, from)
     return true
 }
 
@@ -448,10 +447,14 @@ private fun ConnectionCore.pathOfPacket(
         return p
     }
     val pn = receiver.packetNumber
-    if (pn >= 0 && pn == admittedPn && socket == admittedSocket && from == admittedFrom) {
+    val gone = admittedPath
+    if (pn >= 0 && pn == admittedPn && gone != null && gone.socket == socket && gone.isRemote(from)) {
         // the gate admitted this packet already: its path is made again without the budget or the slot rule refusing it, so the
-        // PATH_CHALLENGE it carries is answered (RFC 9000 section 8.2.2) and the packet is not counted as refused
-        admitNewPath(socket, from, pn, receiver.datagramCredit, readmitted = true)
+        // PATH_CHALLENGE it carries is answered (RFC 9000 section 8.2.2) and the packet is not counted as refused. The datagram was
+        // credited to the removed path: the new one takes that path's accounting of the address, what was received there and what
+        // was sent (section 8.1 is per address; crediting the datagram alone would forget the bytes sent), so the answer can leave
+        admitNewPath(socket, from, pn, 0, readmitted = true)
+        paths.byRemote(socket, from)?.amplification?.let { gone.amplification.run { it.restore(received, sent, validated) } }
     } else if (!admitsPacketFrom(socket, from, pn, receiver.datagramCredit)) {
         return null
     }
