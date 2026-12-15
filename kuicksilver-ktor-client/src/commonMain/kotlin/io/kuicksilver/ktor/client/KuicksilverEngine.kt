@@ -746,7 +746,7 @@ internal class KuicksilverEngine(
         // section 3.2, the engine does no SVCB resolution there)
         val records = httpsRecords
         var upgradeDns: RequestDns? = null // the origin's addresses, looked up while the records were
-        if (records != null && url.protocol == io.ktor.http.URLProtocol.HTTP && !isIpLiteral(url.host) && proxyFor(url) == null) {
+        if (records != null && url.protocol == io.ktor.http.URLProtocol.HTTP && hasHttpsRecords(url.host) && proxyFor(url) == null) {
             // a new network first (section 12, MUST): the decision must not rest on the old network's records
             checkNetwork()
             upgradeDns = config.newRequestDns(events.dnsObserver(data))
@@ -1515,7 +1515,7 @@ internal class KuicksilverEngine(
         val alt = altSvcUpdate { altSvc.h3For(url) { brokenAltSvc.brokenReason(originKey, altKey(it.host ?: url.host, it.port)) == null } }
         // the origin's HTTPS records (RFC 9460), when looked up: SVCB resolution decides where to connect (section 3)
         val records = httpsRecords
-        if (records != null && !isIpLiteral(url.host)) return autoWithRecords(data, callContext, webSocket, network, d, records, alt)
+        if (records != null && hasHttpsRecords(url.host)) return autoWithRecords(data, callContext, webSocket, network, d, records, alt)
         var misdirected = false
         if (alt != null) {
             val altHost = alt.host ?: url.host
@@ -2211,6 +2211,16 @@ internal val MAX_HTTPS_RECORD_QUERY = 30.seconds
  * they go on without a known network and without waiting.
  */
 internal val FIRST_NETWORK_WAIT = kotlin.time.Duration.parse("200ms")
+
+/**
+ * Whether [host] may have HTTPS records to look up: no IP address, and no localhost name, which RFC 6761 section 6.3 has
+ * answered negatively for every query type other than an address one, without a query (as curl and Chromium do).
+ */
+@OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+internal fun hasHttpsRecords(host: String): Boolean =
+    !isIpLiteral(host) &&
+        !io.kuicksilver.ktor.network
+            .isLocalhostName(host)
 
 /** Whether [host] (a URL host) is an IP address, which has no HTTPS records: an IPv6 literal or a dotted IPv4 address. */
 internal fun isIpLiteral(host: String): Boolean =

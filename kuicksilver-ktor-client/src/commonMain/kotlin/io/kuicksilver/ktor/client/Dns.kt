@@ -126,7 +126,9 @@ public class IpAddress private constructor(
  *   it (one no connection may go to, such as `0.0.0.0` or `ff02::1`, fails the call); nor does a host with the form of an
  *   IPv4 address that is not a dotted quad (`127.1` is 127.0.0.1, as every platform reads it; `010.0.0.1` or `0x7f.1` read
  *   differently by different platforms, and `256.1.1.1`, fail the call: no host name has that form, RFC 1123 section
- *   2.1). The engine reads such hosts the same way with [Dns.System].
+ *   2.1). The engine reads such hosts the same way with [Dns.System]. Nor does `localhost` or a name under it
+ *   (`app.localhost`): they are `::1` and `127.0.0.1` whatever the resolver, and have no HTTPS records to look up (RFC 6761
+ *   section 6.3, as curl and Chromium answer them).
  * - It is asked once per name per request: both sides of the HTTP/3 and TCP race, and a fallback, connect to that one
  *   answer. The engine keeps no answer beyond the request: caching (and its TTL) is the resolver's. A [FamilyDns] is asked
  *   for each address family on its own instead (RFC 8305 section 3), the two at once.

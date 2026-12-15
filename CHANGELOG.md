@@ -108,6 +108,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   first sender does not end within the connect timeout fails the call with `RequestBodyConsumedException`. Before, every
   streamed body's `417` was the call's answer over HTTP/3. A call cancelled while the first sender of a kept body (after
   a `417` or a coalesced `421`) was still being waited for left the application's channel open; it is cancelled now.
+- Ktor client: `localhost` and the names under it (`app.localhost`) are `::1` and `127.0.0.1` whatever resolver the
+  application set (`network { dns }`), asked of no resolver and of no HTTPS record source (RFC 6761 section 6.3, as curl
+  and Chromium do). Before, the proxy rules took them for loopback, but an application's resolver, DNS over HTTPS
+  included, was asked for them at connect and could answer another address.
 - Ktor client: the proxy rules (loopback, `no_proxy` ranges, the SOCKS target) read a host the way the connect path
   does. The client has one IP literal parser, ktor-network's dotted-decimal rules for IPv4 and ASCII hex groups without
   a sign for IPv6, and a numeric host every platform reads alike (`127.1`) is the address the request's resolution

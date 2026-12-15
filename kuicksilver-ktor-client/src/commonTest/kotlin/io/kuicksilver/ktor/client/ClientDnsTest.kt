@@ -98,6 +98,57 @@ class ClientDnsTest {
     }
 
     /**
+     * RFC 6761 section 6.3: `localhost` and the names under it are the loopback addresses whatever resolver the application
+     * set, asked of no resolver (no DNS events either) and of no HTTPS record source, as curl (7.85) and Chromium do.
+     */
+    @Test fun negative_localhostNamesAreLoopbackWhateverTheResolver() =
+        clientTest {
+            val (server, port) = testServer { routing { get("/") { call.respondText("ok") } } }
+            try {
+                val events = DnsEvents()
+                var exchanges = 0
+                testClient(engine = {
+                    network {
+                        dns = Dns { host -> throw IOException("asked for $host") }
+                        httpsRecords =
+                            HttpsRecordsForTest {
+                                exchanges++
+                                null
+                            }
+                    }
+                    observability { eventListener = events }
+                }).use { c ->
+                    for (host in listOf("localhost", "app.localhost", "A.LocalHost.")) {
+                        // the test server's certificate names no localhost name: a failed verification is a connection
+                        // that reached it, at the loopback address
+                        val e = assertFailsWith<TlsException>(host) { c.get("https://$host:$port/") }
+                        assertTrue("certificate's names do not include the server name" in e.message.orEmpty(), "$host: $e")
+                    }
+                    assertEquals(emptyList(), events.drain(), "no lookup")
+                    assertEquals(0, exchanges, "no HTTPS record query")
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /** A resolution of one request answers localhost names itself: the application's resolver is never asked. */
+    @Test fun negative_aRequestsResolutionAnswersLocalhostNamesItself() =
+        runBlocking<Unit> {
+            val dns = RequestDns(Nat64.offForTest(), resolveFamily = { name, _ -> throw IOException("asked for $name") })
+            val v4 =
+                io.kuicksilver.ktor.network
+                    .TcpAddress(byteArrayOf(127, 0, 0, 1), 80)
+            for (host in listOf("localhost", "x.localhost", "localhost.")) {
+                assertEquals(listOf(v4), dns.resolution(host, 80).addresses(false), host)
+                assertTrue(dns.lookup(host, 80).contains(v4), host)
+                assertTrue(dns.answered(host, 80).contains(v4), host)
+            }
+            // only the last label makes a localhost name
+            assertFailsWith<IOException> { dns.resolution("localhost.test", 80).addresses(false) }
+        }
+
+    /**
      * As OkHttp's `dnsStart` and `dnsEnd`: one pair per lookup the engine makes, the end with what it connects to (after the
      * destination check) or with the failure. A plain [Dns] is one lookup of both families, a [FamilyDns] and the system's
      * one per family; an address literal is no lookup.

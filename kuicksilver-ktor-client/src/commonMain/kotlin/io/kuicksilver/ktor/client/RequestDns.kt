@@ -11,6 +11,7 @@ import io.kuicksilver.ktor.network.SourceInfo
 import io.kuicksilver.ktor.network.SystemResolution
 import io.kuicksilver.ktor.network.TcpAddress
 import io.kuicksilver.ktor.network.defaultOrder
+import io.kuicksilver.ktor.network.isLocalhostName
 import io.kuicksilver.ktor.network.parseIpv4Literal
 import io.kuicksilver.ktor.network.resolveBoth
 import io.kuicksilver.ktor.network.resolveFamily
@@ -327,6 +328,12 @@ internal class RequestDns private constructor(
         ipv6: Boolean,
     ): List<TcpAddress> {
         numericAnswer(name, ipv6)?.let { return it }
+        // RFC 6761 section 6.3: a localhost name is the loopback address of the family whatever the resolver (an
+        // application's or DNS over HTTPS would send it out), never asked of it, as the system's resolution does
+        if (isLocalhostName(name)) {
+            return io.kuicksilver.ktor.network
+                .resolveFamily(name, ipv6)
+        }
         val key = name to ipv6
         while (true) {
             var mine = false
