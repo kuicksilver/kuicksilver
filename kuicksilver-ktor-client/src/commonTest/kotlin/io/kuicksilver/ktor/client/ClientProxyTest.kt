@@ -80,6 +80,32 @@ class ClientProxyTest {
         }
 
     /**
+     * An IPv6 zone is this host's own (RFC 4007, RFC 9844): the CONNECT target, its Host and an absolute-form request
+     * through the proxy carry the address without it. (The tunnel reaches the test server, whose certificate names no
+     * fe80::1: the request fails after its head was sent.)
+     */
+    @Test fun negative_noZoneGoesToTheProxy() =
+        clientTest {
+            val (server, port) = testServer { routing { get("/") { call.respondText("through") } } }
+            try {
+                for (scheme in listOf("https", "http")) {
+                    tunnelProxy(port) { proxyPort, connectHead ->
+                        testClient(engine = { proxy = ProxyBuilder.http(Url("http://127.0.0.1:$proxyPort")) }).use { c ->
+                            runCatching { c.get("$scheme://[fe80::1%25en0]:$port/x") }
+                            val head = connectHead()
+                            assertTrue(head.none { '%' in it }, "$scheme: $head")
+                            val target = if (scheme == "https") "CONNECT [fe80::1]:$port " else "GET http://[fe80::1]:$port/x "
+                            assertTrue(head.first().startsWith(target), "$scheme: $head")
+                            assertTrue("Host: [fe80::1]:$port" in head, "$scheme: $head")
+                        }
+                    }
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /**
      * The CONNECT carries no Proxy-Connection: RFC 9112 appendix C.2.2, "clients are encouraged not to send the
      * Proxy-Connection header field in any requests".
      */

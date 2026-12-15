@@ -361,8 +361,9 @@ internal fun numericAnswer(
 /**
  * Fails with an [IOException] when the URL host [urlHost] is address text that platforms read differently, or no address
  * at all: a numeric IPv4 form inet_aton reads as octal or hex or that does not fit 32 bits (`010.0.0.1`, `0x7f.1`,
- * `4294967296`; [numericAnswer] refuses the same), or IPv6 text that is no literal, or whose zone is not RFC 6874 text
- * (unreserved characters and percent-encoded octets). It also refuses text that a proxy or a platform could decode or map
+ * `4294967296`; [numericAnswer] refuses the same), or IPv6 text that is no literal, or whose zone is not text of unreserved
+ * characters and percent-encoded octets (the grammar RFC 6874 gave; RFC 9844 obsoletes zones in URIs, so taking one at
+ * all is a leniency for local use, as curl's: the zone never goes in a request, [wireHost]). It also refuses text that a proxy or a platform could decode or map
  * to another host: a percent-encoded name (RFC 3986 section 3.2.2 lets `%31%32%37.0.0.1` stand for `127.0.0.1`, which
  * Ktor's `Url` keeps as written) and a name with non-ASCII characters (`１２７.0.0.1`, `bücher.test`). The engine does
  * not convert an internationalised name to its A-label: OkHttp does (UTS 46 through its own tables), but the engine has
@@ -372,12 +373,12 @@ internal fun numericAnswer(
  * included), so a proxy never reads such a host its own way past rules that never saw its address.
  */
 internal fun requireOneReading(urlHost: String) {
-    val host = socketHost(urlHost)
+    val host = unbracketed(urlHost) // the zone as written: it is checked before it is decoded (socketHost)
     if (':' in host || urlHost.startsWith('[')) {
         if (parseIpLiteral(host) == null) throw IOException("$urlHost is not an IP address")
         val percent = host.indexOf('%')
-        if (percent >= 0 && !isZoneText(host.substring(percent + 1))) {
-            throw IOException("$urlHost is not an IP address: its zone is not unreserved or percent-encoded text (RFC 6874)")
+        if (percent >= 0 && !isZoneText(urlZone(host.substring(percent + 1)))) {
+            throw IOException("$urlHost is not an IP address: its zone is not unreserved or percent-encoded text")
         }
         return
     }
@@ -395,7 +396,7 @@ internal fun requireOneReading(urlHost: String) {
     }
 }
 
-/** RFC 6874 `ZoneID = 1*( unreserved / pct-encoded )`, in ASCII. */
+/** `1*( unreserved / pct-encoded )` in ASCII: the zone text the engine takes (the grammar of the obsoleted RFC 6874). */
 private fun isZoneText(zone: String): Boolean {
     if (zone.isEmpty()) return false
     var i = 0

@@ -7,8 +7,56 @@ package io.kuicksilver.ktor.client
  * ("[::1]"); the JVM resolver accepts them, but Kotlin/Native resolves through `getaddrinfo`, which rejects them
  * (EAI_NONAME, surfaced by ktor-network as "POSIX error 0").
  */
-internal fun socketHost(host: String): String =
+internal fun socketHost(host: String): String {
+    val bare = unbracketed(host)
+    val percent = bare.indexOf('%')
+    if (percent < 0 || ':' !in bare) return bare
+    // the zone as the platform's scope lookup takes it (RFC 4007 section 11): decoded once, the URL's own `%25` dropped
+    return bare.substring(0, percent + 1) + percentDecoded(urlZone(bare.substring(percent + 1)))
+}
+
+/** [host] without the brackets of an IPv6 literal, its zone as written. */
+internal fun unbracketed(host: String): String =
     if (host.length > 2 && host.startsWith('[') && host.endsWith(']')) host.substring(1, host.length - 1) else host
+
+/**
+ * The zone of an IPv6 literal from the text after its `%`: a URL writes `%25` before it (the form of RFC 6874, which RFC
+ * 9844 obsoletes; Ktor's `Url` keeps it as written); without it the text is the zone itself, as curl takes `fe80::1%en0`. A zone written
+ * `%25` as its own first characters is read as the URL form.
+ */
+internal fun urlZone(afterPercent: String): String = if (afterPercent.startsWith("25")) afterPercent.substring(2) else afterPercent
+
+private fun percentDecoded(text: String): String {
+    if ('%' !in text) return text
+    val out = StringBuilder()
+    var i = 0
+    while (i < text.length) {
+        val c = text[i]
+        val hex = if (c == '%' && i + 2 < text.length) text.substring(i + 1, i + 3).toIntOrNull(16) else null
+        if (hex != null) {
+            out.append(hex.toChar())
+            i += 3
+        } else {
+            out.append(c)
+            i++
+        }
+    }
+    return out.toString()
+}
+
+/**
+ * [host] (a URL host) as it goes in a request: in Host, `:authority`, a CONNECT target, the absolute-form, so to a server
+ * or a proxy. An IPv6 literal goes without its zone: a zone identifier has meaning only on the node that wrote it (RFC
+ * 4007 section 6; RFC 9844, which obsoletes RFC 6874's zones in URIs). Accepting a zone in a URL host at all is a
+ * leniency for local use, as curl's.
+ */
+internal fun wireHost(host: String): String = if ('%' !in host) host else uriHost(unbracketed(host).substringBefore('%'))
+
+/** The authority a request names ([wireHost]): the port only when it is not the scheme's default (RFC 9112 section 3.2). */
+internal fun io.ktor.http.Url.wireAuthority(): String = if (port == protocol.defaultPort) wireHost(host) else "${wireHost(host)}:$port"
+
+/** [wireHost] with the port, always (a CONNECT target, RFC 9110 section 9.3.6). */
+internal fun io.ktor.http.Url.wireHostWithPort(): String = "${wireHost(host)}:$port"
 
 /**
  * [host] as an RFC 3986 `uri-host` (used in `Alt-Used`, RFC 7838 section 5): an IPv6 literal gets its brackets, a name or

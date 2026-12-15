@@ -28,7 +28,7 @@ class DnsTest {
     /**
      * The one reading of a URL host: text a proxy or a platform could decode or map to another host than the one the proxy
      * rules saw is refused (RFC 3986 section 3.2.2 percent-encoding, a non-ASCII name the engine does not convert to its
-     * A-label, a zone that is not RFC 6874 unreserved or percent-encoded text); a host name, an A-label, an IP literal
+     * A-label, a zone that is not unreserved or percent-encoded text); a host name, an A-label, an IP literal
      * with a zone are taken.
      */
     @Test fun negative_aHostWithMoreThanOneReadingIsRefused() {
@@ -38,6 +38,7 @@ class DnsTest {
             "\uff11\uff12\uff17.0.0.1",
             "b\u00fccher.test",
             "fe80::1%",
+            "[fe80::1%25]",
             "fe80::1%e\u00fc",
             "fe80::1%a%zz",
             "fe80::1%a@b",

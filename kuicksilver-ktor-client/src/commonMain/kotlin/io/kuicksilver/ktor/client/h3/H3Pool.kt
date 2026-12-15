@@ -17,7 +17,6 @@ import io.ktor.http.HttpProtocolVersion
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.OutgoingContent
 import io.ktor.http.fullPath
-import io.ktor.http.hostWithPort
 import io.ktor.http.takeFrom
 import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.util.AttributeKey
@@ -84,6 +83,7 @@ import io.kuicksilver.ktor.client.resumedServerCidChange
 import io.kuicksilver.ktor.client.socketTimeoutMillis
 import io.kuicksilver.ktor.client.tlsConfigFor
 import io.kuicksilver.ktor.client.webSocketAfterHandshake
+import io.kuicksilver.ktor.client.wireAuthority
 import io.kuicksilver.ktor.client.withEchRetry
 import io.kuicksilver.ktor.client.withSocketInactivityTimeout
 import io.kuicksilver.ktor.client.withSocketTimeout
@@ -3799,7 +3799,8 @@ internal class H3Pool(
             setOf("connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade", "host", "te", "proxy-authorization")
         val WS_HOP_BY_HOP = setOf("sec-websocket-key", "sec-websocket-accept")
 
-        fun io.ktor.http.Url.authority(): String = if (port == protocol.defaultPort) host else hostWithPort
+        /** `:authority` (HTTP/2, HTTP/3): [wireAuthority], so without an IPv6 zone. */
+        fun io.ktor.http.Url.authority(): String = wireAuthority()
 
         /** `:path`: an http(s) URI without a path is sent as "/" (RFC 9114 section 4.3.1), also before a query (`?a=1` -> `/?a=1`). */
         fun io.ktor.http.Url.h3Path(): String = fullPath.let { if (it.startsWith('/')) it else "/$it" }

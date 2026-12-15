@@ -125,8 +125,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   `no_proxy` ranges, `127.1` was not loopback to them, the SOCKS target took `+1` for a number, and an https request
   through a proxy sent such a host on unchanged for the proxy to read its own way. A percent-encoded host
   (`%31%32%37.0.0.1`), a host with non-ASCII characters (`１２７.0.0.1`, `bücher.test`: the engine does not convert
-  internationalised names, the URL carries the A-label) and an IPv6 zone that is not RFC 6874 text fail the same way:
-  Ktor keeps such a host as written, and a proxy could decode it to another host than the one the rules saw.
+  internationalised names, the URL carries the A-label) and an IPv6 zone that is not unreserved or percent-encoded text
+  fail the same way: Ktor keeps such a host as written, and a proxy could decode it to another host than the one the
+  rules saw. A zone in a URL host (`[fe80::1%25en0]`, or `fe80::1%en0` as curl takes it) is a leniency for local use:
+  RFC 9844 obsoletes zones in URIs, and a zone has meaning only on this host (RFC 4007), so the socket takes it decoded
+  once and no request carries it (Host, `:authority`, a CONNECT target, the absolute-form through a proxy); before, Host
+  and the CONNECT target sent it as written.
 - Ktor client: one clock for every expiry and backoff of the engine. The broken-alternative marks (an HTTP/3 alternative
   avoided after it failed while HTTP/1.1 worked), the resumption backoff after `ServerConnectionIdChanged`, the
   HTTP_1_1_REQUIRED routes, and the TTLs of the HTTPS records, the NAT64 prefix, the proxy answers and a WPAD detection

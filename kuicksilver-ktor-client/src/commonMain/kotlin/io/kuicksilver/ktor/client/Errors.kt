@@ -123,7 +123,8 @@ internal fun isEventStream(value: String): Boolean =
 
 /**
  * The TLS configuration of a connection to [host] with [alpn]: the same trust, pins and identity for HTTP/3 and its
- * HTTP/1.1 fallback (threat-model 3.18); SNI and verification use the origin's host.
+ * HTTP/1.1 fallback (threat-model 3.18); SNI and verification use the origin's host, an IPv6 literal without its zone
+ * ([wireHost]: the certificate names the address, and a zone is this host's own).
  */
 @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
 internal fun KuicksilverEngineConfig.tlsConfigFor(
@@ -133,21 +134,23 @@ internal fun KuicksilverEngineConfig.tlsConfigFor(
     quic: Boolean,
     // what the connection offers for ECH (RFC 9849), from its EchRoute; null: none, GREASE as configured
     ech: EchRoute.Offer? = null,
-): TlsConfig =
-    tlsConfig(TlsRole.Client) {
+): TlsConfig {
+    val name = wireHost(host)
+    return tlsConfig(TlsRole.Client) {
         // the connection decides these: one configuration per endpoint, the retry's after a rejection. Every connection of an
         // ECH route is TLS 1.3 only, the retry after a rejection included, also when it offers nothing (RFC 9849 section 6.1:
         // ECH is TLS 1.3; a TLS 1.2 server fails it, never sees the name in the clear), and so is QUIC (RFC 9001 section 4.2)
         val offered = ech?.list
-        this@tlsConfigFor.tls.applyTo(this, host, tls13Only = quic || offered != null || ech?.retry == true)
+        this@tlsConfigFor.tls.applyTo(this, name, tls13Only = quic || offered != null || ech?.retry == true)
         // the request decides these: another ALPN fails every handshake, another name verifies the wrong certificate
         this.alpn = alpn
-        serverName = host
+        serverName = name
         ech {
             configList = offered
             grease = this@tlsConfigFor.tls.ech.grease
         }
     }
+}
 
 /**
  * The trust an `https://` proxy gets by default: the origin's base trust without what names the origin. An
