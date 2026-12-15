@@ -439,6 +439,40 @@ class ClientAltSvcTest {
         }
 
     /**
+     * The engine's cleanup waits for the network follower's clears (not cancellable) before it closes the HTTP/3
+     * connections and frees their sessions: a clear running into a freed session store crashed the process.
+     */
+    @Test
+    fun negative_theCleanupWaitsForTheNetworkFollowersClears() =
+        clientTest {
+            val networks = kotlinx.coroutines.flow.MutableStateFlow<Any?>("wifi")
+            val migration =
+                object : Http3ConnectionMigration {
+                    override fun start(
+                        connection: io.kuicksilver.quic.QuicConnection,
+                        scope: kotlinx.coroutines.CoroutineScope,
+                    ) = error("no HTTP/3 connection in this test")
+
+                    override val networks = networks
+                }
+            val c = testClient(Http3Discovery.Auto, engine = { http3 { this.migration = migration } })
+            val engine = c.engine as KuicksilverEngine
+            engine.followedNetworkUpdates.first { it >= 1 }
+            val entered = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+            engine.networkClearsForTest = {
+                entered.complete(Unit)
+                gate.await()
+            }
+            networks.value = "cellular"
+            kotlinx.coroutines.withTimeout(10.seconds) { entered.await() }
+            c.close()
+            assertEquals(null, kotlinx.coroutines.withTimeoutOrNull(300.milliseconds) { engine.cleanup.join() }, "waits for the clears")
+            gate.complete(Unit)
+            kotlinx.coroutines.withTimeout(10.seconds) { engine.cleanup.join() }
+        }
+
+    /**
      * RFC 7838 section 4: "Receiving an ALTSVC frame is semantically equivalent to receiving an Alt-Svc header field." A
      * server that follows section 3 ("When using HTTP/2 ([RFC7540]), servers SHOULD instead send an ALTSVC frame") sends
      * the frame (the Kuicksilver server the field too): the client learns the alternative from the frame. Before, the frame

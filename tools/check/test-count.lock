@@ -1715,6 +1715,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientAltSvcTe
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientAltSvcTest.negative_followedNetworkIsNotTrustedAcrossRestarts
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientAltSvcTest.negative_networkChangeAcrossRestartForgetsNonPersistent
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientAltSvcTest.negative_silentNetworkSourceDelaysNoRequestPastTheDeadline
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientAltSvcTest.negative_theCleanupWaitsForTheNetworkFollowersClears
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientAltSvcTest.negative_theEnginesBrokenMarksRunOnTheBootClock
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientAltSvcTest.networkChangeForgetsNonPersistentAlternativesByDefault
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientAltSvcTest.plainHttpAltSvcIgnored

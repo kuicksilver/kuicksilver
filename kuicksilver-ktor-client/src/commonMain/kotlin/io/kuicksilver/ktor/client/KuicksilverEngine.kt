@@ -384,58 +384,71 @@ internal class KuicksilverEngine(
     /** Closes expired idle connections of both pools and prunes their bookkeeping; cancelled by [close]. */
     private val reaper: Job = engineScope.launch(CoroutineName("kuicksilver-pool-reaper")) { reapIdleConnections(h1, h3, config) }
 
+    /**
+     * Serializes [checkNetwork]'s update of the network and its clears; declared before the network follower, which
+     * starts in the constructor and may run on another thread before a later initializer.
+     */
+    private val networkCheckLock = Mutex()
+
+    /** Test hook: runs when a network change starts its clears, inside [checkNetwork]'s lock and not cancellable. */
+    internal var networkClearsForTest: (suspend () -> Unit)? = null
+
+    /** The coroutine that follows `http3 { migration }`'s networks; the cleanup waits for it ([checkNetwork]'s clears). */
+    private var networkFollower: Job? = null
+
     init {
-        followedNetworks?.let { networks ->
-            migrationScope.launch(CoroutineName("kuicksilver-network-follower")) {
-                var failure: Exception? = null
-                try {
-                    networks.collect { n ->
-                        followedNetwork = n?.toString()
-                        followedNetworkKnown = true
-                        try {
-                            checkNetwork()
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            // the store failed (an application's own AltSvcStore): the engine's own state took the change, the
-                            // store is brought up to date at the next check
-                            runCatching {
-                                if (events.logger.isEnabled(LogLevel.Warn)) {
-                                    events.logger.log(LogLevel.Warn, "a network change could not be applied to the Alt-Svc store", e)
+        networkFollower =
+            followedNetworks?.let { networks ->
+                migrationScope.launch(CoroutineName("kuicksilver-network-follower")) {
+                    var failure: Exception? = null
+                    try {
+                        networks.collect { n ->
+                            followedNetwork = n?.toString()
+                            followedNetworkKnown = true
+                            try {
+                                checkNetwork()
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                // the store failed (an application's own AltSvcStore): the engine's own state took the change, the
+                                // store is brought up to date at the next check
+                                runCatching {
+                                    if (events.logger.isEnabled(LogLevel.Warn)) {
+                                        events.logger.log(LogLevel.Warn, "a network change could not be applied to the Alt-Svc store", e)
+                                    }
                                 }
                             }
+                            // RFC 9460 section 12: "Clients MUST ensure that their DNS cache is partitioned for each local network,
+                            // or flushed on network changes": every update the source reports flushes it, also one whose value
+                            // equals the last (an update of the network that the value does not tell apart); the Alt-Svc rule
+                            // above (RFC 7838 section 2.2) looks at changed values only
+                            httpsRecords?.onNetworkChanged()
+                            firstFollowedNetwork.complete(Unit)
+                            followedNetworkUpdates.value++
                         }
-                        // RFC 9460 section 12: "Clients MUST ensure that their DNS cache is partitioned for each local network,
-                        // or flushed on network changes": every update the source reports flushes it, also one whose value
-                        // equals the last (an update of the network that the value does not tell apart); the Alt-Svc rule
-                        // above (RFC 7838 section 2.2) looks at changed values only
-                        httpsRecords?.onNetworkChanged()
-                        firstFollowedNetwork.complete(Unit)
-                        followedNetworkUpdates.value++
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        failure = e
                     }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    failure = e
-                }
-                // the source failed (on Android, no more network callbacks) or ended: the engine no longer sees network
-                // changes, so it keeps no HTTPS records of its own any more (RFC 9460 section 12)
-                followedNetworkKnown = false
-                firstFollowedNetwork.complete(Unit)
-                httpsRecords?.stopCaching()
-                runCatching {
-                    if (events.logger.isEnabled(LogLevel.Info)) {
-                        events.logger.log(
-                            LogLevel.Info,
-                            "the network source of http3 { migration } ${if (failure != null) "failed" else "ended"}; " +
-                                "network changes are no longer seen",
-                            failure,
-                        )
+                    // the source failed (on Android, no more network callbacks) or ended: the engine no longer sees network
+                    // changes, so it keeps no HTTPS records of its own any more (RFC 9460 section 12)
+                    followedNetworkKnown = false
+                    firstFollowedNetwork.complete(Unit)
+                    httpsRecords?.stopCaching()
+                    runCatching {
+                        if (events.logger.isEnabled(LogLevel.Info)) {
+                            events.logger.log(
+                                LogLevel.Info,
+                                "the network source of http3 { migration } ${if (failure != null) "failed" else "ended"}; " +
+                                    "network changes are no longer seen",
+                                failure,
+                            )
+                        }
                     }
+                    followedNetworkUpdates.value++
                 }
-                followedNetworkUpdates.value++
             }
-        }
         // a child of the engine's job, which so completes only after it: `engine.coroutineContext.job.join()` returns once
         // the endpoints are closed (their connections' qlog traces with them); the job never completes before close()
         cleanup =
@@ -456,6 +469,8 @@ internal class KuicksilverEngine(
                         }
                         step { altSvcUpdate {} } // a snapshot no request took (an expiry dropped on lookup)
                         step { migrationJob.cancel() } // the migrators end before their connections
+                        // the network follower's clears are not cancellable and touch the HTTP/3 sessions: they end first
+                        step { networkFollower?.join() }
                         // at the same time (the waits do not add up): what the HTTP/3 connections sent last (a failed call's
                         // reset) reaches the server before their close, within 1 s; a failure of that wait is its own (the
                         // endpoints below close whatever happened)
@@ -1009,12 +1024,6 @@ internal class KuicksilverEngine(
         // gone (RFC 9460 section 12), so none goes on with it once the new network was recorded
         return networkCheckLock.withLock { applyNetworkCheck(networkId) }
     }
-
-    /** Serializes [checkNetwork]'s update of the network and its clears. */
-    private val networkCheckLock = Mutex()
-
-    /** Test hook: runs when a network change starts its clears, inside [checkNetwork]'s lock and not cancellable. */
-    internal var networkClearsForTest: (suspend () -> Unit)? = null
 
     private suspend fun applyNetworkCheck(networkId: (() -> String?)?): String? {
         var changed = false
