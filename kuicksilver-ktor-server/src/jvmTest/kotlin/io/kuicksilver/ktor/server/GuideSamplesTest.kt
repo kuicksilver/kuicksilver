@@ -167,7 +167,11 @@ class GuideSamplesTest {
     }
 
     @Test fun webTransportSample() {
-        if (!runBlocking { quicServerSupported() }) return
+        // quicServerSupported fails the test where a QUIC server must run (every platform); elsewhere it is skipped
+        if (!runBlocking { quicServerSupported() }) {
+            return io.kuicksilver.ktor.server.contract
+                .skipTest("no QUIC server here")
+        }
         val identity = TlsIdentity.fromPem(chainPem, keyPem.toCharArray())
         // guide:ktor:webtransport-server
         val server =
