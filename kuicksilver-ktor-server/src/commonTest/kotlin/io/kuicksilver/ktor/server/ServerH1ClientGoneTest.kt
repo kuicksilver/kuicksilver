@@ -11,8 +11,11 @@ import io.ktor.network.sockets.openWriteChannel
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.engine.connector
+import io.ktor.server.request.receiveText
 import io.ktor.server.response.respondBytesWriter
+import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
+import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
@@ -21,23 +24,40 @@ import io.ktor.utils.io.writeStringUtf8
 import io.kuicksilver.ktor.network.abort
 import io.kuicksilver.ktor.network.tls
 import io.kuicksilver.native.KslLoader
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.withTimeout
+import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * A streamed HTTP/1.1 response the client cuts reports a cause in `requestEnded`: the write failure under a committed
- * response, which Ktor's call phase only logs (nothing can answer it any more), was the end of a call that otherwise
- * looked successful.
+ * An HTTP/1.1 client that goes away while its request's handler runs and the pipeline reads nothing of the connection
+ * (the handler has not answered yet, or streams its response without writing): the connection's input failing (a reset,
+ * a TLS session that ended without close_notify) cancels the handlers of the connection, so the call ends with a cause.
+ * Before, nothing noticed it until the server stopped. A client that half-closes after a complete request (a FIN over
+ * cleartext, close_notify over TLS) is not gone: RFC 9112 section 9.6, "a TCP connection that is half-closed by the
+ * client does not delimit a request message, nor does it imply that the client is no longer interested in a response",
+ * so its handler runs on and the response reaches it.
+ *
+ * A streamed response the client cut reports a cause in `requestEnded` too: the write failure under a committed response,
+ * which Ktor's call phase only logs (nothing can answer it any more), was the end of a call that otherwise looked
+ * successful.
  */
 class ServerH1ClientGoneTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
+
+    @AfterTest fun hooks() {
+        io.kuicksilver.ktor.server.h1.inputEndedForTest = null
+    }
 
     /** What the event listener heard of the first call that is not `/ok`: its cause (null for a call that succeeded). */
     private class Ended : KuicksilverServerEventListener() {
@@ -150,6 +170,262 @@ class ServerH1ClientGoneTest {
             server.stop(100, 500)
         }
     }
+
+    /** A handler that waits for ever and reports its cancellation. */
+    private class Idle {
+        val started = CompletableDeferred<Unit>()
+        val cancelled = CompletableDeferred<CancellationException>()
+
+        suspend fun run(beforeWait: suspend () -> Unit = {}): Nothing {
+            try {
+                beforeWait()
+                started.complete(Unit)
+                awaitCancellation()
+            } catch (e: CancellationException) {
+                cancelled.complete(e)
+                throw e
+            }
+        }
+    }
+
+    private suspend fun clientResetsWhileTheHandlerWaits(
+        tls: Boolean,
+        request: String,
+        streamed: Boolean = false,
+        route: Application.(Idle) -> Unit,
+    ) {
+        val idle = Idle()
+        val ended = Ended()
+        server(tls, ended, { route(idle) }) { port ->
+            val c = Conn.open(port, tls)
+            c.send(request)
+            withTimeout(10.seconds) { idle.started.await() }
+            // a streamed response's head and first bytes are out: the pipeline reads the next head meanwhile
+            if (streamed) withTimeout(10.seconds) { c.readUntil("first") }
+            c.reset()
+            val cancelled = withTimeout(10.seconds) { idle.cancelled.await() }
+            val cause = generateSequence<Throwable>(cancelled) { it.cause }.toList()
+            assertTrue(cause.any { it is kotlinx.io.IOException }, "cancelled for the connection's failure: $cause")
+            assertNotNull(withTimeout(10.seconds) { ended.cause.await() }, "requestEnded reports the cut call with a cause")
+        }
+    }
+
+    /** An idle GET that has not answered: the pipeline waits for its response head. */
+    @Test fun negative_aClientResetCancelsAnUnansweredHandler() =
+        serverTest {
+            for (tls in listOf(false, true)) {
+                clientResetsWhileTheHandlerWaits(tls, "GET /idle HTTP/1.1\r\nHost: server.test\r\n\r\n") { idle ->
+                    routing { get("/idle") { idle.run() } }
+                }
+            }
+        }
+
+    /** The same for a POST whose body the handler has read (unsafe: it runs alone, the next head waits for it). */
+    @Test fun negative_aClientResetCancelsAnUnansweredHandlerAfterItsBody() =
+        serverTest {
+            for (tls in listOf(false, true)) {
+                clientResetsWhileTheHandlerWaits(tls, "POST /idle HTTP/1.1\r\nHost: server.test\r\nContent-Length: 5\r\n\r\nhello") { idle ->
+                    routing { post("/idle") { idle.run { assertEquals("hello", call.receiveText()) } } }
+                }
+            }
+        }
+
+    /** The last request of its connection (`Connection: close`): the pipeline reads no further head, it only waits. */
+    @Test fun negative_aClientResetCancelsTheHandlerOfTheLastRequest() =
+        serverTest {
+            for (tls in listOf(false, true)) {
+                clientResetsWhileTheHandlerWaits(tls, "GET /idle HTTP/1.1\r\nHost: server.test\r\nConnection: close\r\n\r\n") { idle ->
+                    routing { get("/idle") { idle.run() } }
+                }
+            }
+        }
+
+    /** A GET whose streamed response went quiet after its first bytes: the pipeline reads the next head meanwhile. */
+    @Test fun negative_aClientResetCancelsAQuietStreamedResponse() =
+        serverTest {
+            for (tls in listOf(false, true)) {
+                clientResetsWhileTheHandlerWaits(tls, "GET /stream HTTP/1.1\r\nHost: server.test\r\n\r\n", streamed = true) { idle ->
+                    routing {
+                        get("/stream") {
+                            call.respondBytesWriter {
+                                writeStringUtf8("first")
+                                flush()
+                                idle.run()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+    /** A POST whose streamed response went quiet: unsafe, so the pipeline waits for its handler before the next head. */
+    @Test fun negative_aClientResetCancelsAQuietStreamedResponseToAPost() =
+        serverTest {
+            for (tls in listOf(false, true)) {
+                clientResetsWhileTheHandlerWaits(
+                    tls,
+                    "POST /stream HTTP/1.1\r\nHost: server.test\r\nContent-Length: 0\r\n\r\n",
+                    streamed = true,
+                ) { idle ->
+                    routing {
+                        post("/stream") {
+                            call.respondBytesWriter {
+                                writeStringUtf8("first")
+                                flush()
+                                idle.run()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+    /**
+     * A client that half-closes after its complete request still gets its answer (RFC 9112 section 9.6): the handler is
+     * held until the pipeline has seen the input's clean end (the hook), then answers; it is never cancelled. Over TLS the
+     * half-close is close_notify (RFC 9846 section 6.1: it closes the sender's write side only).
+     */
+    @Test fun aHalfClosedClientIsNotGone() =
+        serverTest {
+            for (tls in listOf(false, true)) {
+                val seen = CompletableDeferred<Boolean>()
+                io.kuicksilver.ktor.server.h1.inputEndedForTest = { failed -> seen.complete(failed) }
+                val idle = Idle()
+                val ended = Ended()
+                server(tls, ended, {
+                    routing {
+                        get("/gate") {
+                            idle.started.complete(Unit)
+                            try {
+                                val failed = withTimeout(10.seconds) { seen.await() }
+                                call.respondText("answered failed=$failed")
+                            } catch (e: CancellationException) {
+                                idle.cancelled.complete(e)
+                                throw e
+                            }
+                        }
+                    }
+                }) { port ->
+                    val c = Conn.open(port, tls)
+                    try {
+                        c.send("GET /gate HTTP/1.1\r\nHost: server.test\r\n\r\n")
+                        withTimeout(10.seconds) { idle.started.await() }
+                        c.halfClose()
+                        val resp = withTimeout(10.seconds) { c.readToEnd() }
+                        assertTrue(resp.startsWith("HTTP/1.1 200"), "tls=$tls: $resp")
+                        assertTrue(resp.endsWith("answered failed=false"), "tls=$tls: $resp")
+                        assertTrue(!idle.cancelled.isCompleted, "tls=$tls: the handler was cancelled")
+                        assertEquals(null, withTimeout(10.seconds) { ended.cause.await() }, "tls=$tls")
+                    } finally {
+                        c.close()
+                    }
+                }
+            }
+        }
+
+    /**
+     * The watch is no reader: a request pipelined behind an unanswered one is read and answered in order once the first
+     * answers, byte for byte, and the first's handler is not cancelled.
+     */
+    @Test fun aPipelinedRequestBehindAnUnansweredOneIsServedInOrder() =
+        serverTest {
+            for (tls in listOf(false, true)) {
+                val release = CompletableDeferred<Unit>()
+                val idle = Idle()
+                val ended = Ended()
+                server(tls, ended, {
+                    routing {
+                        get("/first") {
+                            idle.started.complete(Unit)
+                            release.await()
+                            call.respondText("one")
+                        }
+                        get("/ok") { call.respondText("two") }
+                    }
+                }) { port ->
+                    val c = Conn.open(port, tls)
+                    try {
+                        c.send("GET /first HTTP/1.1\r\nHost: server.test\r\n\r\n")
+                        withTimeout(10.seconds) { idle.started.await() }
+                        c.send("GET /ok HTTP/1.1\r\nHost: server.test\r\nConnection: close\r\n\r\n")
+                        release.complete(Unit)
+                        val resp = withTimeout(10.seconds) { c.readToEnd() }
+                        assertTrue(resp.indexOf("one") in 0 until resp.indexOf("two"), "tls=$tls: $resp")
+                        assertEquals(null, withTimeout(10.seconds) { ended.cause.await() }, "tls=$tls")
+                    } finally {
+                        c.close()
+                    }
+                }
+            }
+        }
+
+    /**
+     * Two handlers of one connection at once (a quiet streamed GET and the unanswered GET pipelined behind it, safe ones run
+     * in parallel): the client's reset cancels both, not only the one the pipeline waits for.
+     */
+    @Test fun negative_aClientResetCancelsEveryHandlerOfTheConnection() =
+        serverTest {
+            for (tls in listOf(false, true)) {
+                val streaming = Idle()
+                val waiting = Idle()
+                server(tls, Ended(), {
+                    routing {
+                        get("/stream") {
+                            call.respondBytesWriter {
+                                writeStringUtf8("first")
+                                flush()
+                                streaming.run()
+                            }
+                        }
+                        get("/idle") { waiting.run() }
+                    }
+                }) { port ->
+                    val c = Conn.open(port, tls)
+                    c.send("GET /stream HTTP/1.1\r\nHost: server.test\r\n\r\n")
+                    withTimeout(10.seconds) { c.readUntil("first") }
+                    c.send("GET /idle HTTP/1.1\r\nHost: server.test\r\n\r\n")
+                    withTimeout(10.seconds) { waiting.started.await() }
+                    c.reset()
+                    withTimeout(10.seconds) { streaming.cancelled.await() }
+                    withTimeout(10.seconds) { waiting.cancelled.await() }
+                }
+            }
+        }
+
+    /**
+     * The watch takes nothing of what waits behind the request: an unsafe request pipelined behind a running safe one has
+     * its body still unread while the pipeline waits for the safe handler (under a watch); its handler then reads the body
+     * whole, and the responses go out in order.
+     */
+    @Test fun aBodyPipelinedBehindARunningHandlerIsReadWhole() =
+        serverTest {
+            for (tls in listOf(false, true)) {
+                val release = CompletableDeferred<Unit>()
+                val first = Idle()
+                server(tls, Ended(), {
+                    routing {
+                        get("/first") {
+                            first.started.complete(Unit)
+                            release.await()
+                            call.respondText("one")
+                        }
+                        post("/ok") { call.respondText("echo=" + call.receiveText()) }
+                    }
+                }) { port ->
+                    val c = Conn.open(port, tls)
+                    try {
+                        c.send("GET /first HTTP/1.1\r\nHost: server.test\r\n\r\n")
+                        withTimeout(10.seconds) { first.started.await() }
+                        c.send("POST /ok HTTP/1.1\r\nHost: server.test\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello")
+                        release.complete(Unit)
+                        val resp = withTimeout(10.seconds) { c.readToEnd() }
+                        assertTrue(resp.indexOf("one") in 0 until resp.indexOf("echo=hello"), "tls=$tls: $resp")
+                    } finally {
+                        c.close()
+                    }
+                }
+            }
+        }
 
     /**
      * A streamed response the client cuts by resetting the connection: the call ends with a cause in `requestEnded`,

@@ -4,6 +4,7 @@ package io.kuicksilver.ktor.server.h1
 
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.InternalAPI
+import io.ktor.utils.io.availableForRead
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -159,6 +160,25 @@ internal class HeadLimitedInput(
      */
     fun hasInput(): Boolean = !buffer.exhausted() || source.closedCause != null || source.isClosedForRead || !source.readBuffer.exhausted()
 
+    /**
+     * Waits, taking nothing, for the connection's input to end while no request is being read from it (a handler runs,
+     * the pipeline waits for it): false once it ended cleanly (the client's half-close: a FIN, or close_notify over TLS),
+     * its failure thrown once it failed (a reset; a TLS session that ended without close_notify, or with an alert). True,
+     * without waiting for the end, once [WATCH_LIMIT] bytes wait unread here or in the source: a client pipelining its next
+     * requests, read in order later; the watch stops there. Only while no other coroutine reads this channel; cancellable.
+     */
+    suspend fun awaitEndUnread(): Boolean {
+        while (true) {
+            val unread = buffer.size + source.availableForRead
+            if (unread >= WATCH_LIMIT) return true
+            // ktor-io's awaitContent throws a failed channel's cause; it answers false for an end with fewer bytes
+            if (!source.awaitContent(source.availableForRead + 1)) {
+                source.closedCause?.let { throw it }
+                return false
+            }
+        }
+    }
+
     override val isClosedForRead: Boolean
         get() = buffer.exhausted() && (exceeded || source.isClosedForRead)
 
@@ -214,5 +234,8 @@ internal class HeadLimitedInput(
     private companion object {
         /** Bytes taken from the socket's channel at a time outside a head. */
         const val CHUNK = 8_192L
+
+        /** Unread bytes after which [awaitEndUnread] stops watching for the end (below ktor-io's 1 MiB channel size). */
+        const val WATCH_LIMIT = 64 * 1024
     }
 }

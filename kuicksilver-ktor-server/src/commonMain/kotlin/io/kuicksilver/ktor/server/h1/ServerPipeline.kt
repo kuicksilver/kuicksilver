@@ -349,6 +349,13 @@ internal var bodyOutcomeForTest: ((String) -> Unit)? = null
 @kotlin.concurrent.Volatile
 internal var continueInterimForTest: (suspend () -> Unit)? = null
 
+/**
+ * Test hook: runs once a watch of the connection's input while handlers run ([startH1Pipeline]) saw the input end, with
+ * whether it failed (true: the client is gone) or ended cleanly (false: a half-close, the client still reads).
+ */
+@kotlin.concurrent.Volatile
+internal var inputEndedForTest: ((failed: Boolean) -> Unit)? = null
+
 private val PipelineName = CoroutineName("kuicksilver-h1-pipeline")
 private val PipelineWriterName = CoroutineName("kuicksilver-h1-pipeline-writer")
 private val RequestHandlerName = CoroutineName("kuicksilver-h1-request")
@@ -624,12 +631,16 @@ internal fun CoroutineScope.startH1Pipeline(
         val readingEnded = Job()
         writerStopped.invokeOnCompletion { readingEnded.complete() }
         responseFailed.invokeOnCompletion { readingEnded.complete() }
+        // set once a request's bytes beyond what the pipeline read were handed to another reader (an upgrade's copy) or
+        // are being read and dropped (the linger): no watch of the input from then on
+        var inputTaken = false
         // the input is lingered on once at most, by whichever path ends the connection first
         var lingered = false
 
         suspend fun linger() {
             if (lingered) return
             lingered = true
+            inputTaken = true
             lingerAfterRefusal(actorChannel, connection, draining, writerJob, sendTimeout)
         }
 
@@ -637,6 +648,65 @@ internal fun CoroutineScope.startH1Pipeline(
         // handlers of earlier requests that may still run: only requests with safe methods run in parallel (RFC 9112
         // section 9.3.2), so these are all safe ones
         val running = ArrayList<Job>()
+        // every handler of the connection that may still run: all of them are cancelled when the client is gone
+        val handlers = ArrayList<Job>()
+        // the input ended cleanly (the client's half-close) as a watch saw it: nothing more can come, so no further watch
+        var inputEnded = false
+
+        fun cancelHandlers(cause: Throwable) {
+            val stop = CancellationException("the client is gone: ${cause.message}", cause)
+            for (h in handlers) h.cancel(stop)
+        }
+
+        // Runs [block], a wait for the connection's handlers while nobody reads the input, under a watch of the input
+        // (HeadLimitedInput.awaitEndUnread). An input that fails meanwhile (the client reset the connection, a TLS
+        // session ended without close_notify) is a client that is gone: no response can reach it, so every handler of
+        // the connection is cancelled and the pipeline ends, as when the writer fails. An input that ends cleanly is a
+        // half-close and changes nothing (RFC 9112 section 9.6: it "does not delimit a request message, nor does it imply
+        // that the client is no longer interested in a response"); bytes pipelined behind the request end the watch too
+        suspend fun <T> watchingInput(block: suspend () -> T): T {
+            if (inputEnded || inputTaken) return block()
+            return coroutineScope {
+                val work = async(start = CoroutineStart.UNDISPATCHED) { block() }
+                if (work.isCompleted) return@coroutineScope work.await()
+                val watch =
+                    async(start = CoroutineStart.UNDISPATCHED) {
+                        try {
+                            if (input.awaitEndUnread()) null else InputEnd.Clean
+                        } catch (e: Throwable) {
+                            // the watch's own cancellation (the block won) is no failure of the input
+                            currentCoroutineContext().ensureActive()
+                            InputEnd.Failed(e)
+                        }
+                    }
+                select {
+                    work.onAwait {
+                        watch.cancel()
+                        it
+                    }
+                    watch.onAwait { end ->
+                        when (end) {
+                            null -> {
+                                work.await()
+                            }
+
+                            InputEnd.Clean -> {
+                                inputEnded = true
+                                inputEndedForTest?.invoke(false)
+                                work.await()
+                            }
+
+                            is InputEnd.Failed -> {
+                                inputEndedForTest?.invoke(true)
+                                cancelHandlers(end.cause)
+                                work.cancel()
+                                throw ClientConnectionLost(end.cause)
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
         try {
             var headBudget = firstHeadTimeout
@@ -740,7 +810,7 @@ internal fun CoroutineScope.startH1Pipeline(
 
                 if (!safe) {
                     // an unsafe request runs alone: after the handlers before it (its response waits for theirs anyway)
-                    for (earlier in running) earlier.join()
+                    watchingInput { for (earlier in running) earlier.join() }
                     if (responseFailed.isCompleted) {
                         request.release()
                         response.cancel(IOException("not processed: an earlier response failed"))
@@ -801,6 +871,9 @@ internal fun CoroutineScope.startH1Pipeline(
                         }
                     }
 
+                handlers.removeAll { it.isCompleted }
+                handlers += handlerJob
+
                 if (upgraded != null) {
                     // a handler that failed before any response started (its error response failed too) completes it
                     // exceptionally: no upgrade, and no answer to this request, so the connection ends after the
@@ -814,6 +887,7 @@ internal fun CoroutineScope.startH1Pipeline(
                             null
                         }
                     if (up == true) {
+                        inputTaken = true
                         actorChannel.close()
                         // the upgrade reads the connection until it ends, not until the client closes: once the upgrade's
                         // handler is over the connection closes at once (RFC 6455 section 5.5.1: after both Closes "The
@@ -939,7 +1013,7 @@ internal fun CoroutineScope.startH1Pipeline(
                     // RFC 9112): the bytes behind it may be the client's tunnel data
                     // sent optimistically, which read as a request would be smuggled. The handler's response goes out,
                     // then the input is drained so the refusal (a 407 the client needs) is not lost to a reset
-                    handlerJob.join()
+                    watchingInput { handlerJob.join() }
                     linger()
                     break
                 }
@@ -948,18 +1022,24 @@ internal fun CoroutineScope.startH1Pipeline(
                 // response of unknown length that the close delimits, section 6.3 item 8) ends the connection: the server
                 // MUST NOT process any further request received on it (RFC 9112 section 9.6), so the next one is read
                 // only once this response's head shows it may be
-                if (endsConnection.await()) break
+                if (watchingInput { endsConnection.await() }) break
                 if (safe) {
                     running.removeAll { it.isCompleted }
                     running += handlerJob
                 } else {
                     // and before the handlers after it: the next request is read once this one's handler has ended
-                    handlerJob.join()
+                    watchingInput { handlerJob.join() }
                 }
                 if (responseFailed.isCompleted) break
             }
-        } catch (_: IOException) {
-            // the client went away
+            // no further request is read: the handlers still running answer what was read, under the same watch (the
+            // pipeline's end would wait for them all the same, its children)
+            if (!inputEnded && !inputTaken) watchingInput { handlers.forEach { it.join() } }
+        } catch (gone: IOException) {
+            // the client went away: its input failed under a read or a watch, and nothing reaches it any more. Only then
+            // are the handlers cancelled: a body whose decoding failed with an IOException (a chunk line that is not one)
+            // is the client's mistake on a live connection, which the handler answers 400 through its read
+            if (gone is ClientConnectionLost || input.closedCause != null) cancelHandlers(gone)
         } finally {
             actorChannel.close()
             drainingHandle?.dispose()
@@ -1274,6 +1354,22 @@ private class HeadDeadline : CancellationException("request head deadline")
 
 /** Ends the read of a request head when the reading ends for the connection's own sake (a failed response). */
 private class ReadingEnded : CancellationException("no further request is processed")
+
+/** How a watch of the input ([HeadLimitedInput.awaitEndUnread]) ended, other than at bytes pipelined behind the request. */
+private sealed interface InputEnd {
+    /** The client's half-close. */
+    data object Clean : InputEnd
+
+    /** The input failed: the client is gone. */
+    class Failed(
+        val cause: Throwable,
+    ) : InputEnd
+}
+
+/** The connection's input failed while handlers ran and nothing read it: the client is gone. */
+private class ClientConnectionLost(
+    cause: Throwable,
+) : IOException("the client's connection failed: ${cause.message}", cause)
 
 /**
  * Parses the next request head from [input] within its size limit, or throws [RequestHeadTooLarge] when it is larger.
