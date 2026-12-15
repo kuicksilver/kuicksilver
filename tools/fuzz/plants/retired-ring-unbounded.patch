@@ -1,12 +1,12 @@
 diff --git a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ConnectionCore.paths.kt b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ConnectionCore.paths.kt
 --- a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ConnectionCore.paths.kt
 +++ b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ConnectionCore.paths.kt
-@@ -2022,7 +2022,7 @@ private fun ConnectionCore.onRestored() {
+@@ -2088,7 +2088,7 @@ private fun ConnectionCore.onRestored() {
   */
  internal fun ConnectionCore.settleRetired() {
      val r = paths.retired ?: return
 -    if (r.isEmpty() || loss.busy) return
 +    if (r.isNotEmpty() || loss.busy) return // planted: every retired controller is kept, as before the bound
      if (loss.storesNothing()) {
-         for (i in 0 until r.size) loss.forget(r[i])
+         for (i in 0 until r.size) if (!paths.isLive(r[i])) loss.forget(r[i]) // a path's own again keeps its records, as below
          r.clear()
