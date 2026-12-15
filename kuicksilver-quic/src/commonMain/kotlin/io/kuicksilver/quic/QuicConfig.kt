@@ -47,7 +47,14 @@ internal class QuicLimits(
     /** Server: paths for new client addresses made at once (the token bucket's size) and per second after (its refill). */
     val newPathBurst: Int = 4,
     val newPathsPerSecond: Int = 1,
-)
+) {
+    init {
+        require(retiredControllers >= 0) { "retiredControllers must not be negative, was $retiredControllers" }
+        require(newPathBurst >= 0) { "newPathBurst must not be negative, was $newPathBurst" }
+        // the budget's interval is 1e9 / newPathsPerSecond nanoseconds: above 1e9 it would be 0 (PathBudget)
+        require(newPathsPerSecond in 0..1_000_000_000) { "newPathsPerSecond must be within 0..1_000_000_000, was $newPathsPerSecond" }
+    }
+}
 
 /** Transport settings of a connection (docs/guide/quic.md, "Configuration"); build one with [quicConfig]. */
 public class QuicConfig private constructor(

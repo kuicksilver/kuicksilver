@@ -18,6 +18,12 @@ internal class PathBudget(
     private val perSecond: Int,
     now: TimeMark,
 ) {
+    init {
+        // a token's interval in whole nanoseconds is 1e9 / perSecond: more than 1e9 per second would make it 0
+        require(perSecond in 0..1_000_000_000) { "newPathsPerSecond must be within 0..1_000_000_000, was $perSecond" }
+        require(burst >= 0) { "newPathBurst must not be negative, was $burst" }
+    }
+
     var tokens: Int = burst
         private set
 
@@ -43,11 +49,6 @@ internal class PathBudget(
             return true
         }
         return false
-    }
-
-    /** A token taken for a path that could not be made after all (no slot) goes back. */
-    fun giveBack() {
-        if (tokens < burst) tokens++
     }
 
     private fun refill(now: TimeMark) {

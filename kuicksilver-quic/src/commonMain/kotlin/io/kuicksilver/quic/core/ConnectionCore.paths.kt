@@ -2090,7 +2090,7 @@ internal fun ConnectionCore.settleRetired() {
     val r = paths.retired ?: return
     if (r.isEmpty() || loss.busy) return
     if (loss.storesNothing()) {
-        for (i in 0 until r.size) loss.forget(r[i])
+        for (i in 0 until r.size) if (!paths.isLive(r[i])) loss.forget(r[i]) // a path's own again keeps its records, as below
         r.clear()
         return
     }
