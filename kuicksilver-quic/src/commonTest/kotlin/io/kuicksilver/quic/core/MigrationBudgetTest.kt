@@ -362,6 +362,10 @@ class MigrationBudgetTest {
             val b = PathBudget(s.config.limits.newPathBurst, s.config.limits.newPathsPerSecond, s.now)
             repeat(s.config.limits.newPathBurst - 1) { assertTrue(b.take(s.now, activeQuiet = false)) }
             s.pathBudget = b
+            // the order the race resolves in is forced through the gate's hook: the reserve goes only to a packet that arrives once
+            // the active path was quiet for a PTO
+            val quietAtAdmission = ArrayList<Boolean>()
+            s.pathAdmittedForTest = { quietAtAdmission += s.now - s.lastReceivedOnActivePath >= s.pto() }
             val moved = InetSocketAddress("10.0.9.1", 40100)
             p.clientSource = moved
             p.clientListens.remove(p.clientAddr)
@@ -371,6 +375,7 @@ class MigrationBudgetTest {
             c.writeStream(id, body, 0, body.size, true)
             assertTrue(p.runUntil(kotlin.time.Duration.parse("10s")) { s.paths.active.isRemote(moved) }, "the server moved")
             assertEquals(0, b.tokens, "by the reserve")
+            assertEquals(listOf(true), quietAtAdmission, "taken once the active path was quiet for a PTO")
             val got = ByteArray(body.size)
             var have = 0
             assertTrue(
