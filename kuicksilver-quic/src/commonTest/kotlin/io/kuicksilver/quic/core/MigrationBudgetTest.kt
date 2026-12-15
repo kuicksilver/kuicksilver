@@ -291,6 +291,33 @@ class MigrationBudgetTest {
     }
 
     /**
+     * A refused packet changes nothing, its key phase included: a copy of the client's first packet after its key update, refused from
+     * a new address, does not complete the update on the server (RFC 9001 section 6.2 takes the update from a packet "successfully
+     * processed"); the genuine one from the client's own address does.
+     */
+    @Test fun negative_aRefusedPacketDoesNotCommitAKeyUpdate() {
+        val (p, c) = connected()
+        p.use { _ ->
+            val s = p.server.connections().single()
+            for ((k, b) in heldDatagrams(p, c, 1).withIndex()) p.feed(p.server, b, spoofed(k)) // the budget made
+            repeat(20) { p.step() }
+            assertTrue(c.initiateKeyUpdate(p.now), "the client starts a key update")
+            val first = heldDatagrams(p, c, 1).single()
+            val budget = assertNotNull(s.pathBudget)
+            while (budget.take(s.now, activeQuiet = true)) {} // spent: the next new address is refused
+            val refused = ArrayList<Long>()
+            s.pathRefusedForTest = { _, pn -> refused += pn }
+            val generation = s.keyPhase!!.generation
+            p.feed(p.server, first, spoofed(50))
+            assertEquals(1, refused.size, "refused")
+            assertEquals(generation, s.keyPhase!!.generation, "the refused packet did not complete the key update")
+            p.feed(p.server, first, p.clientAddr)
+            assertEquals(generation + 1, s.keyPhase!!.generation, "the client's own packet did")
+            assertNull(p.closed(s))
+        }
+    }
+
+    /**
      * T7, B2: the genuine packets whose copies were refused arrive from the client's own address afterwards and are processed and
      * acknowledged as if no copy had come (a recorded copy would have made each of them a duplicate, lost for good).
      */

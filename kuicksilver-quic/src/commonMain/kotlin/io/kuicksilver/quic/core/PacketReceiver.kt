@@ -409,6 +409,7 @@ internal class PacketReceiver(
         val sp = c.loss.space(space)
         val kp = if (type == PacketType.OneRtt) c.keyPhase else null
         val pn: Long
+        var phaseBit = false
         if (kp != null) {
             // RFC 9001 section 6: header protection first (its key never changes), then the Key Phase bit picks the AEAD key
             pn =
@@ -423,20 +424,13 @@ internal class PacketReceiver(
                 )
             if (pn < 0) return false
             val bit = data[headerStart()].toInt() and 0x04 != 0
+            phaseBit = bit
             val aead = kp.readKey(bit, pn)
             if (!PacketProtection.openPayload(data, headerStart(), hv.pnOffset, hv.packetEnd, pn, aead)) {
                 c.onAuthenticationFailure(aead.aead)
                 return false
                 // discarded silently (RFC 9000 section 12.2): anyone who sees a connection ID can forge these, so they must not spend glitch
                 // tokens
-            }
-            try {
-                kp.onAuthenticated(bit, pn, now, c.pto())
-            } catch (
-                e: QuicWireException,
-            ) {
-                c.fail(e.code, e.frameType, e.message ?: "", e)
-                return true
             }
         } else {
             pn = PacketProtection.removeHeaderProtection(data, headerStart(), hv.pnOffset, hv.packetEnd, sp.ack.largestReceived, key, mask)
@@ -462,6 +456,10 @@ internal class PacketReceiver(
             return true
         } // sections 17.2 and 17.3.1: checked once both protections are off, on every authenticated packet (a duplicate too)
         packetNumber = pn
+        // RFC 9001 section 6: what the packet's key phase tells (a peer's key update, a misordered or reused number) is taken once the
+        // packet is kept, after the gate: a packet refused there is dropped as the network might have lost it and changes nothing
+        // (section 6.2 and RFC 9000 section 9.3, "If the recipient permits the migration")
+        if (kp != null && sp.ack.isDuplicate(pn) && !commitKeyPhase(kp, phaseBit, pn)) return true
         if (sp.ack.isDuplicate(pn)) {
             c.duplicatesDropped++
             lastOutcome = OUTCOME_DUPLICATE
@@ -476,6 +474,7 @@ internal class PacketReceiver(
             socket != io.kuicksilver.quic.PREFERRED_SOCKET &&
             c.path.socket == io.kuicksilver.quic.PREFERRED_SOCKET
         ) {
+            if (kp != null && !commitKeyPhase(kp, phaseBit, pn)) return true
             c.leftAddressDropped++
             c.qlog?.packetDropped(type, pn, hv.packetEnd - headerStart(), "rejected", "left_address", now)
             lastOutcome = OUTCOME_LEFT_ADDRESS
@@ -492,6 +491,7 @@ internal class PacketReceiver(
             lastOutcome = OUTCOME_PATH_REFUSED
             return false
         }
+        if (kp != null && !commitKeyPhase(kp, phaseBit, pn)) return true
         val pnLen = (data[headerStart()].toInt() and 0x03) + 1
         reader.buf = data
         reader.pos = hv.pnOffset + pnLen
@@ -767,6 +767,21 @@ internal class PacketReceiver(
     internal fun packetDcidSeq(): Long = c.cids.localSeqOf(reader.buf, hv.dcidOff, hv.dcidLen)
 
     private fun headerStart(): Int = if (hv.type == PacketType.OneRtt) hv.dcidOff - 1 else hv.dcidOff - 6
+
+    /** [KeyPhase.onAuthenticated] for a 1-RTT packet that is kept; false when it closed the connection (a key update error). */
+    private fun commitKeyPhase(
+        kp: KeyPhase,
+        bit: Boolean,
+        pn: Long,
+    ): Boolean {
+        try {
+            kp.onAuthenticated(bit, pn, now, c.pto())
+        } catch (e: QuicWireException) {
+            c.fail(e.code, e.frameType, e.message ?: "", e)
+            return false
+        }
+        return true
+    }
 
     /**
      * Packets kept until their keys arrived are fed again (they already counted toward the amplification budget). Each one is processed
