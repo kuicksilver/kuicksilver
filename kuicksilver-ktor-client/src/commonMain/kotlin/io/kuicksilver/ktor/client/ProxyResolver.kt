@@ -12,7 +12,6 @@ import io.ktor.http.decodeURLPart
 import io.ktor.http.isSecure
 import io.kuicksilver.annotations.DelicateKuicksilverApi
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
-import io.kuicksilver.ktor.client.h1.monotonicMillis
 import io.kuicksilver.ktor.network.parseIpv4Literal
 import io.kuicksilver.quic.KuicksilverLogger
 import io.kuicksilver.quic.LogLevel
@@ -805,10 +804,10 @@ internal class ProxyRouting(
     private val cleanup: kotlinx.coroutines.CoroutineDispatcher = kotlinx.coroutines.Dispatchers.Default,
     /** Test hook: runs once a lookup answered, still inside the connect timeout. */
     private val answeredForTest: (suspend () -> Unit)? = null,
-    private val clock: () -> Long = monotonicMillis(),
+    private val clock: ExpiryClock = ExpiryClock(),
 ) {
     private val lock = Mutex()
-    private val cache = LinkedHashMap<String, Pair<ResolvedProxy?, Long>>()
+    private val cache = LinkedHashMap<String, Pair<ResolvedProxy?, ExpiryClock.Mark>>()
     private val inFlight = HashMap<String, kotlinx.coroutines.Deferred<ResolvedProxy?>>()
     private val slots = kotlinx.coroutines.sync.Semaphore(MAX_ROUTES)
     private val warned = AtomicInt(0)
@@ -839,8 +838,8 @@ internal class ProxyRouting(
         // a WebSocket's resource name is part of what a PAC script gets (RFC 6455 section 4.1), so of the key too
         val resource = if (url.protocol.name == "ws" || url.protocol.name == "wss") url.encodedPathAndQuery else ""
         val key = "${url.protocol.name}://${url.host}:${url.port}$resource"
-        val now = clock()
-        lock.withLock { cache[key]?.takeIf { now - it.second < TTL_MILLIS }?.let { return it.first } }
+        val now = clock.mark()
+        lock.withLock { cache[key]?.takeIf { clock.elapsedMillis(it.second) < TTL_MILLIS }?.let { return it.first } }
         val proxy = resolve(resolver, key, url)
         lock.withLock {
             cache.remove(key)

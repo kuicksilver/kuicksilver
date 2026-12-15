@@ -166,8 +166,8 @@ for an `Alt-Svc` header, as browsers do. Off by default. The rules:
   `HttpsRecordSource.followingPrivateDns(connectivity)` says so while strict Private DNS is on (the engine has no
   `Context`: with plain `System` strict Private DNS is not taken into account, so opt in with this builder). Elsewhere no public API
   tells whether the system's DNS is encrypted, so `System` treats failures as "no records";
-- answers are cached for their TTL (at most a day, expired once the monotonic or the wall clock has seen it pass, so
-  neither a clock stepped back nor a device that slept keeps them longer; "no records" for the negative
+- answers are cached for their TTL (at most a day, counted on the boot clock, so no wall clock step moves the expiry
+  and a device that slept keeps none longer; "no records" for the negative
   TTL of the answer's SOA record, RFC 2308 section 5, no longer than a CNAME that led there, and not at all without one; at most
   1000 names and about 1 MiB, and no answer of over 64 records), together with the other HTTPS records and the A/AAAA records the answer carried, which spare follow-up
   queries (RFC 9460 section 5; when only the A or only the AAAA records came, those are used at once and the other

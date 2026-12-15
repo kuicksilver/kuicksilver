@@ -242,8 +242,8 @@ internal class KuicksilverEngine(
             config.network.httpsRecords
                 .lookup(timeout)
                 // RFC 9460 section 12: answers are cached only where a network change can be seen (networkId, or the
-                // networks http3 { migration } follows). TTLs run on an ExpiryClock: neither a wall clock stepped back nor a
-                // device that slept keeps a record past its TTL
+                // networks http3 { migration } follows). TTLs run on an ExpiryClock, the boot clock: no wall clock step
+                // moves one, and a device that slept keeps no record past its TTL
                 ?.let {
                     HttpsRecords(
                         it,
@@ -793,6 +793,9 @@ internal class KuicksilverEngine(
                     disabled -> ProtocolReason.Http3Disabled
                     else -> ProtocolReason.NotSecure
                 }
+            // a new network first, as on the HTTP/3 path: what the engine keeps per network (the HTTP_1_1_REQUIRED routes,
+            // the kept name lookups, the NAT64 prefixes) must not outlive it on a TCP-only request either
+            checkNetwork()
             // the kill switch turns HTTP/3 off, not HTTP/2: the TCP path still offers h2
             // no Alt-Svc is used or learned through a proxy
             val r = tcp(data, callContext, reason, d, dns = upgradeDns ?: config.newRequestDns(events.dnsObserver(data)), proxy = proxy)
@@ -907,7 +910,7 @@ internal class KuicksilverEngine(
 
     /**
      * A new network (`networkId`, else the networks `http3 { migration }` follows) forgets broken marks, QUIC confirmation,
-     * the HTTPS records, the NAT64 prefixes ([Nat64]), the kept name lookups and, if asked, non-persistent alternatives (RFC
+     * the resumption backoff, the HTTP_1_1_REQUIRED routes, the HTTPS records, the NAT64 prefixes ([Nat64]), the kept name lookups and, if asked, non-persistent alternatives (RFC
      * 7838 section 2.2). The first network the engine sees
      * is compared with the one the store's entries were learned on ([AltSvcStore.networkId], kept across restarts by
      * [FileAltSvcStore]) when it comes from `networkId`. A network of the followed source has no identity that is stable
@@ -955,6 +958,7 @@ internal class KuicksilverEngine(
             }
         if (changed) {
             h3.clearResumptionBackoff(null) // the backoff and the tickets stored during it
+            h1.h2Refused.onNetworkChanged()
             httpsRecords?.onNetworkChanged()
             Nat64.system.reset() // RFC 7050 section 3: the new network's Pref64::/n is discovered when needed
             @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)

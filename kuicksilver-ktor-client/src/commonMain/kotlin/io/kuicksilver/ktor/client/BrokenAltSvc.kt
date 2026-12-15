@@ -54,7 +54,7 @@ internal class BrokenAltSvc(
         reason: FallbackReason = FallbackReason.Other,
     ): Long? {
         val level = marks[key(origin, alt)]?.let { it.level + 1 } ?: 0
-        val duration = (BASE_MILLIS shl minOf(level, 20)).coerceAtMost(MAX_MILLIS)
+        val duration = BackoffSchedule.periodMillis(level)
         marks.remove(key(origin, alt))
         marks[key(origin, alt)] = Mark(clock() + duration, level, reason)
         marks.evictEldest(AltSvcCache.MAX_ORIGINS)
@@ -151,10 +151,5 @@ internal class BrokenAltSvc(
             it.next()
             it.remove()
         }
-    }
-
-    private companion object {
-        const val BASE_MILLIS = 5 * 60 * 1000L
-        const val MAX_MILLIS = 2 * 86_400 * 1000L
     }
 }

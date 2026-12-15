@@ -5,7 +5,6 @@
 package io.kuicksilver.ktor.client
 
 import io.ktor.http.Url
-import io.kuicksilver.ktor.client.h1.monotonicMillis
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.IO
@@ -15,7 +14,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.atomics.AtomicInt
-import kotlin.concurrent.atomics.AtomicLong
+import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.decrementAndFetch
 import kotlin.concurrent.atomics.incrementAndFetch
 
@@ -47,23 +46,19 @@ internal const val WPAD_RETRY_MILLIS: Long = 5 * 60_000
  * route the engine's cache does not hold) skip DHCP and DNS detection instead of running it again.
  */
 internal class WpadFailures(
-    private val clock: () -> Long = monotonicMillis(),
+    private val clock: ExpiryClock = ExpiryClock(),
 ) {
-    private val failedAt = AtomicLong(NEVER)
+    private val failedAt = AtomicReference<ExpiryClock.Mark?>(null)
 
     /** Detection found no script less than [WPAD_RETRY_MILLIS] ago. */
     fun recentlyFailed(): Boolean {
-        val t = failedAt.load()
-        return t != NEVER && clock() - t < WPAD_RETRY_MILLIS
+        val t = failedAt.load() ?: return false
+        return clock.elapsedMillis(t) < WPAD_RETRY_MILLIS
     }
 
-    fun failed() = failedAt.store(clock())
+    fun failed() = failedAt.store(clock.mark())
 
-    fun found() = failedAt.store(NEVER)
-
-    private companion object {
-        const val NEVER = Long.MIN_VALUE
-    }
+    fun found() = failedAt.store(null)
 }
 
 /**

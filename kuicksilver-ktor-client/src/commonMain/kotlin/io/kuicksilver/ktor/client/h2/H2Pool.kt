@@ -388,11 +388,15 @@ internal class H2Pool(
 
 /**
  * Routes whose server answered HTTP_1_1_REQUIRED (RFC 9113 section 7): their new connections offer only `http/1.1` for
- * 5 minutes, doubling at each new refusal up to 2 days (the backoff of `BrokenAltSvc`), at most 1000 routes (the least
- * recently marked go first).
+ * 5 minutes, doubling at each new refusal up to 2 days ([io.kuicksilver.ktor.client.BackoffSchedule], as the broken
+ * alternatives), on the boot clock, at most 1000 routes (the least recently marked go first), all forgotten on a network
+ * change (another network may reach a server or middlebox that speaks HTTP/2).
  */
 internal class H2RefusedRoutes(
-    private val clock: () -> Long,
+    private val clock: () -> Long = {
+        io.kuicksilver.ktor.client
+            .bootTimeMillis()
+    },
 ) {
     private class Mark(
         val until: Long,
@@ -406,7 +410,13 @@ internal class H2RefusedRoutes(
         lock.withLock {
             val level = marks[route]?.let { it.level + 1 } ?: 0
             marks.remove(route)
-            marks[route] = Mark(clock() + (BASE_MILLIS shl minOf(level, 20)).coerceAtMost(MAX_MILLIS), level)
+            marks[route] =
+                Mark(
+                    clock() +
+                        io.kuicksilver.ktor.client.BackoffSchedule
+                            .periodMillis(level),
+                    level,
+                )
             marks.evictEldest(MAX_ROUTES)
         }
     }
@@ -415,9 +425,13 @@ internal class H2RefusedRoutes(
 
     val size: Int get() = lock.withLock { marks.size }
 
+    /** The network changed: every refusal is forgotten. */
+    fun onNetworkChanged() = lock.withLock { marks.clear() }
+
+    /** The clock the marks run on (tests: the engine's runs on the boot clock). */
+    internal val clockForTest: () -> Long get() = clock
+
     private companion object {
-        const val BASE_MILLIS = 5 * 60 * 1000L
-        const val MAX_MILLIS = 2 * 86_400 * 1000L
         const val MAX_ROUTES = 1000
     }
 }

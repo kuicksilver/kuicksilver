@@ -113,13 +113,19 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   for IPv6, and a numeric host every platform reads alike (`127.1`) is the address the request's resolution answers for
   it. Before, a part with a leading zero (`010.0.0.1`) counted as decimal to the `no_proxy` ranges, `127.1` was not
   loopback to them, and the SOCKS target took `+1` for a number.
-- Ktor client: the broken-alternative marks (an HTTP/3 alternative avoided after it failed while HTTP/1.1 worked) and
-  the resumption backoff after `ServerConnectionIdChanged` run on a boot clock, never stepped and counting sleep
+- Ktor client: one clock for every expiry and backoff. The broken-alternative marks (an HTTP/3 alternative avoided
+  after it failed while HTTP/1.1 worked), the resumption backoff after `ServerConnectionIdChanged`, the
+  HTTP_1_1_REQUIRED routes, and the TTLs of the HTTPS records, the NAT64 prefix, the proxy answers and a WPAD detection
+  that found nothing run on a boot clock, never stepped and counting sleep
   (Android `elapsedRealtimeNanos`, Linux `CLOCK_BOOTTIME`, Apple `mach_continuous_time`, Windows `GetTickCount64`); on
   the JVM on `System.nanoTime`, never stepped, so on a desktop that slept a period can only last longer. Before, a
   period ended on whichever of a monotonic clock and the wall clock passed it first, so a wall clock stepped forward
-  (NTP, a user) ended it early: the alternative was tried again, or the next connection resumed to the host again. The
-  Alt-Svc `ma` freshness stays on the wall clock, which a stored entry needs across restarts.
+  (NTP, a user) ended it early: the alternative was tried again, or the next connection resumed to the host again; the
+  TTLs took the larger of a monotonic and the wall clock's elapsed times, the HTTP_1_1_REQUIRED routes and the proxy
+  caches a monotonic clock that stops in deep sleep on Android and iOS. The three backoffs share one schedule (5 minutes
+  doubling to 2 days), and the HTTP_1_1_REQUIRED routes are now forgotten on a network change as the other two are; a
+  request that goes over TCP alone now looks at the network too. The Alt-Svc `ma` freshness stays on the wall clock,
+  which a stored entry needs across restarts.
 - HTTP/2 and HTTP/3: `:scheme` is now compared case-insensitively (RFC 3986 section 3.1) and reaches the application in
   lowercase, so a request with `:scheme` `HTTPS` or `Http` gets the same `:authority` rules as `https` (no userinfo, an
   authority required); before, only the lowercase spelling did, and the userinfo could reach Ktor's `Host`. A `host`

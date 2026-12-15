@@ -640,14 +640,14 @@ class ClientHttpsRecordTest {
         )
     }
 
-    @Test fun recordCacheCountsOnTheMonotonicAndTheWallClock() {
-        // ExpiryClock: neither a wall clock stepped back nor a device that slept keeps a record past its TTL
-        // (HttpsRecordCacheTest pins both); here: the engine gives the cache both clocks, not the time of day alone
+    /** Pins the wiring: the engine's record cache counts its TTLs on the boot clock ([ExpiryClock]), not another one. */
+    @Test fun negative_theRecordCacheRunsOnTheBootClock() {
         client(Records(emptyMap()).source).use { c ->
             val clock = (c.engine as KuicksilverEngine).httpsRecordsForTest!!.clock
-            assertTrue(clock.monotonicForTest() in 0..<getTimeMillis() / 2, "the record cache's monotonic clock is the time of day")
-            val mark = clock.mark()
-            assertTrue(clock.elapsedMillis(mark) in 0..60_000)
+            val before = bootTimeMillis()
+            val read = clock.readForTest()
+            val after = bootTimeMillis()
+            assertTrue(read in before..after, "$read in $before..$after")
         }
     }
 }

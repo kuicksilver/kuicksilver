@@ -1337,8 +1337,8 @@ for an `Alt-Svc` header, as browsers do. Off by default. The rules:
   `HttpsRecordSource.followingPrivateDns(connectivity)` says so while strict Private DNS is on (the engine has no
   `Context`: with plain `System` strict Private DNS is not taken into account, so opt in with this builder). Elsewhere no public API
   tells whether the system's DNS is encrypted, so `System` treats failures as "no records";
-- answers are cached for their TTL (at most a day, expired once the monotonic or the wall clock has seen it pass, so
-  neither a clock stepped back nor a device that slept keeps them longer; "no records" for the negative
+- answers are cached for their TTL (at most a day, counted on the boot clock, so no wall clock step moves the expiry
+  and a device that slept keeps none longer; "no records" for the negative
   TTL of the answer's SOA record, RFC 2308 section 5, no longer than a CNAME that led there, and not at all without one; at most
   1000 names and about 1 MiB, and no answer of over 64 records), together with the other HTTPS records and the A/AAAA records the answer carried, which spare follow-up
   queries (RFC 9460 section 5; when only the A or only the AAAA records came, those are used at once and the other
@@ -1694,7 +1694,9 @@ allocates without end is stopped only by the time limit (its thread is given up,
 
 `ProxyResolvers.Environment` reads the variables as curl does: `https_proxy`/`HTTPS_PROXY` for `https` and `wss`,
 `http_proxy` (lower case only) for `http` and `ws`, then `all_proxy`/`ALL_PROXY`; `no_proxy`/`NO_PROXY` exempts `*`,
-names with their subdomains (`example.com` covers `a.example.com`, not `badexample.com`), IP addresses and CIDR ranges;
+names with their subdomains (`example.com` covers `a.example.com`, not `badexample.com`), IP addresses and CIDR ranges
+(a host is matched as the address the client connects to: `127.1` is 127.0.0.1, and a numeric host with a leading-zero
+part such as `010.0.0.1`, which platforms read differently, is no address to the rules and is refused before any connection);
 an entry with a port (`example.com:8080`, `[2001:db8::1]:443`) exempts that port only, as Go does. On Windows
 environment names are case-insensitive, so there an `HTTP_PROXY` variable is read as `http_proxy` (curl has the same
 caveat).

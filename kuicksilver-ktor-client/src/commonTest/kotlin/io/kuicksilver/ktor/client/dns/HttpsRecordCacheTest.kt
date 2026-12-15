@@ -75,30 +75,22 @@ class HttpsRecordCacheTest {
         assertEquals(HttpsRecordCache.MAX_RECORDS, cache.get("n999.example")?.size)
     }
 
-    @Test fun negative_wallClockAloneExpiresAnEntry() {
-        // the monotonic clock stops while a device sleeps: the wall clock still sees the TTL pass
-        var mono = 0L
-        var wall = 1_000_000L
-        val cache = HttpsRecordCache(ExpiryClock({ mono }, { wall }))
+    /**
+     * An entry ends when its clock has seen its TTL pass, however the clock got there (a device asleep included: the boot
+     * clock counts sleep). The clock is one, never stepped: before 0.3.0 final the cache took the larger of a monotonic and
+     * the wall clock's elapsed times, so a wall clock stepped forward expired entries early (`ClientHttpsRecordTest` pins
+     * that the engine's cache reads the boot clock).
+     */
+    @Test fun anEntryEndsWhenItsClockPassesTheTtl() {
+        var now = 0L
+        val cache = HttpsRecordCache(ExpiryClock { now })
         cache.put("a.example", listOf(rec("a.example", 60)), null)
         cache.putAddresses("a.example", listOf(ByteArray(4)), 60)
-        mono = 1_000 // a second awake, then the device slept for an hour
-        wall += 3_600_000
+        now = 59_999
+        assertEquals(1, cache.get("a.example")?.size)
+        now = 60_000
         assertNull(cache.get("a.example"))
         assertNull(cache.addressesOf("a.example"))
-    }
-
-    @Test fun negative_wallClockSteppedBackDoesNotExtendAnEntry() {
-        // a wall clock stepped back (NTP, by hand): the monotonic clock still sees the TTL pass
-        var mono = 0L
-        var wall = 1_000_000L
-        val cache = HttpsRecordCache(ExpiryClock({ mono }, { wall }))
-        cache.put("a.example", listOf(rec("a.example", 60)), null)
-        wall -= 3_600_000
-        mono = 59_999
-        assertEquals(1, cache.get("a.example")?.size)
-        mono = 60_000
-        assertNull(cache.get("a.example"))
     }
 
     @Test fun oneLookupPerNameAndFailuresNotCached() =

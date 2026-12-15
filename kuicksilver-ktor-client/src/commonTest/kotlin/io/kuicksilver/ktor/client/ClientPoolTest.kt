@@ -37,6 +37,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -209,6 +210,60 @@ class ClientPoolTest {
                 assertTrue(read in before..after, "$read in $before..$after")
             }
         }
+
+    /**
+     * A route's HTTP_1_1_REQUIRED backoff (RFC 9113 section 7) is forgotten on a network change, as the broken alternatives
+     * and the resumption backoff are: the next network may reach a server (or a middlebox) that speaks HTTP/2. Before, the
+     * refusal outlived every change, for up to 2 days, and a request that went over TCP alone (HTTP/3 off here) never
+     * looked at the network.
+     */
+    @Test fun negative_aNetworkChangeForgetsTheHttp11RequiredRoutes() =
+        clientTest {
+            val (server, port) = testServer { routing { get("/") { call.respondText("ok") } } }
+            try {
+                var network = "wifi"
+                testClient(engine = { network { networkId = { network } } }).use { c ->
+                    val url = "https://127.0.0.1:$port/"
+                    assertEquals("ok", c.get(url).bodyAsText())
+                    val refused = (c.engine as KuicksilverEngine).h1.h2Refused
+                    refused.mark("refused.test")
+                    assertEquals("ok", c.get(url).bodyAsText())
+                    assertTrue(refused.isRefused("refused.test"), "the same network keeps it")
+                    network = "cellular"
+                    assertEquals("ok", c.get(url).bodyAsText())
+                    assertFalse(refused.isRefused("refused.test"), "the change forgot it")
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /**
+     * Pins the wiring: the HTTP_1_1_REQUIRED routes and the client's expiries (records, NAT64, proxy answers, WPAD
+     * failures: [ExpiryClock]'s default) read the boot clock.
+     */
+    @Test
+    fun negative_theEnginesRefusedRoutesAndExpiriesRunOnTheBootClock() =
+        clientTest {
+            testClient().use { c ->
+                val refused = (c.engine as KuicksilverEngine).h1.h2Refused.clockForTest
+                for (read in listOf(refused, { ExpiryClock().readForTest() })) {
+                    val before = bootTimeMillis()
+                    val r = read()
+                    val after = bootTimeMillis()
+                    assertTrue(r in before..after, "$r in $before..$after")
+                }
+            }
+        }
+
+    /** The one backoff schedule: 5 minutes, doubling at each new mark, 2 days at most. */
+    @Test fun theBackoffScheduleDoublesToTwoDays() {
+        assertEquals(listOf(5L, 10, 20, 40, 80), (0..4).map { BackoffSchedule.periodMillis(it) / 60_000 })
+        assertEquals(5 * 60_000L shl 9, BackoffSchedule.periodMillis(9))
+        assertEquals(BackoffSchedule.MAX_MILLIS, BackoffSchedule.periodMillis(10))
+        assertEquals(BackoffSchedule.MAX_MILLIS, BackoffSchedule.periodMillis(Int.MAX_VALUE))
+        assertEquals(2 * 86_400_000L, BackoffSchedule.MAX_MILLIS)
+    }
 
     @Test fun perRouteLimitHoldsAndEveryRequestCompletes() =
         clientTest {

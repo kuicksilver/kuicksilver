@@ -497,7 +497,7 @@ class ProxyResolverTest {
         val both = IeProxySettings(autoDetect = true, autoConfigUrl = "http://cfg/proxy.pac", proxy = null, bypass = null)
         val calls = ArrayList<String>()
         val answer =
-            runWinPac(both, WpadFailures { 0 }) { detect, configUrl, autoLogon ->
+            runWinPac(both, WpadFailures(ExpiryClock { 0 })) { detect, configUrl, autoLogon ->
                 calls += "${if (detect) "wpad" else configUrl} logon=$autoLogon"
                 when {
                     detect -> WinPacCall.NoWpad
@@ -516,7 +516,7 @@ class ProxyResolverTest {
      */
     @Test fun windowsRemembersThatWpadFoundNothing() {
         var now = 0L
-        val wpad = WpadFailures { now }
+        val wpad = WpadFailures(ExpiryClock { now })
         val detectOnly = IeProxySettings(autoDetect = true, autoConfigUrl = null, proxy = "fixed:1", bypass = null)
         var detections = 0
         val run = {
@@ -533,7 +533,7 @@ class ProxyResolverTest {
         assertEquals(WinPacAnswer.NoWpad, run())
         assertEquals(2, detections)
         // a script detection found that could not be fetched or run is a failure, not "no WPAD", and is not remembered
-        val failing = runWinPac(detectOnly, WpadFailures { 0 }) { _, _, _ -> WinPacCall.Failed }
+        val failing = runWinPac(detectOnly, WpadFailures(ExpiryClock { 0 })) { _, _, _ -> WinPacCall.Failed }
         assertEquals(WinPacAnswer.Failed, failing)
         // with a script URL as well, the URL runs after a detection that found nothing
         val both = IeProxySettings(autoDetect = true, autoConfigUrl = "http://cfg/proxy.pac", proxy = null, bypass = null)
@@ -820,7 +820,8 @@ class ProxyResolverTest {
                         lines += message
                     }
                 }
-            val routing = ProxyRouting(KuicksilverEngineConfig().apply { proxies { this.resolver = resolver } }, logger) { now }
+            val routing =
+                ProxyRouting(KuicksilverEngineConfig().apply { proxies { this.resolver = resolver } }, logger, clock = ExpiryClock { now })
             repeat(3) { routing.lookup(Url("https://x.test/")) }
             assertEquals(1, calls)
             now += ProxyRouting.TTL_MILLIS
@@ -845,7 +846,12 @@ class ProxyResolverTest {
             val resolver = ProxyResolver { _ -> null.also { calls++ } }
             val held = HeldDispatcher()
             val routing =
-                ProxyRouting(KuicksilverEngineConfig().apply { proxies { this.resolver = resolver } }, noLog, cleanup = held) { now }
+                ProxyRouting(
+                    KuicksilverEngineConfig().apply { proxies { this.resolver = resolver } },
+                    noLog,
+                    cleanup = held,
+                    clock = ExpiryClock { now },
+                )
             routing.lookup(Url("https://x.test/"))
             assertEquals(1, routing.inFlightSize(), "the completed call is still listed: its cleanup is held")
             now += ProxyRouting.TTL_MILLIS

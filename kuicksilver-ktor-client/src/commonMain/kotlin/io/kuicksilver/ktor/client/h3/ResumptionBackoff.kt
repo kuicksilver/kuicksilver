@@ -57,7 +57,9 @@ internal class ResumptionBackoff(
         update { m ->
             if (m[host]?.let(::live) == true) return@update m
             val level = m[host]?.let { it.level + 1 } ?: 0
-            val duration = (BASE_MILLIS shl minOf(level, 20)).coerceAtMost(MAX_MILLIS)
+            val duration =
+                io.kuicksilver.ktor.client.BackoffSchedule
+                    .periodMillis(level)
             val next = LinkedHashMap(m)
             next.remove(host)
             next[host] = Mark(now + duration, level)
@@ -127,11 +129,11 @@ internal class ResumptionBackoff(
         }
 
     companion object {
-        /** The first period: 5 minutes. */
-        const val BASE_MILLIS: Long = 5 * 60_000L
+        /** The first period: 5 minutes ([io.kuicksilver.ktor.client.BackoffSchedule]). */
+        const val BASE_MILLIS: Long = io.kuicksilver.ktor.client.BackoffSchedule.BASE_MILLIS
 
         /** The longest period: 2 days. */
-        const val MAX_MILLIS: Long = 2 * 24 * 3_600_000L
+        const val MAX_MILLIS: Long = io.kuicksilver.ktor.client.BackoffSchedule.MAX_MILLIS
 
         /** Hosts kept at most. */
         const val MAX_HOSTS: Int = 1024

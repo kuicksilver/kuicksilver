@@ -732,7 +732,7 @@ internal class H1Pool(
     internal val h2JobsForTest: Sequence<Job> get() = h2Scope.coroutineContext[Job]!!.children
 
     /** Routes that answered HTTP_1_1_REQUIRED; internal for tests. */
-    internal val h2Refused = H2RefusedRoutes(clock)
+    internal val h2Refused = H2RefusedRoutes() // the boot clock: a backoff, not an idle time
 
     /** Routes known to handle HTTP/1.1 (RFC 9112 section 6.1); internal for tests. */
     internal val http11Routes = Http11Routes()
