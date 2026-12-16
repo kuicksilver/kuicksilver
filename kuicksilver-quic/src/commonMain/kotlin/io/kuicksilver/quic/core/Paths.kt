@@ -372,9 +372,11 @@ internal class Paths(
      * PATH_RESPONSEs owed, in arrival order (RFC 9000 section 8.2.2: "MUST respond by echoing the data contained in the PATH_CHALLENGE
      * frame in a PATH_RESPONSE frame"): every challenge is queued and answered once. [responseFrom] is the local address the challenge
      * reached when that is not its path's own (a server on a wildcard socket with several addresses), null for the path's: the response
-     * "MUST be sent on the network path where the PATH_CHALLENGE was received", so such a one leaves from that address. The queue is
-     * drained by every poll; past [FREE_RESPONSES] waiting each challenge costs a glitch token, and at [MAX_RESPONSES] the connection
-     * closes (ConnectionCore.onPathChallenge), so a flood ends the connection rather than going unanswered or growing memory.
+     * "MUST be sent on the network path where the PATH_CHALLENGE was received", so such a one leaves from that address. Every poll
+     * sends what it may; a response that cannot leave yet (no peer connection ID it may use there, section 9.5, or no room to retire
+     * a stray's; no anti-amplification budget left, section 8.1) stays queued until it can, or until its path goes. Past
+     * [FREE_RESPONSES] waiting each challenge costs a glitch token, and at [MAX_RESPONSES] the connection closes
+     * (ConnectionCore.onPathChallenge), so a flood ends the connection rather than going unanswered or growing memory.
      */
     var responseData = LongArray(4)
     var responsePath = arrayOfNulls<Path>(4)
