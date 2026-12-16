@@ -91,6 +91,9 @@ max_ack_delay. The PTO is the peer's to raise, so without the cap a peer that ra
 validation open with one challenge sent (§8.2.4: "SHOULD abandon path validation based on a timer"). A challenge sent after
 the deadline, first or repeat, does not move it. A first challenge the budget holds inside a §8.2.1 gap leaves when the
 gap ends: the datagram that brings the budget pulls the repeat timer in to that time. The validation in flight is kept
-per address, its challenges, their schedule and the last challenge's time: a handshake-time move leaves it with the
-address it moved from, so a PATH_RESPONSE to a challenge sent there still validates that address (§8.2.3;
-`Path.swapChallengesWith`, HandshakeRebindGapsTest).
+per address, its challenges, their schedule and the last challenge's time, on the handshake-time move that opens or swaps
+the candidate: that move leaves it with the address it moved from, so a PATH_RESPONSE to a challenge sent there still
+validates that address (§8.2.3; `Path.swapChallengesWith`, HandshakeRebindGapsTest). A move to a third address, or one
+where `paths.add` returns null, forgets the challenges in flight (§9.3: an endpoint "can abandon any path validation for
+other addresses"), and the first challenge to the new address stays spaced from the earlier one. That spacing is a
+§8.2.1 SHOULD that only delays a challenge, never sends one early.

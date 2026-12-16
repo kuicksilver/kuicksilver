@@ -2144,8 +2144,9 @@ private fun ConnectionCore.openHandshakeCandidate(
 
 /**
  * The candidate [k] holds the address the active path just left: a validated one is validated again (section 9.3.3, as [switchPath]
- * does for a validated previous path), a validation under way goes on, with its challenges, deadline and timers ([Path.swapChallengesWith]).
- * A Validating candidate with no deadline would be one no timer ends (section 8.2.4): its validation starts over. An address nothing was validated on stays as it is until the active path returns there:
+ * does for a validated previous path), a validation under way goes on, with its challenges, deadline and timers
+ * ([Path.swapChallengesWith]). A Validating candidate with no deadline would be one no timer ends (section 8.2.4): its
+ * validation starts over. An address nothing was validated on stays as it is until the active path returns there:
  * the client could not read a 1-RTT PATH_CHALLENGE there anyway (no ServerHello reached it), and challenging every address a copied
  * datagram came from would only spend budget.
  */
