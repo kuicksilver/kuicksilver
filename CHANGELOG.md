@@ -625,7 +625,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   be sent again (RFC 9110 section 9.2.2: "A client SHOULD NOT automatically retry a failed automatic retry"). A second
   such failure, at a later endpoint or in HTTP/3's fallback to TCP at the origin, is the call's. Before, a GET reached
   every endpoint and then the origin, up to 33 sends of a request each server may have processed. The repeat counts in
-  `ProtocolDiagnostics.attempts` and emits the `retry` event.
+  `ProtocolDiagnostics.attempts` and emits the `retry` event (`fallback` when it goes from HTTP/3 to TCP).
 - Ktor client: at a dual endpoint of the HTTPS records, a request whose HTTP/3 was refused and whose fallback to TCP
   could not connect goes on to the next endpoint and then the origin (RFC 9460 section 3), as when the race's own TCP
   side fails. Before, the fallback's connect failure was the call's, although the request had not been sent.
