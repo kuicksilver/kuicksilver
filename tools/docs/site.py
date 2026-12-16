@@ -71,7 +71,9 @@ LABELS = {"nav.guide": "Guide", "nav.api": "API reference", "nav.verify": "How w
           "nav.search": "Search the guide", "ui.copy": "Copy", "ui.copied": "Copied", "ui.noresults": "No results",
           "ui.anchor": "Link to this section", "nav.version": "Version", "nav.versions": "Versions",
           "nav.allVersions": "All versions", "badge.final": "final", "badge.prerelease": "prerelease",
-          "badge.snapshot": "snapshot", "badge.dev": "dev", "badge.latest": "latest"}
+          "badge.snapshot": "snapshot", "badge.dev": "dev", "badge.latest": "latest",
+          "nav.groupDev": "Development builds", "nav.groupPre": "Newest prerelease", "nav.groupRel": "Releases",
+          "nav.groupThis": "This page", "nav.devOf": "main at", "nav.newer": "Latest release:"}
 # the ids every guide page has besides its headings' (a heading's anchor never takes one: it gets a -1 suffix instead)
 FIXED_IDS = {"content", "toc-title", "ksl-search", "ksl-q", "ksl-results"}
 _LANG_LABELS = {}
@@ -124,6 +126,10 @@ details.versions ul { position: absolute; z-index: 20; top: calc(100% + 4px); le
   border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
 details.versions li a { display: flex; gap: 8px; align-items: center; padding: 4px 12px; text-decoration: none; }
 details.versions li a[aria-current] { background: var(--hi); font-weight: 600; }
+details.versions li.group { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em;
+  padding: 6px 12px 2px; }
+details.versions summary .badge, details.versions summary .devof { font-size: 12px; margin-left: 4px; }
+header a.newer { font-size: 13px; border: 1px solid #d4a72c; border-radius: 6px; padding: 1px 8px; text-decoration: none; }
 details.versions li.all { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
 .badge { font-size: 12px; line-height: 1.5; border: 1px solid currentColor; border-radius: 999px; padding: 0 8px; white-space: nowrap; }
 .badge.final { color: #1a7f37; } .badge.prerelease { color: #9a6700; } .badge.dev { color: #8250df; }
@@ -832,19 +838,61 @@ def badges(e, labels=LABELS):
     return out + (f' <span class="badge latest">{html.escape(labels["badge.latest"])}</span>' if e["latest"] else "")
 
 
+def menu_groups(entries, current=None):
+    """The versions the menu lists, in groups: the development builds (dev, the snapshot of main's tip, and the newest
+    -SNAPSHOT build), the newest prerelease while it is newer than the newest final release, and every final release;
+    an older prerelease or -SNAPSHOT build only when it is the current page's (the landing page lists them all)."""
+    finals = [e for e in entries if e["kind"] == "final"]
+    newest_final = version_key(finals[0]["dir"]) if finals else None
+    pick = {}
+    dev = [e for e in entries if e["kind"] == "dev"] + [e for e in entries if e["kind"] == "snapshot"][:1]
+    pre = [e for e in entries if e["kind"] == "prerelease"][:1]
+    pre = [e for e in pre if newest_final is None or version_key(e["dir"]) > newest_final]
+    for e in dev + pre + finals:
+        pick[e["dir"]] = e
+    groups = [("nav.groupDev", dev), ("nav.groupPre", pre), ("nav.groupRel", finals)]
+    if current and current not in pick:
+        groups.insert(0, ("nav.groupThis", [e for e in entries if e["dir"] == current]))
+    return [(k, g) for k, g in groups if g]
+
+
+def where_label(e, labels=LABELS):
+    """What a page's version is, beside its number: the kind badge, for dev the commit of main it was built from."""
+    if e["kind"] == "dev" and e.get("sha"):   # its name says dev already
+        return (f'<span class="devof">{html.escape(labels["nav.devOf"])} <code>{html.escape(e["sha"][:7])}</code></span>'
+                + (f' <span class="badge latest">{html.escape(labels["badge.latest"])}</span>' if e["latest"] else ""))
+    return badges(e, labels)
+
+
 def switcher(out, entries, current=None, rel=None, labels=LABELS):
     """The version menu of a page at <current>/<rel> (each version links to the same page where it has one, else to its
-    index); without rel, the landing page's (each version's index)."""
+    index); without rel, the landing page's (each version's index). The summary names the page's version and what it is
+    (final, latest, prerelease, dev of a commit); a page of anything but the latest version links the latest release's
+    same page beside it."""
     up = "../" * (rel.count("/") + 1) if rel else ""
+    esc = html.escape
+
+    def target(d):
+        return rel if rel and os.path.isfile(os.path.join(out, d, rel)) else "index.html"
     items = []
-    for e in entries:
-        target = rel if rel and os.path.isfile(os.path.join(out, e["dir"], rel)) else "index.html"
-        mark = ' aria-current="true"' if e["dir"] == current else ""
-        items.append(f'<li><a href="{up}{e["dir"]}/{target}"{mark}><span>{html.escape(e["dir"])}</span>{badges(e, labels)}</a></li>')
-    items.append(f'<li class="all"><a href="{up}index.html">{html.escape(labels["nav.allVersions"])}</a></li>')
-    label = (f'<span class="sr">{html.escape(labels["nav.version"])} </span>{html.escape(current)}' if current
-             else html.escape(labels["nav.versions"]))
-    return f'<details class="versions"><summary>{label}</summary><ul>{"".join(items)}</ul></details>'
+    for key, group in menu_groups(entries, current):
+        items.append(f'<li class="group" aria-hidden="true">{esc(labels[key])}</li>')
+        for e in group:
+            mark = ' aria-current="true"' if e["dir"] == current else ""
+            items.append(f'<li><a href="{up}{e["dir"]}/{target(e["dir"])}"{mark}><span>{esc(e["dir"])}</span>'
+                         f'{where_label(e, labels)}</a></li>')
+    items.append(f'<li class="all"><a href="{up}index.html">{esc(labels["nav.allVersions"])}</a></li>')
+    me = next((e for e in entries if e["dir"] == current), None)
+    label = (f'<span class="sr">{esc(labels["nav.version"])} </span>{esc(current)}' if current
+             else esc(labels["nav.versions"]))
+    if me:
+        label += " " + where_label(me, labels)
+    newer = ""
+    latest = next((e for e in entries if e["latest"]), None)
+    if me and latest and not me["latest"] and latest["kind"] == "final":
+        newer = (f' <a class="newer" href="{up}{latest["dir"]}/{target(latest["dir"])}">'
+                 f'{esc(labels["nav.newer"])} {esc(latest["dir"])}</a>')
+    return f'<details class="versions"><summary>{label}</summary><ul>{"".join(items)}</ul></details>{newer}'
 
 
 def version_index(out, e):

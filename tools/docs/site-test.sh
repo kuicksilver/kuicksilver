@@ -161,11 +161,11 @@ grep -q 'kuicksilver-bom:0.3.0&quot;\|kuicksilver-bom:0.3.0"' "$l" && grep -q '<
 sw="$(sed -n 's/.*<!--ksl:versions-->\(.*\)<!--\/ksl:versions-->.*/\1/p' "$q")"
 case "$sw" in *'<li><a href="../../0.5.0-SNAPSHOT/guide/quic.html"><span>0.5.0-SNAPSHOT</span>'*'<li><a href="../../0.4.0-rc1/guide/quic.html"><span>0.4.0-rc1</span>'*'<li><a href="../../0.3.0/guide/quic.html" aria-current="true"><span>0.3.0</span>'*'<li><a href="../../0.2.1/index.html"><span>0.2.1</span>'*'<li class="all"><a href="../../index.html">All versions</a></li>'*)
   pass "switcher: newest first, the same page where it exists, else the version's index, current marked" ;; *) fail "switcher" "$sw" ;; esac
-grep -q '<!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>0.4.0-rc1</summary>' "$out/0.4.0-rc1/guide/tls.html" \
-  && pass "switcher: an older build's pages learn of a newer version" || fail "switcher in another version"
-grep -q '<details class="versions"><summary>Versions</summary><ul><li><a href="0.5.0-SNAPSHOT/index.html">' "$l" \
+grep -q '<!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>0.4.0-rc1 <span class="badge prerelease">prerelease</span></summary>' "$out/0.4.0-rc1/guide/tls.html" \
+  && pass "switcher: an older build's pages learn of a newer version, and say what they are" || fail "switcher in another version"
+grep -q '<details class="versions"><summary>Versions</summary><ul><li class="group" aria-hidden="true">Development builds</li><li><a href="0.5.0-SNAPSHOT/index.html">' "$l" \
   && pass "switcher on the landing page links each version's index" || fail "landing switcher"
-grep -q '<summary><span class="sr">Version </span>0.3.0</summary>' "$out/latest/guide/quic.html" && grep -q 'href="../../0.4.0-rc1/guide/quic.html"' "$out/latest/guide/quic.html" \
+grep -q '<summary><span class="sr">Version </span>0.3.0 <span class="badge final">final</span> <span class="badge latest">latest</span></summary>' "$out/latest/guide/quic.html" && grep -q 'href="../../0.4.0-rc1/guide/quic.html"' "$out/latest/guide/quic.html" \
   && pass "latest/ pages switch versions like the version they copy" || fail "latest switcher"
 # the shared header: one layout on every page
 for f in "$q" "$out/0.3.0/guide/index.html" "$l"; do
@@ -275,11 +275,22 @@ order="$(sed -n 's/.*<summary>Versions<\/summary><ul>\(.*\)<\/ul><\/details>.*/\
 [ "$(latest_of "$tmp/pre")" = 0.4.0-rc10 ] && grep -q 'Kuicksilver 0.4.0-rc10 is a prerelease (no final release yet); where it is published, Maven Central or GitHub only, is on <a href="https://github.com/kuicksilver/kuicksilver/releases/tag/v0.4.0-rc10">its release page</a>' "$tmp/pre/index.html" \
   && ! grep -q 'rc10[^<]*is on Maven Central' "$tmp/pre/index.html" \
   && grep -q 'kuicksilver-bom:0.4.0-rc10' "$tmp/pre/index.html" \
-  && [ "$order" = '<span>dev</span><span>0.4.0-rc10</span><span>0.4.0-rc9</span><span>0.3.9-rc2</span>' ] \
-  && pass "attack: prereleases only: latest/ is the newest (rc10 after rc9, not before), the switcher in that order" \
+  && [ "$order" = '<span>dev</span><span>0.4.0-rc10</span>' ] \
+  && pass "attack: prereleases only: latest/ is the newest (rc10 after rc9, not before), the switcher lists dev and the newest rc" \
   || fail "prerelease latest" "latest $(latest_of "$tmp/pre"), order $order"
 build 0.4.0 v0.4.0 "$tmp/pre"
 [ "$(latest_of "$tmp/pre")" = 0.4.0 ] && pass "a final release replaces the prerelease as latest" || fail "final after rc" "$(latest_of "$tmp/pre")"
+# the switcher in groups: dev with its commit, the newest rc only while newer than the newest release, every release; an
+# older rc's page lists itself under "This page" and links the latest release's same page; the latest has no such link
+sw="$(sed -n 's/.*<!--ksl:versions-->\(.*\)<!--\/ksl:versions-->.*/\1/p' "$tmp/pre/0.4.0-rc9/guide/quic.html")"
+case "$sw" in '<details class="versions"><summary><span class="sr">Version </span>0.4.0-rc9 <span class="badge prerelease">prerelease</span></summary><ul><li class="group" aria-hidden="true">This page</li><li><a href="../../0.4.0-rc9/guide/quic.html" aria-current="true">'*'<li class="group" aria-hidden="true">Development builds</li><li><a href="../../dev/guide/quic.html"><span>dev</span><span class="devof">main at <code>'"${SHA:0:7}"'</code></span></a></li><li class="group" aria-hidden="true">Releases</li><li><a href="../../0.4.0/guide/quic.html"><span>0.4.0</span>'*'</details> <a class="newer" href="../../0.4.0/guide/quic.html">Latest release: 0.4.0</a>')
+  pass "switcher: groups (this page, dev of its commit, releases; no rc older than the release), a link to the latest release's page" ;;
+  *) fail "switcher groups" "$sw" ;; esac
+grep -q '<summary><span class="sr">Version </span>dev <span class="devof">main at <code>'"${SHA:0:7}"'</code></span></summary>' "$tmp/pre/dev/guide/quic.html" \
+  && grep -q 'class="newer" href="../../0.4.0/guide/quic.html"' "$tmp/pre/dev/guide/quic.html" \
+  && ! grep -q 'class="newer"' "$tmp/pre/0.4.0/guide/quic.html" \
+  && pass "switcher: a dev page names its commit of main and links the latest release; the latest release links nothing" \
+  || fail "switcher dev and latest"
 mkdir -p "$tmp/snaponly"; build 0.6.0-SNAPSHOT main "$tmp/snaponly"; build 0.5.0-SNAPSHOT main "$tmp/snaponly"
 [ "$(latest_of "$tmp/snaponly")" = 0.6.0-SNAPSHOT ] && "${site[@]}" check "$tmp/snaponly" >/dev/null 2>&1 \
   && pass "only -SNAPSHOT builds (a local build): latest/ is the newest" || fail "snapshot-only latest" "$(latest_of "$tmp/snaponly")"
