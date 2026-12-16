@@ -152,6 +152,9 @@ internal class RequestDns private constructor(
         }
     }
 
+    /** The host a race through this view goes to, as its failures name it: an HTTPS record endpoint's ([connectTo]), else [host]. */
+    fun raceHost(host: String): String = endpoint?.first ?: host
+
     /**
      * The resolution of [host] for [port] for a race ([io.kuicksilver.ktor.network.raceAddresses]): a literal answers its
      * own family at once; a name one family at a time through this request's answers. On an IPv6-only network ([Nat64])
@@ -159,10 +162,6 @@ internal class RequestDns private constructor(
      * synthesized addresses are then inserted into the list of addresses as if they were results from DNS queries"), and
      * the race asks for IPv4 only when it needs to; nothing here waits for the NAT64 prefix unless an address needs it.
      */
-
-    /** The host a race through this view goes to, as its failures name it: an HTTPS record endpoint's ([connectTo]), else [host]. */
-    fun raceHost(host: String): String = endpoint?.first ?: host
-
     suspend fun resolution(
         host: String,
         port: Int,
