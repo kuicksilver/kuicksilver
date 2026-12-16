@@ -4102,4 +4102,54 @@ class PathTest {
             p.close()
         }
     }
+
+    /**
+     * The stray loop's own hold (sections 8.1 and 8.2.2): an unvalidated path used its whole budget, then a small datagram (20 bytes,
+     * 60 bytes of budget) brought a challenge that reached another local address of the server. Its response waits for the address's
+     * next datagram instead of being dropped, and leaves then, from the address the challenge reached.
+     */
+    @Test fun negative_aStrayResponseBeyondTheAmplificationBudgetWaitsForMoreBytes() {
+        val p = EndpointPair()
+        val batch = io.kuicksilver.quic.PacketBatch(16)
+        try {
+            p.serverLocal = InetSocketAddress("192.0.2.10", 443)
+            val c = p.connect()
+            assertTrue(p.confirmed(c))
+            p.settle()
+            val s = p.server()
+            val path =
+                s.paths.add(
+                    s.paths.active.socket,
+                    InetSocketAddress("10.0.7.1", 7001),
+                    s.config.congestionController(),
+                    s.config.newPathInitialRtt,
+                    evict = false,
+                    now = s.now,
+                )!!
+            path.local = s.paths.active.local
+            assertTrue(s.cids.hasSparePeer())
+            path.amplification.onReceived(1200)
+            path.amplification.onSent(3600)
+            path.amplification.onReceived(20)
+            val other = InetSocketAddress("192.0.2.11", 443)
+            assertTrue(s.paths.queueResponse(0x5201, path, other))
+            val sent = s.pathResponsesSentForTest
+            s.poll(batch, p.now)
+            assertEquals(sent, s.pathResponsesSentForTest, "nothing fits in 60 bytes")
+            assertEquals(1, path.strayResponses, "the stray waits")
+            batch.clear()
+            s.poll(batch, p.now)
+            assertEquals(1, path.strayResponses, "still, with no more bytes")
+            path.amplification.onReceived(1200) // the next datagram from the address
+            batch.clear()
+            val n = s.poll(batch, p.now)
+            assertEquals(sent + 1, s.pathResponsesSentForTest, "answered")
+            assertTrue((0 until n).any { batch.localAddress(it) == other }, "from the address the challenge reached")
+            assertEquals(0, s.paths.responses)
+            assertTrue(path.amplification.sent <= 3 * path.amplification.received, "within three times what was received")
+        } finally {
+            batch.close()
+            p.close()
+        }
+    }
 }
