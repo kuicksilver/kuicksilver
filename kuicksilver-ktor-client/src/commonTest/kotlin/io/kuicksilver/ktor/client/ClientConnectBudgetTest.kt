@@ -125,4 +125,48 @@ class ClientConnectBudgetTest {
             }
         }
     }
+
+    /**
+     * rv-plat12 n4: a WebTransport session's main connection is under the session's deadline. The first connection's
+     * handshake takes part of the 1.5 s connect timeout (a 250 ms round trip), then ends as the session joins it; the
+     * session tries a new main connection, whose handshake never completes (every datagram dropped). It gets what the
+     * deadline left, so the session fails at about 1.5 s, not at the first part plus another 1.5 s.
+     */
+    @Test fun negative_aSessionsNewMainConnectionGetsWhatItsDeadlineLeft() {
+        if (!quicServerExpected) return skipTest("no QUIC server is declared for this platform (quicServerExpected)")
+        clientTest(60.seconds) {
+            val (server, port) = echServer(null, Names(), webTransport = true)
+            val ios = FaultyIos()
+            try {
+                testClient(Http3Discovery.H3Only, engine = {
+                    resolverForTest = { _, p -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), p)) }
+                    connectTimeout = 1500.milliseconds
+                    http3 { endpointIoForTest = { local -> ios.open(local) } }
+                }).use { c ->
+                    val engine = c.engine as KuicksilverEngine
+                    ios.delayReceived(250.milliseconds)
+                    var first = true
+                    engine.h3.webTransportStepForTest = { step ->
+                        if (step == "connection" && first) {
+                            first = false
+                            ios.cut()
+                            for (x in engine.h3.connectionsForTest()) x.close()
+                        }
+                    }
+                    val url = Url("https://server.test:$port/wt")
+                    val started =
+                        kotlin.time.TimeSource.Monotonic
+                            .markNow()
+                    val r =
+                        runCatching { engine.h3.webTransport(url, http3Request("CONNECT", "server.test:$port", "/wt"), emptyList(), 1_500) }
+                    val took = started.elapsedNow()
+                    r.getOrNull()?.close(0, "")
+                    assertTrue(r.isFailure, "the session could not have a connection")
+                    assertTrue(took < 2.seconds, "the session took $took, past its 1.5 s deadline")
+                }
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+    }
 }

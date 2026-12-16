@@ -1248,7 +1248,8 @@ internal class H3Pool(
         connectTimeoutMillis: Long,
         deadline: kotlin.time.TimeMark,
     ): Pair<H3Entry, Http3Connection> {
-        val (main, mc) = acquire(t, data, dns, wt = true)
+        // the main connection too is under the session's deadline: a new one after one that ended gets what is left (n4)
+        val (main, mc) = byDeadline(data, deadline) { acquire(t, data, dns, wt = true) }
         if (main !in passed && main.takesSessions(mc)) return main to mc
         main.release(clock())
         // an extra connection with room, one still being set up included (sessions racing past a full connection share
@@ -2048,32 +2049,45 @@ internal class H3Pool(
         dns: RequestDns,
         wt: Boolean = false,
     ): Pair<H3Entry, Http3Connection> {
-        var within: kotlin.time.TimeSource.Monotonic.ValueTimeMark? = null
+        var within: kotlin.time.TimeMark? = null
         while (true) {
             try {
                 val by = within ?: return connectionEntryOnce(t, data, dns, wt)
-                // the setup of its own gets only what the call's budget has left (ConnectBudget: one owner of "<= ct")
-                val before = data.attributes.getOrNull(io.kuicksilver.ktor.client.ConnectBudgetKey)
-                data.attributes.put(
-                    io.kuicksilver.ktor.client.ConnectBudgetKey,
-                    io.kuicksilver.ktor.client.ConnectBudget
-                        .attempt(data.baseConnectTimeoutMillis(config).milliseconds, -by.elapsedNow()),
-                )
-                try {
-                    return connectionEntryOnce(t, data, dns, wt)
-                } finally {
-                    if (before != null) {
-                        data.attributes.put(io.kuicksilver.ktor.client.ConnectBudgetKey, before)
-                    } else {
-                        data.attributes.remove(io.kuicksilver.ktor.client.ConnectBudgetKey)
-                    }
-                }
+                // the setup of its own gets only what the call's budget has left
+                return byDeadline(data, by) { connectionEntryOnce(t, data, dns, wt) }
             } catch (_: SetupAbandoned) {
                 // the caller that was setting the connection up was cancelled: not a failure of the origin, so this caller
                 // starts (or joins) a new setup instead of failing or falling back
             } catch (j: JoinedSetupTimedOut) {
                 // the setup this caller joined ran out of a shorter budget than its own: it sets up its own, by its own end
                 within = j.deadline
+            }
+        }
+    }
+
+    /**
+     * Runs [block], a setup for [data], with no more than what [deadline] has left ([io.kuicksilver.ktor.client.ConnectBudget],
+     * the one owner of "every setup of a call within its ct"): a joiner's own setup after a shorter budget ran out, a
+     * WebTransport session's new main connection. The request's budget before it is put back after.
+     */
+    private suspend fun <T> byDeadline(
+        data: HttpRequestData,
+        deadline: kotlin.time.TimeMark,
+        block: suspend () -> T,
+    ): T {
+        val before = data.attributes.getOrNull(io.kuicksilver.ktor.client.ConnectBudgetKey)
+        data.attributes.put(
+            io.kuicksilver.ktor.client.ConnectBudgetKey,
+            io.kuicksilver.ktor.client.ConnectBudget
+                .attempt(data.baseConnectTimeoutMillis(config).milliseconds, -deadline.elapsedNow()),
+        )
+        try {
+            return block()
+        } finally {
+            if (before != null) {
+                data.attributes.put(io.kuicksilver.ktor.client.ConnectBudgetKey, before)
+            } else {
+                data.attributes.remove(io.kuicksilver.ktor.client.ConnectBudgetKey)
             }
         }
     }
@@ -2149,11 +2163,21 @@ internal class H3Pool(
             val attempts = kotlin.concurrent.atomics.AtomicReference(emptyList<Pair<Http3Connection, Destination>>())
             // every attempt the race started, for the report of a connect timeout (those it cancelled)
             val started = kotlin.concurrent.atomics.AtomicReference(emptyList<QuicAttemptProgress>())
+            var named = data.baseConnectTimeoutMillis(config)
             try {
                 beforeSetupForTest?.invoke()
                 // a connection the race made as the connect timeout fires is the connection: made is set as the race
                 // returns, though withTimeoutOrNull drops the block's end when its timeout lands after it
                 val budget = data.connectTimeoutMillis(config)
+                // the timeout this setup names: the call's ct, or what a capped budget left it (read now, not at its end)
+                named =
+                    if (data.attributes.getOrNull(io.kuicksilver.ktor.client.ConnectBudgetKey)?.capped ==
+                        true
+                    ) {
+                        budget
+                    } else {
+                        data.baseConnectTimeoutMillis(config)
+                    }
                 e.setupDeadline =
                     kotlin.time.TimeSource.Monotonic
                         .markNow() + budget.milliseconds
@@ -2215,7 +2239,7 @@ internal class H3Pool(
             } catch (
                 x: SetupTimedOut,
             ) {
-                val timeout = setupTimeout(t, data, x, failures)
+                val timeout = setupTimeout(t, data, x, failures, named)
                 // the attempts the timeout cancelled, with how far each got (none started: one report without an address)
                 val cut = started.load().filter { it.cancelled }
                 if (cut.isEmpty()) {
@@ -2748,15 +2772,16 @@ internal class H3Pool(
         data: HttpRequestData,
         x: SetupTimedOut,
         failures: SetupFailures,
+        named: Long,
     ): Throwable {
         @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
         val proxyTls =
             failures
                 .takeIf { t.udpProxy != null && !it.proxyReached }
                 ?.lastOrNull { it is io.kuicksilver.ktor.client.ProxyTlsException }
-                ?: return data.connectTimeoutException(data.connectTimeoutMillis(config), x).withAttempts(failures)
+                ?: return data.connectTimeoutException(named, x).withAttempts(failures)
         for (f in failures.distinct()) if (f !== proxyTls) proxyTls.addSuppressed(f)
-        proxyTls.addSuppressed(data.connectTimeoutException(data.connectTimeoutMillis(config), x))
+        proxyTls.addSuppressed(data.connectTimeoutException(named, x))
         return proxyTls
     }
 

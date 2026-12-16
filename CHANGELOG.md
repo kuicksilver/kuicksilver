@@ -640,6 +640,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   (the records have no TCP endpoint), a failed alternative no longer leaves the call without the origin: TCP to the
   origin is tried after the records phase with a connect timeout of its own (RFC 9460 section 3). Before, an HTTP/3
   side that spent the alternative's connect timeout left its TCP side 1 ms, and the call failed with that timeout.
+- Ktor client: a WebTransport session's new main connection, after one that ended as the session joined it, gets what
+  the session's connect deadline has left instead of a full connect timeout of its own.
 - Ktor client: with `network { httpsRecords }`, an HTTP/2 endpoint that still refuses the request after the pool's
   repeats (REFUSED_STREAM, GOAWAY above its stream) is followed by the next endpoint, as over HTTP/3; the call failed.
 - Ktor client: an endpoint's attempt counts as cut short by the records phase (and its timeout marks nothing) only when
