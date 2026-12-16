@@ -384,6 +384,28 @@ class ConnectionInvariantControlsTest {
         ).run()
         assertEquals(1, closed)
     }
+
+    /**
+     * The per-packet check checks its own hooks: a packet whose done call is lost (an early return or `continue` placed between the
+     * receiver's two calls) would leave its frame unjudged, so a start left over when the datagram is handled fails the round.
+     */
+    @Test fun negative_aLostPacketDoneIsCaught() {
+        var dropped = 0
+        var wrapped: (() -> Unit)? = null
+        val e =
+            assertFailsWith<IllegalStateException> {
+                ConnectionFuzz(refusalInDatagram, NullCryptoProvider, tamper = { net ->
+                    val s = net.serverCore
+                    val done = s?.packetDoneForTest
+                    if (s != null && done != null && done !== wrapped) {
+                        wrapped = { if (dropped++ != 0) done() }
+                        s.packetDoneForTest = wrapped
+                    }
+                }).run()
+            }
+        assertContains(e.message ?: "", "packet start/done unbalanced")
+        assertEquals(true, dropped > 0)
+    }
 }
 
 /**

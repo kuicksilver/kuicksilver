@@ -475,6 +475,7 @@ internal class ConnectionInvariants(
         if (side == 1) {
             serverHandling = false
             packetViolation?.let { fail(it) }
+            packetsBalanced()
         }
         if (side == 1 && refusedInDatagram) {
             refusedInDatagram = false
@@ -799,6 +800,11 @@ internal class ConnectionInvariants(
      */
     private var packetViolation: String? = null
 
+    /** Fails when a packet's start has no done (a frame left unjudged): the hooks' placement in the receiver checks itself. */
+    private fun packetsBalanced() {
+        if (packetStarts.isNotEmpty()) fail("server packet start/done unbalanced: ${packetStarts.size} start(s) without a done")
+    }
+
     /** Between [delivered] and [handled] of a datagram to the server: only a refusal then may arm the datagram's check. */
     private var serverHandling = false
 
@@ -821,6 +827,7 @@ internal class ConnectionInvariants(
         pathBoundViolation(c)?.let { fail("${name(side)}: $it") }
         if (side != 1) return
         packetViolation?.let { fail(it) }
+        packetsBalanced()
         // RFC 9000 section 8.1: a held long-header packet fed again would count its datagram toward a move's accounting twice
         if (c.receiver.replayedHandshakeCounted != 0L) fail("server counted a held Initial or Handshake packet toward an address again")
         if (hooked !== c) {
