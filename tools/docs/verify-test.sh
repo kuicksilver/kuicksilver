@@ -327,6 +327,17 @@ if "${py[@]}" keep --new "$kp/new" --old "$kp/old" 2> /dev/null && has "$kp/new/
   && has "$kp/new/verify/badges/platforms.svg" '/8 green'; then
   pass "keep: no data in the rebuild: the published data is kept in every language"
 else fail "keep: no data in the rebuild: the published data is kept in every language"; fi
+# a data.json of schema 3 written before the matrix (58d54f145: no runner_cells, no runner_source) renders through keep:
+# the runner's summary, no matrix and no weekly note
+rm -rf "$kp/new" "$kp/oldbase"; cp -R "$out/0.3.0" "$kp/oldbase"; cp -R "$o3/0.3.0" "$kp/new"
+python3 -I -c 'import json, sys; p = sys.argv[1]; d = json.load(open(p)); assert d["schema"] == 3 and d["runner"]; d.pop("runner_cells"); d.pop("runner_source", None); json.dump(d, open(p, "w"))' \
+  "$kp/oldbase/verify/data.json"
+if "${py[@]}" keep --new "$kp/new" --old "$kp/oldbase" 2> /dev/null && has "$kp/new/verify/interop.html" 'QUIC Interop Runner</h2>' \
+  && has "$kp/new/verify/interop.html" 'Data from the successful' && ! has "$kp/new/verify/interop.html" 'id="matrix"' \
+  && ! has "$kp/new/verify/interop.html" 'newest weekly run' && ! has "$kp/new/verify/interop.html" 'no longer available'; then
+  pass "keep: a schema-3 data.json from before the matrix (no runner_cells, no runner_source) renders again"
+else fail "keep: a schema-3 data.json from before the matrix renders again"; fi
+rm -rf "$kp/new" "$kp/oldbase"; cp -R "$o3/0.3.0" "$kp/new"
 # the published version lacks ru/ and zh/ (a language added since, or pages lost): all languages come from its data
 rm -rf "$kp/new" "$kp/old/ru" "$kp/old/zh"; cp -R "$o3/0.3.0" "$kp/new"
 if "${py[@]}" keep --new "$kp/new" --old "$kp/old" 2> /dev/null && has "$kp/new/ru/verify/platforms.html" 'Данные из успешного' \
