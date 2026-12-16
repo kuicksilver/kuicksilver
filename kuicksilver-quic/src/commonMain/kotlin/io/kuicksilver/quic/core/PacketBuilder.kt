@@ -165,14 +165,15 @@ internal class PacketBuilder(
                 probeTarget = target
                 strayFrom = from
                 currentMark = target.ecn.markFor()
-                val n =
-                    try {
-                        buildPacket(out.buffer(count), 0, limit, SpaceId.Application, now, padToEnd = true, target = target, dcid = dcid)
-                    } finally {
-                        probeTarget = null
-                        strayFrom = null
-                        c.cids.releasePathPeer(peer)
-                    }
+                var n = 0
+                try {
+                    n = buildPacket(out.buffer(count), 0, limit, SpaceId.Application, now, padToEnd = true, target = target, dcid = dcid)
+                } finally {
+                    probeTarget = null
+                    strayFrom = null
+                    // retired once a packet carried it; one that carried nothing stays a spare (section 9.5 forbids only its reuse)
+                    if (n > 0) c.cids.releasePathPeer(peer) else c.cids.returnUnusedPathPeer(peer)
+                }
                 if (pnExhausted) return exhausted(count)
                 if (n == 0) {
                     target.strayResponsesHeldInPoll = pollSeq // nothing could be built: the next poll tries again

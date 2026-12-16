@@ -4152,4 +4152,41 @@ class PathTest {
             p.close()
         }
     }
+
+    /**
+     * A stray response whose datagram could not be built (here a batch whose slots hold too few bytes for any packet) waits, and the
+     * peer ID taken for it goes back unused: no packet carried it, so it stays a spare (RFC 9000 section 9.5) instead of being retired
+     * at every poll.
+     */
+    @Test fun negative_aStrayDatagramThatBuildsNothingRetiresNoPeerId() {
+        val p = EndpointPair()
+        val small = io.kuicksilver.quic.PacketBatch(4, 30)
+        val batch = io.kuicksilver.quic.PacketBatch(16)
+        try {
+            p.serverLocal = InetSocketAddress("192.0.2.10", 443)
+            val c = p.connect()
+            assertTrue(p.confirmed(c))
+            p.settle()
+            val s = p.server()
+            val other = InetSocketAddress("192.0.2.11", 443)
+            assertTrue(s.paths.queueResponse(0x5301, s.paths.active, other))
+            val spares = spares(s)
+            assertTrue(spares > 0)
+            val sent = s.pathResponsesSentForTest
+            repeat(3) {
+                small.clear()
+                s.poll(small, p.now)
+            }
+            assertEquals(sent, s.pathResponsesSentForTest, "nothing fits in 30 bytes")
+            assertEquals(1, s.paths.active.strayResponses, "the stray waits")
+            assertEquals(spares, spares(s), "no peer ID was spent on it")
+            s.poll(batch, p.now)
+            assertEquals(sent + 1, s.pathResponsesSentForTest, "it leaves in a datagram that fits")
+            assertEquals(spares - 1, spares(s), "taking one ID, retired after it")
+        } finally {
+            small.close()
+            batch.close()
+            p.close()
+        }
+    }
 }
