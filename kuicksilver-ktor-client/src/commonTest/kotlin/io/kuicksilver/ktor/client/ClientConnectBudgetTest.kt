@@ -4,6 +4,8 @@ package io.kuicksilver.ktor.client
 
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.url
+import io.ktor.http.Url
+import io.kuicksilver.http3.http3Request
 import io.kuicksilver.ktor.client.h3.H3Target
 import io.kuicksilver.ktor.network.TcpAddress
 import io.kuicksilver.native.KslLoader
@@ -57,6 +59,55 @@ class ClientConnectBudgetTest {
                         assertTrue(ra.exceptionOrNull()?.isSetupTimeout() == true, "A's capped setup timed out: $ra")
                         assertTrue(rb.isSuccess, "B set up its own connection within its 3 s: ${rb.exceptionOrNull()}")
                     }
+                }
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+    }
+
+    /**
+     * rv-plat11 mB_wt, the joiner of [negative_aCallThatJoinsACappedSetupGetsItsOwnBudget] for WebTransport: the pooled
+     * connection is full (two sessions, two per connection), session A starts an extra connection under 300 ms (an
+     * endpoint's capped attempt), and session B, with its own 3 s, waits for that setup. The handshake takes longer than
+     * 300 ms (a 200 ms round trip), so A's setup times out; B then sets up an extra connection of its own within its
+     * budget instead of failing with A's timeout.
+     */
+    @Test fun negative_aSessionThatWaitsForACappedExtraSetupGetsItsOwnBudget() {
+        if (!quicServerExpected) return skipTest("no QUIC server is declared for this platform (quicServerExpected)")
+        clientTest(60.seconds) {
+            val (server, port) = echServer(null, Names(), webTransport = true)
+            val ios = FaultyIos()
+            try {
+                testClient(Http3Discovery.H3Only, engine = {
+                    resolverForTest = { _, p -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), p)) }
+                    connectTimeout = 3.seconds
+                    http3 {
+                        endpointIoForTest = { local -> ios.open(local) }
+                        webTransport { maxSessionsPerConnection = 2 }
+                    }
+                }).use { c ->
+                    val engine = c.engine as KuicksilverEngine
+                    val held = listOf(c.webTransport("https://server.test:$port/wt"), c.webTransport("https://server.test:$port/wt"))
+                    ios.delayReceived(200.milliseconds)
+                    val url = Url("https://server.test:$port/wt")
+
+                    fun request() = http3Request("CONNECT", "server.test:$port", "/wt")
+                    val started = CompletableDeferred<Unit>()
+                    engine.h3.extraConnectForTest = { started.complete(Unit) }
+                    coroutineScope {
+                        val first = async { runCatching { engine.h3.webTransport(url, request(), emptyList(), 300) } }
+                        withTimeout(10.seconds) { started.await() }
+                        engine.h3.extraConnectForTest = null
+                        val second = async { runCatching { engine.h3.webTransport(url, request(), emptyList(), 3_000) } }
+                        val ra = first.await()
+                        val rb = second.await()
+                        rb.getOrNull()?.close(0, "")
+                        ra.getOrNull()?.close(0, "")
+                        assertTrue(ra.exceptionOrNull()?.isSetupTimeout() == true, "A's capped extra setup timed out: $ra")
+                        assertTrue(rb.isSuccess, "B set up its own extra connection within its 3 s: ${rb.exceptionOrNull()}")
+                    }
+                    held.forEach { it.close(0, "") }
                 }
             } finally {
                 server.stopSuspend(0, 0)
