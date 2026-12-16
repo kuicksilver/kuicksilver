@@ -899,12 +899,13 @@ def nodata(m, key="nodata.run"):
 
 
 def provenance(m, model):
+    dev = " <!--ksl:slink:dev--><!--/ksl:slink-->"   # site.py index: the same page of dev, where there is one
     if model["run"] is None:
-        return f'<p class="prov">{esc(m("prov.none", sha=model["sha"]))}</p>'
+        return f'<p class="prov">{esc(m("prov.none", sha=model["sha"]))}{dev}</p>'
     r = model["run"]
     if not has_data(model):
         return (f'<p class="prov">{esc(m("prov.expired", sha=model["sha"], date=date_of(r["date"])))} '
-                f'<a href="{esc(r["url"])}">{esc(m("prov.link", id=r["id"]))}</a></p>')
+                f'<a href="{esc(r["url"])}">{esc(m("prov.link", id=r["id"]))}</a>{dev}</p>')
     return (f'<p class="prov">{esc(m("prov.run", sha=model["sha"], date=date_of(r["date"])))} '
             f'<a href="{esc(r["url"])}">{esc(m("prov.link", id=r["id"]))}</a></p>')
 

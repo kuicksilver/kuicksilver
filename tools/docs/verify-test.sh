@@ -181,6 +181,7 @@ assert rc == {("client", "quic-go", "handshake"): "succeeded", ("client", "quic-
 im = html["interop"]
 assert "<!--ksl:glink:platforms--><!--/ksl:glink-->" in html["platforms"]   # filled by site.py index
 assert "<!--ksl:slink:rfc--><!--/ksl:slink-->" in html["rfc"]
+assert "<!--ksl:slink:dev-->" not in html["platforms"]   # a page with its run
 assert '<table class="matrix sortable" data-filtered="interop-matrix">' in im and im.count('<table class="matrix') == 2, im
 assert 'title="kuicksilver → quic-go: multiplexing, failed · required · linux-native' in im and 'title="quic-go → kuicksilver: chacha20, unsupported · not required' in im, im
 # a cell's logs: a failed one links to its entry below (output kept, paths removed), the others to the job's artifact;
@@ -242,7 +243,8 @@ else fail "negative_weeklyOtherRun"; fi
 o2="$tmp/nodata"; site_dir "$o2"
 if build "$o2" > /dev/null 2>&1 && has "$o2/0.3.0/verify/platforms.html" 'No successful CI run was found for commit' \
   && has "$o2/0.3.0/verify/badges/tests.svg" 'no data' && has "$o2/0.3.0/verify/fuzzing.html" 'No fuzzing campaign was found' \
-  && has "$o2/0.3.0/verify/benchmarks.html" 'No perf.yml run for this commit'; then
+  && has "$o2/0.3.0/verify/benchmarks.html" 'No perf.yml run for this commit' \
+  && has "$o2/0.3.0/verify/platforms.html" '<!--ksl:slink:dev--><!--/ksl:slink--></p>'; then
   pass "negative: no build.yml run: every CI section says no data"
 else fail "negative: no build.yml run: every CI section says no data"; fi
 o3="$tmp/nolane"; site_dir "$o3"; mkdir -p "$tmp/emptydata"
@@ -250,7 +252,7 @@ if build "$o3" --meta "$fx/meta.json" --data "$tmp/emptydata" --fuzz-stats "$tmp
   && python3 -I -c 'import json, sys; d = json.load(open(sys.argv[1])); assert all(p["status"] == "none" for p in d["platforms"]) and not d["interop"]' \
        "$o3/0.3.0/verify/data.json" \
   && has "$o3/0.3.0/verify/interop.html" 'No data: there is no CI run for this commit' \
-  && has "$o3/0.3.0/verify/platforms.html" 'its results are no longer available' && ! has "$o3/0.3.0/verify/platforms.html" 'Data from the successful' \
+  && has "$o3/0.3.0/verify/platforms.html" 'its results are no longer available' && has "$o3/0.3.0/verify/platforms.html" 'ksl:slink:dev' && ! has "$o3/0.3.0/verify/platforms.html" 'Data from the successful' \
   && has "$o3/0.3.0/verify/badges/tests.svg" 'no data' && has "$o3/0.3.0/verify/badges/platforms.svg" 'no data' \
   && ! has "$o3/0.3.0/verify/badges/platforms.svg" '0/8' && has "$o3/0.3.0/zh/verify/index.html" '其结果已不可用' \
   && python3 -I tools/docs/site.py check "$o3" > /dev/null 2>&1; then

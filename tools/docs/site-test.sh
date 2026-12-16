@@ -538,6 +538,14 @@ printf '<html lang="en"><body><p><!--ksl:slink:rfc--><!--/ksl:slink--></p></body
 "${site[@]}" index "$tmp/rfc" 2>/dev/null
 grep -q '<!--ksl:slink:rfc--><a class="slink" href="../rfc/index.html">Every requirement with its code and tests: the RFC compliance pages</a>' "$tmp/rfc/0.3.0/verify/rfc.html" \
   && pass "rfc: the verify RFC summary links the RFC compliance pages" || fail "verify rfc summary link"
+mkdir -p "$tmp/rfc/dev/ru/verify"; printf '<html><body>d</body></html>\n' > "$tmp/rfc/dev/ru/verify/interop.html"
+mkdir -p "$tmp/rfc/0.3.0/ru/verify"; printf '<html lang="ru"><body><p class="prov">x <!--ksl:slink:dev--><!--/ksl:slink--></p></body></html>\n' \
+  | tee "$tmp/rfc/0.3.0/ru/verify/interop.html" > "$tmp/rfc/0.3.0/ru/verify/sizes.html"
+"${site[@]}" index "$tmp/rfc" 2>/dev/null
+grep -q '<!--ksl:slink:dev--><a class="slink" href="../../../dev/ru/verify/interop.html">Самые свежие результаты, ветка main (dev)</a>' "$tmp/rfc/0.3.0/ru/verify/interop.html" \
+  && grep -q '<!--ksl:slink:dev--><!--/ksl:slink-->' "$tmp/rfc/0.3.0/ru/verify/sizes.html" \
+  && pass "verify page without a run links the same page of dev, where dev has it" || fail "verify dev link"
+rm -rf "$tmp/rfc/dev" "$tmp/rfc/0.3.0/ru"; "${site[@]}" index "$tmp/rfc" 2>/dev/null
 grep -q '<!--ksl:vlink:interop--><a class="vlink" href="../verify/interop.html">interop results</a><!--/ksl:vlink-->' "$rp/1.html" \
   && "${site[@]}" check "$tmp/rfc" >/dev/null 2>&1 && grep -q 'href="latest/rfc/index.html">RFC compliance</a>' "$tmp/rfc/index.html" \
   && grep -q '"u":"rfc/1.html"' "$tmp/rfc/0.3.0/search-index.js" \
