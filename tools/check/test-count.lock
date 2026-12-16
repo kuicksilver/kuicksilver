@@ -1710,6 +1710,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientAltSvcTe
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientAltSvcTest.negative_aStoreThatIsBehindLearnsNothing
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientAltSvcTest.negative_altSvcFrameOverH2IsLearned
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientAltSvcTest.negative_altSvcFramesLearnedInOrderAndBounded
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientAltSvcTest.negative_altUsedOfAZonedOriginCarriesNoZone
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientAltSvcTest.negative_brokenFirstAlternativeUsesTheNextOne
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientAltSvcTest.negative_clearAlternativeServicesRemovesOriginData
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientAltSvcTest.negative_clearAlternativeServicesReportsAnIncompleteClear
@@ -1911,13 +1912,17 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.hostConfigurationIsOfferedAndAcceptedOverTcp
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.httpsRecordEchIsOffered
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_aProxyHopRejectionIsNotTheOrigins
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_aRecordsTcpEndpointKeepsTheFallbackReason
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_aRejectedRetryIsNotRetriedAgain
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_aTcpOnlyAutoPathResolvesTheRecordsAndKeepsEch
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_aWebTransportSessionResolvesTheRecordsBeforeAClientHello
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_anEarlyRequestOnARejectedRetryIsNotSentAThirdTime
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_echHostWithATls12OnlyServerFailsWithoutFallback
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_echReliantRequestNeverFallsBackToTheOrigin
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_everyDiscoveryModeResolvesTheRecordsBeforeAClientHello
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_hostConfigurationMakesItsConnectionsTls13Only
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_hostConfigurationWithoutUsableConfigIsRefused
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_overTcpAloneQuicOnlyRecordsAreIgnored
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_proxyHopOffersNoEchConfiguration
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_serverWithoutEchIsRetriedWithoutEch
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_theEchRetryIsHeldToTheOriginsPins
@@ -2296,6 +2301,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsRec
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsUpgradeTest.aliasToDotDoesNotRedirect
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsUpgradeTest.httpWithRecordsGoesToHttps
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsUpgradeTest.incompatibleServiceModeDoesNotRedirect
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsUpgradeTest.negative_aQuicOnlyRecordDoesNotRedirectWithHttp3Off
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsUpgradeTest.negative_failedSecureLookupAbandonsTheHttpRequest
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsUpgradeTest.negative_hangingSourceDoesNotStallHttp
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsUpgradeTest.networkChangeIsSeenBeforeTheUpgradeDecision
@@ -2664,9 +2670,11 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negati
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negative_aCallerThatStopsWaitingLeavesNoQueuedBlockingLookup
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negative_aCancellationTheDnsThrowsOnItsOwnIsAFailure
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negative_aDnsFailureIsTheLookupsFailure
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negative_aHostWithAnEmptyLabelIsRefused
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negative_aHostWithMoreThanOneReadingIsRefused
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negative_aHugeAnswerIsCappedPerFamily
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negative_aNumericHostIsNeverAskedFor
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negative_aRequestToAHostWithAnEmptyLabelAsksNoResolver
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negative_ipAddressRefusesWhatIsNoLiteral
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negative_unusableDestinationsAreDropped
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.systemDnsAnswersLiteralsWithoutALookup
