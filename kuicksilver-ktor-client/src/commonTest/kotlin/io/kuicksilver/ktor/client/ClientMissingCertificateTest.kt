@@ -308,6 +308,48 @@ class ClientMissingCertificateTest {
         }
 
     /**
+     * The same rule for an endpoint of the HTTPS records reached over QUIC alone (`no-default-alpn`): its server's refusal
+     * of this client fails the call with the alert, and the origin is not tried.
+     */
+    @Test fun negative_aQuicOnlyRecordsEndpointThatRefusesTheClientFailsTheCall() =
+        h3Test {
+            withServer(http2 = true) { refusing ->
+                val originRequests = kotlin.concurrent.atomics.AtomicInt(0)
+                val (origin, port) =
+                    testServer(configure = { http3 { enabled = false } }) {
+                        routing {
+                            get("/") {
+                                originRequests.addAndFetch(1)
+                                call.respondText("origin")
+                            }
+                        }
+                    }
+                try {
+                    val name = "_$port._https.server.test"
+                    val record =
+                        io.kuicksilver.ktor.client.dns
+                            .SvcbRecord(1, "svc.server.test", listOf("h3"), true, refusing, emptyList(), emptyList(), 300, name)
+                    testClient(Http3Discovery.Auto, engine = {
+                        resolverForTest = { _, p ->
+                            listOf(
+                                io.kuicksilver.ktor.network
+                                    .TcpAddress(byteArrayOf(127, 0, 0, 1), p),
+                            )
+                        }
+                        network { httpsRecords = HttpsRecordsForTest { if (it == name) listOf(record) else emptyList() } }
+                    }).use { c ->
+                        val e = assertFails { c.get("https://server.test:$port/") }
+                        val received = generateSequence(e) { it.cause }.filterIsInstance<TlsException.AlertReceived>().firstOrNull()
+                        assertEquals(alert, received?.message, "$e")
+                    }
+                    assertEquals(0, originRequests.load(), "the origin was not tried after the refusal")
+                } finally {
+                    origin.stopSuspend(0, 0)
+                }
+            }
+        }
+
+    /**
      * The same rule for a WebTransport session through the HTTPS records: an endpoint whose server refuses this client in
      * the handshake fails the session with that refusal, and the origin, which would refuse it the same way after a full
      * handshake, is not tried. Before, the refusal counted as an unreachable endpoint and the session went on to the origin.

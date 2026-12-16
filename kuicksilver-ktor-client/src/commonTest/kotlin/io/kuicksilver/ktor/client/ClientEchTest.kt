@@ -1111,6 +1111,61 @@ class ClientEchTest {
         }
 
     /**
+     * A mark on an endpoint with no other way to the service (here H3Only to an ECH-reliant origin) orders it last, it
+     * does not skip it: the mark of a stall or a race says another path worked, and none exists here.
+     */
+    @Test fun negative_aMarkedEndpointWithNoOtherPathIsStillTried() =
+        h3Test {
+            val names = Names()
+            val (server, port) = echServer(EchServerKeys(listOf(keyA)), names)
+            try {
+                val name = "_$port._https.server.test"
+                val rec = record(name, "ep.test", "h3", ech = listA.bytes, noDefaultAlpn = true)
+                testClient(Http3Discovery.H3Only, engine = {
+                    resolverForTest = loopback
+                    connectTimeout = 10.seconds
+                    network { httpsRecords = HttpsRecordsForTest { n -> if (n == name) listOf(rec) else emptyList() } }
+                }).use { c ->
+                    (c.engine as KuicksilverEngine).brokenAltSvc.markBroken("https://server.test:$port", "ep.test:$port")
+                    assertEquals("ok", c.get("https://server.test:$port/").bodyAsText())
+                }
+                assertEquals(listOf<String?>("server.test"), names.all(), "over ECH to the endpoint")
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    /** A pooled connection to a marked endpoint carries the request: the mark keeps new connections away, not this one. */
+    @Test fun negative_aPooledConnectionToAMarkedEndpointIsUsed() =
+        h3Test {
+            val names = Names()
+            val (server, port) = echServer(null, names)
+            try {
+                val name = "_$port._https.server.test"
+                val rec = record(name, "ep.test", "h3", ech = null, noDefaultAlpn = true)
+                testClient(Http3Discovery.Preferred, engine = {
+                    resolverForTest = loopback
+                    connectTimeout = 10.seconds
+                    network { httpsRecords = HttpsRecordsForTest { n -> if (n == name) listOf(rec) else emptyList() } }
+                }).use { c ->
+                    val first = c.get("https://server.test:$port/")
+                    assertEquals("ok", first.bodyAsText())
+                    assertEquals(ProtocolReason.HttpsRecord, first.kuicksilverDiagnostics?.reason)
+                    (c.engine as KuicksilverEngine).brokenAltSvc.markBroken("https://server.test:$port", "ep.test:$port")
+                    val second = c.get("https://server.test:$port/")
+                    assertEquals("ok", second.bodyAsText())
+                    assertEquals(
+                        ProtocolReason.ExistingConnection,
+                        second.kuicksilverDiagnostics?.reason,
+                        "${second.kuicksilverDiagnostics}",
+                    )
+                }
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    /**
      * A TargetName that did not resolve says nothing of HTTP/3 there: the endpoint is not marked, and the next request,
      * once the name resolves, goes to it.
      */
