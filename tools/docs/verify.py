@@ -795,7 +795,10 @@ def build_model(args):
             # one, which the commit's own lookup of a successful run does not take)
             runner_source = {"own": False, "same": fmeta.get("headSha") == args.sha, "sha": fmeta.get("headSha", ""),
                              "id": fmeta.get("databaseId"), "date": fmeta.get("createdAt", ""), "url": fmeta.get("url", ""),
-                             "event": fmeta.get("event", ""), "conclusion": fmeta.get("conclusion", "")}
+                             "event": fmeta.get("event", ""), "conclusion": fmeta.get("conclusion", ""),
+                             # lanes with records of the run's interop jobs (a cancelled or expired one has none)
+                             "lanes": len(frecs), "lanes_of": fmeta.get("interopJobs")
+                             if isinstance(fmeta.get("interopJobs"), int) else None}
     sizes = [s for rec in records for s in rec["sizes"]]
     bench = {}
     for rec in records:
@@ -1017,7 +1020,10 @@ def runner_source_note(m, model):
         return ""
     link = f'<a href="{esc(src.get("url", ""))}">{esc(m("prov.link", id=src.get("id")))}</a>' if src.get("url") else ""
     key = "interop.fromWeeklySame" if src.get("same") else "interop.fromWeekly"
-    return (f'<p class="note">{esc(m(key, sha=str(src.get("sha", ""))[:12], date=str(src.get("date", ""))[:10]))}'
+    part = ""
+    if isinstance(src.get("lanes_of"), int) and isinstance(src.get("lanes"), int) and src["lanes"] < src["lanes_of"]:
+        part = " " + esc(m("interop.lanesOf", n=src["lanes"], total=src["lanes_of"]))
+    return (f'<p class="note">{esc(m(key, sha=str(src.get("sha", ""))[:12], date=str(src.get("date", ""))[:10]))}{part}'
             f" {link}</p>")
 
 

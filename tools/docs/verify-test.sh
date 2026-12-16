@@ -234,6 +234,13 @@ if build "$ow" --interop-meta "$wk/meta.json" --interop-data "$wk/data" > /dev/n
    && python3 -I -c 'import sys; t = open(sys.argv[1], encoding="utf-8").read(); h = t.index("QUIC Interop Runner</h2>"); n = t.index("from the newest weekly run", h); assert n < t.index("<table", h), "the weekly note comes after the runner summary"' "$ow/0.3.0/verify/interop.html"; then
   pass "weekly interop: a page without its own interop run shows the newest weekly run's cells, labelled with its commit and date"
 else fail "weekly interop: a page without its own interop run shows the newest weekly run's cells"; fi
+# a weekly run that had 12 interop jobs of which one left a record: the note says so
+sed 's/"attempt": 1}/"attempt": 1, "interopJobs": 12}/' "$wk/meta.json" > "$tmp/meta-12.json"
+o12="$tmp/withweekly12"; site_dir "$o12"
+if build "$o12" --interop-meta "$tmp/meta-12.json" --interop-data "$wk/data" > /dev/null 2>&1 \
+   && has "$o12/0.3.0/verify/interop.html" "Only 1 of its 12 interop jobs left results" && ! has "$ow/0.3.0/verify/interop.html" "interop jobs left results"; then
+  pass "weekly interop: a run with records of only some of its interop jobs says N of M"
+else fail "weekly interop: N of M lanes"; fi
 # the weekly run's own required cells: its record says which cells its commit's tools/interop/required.json requires,
 # and the page shows that, not what this commit's file says (here: transfer required there, handshake not)
 wr="$tmp/weeklyreq"; cp -R "$ws" "$wr"; mkdir -p "$wr/tools/interop" "$tmp/weeklyreqdata"

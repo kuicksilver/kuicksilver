@@ -316,7 +316,10 @@ jobs:
                 --jq '.artifacts[] | select(.expired | not) | .name | select(startswith("verify-interop-"))') || continue
               [ -n "$names" ] || continue
               mkdir -p "$d/interop"
-              gh run view "$wk" --repo "$REPO" --json databaseId,attempt,headSha,headBranch,createdAt,url,event,conclusion > "$d/interop-meta.json"
+              # jobs: how many interop jobs the run had, so the page says when only some left records (a cancelled one)
+              gh run view "$wk" --repo "$REPO" --json databaseId,attempt,headSha,headBranch,createdAt,url,event,conclusion,jobs \
+                --jq '{databaseId, attempt, headSha, headBranch, createdAt, url, event, conclusion,
+                       interopJobs: ([.jobs[] | select(.name | startswith("interop ("))] | length)}' > "$d/interop-meta.json" || continue
               for a in $names; do gh run download "$wk" --repo "$REPO" --name "$a" --dir "$d/interop/$a" || true; done
               echo "interop cells from the weekly build.yml run $wk"
               break
