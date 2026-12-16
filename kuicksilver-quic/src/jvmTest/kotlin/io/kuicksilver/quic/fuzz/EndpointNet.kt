@@ -321,6 +321,9 @@ internal class EndpointNet(
     /** The bytes of those datagrams (F10: a poll that sent its send quantum may leave the active path's responses for the next). */
     val lastPollBytes = java.util.IdentityHashMap<ConnectionCore, Int>()
 
+    /** The responses owed on the active path when that poll began, and that path (F10: a poll that sent its quantum took some). */
+    val lastPollActiveOwed = java.util.IdentityHashMap<ConnectionCore, Pair<io.kuicksilver.quic.core.Path, Int>>()
+
     /** The preferred-address socket goes down (the endpoint runtime's `dropPreferred`). */
     fun preferredDown() {
         for (c in server.connections().toList()) c.preferredSocketDown()
@@ -442,6 +445,7 @@ internal class EndpointNet(
         c: ConnectionCore,
     ): Int {
         batch.clear()
+        lastPollActiveOwed[c] = c.paths.active to c.paths.active.ownResponses
         val n = c.poll(batch, now)
         lastPollCount[c] = n
         lastPollBytes[c] = (0 until n).sumOf { batch.length(it) }
@@ -527,6 +531,7 @@ internal class EndpointNet(
         timedThisStep.clear()
         lastPollCount.clear()
         lastPollBytes.clear()
+        lastPollActiveOwed.clear()
         for (ep in arrayOf(clientEp, server)) {
             for (c in ep.connections().toList()) {
                 if (c.nextTimeoutOrNever() <= now) {

@@ -5836,6 +5836,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.natRebindDurin
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.natRebindKeepsCongestionAndRtt
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.natRebindOnTheClientsFinishedChallengesBeforePmtuProbes
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.natRebindWhileServerCwndLimitedChallengesNewPortAtOnce
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.negative_aChallengeOnTheActivePathIsAnsweredAheadOfABulkTransfer
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.negative_aChallengeOnTheActivePathIsAnsweredWithTheWindowFull
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.negative_aClientThatChangedItsIdDoesNotEndTheWait
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.negative_aClosedClientSocketIsForgotten

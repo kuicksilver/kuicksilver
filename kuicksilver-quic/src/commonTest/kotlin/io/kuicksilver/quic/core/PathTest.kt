@@ -4276,4 +4276,27 @@ class PathTest {
             assertNull(p.closed(s))
         }
     }
+
+    /**
+     * A PATH_CHALLENGE on the active path during a bulk transfer with room in the window: the response goes ahead of the data, in the
+     * next datagram, not once the data runs out (section 8.2.2: "MUST NOT delay transmission of a packet containing a PATH_RESPONSE").
+     */
+    @Test fun negative_aChallengeOnTheActivePathIsAnsweredAheadOfABulkTransfer() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val c = p.connect()
+            assertTrue(p.confirmed(c))
+            p.settle()
+            val s = p.server()
+            val id = s.openStream(true)
+            s.writeStream(id, ByteArray(2_000_000) { 0x52 }, 0, 2_000_000, false)
+            repeat(5) { p.step() }
+            val sent = s.pathResponsesSentForTest
+            c.testInjectFrames += 3 to byteArrayOf(0x1a, 1, 2, 3, 4, 5, 6, 7, 8)
+            repeat(2) { p.step() }
+            assertTrue(s.streams.hasStreamData(), "the transfer goes on")
+            assertEquals(sent + 1, s.pathResponsesSentForTest, "answered at once")
+            assertEquals(0, s.paths.responses)
+        }
+    }
 }

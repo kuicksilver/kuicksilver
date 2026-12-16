@@ -900,8 +900,8 @@ internal class ConnectionInvariants(
      * ours for a spare ID and room to retire it, and either for anti-amplification budget (section 8.1: under 64 bytes left).
      * Judged when the connection sends 1-RTT, is not closing and is not past its idle deadline, and for other paths than the active
      * one when the poll left room in its batch. The active path's own responses ride its regular datagrams: they may stay only when
-     * that poll sent a whole send quantum, the path waits for a peer ID, or its budget is under 64 bytes; a full congestion window
-     * holds none of them.
+     * that poll sent a whole send quantum and took some of them, the path waits for a peer ID, or its budget is under 64 bytes; a
+     * full congestion window holds none of them.
      */
     private fun responseRules(
         side: Int,
@@ -915,15 +915,23 @@ internal class ConnectionInvariants(
         // past the idle deadline nothing is sent (section 10.1): the connection is idle whatever is queued
         if (c.idleDeadline() <= net.now) return
         val a = c.paths.active
-        // the active path's own responses go in its regular datagrams, written ahead of the window check: they may stay only past
-        // one send quantum (the one limit congestion control puts on those datagrams), not because the window is full, nor because
-        // a batch filled with datagrams that together stayed below the quantum and so had room for them
+        // the active path's own responses go in its regular datagrams, ahead of everything else and of the window check: they may
+        // stay only past one send quantum (the one limit congestion control puts on those datagrams), and then only when that poll
+        // took some of them, as every datagram it built on the path carries what fits; never because the window is full, nor
+        // because a batch filled with datagrams that together stayed below the quantum and so had room for them
         if (a.ownResponses > 0 && (a.amplification.validated || a.amplification.budget() >= 64) && !a.waitsForPeerCid) {
             val bytes = net.lastPollBytes[c] ?: 0
             if (bytes < c.cc.sendQuantum) {
                 fail(
                     "${name(side)} kept ${a.ownResponses} PATH_RESPONSEs on its active path after a poll of $n datagrams, $bytes bytes, " +
                         "below its send quantum of ${c.cc.sendQuantum} (RFC 9000 section 8.2.2)",
+                )
+            }
+            val (path, before) = net.lastPollActiveOwed[c] ?: (null to 0)
+            if (path === a && a.ownResponses >= before) {
+                fail(
+                    "${name(side)} kept ${a.ownResponses} PATH_RESPONSEs on its active path after a poll of its whole send quantum " +
+                        "that took none of the $before owed (RFC 9000 section 8.2.2)",
                 )
             }
         }

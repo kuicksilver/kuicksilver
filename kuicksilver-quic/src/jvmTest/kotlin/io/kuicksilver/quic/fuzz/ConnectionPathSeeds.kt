@@ -502,6 +502,17 @@ internal object ConnectionPathSeeds {
                 .block(1)
                 .run(20)
                 .build()
+        // the client challenges the active path while the server sends a bulk transfer with room in its window: every poll sends a
+        // whole send quantum of data, and the response goes ahead of it
+        m["active-challenge-during-transfer"] =
+            b(0)
+                .apply { repeat(40) { bulk(1) } }
+                .run(3)
+                .frame(0, 3, "PATH_CHALLENGE", 0x41)
+                .run(1)
+                .frame(0, 3, "PATH_CHALLENGE", 0x51)
+                .run(3)
+                .build()
         // a migration socket the client moved to loses ECN marking, then DF, after it opened (E_CAPS's client-socket variant)
         m["client-socket-caps-lost"] =
             b(DF or ECN)
