@@ -97,7 +97,10 @@ public class EndpointStats internal constructor(
     /** Paths that passed validation (RFC 9000 section 8.2): migrations, NAT rebindings and probes. */
     @property:ExperimentalKuicksilverApi
     public val pathValidations: Long = 0,
-    /** Path validations that failed (RFC 9000 section 8.2.4). */
+    /**
+     * Path validations that failed (RFC 9000 section 8.2.4), and probes that gave up with no connection ID to send with
+     * ([PathFailureReason.NoSpareConnectionId]), a server's waiting active path included, which stays validated.
+     */
     @property:ExperimentalKuicksilverApi
     public val pathValidationFailures: Long = 0,
     /** Exceptions that escaped a coroutine of the endpoint loop (none is expected): counted instead of reaching the thread's uncaught-exception handler. */

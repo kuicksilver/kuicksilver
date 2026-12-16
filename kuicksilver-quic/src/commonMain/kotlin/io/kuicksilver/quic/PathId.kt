@@ -77,7 +77,9 @@ public enum class PathFailureReason {
     /**
      * The peer had not given us a connection ID we had not used yet, and none came within the validation timeout: a probe on a
      * new path must not reuse the active path's ID, or an observer could link the two (RFC 9000 section 9.5). Usually seen right
-     * after the handshake, before the peer's NEW_CONNECTION_ID frames arrived; retrying once one arrives succeeds.
+     * after the handshake, before the peer's NEW_CONNECTION_ID frames arrived; retrying once one arrives succeeds. On a server's
+     * active path that waits for an ID of the client's (after it reverted to an address the client left), only the probe gave
+     * up: the path stays validated and active, and must not be closed (the active path cannot be).
      */
     NoSpareConnectionId,
 }

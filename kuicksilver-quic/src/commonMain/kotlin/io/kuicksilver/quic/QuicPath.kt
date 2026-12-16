@@ -61,7 +61,10 @@ public sealed interface PathEvent {
      */
     public class Failed
         internal constructor(
-            /** The path that could not be validated. */
+            /**
+             * The path that could not be validated. With [PathFailureReason.NoSpareConnectionId] on a server's active path that
+             * waits for an ID of the client's, only the probe gave up: the path stays validated and active, and must not be closed.
+             */
             public val path: QuicPath,
             /** Why the validation failed. */
             @property:ExperimentalKuicksilverApi public val reason: PathFailureReason,
