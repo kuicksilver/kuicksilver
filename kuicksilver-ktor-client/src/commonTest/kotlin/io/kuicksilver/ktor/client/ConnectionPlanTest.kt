@@ -217,6 +217,8 @@ class ConnectionPlanTest {
         val calls: Int = sequence?.size ?: outcomes.size,
         /** The calls run at once instead of one after the other. */
         val parallel: Boolean = false,
+        /** With [parallel]: call i starts this much after call i - 1 (a call that joins one under way). */
+        val stagger: Duration = Duration.ZERO,
         /** The records' endpoints have `ech`, and the origin's server the matching key. */
         val ech: Boolean = false,
         /** The calls that are served go with the records' ECH accepted (false: a row whose records' ECH cannot apply). */
@@ -224,6 +226,8 @@ class ConnectionPlanTest {
         val records: Records = Records.Answer,
         /** The origin's name resolves to no address. */
         val originDead: Boolean = false,
+        /** The origin's name resolves to an address nothing answers on (127.0.0.2): its connections time out. */
+        val originSilent: Boolean = false,
         val connectTimeout: Duration = 3.seconds,
         /** The call's own connect timeout (HttpTimeout's connectTimeoutMillis), which [connectTimeout] gives way to. */
         val callConnectTimeout: Duration? = null,
@@ -780,6 +784,23 @@ class ConnectionPlanTest {
                 settleRaceLoser = true,
                 unmarked = listOf("ep2.test"),
                 marked = mapOf("ep1.test" to 0),
+            ),
+            // a call that joins another's setup sets up one of its own only after a shorter budget ran out, and only with what
+            // its own has left: no setup outlasts ct, and a dead address gets one setup per window (rv-plat12 MAJOR-2)
+            Row(
+                "H3 H3Only, two calls 300 ms apart to an origin nothing answers: the later joins the earlier's setup, and each fails within its connect timeout (rv-plat12 MAJOR-2)",
+                Http3Discovery.H3Only,
+                emptyList(),
+                listOf(Outcome.Fails(io.ktor.client.network.sockets.ConnectTimeoutException::class)),
+                calls = 2,
+                parallel = true,
+                stagger = 300.milliseconds,
+                records = Records.Off,
+                originSilent = true,
+                connectTimeout = 1500.milliseconds,
+                // each about 1.6 s (call 2 ends with call 1's setup, at about 1.3 s of its own); a joiner that set up its own
+                // with a full ct took 2.76 s
+                within = listOf(2100.milliseconds),
             ),
             // MAJOR-1: at most one automatic repeat of a request that went out (RFC 9110 section 9.2.2)
             Row(
@@ -1432,6 +1453,7 @@ class ConnectionPlanTest {
                         val n = lookups[h]?.incrementAndFetch() ?: 0
                         when {
                             h == "server.test" && row.originDead -> emptyList()
+                            h == "server.test" && row.originSilent -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 2), p))
                             kinds[h] == Ep.Dead -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 2), p))
                             kinds[h] == Ep.UnresolvedOnce && n == 1 -> emptyList()
                             kinds[h] == Ep.DeadOnce && n == 1 -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 2), p))
@@ -1546,7 +1568,16 @@ class ConnectionPlanTest {
                     }
                     val results =
                         if (row.parallel) {
-                            coroutineScope { (0 until row.calls).map { i -> async { timed(c, row, port, i) } }.awaitAll() }
+                            coroutineScope {
+                                (0 until row.calls)
+                                    .map { i ->
+                                        async {
+                                            // a start apart: the later call joins the setup the earlier one opened
+                                            if (i > 0 && row.stagger.isPositive()) kotlinx.coroutines.delay(row.stagger * i)
+                                            timed(c, row, port, i)
+                                        }
+                                    }.awaitAll()
+                            }
                         } else {
                             (0 until row.calls).map { i ->
                                 row.before?.invoke(c.engine as KuicksilverEngine, i)
