@@ -150,7 +150,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   kept. Every request and WebTransport session now looks at the network first (before, a TCP-only or proxied request and
   a WebTransport session did not), and one that comes while a change is applied waits for its clears, the flush of the
   HTTPS records on an update of the followed network with an unchanged value included; a `networkId` that throws fails no TCP-only or proxied request but is logged once per
-  5 minutes (an HTTP/3 request and a WebTransport session fail on it, as HTTP/3 requests already did); an `AltSvcStore`
+  5 minutes (an HTTP/3 request, a WebTransport session and, with `network { httpsRecords }`, a request that goes
+  through the origin's HTTPS records, over TCP alone included, fail on it, as HTTP/3 requests already did: the cached
+  records may belong to another network, RFC 9460 section 12); an `AltSvcStore`
   that throws while the network is recorded sends `Auto` and `Preferred` requests on without Alt-Svc, neither used nor
   learned (over TCP; `Auto` through the origin's HTTPS records when they are looked up, so an ECH-reliant origin keeps
   ECH; `ProtocolReason.AltSvcStoreFailed`, logged once per 5 minutes) until it works, while `H3Only` requests and
@@ -604,7 +606,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   or the `http3 { allowed }` kill switch) now resolves the origin's HTTPS records first and connects to their TCP
   endpoints, as RFC 9460 section 3 has it; with ECH from the records no ClientHello goes out before that resolution (RFC
   9848 section 5.3, MUST), and an origin whose every endpoint has `ech` is never reached without it (section 5.1). Before,
-  these requests went to the origin's addresses without asking for the records, so its name went out in clear SNI.
+  these requests went to the origin's addresses without asking for the records, so its name went out in clear SNI. A
+  `networkId` that throws now fails such a request, as it fails the HTTP/3 ones: the cached records may belong to
+  another network (RFC 9460 section 12).
 - Ktor client: with `network { httpsRecords }`, `Preferred`, `H3Only`, the hosts in `http3 { hints }` and WebTransport
   sessions now resolve the origin's HTTPS records before their first ClientHello, as `Auto` does (RFC 9848 section 5.3,
   MUST, with ECH from the records). `Preferred` and the hints try the records' endpoints and then race HTTP/3 to the

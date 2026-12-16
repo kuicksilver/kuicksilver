@@ -131,8 +131,9 @@ DNS-over-HTTPS client) makes the engine an HTTPS-record client (RFC 9460) in eve
 say where to connect, so the first request to an origin that publishes one with `alpn=h3` races HTTP/3 at once instead of waiting
 for an `Alt-Svc` header, as browsers do. Off by default. The rules:
 
-- for an `https://` request to a host name and for a WebTransport session; never for IP addresses, requests
-  through a proxy, or while `http3 { allowed }` says no; `localhost` and the names under it are answered "no records"
+- for an `https://` request to a host name and for a WebTransport session, also with `http3 { enabled = false }` or
+  while `http3 { allowed }` says no (then only the records' TCP endpoints are used, and a record that needs QUIC is
+  ignored, RFC 9460 section 8); never for IP addresses or requests through a proxy; `localhost` and the names under it are answered "no records"
   without a query to the system's resolver or the exchange (RFC 6761 section 6.3);
 - the name asked is the host for port 443, `_<port>._https.<host>` otherwise (section 9.1); AliasMode records are
   followed (one at random among several; at most 8 steps; a loop or a longer chain is treated as no record; an AliasMode
