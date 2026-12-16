@@ -1275,6 +1275,7 @@ private fun ConnectionCore.revertTo(
         if (k.waitsForPeerCid) {
             k.state = PathState.Validated
             k.challengePending = false
+            k.awaitingCid = false // the wait for an ID belongs to a validation; this path's is waitsForPeerCid now
             k.challengeDeadline = TimeMark.NEVER
             k.nextChallengeAt = TimeMark.NEVER
             k.revalidateOnceSending = true
@@ -2011,10 +2012,11 @@ internal fun ConnectionCore.restoreHandshakeAddress(
     onRestored()
 }
 
-/** No PATH_CHALLENGE of [p]'s current validation is pending, repeated or awaited any more. */
+/** No PATH_CHALLENGE of [p]'s current validation is pending, repeated or awaited (nor an ID for one) any more. */
 private fun clearValidation(p: Path) {
     p.forgetChallenges()
     p.challengePending = false
+    p.awaitingCid = false
     p.handshakeValidated = false
     p.challengeDeadline = TimeMark.NEVER
     p.nextChallengeAt = TimeMark.NEVER

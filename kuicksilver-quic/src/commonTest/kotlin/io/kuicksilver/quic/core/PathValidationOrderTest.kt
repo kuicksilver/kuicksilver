@@ -36,7 +36,8 @@ import kotlin.time.Duration.Companion.seconds
  *   timeout, never later;
  * - one validation at a time: at most one outcome per row;
  * - the outcome's reason is the right one: NoSpareConnectionId only while no ID is usable, ValidationTimeout only after a
- *   PATH_CHALLENGE left.
+ *   PATH_CHALLENGE left;
+ * - a wait for an ID (`awaitingCid`) belongs to a validation: only a Validating path waits.
  */
 @OptIn(ExperimentalKuicksilverApi::class, DelicateKuicksilverApi::class)
 class PathValidationOrderTest {
@@ -64,6 +65,9 @@ class PathValidationOrderTest {
 
         /** A validation (re)started since the last look: from another state, or a wait for an ID that ended. */
         private fun look() {
+            if (k.awaitingCid && k.state != PathState.Validating && violations.none { it.startsWith("awaitingCid") }) {
+                violations += "awaitingCid on a ${k.state} path at ${s.now}"
+            }
             val now = k.state == PathState.Validating
             if (now && (!validating || (awaiting && !k.awaitingCid))) {
                 start = s.now
