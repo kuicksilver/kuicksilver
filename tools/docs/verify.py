@@ -192,11 +192,12 @@ def _redact_path(m):
 
 
 # what a log could echo of a secret: GitHub tokens, and the value of an Authorization header or a Bearer credential (a
-# word after "token" or "basic" is no secret: "Retry token verification failed" stays), and terminal colour escapes
+# word after "token" or "basic" is no secret: "Retry token verification failed" stays); terminal escapes: CSI, and OSC
+# ended by BEL or ESC \ (or by nothing, cut off), each in linear time
 _TOKENS = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})"
                      r"|(?i:\bauthorization:\s*(?:(?:bearer|basic|token)\s+)?)[^\s'\"]+"
                      r"|(?i:\bbearer\s+)[A-Za-z0-9._~+/=-]{12,}")
-_ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07")
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?")
 EXCERPT_LINES, EXCERPT_CHARS = 20, 1500
 
 
@@ -225,7 +226,8 @@ def _excerpt(path):
         lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
     except OSError:
         return ""
-    text = "\n".join(_ANSI.sub("", line).rstrip() for line in lines[-EXCERPT_LINES:])
+    # each line cut to EXCERPT_CHARS first: the patterns run over what can be shown, never a whole megabyte line
+    text = "\n".join(_ANSI.sub("", line[-EXCERPT_CHARS:]).rstrip() for line in lines[-EXCERPT_LINES:])
     text = _PATHS.sub(_redact_path, _TOKENS.sub(_token, text))
     return text[-EXCERPT_CHARS:]
 

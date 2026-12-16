@@ -488,11 +488,15 @@ keep = {"Retry token verification failed": None, "received token successfully": 
         "basic connectivity check failed": None, "see https://example.org/home/index.html": None,
         "at kuicksilver/optimizations.kt:12": None, "error in /variables": None,
         "panic (/opt/quic-go/server.go:12)": "panic (<path>/server.go:12)", "user /Users/some.one": "user <path>",
-        "Authorization: Basic dXNlcjpwYXNzd29yZA==": "Authorization: Basic <token>"}
+        "osc \x1b]0;title\x1b\\ok": "osc ok", "Authorization: Basic dXNlcjpwYXNzd29yZA==": "Authorization: Basic <token>"}
 for line, want in keep.items():
     open(sys.argv[2], "w").write(line + "\n")
     got = v._excerpt(sys.argv[2])
     assert got == (want or line), (line, got)
+# an unterminated OSC run is linear: 80k openers on one line, cut to EXCERPT_CHARS first
+import time
+open(sys.argv[2], "w").write("\x1b]" * 80000 + "\n"); t0 = time.monotonic(); v._excerpt(sys.argv[2])
+assert time.monotonic() - t0 < 0.5, time.monotonic() - t0
 EOF
 # the development snapshot (/dev/): the same data and rules, a banner with the commit and date on every page in every
 # language, the canonical and hreflang URLs under /dev/, and keep renders a kept dev page as dev again
