@@ -1287,12 +1287,19 @@ private fun ConnectionCore.releasePeerCidWait(
  * timeout: only the probe gives up (`QuicPath.probe` returns false), with [PathFailureReason.NoSpareConnectionId] as a client's
  * does. The path is not failed: a server's active path that fails reverts or closes the connection, for an address nobody
  * found unreachable. A re-validation the revert postponed there ([Path.revalidateOnceSending]) still starts with the ID. A path
- * that stopped waiting (the connection left it, [switchPath]) is validated now instead: it can send.
+ * that stopped waiting (the connection left it, [switchPath]) is validated now instead, as it can send, unless its deferred
+ * section 9.3.3 validation is still pending: the probe then waits for that one.
  */
 internal fun ConnectionCore.onProbeWaitOver(p: Path) {
     p.probeWaitsUntil = TimeMark.NEVER
     if (!p.waitsForPeerCid) {
-        // the path stopped waiting (switchPath) and its validation is still deferred: the probe goes out now, as the path can send
+        // the path stopped waiting (switchPath). Its deferred section 9.3.3 validation carries the probe while it is pending: its
+        // challenge leaves no sooner than a PTO after the last one (section 8.2.1). The timers run revalidateAt before this, so
+        // it is later than now; at that time onRevalidateDue starts the validation, or, the path being active again, this does
+        if (p.revalidateAt != TimeMark.NEVER && p !== paths.active) {
+            p.probeWaitsUntil = p.revalidateAt
+            return
+        }
         if (p.state != PathState.Validating) startValidation(p)
         return
     }

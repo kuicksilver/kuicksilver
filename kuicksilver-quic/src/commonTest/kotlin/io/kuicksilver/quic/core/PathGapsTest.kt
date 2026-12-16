@@ -660,11 +660,52 @@ class PathGapsTest {
         }
     }
 
+    /** The client gives [s] a spare connection ID with sequence number [seq]. */
+    private fun giveId(
+        s: ConnectionCore,
+        seq: Long,
+    ) {
+        val frame =
+            io.kuicksilver.native.PacketBuffer
+                .of(ByteArray(8) { (0x60 + seq).toByte() } + ByteArray(16) { 0x44 })
+        try {
+            s.onNewConnectionId(seq, 0, frame, 0, 8, 8)
+        } finally {
+            frame.close()
+        }
+    }
+
+    /**
+     * Runs [s]'s timers and polls in 10 ms steps until [until], its events into [events]: the time of the first datagram to
+     * [k]'s address, or NEVER.
+     */
+    private fun firstDatagramTo(
+        s: ConnectionCore,
+        k: Path,
+        until: TimeMark,
+        events: MutableList<io.kuicksilver.quic.ConnectionEvent>,
+    ): TimeMark {
+        var first = TimeMark.NEVER
+        while (s.now < until) {
+            s.onTimeout(s.now + 10.milliseconds)
+            val out = io.kuicksilver.quic.PacketBatch(16)
+            try {
+                val n = s.poll(out, s.now)
+                if (first == TimeMark.NEVER && (0 until n).any { out.address(it) == k.remote }) first = s.now
+            } finally {
+                out.close()
+            }
+            events += generateSequence { s.nextEvent() }
+        }
+        return first
+    }
+
     /**
      * The client moves away from the server's waiting active path k shortly before the wait of a probe of k would give up, and the
-     * section 9.3.3 re-validation of k is deferred (k's last challenge is less than a PTO old, section 8.2.1). k now sends with an
-     * ID of its own, so the probe follows that re-validation: it reports no NoSpareConnectionId while k can send, and the
-     * re-validation starts at its time.
+     * section 9.3.3 re-validation of k is deferred to a PTO after k's last challenge (section 8.2.1, "SHOULD NOT probe a new path
+     * with packets containing a PATH_CHALLENGE frame more frequently than it would send an Initial packet"), past the probe's
+     * deadline. k now sends with an ID of its own, so the deferred re-validation carries the probe: no NoSpareConnectionId, and no
+     * PATH_CHALLENGE to k before that PTO is over.
      */
     @Test fun negative_aProbeOfAPathLeftWhileItWaitedFollowsItsDeferredRevalidation() {
         val p = EndpointPair()
@@ -681,23 +722,20 @@ class PathGapsTest {
             val x = addValidated(s, k.socket, InetSocketAddress("10.0.0.9", 40009))
             x.local = k.local
             k.lastChallengeAt = s.now // a challenge of k less than a PTO ago: the re-validation is deferred
+            val last = s.now
             s.switchPath(x, io.kuicksilver.quic.PathChangeReason.PeerMigration, challengeOld = true)
             assertFalse(k.waitsForPeerCid)
-            assertTrue(k.revalidateAt != TimeMark.NEVER, "deferred")
+            assertTrue(k.revalidateAt > deadline, "deferred past the probe's deadline")
+            giveId(s, 40) // an ID of k's own: its challenge can leave
             val events = ArrayList<io.kuicksilver.quic.ConnectionEvent>()
-            var started = TimeMark.NEVER
-            val end = s.now + 2.seconds
-            while (s.now < end) {
-                s.onTimeout(s.now + 10.milliseconds)
-                if (started == TimeMark.NEVER && k.state == PathState.Validating) started = s.now
-                events += generateSequence { s.nextEvent() }
-            }
+            val first = firstDatagramTo(s, k, s.now + 2.seconds, events)
             val gaveUp =
                 events.filterIsInstance<io.kuicksilver.quic.ConnectionEvent.PathFailed>().filter {
                     it.reason == io.kuicksilver.quic.PathFailureReason.NoSpareConnectionId
                 }
             assertEquals(emptyList(), gaveUp, "events: $events")
-            assertTrue(started != TimeMark.NEVER, "the re-validation carries the probe")
+            assertTrue(first != TimeMark.NEVER, "the re-validation carries the probe to k's address")
+            assertTrue(first - last >= pto, "the first challenge to k left ${first - last} after the last one, PTO $pto")
         }
     }
 
