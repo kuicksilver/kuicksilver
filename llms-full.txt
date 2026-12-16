@@ -1462,7 +1462,7 @@ mobile device: a client that holds long-lived responses open on a mobile network
 events) may prefer `stall { enabled = false }` for them, or for the whole client.
 
 On a stall the engine drains the connection: it takes no new request, the alternative is marked broken for its origin
-(RFC 7838 section 2.4: 5 minutes, doubling; the backoff of a stall carries over the handshakes that work in between,
+(the engine's mark rule, after Chromium's broken alternative services, not RFC 7838's: 5 minutes, doubling; the backoff of a stall carries over the handshakes that work in between,
 since such a network lets handshakes through, and walks one level back down for each later connection that carried a
 whole exchange and that the client closed in order without it ever stalling; one that stalls after its first exchanges,
 or dies by an idle timeout, never lowers it), and then, per request:
