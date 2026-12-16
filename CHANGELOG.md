@@ -164,7 +164,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   timeout "allows for multiple PTOs to expire prior to failing path validation"). A validation whose first challenge
   left later than its start (the PTO gap after the path's last challenge, or the anti-amplification limit) failed after
   two challenges, about two PTOs after the first. It now sends three, at 0, 1 and 2 PTOs from the first, before it
-  fails. A server's validation of a client address that sent too little for even one challenge (section 8.1) failed
+  fails: a first challenge held by the anti-amplification limit spends no step of the repeat backoff, so it leaves as
+  soon as the address sent enough, however late in the period, and a PTO that grows after the first challenge moves
+  the deadline with it, to the first challenge plus three times the larger PTO (section 8.2.4: "the current PTO").
+  A server's validation of a client address that sent too little for even one challenge (section 8.1) failed
   with `ValidationTimeout` for a challenge that never left. It now fails with the new
   `PathFailureReason.AntiAmplificationLimit`, still after the validation timeout.
 - QUIC: `QuicPath.state` of the path a connection opened on read `Unknown` for the whole connection, on the client and

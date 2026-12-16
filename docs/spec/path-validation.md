@@ -6,7 +6,7 @@ A path's validation can start, wait and switch in many orders. This page lists t
 from, the event, what the core does, and the RFC 9000 clause it answers to. `PathValidationOrderTest` (kuicksilver-quic,
 commonTest, package `io.kuicksilver.quic.core`) drives one row per order and holds every row to the same invariants.
 
-Scope: the server's paths, where the states below meet (rows 1 to 16, P, U, Z1 and Z2), and the client orders that share their
+Scope: the server's paths, where the states below meet (rows 1 to 16, P, U and Z1 to Z3), and the client orders that share their
 code: a client's probe spaced after the path's last challenge, and a client's probe waiting for an ID (rows C1 to C3). A
 client's other orders (its preferred-address move, its own migration API) are covered by their own tests.
 
@@ -16,7 +16,7 @@ client's other orders (its preferred-address move, its own migration API) are co
 |---|---|
 | No datagram goes to a path's address without a peer connection ID usable there. | §9.5 |
 | No PATH_CHALLENGE goes to a path sooner than a PTO after the previous one there, the PTO when it leaves. The one exception is the full-size PATH_CHALLENGE after an undersized challenge's answer, which §8.2.1 requires ("MUST perform a second path validation"). | §8.2.1 |
-| A validation is abandoned at its first PATH_CHALLENGE plus the validation timeout, neither later nor sooner (its start plus the timeout when none could leave). | §8.2.1, §8.2.4 |
+| A validation is abandoned at its first PATH_CHALLENGE plus the validation timeout, neither later nor sooner (its start plus the timeout when none could leave). The timeout is the largest seen at any of its challenges: three times the larger of the current PTO and a new path's. | §8.2.1, §8.2.4 |
 | One validation runs at a time: a row has at most one outcome. | §8.2 |
 | The outcome has the right reason: `NoSpareConnectionId` only while no ID is usable, `ValidationTimeout` only after a PATH_CHALLENGE left, `AntiAmplificationLimit` only when none could. | §8.1, §8.2.4, §9.5 |
 
@@ -42,6 +42,7 @@ client's other orders (its preferred-address move, its own migration API) are co
 | 5 | Left, D moved to R | The client comes back between D and R | As 4 | §8.2.1 | 5 |
 | 6 | W, D | A switch away with no §9.3.3 validation, within a PTO of L | The probe's validation starts at once; its first PATH_CHALLENGE waits for L + PTO, and the validation timeout runs from it | §8.2.1, §8.2.4 | 6 |
 | 6b | As 6 | The active path's PTO grows during the wait | The first PATH_CHALLENGE waits for L plus the PTO when it would leave | §8.2.1 | 6b |
+| 6c | A new client address, validating | The active path's PTO grows right after the first PATH_CHALLENGE | The repeats wait for the larger PTO and the deadline moves to the first challenge plus the larger timeout: three challenges still leave | §8.2.1, §8.2.4 | 6c |
 | 7 | Left, no ID for it | Polls | A: nothing goes to the address; `NoSpareConnectionId` after the validation timeout | §9.5, §8.2.4 | 7 |
 | 8 | A | NEW_CONNECTION_ID | The validation starts afresh with the ID | §9.5 | 8 |
 | 9 | A | The client comes back to the path | The validation starts afresh with the current ID | §9.5, §8.2.1 | 9 |
@@ -59,6 +60,7 @@ client's other orders (its preferred-address move, its own migration API) are co
 | U | A new client address with a budget below 1200 bytes | Its undersized PATH_CHALLENGE is answered | A second validation starts at once with a full-size PATH_CHALLENGE | §8.2.1 | U |
 | Z1 | A new client address that sent too little for any PATH_CHALLENGE | Polls | Nothing leaves; `AntiAmplificationLimit` at the start plus the validation timeout | §8.1, §8.2.4 | Z1 |
 | Z2 | As Z1 | The address sends more | The first PATH_CHALLENGE leaves and starts the validation's period and its repeats | §8.2.1, §8.2.4 | Z2 |
+| Z3 | As Z1 | The address sends more late in the period, after the backoff's last timer before the deadline | A held first challenge spends no backoff step, so it is tried every PTO and leaves with the budget: as Z2 | §8.1, §8.2.4 | Z3 |
 | C1 | A client's validated path, within a PTO of L | The application probes it | The first PATH_CHALLENGE waits for L + PTO; three or more leave before the validation fails | §8.2.1, §8.2.4 | C1 |
 | C2 | A client's new path, no spare ID of the server's | The application probes it, then NEW_CONNECTION_ID | A, then the validation starts afresh with the ID | §9.5 | C2 |
 | C3 | As C2 | A spare reserved elsewhere is given back unused | The validation starts afresh at the next poll | §9.5 | C3 |
@@ -72,6 +74,11 @@ measured with the PTO when the challenge would leave (the active path's, which c
 
 A validation's period runs from its first PATH_CHALLENGE (§8.2.1: "To initiate path validation, an endpoint sends a
 PATH_CHALLENGE frame"), however late that leaves: spaced after L, held by the anti-amplification limit, or with no poll
-sooner. So three challenges, at 0, 1 and 2 PTO from the first one, leave before the validation fails (§8.2.4: the timeout
-"allows for multiple PTOs to expire prior to failing path validation"). The last challenge's time is kept per address:
-a handshake-time move leaves it with the address it moved from.
+sooner. A first challenge the anti-amplification limit holds is no repeat: it spends no step of the backoff and is tried
+again every PTO, so it leaves as soon as the address sent enough, however late in the period. Three challenges, at 0, 1
+and 2 PTO from the first one, then leave before the validation fails (§8.2.4: the timeout "allows for multiple PTOs to
+expire prior to failing path validation"). When the PTO grows after the first challenge, the repeats wait for the larger
+PTO (§8.2.1) and the deadline moves with it to the first challenge plus three times the larger PTO (§8.2.4: "the current
+PTO"; `Path.firstChallengeAt`, `extendForCurrentPto`). The deadline never comes closer, and it stays within the first
+challenge plus three times the largest PTO seen. The last challenge's time is kept per address: a handshake-time move
+leaves it with the address it moved from.
