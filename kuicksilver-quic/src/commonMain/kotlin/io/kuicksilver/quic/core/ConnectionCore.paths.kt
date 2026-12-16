@@ -1011,34 +1011,91 @@ internal fun ConnectionCore.switchPath(
  * "Due to network changes outside the control of its peer ... it MAY continue to use the current connection ID"), and a zero-length ID
  * is never a link.
  */
-internal fun ConnectionCore.dcidFor(p: Path): ConnectionId? {
-    if (p === paths.active || remoteCid.length == 0) return remoteCid
-    // the handshake-time candidate: the client did not choose this address change (a NAT rebinding), so the current ID may go there
-    // too (section 9.5: "it MAY continue to use the current connection ID"); the client has no spare IDs to give before the handshake
-    if (p.handshakeCandidate) return remoteCid
-    p.peerCid?.let {
-        if (cids.isActive(it)) return it.cid
-        p.peerCid = null
+internal fun ConnectionCore.dcidFor(p: Path): ConnectionId? =
+    when (dcidChoiceFor(p)) {
+        DcidChoice.Current -> {
+            remoteCid
+        }
+
+        DcidChoice.Held -> {
+            p.peerCid!!.cid
+        }
+
+        DcidChoice.Spare -> {
+            val peer = cids.takePathPeer()!!
+            p.peerCid = peer
+            peer.cid
+        }
+
+        DcidChoice.Kept -> {
+            p.peerCid = null
+            linkCurrentId(p.lastRxDcidSeq)
+            remoteCid
+        }
+
+        DcidChoice.None -> {
+            p.peerCid = null
+            null
+        }
     }
-    cids.takePathPeer()?.let {
-        p.peerCid = it
-        return it.cid
-    }
-    // the current ID only toward a new client address from the same local address (a NAT rebinding the client did not choose, section
-    // 9.5 MAY); "MUST NOT reuse a connection ID when sending from more than one local address": a path that took another address of
-    // ours (its first datagram reached it) waits for a spare one
-    return if (mayKeepCurrentId(p, paths.active)) {
-        linkCurrentId(p.lastRxDcidSeq)
-        remoteCid
-    } else {
-        null
-    }
+
+/** Which peer ID a packet to a path carries ([dcidChoiceFor]). */
+internal enum class DcidChoice {
+    /** The current one: the active path's, or a path that may share it. */
+    Current,
+
+    /** The unused one the path reserved on its first packet. */
+    Held,
+
+    /** An unused one, reserved now. */
+    Spare,
+
+    /** The current one toward a new client address from the same local address (section 9.5's MAY). */
+    Kept,
+
+    /** None: sending would link the path to another. */
+    None,
 }
 
+/**
+ * The decision of [dcidFor] with none of its effects (no ID taken, no link fixed, a stale reservation left as it is), so that what
+ * the tests and the fuzzer judge is the rule itself.
+ */
+internal fun ConnectionCore.dcidChoiceFor(p: Path): DcidChoice =
+    when {
+        p === paths.active || remoteCid.length == 0 -> {
+            DcidChoice.Current
+        }
+
+        // the handshake-time candidate: the client did not choose this address change (a NAT rebinding), so the current ID may go
+        // there too (section 9.5: "it MAY continue to use the current connection ID"); the client has no spare IDs to give before the
+        // handshake
+        p.handshakeCandidate -> {
+            DcidChoice.Current
+        }
+
+        p.peerCid?.let { cids.isActive(it) } == true -> {
+            DcidChoice.Held
+        }
+
+        cids.hasSparePeer() -> {
+            DcidChoice.Spare
+        }
+
+        // the current ID only toward a new client address from the same local address (a NAT rebinding the client did not choose,
+        // section 9.5 MAY); "MUST NOT reuse a connection ID when sending from more than one local address": a path that took another
+        // address of ours (its first datagram reached it) waits for a spare one
+        mayKeepCurrentId(p, paths.active) -> {
+            DcidChoice.Kept
+        }
+
+        else -> {
+            DcidChoice.None
+        }
+    }
+
 /** Whether [dcidFor] would find a peer ID for [p], taking none (the connection fuzzer's check that owed responses leave, F10). */
-internal fun ConnectionCore.hasDcidForTest(p: Path): Boolean =
-    p === paths.active || remoteCid.length == 0 || p.handshakeCandidate || p.peerCid?.let { cids.isActive(it) } == true ||
-        cids.hasSparePeer() || mayKeepCurrentId(p, paths.active)
+internal fun ConnectionCore.hasDcidForTest(p: Path): Boolean = dcidChoiceFor(p) != DcidChoice.None
 
 /** Fresh unpredictable data for the PATH_CHALLENGE about to go out on [p] (RFC 9000 sections 8.2.1 and 13.3). */
 internal fun ConnectionCore.newChallengeData(p: Path): Long {

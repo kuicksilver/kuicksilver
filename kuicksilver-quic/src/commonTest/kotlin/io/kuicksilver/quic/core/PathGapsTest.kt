@@ -388,6 +388,51 @@ class PathGapsTest {
     }
 
     /**
+     * The decision the fuzzer judges by (`hasDcidForTest`, from `dcidChoiceFor`) is the one `dcidFor` acts on, in every state a path's
+     * peer ID can be in: the active path; a path that reserved one; a path that takes a spare; a path whose reservation was retired
+     * meanwhile; with no spare left, a path from another local address of ours (none) and one from the same (the current ID, kept).
+     */
+    @Test fun theDcidDecisionTheFuzzerJudgesIsTheOneSendingTakes() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = serverOf(p)
+
+            fun path(
+                a: InetSocketAddress,
+                local: InetSocketAddress? = s.paths.active.local,
+            ): Path {
+                val q = s.paths.add(s.paths.active.socket, a, s.config.congestionController(), s.config.newPathInitialRtt, evict = false)!!
+                q.local = local
+                return q
+            }
+
+            fun agree(
+                q: Path,
+                expected: DcidChoice,
+            ) {
+                val choice = s.dcidChoiceFor(q)
+                assertEquals(expected, choice, "path ${q.id}")
+                val predicted = s.hasDcidForTest(q)
+                assertEquals(predicted, s.dcidFor(q) != null, "path ${q.id}: $choice")
+            }
+            agree(s.paths.active, DcidChoice.Current)
+            val held = path(InetSocketAddress("10.0.4.1", 4001))
+            agree(held, DcidChoice.Spare)
+            agree(held, DcidChoice.Held)
+            val stale = path(InetSocketAddress("10.0.4.2", 4002))
+            agree(stale, DcidChoice.Spare)
+            s.cids.releasePathPeer(stale.peerCid!!) // retired meanwhile
+            leaveSpares(s, 0)
+            s.paths.remove(held)
+            val elsewhere = path(InetSocketAddress("10.0.4.3", 4003), InetSocketAddress("192.0.2.99", 443))
+            agree(elsewhere, DcidChoice.None)
+            stale.peerDcidKnown = true // the client's packets there carry the ID of ours it uses on the active path
+            agree(stale, DcidChoice.Kept)
+            assertNull(stale.peerCid, "a retired reservation is let go")
+        }
+    }
+
+    /**
      * While the path a revert went back to waits for a peer ID, nothing may go out on it (RFC 9000 section 9.5), but another path
      * holding an ID of its own may send: a PATH_RESPONSE owed there leaves (section 8.2.2: "MUST respond", "MUST NOT delay"), with
      * that path's ID and never the kept one. Here a client address under validation reserved its ID with its first packet; the
