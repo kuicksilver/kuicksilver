@@ -533,8 +533,19 @@ class MigrationApiTest {
                     val states = Channel<PathState>(Channel.UNLIMITED)
                     // unconfined: every value the loop sets reaches the channel, none conflated away
                     val watch = launch(kotlinx.coroutines.Dispatchers.Unconfined) { a.state.collect { states.trySend(it) } }
+                    // the seam: whether the core deferred a's re-validation at the switch, the case this test is about (one
+                    // started at once comes with the PathChanged handler's state, and would pass without the sync)
+                    val rt = s as ConnectionRuntime
+                    val deferred = kotlinx.coroutines.CompletableDeferred<Boolean>()
+                    kotlinx.coroutines.withContext(rt.loopDispatcherForTest) {
+                        rt.core.pathChangedForTest = { _, _ ->
+                            val left = rt.core.paths.byId(a.id)
+                            deferred.complete(left != null && left.revalidateAt != io.kuicksilver.quic.TimeMark.NEVER)
+                        }
+                    }
                     val (left, _) = move(c, events, InetSocketAddress("10.0.2.2", 2002), p.net)
                     assertTrue(left === a)
+                    assertTrue(deferred.await(), "the server deferred the re-validation of the path left")
                     watch.cancel()
                     watchEvents.cancel()
                     val seen = generateSequence { states.tryReceive().getOrNull() }.toList()
@@ -563,6 +574,8 @@ class MigrationApiTest {
                     val (events, watchEvents) = eventsOf(s)
                     for (i in 1..3) move(c, events, InetSocketAddress("10.0.3.$i", 3000 + i), p.net)
                     watchEvents.cancel()
+                    // no validation of the server's is left to end with an event the watcher below would take for the next one
+                    for (q in s.paths) withTimeout(10.seconds) { q.state.first { it != PathState.Validating } }
                     assertEquals(4, rt.pathCountForTest, "a runtime for each of the server's four paths")
                     val initial = c.paths.first { it.id == io.kuicksilver.quic.PathId.Initial }
                     initial.close() // room for a fifth path on the client
