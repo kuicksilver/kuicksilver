@@ -17,6 +17,42 @@ KIND_ROW = re.compile(r"^\| ([A-Z]{2}), ", re.M)
 PLAN_ROW = re.compile(r'\bRow\(\s*"([A-Z][A-Z0-9]*) ')
 
 
+def code_only(src):
+    """[src] with its comments dropped and every string literal blanked except a `Row(` id's: a `Row("X1 ...")` in a
+    comment or inside another string is no plan row (rv-plat12 n1)."""
+    out = []
+    i, n = 0, len(src)
+    while i < n:
+        c = src[i]
+        if src.startswith("//", i):
+            j = src.find("\n", i)
+            i = n if j < 0 else j
+        elif src.startswith("/*", i):
+            depth, i = 1, i + 2  # Kotlin block comments nest
+            while i < n and depth:
+                if src.startswith("/*", i):
+                    depth, i = depth + 1, i + 2
+                elif src.startswith("*/", i):
+                    depth, i = depth - 1, i + 2
+                else:
+                    i += 1
+            out.append(" ")
+        elif c == '"':
+            raw = src.startswith('"""', i)
+            q = '"""' if raw else '"'
+            j = i + len(q)
+            while j < n and not src.startswith(q, j):
+                j += 2 if (not raw and src[j] == "\\") else 1
+            body = src[i + len(q):j]
+            keep = re.search(r"\bRow\(\s*$", "".join(out[-64:])) is not None and not raw
+            out.append('"' + (body if keep else "") + '"')
+            i = j + len(q)
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
 def section(text, heading):
     """The text under [heading] up to the next heading of its level."""
     m = re.search(r"^## " + re.escape(heading) + r"\s*$", text, re.M)
@@ -32,7 +68,7 @@ def main():
     plan = (root / PLAN).read_text()
     table = TABLE_ROW.findall(section(spec, "The table"))
     kinds = set(KIND_ROW.findall(section(spec, "Failure kinds")))
-    rows = PLAN_ROW.findall(plan)
+    rows = PLAN_ROW.findall(code_only(plan))
     findings = []
     if not table:
         findings.append(f"{SPEC} | no table rows under '## The table'")
