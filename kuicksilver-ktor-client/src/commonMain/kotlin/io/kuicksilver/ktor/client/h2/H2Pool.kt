@@ -47,8 +47,6 @@ internal class H2Conn(
      * through the shared dynamic table.
      */
     val mayCarryOthers: Boolean = false,
-    /** The connect timeout of the request that opened it, which bounds the wait for the server's preface (null: unknown). */
-    val connectTimeoutMillis: Long? = null,
     /**
      * The TLS version its handshake negotiated, for the call diagnostics and coalescing; null for h2c, which never carries
      * another origin (a peer without it counts as TLS 1.2: the stricter side).

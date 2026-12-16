@@ -2573,7 +2573,6 @@ internal class H1Pool(
                                 tls.echStatus == io.kuicksilver.tls.EchStatus.Accepted,
                                 tls.sessionReused,
                                 destination != null,
-                                connectTimeoutMillis = data.connectTimeoutMillis(config),
                                 tlsVersion = tls.protocolVersion,
                             ).also {
                                 @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
@@ -2643,7 +2642,6 @@ internal class H1Pool(
                             tcp.localAddress as? io.ktor.network.sockets.InetSocketAddress,
                             tcp.remoteAddress as? io.ktor.network.sockets.InetSocketAddress,
                             viaProxy,
-                            connectTimeoutMillis = data.connectTimeoutMillis(config),
                         )
                     } catch (e: Throwable) {
                         try {

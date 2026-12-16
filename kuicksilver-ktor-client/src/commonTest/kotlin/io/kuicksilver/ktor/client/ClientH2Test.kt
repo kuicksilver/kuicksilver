@@ -1186,6 +1186,28 @@ class ClientH2Test {
         }
 
     /**
+     * rv-plat11 n4: a connection set up under a capped budget (an endpoint's attempt late in its records phase,
+     * [ConnectBudget]) waits for the server's preface only that long, but the call's failure names the call's own connect
+     * timeout, not the cap: 500 ms here, not the 300 ms the budget left.
+     */
+    @Test fun negative_aPrefaceMissUnderACappedBudgetNamesTheCallsConnectTimeout() =
+        clientTest {
+            tlsWithSilentUdp(listOf("h2"), silentUdp = false, handler = { _, _, input, _ ->
+                runCatching { input.readBuffer() }
+            }) { port ->
+                testClient(engine = { connectTimeout = 500.milliseconds }).use { c ->
+                    val e =
+                        assertFailsWith<io.ktor.client.network.sockets.ConnectTimeoutException> {
+                            c.get("https://127.0.0.1:$port/") {
+                                attributes.put(ConnectBudgetKey, ConnectBudget.attempt(500.milliseconds, 300.milliseconds))
+                            }
+                        }
+                    assertTrue("connect_timeout=500 ms" in e.message.orEmpty(), "${e.message}")
+                }
+            }
+        }
+
+    /**
      * The wait for the server's SETTINGS gets what the connect timeout left after TCP and TLS, not the whole timeout again:
      * a server whose TLS handshake takes 3 s (it accepts late) and that then never sends its SETTINGS fails a call with an
      * 8 s connect timeout at about 8 s, not at about 11 s. The wait's deadline is read from the pool, not timed: about 5 s
