@@ -216,16 +216,21 @@ class ConnectionInvariantControlsTest {
 
     /** F6 per packet: a close begun after a held packet was refused, still inside its handling, is caught. */
     @Test fun negative_aCloseAfterARefusedHeldPacketIsCaught() {
+        val clean = IntArray(2)
+        ConnectionFuzz(heldRefusalThenClose, NullCryptoProvider, onRefusal(clean, before = false) { _, _ -> }).run()
+        assertEquals(1, clean[1])
+        val refusals = IntArray(2)
         val e =
             assertFailsWith<IllegalStateException> {
                 ConnectionFuzz(
                     heldRefusalThenClose,
                     NullCryptoProvider,
-                    onRefusal(IntArray(2), before = false) { s, held ->
+                    onRefusal(refusals, before = false) { s, held ->
                         if (held) s.fail(TransportError.PROTOCOL_VIOLATION, 0, "planted", null)
                     },
                 ).run()
             }
+        assertEquals(1, refusals[1])
         assertContains(e.message ?: "", "server closed while handling a packet it refused")
     }
 
