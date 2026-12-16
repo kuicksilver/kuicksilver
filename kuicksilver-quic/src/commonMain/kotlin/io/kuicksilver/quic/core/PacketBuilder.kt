@@ -114,10 +114,14 @@ internal class PacketBuilder(
     /** The sequence number of the datagram being built ([SentPacket.datagramSeq]). */
     private var datagramSeq = 0L
 
+    /** Polls so far: a path whose PATH_RESPONSEs wait for a peer connection ID is passed over for the rest of the poll ([Path.responsesHeldInPoll]). */
+    private var pollSeq = 0L
+
     fun poll(
         out: PacketBatch,
         now: TimeMark,
     ): Int {
+        pollSeq++
         if (inDatagramCount > 0) datagramSeq++ // a datagram an earlier poll gave up on: its packets keep their own number
         clearInDatagram()
         var count = 0
@@ -128,7 +132,7 @@ internal class PacketBuilder(
             // a PATH_RESPONSE "MUST be sent on the network path where the PATH_CHALLENGE was received" (section 8.2.2): one that reached
             // another of our addresses than its path's leaves from that address, in a datagram of its own
             while (count < out.capacity) {
-                val i = c.paths.nextStrayResponse()
+                val i = c.paths.nextStrayResponse(pollSeq)
                 if (i < 0) break
                 val target = c.paths.responsePath[i]!!
                 val from = c.paths.responseFrom[i]!!
@@ -142,10 +146,11 @@ internal class PacketBuilder(
                     limit = minOf(limit.toLong(), budget).toInt()
                 }
                 // section 9.5: "MUST NOT reuse a connection ID when sending from more than one local address": a peer ID no path
-                // used, retired after this datagram; with none to spare, or no room to retire it, the responses are dropped
+                // used, retired after this datagram; with none to spare, or no room to retire it, the responses wait for one (section
+                // 9.3: "it will not be able to send anything on the new path until the peer provides one"; section 8.2.2: "MUST respond")
                 val peer = if (c.cids.canRetireOneMore()) c.cids.takePathPeer() else null
                 if (peer == null) {
-                    c.paths.dropResponsesFrom(target, from)
+                    target.responsesHeldInPoll = pollSeq
                     continue
                 }
                 val dcid = peer.cid
@@ -177,7 +182,7 @@ internal class PacketBuilder(
                 target.amplification.onSent(n)
             }
             while (count < out.capacity) {
-                val target = c.paths.nextProbe() ?: break
+                val target = c.paths.nextProbe(pollSeq) ?: break
                 var limit = minOf(out.segmentSize, target.mtu)
                 if (!target.amplification.validated) {
                     val budget = target.amplification.budget()
@@ -195,9 +200,10 @@ internal class PacketBuilder(
                 val dcid = c.dcidFor(target)
                 if (dcid == null) {
                     target.challengePending = false
-                    while (c.paths.takeResponseFor(target) != null) {}
-                    // no unused peer ID for this path: sending would link it to the active one (RFC 9000 section 9.5); a client probe
-                    // waits for a NEW_CONNECTION_ID
+                    // no unused peer ID for this path: sending would link it to the active one (RFC 9000 section 9.5). The PATH_RESPONSEs
+                    // owed there wait for one, tried again at every poll (section 9.3: "it will not be able to send anything on the new
+                    // path until the peer provides one"; section 8.2.2: "MUST respond"); a client probe waits for a NEW_CONNECTION_ID
+                    target.responsesHeldInPoll = pollSeq
                     if (c.role == TlsRole.Client && target.state == PathState.Validating) c.awaitPeerCid(target)
                     continue
                 }

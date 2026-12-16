@@ -130,6 +130,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   every challenge it processes is answered on its own path (RFC 9000 section 8.2.2: "MUST respond", "on the network path
   where the PATH_CHALLENGE frame was received"). A refused address takes no glitch token and counts in
   `newPathsRefused`.
+- QUIC: a PATH_RESPONSE owed on a path for which the endpoint had no unused connection ID of the peer's (a server whose
+  paths held all the client's IDs when a further address probed it, until the client issued a new one), or for which
+  an ID could not be retired after it, was dropped, and the peer's validation succeeded only if it challenged again in
+  time. The response now waits for an ID it may use there and leaves with it (RFC 9000 section 8.2.2: "MUST respond";
+  section 9.3: "it will not be able to send anything on the new path until the peer provides one").
 - QUIC: when a client moved to another IP during the handshake, the server took the acknowledgement of its flight sent to
   the old IP as the first RTT sample of the estimator it had just started over for the new one; packets sent to an
   address before its RTT estimator starts over now give no sample (RFC 9000 section 9.4: packets sent on the old path

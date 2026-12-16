@@ -620,6 +620,146 @@ class MigrationBudgetTest {
     }
 
     /**
+     * One client move from socket 20 + [k] at 10.0.1.[k], probed first (`QuicConnection.migrate`): true when its path validated (the
+     * connection then moved there, the server followed, and the server's probe of the address left is over, answered by that address,
+     * which stays open until then), false when the validation timed out. [challenges] gets the client's PATH_CHALLENGEs on the path.
+     */
+    private fun clientMove(
+        p: EndpointPair,
+        c: ConnectionCore,
+        s: ConnectionCore,
+        k: Int,
+        challenges: MutableList<Int> = ArrayList(),
+    ): Boolean {
+        val socket = io.kuicksilver.quic.PathId(20 + k)
+        val source = InetSocketAddress("10.0.1.$k", 1000 + k)
+        p.clientSocketSources[socket] = source
+        p.clientListens += source
+        val left = c.path.id
+        val sentBefore = c.pathChallengesSentForTest
+        val id = c.addPath(p.serverAddr, p.now, socket)
+        c.probePath(id, p.now)
+
+        fun outcome() =
+            p.events[c]!!.lastOrNull {
+                (it is io.kuicksilver.quic.ConnectionEvent.PathValidated && it.path == id) ||
+                    (it is io.kuicksilver.quic.ConnectionEvent.PathFailed && it.path == id)
+            }
+        assertTrue(p.runUntil(kotlin.time.Duration.parse("10s")) { outcome() != null }, "move $k ended")
+        challenges += c.pathChallengesSentForTest - sentBefore
+        val failed = outcome() as? io.kuicksilver.quic.ConnectionEvent.PathFailed
+        if (failed != null) {
+            assertEquals(io.kuicksilver.quic.PathFailureReason.ValidationTimeout, failed.reason, "move $k")
+            c.closePath(id)
+            return false
+        }
+        c.switchPath(id, p.now)
+        send(c)
+        assertTrue(p.runUntil(kotlin.time.Duration.parse("5s")) { s.paths.active.isRemote(source) }, "the server followed move $k")
+        // the server probes the address left (RFC 9000 section 9.3.3); it still answers, so the probe ends at once
+        assertTrue(p.runUntil(kotlin.time.Duration.parse("10s")) { s.paths.all.none { it.state == PathState.Validating } })
+        c.closePath(left)
+        return true
+    }
+
+    /**
+     * RFC 9000 section 8.2.2: "On receiving a PATH_CHALLENGE frame, an endpoint MUST respond"; section 9.5: "MUST NOT reuse a connection
+     * ID when sending to more than one destination address"; section 9.3: "If the recipient has no unused connection IDs from the peer,
+     * it will not be able to send anything on the new path until the peer provides one". Client moves back to back, each address left
+     * answering the server's probe of it, so the server keeps four validated paths, each with a peer ID of its own, and has none unused
+     * when the next move's PATH_CHALLENGE arrives (the path that gives way for it retires its ID, and the client sends a new one a round
+     * trip later). The PATH_RESPONSE waits for that ID and goes out with it: every move validates on its first PATH_CHALLENGE. Until
+     * 0.3.0 the response was dropped, and the move validated only if the client challenged again before its validation timeout: on CI
+     * runners MigrationApiTest's move, whose earlier challenges the budget of new paths had refused, timed out.
+     */
+    @Test fun aChallengeWithNoUnusedPeerIdIsAnsweredOnceThePeerGivesOne() {
+        val p = EndpointPair(serverQuic = io.kuicksilver.quic.quicConfig { limits = io.kuicksilver.quic.QuicLimits(newPathBurst = 16) })
+        val c = p.connect()
+        assertTrue(p.confirmed(c))
+        repeat(30) { p.step() }
+        p.use { _ ->
+            val s = p.server.connections().single()
+            val noSpareAtAdmission = ArrayList<Boolean>()
+            s.pathAdmittedForTest = { noSpareAtAdmission += !s.cids.hasSparePeer() }
+            val challenges = ArrayList<Int>()
+            for (k in 1..6) assertTrue(clientMove(p, c, s, k, challenges), "move $k")
+            assertTrue(true in noSpareAtAdmission, "a challenge came with no unused peer ID on the server: $noSpareAtAdmission")
+            assertEquals(List(6) { 1 }, challenges, "every move validated on its first PATH_CHALLENGE")
+            assertEquals(0L, s.newPathsRefused)
+            assertTrue(s.paths.all.size <= 4)
+            assertNull(p.closed(s))
+            assertNull(p.closed(c))
+        }
+    }
+
+    /**
+     * The same, the client's NEW_CONNECTION_ID held back for a second: the owed PATH_RESPONSEs wait the whole time (every poll ends,
+     * nothing goes out with an ID used elsewhere, nothing closes), and go out once the ID arrives, in time for the client's validation.
+     * Then the path that waited goes away (closed by the client, the server's slot taken by later moves): nothing is left owed.
+     */
+    @Test fun negative_responsesWaitingForAPeerIdLeaveWhenItComesAndGoWithTheirPath() {
+        val p = EndpointPair(serverQuic = io.kuicksilver.quic.quicConfig { limits = io.kuicksilver.quic.QuicLimits(newPathBurst = 16) })
+        val c = p.connect()
+        assertTrue(p.confirmed(c))
+        repeat(30) { p.step() }
+        p.use { _ ->
+            val s = p.server.connections().single()
+            for (k in 1..4) assertTrue(clientMove(p, c, s, k), "move $k")
+            c.cids.holdNewCidsForTest = true
+            val socket = io.kuicksilver.quic.PathId(30)
+            val source = InetSocketAddress("10.0.2.1", 2001)
+            p.clientSocketSources[socket] = source
+            p.clientListens += source
+            val id = c.addPath(p.serverAddr, p.now, socket)
+            c.probePath(id, p.now)
+            val sentBefore = s.pathResponsesSentForTest
+            assertTrue(p.runUntil(kotlin.time.Duration.parse("1s")) { false } == false)
+            assertTrue(s.paths.byRemote(s.paths.active.socket, source) != null, "the server made the path")
+            assertFalse(s.cids.hasSparePeer(), "and has no unused ID of the client's for it")
+            assertTrue(s.paths.responses > 0, "the responses owed there wait")
+            assertEquals(sentBefore, s.pathResponsesSentForTest, "none went out")
+            assertEquals(PathState.Validating, c.paths.byId(id)!!.state)
+            c.cids.holdNewCidsForTest = false
+            assertTrue(
+                p.runUntil(kotlin.time.Duration.parse("2s")) {
+                    p.events[c]!!.any { it is io.kuicksilver.quic.ConnectionEvent.PathValidated && it.path == id }
+                },
+                "validated once the ID came",
+            )
+            assertTrue(s.pathResponsesSentForTest > sentBefore)
+            assertNull(p.closed(s))
+            assertNull(p.closed(c))
+            c.closePath(id)
+            for (k in 5..9) assertTrue(clientMove(p, c, s, k), "move $k")
+            assertNull(s.paths.byRemote(s.paths.active.socket, source), "the waiting path is gone")
+            repeat(50) { p.step() }
+            assertEquals(0, s.paths.responses, "nothing owed")
+            assertNull(p.closed(s))
+        }
+    }
+
+    /**
+     * The order of MigrationApiTest's six moves on loaded CI runners, with the default budget: about 50 ms of virtual time per move,
+     * far above the budget (four paths at once, one per second after; RFC 9000 section 9.5: "addresses SHOULD only be changed
+     * infrequently"). The moves beyond it are refused whole while the budget is spent (section 9.3: "If the recipient permits the
+     * migration"; section 21.9): their challenges are not processed, and the move waits for the refill. Nothing closes, and with the
+     * owed PATH_RESPONSE no longer dropped, each move that gets a token validates.
+     */
+    @Test fun backToBackMovesBeyondTheBudgetWaitForTheRefill() {
+        val (p, c) = connected()
+        p.use { _ ->
+            val s = p.server.connections().single()
+            val start = p.now
+            val outcomes = (1..6).map { clientMove(p, c, s, it) }
+            assertTrue(p.now - start < kotlin.time.Duration.parse("10s"), "back to back: ${p.now - start}")
+            assertEquals(List(6) { true }, outcomes)
+            assertTrue(s.newPathsRefused > 0, "the budget refused some of the challenges")
+            assertNull(p.closed(s))
+            assertNull(p.closed(c))
+        }
+    }
+
+    /**
      * T14: legitimate moves with the default budget refuse nothing: a NAT that rebinds the client every 5 s for a minute (port, then
      * address, alternating), with data flowing.
      */

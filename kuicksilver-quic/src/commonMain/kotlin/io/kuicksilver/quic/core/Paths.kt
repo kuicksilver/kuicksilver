@@ -155,6 +155,12 @@ internal class Path(
     /** A PATH_CHALLENGE must go out on this path at the next poll. */
     var challengePending: Boolean = false
 
+    /**
+     * The poll (`PacketBuilder`'s count) that found no peer connection ID to send this path's owed PATH_RESPONSEs with (RFC 9000
+     * section 9.5): they stay queued, and that poll goes on to the other paths; the next one tries again ([Paths.nextProbe]).
+     */
+    var responsesHeldInPoll: Long = -1L
+
     /** Validation gives up at this time (RFC 9000 section 8.2.4: 3 x the larger of the PTO and a new path's PTO). */
     var challengeDeadline: TimeMark = TimeMark.NEVER
 
@@ -627,9 +633,12 @@ internal class Paths(
         return -1
     }
 
-    /** The index of the first response owed from another local address than its path's ([responseFrom] set), or -1. */
-    fun nextStrayResponse(): Int {
-        for (i in 0 until responses) if (responseFrom[i] != null) return i
+    /**
+     * The index of the first response owed from another local address than its path's ([responseFrom] set), or -1; one whose path
+     * waits for a peer connection ID in poll [held] ([Path.responsesHeldInPoll]) is passed over.
+     */
+    fun nextStrayResponse(held: Long = -1L): Int {
+        for (i in 0 until responses) if (responseFrom[i] != null && (held < 0 || responsePath[i]!!.responsesHeldInPoll != held)) return i
         return -1
     }
 
@@ -641,13 +650,17 @@ internal class Paths(
         while (take(path, from) != null) {}
     }
 
-    /** The next path owed a probe datagram of its own; the active path comes first when its PATH_CHALLENGE is pending, so the first datagram on a rebound path is the probe and not a coalesced flight or a PMTU probe (RFC 9000 section 9.1). */
-    fun nextProbe(): Path? {
+    /**
+     * The next path owed a probe datagram of its own; the active path comes first when its PATH_CHALLENGE is pending, so the first
+     * datagram on a rebound path is the probe and not a coalesced flight or a PMTU probe (RFC 9000 section 9.1). A path whose responses
+     * wait for a peer connection ID in poll [held] ([Path.responsesHeldInPoll]) is owed nothing more in that poll.
+     */
+    fun nextProbe(held: Long = -1L): Path? {
         if (active.challengePending) return active
         for (i in 0 until all.size) {
             val p = all[i]
             if (p !== active &&
-                (p.challengePending || hasResponseFor(p))
+                (p.challengePending || (hasResponseFor(p) && (held < 0 || p.responsesHeldInPoll != held)))
             ) {
                 return p
             }

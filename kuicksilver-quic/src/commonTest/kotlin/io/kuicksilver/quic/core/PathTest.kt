@@ -136,7 +136,8 @@ class PathTest {
     /**
      * A stray PATH_RESPONSE takes a peer ID for one datagram and retires it after. With the retirement backlog full (a peer that leaves
      * our RETIRE_CONNECTION_ID frames unacknowledged) the ID could not be retired and would stay used for good, a spare lost per
-     * response: the response is dropped instead and the spare stays.
+     * response: no ID is taken and the spare stays; the response waits, and leaves once the backlog has room (RFC 9000 section 8.2.2,
+     * "MUST respond"; until 0.3.0 it was dropped).
      */
     @Test fun negative_strayPathResponseTakesNoIdWithAFullRetirementBacklog() {
         val a = InetSocketAddress("192.0.2.10", 443)
@@ -160,6 +161,12 @@ class PathTest {
             assertEquals(responsesBefore, s.pathResponsesSentForTest)
             assertEquals(spares, s.cids.peerSeqsForTest(), "no peer ID taken")
             assertTrue(s.cids.hasSparePeer(), "the spare is still unused")
+            assertTrue(s.paths.responses > 0, "the response waits")
+            s.cids.testRetireBacklogFull = false
+            p.settle(3)
+            assertTrue(b in p.serverSentLocal.drop(sentBefore), "the response left from $b once an ID could be retired after it")
+            assertEquals(responsesBefore + 1, s.pathResponsesSentForTest)
+            assertEquals(0, s.paths.responses)
         }
     }
 
