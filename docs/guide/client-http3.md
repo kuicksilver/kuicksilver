@@ -149,7 +149,9 @@ for an `Alt-Svc` header, as browsers do. Off by default. The rules:
   response goes to the next endpoint only when it is idempotent with a body that can be sent again, and only once per
   call (RFC 9110 section 9.2.2: a failed automatic retry is not retried): a second such failure, at an endpoint or in
   HTTP/3's fallback to TCP at the origin, is the call's, and the repeat counts in `ProtocolDiagnostics.attempts` and
-  emits `retry` (or `fallback`, when it goes from HTTP/3 to TCP: an alternative's or a dual endpoint's race). The records'
+  emits `retry` (or `fallback`, when it goes from HTTP/3 to TCP: an alternative's or a dual endpoint's race). Ktor's
+  `HttpRequestRetry` runs the whole call again, each run with its own repeat: with `maxRetries = n` such a request goes
+  out up to 2 × (n + 1) times. The records'
   resolution and the endpoints share twice the connect timeout (the call's), each endpoint at most one, or what is
   left when that is less (an endpoint is tried while anything is left; once nothing is, the rest are not), and the
   origin, tried after them, gets a full connect timeout for each setup. A call's connection setup takes at most

@@ -77,6 +77,9 @@ the next endpoint only when it is idempotent and its body can be sent again, bef
   `ProtocolDiagnostics.attempts` (each layer's through one helper, `countRepeat`), and at most one request that went out
   is repeated per call, in every layer (RFC 9110 section 9.2.2, `claimSentRepeat`); the repeats of a request the server
   did not process (RFC 9113 section 8.7, RFC 9114 section 4.1.1) and of a 421 are bounded by the counts above instead.
+  Ktor's `HttpRequestRetry` runs the call again: each run is a call of its own, with its own budget and its own one
+  repeat, so with `maxRetries = n` a request that may have been processed goes out up to 2 × (n + 1) times (the
+  application's choice; plan row "LC H3Only ... run again by HttpRequestRetry").
   HTTP/3 and TCP racing inside one attempt share that attempt's budget. `HttpTimeout`'s `requestTimeoutMillis`, when
   set, bounds the whole call. Its default is no limit.
 - **WebSocket SETTINGS**: the wait for SETTINGS on a QUIC-only endpoint is bounded by what the attempt's ct has left,
