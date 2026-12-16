@@ -63,17 +63,21 @@ internal class ConnectBudget private constructor(
     fun spent(): Boolean = !left().isPositive()
 
     /** One endpoint's attempt within this phase: ct from now, or what is left of the phase, [capped] when that is less. */
-    fun attempt(): ConnectBudget {
-        val left = left()
-        return ConnectBudget(
-            connectTimeout,
-            kotlin.time.TimeSource.Monotonic
-                .markNow() + minOf(connectTimeout, left),
-            capped = left < connectTimeout,
-        )
-    }
+    fun attempt(): ConnectBudget = attempt(connectTimeout, left())
 
     companion object {
+        /** An endpoint's attempt when [left] is what its phase has left: ct from now, or [left], [capped] when that is less. */
+        fun attempt(
+            connectTimeout: kotlin.time.Duration,
+            left: kotlin.time.Duration,
+        ): ConnectBudget =
+            ConnectBudget(
+                connectTimeout,
+                kotlin.time.TimeSource.Monotonic
+                    .markNow() + minOf(connectTimeout, left),
+                capped = left < connectTimeout,
+            )
+
         /** The records phase: the resolution and every endpoint's attempt share twice the connect timeout. */
         fun recordsPhase(connectTimeout: kotlin.time.Duration): ConnectBudget =
             ConnectBudget(

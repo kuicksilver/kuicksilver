@@ -1,0 +1,66 @@
+// Copyright 2026 The Kuicksilver Authors
+// SPDX-License-Identifier: Apache-2.0
+package io.kuicksilver.ktor.client
+
+import io.ktor.client.request.HttpRequestBuilder
+import io.ktor.client.request.url
+import io.kuicksilver.ktor.client.h3.H3Target
+import io.kuicksilver.ktor.network.TcpAddress
+import io.kuicksilver.native.KslLoader
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeout
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+
+/** [ConnectBudget] at the pools: a budget is the call's own, also where calls share a connection setup. */
+@OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+class ClientConnectBudgetTest {
+    @BeforeTest fun load() = KslLoader.ensureLoaded()
+
+    /**
+     * rv-plat11 m-B: call A starts an HTTP/3 setup under a budget capped at 300 ms (an endpoint's attempt late in its
+     * records phase), and call B, with its own 3 s, joins it. The handshake takes longer than 300 ms (a 200 ms round
+     * trip), so A's setup times out; B then sets one up within its own budget instead of failing with A's timeout.
+     */
+    @Test fun negative_aCallThatJoinsACappedSetupGetsItsOwnBudget() {
+        if (!quicServerExpected) return skipTest("no QUIC server is declared for this platform (quicServerExpected)")
+        clientTest(30.seconds) {
+            val (server, port) = echServer(null, Names())
+            val ios = FaultyIos().apply { delayReceived(200.milliseconds) }
+            try {
+                testClient(Http3Discovery.H3Only, engine = {
+                    resolverForTest = { _, p -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), p)) }
+                    connectTimeout = 3.seconds
+                    http3 { endpointIoForTest = { local -> ios.open(local) } }
+                }).use { c ->
+                    val engine = c.engine as KuicksilverEngine
+                    val t = H3Target("server.test", "server.test", port)
+
+                    fun request() = HttpRequestBuilder().apply { url("https://server.test:$port/") }.build()
+                    val a = request()
+                    a.attributes.put(ConnectBudgetKey, ConnectBudget.attempt(3.seconds, 300.milliseconds))
+                    val b = request()
+                    val started = CompletableDeferred<Unit>()
+                    engine.h3.beforeSetupForTest = { started.complete(Unit) }
+                    coroutineScope {
+                        val first = async { runCatching { engine.h3.connection(t, a) } }
+                        withTimeout(10.seconds) { started.await() }
+                        engine.h3.beforeSetupForTest = null
+                        val second = async { runCatching { engine.h3.connection(t, b) } }
+                        val ra = first.await()
+                        val rb = second.await()
+                        assertTrue(ra.exceptionOrNull()?.isSetupTimeout() == true, "A's capped setup timed out: $ra")
+                        assertTrue(rb.isSuccess, "B set up its own connection within its 3 s: ${rb.exceptionOrNull()}")
+                    }
+                }
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+    }
+}

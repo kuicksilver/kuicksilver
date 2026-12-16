@@ -72,6 +72,7 @@ import io.kuicksilver.ktor.client.h1.expectsContinue
 import io.kuicksilver.ktor.client.h1.isCredentialRefusal
 import io.kuicksilver.ktor.client.h1.toMillisOrMax
 import io.kuicksilver.ktor.client.isIdempotent
+import io.kuicksilver.ktor.client.isSetupTimeout
 import io.kuicksilver.ktor.client.isTransientRefusal
 import io.kuicksilver.ktor.client.mayCoalesce
 import io.kuicksilver.ktor.client.mergeRequestFields
@@ -1291,8 +1292,9 @@ internal class H3Pool(
                 e.release(clock())
                 currentCoroutineContext().ensureActive()
                 // the setup another session started failed: its failure is this one's too (trying again would make each
-                // waiter spend a timeout of its own); only a setup its caller gave up is tried again, within the deadline
-                if (x !is SetupGivenUp) throw x
+                // waiter spend a timeout of its own); only a setup its caller gave up, or one that ran out of a shorter
+                // budget than this session's (its deadline still ahead), is tried again, within the deadline
+                if (x !is SetupGivenUp && !(x.isSetupTimeout() && !deadline.hasPassedNow())) throw x
                 return sessionConnection(t, data, dns, passed + e, connectTimeoutMillis, deadline)
             }
         }
@@ -2048,6 +2050,8 @@ internal class H3Pool(
             } catch (_: SetupAbandoned) {
                 // the caller that was setting the connection up was cancelled: not a failure of the origin, so this caller
                 // starts (or joins) a new setup instead of failing or falling back
+            } catch (_: JoinedSetupTimedOut) {
+                // the setup this caller joined ran out of a shorter budget than its own: it sets up its own
             }
         }
     }
@@ -2218,9 +2222,39 @@ internal class H3Pool(
             }
         } else {
             setupWaitersForTest.addAndFetch(1)
+            return e to joinSetup(d, data)
         }
         return e to d.await()
     }
+
+    /**
+     * A setup another call started, joined by the call of [data]: its connection, or its failure. A setup that ran out of
+     * its opener's budget before this call's own ran out (an endpoint's attempt capped late in its records phase, a
+     * shorter `HttpTimeout`) is no answer for this call: [JoinedSetupTimedOut], and the caller sets up one of its own
+     * within its own budget ([io.kuicksilver.ktor.client.ConnectBudget]).
+     */
+    private suspend fun joinSetup(
+        d: kotlinx.coroutines.Deferred<Http3Connection>,
+        data: HttpRequestData,
+    ): Http3Connection {
+        val own = data.connectTimeoutMillis(config).milliseconds
+        val joined =
+            kotlin.time.TimeSource.Monotonic
+                .markNow()
+        try {
+            return d.await()
+        } catch (x: CancellationException) {
+            throw x
+        } catch (x: Throwable) {
+            if (x.isSetupTimeout() && joined.elapsedNow() < own) throw JoinedSetupTimedOut(x)
+            throw x
+        }
+    }
+
+    /** The setup a call joined timed out under its opener's shorter budget: the call sets up its own ([joinSetup]). */
+    private class JoinedSetupTimedOut(
+        cause: Throwable,
+    ) : Exception("the joined connection setup ran out of its opener's budget first", cause)
 
     /**
      * An HTTP/3 connection to [t]'s origin through its CONNECT-UDP proxy (RFC 9298): a connection to the proxy (raced over
