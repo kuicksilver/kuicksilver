@@ -507,6 +507,18 @@ cat > "$tmp/rfc.json" <<'EOF'
 EOF
 "${site[@]}" build --version 0.3.0 --ref v0.3.0 --api "$tmp/api" --guide "$repo/docs/guide" --out "$tmp/rfc" --rfc "$tmp/rfc.json" 2>/dev/null
 rp="$tmp/rfc/0.3.0/rfc"
+python3 -I -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("s", sys.argv[1]); s = importlib.util.module_from_spec(spec); spec.loader.exec_module(s)
+t = s.rfc_targets(sys.argv[2]); assert t["1"] == [(["1"], "r-1-a"), (["1.1"], "r-1-b")], t
+got = s.link_rfcs("<p>See RFC 1 section 1.1, RFC 1 §1, RFC 2, <code>RFC 1</code> and <a href=x>RFC 1</a>.</p><h2>RFC 1</h2>", t)
+want = ("<p>See <a class=\"rfc\" href=\"../rfc/1.html#r-1-b\">RFC 1 section 1.1</a>, <a class=\"rfc\" href=\"../rfc/1.html#r-1-a\">RFC 1 §1</a>, "
+        "RFC 2, <code>RFC 1</code> and <a href=x>RFC 1</a>.</p><h2>RFC 1</h2>")
+assert got == want, got
+assert s.link_rfcs("<p>RFC 1</p>", {}) == "<p>RFC 1</p>" and s.rfc_targets(sys.argv[2] + ".none") == {}
+' tools/docs/site.py "$tmp/rfc.json" \
+  && pass "guide text RFC NNNN links its RFC page (a section to its first requirement), not inside links, code or headings" \
+  || fail "guide RFC links"
 grep -q '<tr class="s-done l-must" id="r-1-a">' "$rp/1.html" && grep -q '<tr class="s-partial l-should" id="r-1-b">' "$rp/1.html" \
   && grep -q '<input type="radio" name="rfc-f" id="f-partial"><label class="chip" for="f-partial">partial (1)</label>' "$rp/1.html" \
   && grep -q '<input type="radio" name="rfc-l" id="l-should"><label class="chip" for="l-should">SHOULD (1)</label>' "$rp/1.html" \

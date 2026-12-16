@@ -749,7 +749,71 @@ def generated_pages(src, names):
     return out
 
 
-def render_guide(src, dst, version, ref, banner=""):
+RFC_TEXT = re.compile(r"\bRFC[ \u00a0](\d+)\b(?:(?:,?[ \u00a0]+section|[ \u00a0]*§)[ \u00a0]*(\d+(?:\.\d+)*))?")
+NO_LINK = {"a", "code", "pre", "h1", "h2", "h3", "h4", "h5", "h6", "script", "style"}
+
+
+def rfc_blocks():
+    """tools/docs/rfc_blocks.py, the generator of the RFC pages, as a module."""
+    import importlib.util
+    sys.dont_write_bytecode = True
+    spec = importlib.util.spec_from_file_location("ksl_rfc_blocks", os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                                                 "rfc_blocks.py"))
+    rb = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rb)
+    return rb
+
+
+def rfc_targets(path):
+    """{RFC number: [(its clauses, row id), ...]} of the notes in rfc-compliance.json (the RFC pages), {} without it."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        if data.get("schema") != rfc_blocks().SCHEMA:   # render_rfc makes no pages of it
+            return {}
+        return {n["rfc"].removeprefix("RFC "): [(re.findall(r"§\s*(\d+(?:\.\d+)*)", r.get("clause", "")), r["id"])
+                                               for r in n.get("requirements", [])] for n in data["notes"]}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
+def link_rfcs(body, targets, prefix="../rfc/"):
+    """body with every "RFC NNNN" of its text (not in a link, code or heading) linked to that RFC's page, when it has
+    one, and "RFC NNNN section X.Y" or "§X.Y" to the first requirement of that section or one inside it."""
+    if not targets:
+        return body
+    out, stack = [], []
+    for part in re.split(r"(<[^>]+>)", body):
+        if part.startswith("<"):
+            m = re.match(r"<(/?)([a-zA-Z0-9]+)", part)
+            if m and m.group(2).lower() in NO_LINK and not part.endswith("/>"):
+                if m.group(1):
+                    if m.group(2).lower() in stack:
+                        while stack and stack.pop() != m.group(2).lower():
+                            pass
+                else:
+                    stack.append(m.group(2).lower())
+            out.append(part)
+            continue
+        if stack or "RFC" not in part:
+            out.append(part)
+            continue
+
+        def one(m):
+            rows = targets.get(m.group(1))
+            if rows is None:
+                return m.group(0)
+            frag = ""
+            if m.group(2):
+                sec = m.group(2)
+                frag = next((f"#{rid}" for clauses, rid in rows
+                             if any(c == sec or c.startswith(sec + ".") for c in clauses)), "")
+            return f'<a class="rfc" href="{prefix}{m.group(1)}.html{frag}">{m.group(0)}</a>'
+        out.append(RFC_TEXT.sub(one, part))
+    return "".join(out)
+
+
+def render_guide(src, dst, version, ref, banner="", rfc=None):
     from markdown_it import MarkdownIt
 
     md = MarkdownIt("commonmark", {"html": True, "highlight": highlight}).enable(["table", "strikethrough"])
@@ -765,6 +829,7 @@ def render_guide(src, dst, version, ref, banner=""):
     groups = [(t, ps) for t, ps in groups if ps]
     order = [p for _, ps in groups for p in ps]
     splits = load_splits(src, names)
+    rfcs = rfc_targets(rfc) if rfc else {}
     parsed = {}
     for name in order:
         text = generated[name] if name in generated else open(os.path.join(src, name + ".md"), encoding="utf-8").read()
@@ -842,7 +907,7 @@ def render_guide(src, dst, version, ref, banner=""):
                         child.attrSet("src", rewrite(child.attrGet("src"), src, names, ref, raw=True))
 
         def render(a, b):
-            body = md.renderer.render(tokens[a:b], md.options, {})
+            body = link_rfcs(md.renderer.render(tokens[a:b], md.options, {}), rfcs)
             # a "#" link after every h2-h4, shown on hover or focus
             return HEADING.sub(lambda m: f'<{m[1]} id="{m[2]}">{m[3]} <a class="anchor" href="#{m[2]}" '
                                          f'aria-label="Link to this section">#</a></{m[1]}>', body)
@@ -928,12 +993,7 @@ def render_rfc(src, dst, version, ref, guide_dst=None, banner=""):
     it. A note's page links the guide pages that name its RFC (guide_dst: the rendered guide)."""
     if not src or not os.path.isfile(src):
         return False
-    import importlib.util
-    sys.dont_write_bytecode = True
-    spec = importlib.util.spec_from_file_location("ksl_rfc_blocks", os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                                                                 "rfc_blocks.py"))
-    rb = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(rb)
+    rb = rfc_blocks()
     with open(src, encoding="utf-8") as fh:
         data = json.load(fh)
     if data.get("schema") != rb.SCHEMA:   # a tag's data of another schema than this generator reads
@@ -1801,7 +1861,7 @@ def main():
                                                                  "version": args.version}) + "\n")
     else:
         write(os.path.join(target, "version.json"), json.dumps({"version": args.version, "date": args.date}) + "\n")
-    render_guide(args.guide, os.path.join(target, "guide"), args.version, args.ref, banner)
+    render_guide(args.guide, os.path.join(target, "guide"), args.version, args.ref, banner, rfc=args.rfc)
     render_rfc(args.rfc, os.path.join(target, "rfc"), args.version, args.ref, os.path.join(target, "guide"), banner)
     latest = landing(args.out)
     print(f"site.py: {target} built; latest is {latest}", file=sys.stderr)
