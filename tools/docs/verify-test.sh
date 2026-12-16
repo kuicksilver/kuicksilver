@@ -42,7 +42,7 @@ col() { # <lane> <host> [collect args...]
 col apple "macOS arm64" --junit 'jvm:*/build/test-results/jvmTest/*.xml' --cases kuicksilver-engine-interop 2> /dev/null \
   && col apple-native "macOS arm64" --junit 'macosArm64:*/build/test-results/macosArm64Test/*.xml' --compiled iosArm64:success 2> /dev/null \
   && col linux-native "Linux x64" --gtest 'linuxX64:kexe/*.log' --h2spec-manifest h2spec/variants.txt --h3spec-manifest h3spec/variants.txt \
-       --autobahn-manifest autobahn/variants.txt --interop-runner 'jvm:interop/*.json' --size 'klib:*/build/classes/kotlin/*/main/klib/*' --skip-module kuicksilver-testing 2> /dev/null \
+       --autobahn-manifest autobahn/variants.txt --interop-runner 'jvm:interop/*.json' --interop-artifact 4242 --size 'klib:*/build/classes/kotlin/*/main/klib/*' --skip-module kuicksilver-testing 2> /dev/null \
   && col android "Android API 35 emulator" --junit 'android:*/build/outputs/androidTest-results/connected/**/*.xml' \
        --size 'aar:aar/*.aar' --size 'jni:jni/*/*.so' 2> /dev/null \
   && col empty "nowhere" --junit 'jvm:nothing/**/*.xml' --allow-empty 2> /dev/null \
@@ -89,6 +89,7 @@ cp "$fx/src-goodput.csv" "$src/docs/benchmarks/goodput.csv"
 cp "$fx/src-handshakes.csv" "$src/docs/benchmarks/handshakes.csv"
 cp "$fx/src-env.txt" "$src/docs/benchmarks/env.txt"
 cp -R "$fx/corpus" "$src/tools/fuzz/corpus"
+mkdir -p "$src/tools/interop"; cp "$fx/src-required.json" "$src/tools/interop/required.json"
 
 site_dir() { # <dir>: a site with the version directory 0.3.0 that the pages link to (landing, guide, API reference)
   mkdir -p "$1/0.3.0/guide" "$1/0.3.0/api"
@@ -179,7 +180,23 @@ assert rc == {("client", "quic-go", "handshake"): "succeeded", ("client", "quic-
               ("server", "quic-go", "chacha20"): "unsupported"}, rc
 im = html["interop"]
 assert '<table class="matrix sortable" data-filtered="interop-matrix">' in im and im.count('<table class="matrix') == 2, im
-assert 'title="kuicksilver → quic-go: multiplexing, failed (linux-native' in im and 'title="quic-go → kuicksilver: chacha20, unsupported' in im
+assert 'title="kuicksilver → quic-go: multiplexing, failed · required · linux-native' in im and 'title="quic-go → kuicksilver: chacha20, unsupported · not required' in im, im
+# a cell's logs: a failed one links to its entry below (output kept, paths removed), the others to the job's artifact;
+# a rerun replaces the earlier result (runs 2) and is counted once; required cells (tools/interop/required.json) outlined
+cl = {(c["role"], c["case"]): c for c in d["runner_cells"]}
+mx = cl[("client", "multiplexing")]
+assert mx["required"] and mx["log"] == "interop/quic-go-client/quic-go_kuicksilver/multiplexing" and mx["artifact"] == 4242, mx
+assert mx["started"] == "1970-01-01T00:00:01Z" and mx["ended"] == "1970-01-01T00:00:02Z", mx   # the fixture's run times
+assert "stream limit 1000" in mx["excerpt"] and "/home/runner" not in mx["excerpt"] and "<path>" in mx["excerpt"], mx["excerpt"]
+assert cl[("client", "handshake")]["runs"] == 2 and cl[("client", "handshake")]["log"].startswith("interop/quic-go-client-rerun-handshake/"), cl
+assert cl[("server", "handshake")]["required"] and not cl[("server", "transfer")]["required"]
+assert "excerpt" not in cl[("server", "handshake")] and not cl[("server", "handshake")].get("log")   # no log directory beside it
+assert r[("quic-go", "client")]["succeeded"] == 1   # the rerun's handshake once, not twice
+assert '<td class="cell fail req" data-sort="2"><a href="#cell-client-quic-go-jvm-multiplexing"' in im, im
+assert '<details id="cell-client-quic-go-jvm-multiplexing" class="failed-cell">' in im and 'stream limit 1000' in im
+assert 'href="https://github.com/kuicksilver/kuicksilver/actions/runs/1001/artifacts/4242" title="kuicksilver → quic-go: handshake, succeeded' in im, im
+assert 'run 2 times (the last result counts)' in im and '<td class="cell pass req"' in im
+assert "newest weekly run" not in im   # the commit's own run
 assert '<tr class="red"><th scope="row">quic-go</th><td>jvm</td><td class="num" data-sort="0.500">1/2</td>' in im, im
 assert '<tr class="green"><th scope="row">quic-go</th><td>jvm</td><td class="num" data-sort="1.000">2/2</td>' in im
 assert '<td class="cell nodata" data-sort="3">·</td>' in im   # a case the other role did not run
@@ -200,6 +217,24 @@ leaks=$(grep -rlE "fixture-private|fixture-log-dir|crash-0a1b2c3d|$tmp" "$out" |
 [ -z "$leaks" ] && pass "privacy: no host, device, path or finding name in the pages" || fail "privacy: no host, device, path or finding name in the pages" "$leaks"
 if python3 -I tools/check/build-paths.py "$out" > "$tmp/paths.out" 2>&1; then pass "privacy: tools/check/build-paths.py on the generated site"
 else fail "privacy: tools/check/build-paths.py on the generated site" "$(cat "$tmp/paths.out")"; fi
+
+# the newest weekly run's interop cells on a page whose commit has no interop run of its own: labelled with that run
+wk="$tmp/weekly"; mkdir -p "$wk/data"
+printf '{"databaseId": 2002, "headSha": "%s", "createdAt": "2026-12-07T03:17:00Z", "url": "https://github.com/kuicksilver/kuicksilver/actions/runs/2002", "conclusion": "failure", "event": "schedule", "attempt": 1}\n' "$OTHER" > "$wk/meta.json"
+(cd "$ws" && "${py[@]}" collect --lane interop-jvm-quic-go --host 'Linux x64 (QUIC Interop Runner)' --out "$wk/data/i.json" --sha "$OTHER" --run-id 2002 \
+  --interop-runner 'jvm:interop/*.json' --interop-artifact 77 2> /dev/null)
+ow="$tmp/withweekly"; site_dir "$ow"
+if build "$ow" --interop-meta "$wk/meta.json" --interop-data "$wk/data" > /dev/null 2>&1 \
+   && has "$ow/0.3.0/verify/interop.html" "the cells below are from the newest weekly run, of commit ${OTHER:0:12} on 2026-12-07" \
+   && has "$ow/0.3.0/verify/interop.html" 'href="https://github.com/kuicksilver/kuicksilver/actions/runs/2002/artifacts/77"' \
+   && has "$ow/0.3.0/verify/interop.html" '<td>2026-12-07, CI run 2002</td>'; then
+  pass "weekly interop: a page without its own interop run shows the newest weekly run's cells, labelled with its commit and date"
+else fail "weekly interop: a page without its own interop run shows the newest weekly run's cells"; fi
+sed -i.bak 's/"run_id": 2002/"run_id": 2003/' "$wk/data/i.json"; rm -f "$wk/data/i.json.bak"
+ob="$tmp/badweekly"; site_dir "$ob"
+if build "$ob" --interop-meta "$wk/meta.json" --interop-data "$wk/data" > /dev/null 2>&1 && ! grep -q 'id="matrix"' "$ob/0.3.0/verify/interop.html"; then
+  pass "negative_weeklyOtherRun: a weekly record of another run is not shown, and the build goes on"
+else fail "negative_weeklyOtherRun"; fi
 
 # --- negative controls: missing data is "no data", not a crash
 o2="$tmp/nodata"; site_dir "$o2"

@@ -1,0 +1,1 @@
+{"required": ["kuicksilver->quic-go:multiplexing", "quic-go->kuicksilver:handshake"]}

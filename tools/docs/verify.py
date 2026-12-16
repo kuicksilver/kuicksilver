@@ -126,6 +126,10 @@ td.cell.pass a, td.cell.pass span { color: #2da44e; } td.cell.fail a, td.cell.fa
 .rfc-filter > input:focus-visible + label { outline: 2px solid var(--link); outline-offset: 2px; }
 .rfc-filter > h3, .rfc-filter > table { flex: 0 0 100%; }
 #im-red:checked ~ table tbody tr.green { display: none; }
+td.cell.req { box-shadow: inset 0 0 0 2px var(--fg); } td.cell.fail.known { background: rgba(207, 34, 46, .07); }
+td.cell.fail.known a { color: #c47070; font-weight: 400; }
+details.failed-cell { border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; margin: 0 0 6px; }
+details.failed-cell:target { border-color: var(--link); } details.failed-cell pre { max-height: 20em; }
 .badges img { margin-right: 6px; }
 figure.metric { margin: 8px 0 4px; overflow-x: auto; }
 svg.chart { max-width: 100%; height: auto; }
@@ -160,6 +164,36 @@ def _files(pattern):
 def _module(path):
     parts = os.path.normpath(path).split(os.sep)
     return parts[0] if len(parts) > 1 else ""
+
+
+RERUN = re.compile(r"-rerun(\d*)-")   # run-local.sh: <peer>-<role>-rerun[N]-<case>.json, a cell run again
+# what a log excerpt published on the site never shows: home, temporary and runner paths, and anything after them
+_PATHS = re.compile(r"(?:/home|/Users|/root|/tmp|/private|/var|/opt|/runner|/github|[A-Za-z]:\\)[^\s'\"]*")
+EXCERPT_LINES, EXCERPT_CHARS = 20, 1500
+
+
+def _iso(t):
+    """A runner time (seconds since the epoch) as an ISO 8601 UTC string; "" for anything else."""
+    import datetime
+    if not isinstance(t, (int, float)) or t <= 0:
+        return ""
+    return datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _safe_rel(path):
+    """A path inside an artifact: relative, of plain names only; "" otherwise."""
+    return path if path and re.fullmatch(r"[\w.+-]+(?:/[\w.+-]+)*", path) and ".." not in path.split("/") else ""
+
+
+def _excerpt(path):
+    """The last lines of a failed cell's output.txt, paths replaced: what the page shows after the artifact expired."""
+    try:
+        lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+    except OSError:
+        return ""
+    text = "\n".join(line.rstrip() for line in lines[-EXCERPT_LINES:])
+    text = _PATHS.sub("<path>", text)
+    return text[-EXCERPT_CHARS:]
 
 
 def parse_junit(path):
@@ -338,6 +372,16 @@ def collect(args):
                 else:
                     problems.append(f"{suite} {kind} {variant}: declared in {path}, no summary in {d}/{report_name}")
                 rec["conformance"].append(entry)
+    # the QUIC Interop Runner's result files (run-local.sh: <run>/<peer>-<role>.json beside its log directory, and
+    # <peer>-<role>-rerun[N]-<case>.json for a cell it ran again): a cell of a rerun replaces the earlier one. Each cell
+    # keeps where its logs are inside the job's interop artifact (<run>/<peer>-<role>/<server>_<client>/<case>), the start
+    # and end of its result file's run (the runner has no time per cell), how often it ran, and for a failed cell the
+    # end of its output.txt, so the page still says something once the artifact has expired
+    if args.interop_artifact:
+        if not str(args.interop_artifact).isdigit():
+            sys.exit(f"verify.py collect: --interop-artifact '{args.interop_artifact}' is not an artifact id")
+        rec["interop_artifact"] = int(args.interop_artifact)
+    runner_cells = {}
     for spec in args.interop_runner or []:
         image, pattern = _split(spec, "--interop-runner")
         for f in matched("--interop-runner", spec, _files(pattern)):
@@ -345,14 +389,37 @@ def collect(args):
                 r = json.load(open(f, encoding="utf-8"))
             except (OSError, ValueError):
                 continue
+            rr = RERUN.search(os.path.basename(f))
+            attempt = 1 + (int(rr.group(1) or 1) if rr else 0)
+            run_dir = os.path.basename(os.path.dirname(os.path.abspath(f)))
+            # the log directory beside the result file, of the same name (run-local.sh); never the file's own log_dir,
+            # which is a path of the machine that ran it
+            log_dir = os.path.basename(f)[:-5] if f.endswith(".json") else ""
+            if not os.path.isdir(os.path.join(os.path.dirname(os.path.abspath(f)), log_dir)):
+                log_dir = ""
+            when = {k: _iso(r.get(k)) for k in ("start_time", "end_time")}
             servers, clients = r.get("servers") or [], r.get("clients") or []
             for ci, client in enumerate(clients):
                 for si, server in enumerate(servers):
                     idx = ci * len(servers) + si
                     cells = (r.get("results") or [])[idx] if idx < len(r.get("results") or []) else []
                     for cell in cells or []:
-                        rec["interop_runner"].append({"image": image, "server": server, "client": client,
-                                                      "case": cell.get("name", ""), "result": cell.get("result", "")})
+                        case = cell.get("name", "")
+                        key = (image, server, client, case)
+                        if key in runner_cells and runner_cells[key]["attempt"] > attempt:
+                            continue
+                        rel = "/".join(x for x in (run_dir, log_dir, f"{server}_{client}", case) if x) if log_dir else ""
+                        entry = {"image": image, "server": server, "client": client, "case": case,
+                                 "result": cell.get("result", ""), "attempt": attempt, "log": _safe_rel(rel),
+                                 "started": when["start_time"], "ended": when["end_time"]}
+                        if entry["result"] not in ("succeeded", "unsupported") and log_dir:
+                            entry["excerpt"] = _excerpt(os.path.join(os.path.dirname(os.path.abspath(f)), log_dir,
+                                                                     f"{server}_{client}", case, "output.txt"))
+                        runner_cells[key] = entry
+    for key in sorted(runner_cells):
+        c = runner_cells[key]
+        c["runs"] = c.pop("attempt")
+        rec["interop_runner"].append(c)
     for pattern in args.bench or []:
         rec["bench"].update(history.bench_figures(matched("--bench", pattern, _files(pattern))))
     if args.bench:
@@ -592,6 +659,66 @@ def status_of(rows):
     return "pass"
 
 
+def load_required(src):
+    """The cells of tools/interop/required.json at the ref ("<client>-><server>:<case>"): the ones CI keeps green."""
+    try:
+        data = json.load(open(os.path.join(src, "tools", "interop", "required.json"), encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    return {x for x in data.get("required") or [] if isinstance(x, str)}
+
+
+def load_interop(meta_path, data_dir):
+    """(meta, records) of the newest weekly run's interop lanes (pages.yml): its own commit, any conclusion (a red cell is
+    what the page is for); records of another commit or run are refused, other lanes ignored."""
+    if not meta_path or not os.path.isfile(meta_path):
+        return {}, []
+    meta = load_json(meta_path)
+    by_lane = {}
+    for f in sorted(glob.glob(os.path.join(data_dir or "", "**", "*.json"), recursive=True)) if data_dir else []:
+        rec = load_json(f)
+        if rec.get("schema") != SCHEMA or not str(rec.get("lane", "")).startswith("interop-"):
+            continue
+        if rec.get("sha") != meta.get("headSha") or rec.get("run_id") != meta.get("databaseId"):
+            raise Refused(f"{os.path.basename(f)} (lane {rec.get('lane')}) is not of the interop run {meta.get('databaseId')}")
+        prev = by_lane.get(rec["lane"])
+        if not prev or prev.get("run_attempt", 0) < rec.get("run_attempt", 0):
+            by_lane[rec["lane"]] = rec
+    return meta, [by_lane[k] for k in sorted(by_lane)]
+
+
+def runner_model(records, required):
+    """The per-peer summaries and every cell of the QUIC Interop Runner records: Kuicksilver (ours, an image) as client
+    or server against a peer, one case; a cell says whether tools/interop/required.json requires it, where its logs are
+    and, for a failure, the end of its output."""
+    runner, cells_out = {}, []
+    for rec in records:
+        for cell in rec["interop_runner"]:
+            ours = cell["server"] if cell["server"].startswith("kuicksilver") else cell["client"]
+            peer = cell["client"] if ours == cell["server"] else cell["server"]
+            role = "server" if ours == cell["server"] else "client"
+            r = runner.setdefault((cell["image"], peer, role), {"image": cell["image"], "peer": peer, "role": role,
+                                                                 "succeeded": 0, "failed": 0, "unsupported": 0, "failures": []})
+            res = cell["result"]
+            out = {"image": cell["image"], "ours": ours, "peer": peer, "role": role, "case": cell["case"],
+                   "result": res if res in ("succeeded", "unsupported") else "failed", "lane": rec["lane"],
+                   "required": f'{cell["client"]}->{cell["server"]}:{cell["case"]}' in required}
+            for k in ("log", "started", "ended", "excerpt", "runs"):
+                if cell.get(k):
+                    out[k] = cell[k]
+            if rec.get("interop_artifact"):
+                out["artifact"] = rec["interop_artifact"]
+            cells_out.append(out)
+            if res == "succeeded":
+                r["succeeded"] += 1
+            elif res == "unsupported":
+                r["unsupported"] += 1
+            else:
+                r["failed"] += 1
+                r["failures"].append(cell["case"])
+    return runner, cells_out
+
+
 def build_model(args):
     meta, records = load_ci(args.meta, args.data, args.sha)
     pairs = load_pairs(args.pairs)
@@ -631,24 +758,22 @@ def build_model(args):
     for c in interop:
         c["status"] = "fail" if c["failed"] else "pass" if c["passed"] else "empty"
     conformance = [c for rec in records for c in rec["conformance"]]
-    runner, cells_out = {}, []
-    for rec in records:
-        for cell in rec["interop_runner"]:
-            ours = cell["server"] if cell["server"].startswith("kuicksilver") else cell["client"]
-            peer = cell["client"] if ours == cell["server"] else cell["server"]
-            role = "server" if ours == cell["server"] else "client"
-            r = runner.setdefault((cell["image"], peer, role), {"image": cell["image"], "peer": peer, "role": role,
-                                                                 "succeeded": 0, "failed": 0, "unsupported": 0, "failures": []})
-            res = cell["result"]
-            cells_out.append({"image": cell["image"], "ours": ours, "peer": peer, "role": role, "case": cell["case"],
-                              "result": res if res in ("succeeded", "unsupported") else "failed", "lane": rec["lane"]})
-            if res == "succeeded":
-                r["succeeded"] += 1
-            elif res == "unsupported":
-                r["unsupported"] += 1
-            else:
-                r["failed"] += 1
-                r["failures"].append(cell["case"])
+    required = load_required(args.src)
+    runner, cells_out = runner_model(records, required)
+    runner_source = None
+    if cells_out and meta:
+        runner_source = {"own": True, "sha": args.sha, "id": meta.get("databaseId"), "date": meta.get("createdAt", ""),
+                         "url": meta.get("url", ""), "event": meta.get("event", "")}
+    elif getattr(args, "interop_meta", None):
+        try:
+            fmeta, frecs = load_interop(args.interop_meta, args.interop_data)
+        except Refused as e:   # the page goes without the weekly cells rather than without its other results
+            print(f"verify.py build: the weekly interop run is not used: {e}", file=sys.stderr)
+            fmeta, frecs = {}, []
+        runner, cells_out = runner_model(frecs, required)
+        if cells_out:
+            runner_source = {"own": False, "sha": fmeta.get("headSha", ""), "id": fmeta.get("databaseId"),
+                             "date": fmeta.get("createdAt", ""), "url": fmeta.get("url", ""), "event": fmeta.get("event", "")}
     sizes = [s for rec in records for s in rec["sizes"]]
     bench = {}
     for rec in records:
@@ -672,6 +797,8 @@ def build_model(args):
         "runner": sorted(runner.values(), key=lambda r: (r["image"], r["peer"], r["role"])),
         # every cell of the QUIC Interop Runner: Kuicksilver (ours, an image) as client or server against a peer, one case
         "runner_cells": sorted(cells_out, key=lambda c: (c["role"], c["peer"], c["image"], c["case"])),
+        # the run those cells are from: this commit's (own) or the newest weekly run's, named on the page; None without cells
+        "runner_source": runner_source,
         "fuzz": fuzz_model(args.src, args.fuzz_targets, args.fuzz_meta, args.fuzz_stats, records),
         "sizes": sizes,
         # the figures of the kuicksilver-bench tests (allocation gate, idle footprint), in history.BENCH order
@@ -859,20 +986,41 @@ def page_interop(m, model):
 RESULT_MARK = {"succeeded": ("pass", "✓"), "failed": ("fail", "✗"), "unsupported": ("nodata", "–")}
 
 
+def runner_source_note(m, model):
+    """Which run the runner's cells are from, when it is not this commit's: the newest weekly run, its commit and date."""
+    src = model.get("runner_source") or {}
+    if not src or src.get("own"):
+        return ""
+    link = f'<a href="{esc(src.get("url", ""))}">{esc(m("prov.link", id=src.get("id")))}</a>' if src.get("url") else ""
+    return (f'<p class="note">{esc(m("interop.fromWeekly", sha=str(src.get("sha", ""))[:12], date=str(src.get("date", ""))[:10]))}'
+            f" {link}</p>")
+
+
+def _cell_id(c):
+    return re.sub(r"[^a-z0-9-]+", "-", f'cell-{c["role"]}-{c["peer"]}-{c["image"]}-{c["case"]}'.lower())
+
+
 def runner_matrix(m, model):
     """The QUIC Interop Runner as the runner's own site shows it: per role a grid of peer (and image) × test case, a cell
-    per result, linked to the CI run whose verify-<lane> record holds it; a summary per peer; a result filter of style
-    only and a text filter and column sorting from the page's script."""
+    per result linked to its logs (the job's interop artifact, else the run), a required cell (tools/interop/required.json)
+    outlined; a summary per peer; then every failed cell with the end of its output, which outlives the artifact. A
+    result filter of style only, a text filter and column sorting from the page's script."""
     cells = model["runner_cells"]
-    run = model.get("run") or {}
-    when = f'{run.get("date", "")[:10]}, {m("prov.link", id=run.get("id"))}' if run else ""
+    src = model.get("runner_source") or model.get("run") or {}
+    when = f'{str(src.get("date", ""))[:10]}, {m("prov.link", id=src.get("id"))}' if src else ""
     cases = sorted({c["case"] for c in cells})
-    out = [f'<h2 id="matrix">{esc(m("interop.matrix"))}</h2>', f"<p>{esc(m('interop.matrixIntro'))}</p>",
+    out = [f'<h2 id="matrix">{esc(m("interop.matrix"))}</h2>', runner_source_note(m, model),
+           f"<p>{esc(m('interop.matrixIntro'))} {esc(m('interop.requiredNote'))}</p>",
            '<p class="filter"><label>' + esc(m("ui.filter")) + ' <input type="search" data-filter="interop-matrix" '
            'autocomplete="off" spellcheck="false"></label></p>',
            '<div class="rfc-filter" role="group" aria-label="' + esc(m("ui.show")) + '">'
            '<input type="radio" name="im-f" id="im-all" checked><label for="im-all">' + esc(m("interop.allRows")) + "</label>"
            '<input type="radio" name="im-f" id="im-red"><label for="im-red">' + esc(m("interop.redRows")) + "</label>"]
+
+    def logs_url(c):
+        if c.get("artifact") and src.get("url"):
+            return f'{src["url"]}/artifacts/{c["artifact"]}'
+        return src.get("url", "")
     for role in ("client", "server"):
         mine = [c for c in cells if c["role"] == role]
         if not mine:
@@ -895,10 +1043,22 @@ def runner_matrix(m, model):
                     continue
                 cls, glyph = RESULT_MARK[c["result"]]
                 pair = f"{ours} → {peer}" if role == "client" else f"{peer} → {ours}"
-                title = f"{pair}: {k}, {c['result']} ({c['lane']}{', ' + when if when else ''})"
-                link = (f'<a href="{esc(run["url"])}" title="{esc(title)}" aria-label="{esc(title)}">{glyph}</a>'
-                        if run.get("url") else f'<span title="{esc(title)}">{glyph}</span>')
-                tds.append(f'<td class="cell {cls}" data-sort="{ {"pass": 0, "fail": 2, "nodata": 1}[cls] }">{link}</td>')
+                bits = [f"{pair}: {k}, {c['result']}", m("interop.required") if c.get("required") else m("interop.notRequired"),
+                        c["lane"]]
+                if c.get("started"):
+                    bits.append(c["started"].replace("T", " ").rstrip("Z") + " UTC")
+                if c.get("runs", 1) > 1:
+                    bits.append(m("interop.runs", n=c["runs"]))
+                if c.get("log"):
+                    bits.append(m("interop.logIn", path=c["log"]))
+                title = esc(" · ".join(bits))
+                href = f"#{_cell_id(c)}" if c["result"] == "failed" else logs_url(c)
+                link = (f'<a href="{esc(href)}" title="{title}" aria-label="{title}">{glyph}</a>' if href
+                        else f'<span title="{title}">{glyph}</span>')
+                extra = " req" if c.get("required") else ""
+                if c["result"] == "failed" and not c.get("required"):
+                    extra += " known"
+                tds.append(f'<td class="cell {cls}{extra}" data-sort="{ {"pass": 0, "fail": 2, "nodata": 1}[cls] }">{link}</td>')
             body.append(f'<tr class="{"red" if red else "green"}"><th scope="row">{esc(peer)}</th><td>{esc(image)}</td>'
                         f'<td class="num" data-sort="{ok / tried if tried else 0:.3f}">{ok}/{tried}</td>{"".join(tds)}</tr>')
         out.append(f'<h3>{esc(m("interop.as" + role.capitalize()))}</h3>'
@@ -920,6 +1080,21 @@ def runner_matrix(m, model):
                f'<th scope="col" class="num">{esc(m("interop.asClient"))}</th><th scope="col" class="num">'
                f'{esc(m("interop.asServer"))}</th><th scope="col">{esc(m("interop.lastRun"))}</th></tr></thead>'
                f'<tbody>{"".join(srows)}</tbody></table>')
+    failed = [c for c in cells if c["result"] == "failed"]
+    if failed:
+        out.append(f'<h3 id="failed-cells">{esc(m("interop.failedCells"))}</h3>')
+        items = []
+        for c in failed:
+            pair = f'{c["ours"]} → {c["peer"]}' if c["role"] == "client" else f'{c["peer"]} → {c["ours"]}'
+            req = m("interop.required") if c.get("required") else m("interop.notRequired")
+            url = logs_url(c)
+            logs = (f' · <a href="{esc(url)}">{esc(m("interop.logs" if c.get("artifact") else "interop.theRun"))}</a>'
+                    + (f" <code>{esc(c['log'])}</code>" if c.get("log") else "")) if url else ""
+            excerpt = (f"<pre><code>{esc(c['excerpt'])}</code></pre>" if c.get("excerpt")
+                       else f'<p class="nodata">{esc(m("interop.noExcerpt"))}</p>')
+            items.append(f'<details id="{_cell_id(c)}" class="failed-cell"><summary><strong>{esc(pair)}: {esc(c["case"])}</strong> '
+                         f'({esc(c["image"])}) · {esc(req)}{logs}</summary>{excerpt}</details>')
+        out.append("".join(items))
     return "\n".join(out)
 
 
@@ -1490,6 +1665,7 @@ def main():
     c.add_argument("--run-id")
     c.add_argument("--run-attempt")
     c.add_argument("--allow-empty", action="store_true", help="a source that matches nothing is not an error")
+    c.add_argument("--interop-artifact", help="the id of the upload-artifact of this job's runner logs (build/interop/2*)")
     for opt in ("--junit", "--cases", "--gtest", "--compiled", "--size", "--skip-module", "--h2spec-manifest", "--h3spec-manifest",
                 "--autobahn-manifest", "--interop-runner", "--bench"):
         c.add_argument(opt, action="append")
@@ -1511,6 +1687,9 @@ def main():
     b.add_argument("--snapshot-date", help="with --dir dev: the commit date shown in the snapshot banner")
     b.add_argument("--messages", default=os.path.join(HERE, "messages"))
     b.add_argument("--pairs", default=os.path.join(HERE, "engine-pairs.tsv"))
+    b.add_argument("--interop-meta", help="the newest weekly build.yml run with interop records (gh run view JSON): its "
+                   "cells are shown, labelled with its commit and date, when the commit's own run has none")
+    b.add_argument("--interop-data", help="that run's verify-interop-* records")
     k = sub.add_parser("keep")
     k.add_argument("--new", required=True)
     k.add_argument("--old", required=True)

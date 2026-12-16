@@ -306,6 +306,22 @@ jobs:
           else
             echo "::warning::no successful build.yml run for $SHA: the pages say no data"
           fi
+          # the QUIC Interop Runner runs weekly (schedule) and on request, not on every commit: a commit whose run has no
+          # interop lanes shows the newest weekly run's cells, labelled with that run's commit and date (verify.py build
+          # --interop-meta/--interop-data), whatever its conclusion (a red cell is what the page shows)
+          if ! ls "$d"/data/verify-interop-* > /dev/null 2>&1; then
+            for wk in $(gh run list --repo "$REPO" --workflow build.yml --branch main --event schedule --status completed --limit 5 \
+                          --json databaseId --jq '.[].databaseId'); do
+              names=$(gh api "repos/$REPO/actions/runs/$wk/artifacts" --paginate \
+                --jq '.artifacts[] | select(.expired | not) | .name | select(startswith("verify-interop-"))') || continue
+              [ -n "$names" ] || continue
+              mkdir -p "$d/interop"
+              gh run view "$wk" --repo "$REPO" --json databaseId,attempt,headSha,headBranch,createdAt,url,event,conclusion > "$d/interop-meta.json"
+              for a in $names; do gh run download "$wk" --repo "$REPO" --name "$a" --dir "$d/interop/$a" || true; done
+              echo "interop cells from the weekly build.yml run $wk"
+              break
+            done
+          fi
           if [ "$CHANNEL" = dev ]; then
             # the snapshot's guide and API reference, built by that run's apple job (tools/docs/site.sh --dev), uploaded
             # only by push runs on main
@@ -342,7 +358,8 @@ jobs:
         run: |
           d="$RUNNER_TEMP/verify-in"
           opt() { [ -e "$2" ] && printf '%s\n%s\n' "$1" "$2"; return 0; }
-          mapfile -t extra < <(opt --meta "$d/meta.json"; opt --fuzz-meta "$d/fuzz-meta.json"; opt --perf-meta "$d/perf-meta.json"; opt --fuzz-targets "$d/fuzz-targets.txt")
+          mapfile -t extra < <(opt --meta "$d/meta.json"; opt --fuzz-meta "$d/fuzz-meta.json"; opt --perf-meta "$d/perf-meta.json"; opt --fuzz-targets "$d/fuzz-targets.txt"
+                               opt --interop-meta "$d/interop-meta.json"; opt --interop-data "$d/interop")
           if [ "$CHANNEL" = dev ]; then ref="$SHA"; extra+=(--dir dev --snapshot-date "$DATE"); else ref="v$VERSION"; fi
           python3 -I tools/docs/verify.py build --sha "$SHA" --version "$VERSION" --ref "$ref" --src src \
             --out "$RUNNER_TEMP/verify-site/$DIR" --data "$d/data" --fuzz-stats "$d/fuzz" --perf "$d/perf" "${extra[@]}"

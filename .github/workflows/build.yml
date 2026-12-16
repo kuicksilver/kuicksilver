@@ -1214,15 +1214,6 @@ jobs:
           else
             bash tools/interop/run-local.sh --check-required -t "$KSL_INTEROP_CASES" "$PEER"
           fi
-      - name: 'verify: results for the documentation site (tools/docs/verify.py)'
-        if: '!cancelled()'
-        env: { IMAGE: '${{ matrix.image }}', PEER: '${{ matrix.peer }}' }
-        run: |
-          python3 -I tools/docs/verify.py collect --lane "interop-$IMAGE-$PEER" --host 'Linux x64 (QUIC Interop Runner)' \
-            --out "$RUNNER_TEMP/verify/interop-$IMAGE-$PEER.json" --interop-runner "$IMAGE:build/interop/2*/*.json"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: '!cancelled()'
-        with: { name: 'verify-interop-${{ matrix.image }}-${{ matrix.peer }}-a${{ github.run_attempt }}', path: '${{ runner.temp }}/verify', if-no-files-found: error, retention-days: 30 }
       - name: 'interop: handshake with the runner debug log'   # what docker compose said when a cell or the compliance check failed
         if: failure()
         env:
@@ -1233,12 +1224,25 @@ jobs:
           # its results stay out of the uploaded build/interop/2* (they are not this job's verdict), and no ENVIRONMENT reruns
           KSL_INTEROP_DEBUG=1 KSL_INTEROP_ENV_RERUNS=0 bash tools/interop/run-local.sh --out build/interop-debug/handshake \
             --image "$IMAGE" -t handshake "$PEER" 2>&1 | tail -300 || true
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - id: interop-logs   # before the verify record, which names this artifact (its id) for each cell's logs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: 'interop-${{ matrix.image }}-${{ matrix.peer }}'
           path: build/interop/2*
           retention-days: 14
+      - name: 'verify: results for the documentation site (tools/docs/verify.py)'
+        if: '!cancelled()'
+        # each cell keeps its log directory inside the interop-<image>-<peer> artifact and, when it failed, the end of
+        # its output.txt (the page still shows it after the artifact's 14 days)
+        env: { IMAGE: '${{ matrix.image }}', PEER: '${{ matrix.peer }}', LOGS: '${{ steps.interop-logs.outputs.artifact-id }}' }
+        run: |
+          python3 -I tools/docs/verify.py collect --lane "interop-$IMAGE-$PEER" --host 'Linux x64 (QUIC Interop Runner)' \
+            --out "$RUNNER_TEMP/verify/interop-$IMAGE-$PEER.json" --interop-runner "$IMAGE:build/interop/2*/*.json" \
+            ${LOGS:+--interop-artifact "$LOGS"}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: '!cancelled()'
+        with: { name: 'verify-interop-${{ matrix.image }}-${{ matrix.peer }}-a${{ github.run_attempt }}', path: '${{ runner.temp }}/verify', if-no-files-found: error, retention-days: 30 }
 
   openssl-next:
     # Readiness for the next OpenSSL 4.x, never a gate: the release of gradle/openssl-next.toml (version, tarball SHA-256, signing
