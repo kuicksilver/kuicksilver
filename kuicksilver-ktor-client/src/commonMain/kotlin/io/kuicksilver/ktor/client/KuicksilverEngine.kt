@@ -1999,10 +1999,11 @@ internal class KuicksilverEngine(
             if (h3t != null) triedQuic += "${h3t.host}:${h3t.port}"
             if (tcpDns != null) triedTcp += tcpKey!!
             tried++
+            // what is left of the phase; connectTimeoutMillis caps it at the call's connect timeout
             data.attributes.put(
                 ConnectDeadlineKey,
                 kotlin.time.TimeSource.Monotonic
-                    .markNow() + minOf(connectTimeout, left),
+                    .markNow() + left,
             )
             try {
                 val r =
