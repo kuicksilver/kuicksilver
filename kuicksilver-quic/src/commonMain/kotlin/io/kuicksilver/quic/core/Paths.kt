@@ -156,14 +156,16 @@ internal class Path(
     var challengePending: Boolean = false
 
     /**
-     * The poll (`PacketBuilder`'s count) that found no peer connection ID to send this path's owed PATH_RESPONSEs with (RFC 9000
-     * section 9.5): they stay queued, and that poll goes on to the other paths; the next one tries again ([Paths.nextProbe]).
+     * The poll (`PacketBuilder`'s count) that could not send this path's owed PATH_RESPONSEs: it found no peer connection ID it may use
+     * there (RFC 9000 section 9.5), no anti-amplification budget (under 64 bytes, section 8.1), or built nothing. They stay queued,
+     * and that poll goes on to the other paths; the next one tries again ([Paths.nextProbe]).
      */
     var responsesHeldInPoll: Long = -1L
 
     /**
-     * The same for the responses owed on this path from another local address than its own (stray, [Paths.nextStrayResponse]): they
-     * need a peer ID no path used and room to retire it after. Kept apart from [responsesHeldInPoll], so a stray that waits never holds
+     * The same for the responses owed on this path from another local address than its own (stray, [Paths.nextStrayPath]): held when
+     * no peer ID no path used is left, or no room to retire it after, when the budget is under 64 bytes, or when their datagram built
+     * nothing. Kept apart from [responsesHeldInPoll], so a stray that waits never holds
      * the path's own responses, which leave with the path's own ID.
      */
     var strayResponsesHeldInPoll: Long = -1L
@@ -665,7 +667,7 @@ internal class Paths(
 
     /**
      * The first path owed a response from another local address than its own ([responseFrom] set, [Path.strayResponses]), or null;
-     * one whose strays wait for a peer connection ID in poll [held] ([Path.strayResponsesHeldInPoll]) is passed over. Looks at the
+     * one whose strays were held in poll [held] ([Path.strayResponsesHeldInPoll]: no ID, no budget, or nothing built) is passed over. Looks at the
      * paths' counts, not at the queue.
      */
     fun nextStrayPath(held: Long = -1L): Path? {
@@ -690,7 +692,7 @@ internal class Paths(
     /**
      * The next path owed a probe datagram of its own; the active path comes first when its PATH_CHALLENGE is pending, so the first
      * datagram on a rebound path is the probe and not a coalesced flight or a PMTU probe (RFC 9000 section 9.1). A path whose responses
-     * wait for a peer connection ID in poll [held] ([Path.responsesHeldInPoll]) is owed nothing more in that poll. With [skipActive]
+     * were held in poll [held] ([Path.responsesHeldInPoll]: no peer ID, no budget, or nothing built) is owed nothing more in that poll. With [skipActive]
      * (the active path waits for a peer ID) the active path is owed nothing.
      */
     fun nextProbe(

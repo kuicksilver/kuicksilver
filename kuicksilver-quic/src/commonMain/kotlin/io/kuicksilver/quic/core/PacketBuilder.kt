@@ -114,7 +114,10 @@ internal class PacketBuilder(
     /** The sequence number of the datagram being built ([SentPacket.datagramSeq]). */
     private var datagramSeq = 0L
 
-    /** Polls so far: a path whose PATH_RESPONSEs wait for a peer connection ID is passed over for the rest of the poll ([Path.responsesHeldInPoll]). */
+    /**
+     * Polls so far: a path whose PATH_RESPONSEs could not leave (no peer connection ID it may use, no anti-amplification budget, or
+     * nothing built) is passed over for the rest of the poll ([Path.responsesHeldInPoll], [Path.strayResponsesHeldInPoll]).
+     */
     private var pollSeq = 0L
 
     /**
