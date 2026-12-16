@@ -232,6 +232,11 @@ class ConnectionPlanTest {
         val ech: Boolean = false,
         /** The calls that are served go with the records' ECH accepted (false: a row whose records' ECH cannot apply). */
         val echUsed: Boolean = ech,
+        /**
+         * With [ech]: the servers have no ECH keys, so they reject every configuration without retry configurations (RFC 9849
+         * section 6.1.6, "securely disabled"), and any ClientHello they see for the origin's name went in the clear.
+         */
+        val serverWithoutEch: Boolean = false,
         val records: Records = Records.Answer,
         /** The origin's name resolves to no address. */
         val originDead: Boolean = false,
@@ -260,6 +265,8 @@ class ConnectionPlanTest {
         val after: (suspend (engine: KuicksilverEngine) -> Unit)? = null,
         /** How many times the origin's HTTPS records were asked for, over all the calls (null: not checked). */
         val queries: Int? = null,
+        /** The HTTPS record lookups of any name (null: not checked). */
+        val anyQueries: Int? = null,
         /** The client goes through an HTTP CONNECT proxy, which tunnels one connection to the origin's server. */
         val proxy: Boolean = false,
         /** The origin's SETTINGS allow Extended CONNECT for a WebSocket over HTTP/3 (RFC 9220). */
@@ -281,6 +288,8 @@ class ConnectionPlanTest {
          * Request (RFC 7838 section 6), after this long (null: no such alternative).
          */
         val misdirectingAltSvc: Duration? = null,
+        /** A cached Alt-Svc alternative `h3=alt.test:Q` whose HTTP/3 server takes each request and crashes ([Ep.Crashes]). */
+        val crashingAltSvc: Boolean = false,
         /** The origin's server and the client have 0-RTT on: the client offers its session tickets (a resumed handshake). */
         val earlyData: Boolean = false,
         /** Ktor's HttpRequestRetry runs a failed call again this many times (a new execute with the request's attributes). */
@@ -1273,6 +1282,7 @@ class ConnectionPlanTest {
                 listOf(Outcome.Served(null, viaRecord = false)),
                 target = { port -> "https://127.0.0.1:$port/" },
                 queries = 0,
+                anyQueries = 0,
             ),
             Row(
                 "E1 an ECH rejection at an endpoint: the same endpoint again with the retry configurations, before the next (rv-plat11 gap 5)",
@@ -1284,6 +1294,47 @@ class ConnectionPlanTest {
                 // the dead second endpoint would take the whole connect timeout
                 within = listOf(2.seconds),
                 engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+            ),
+            Row(
+                "E1 Preferred, reliant, an endpoint whose server has no ECH keys: securely disabled, the same endpoint once more with ECH off (RFC 9849 section 6.1.6) (rv-plat12 gap E1)",
+                Http3Discovery.Preferred,
+                listOf(Endpoint("ep1.test", Ep.Live)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = true)),
+                ech = true,
+                echUsed = false,
+                serverWithoutEch = true,
+                engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+            ),
+            Row(
+                "A1 Auto, no records, a cached Alt-Svc alternative that takes the GET and crashes: one fallback to TCP at the origin (rv-plat12 gap P1/A1)",
+                Http3Discovery.Auto,
+                emptyList(),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_2_0)),
+                records = Records.Off,
+                crashingAltSvc = true,
+                // the alternative's crash and the origin's answer
+                sends = 2,
+                engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+            ),
+            Row(
+                "A1 Auto, no records, a POST to a cached Alt-Svc alternative that takes it and crashes: not sent again (rv-plat12 gap P1/A1)",
+                Http3Discovery.Auto,
+                emptyList(),
+                listOf(Outcome.Fails(Throwable::class)),
+                call = Call.Post,
+                records = Records.Off,
+                crashingAltSvc = true,
+                sends = 1,
+                engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+            ),
+            Row(
+                "X2 Preferred, a localhost name: no records asked for (RFC 6761 section 6.3) (rv-plat12 gap X2)",
+                Http3Discovery.Preferred,
+                listOf(Endpoint("ep.test", Ep.Live)),
+                // the test certificate does not name localhost: the call fails its verification, after no lookup
+                listOf(Outcome.Fails(io.kuicksilver.tls.TlsException::class)),
+                target = { port -> "https://localhost:$port/" },
+                anyQueries = 0,
             ),
             Row(
                 "C1 an endpoint whose mandatory names a key this client does not know: left out, the origin (rv-plat11 gap 7)",
@@ -1359,7 +1410,7 @@ class ConnectionPlanTest {
 
     private suspend fun runRow(row: Row) {
         val names = Names()
-        val keys = if (row.ech) EchServerKeys(listOf(EchKey(EchTestKeys.A))) else null
+        val keys = if (row.ech && !row.serverWithoutEch) EchServerKeys(listOf(EchKey(EchTestKeys.A))) else null
         // every request a server took: the origin's, and the endpoints' that take one and drop it
         val sends = AtomicInt(0)
         val kindsOfCalls = row.sequence ?: listOf(row.call)
@@ -1615,6 +1666,13 @@ class ConnectionPlanTest {
                     serving.launch { misdirectEvery(h, wait, sends) }
                     extras += { h.close() }
                     h.localAddress.port
+                } ?: if (row.crashingAltSvc) {
+                    val h = goAwayServer(keys)
+                    serving.launch { takeAndCrash(h, sends) }
+                    extras += { h.close() }
+                    h.localAddress.port
+                } else {
+                    null
                 }
             val setup = Setup(port, ports)
             val owner = "_$port._https.server.test"
@@ -1643,6 +1701,7 @@ class ConnectionPlanTest {
             for (e in row.endpoints) lookups[e.name] = AtomicInt(0)
             val kinds = row.endpoints.associate { it.name to it.ep }
             val queries = AtomicInt(0)
+            val anyQueries = AtomicInt(0)
             val retries = AtomicInt(0)
             val retryNumbers = kotlin.concurrent.atomics.AtomicReference(emptyList<Int>())
             val held = ArrayList<io.kuicksilver.http3.WebTransportSession>()
@@ -1704,6 +1763,7 @@ class ConnectionPlanTest {
                                     } else {
                                         HttpsRecordsForTest { n ->
                                             if (n == owner) queries.incrementAndFetch()
+                                            anyQueries.incrementAndFetch()
                                             when {
                                                 n == owner -> {
                                                     recs
@@ -1863,6 +1923,7 @@ class ConnectionPlanTest {
                     }
                     row.sends?.let { assertEquals(it, sends.load(), "the times a server took the request") }
                     row.queries?.let { assertEquals(it, queries.load(), "the lookups of the origin's HTTPS records") }
+                    row.anyQueries?.let { assertEquals(it, anyQueries.load(), "the HTTPS record lookups of any name") }
                     row.quicConnections?.let {
                         @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
                         assertEquals(it, engine.h3.connectionsForTest().size, "the pooled HTTP/3 connections")
@@ -1874,7 +1935,12 @@ class ConnectionPlanTest {
                 val seen = names.all()
                 assertTrue(seen.any { it != "server.test" }, "no ClientHello with the stale configuration, so no rejection: $seen")
             }
-            if (row.ech && !row.staleEch) {
+            if (row.serverWithoutEch) {
+                val seen = names.all()
+                // the rejected ClientHello under the public name, then the retry with ECH off under the origin's name
+                assertTrue(seen.any { it != "server.test" } && seen.last() == "server.test", "securely disabled, then ECH off: $seen")
+            }
+            if (row.ech && !row.staleEch && !row.serverWithoutEch) {
                 val seen = names.all()
                 assertTrue(seen.all { it == "server.test" }, "a ClientHello reached the origin's server without ECH: $seen")
             }
