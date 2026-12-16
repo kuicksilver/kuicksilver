@@ -132,9 +132,16 @@ internal class PacketBuilder(
             // a PATH_RESPONSE "MUST be sent on the network path where the PATH_CHALLENGE was received" (section 8.2.2): one that reached
             // another of our addresses than its path's leaves from that address, in a datagram of its own
             while (count < out.capacity) {
-                val i = c.paths.nextStrayResponse(pollSeq)
-                if (i < 0) break
-                val target = c.paths.responsePath[i]!!
+                val target = c.paths.nextStrayPath(pollSeq) ?: break
+                // section 9.5: "MUST NOT reuse a connection ID when sending from more than one local address": a peer ID no path
+                // used, retired after this datagram; with none to spare, or no room to retire it, the responses wait for one (section
+                // 9.3: "it will not be able to send anything on the new path until the peer provides one"; section 8.2.2: "MUST respond"),
+                // decided before the queue is looked into
+                if (!c.cids.canRetireOneMore() || !c.cids.hasSparePeer()) {
+                    target.strayResponsesHeldInPoll = pollSeq
+                    continue
+                }
+                val i = c.paths.nextStrayResponseFor(target)
                 val from = c.paths.responseFrom[i]!!
                 var limit = minOf(out.segmentSize, target.mtu)
                 if (!target.amplification.validated) {
@@ -145,14 +152,7 @@ internal class PacketBuilder(
                     }
                     limit = minOf(limit.toLong(), budget).toInt()
                 }
-                // section 9.5: "MUST NOT reuse a connection ID when sending from more than one local address": a peer ID no path
-                // used, retired after this datagram; with none to spare, or no room to retire it, the responses wait for one (section
-                // 9.3: "it will not be able to send anything on the new path until the peer provides one"; section 8.2.2: "MUST respond")
-                val peer = if (c.cids.canRetireOneMore()) c.cids.takePathPeer() else null
-                if (peer == null) {
-                    target.strayResponsesHeldInPoll = pollSeq
-                    continue
-                }
+                val peer = c.cids.takePathPeer()!!
                 val dcid = peer.cid
                 probeTarget = target
                 strayFrom = from

@@ -5856,6 +5856,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.negative_candi
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.negative_challengeRecordStaysBoundedUnderForgedAddresses
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.negative_copyRaceAfterTheHandshakeDoesNotDriveUnboundedPathValidations
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.negative_datagramsToAnotherLocalAddressDoNotMoveTheServer
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.negative_heldResponsesCostNoQueueScansPerDatagram
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.negative_initialThatCompletesNothingDoesNotMoveThePathInsideThePto
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.negative_migrationToLoopback
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.negative_mirroredFlightCarriesNoAcknowledgement

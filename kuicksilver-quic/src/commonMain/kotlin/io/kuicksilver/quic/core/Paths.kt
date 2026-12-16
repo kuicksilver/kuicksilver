@@ -168,6 +168,10 @@ internal class Path(
      */
     var strayResponsesHeldInPoll: Long = -1L
 
+    /** PATH_RESPONSEs queued for this path ([Paths.queueResponse]) from its own local address, and from another one (stray). */
+    var ownResponses: Int = 0
+    var strayResponses: Int = 0
+
     /** Validation gives up at this time (RFC 9000 section 8.2.4: 3 x the larger of the PTO and a new path's PTO). */
     var challengeDeadline: TimeMark = TimeMark.NEVER
 
@@ -377,6 +381,9 @@ internal class Paths(
     var responseFrom = arrayOfNulls<InetSocketAddress>(4)
     var responses = 0
 
+    /** Queue entries looked at to find a response (all the scans of the queue): the cost of the owed responses per poll and datagram. */
+    var responseScansForTest = 0L
+
     /** Told about a path dropped to make room for a new one (the core retires its peer connection ID). */
     var onEvicted: ((Path) -> Unit)? = null
 
@@ -554,7 +561,11 @@ internal class Paths(
     private inline fun dropResponses(drop: (Path) -> Boolean) {
         var w = 0
         for (i in 0 until responses) {
-            if (drop(responsePath[i]!!)) continue
+            val p = responsePath[i]!!
+            if (drop(p)) {
+                if (responseFrom[i] == null) p.ownResponses-- else p.strayResponses--
+                continue
+            }
             responseData[w] = responseData[i]
             responsePath[w] = responsePath[i]
             responseFrom[w] = responseFrom[i]
@@ -587,14 +598,12 @@ internal class Paths(
         responsePath[responses] = path
         responseFrom[responses] = from
         responses++
+        if (from == null) path.ownResponses++ else path.strayResponses++
         return true
     }
 
     /** A response waits for [path] from its own local address. */
-    fun hasResponseFor(path: Path): Boolean {
-        for (i in 0 until responses) if (responsePath[i] === path && responseFrom[i] == null) return true
-        return false
-    }
+    fun hasResponseFor(path: Path): Boolean = path.ownResponses > 0
 
     /** Removes and returns the first queued response for [path] from its own local address, or null. */
     fun takeResponseFor(path: Path): Long? = take(path, null)
@@ -604,7 +613,12 @@ internal class Paths(
         from: Path,
         to: Path,
     ) {
+        if (from === to || from.ownResponses + from.strayResponses == 0) return
         for (i in 0 until responses) if (responsePath[i] === from) responsePath[i] = to
+        to.ownResponses += from.ownResponses
+        to.strayResponses += from.strayResponses
+        from.ownResponses = 0
+        from.strayResponses = 0
     }
 
     /** Removes and returns the first queued response for [path] owed from the local address [from], or null. */
@@ -617,7 +631,9 @@ internal class Paths(
         path: Path,
         from: InetSocketAddress?,
     ): Long? {
+        if (if (from == null) path.ownResponses == 0 else path.strayResponses == 0) return null
         for (i in 0 until responses) {
+            responseScansForTest++
             if (responsePath[i] === path && responseFrom[i] == from) {
                 val d = responseData[i]
                 for (k in i until responses - 1) {
@@ -628,6 +644,7 @@ internal class Paths(
                 responses--
                 responsePath[responses] = null
                 responseFrom[responses] = null
+                if (from == null) path.ownResponses-- else path.strayResponses--
                 return d
             }
         }
@@ -636,20 +653,29 @@ internal class Paths(
 
     /** The index of the first response owed to [path] from another local address than its own, or -1. */
     fun nextStrayResponseFor(path: Path): Int {
-        for (i in 0 until responses) if (responsePath[i] === path && responseFrom[i] != null) return i
+        if (path.strayResponses == 0) return -1
+        for (i in 0 until responses) {
+            responseScansForTest++
+            if (responsePath[i] === path && responseFrom[i] != null) return i
+        }
         return -1
     }
 
     /**
-     * The index of the first response owed from another local address than its path's ([responseFrom] set), or -1; one whose path
-     * waits for a peer connection ID in poll [held] ([Path.strayResponsesHeldInPoll]) is passed over.
+     * The first path owed a response from another local address than its own ([responseFrom] set, [Path.strayResponses]), or null;
+     * one whose strays wait for a peer connection ID in poll [held] ([Path.strayResponsesHeldInPoll]) is passed over. Looks at the
+     * paths' counts, not at the queue.
      */
-    fun nextStrayResponse(held: Long = -1L): Int {
-        for (i in 0 until responses) {
-            if (responseFrom[i] != null && (held < 0 || responsePath[i]!!.strayResponsesHeldInPoll != held)) return i
+    fun nextStrayPath(held: Long = -1L): Path? {
+        for (k in 0 until all.size) {
+            val p = all[k]
+            if (p.strayResponses > 0 && (held < 0 || p.strayResponsesHeldInPoll != held)) return p
         }
-        return -1
+        return null
     }
+
+    /** The index of the first response owed from another local address than its path's ([responseFrom] set), or -1. */
+    fun nextStrayResponse(): Int = nextStrayPath()?.let { nextStrayResponseFor(it) } ?: -1
 
     /** Drops the responses owed to [path] from [from] (none can be sent: no budget, no connection ID, no room). */
     fun dropResponsesFrom(

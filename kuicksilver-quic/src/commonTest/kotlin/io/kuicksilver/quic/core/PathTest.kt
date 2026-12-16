@@ -3971,4 +3971,46 @@ class PathTest {
 
     @Test fun negative_aStrayResponseWaitingForASpareIdLeavesThePathsOwnResponses() =
         heldStrayLeavesThePathsOwnResponses { s -> for (seq in s.cids.peerSeqsForTest()) s.cids.markUsedForTest(seq) }
+
+    /**
+     * Responses that wait cost nothing per datagram: a path with no peer ID of its own holds 600 owed PATH_RESPONSEs and 400 stray
+     * ones wait for room to retire an ID (a peer that keeps us short of IDs and challenges at the glitch refill rate), while data
+     * flows on the active path. The checks made for every datagram and poll look at the counts of the path, not at the queue: the
+     * queue is looked into only to send.
+     */
+    @Test fun negative_heldResponsesCostNoQueueScansPerDatagram() {
+        val p = EndpointPair()
+        p.use { _ ->
+            p.serverLocal = InetSocketAddress("192.0.2.10", 443)
+            val c = p.connect()
+            assertTrue(p.confirmed(c))
+            p.settle()
+            val s = p.server()
+            val held =
+                s.paths.add(
+                    s.paths.active.socket,
+                    InetSocketAddress("10.0.7.1", 7001),
+                    s.config.congestionController(),
+                    s.config.newPathInitialRtt,
+                    evict = false,
+                    now = s.now,
+                )!!
+            held.local = s.paths.active.local
+            held.amplification.validated = true
+            for (seq in s.cids.peerSeqsForTest()) s.cids.markUsedForTest(seq) // no spare ID: the path's own responses wait
+            s.cids.testRetireBacklogFull = true // and the strays wait for room to retire one
+            repeat(600) { assertTrue(s.paths.queueResponse(it + 1L, held)) }
+            repeat(400) { assertTrue(s.paths.queueResponse(it + 1000L, held, InetSocketAddress("192.0.2.11", 443))) }
+            val scans = s.paths.responseScansForTest
+            val id = c.openStream(true)
+            repeat(100) {
+                c.writeStream(id, ByteArray(500) { 0x47 }, 0, 500, false)
+                p.step()
+            }
+            assertEquals(1000, s.paths.responses, "all still wait")
+            val per = (s.paths.responseScansForTest - scans) / 100
+            assertTrue(per < 16, "$per queue entries looked at per round")
+            assertNull(p.closed(s))
+        }
+    }
 }
