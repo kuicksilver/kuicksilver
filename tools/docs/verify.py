@@ -760,11 +760,11 @@ def gh(model, path):
     return f"{REPO_URL}/blob/{model['ref']}/{path}"
 
 
-def table(head, rows, nums=()):
-    th = "".join(f'<th{" class=num" if i in nums else ""}>{h}</th>' for i, h in enumerate(head))
+def table(head, rows, nums=(), sortable=True):
+    th = "".join(f'<th scope="col"{" class=num" if i in nums else ""}>{h}</th>' for i, h in enumerate(head))
     body = "".join("<tr>" + "".join(f'<td{" class=num" if i in nums else ""}>{c}</td>' for i, c in enumerate(r)) + "</tr>"
                    for r in rows)
-    return f"<table><thead><tr>{th}</tr></thead><tbody>{body}</tbody></table>"
+    return f"<table{' class=sortable' if sortable and len(rows) > 1 else ''}><thead><tr>{th}</tr></thead><tbody>{body}</tbody></table>"
 
 
 def nodata(m, key="nodata.run"):
@@ -788,7 +788,7 @@ def page_index(m, model, rel_badges):
     for p in PAGES[1:]:
         rows.append([f'<a href="{p}.html">{esc(m("page." + p))}</a>', esc(m("lead." + p))])
     return (f"<h1>{esc(m('page.index'))}</h1>\n{provenance(m, model)}\n<p class=badges>{imgs}</p>\n"
-            f"<p>{esc(m('index.intro'))}</p>\n" + table([esc(m("col.section")), esc(m("col.what"))], rows))
+            f"<p>{esc(m('index.intro'))}</p>\n" + table([esc(m("col.section")), esc(m("col.what"))], rows, sortable=False))
 
 
 def page_platforms(m, model):
@@ -1185,7 +1185,7 @@ def page_rfc(m, model):
     rows.append([f"<strong>{esc(m('rfc.total'))}</strong>"] + [f"<strong>{num(r['total'][k])}</strong>" for k in STATUS])
     out = [f"<p>{esc(m('rfc.intro'))} {link}</p>",
            table([esc(m("col.area"))] + [f"{k} {esc(m('rfc.status.' + str(i)))}" for i, k in enumerate(STATUS)], rows,
-                 nums=(1, 2, 3, 4)),
+                 nums=(1, 2, 3, 4), sortable=False),   # its last row is the total
            f"<h2>{esc(m('rfc.open'))}</h2>"]
     if r["open"]:
         out.append(table([esc(m(k)) for k in ("col.rfc", "col.topic", "col.status", "col.details")],

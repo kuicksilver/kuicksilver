@@ -489,7 +489,8 @@ def page_note(note, repo, ref, guide_links=()):
             f'<a href="index.html">All RFCs</a> · <a href="rfc-compliance.json">JSON</a>.</p>\n{guide}'
             + '<ul class="rfc-counts">' + "".join(f"<li>{esc(STATUS_LABEL[k])}: {c[k]}</li>" for k in STATUSES) + "</ul>\n"
             + _filter(c, total)
-            + '<table class="rfc-table"><thead><tr><th scope="col">Clause</th><th scope="col">Level</th>'
+            + '<p class="filter"><label>Filter <input type="search" data-filter="rfc" autocomplete="off" spellcheck="false"></label></p>'
+            + '<table class="rfc-table sortable" data-filtered="rfc"><thead><tr><th scope="col">Clause</th><th scope="col">Level</th>'
               '<th scope="col">Requirement</th><th scope="col">Status</th><th scope="col">Since</th>'
               '<th scope="col">Code</th><th scope="col">Tests</th></tr></thead><tbody>'
             + "".join(rows) + "</tbody></table></div>\n")
@@ -522,7 +523,7 @@ def page_index(data, repo, ref):
               '<input type="radio" name="rfc-f" id="f-all" checked><label for="f-all">all notes</label>'
               '<input type="radio" name="rfc-f" id="f-partial"><label for="f-partial">with partial</label>'
               '<input type="radio" name="rfc-f" id="f-done"><label for="f-done">all done</label>'
-            + '<table class="rfc-table"><thead><tr><th scope="col">Note</th>'
+            + '<table class="rfc-table sortable"><thead><tr><th scope="col">Note</th>'
             + "".join(f'<th scope="col" class="num">{esc(STATUS_LABEL[s])}</th>' for s in STATUSES)
             + "</tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>\n")
 

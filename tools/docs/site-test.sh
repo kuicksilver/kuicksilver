@@ -449,6 +449,9 @@ grep -q '<tr class="s-done" id="r-1-a">' "$rp/1.html" && grep -q '<tr class="s-p
   && grep -q '<input type="radio" name="rfc-f" id="f-partial"><label for="f-partial">partial (1)</label>' "$rp/1.html" \
   && grep -q '#f-partial:checked ~ table tbody tr:not(.s-partial)' "$rp/1.html" \
   && pass "rfc: a row per requirement with its status class, and a filter of style only" || fail "rfc note page"
+grep -q '<table class="rfc-table sortable" data-filtered="rfc">' "$rp/1.html" && grep -q '<input type="search" data-filter="rfc"' "$rp/1.html" \
+  && grep -q 'each("table.sortable"' "$rp/1.html" && grep -q 'aria-sort' "$rp/1.html" \
+  && pass "rfc: the requirements table sorts by column and filters by text (the shared table script)" || fail "rfc sortable"
 grep -q 'href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0/kuicksilver-x/src/commonMain/kotlin/x/Codec.kt"' "$rp/1.html" \
   && grep -q 'href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0/kuicksilver-x/src/commonTest/kotlin/x/ATest.kt"><code>ATest.alpha</code>' "$rp/1.html" \
   && grep -q '<strong>Open:</strong> the 15 s timer' "$rp/1.html" \
