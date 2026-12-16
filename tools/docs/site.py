@@ -134,8 +134,10 @@ details.versions ul { position: absolute; z-index: 20; top: calc(100% + 4px); le
   border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
 details.versions li a { display: flex; gap: 8px; align-items: center; padding: 4px 12px; text-decoration: none; }
 details.versions li a[aria-current] { background: var(--hi); font-weight: 600; }
-details.versions li.group { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em;
-  padding: 6px 12px 2px; }
+details.versions li.group .group-label { display: block; color: var(--muted); font-size: 12px; text-transform: uppercase;
+  letter-spacing: .04em; padding: 6px 12px 2px; }
+details.versions ul ul { position: static; min-width: 0; max-height: none; overflow: visible; padding: 0; border: 0;
+  border-radius: 0; box-shadow: none; }
 details.versions summary .badge, details.versions summary .devof { font-size: 12px; margin-left: 4px; }
 header a.newer { font-size: 13px; border: 1px solid #d4a72c; border-radius: 6px; padding: 1px 8px; text-decoration: none; }
 details.versions li.all { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
@@ -1183,11 +1185,14 @@ def switcher(out, entries, current=None, rel=None, labels=LABELS):
         return rel if rel and os.path.isfile(os.path.join(out, d, rel)) else "index.html"
     items = []
     for key, group in menu_groups(entries, current):
-        items.append(f'<li class="group" aria-hidden="true">{esc(labels[key])}</li>')
+        # a group a screen reader announces by its name (the visible label is the same text, not read twice)
+        rows = []
         for e in group:
             mark = ' aria-current="true"' if e["dir"] == current else ""
-            items.append(f'<li><a href="{up}{e["dir"]}/{target(e["dir"])}"{mark}><span>{esc(e["dir"])}</span>'
-                         f'{where_label(e, labels)}</a></li>')
+            rows.append(f'<li><a href="{up}{e["dir"]}/{target(e["dir"])}"{mark}><span>{esc(e["dir"])}</span>'
+                        f'{where_label(e, labels)}</a></li>')
+        items.append(f'<li class="group"><span class="group-label" aria-hidden="true">{esc(labels[key])}</span>'
+                     f'<ul role="group" aria-label="{esc(labels[key])}">{"".join(rows)}</ul></li>')
     items.append(f'<li class="all"><a href="{up}index.html">{esc(labels["nav.allVersions"])}</a></li>')
     me = next((e for e in entries if e["dir"] == current), None)
     label = (f'<span class="sr">{esc(labels["nav.version"])} </span>{esc(current)}' if current
