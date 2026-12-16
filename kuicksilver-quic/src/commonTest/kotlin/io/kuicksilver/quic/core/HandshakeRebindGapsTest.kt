@@ -644,6 +644,34 @@ class HandshakeRebindGapsTest {
         }
     }
 
+    /**
+     * RFC 9000 section 8.2.1 spaces PATH_CHALLENGEs per address: a handshake-time move leaves the time of the last one with the
+     * address, on the candidate that holds it now (as a swap with the candidate does). The new address's first challenge leads the
+     * first datagram there at once; the address left, challenged again (section 9.3.3), waits for a PTO after its last one.
+     */
+    @Test fun negative_aHandshakeMoveLeavesTheLastChallengesTimeWithItsAddress() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = midHandshake(p)
+            val a = s.paths.active
+            a.state = PathState.Validated
+            a.validatedAt = s.now
+            a.amplification.validated = true
+            s.paths.lastValidated = a
+            val last = s.now
+            a.lastChallengeAt = last // a PATH_CHALLENGE to the first address a moment ago
+            s.handshakePacketFrom(other, 100)
+            val k = assertNotNull(s.handshakeCandidate)
+            assertTrue(a.isRemote(other))
+            assertEquals(PathState.Validating, a.state)
+            assertTrue(a.challengePending, "the new address's first PATH_CHALLENGE leaves at once")
+            assertEquals(last, k.lastChallengeAt, "the last challenge's time stays with its address")
+            assertEquals(PathState.Validating, k.state)
+            assertFalse(k.challengePending, "the address left is challenged no sooner than a PTO after its last challenge")
+            assertTrue(k.nextChallengeAt >= last + s.pto(), "its first challenge at ${k.nextChallengeAt - last} after the last one")
+        }
+    }
+
     /** Handshake-time moves are for the handshake only: once it completed, a late datagram's completion moves nothing (RFC 9000 section 9). */
     @Test fun negative_noHandshakeMoveAfterTheHandshake() {
         val p = EndpointPair()

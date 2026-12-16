@@ -2091,6 +2091,10 @@ private fun ConnectionCore.openHandshakeCandidate(
     k.amplification.restore(p.amplification.received, p.amplification.sent, p.amplification.validated)
     k.state = p.state
     k.validatedAt = p.validatedAt
+    // section 8.2.1 spaces PATH_CHALLENGEs per address: the last one's time goes with its address, as in
+    // [swapWithHandshakeCandidate], so the new address gets its first challenge at once and the one left keeps its gap
+    k.lastChallengeAt = p.lastChallengeAt
+    p.lastChallengeAt = TimeMark.NEVER
     handshakeCandidate = k
     challengeLeftAddress(k)
 }
