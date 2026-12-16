@@ -928,6 +928,7 @@ private fun ConnectionCore.spaceFirstChallenge(p: Path) {
     if (last == TimeMark.NEVER || now - last >= pto()) return
     p.challengePending = false
     p.nextChallengeAt = last + pto()
+    p.challengeRetries = 0 // the timer's firing then sends the first challenge, no repeat: the schedule starts from it
 }
 
 /**
@@ -962,8 +963,8 @@ internal fun ConnectionCore.onRevalidateDue(p: Path) {
 }
 
 /**
- * The gap before the next PATH_CHALLENGE repeat on [p]: one PTO for the first two repeats, so three challenges (at 0, 1 and 2 PTO) go out
- * inside the 3 x PTO validation timeout, then doubled on every further unanswered repeat (capped at 64 x PTO), so a dead path is not probed
+ * The gap before the next PATH_CHALLENGE repeat on [p]: one PTO for the first two repeats, so three challenges (at 0, 1 and 2 PTO from
+ * the first one, which also starts the validation timeout: [newChallengeData]) go out inside the 3 x PTO timeout, then doubled on every further unanswered repeat (capped at 64 x PTO), so a dead path is not probed
  * once per PTO for as long as it is remembered (RFC 9000 sections 8.2.1 and 8.2.4; the backoff of RFC 9002 section 6.2.1, as quic-go's
  * path_manager_outgoing.go doubles its probe interval).
  */
@@ -1153,10 +1154,22 @@ internal fun ConnectionCore.hasDcidForTest(p: Path): Boolean = dcidChoiceFor(p) 
 internal fun ConnectionCore.newChallengeData(p: Path): Long {
     var d = random.nextLong()
     while (d == 0L || p.answers(d)) d = random.nextLong()
+    if (p.sentChallengeCount == 0 && p.state == PathState.Validating) {
+        // RFC 9000 section 8.2.1: "To initiate path validation, an endpoint sends a PATH_CHALLENGE frame". The validation's period
+        // and its repeats run from this first challenge, however late it leaves (spaced a PTO after the path's last one, held by
+        // the anti-amplification limit, or no poll sooner): section 8.2.4's timeout "allows for multiple PTOs to expire prior to
+        // failing path validation", so three challenges, at 0, 1 and 2 PTO from this one, go out before it fails
+        p.challengeDeadline = maxOf(p.challengeDeadline, now + validationTimeout())
+        p.challengeRetries = 0
+        p.onChallengeSent(d)
+        p.lastChallengeAt = now
+        p.nextChallengeAt = now + nextChallengeDelay(p)
+        return d
+    }
     p.onChallengeSent(d)
     p.lastChallengeAt = now
-    // the repeat is timed from the validation's start; a first challenge sent later (no poll sooner) must not bring the repeat
-    // within a PTO of it (section 8.2.1: no more often than an Initial)
+    // a repeat sent later than its timer (no poll sooner) must not bring the next one within a PTO of it (section 8.2.1: no more
+    // often than an Initial)
     val earliest = now + pto()
     if (p.nextChallengeAt < earliest) p.nextChallengeAt = earliest
     return d

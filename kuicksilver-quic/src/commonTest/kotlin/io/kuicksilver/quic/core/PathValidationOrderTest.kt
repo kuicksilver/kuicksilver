@@ -34,8 +34,8 @@ import kotlin.time.Duration.Companion.seconds
  * - RFC 9000 section 9.5: no datagram to the path's address without an ID usable there;
  * - section 8.2.1: no PATH_CHALLENGE to the path sooner than a PTO after the previous one, but for the full-size one an
  *   undersized challenge's answer calls for ([Watch.answerUndersized]);
- * - section 8.2.4: a validation is abandoned by its first PATH_CHALLENGE (its start when none could leave) plus the validation
- *   timeout, never later;
+ * - section 8.2.4: a validation is abandoned at its first PATH_CHALLENGE (its start when none could leave) plus the validation
+ *   timeout, neither later nor sooner;
  * - one validation at a time: at most one outcome per row;
  * - the outcome's reason is the right one: NoSpareConnectionId only while no ID is usable, ValidationTimeout only after a
  *   PATH_CHALLENGE left;
@@ -144,6 +144,11 @@ class PathValidationOrderTest {
                     val limit = if (first) vtAtFirst else vtAtStart
                     if (base != TimeMark.NEVER && s.now - base > limit + 20.milliseconds) {
                         violations += "8.2.4: ${e.reason} ${s.now - base} after the validation's first challenge or start, VT $limit"
+                    }
+                    // "This timeout allows for multiple PTOs to expire prior to failing path validation": the period runs from the
+                    // first PATH_CHALLENGE, however late it left
+                    if (first && s.now - base < limit - 20.milliseconds) {
+                        violations += "8.2.4: ${e.reason} only ${s.now - base} after the validation's first challenge, VT $limit"
                     }
                     if (e.reason == PathFailureReason.NoSpareConnectionId && usable()) {
                         violations += "reason: NoSpareConnectionId at ${s.now} while an ID is usable"
@@ -346,7 +351,10 @@ class PathValidationOrderTest {
                 k.lastChallengeAt = s.now
                 leave(s, k, challengeOld = false)
                 giveId(s, 40)
-                Watch(s, k).apply { drive(vt + 2.seconds) }
+                Watch(s, k).apply {
+                    drive(vt + 2.seconds)
+                    if (challenges < 3) violations += "$challenges PATH_CHALLENGEs, not 3 (section 8.2.4: multiple PTOs)"
+                }
             },
             // 7 (rv-bound9 rvb9_noId): as 1, with no ID for k: nothing goes there, the validation fails for lack of an ID
             Row("7 left, no ID for k", listOf(noId)) { s ->
@@ -485,7 +493,7 @@ class PathValidationOrderTest {
                     drive(100.milliseconds)
                     s.probePath(k.id, s.now)
                     drive(vt + 2.seconds)
-                    if (challenges == 0) violations += "no PATH_CHALLENGE for the probe"
+                    if (challenges < 3) violations += "$challenges PATH_CHALLENGEs for the probe, not 3"
                 }
             },
             // U: an undersized PATH_CHALLENGE (the address's budget below 1200 bytes) is answered: the full-size validation section
