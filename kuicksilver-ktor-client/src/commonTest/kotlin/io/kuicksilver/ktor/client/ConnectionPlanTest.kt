@@ -110,6 +110,9 @@ class ConnectionPlanTest {
         /** An HTTP/3 server that takes each request and then closes the connection with H3_INTERNAL_ERROR: it may have processed it. */
         Crashes,
 
+        /** An HTTP/3 server that takes each request and never answers it: the call's socket timeout ends the wait. */
+        TakesAndHangs,
+
         /**
          * [Rejects] over QUIC, and on the same port over TCP a listener that closes its first connection at once (the race's
          * TCP side fails) and holds every later one without answering the TLS handshake (the fallback's connection).
@@ -186,6 +189,9 @@ class ConnectionPlanTest {
 
         /** A protected source whose lookup fails (RFC 9460 section 3.1). */
         SecureFails,
+
+        /** A protected source whose lookup never answers: every wait for it is waited out. */
+        SecureStall,
     }
 
     /** What a call ended with. */
@@ -580,6 +586,81 @@ class ConnectionPlanTest {
                 listOf(Outcome.Served(null, viaRecord = true)),
                 connectTimeout = 1500.milliseconds,
                 attempts = 2,
+                // the repeat says so (rv-plat12 m-F pm_event)
+                retryEvents = 1,
+            ),
+            // rv-plat12 m-F: the PM repeat is the call's one repeat of a request that went out (claimSentRepeat)
+            Row(
+                "PM Auto, a QUIC-only endpoint that takes the GET and crashes, then one that never sends its HTTP/2 preface: the call's repeat is spent, the call fails (rv-plat12 m-F pm_once)",
+                Http3Discovery.Auto,
+                listOf(
+                    Endpoint("crash.test", Ep.Crashes),
+                    Endpoint("nopreface.test", Ep.NoH2Preface, listOf("h2"), quicOnly = false),
+                    Endpoint("ep.test", Ep.Live),
+                ),
+                listOf(Outcome.Fails(io.ktor.client.network.sockets.ConnectTimeoutException::class)),
+                connectTimeout = 1500.milliseconds,
+                // the crash took the GET; the preface miss went no further
+                sends = 1,
+            ),
+            Row(
+                "PM Auto, two endpoints that never send their HTTP/2 preface: one repeat, then the call fails (rv-plat12 m-F pm_put)",
+                Http3Discovery.Auto,
+                listOf(
+                    Endpoint("nopreface1.test", Ep.NoH2Preface, listOf("h2"), quicOnly = false),
+                    Endpoint("nopreface2.test", Ep.NoH2Preface, listOf("h2"), quicOnly = false),
+                    Endpoint("ep.test", Ep.Live),
+                ),
+                listOf(Outcome.Fails(io.ktor.client.network.sockets.ConnectTimeoutException::class)),
+                connectTimeout = 1500.milliseconds,
+                sends = 0,
+                retryEvents = 1,
+            ),
+            Row(
+                "PM Auto, a streamed PUT and a TCP endpoint that never sends its HTTP/2 preface: its body cannot go again, the call fails (rv-plat12 m-F pm_replay)",
+                Http3Discovery.Auto,
+                listOf(Endpoint("nopreface.test", Ep.NoH2Preface, listOf("h2"), quicOnly = false), Endpoint("ep.test", Ep.Live)),
+                listOf(Outcome.Fails(Throwable::class)),
+                call = Call.StreamedPut,
+                connectTimeout = 1500.milliseconds,
+                sends = 0,
+            ),
+            Row(
+                "LC Preferred, a QUIC-only endpoint that takes the GET and never answers: the socket timeout is the call's, no repeat (rv-plat12 m-F lc_any)",
+                Http3Discovery.Preferred,
+                listOf(Endpoint("hang.test", Ep.TakesAndHangs), Endpoint("ep.test", Ep.Live)),
+                listOf(Outcome.Fails(kotlinx.io.IOException::class, text = "ocket timeout")),
+                sends = 1,
+                engine = { _ ->
+                    socketTimeout = 1.seconds
+                    http3 { expert { raceHeadStart = RaceHeadStart.NoRace } }
+                },
+            ),
+            Row(
+                "R3 an http URL, the engine's connect timeout 6 s and the call's 1 s, a protected lookup that never answers: the upgrade waits the call's (rv-plat12 m-F up_engine)",
+                Http3Discovery.Preferred,
+                listOf(Endpoint("ep.test", Ep.Live)),
+                // a protected source with no answer within the call's wait: the call is abandoned (RFC 9460 section 3.1)
+                listOf(Outcome.Fails(Throwable::class)),
+                records = Records.SecureStall,
+                connectTimeout = 6.seconds,
+                callConnectTimeout = 1.seconds,
+                target = { port -> "http://server.test:$port/" },
+                // the call's 1 s (1.01 s observed), not the engine's 6 s
+                within = listOf(3.seconds),
+                engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+            ),
+            Row(
+                "W2 Auto WebSocket, records 1 s late, a dead endpoint, then one with no SETTINGS: its wait ends with the phase's remainder (rv-plat12 m-F ws_base)",
+                Http3Discovery.Auto,
+                listOf(Endpoint("dead.test", Ep.Dead), Endpoint("silent.test", Ep.Silent)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_1_1)),
+                call = Call.WebSocket,
+                records = Records.Slow,
+                connectTimeout = 1500.milliseconds,
+                // 1 s of records, 1.5 s at dead.test, the 0.5 s the phase has left at silent.test, then the origin: 3.1 s
+                // observed; with SETTINGS a full ct at silent.test, about 4.1 s
+                within = listOf(3600.milliseconds),
             ),
             Row(
                 "PM Auto, a POST and a TCP endpoint that never sends its HTTP/2 preface: the call fails with the connection's end, not sent again (race-repeat flake of B1 Auto and A7)",
@@ -984,8 +1065,9 @@ class ConnectionPlanTest {
                 records = Records.Stall,
                 connectTimeout = 6.seconds,
                 callConnectTimeout = 1.seconds,
-                // the resolution within the call's 1 s, then the origin: about 1 s; with the engine's 6 s, 6 s
-                within = listOf(3.seconds),
+                // the resolution within the call's 1 s, then the origin: about 1 s (1.03 s observed); with the phase's 2 s
+                // left instead of one wait's ct, about 2 s; with the engine's 6 s, 6 s
+                within = listOf(1500.milliseconds),
             ),
             Row(
                 "R2 a protected lookup that fails abandons the call",
@@ -1371,6 +1453,27 @@ class ConnectionPlanTest {
                             h.localAddress.port
                         }
 
+                        Ep.TakesAndHangs -> {
+                            val h = goAwayServer()
+                            serving.launch {
+                                coroutineScope {
+                                    while (true) {
+                                        val conn = h.accept()
+                                        launch {
+                                            runCatching {
+                                                while (true) {
+                                                    conn.acceptRequest()
+                                                    sends.incrementAndFetch()
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            extras += { h.close() }
+                            h.localAddress.port
+                        }
+
                         Ep.Crashes -> {
                             val h = goAwayServer()
                             serving.launch { takeAndCrash(h, sends) }
@@ -1646,6 +1749,10 @@ class ConnectionPlanTest {
 
                                 Records.SecureFails -> {
                                     HttpsRecordSource.Exchange(secure = true) { throw kotlinx.io.IOException("no answer") }
+                                }
+
+                                Records.SecureStall -> {
+                                    HttpsRecordSource.Exchange(secure = true) { kotlinx.coroutines.awaitCancellation() }
                                 }
                             }
                     }
