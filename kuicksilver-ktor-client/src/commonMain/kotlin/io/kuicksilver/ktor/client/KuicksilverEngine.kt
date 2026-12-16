@@ -2334,7 +2334,8 @@ internal class KuicksilverEngine(
         left: kotlin.time.Duration,
     ): Boolean? {
         conn.peerSettings.value?.let { return it.enableConnectProtocol }
-        if (left <= kotlin.time.Duration.ZERO || conn.closed.isCompleted) return null
+        // a connection that ended already is found by the select below, which reads the SETTINGS it may have left
+        if (left <= kotlin.time.Duration.ZERO) return null
         return withTimeoutOrNull(left) {
             coroutineScope {
                 val settings = async { conn.peerSettings.first { it != null } }
