@@ -249,6 +249,45 @@ class PathValidationOrderTest {
                 giveId(s, 40)
                 Watch(s, k).apply { drive(vt + 2.seconds) }
             },
+            // 4 (rv-bound9 rvb9_activeAgain, rv-bound10 rvb10_activeAgainGap): left with the validation deferred, back before D
+            Row("4 left, deferred, back before the probe's deadline", null) { s ->
+                val k = waitingK(s)
+                s.probePath(k.id, s.now)
+                k.lastChallengeAt = s.now
+                leave(s, k, challengeOld = true)
+                Watch(s, k).apply {
+                    drive(100.milliseconds)
+                    back(s, k)
+                    drive(vt + 2.seconds)
+                    if (challenges == 0) violations += "no PATH_CHALLENGE once k can send"
+                }
+            },
+            // 5: as 3, back between the probe's deadline (moved to revalidateAt) and revalidateAt
+            Row("5 left, deferred, back between the probe's deadline and revalidateAt", null) { s ->
+                val k = waitingK(s)
+                s.probePath(k.id, s.now)
+                val d = k.probeWaitsUntil
+                val pto = s.pto()
+                while (s.now < d - pto / 2) s.onTimeout(minOf(s.now + 20.milliseconds, d - pto / 2))
+                while (s.nextEvent() != null) { /* none of k's */ }
+                k.lastChallengeAt = s.now
+                leave(s, k, challengeOld = true)
+                Watch(s, k).apply {
+                    drive(pto * 3 / 4)
+                    back(s, k)
+                    drive(vt + 2.seconds)
+                    if (challenges == 0) violations += "no PATH_CHALLENGE once k can send"
+                }
+            },
+            // 6: a switch away from k with no section 9.3.3 validation, within a PTO of k's last challenge
+            Row("6 left without a 9.3.3 validation, within a PTO of the last challenge", listOf(timeout)) { s ->
+                val k = waitingK(s)
+                s.probePath(k.id, s.now)
+                k.lastChallengeAt = s.now
+                leave(s, k, challengeOld = false)
+                giveId(s, 40)
+                Watch(s, k).apply { drive(vt + 2.seconds) }
+            },
             // 7 (rv-bound9 rvb9_noId): as 1, with no ID for k: nothing goes there, the validation fails for lack of an ID
             Row("7 left, no ID for k", listOf(noId)) { s ->
                 val k = waitingK(s)
@@ -264,6 +303,17 @@ class PathValidationOrderTest {
                 Watch(s, k).apply {
                     drive(500.milliseconds)
                     giveId(s, 40)
+                    drive(vt + 2.seconds)
+                }
+            },
+            // 9: as 7, the client comes back to k while its validation waits: k sends with the current ID as the active path
+            Row("9 waiting for an ID, then the switch back to k", null) { s ->
+                val k = waitingK(s)
+                s.probePath(k.id, s.now)
+                leave(s, k, challengeOld = false)
+                Watch(s, k).apply {
+                    drive(500.milliseconds)
+                    back(s, k)
                     drive(vt + 2.seconds)
                 }
             },
@@ -286,6 +336,28 @@ class PathValidationOrderTest {
                     drive(vt + 1.seconds)
                     val active = k === s.paths.active
                     if (k.state != PathState.Validated || !active) violations += "k is ${k.state}, active $active"
+                }
+            },
+            // 13b: as 13, the ID comes within the wait: the probe's validation starts with it
+            Row("13b waiting active path, the ID comes", null) { s ->
+                val k = waitingK(s)
+                s.probePath(k.id, s.now)
+                Watch(s, k).apply {
+                    drive(1.seconds)
+                    giveId(s, 40)
+                    drive(vt + 2.seconds)
+                    if (challenges == 0) violations += "no PATH_CHALLENGE once the ID came"
+                }
+            },
+            // 14: a revert's re-validation (revalidateOnceSending) and a probe both wait on k; away and back: one validation
+            Row("14 revalidateOnceSending and a probe, away and back", null) { s ->
+                val k = waitingK(s, revalidating = true)
+                s.probePath(k.id, s.now)
+                leave(s, k, challengeOld = false)
+                Watch(s, k).apply {
+                    drive(200.milliseconds)
+                    back(s, k)
+                    drive(vt + 2.seconds)
                 }
             },
             // 16: k removed while its deferred validation and the probe's deadline are set: nothing more of k's

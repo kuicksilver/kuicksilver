@@ -34,22 +34,24 @@ commonTest, package `io.kuicksilver.quic.core`) drives one row per order and hol
 | 1 | W, D | The client moves away; L older than a PTO | The §9.3.3 validation starts at once and carries the probe | §9.3.3 | 1 |
 | 2 | W, D | The client moves away within a PTO of L; R before D | R set; the validation starts at R and clears D | §9.3.3, §8.2.1 | 2 |
 | 3 | W, D | As 2, R after D | At D the probe waits for R; the validation starts at R | §8.2.1 | 3 |
-| 4 | Left, R and D set | The client comes back before D | The probe's validation starts with the switch | §8.2.1 | open (MINOR 1) |
-| 5 | Left, D moved to R | The client comes back between D and R | As 4 | §8.2.1 | open (MINOR 1) |
-| 6 | W, D | A switch away with no §9.3.3 validation, within a PTO of L | The probe's validation starts at once | §8.2.1 | open (MINOR 1) |
+| 4 | Left, R and D set | The client comes back before D | The probe's validation starts with the switch; its first PATH_CHALLENGE waits for L + PTO | §8.2.1 | 4 |
+| 5 | Left, D moved to R | The client comes back between D and R | As 4 | §8.2.1 | 5 |
+| 6 | W, D | A switch away with no §9.3.3 validation, within a PTO of L | The probe's validation starts at once; its first PATH_CHALLENGE waits for L + PTO | §8.2.1 | 6 |
 | 7 | Left, no ID for it | Polls | A: nothing goes to the address; `NoSpareConnectionId` after the validation timeout | §9.5, §8.2.4 | 7 |
 | 8 | A | NEW_CONNECTION_ID | The validation starts afresh with the ID | §9.5 | 8 |
-| 9 | A | The client comes back to the path | The validation starts afresh with the current ID | §9.5 | open (MINOR 1) |
+| 9 | A | The client comes back to the path | The validation starts afresh with the current ID | §9.5, §8.2.1 | 9 |
 | 10 | A | The client's packets there make the current ID usable (Kept), or a spare is given back | Nothing restarts the validation; `NoSpareConnectionId` with an ID usable | §9.3.3, §9.5 | open (MINOR 2) |
 | 11 | Validating, its ID retired, no spare | Polls | A from the next poll; the validation timeout starts over | §8.2.4 | open (NIT 1) |
 | 12 | A | The active path fails (§9.3.2) | The revert; the invariants hold | §9.3.2 | 12 |
 | 13 | W, D | No ID within the validation timeout | Only the probe gives up (`NoSpareConnectionId`); the path stays validated and active | §9.5 | 13 |
-| 13b | W, D | An ID comes | The probe's validation starts with it | §9.5 | open (MINOR 1) |
-| 14 | W, O, D | Away and back | One validation | §8.2 | open (MINOR 1) |
+| 13b | W, D | An ID comes | The probe's validation starts with it | §9.5, §8.2.1 | 13b |
+| 14 | W, O, D | Away and back | One validation | §8.2, §8.2.1 | 14 |
 | 15 | D moved to R, the path Failed or Unknown at R | — | Unreachable: a path leaves Validated only through a validation, which clears R | — | — |
 | 16 | R and D set | The path is removed | Nothing more of the path's: neither timer visits it | — | 16 |
-| P | Left, R set, not W | The application probes the path | The validation starts at once, before R | §8.2.1 | open (NIT 3) |
+| P | Left, R set, not W | The application probes the path | The validation starts at once; its first PATH_CHALLENGE waits for L + PTO, which is R | §8.2.1 | open (NIT 3) |
 
-Rows 9, 13b and 14 hold every invariant but §8.2.1: after a validation of the active path times out, the server validates
-the address once more (§9.3, a peer address seen recently), and that validation's first PATH_CHALLENGE left at once, less
-than a PTO after the last one.
+Every validation's first PATH_CHALLENGE waits for L + PTO (`spaceFirstChallenge`, called by `startValidation`), whatever
+starts it: a switch, a probe, a wait for an ID that ended, or the server validating an address once more after a validation
+of the active path timed out (§9.3, a peer address seen recently; rows 9, 13b and 14). The one exception is the full-size
+validation an undersized challenge's answer calls for (§8.2.1): that challenge was answered, so the next one repeats no
+unanswered probe. Each repeat waits a PTO from the challenge sent, not from the validation's start.

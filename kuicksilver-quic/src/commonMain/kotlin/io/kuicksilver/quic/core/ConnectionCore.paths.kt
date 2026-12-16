@@ -874,7 +874,15 @@ private fun ConnectionCore.initPathOnSocket(
 /** A validating path silent this long may give its slot to a probe from a new address (quic-go's pathTimeout). */
 private val PATH_IDLE_TIMEOUT: Duration = 5.seconds
 
-internal fun ConnectionCore.startValidation(p: Path) {
+/**
+ * Starts a validation of [p]. Its first PATH_CHALLENGE is [spaced] a PTO after the latest one there (RFC 9000 section 8.2.1),
+ * except for the full-size validation an undersized challenge's answer calls for: that challenge was answered, so the next one
+ * is no repeat of an unanswered probe.
+ */
+internal fun ConnectionCore.startValidation(
+    p: Path,
+    spaced: Boolean = true,
+) {
     p.revalidateAt = TimeMark.NEVER
     p.probeWaitsUntil = TimeMark.NEVER // a probe that waited for an ID follows this validation
     p.forgetChallenges()
@@ -885,9 +893,23 @@ internal fun ConnectionCore.startValidation(p: Path) {
     p.challengeRetries = 0
     p.challengeDeadline = now + validationTimeout()
     p.nextChallengeAt = now + nextChallengeDelay(p)
+    if (spaced) spaceFirstChallenge(p)
     // a client probe reserves its peer ID now; without a spare one it waits for a NEW_CONNECTION_ID instead of spending its
     // validation period on challenges that cannot be sent (a server's path waits so at its first poll, [PacketBuilder])
     if (role == TlsRole.Client && p !== paths.active && dcidFor(p) == null) awaitPeerCid(p)
+}
+
+/**
+ * RFC 9000 section 8.2.1: "An endpoint SHOULD NOT probe a new path with packets containing a PATH_CHALLENGE frame more frequently
+ * than it would send an Initial packet." The first PATH_CHALLENGE of the validation [startValidation] just began on [p] leaves no
+ * sooner than a PTO after the latest one there, whatever began it (a switch, a probe, a resumed wait for an ID, a validation
+ * once more after one that timed out): until then it is not pending, and the repeat timer sends it at that time.
+ */
+private fun ConnectionCore.spaceFirstChallenge(p: Path) {
+    val last = p.lastChallengeAt
+    if (last == TimeMark.NEVER || now - last >= pto()) return
+    p.challengePending = false
+    p.nextChallengeAt = last + pto()
 }
 
 /**
@@ -1448,7 +1470,7 @@ internal fun ConnectionCore.onPathResponse(data: Long) {
             if (p.answeredUndersized(data)) {
                 // RFC 9000 section 8.2.1: the address is validated, the path MTU is not: "the endpoint MUST perform a second path
                 // validation by sending a PATH_CHALLENGE frame in a datagram of at least 1200 bytes" (as ngtcp2's UNDERSIZED entries)
-                startValidation(p)
+                startValidation(p, spaced = false)
                 return
             }
             if (p.handshakeCandidate) {
