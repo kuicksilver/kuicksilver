@@ -226,8 +226,16 @@ internal fun ConnectionCore.runDueTimers(now: TimeMark) {
         } else if (p.nextChallengeAt <=
             now
         ) {
-            p.challengePending = true
-            p.nextChallengeAt = now + nextChallengeDelay(p)
+            val last = p.lastChallengeAt
+            val pto = pto()
+            if (last != TimeMark.NEVER && now - last < pto) {
+                // section 8.2.1 with the PTO the connection has now, the one an Initial would wait: the timer was set with an
+                // earlier, smaller one (the active path changed, or its RTT grew), so the challenge waits for the rest of the gap
+                p.nextChallengeAt = last + pto
+            } else {
+                p.challengePending = true
+                p.nextChallengeAt = now + nextChallengeDelay(p)
+            }
         }
     } // RFC 9000 section 8.2.4
     // QuicEndpointConfig.maxConnectionLifetime: a transport close with NO_ERROR

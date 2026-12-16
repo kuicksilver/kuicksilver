@@ -359,6 +359,24 @@ class PathValidationOrderTest {
                     if (challenges < 3) violations += "$challenges PATH_CHALLENGEs, not 3 (section 8.2.4: multiple PTOs)"
                 }
             },
+            // 6b: as 6, the active path's PTO grows while the first PATH_CHALLENGE waits (RTT samples on the path the client moved
+            // to): the gap is the PTO when the challenge leaves, not the one at the validation's start
+            Row("6b as 6, the PTO grows before the first challenge leaves", listOf(timeout)) { s ->
+                val k = waitingK(s)
+                s.probePath(k.id, s.now)
+                k.lastChallengeAt = s.now
+                val x = leave(s, k, challengeOld = false)
+                giveId(s, 40)
+                Watch(s, k).apply {
+                    drive(100.milliseconds)
+                    if (challenges > 0) violations += "setup: a PATH_CHALLENGE before the PTO grew"
+                    val pto = s.pto()
+                    x.rtt.onSample(400.milliseconds, Duration.ZERO, true, 25.milliseconds) // its first sample: a PTO of 1.225 s
+                    if (s.pto() <= pto) violations += "setup: the PTO did not grow (${s.pto()}, was $pto)"
+                    drive(vt * 2)
+                    if (challenges < 3) violations += "$challenges PATH_CHALLENGEs, not 3"
+                }
+            },
             // 7 (rv-bound9 rvb9_noId): as 1, with no ID for k: nothing goes there, the validation fails for lack of an ID
             Row("7 left, no ID for k", listOf(noId)) { s ->
                 val k = waitingK(s)
