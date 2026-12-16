@@ -1538,8 +1538,8 @@
    "rfc": "RFC 9000",
    "title": "RFC 9000 — QUIC: A UDP-Based Multiplexed and Secure Transport",
    "counts": {
-    "done": 42,
-    "partial": 0,
+    "done": 41,
+    "partial": 1,
     "open": 0,
     "n-a": 0
    },
@@ -1729,7 +1729,7 @@
     {
      "anchor": "s14-dplpmtud-mtu-1200-minimum",
      "heading": "§14, RFC 8899 — DPLPMTUD, MTU 1200 minimum",
-     "status": "✅",
+     "status": "🔶",
      "since": "0.3.0",
      "summary": "Each path searches its MTU from 1200 bytes with PADDING probes and reacts to Packet Too Big."
     },
@@ -5327,7 +5327,7 @@
      "clause": "§14, §14.1, §14.3; RFC 8899 §5",
      "level": "MUST",
      "req": "Each path starts at 1200 bytes and searches its MTU with PADDING probes, and UDP datagrams are never fragmented at the IP layer, the DF bit being set where the platform allows.",
-     "status": "done",
+     "status": "partial",
      "since": "0.3.0",
      "code": [
       {
@@ -5976,7 +5976,7 @@
      "verify": [
       "interop"
      ],
-     "open": "none"
+     "open": "Apple before Darwin 24 (macOS 12 to 14, iOS 15 to 17), where IPV6_DONTFRAG is said not to cover v4-mapped traffic, is unverified (no such host), and so is whether a forged IPv4 Fragmentation Needed lowers what a DF socket may send there."
     },
     {
      "id": "r-13-4-ecn",

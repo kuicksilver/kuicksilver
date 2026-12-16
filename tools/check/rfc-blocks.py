@@ -11,6 +11,7 @@ every note that has blocks (a migrated note):
             a done requirement names code and tests, a partial one code; a duplicate id;
   section   every section with a Status: line has blocks and a **Summary.** paragraph, and its Status mark and since are
             what its blocks make (all done: ✅ since the latest; any partial, or done and open: 🔶; all open: ⬜; all n-a: ❌);
+            an **Open items.** paragraph that is not "None" needs a block whose open: is not none;
   code      a code path is a tracked file, and its symbol (each part of `A.b`) a name in that file;
   test      a test item names an existing test or test class (resolved as tools/check/rfc-tests.py resolves a span), in
             one file: a name more than one file declares is qualified by its package (stream.StreamStateTest.*);
@@ -117,6 +118,13 @@ def main(argv):
             s = by_line.get(line)
             if not s or not s.blocks:
                 continue
+            # an open item the prose keeps must be one a block says (the views would state "none")
+            oi = re.search(r"^\*\*Open items\.\*\*(.*?)(?=^\*\*[A-Z][^*]*\.\*\*|^#{2,} |\Z)", "\n".join(t for _, t in body), re.S | re.M)
+            prose_open = re.sub(r"<!--.*?-->", "", oi.group(1), flags=re.S).strip() if oi else ""
+            if prose_open and not re.match(r"none\b", prose_open, re.I) \
+                    and all(str(b.fields.get("open", "none")).strip().lower() == "none" for b in s.blocks):
+                findings.append(f"{note.path}:{line} | section | #{s.anchor}: its **Open items.** name an open item, but "
+                                "every block says open: none (make the block partial or open with that item)")
             _, _, prose, blocks = rt.check_section(idx, body)
             have = set(blocks)
             for name in dict.fromkeys(prose):

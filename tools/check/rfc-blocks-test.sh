@@ -79,6 +79,10 @@ grep -q '"kuicksilver-x/src/commonTest/kotlin/x/ATest.kt"' "$r/docs/spec/rfc-com
 rm -r "$r/kuicksilver-y"
 note ✅ "$(good)" '- `ATest.alpha`, `.negative_beta`'; regen
 expect 1 "negative: a test the prose names that no block lists" "| mapping | #s1: the prose names ATest.negative_beta"
+note ✅ "$(good)" $'- `ATest.alpha`\n\n**Open items.**\n\n- the 15 s timer is not run'; regen
+expect 1 "negative: a prose open item while every block says open: none" "its **Open items.** name an open item"
+note ✅ "$(good)" $'- `ATest.alpha`\n\n**Open items.** None.'; regen
+expect 0 "an Open items paragraph of None passes" "0 finding(s)"
 note 🔶 "$(good)"; regen
 expect 1 "negative: a Status line its blocks contradict" "Status 🔶 but its blocks make it ✅"
 { note ✅ "$(good)"; printf '\n## <a id="s2"></a>§2 — two\n\nStatus: ✅ since 0.3.0 · [summary](../rfc-compliance.md#x)\n' >> "$r/docs/spec/rfc/1.md"; }; regen
