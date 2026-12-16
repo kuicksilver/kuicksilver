@@ -153,10 +153,11 @@ for an `Alt-Svc` header, as browsers do. Off by default. The rules:
   resolution and the endpoints share twice the connect timeout (the call's), each endpoint at most one, or what is
   left when that is less (an endpoint is tried while anything is left; once nothing is, the rest are not), and the
   origin, tried after them, gets a full connect timeout for each setup. A call's connection setup takes at most
-  2 × connectTimeout for the records phase (the resolution within it) plus the origin's: 2 × for `Auto`'s TCP (one
-  repeat on a new connection), 2 × for `Preferred` and the hints (HTTP/3, then TCP), 4 × for `H3Only` (up to three
-  HTTP/3 connections and an ECH retry), none when every endpoint has `ech` (no origin to go to), and for WebTransport
-  one, then 10 s each for SETTINGS and the CONNECT's answer per connection tried. Later requests skip the endpoints
+  2 × connectTimeout for the records phase (the resolution within it) plus the origin's: up to 5 × for `Auto`'s TCP
+  (the first setup, two repeats of a request the server did not process, HTTP_1_1_REQUIRED, a 421), up to 5 × for
+  `H3Only` (up to three HTTP/3 connections, an ECH retry, a 421), up to 10 × for `Preferred` and the hints (HTTP/3 as
+  `H3Only`, then TCP as `Auto`), none when every endpoint has `ech` (no origin to go to), and for WebTransport one for
+  all its connections, then 10 s each for SETTINGS and the CONNECT's answer per try, up to five tries. Later requests skip the endpoints
   marked broken, below;
   `HttpTimeout`'s `requestTimeoutMillis`, when set (it has no default), bounds the whole call. A WebTransport session's setup has the same budget
   ([endpoint selection](../spec/endpoint-selection.md#budgets)). TLS and the request still name the origin, and the certificate is

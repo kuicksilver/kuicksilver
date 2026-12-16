@@ -853,10 +853,11 @@ public class KuicksilverEngineConfig : HttpClientEngineConfig() {
      * for a pool slot share it), per connection: without HTTPS records, an HTTP/3 race and its fallback each get it. With
      * `network { httpsRecords }` the records' resolution and their endpoints share twice this, each endpoint at most
      * this, or what is left when that is less, and the origin after them gets it again for each setup: at most twice
-     * this plus the origin's setups, twice for `Auto` and `Preferred` (a repeat on a new connection; HTTP/3, then TCP),
-     * four times for `H3Only` (up to three HTTP/3 connections and an ECH retry), none when every endpoint has `ech`, and
-     * once for a WebTransport session, whose SETTINGS and CONNECT then get ten seconds each (docs/spec/endpoint-selection.md,
-     * Budgets). `HttpTimeout`'s `requestTimeoutMillis`, when set (it has no default), bounds the whole call. A
+     * this plus the origin's setups: up to five for `Auto` (the first, two repeats of a request the server did not
+     * process, HTTP_1_1_REQUIRED, a 421) and for `H3Only` (up to three HTTP/3 connections, an ECH retry, a 421), up to ten
+     * for `Preferred` (HTTP/3, then TCP), none when every endpoint has `ech`, and one for all of a WebTransport session's
+     * connections, whose SETTINGS and CONNECT then get ten seconds each per try, up to five tries
+     * (docs/spec/endpoint-selection.md, Budgets). `HttpTimeout`'s `requestTimeoutMillis`, when set (it has no default), bounds the whole call. A
      * WebSocket over HTTP/1.1 is connecting until the server answers its opening handshake (RFC 6455 section 4.1): that
      * answer must arrive within the same timeout, else the WebSocket fails with `ConnectTimeoutException`.
      */

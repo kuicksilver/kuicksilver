@@ -67,14 +67,16 @@ the next endpoint only when it is idempotent and its body can be sent again, bef
 
   | Mode | O |
   |---|---|
-  | Auto, TCP to the origin | ct per HTTP/1.1 or HTTP/2 setup: one, and one more for its repeat on a new connection (a stale pooled connection, HTTP_1_1_REQUIRED, a 417 to `Expect: 100-continue`): 2 × ct |
-  | Preferred, the hints | ct for HTTP/3 (the request not sent), then ct for the fallback to TCP: 2 × ct |
-  | H3Only | ct for each HTTP/3 connection, up to three (a new one after each request the server did not process), and one more for the ECH retry: 4 × ct |
+  | Auto, TCP to the origin | ct per HTTP/1.1 or HTTP/2 setup: the first; two more after a request the server did not process or a connection lost before the request's stream (RFC 9113 section 8.7, each on a new connection); one for HTTP_1_1_REQUIRED (over HTTP/1.1); one for a 421 on a coalesced connection (a connection of its own): up to 5 × ct. The retry after a stale pooled connection replaces a setup the pooled connection saved |
+  | Preferred, the hints | HTTP/3 to the origin as H3Only (up to 5 × ct, the request not sent), then the fallback to TCP with Auto's setups (up to 5 × ct): up to 10 × ct |
+  | H3Only | ct for each HTTP/3 connection: up to three (a new one after each request the server did not process), one more for the ECH retry and one for a 421 (a connection of its own): up to 5 × ct |
   | SVCB-reliant (all `ech`), any mode | none: there is no origin, so the call takes at most 2 × ct |
-  | WebTransport | ct for the connection, then 10 s for the server's SETTINGS and 10 s for its answer to the CONNECT: ct + 20 s for one try; the session tries another connection up to two times after a refusal the server did not process and up to two after a connection that ended as the session joined it, each with up to 20 s more (its connections share the one ct); an SVCB-reliant session, which has no origin, adds the same waits to the 2 × ct of the phase instead |
+  | WebTransport | one ct for all its connections (the session's deadline: the main one, an extra one, a new one after one that ended), then 10 s for the server's SETTINGS and 10 s for its answer to the CONNECT per try; up to five tries (the first, two after a refusal the server did not process, two after a connection that ended as the session joined it): up to ct + 100 s; an SVCB-reliant session, which has no origin, adds the same waits to the 2 × ct of the phase instead |
 
   TLS is inside each ct. A call through a proxy takes no records path: O alone. Every repeat counts in
-  `ProtocolDiagnostics.attempts`, and at most one request that went out is repeated per call (RFC 9110 section 9.2.2).
+  `ProtocolDiagnostics.attempts` (each layer's through one helper, `countRepeat`), and at most one request that went out
+  is repeated per call, in every layer (RFC 9110 section 9.2.2, `claimSentRepeat`); the repeats of a request the server
+  did not process (RFC 9113 section 8.7, RFC 9114 section 4.1.1) and of a 421 are bounded by the counts above instead.
   HTTP/3 and TCP racing inside one attempt share that attempt's budget. `HttpTimeout`'s `requestTimeoutMillis`, when
   set, bounds the whole call. Its default is no limit.
 - **WebSocket SETTINGS**: the wait for SETTINGS on a QUIC-only endpoint is bounded by what the attempt's ct has left,

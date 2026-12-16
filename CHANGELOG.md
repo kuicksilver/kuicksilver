@@ -618,8 +618,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   and races HTTP/3 to the origin only once every endpoint failed. The records' resolution and the endpoints share
   twice `connectTimeout`, each endpoint at most one, and the origin after them gets one of its own (RFC 9460 section
   3), for a request and a WebTransport session alike: at most twice `connectTimeout` plus the origin's setups, which
-  depend on the mode (twice for `Auto` and `Preferred`, four times for `H3Only`, none for an SVCB-reliant origin, and
-  once plus ten seconds each for SETTINGS and the CONNECT for WebTransport; endpoint selection, Budgets).
+  depend on the mode (up to five times for `Auto` and `H3Only`, ten for `Preferred`, none for an SVCB-reliant origin,
+  and once for all of a WebTransport session's connections plus ten seconds each for SETTINGS and the CONNECT per try;
+  endpoint selection, Budgets).
 - Ktor client: through the origin's HTTPS records, a request that went out over HTTP/3 and lost its connection before
   the response is sent to the next endpoint at most once per call, and only when it is idempotent with a body that can
   be sent again (RFC 9110 section 9.2.2: "A client SHOULD NOT automatically retry a failed automatic retry"). A second
