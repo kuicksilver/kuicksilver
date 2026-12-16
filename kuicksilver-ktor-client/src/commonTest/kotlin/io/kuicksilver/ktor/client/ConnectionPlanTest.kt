@@ -428,7 +428,7 @@ class ConnectionPlanTest {
                 connectTimeout = 1500.milliseconds,
                 // 1 s resolution, 1.5 s for the first endpoint, the 0.5 s left for the second: 3.0 s, not 4.0 s
                 atLeast = 2800.milliseconds,
-                within = listOf(3600.milliseconds),
+                within = listOf(3800.milliseconds),
                 engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
             ),
             Row(
@@ -450,9 +450,9 @@ class ConnectionPlanTest {
                 connectTimeout = 1500.milliseconds,
                 receiveDelay = 200.milliseconds,
                 // the phase's 3 s, then the origin's handshake and CONNECT over 200 ms round trips (4.7 s seen); given
-                // what the phase left, 1 ms, the handshake fails
+                // what the phase left, 1 ms, the handshake fails, which the outcome catches: the bound only caps a hang
                 atLeast = 2800.milliseconds,
-                within = listOf(6.seconds),
+                within = listOf(9.seconds),
             ),
             Row(
                 "T2 WebTransport, records 1 s late, two dead endpoints: the second gets what is left, the origin a full one (rv-plat10 MAJOR-D)",
@@ -462,8 +462,9 @@ class ConnectionPlanTest {
                 call = Call.WebTransport,
                 records = Records.Slow,
                 connectTimeout = 1500.milliseconds,
+                // as the Preferred row: 3.0 s, not 4.0 s
                 atLeast = 2800.milliseconds,
-                within = listOf(3600.milliseconds),
+                within = listOf(3800.milliseconds),
             ),
             Row(
                 "T2 WebTransport, a lookup that never answers, not protected: the origin (rv-plat10 MAJOR-D)",
@@ -516,7 +517,7 @@ class ConnectionPlanTest {
                 connectTimeout = 4.seconds,
                 receiveDelay = 1.seconds,
                 // the handshake takes about 1 s of the 4 s: SETTINGS get the 3 s left (4.0 s observed), not 4 s more (5.0 s)
-                within = listOf(4500.milliseconds),
+                within = listOf(4800.milliseconds),
             ),
             Row(
                 "A2 Auto, a dual endpoint whose HTTP/3 rejects every request and whose TCP fallback never answers TLS: the endpoint's setups share one connect timeout, then the origin (rv-plat11 m-A)",

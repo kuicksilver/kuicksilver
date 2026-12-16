@@ -25,6 +25,10 @@ fails it, or, where the test expects the timeout (`assertFailsWith<TimeoutCancel
 event having had its time. From 2 s on it bounds a wait and is no measurement. Not a site: a timeout that only makes a
 timeout (`withTimeout(1) { awaitCancellation() }`), and one on virtual time, which is one in a function that calls
 `runTest` and names no `Dispatchers.`, or in a function of `TestScope` (a receiver or a parameter).
+A table row is a site too, in a file that reads a real clock: a call `Row("<id>", ...)` whose named argument `within`
+holds duration literals (`within = listOf(null, 1500.milliseconds)`: each an upper bound `<` on a call's time) or
+`atLeast` one (a lower bound `>=`); its function is `row <id>`, the row's first argument, and a row with both is a
+two-sided window (ConnectionPlanTest's rows, which its runRow asserts).
 Verdicts:
   separated  the numbers are checked: good and bad on either side of the bound, at least twice apart, with at least 1 s
              between the bound and each of them. Not for an upper bound below 2 s, nor for one side of a two-sided window
@@ -143,6 +147,31 @@ def timeout_sites(code, bodies, consts):
     return out
 
 
+ROW = re.compile(r"(?<![\w$.])Row\s*\(")
+ROW_BOUND = re.compile(r"(?<![\w$])(within|atLeast)\s*=\s*")
+ROW_ID = re.compile(r'\s*"((?:[^"\\]|\\.)*)"')
+
+
+def row_sites(code, text):
+    """[(line, "row <id>", op, bound ms, two-sided)] of the table rows (see the module's text)."""
+    out = []
+    for m in ROW.finditer(code):
+        end = ks._skip_group(code, m.end() - 1)
+        rid = ROW_ID.match(text, m.end())
+        if not rid:
+            continue
+        found = []
+        for a in ROW_BOUND.finditer(code, m.end(), end - 1):
+            arg = first_argument(code, a.end(), end - 1)
+            op = "<" if a.group(1) == "within" else ">="
+            for c in re.finditer(LIT, arg):
+                found.append((a.end() + c.start(), op, float(c.group(1).replace("_", "")) * UNIT_MS[c.group(2)]))
+        two = {op[0] for _, op, _ in found} == {"<", ">"}
+        for pos, op, ms in found:
+            out.append((code.count("\n", 0, pos) + 1, "row " + rid.group(1), op, ms, two))
+    return out
+
+
 def sites_of(text):
     """[(line, function, op, bound ms, two-sided)] of one Kotlin test source."""
     code = ks.blank(text)
@@ -151,6 +180,7 @@ def sites_of(text):
     out = timeout_sites(code, bodies, consts)
     if not CLOCK.search(VIRTUAL.sub(" ", code)):
         return out
+    out += row_sites(code, text)
     for m in ASSERT.finditer(code):
         end = ks._skip_group(code, m.end() - 1)
         cond = code[m.end():end - 1]
