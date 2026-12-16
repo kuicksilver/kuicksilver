@@ -402,6 +402,21 @@ if ! PATH="$hs/bin:$PATH" bash "$hs/tools/interop/h2spec.sh" --no-build linux-x6
   pass "negative: h2spec.sh without its image leaves a fresh manifest and no old report"
 else fail "negative: h2spec.sh without its image leaves a fresh manifest and no old report"; fi
 
+# the excerpt of a failed cell: paths of every runner and host form, token-shaped strings and colour escapes removed
+python3 -I - tools/docs/verify.py "$tmp/excerpt.txt" <<'EOF' && pass "excerpt: paths, tokens and colour escapes removed" || fail "excerpt sanitizer"
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("v", sys.argv[1]); v = importlib.util.module_from_spec(spec)
+sys.dont_write_bytecode = True; spec.loader.exec_module(v)
+tok = "gh" + "p_" + "A1b2" * 9   # built here: no token-shaped string in the repository
+lines = ["/__w/kuicksilver/kuicksilver/build/x failed", "cache /mnt/data/y", "srv /srv/www/z", "mac /Volumes/Disk/w",
+         "home ~/work/a", "env $HOME/b and ${HOME}/c", "win %USERPROFILE%\\d", "push with " + tok,
+         "pat github_" + "pat_" + "Z9" * 15, "Authorization: Bearer abcdefghijklmnop.qrs", "\x1b[31mred\x1b[0m done"]
+open(sys.argv[2], "w").write("\n".join(lines) + "\n")
+e = v._excerpt(sys.argv[2])
+for bad in ("__w", "/mnt", "/srv", "Volumes", "~/", "$HOME", "${HOME}", "USERPROFILE", tok, "Z9Z9", "abcdefghijklmnop", "\x1b"):
+    assert bad not in e, (bad, e)
+assert e.count("<path>") == 8 and e.count("<token>") == 3 and "red done" in e, e
+EOF
 # the development snapshot (/dev/): the same data and rules, a banner with the commit and date on every page in every
 # language, the canonical and hreflang URLs under /dev/, and keep renders a kept dev page as dev again
 dv="$tmp/devsite"; mkdir -p "$dv/dev/guide" "$dv/dev/api"; echo '<html></html>' | tee "$dv/index.html" "$dv/dev/guide/index.html" > "$dv/dev/api/index.html"

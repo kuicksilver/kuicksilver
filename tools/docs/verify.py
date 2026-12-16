@@ -168,7 +168,11 @@ def _module(path):
 
 RERUN = re.compile(r"-rerun(\d*)-")   # run-local.sh: <peer>-<role>-rerun[N]-<case>.json, a cell run again
 # what a log excerpt published on the site never shows: home, temporary and runner paths, and anything after them
-_PATHS = re.compile(r"(?:/home|/Users|/root|/tmp|/private|/var|/opt|/runner|/github|[A-Za-z]:\\)[^\s'\"]*")
+_PATHS = re.compile(r"(?:/home|/Users|/root|/tmp|/private|/var|/opt|/runner|/github|/__w|/mnt|/srv|/Volumes|/media"
+                    r"|~/|\$HOME\b|\$\{HOME\}|%USERPROFILE%|[A-Za-z]:\\)[^\s'\"]*")
+# token-shaped strings a log could echo (GitHub tokens, an Authorization header), and terminal colour escapes
+_TOKENS = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})|(?i:\b(?:bearer|token|basic)\s+)[A-Za-z0-9._~+/=-]{12,}")
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07")
 EXCERPT_LINES, EXCERPT_CHARS = 20, 1500
 
 
@@ -191,8 +195,8 @@ def _excerpt(path):
         lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
     except OSError:
         return ""
-    text = "\n".join(line.rstrip() for line in lines[-EXCERPT_LINES:])
-    text = _PATHS.sub("<path>", text)
+    text = "\n".join(_ANSI.sub("", line).rstrip() for line in lines[-EXCERPT_LINES:])
+    text = _PATHS.sub("<path>", _TOKENS.sub("<token>", text))
     return text[-EXCERPT_CHARS:]
 
 
