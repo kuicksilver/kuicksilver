@@ -626,6 +626,18 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   such failure, at a later endpoint or in HTTP/3's fallback to TCP at the origin, is the call's. Before, a GET reached
   every endpoint and then the origin, up to 33 sends of a request each server may have processed. The repeat counts in
   `ProtocolDiagnostics.attempts` and emits the `retry` event.
+- Ktor client: at a dual endpoint of the HTTPS records, a request whose HTTP/3 was refused and whose fallback to TCP
+  could not connect goes on to the next endpoint and then the origin (RFC 9460 section 3), as when the race's own TCP
+  side fails. Before, the fallback's connect failure was the call's, although the request had not been sent.
+- Ktor client: with `network { httpsRecords }`, an endpoint's attempt has one deadline for all its setups, ct or what
+  is left of the records phase: its HTTP/3 race, the fallback to TCP and the repeats on a new connection, where each
+  got a connect timeout of its own before. The resolution waits within the phase and at most the call's connect
+  timeout (`HttpTimeout`'s `connectTimeoutMillis`), not the engine's: a call with 1 s and an engine with 6 s waited
+  6 s for a lookup that never answered. An endpoint whose setup timed out with less than ct left is no longer marked
+  broken: the timeout is the budget's (RFC 7838 section 2.4). A call that joins another call's setup under way gets
+  its own budget instead of failing with what the other's cap left (a `connect_timeout=1 ms` failure).
+- Ktor client: an HTTP/2 connection that does not send its SETTINGS preface in time fails the call with the call's
+  own connect timeout in its message, not the value the connection was opened with by an earlier call.
 - Ktor client: a WebSocket through an HTTPS record's endpoint that it can reach over QUIC alone (`H3Only`, or a
   `no-default-alpn` `alpn=h3` record in any mode) opens that endpoint's QUIC connection and goes over HTTP/3 when its
   SETTINGS allow Extended CONNECT (RFC 9220); an endpoint whose SETTINGS do not is followed by the next one (RFC 9460
