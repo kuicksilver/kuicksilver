@@ -38,7 +38,7 @@ the next endpoint only when it is idempotent and its body can be sent again, bef
 | RR, request not processed | H3_REQUEST_REJECTED, or a stream refused before processing, after the pool's repeats (RFC 9114 section 4.1.1) | next | never |
 | GA, graceful close | GOAWAY, then H3_NO_ERROR, while the request waits (RFC 9114 section 5.2) | next | never |
 | SR, stream-level error | one stream's reset, a malformed message (`Http3Exception.Protocol` with a stream id) | next | never |
-| HS, connection failure | a handshake that fails or times out, a transport or connection-level HTTP/3 error, a stall | next | yes, see the table |
+| HS, connection failure | a handshake that fails or times out, a transport or connection-level HTTP/3 error, a stall | next | yes, see the table; never for a timeout under a capped budget (the endpoint got what was left of the records phase, less than ct: the timeout is the budget's, RFC 7838 section 2.4) |
 | XC, no Extended CONNECT | a WebSocket's endpoint whose SETTINGS do not allow it, or none came within the budget, or the connection closed first (RFC 9220 section 3) | next | never |
 | TN, TargetName unresolved | the endpoint's name gave no address | next | never |
 | CC, client certificate refused | `certificate_required` or `bad_certificate`, in the handshake or after this side's handshake completed (`H3FailureFacts.refusedUnconfirmed`) | the call fails with it; no next endpoint, no origin | never |

@@ -1404,6 +1404,8 @@ internal class KuicksilverEngine(
         setupFailures: Boolean = false,
     ): HttpResponseData {
         racedHeadersForTest?.invoke(extraHeaders)
+        // read now: the lost setup's settlement runs after this attempt's budget left the request
+        val capped = data.budgetCapped()
         val origin = originKey(data.url)
         val alt = "${t.host}:${t.port}"
         val (broken, confirmed, rtt) =
@@ -1437,7 +1439,7 @@ internal class KuicksilverEngine(
             } catch (e: CancellationException) {
                 // the call was cancelled while its setups ran: the QUIC one goes on without it, so its outcome still has
                 // an owner (it confirms QUIC or marks the alternative, as after a lost race) and close() can end it
-                settleLostQuic(h3Attempt, network, origin, alt)
+                settleLostQuic(h3Attempt, network, origin, alt, capped)
                 throw e
             } catch (e: Throwable) {
                 // both setups failed: the TCP failure is the call's, HTTP/3's is in it (suppressed) and in the diagnostics
@@ -1449,7 +1451,7 @@ internal class KuicksilverEngine(
                     d.fallback = classifyH3Failure(h3Failure)
                 }
                 if (!setupFailures) throw e
-                settleLostQuic(h3Attempt, network, origin, alt) // both failed: QUIC's failure still marks the endpoint broken
+                settleLostQuic(h3Attempt, network, origin, alt, capped) // both failed: QUIC's failure still marks the endpoint broken
                 throw EndpointUnreachable(e)
             }
         // the TCP side is HTTP/2 when the server picked h2 in ALPN
@@ -1490,7 +1492,7 @@ internal class KuicksilverEngine(
             }
 
             Protocol.H1 -> {
-                settleLostQuic(h3Attempt, network, origin, alt)
+                settleLostQuic(h3Attempt, network, origin, alt, capped)
                 val lost = result.value as? H1Pool.LostBeforeRequest
                 if (lost != null) {
                     // the TCP setup completed and won; its new HTTP/2 connection was refused before it took the request
@@ -1544,6 +1546,8 @@ internal class KuicksilverEngine(
         network: String?,
         origin: String,
         alt: String,
+        // the setup ran under a capped budget (ConnectBudget.capped): its timeout marks nothing
+        capped: Boolean,
     ) {
         keepLostSetup(h3Attempt)
         // started now, while the call is still in flight (the scope takes it), not when the setup ends: by then the engine
@@ -1570,7 +1574,9 @@ internal class KuicksilverEngine(
                                     .quic.stats.smoothedRtt,
                             )
                             null
-                        } else if (outcome !is CancellationException && !isTransientRefusal(outcome) && !resumptionOnly(outcome)) {
+                        } else if (outcome !is CancellationException && !isTransientRefusal(outcome) && !resumptionOnly(outcome) &&
+                            !(capped && outcome.isSetupTimeout())
+                        ) {
                             // a refusal (CONNECTION_REFUSED) is no failure of the alternative: the next call tries it again
                             val reason = classifyH3Failure(outcome) ?: FallbackReason.Other
                             markBrokenLocked(origin, alt, reason)
@@ -2279,7 +2285,10 @@ internal class KuicksilverEngine(
                 // the server's refusal of this client's credentials is the call's answer, as over TCP (openOrUnreachable)
                 if (e.isCredentialRefusal()) throw e
                 // a connection that could not be set up, as a race's HTTP/3 side that never sent its request
-                throw EndpointUnreachable(e, marks = marksAlternativeBroken(H3NotSent(e)) && !resumptionOnly(e))
+                throw EndpointUnreachable(
+                    e,
+                    marks = marksAlternativeBroken(H3NotSent(e)) && !resumptionOnly(e) && !data.timedOutUnderCap(e),
+                )
             }
         if (existing == null) h3AloneHandshakeDoneForTest?.invoke()
         if (existing == null) altSvcLock.withLock { recordQuicWorking(network, origin, alt, conn) }
@@ -2332,7 +2341,7 @@ internal class KuicksilverEngine(
         data: HttpRequestData,
     ): Boolean =
         marksAlternativeBroken(failure) && cause !is QuicStalledException && !resumptionOnly(cause) &&
-            !data.attributes.contains(H3ClosedAfterGoAwayKey)
+            !data.attributes.contains(H3ClosedAfterGoAwayKey) && !data.timedOutUnderCap(cause)
 
     /**
      * Whether the peer's SETTINGS on [conn] allow Extended CONNECT, waited for within [left] (what the connect timeout has
@@ -2581,7 +2590,7 @@ internal class KuicksilverEngine(
         // a connection the server closed with H3_NO_ERROR after its GOAWAY ended in order (RFC 9114 section 5.2): the alternative works;
         // a stall marked it already (markStalled)
         if (marksAlternativeBroken(h3Failure) && cause !is QuicStalledException && !resumptionOnly(cause) &&
-            !data.attributes.contains(H3ClosedAfterGoAwayKey)
+            !data.attributes.contains(H3ClosedAfterGoAwayKey) && !data.timedOutUnderCap(cause)
         ) {
             val origin = originKey(data.url)
             val alt = "${target.host}:${target.port}"

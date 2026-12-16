@@ -502,6 +502,42 @@ class ConnectionPlanTest {
                 within = listOf(2200.milliseconds),
             ),
             Row(
+                "P2 Preferred, records 1 s late, a dead endpoint, then a live one over a 600 ms round trip: its handshake cut short by the phase's remainder marks nothing (rv-plat11 MAJOR-3)",
+                Http3Discovery.Preferred,
+                listOf(Endpoint("ep1.test", Ep.Dead), Endpoint("ep2.test", Ep.Live)),
+                listOf(Outcome.Served(null, viaRecord = false)),
+                records = Records.Slow,
+                connectTimeout = 1500.milliseconds,
+                receiveDelay = 600.milliseconds,
+                // ep2 gets the 0.5 s left, less than its handshake: a timeout under the cap (RFC 7838 section 2.4)
+                unmarked = listOf("ep2.test"),
+                marked = mapOf("ep1.test" to 0),
+            ),
+            Row(
+                "H3 H3Only, records 1 s late, a dead endpoint, then a live one over a 600 ms round trip: its handshake cut short by the phase's remainder marks nothing (rv-plat11 MAJOR-3)",
+                Http3Discovery.H3Only,
+                listOf(Endpoint("ep1.test", Ep.Dead), Endpoint("ep2.test", Ep.Live)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = false)),
+                records = Records.Slow,
+                connectTimeout = 1500.milliseconds,
+                receiveDelay = 600.milliseconds,
+                // ep2 gets the 0.5 s left, less than its handshake: a timeout under the cap (RFC 7838 section 2.4)
+                unmarked = listOf("ep2.test"),
+                marked = mapOf("ep1.test" to 0),
+            ),
+            Row(
+                "A2 Auto, ep2 dual, records 1 s late, a dead endpoint, then a live one over a 600 ms round trip: its handshake cut short by the phase's remainder marks nothing (rv-plat11 MAJOR-3)",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep1.test", Ep.Dead), Endpoint("ep2.test", Ep.Live, listOf("h3", "h2"), quicOnly = false)),
+                listOf(Outcome.Served(null)),
+                records = Records.Slow,
+                connectTimeout = 1500.milliseconds,
+                receiveDelay = 600.milliseconds,
+                // ep2 gets the 0.5 s left, less than its handshake: a timeout under the cap (RFC 7838 section 2.4)
+                unmarked = listOf("ep2.test"),
+                marked = mapOf("ep1.test" to 0),
+            ),
+            Row(
                 "R1 a lookup that never answers, not protected: the origin within its connect timeout",
                 Http3Discovery.Preferred,
                 emptyList(),

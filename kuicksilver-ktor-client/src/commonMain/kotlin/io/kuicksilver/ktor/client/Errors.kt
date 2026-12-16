@@ -100,6 +100,20 @@ internal val ConnectBudgetKey: io.ktor.util.AttributeKey<ConnectBudget> =
 internal fun HttpRequestData.budgetCapped(): Boolean = attributes.getOrNull(ConnectBudgetKey)?.capped == true
 
 /**
+ * Whether [this] failure says only that a setup ran out of time: the connect timeout ([io.ktor.client.network.sockets.ConnectTimeoutException]),
+ * or QUIC's handshake timeout, anywhere in its causes. Under a [ConnectBudget.capped] budget such a failure is the
+ * budget's, not the endpoint's, and marks nothing (RFC 7838 section 2.4).
+ */
+internal fun Throwable.isSetupTimeout(): Boolean =
+    generateSequence(this) { it.cause }.any {
+        it is io.ktor.client.network.sockets.ConnectTimeoutException ||
+            (it is io.kuicksilver.quic.QuicException.ConnectionLost.Timeout && it.kind == io.kuicksilver.quic.TimeoutKind.Handshake)
+    }
+
+/** Whether [failure] ran under a capped budget ([budgetCapped]) and is only its timeout ([isSetupTimeout]): no broken mark. */
+internal fun HttpRequestData.timedOutUnderCap(failure: Throwable): Boolean = budgetCapped() && failure.isSetupTimeout()
+
+/**
  * Ktor's `ConnectTimeoutException` for [this] request, naming [millis], the connect timeout the engine applied
  * ([connectTimeoutMillis]). Ktor's own `ConnectTimeoutException(request, cause)` reads `HttpTimeout`'s alone, so with only
  * the engine's `connectTimeout` set its message said `connect_timeout=unknown ms`. The message is Ktor's form, [what]
