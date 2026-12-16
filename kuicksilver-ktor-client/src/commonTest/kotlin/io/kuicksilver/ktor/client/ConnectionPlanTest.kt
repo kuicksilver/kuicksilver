@@ -76,6 +76,9 @@ class ConnectionPlanTest {
         /** An address nothing answers on for the name's first lookup, the origin's server after that. */
         DeadOnce,
 
+        /** A bare QUIC server with h3 that completes the handshake, then sends nothing and keeps the connection open. */
+        Silent,
+
         /** An HTTP/3 server that answers each request with GOAWAY and then closes with H3_NO_ERROR (RFC 9114 section 5.2). */
         GoAwayClose,
     }
@@ -131,6 +134,8 @@ class ConnectionPlanTest {
         /** The origin's name resolves to no address. */
         val originDead: Boolean = false,
         val connectTimeout: Duration = 3.seconds,
+        /** Every datagram the client receives over QUIC is held this long (a longer round trip). */
+        val receiveDelay: Duration = Duration.ZERO,
         /** The longest each call may take; one per call, the last for every later one (null: no bound). */
         val within: List<Duration?> = listOf(null),
         /** How long a call takes at least, the first one (null: no bound). */
@@ -413,6 +418,17 @@ class ConnectionPlanTest {
                 unmarked = listOf("noconnect.test"),
             ),
             Row(
+                "W2 Auto WebSocket, a slow handshake and no SETTINGS: the wait ends with the attempt's connect timeout (rv-plat10 n3)",
+                Http3Discovery.Auto,
+                listOf(Endpoint("silent.test", Ep.Silent)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_1_1)),
+                call = Call.WebSocket,
+                connectTimeout = 4.seconds,
+                receiveDelay = 1.seconds,
+                // the handshake takes about 1 s of the 4 s: SETTINGS get the 3 s left (4.0 s observed), not 4 s more (5.0 s)
+                within = listOf(4500.milliseconds),
+            ),
+            Row(
                 "R1 a lookup that never answers, not protected: the origin within its connect timeout",
                 Http3Discovery.Preferred,
                 emptyList(),
@@ -468,6 +484,13 @@ class ConnectionPlanTest {
                         Ep.Rejects -> {
                             val q = quicServer("h3")
                             serving.launch { rejectEveryRequest(q) }
+                            extras += { q.close() }
+                            q.localAddress.port
+                        }
+
+                        Ep.Silent -> {
+                            val q = quicServer("h3")
+                            serving.launch { holdEveryConnection(q) }
                             extras += { q.close() }
                             q.localAddress.port
                         }
@@ -528,6 +551,10 @@ class ConnectionPlanTest {
                     }
                 }
                 connectTimeout = row.connectTimeout
+                if (row.receiveDelay.isPositive()) {
+                    val ios = FaultyIos().apply { delayReceived(row.receiveDelay) }
+                    http3 { endpointIoForTest = { local -> ios.open(local) } }
+                }
                 network {
                     httpsRecords =
                         when (row.records) {
@@ -691,6 +718,13 @@ class ConnectionPlanTest {
                     }
                 }
             }
+        }
+
+    /** Accepts [q]'s connections and holds them open, sending nothing: no SETTINGS ever come. */
+    private suspend fun holdEveryConnection(q: QuicEndpoint) =
+        coroutineScope {
+            val held = ArrayList<io.kuicksilver.quic.QuicConnection>()
+            while (true) held += q.accept()
         }
 
     /** Resets every request stream on [q]'s connections with H3_REQUEST_REJECTED: nothing was processed. */
