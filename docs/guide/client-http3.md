@@ -150,10 +150,14 @@ for an `Alt-Svc` header, as browsers do. Off by default. The rules:
   call (RFC 9110 section 9.2.2: a failed automatic retry is not retried): a second such failure, at an endpoint or in
   HTTP/3's fallback to TCP at the origin, is the call's, and the repeat counts in `ProtocolDiagnostics.attempts` and
   emits `retry`. The records'
-  resolution and the endpoints share twice the connect timeout, each endpoint at most one (an endpoint that would get
-  less than that once the budget is spent is not tried), and the origin, tried after them, gets one of its own: a
-  request whose endpoints never answer is served or fails within about three connect timeouts (two when every endpoint
-  has `ech`, as it has no origin to go to), and later requests skip the endpoints marked broken, below;
+  resolution and the endpoints share twice the connect timeout (the call's), each endpoint at most one, or what is
+  left when that is less (an endpoint is tried while anything is left; once nothing is, the rest are not), and the
+  origin, tried after them, gets a full connect timeout for each setup. A call's connection setup takes at most
+  2 × connectTimeout for the records phase (the resolution within it) plus the origin's: 2 × for `Auto`'s TCP (one
+  repeat on a new connection), 2 × for `Preferred` and the hints (HTTP/3, then TCP), 4 × for `H3Only` (up to three
+  HTTP/3 connections and an ECH retry), none when every endpoint has `ech` (no origin to go to), and for WebTransport
+  one, then 10 s each for SETTINGS and the CONNECT's answer per connection tried. Later requests skip the endpoints
+  marked broken, below;
   `HttpTimeout`'s `requestTimeoutMillis`, when set (it has no default), bounds the whole call. A WebTransport session's setup has the same budget
   ([endpoint selection](../spec/endpoint-selection.md#budgets)). TLS and the request still name the origin, and the certificate is
   checked against the origin's name whatever the record says; a QUIC endpoint that fails while its TCP side works is

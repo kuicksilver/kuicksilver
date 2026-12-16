@@ -46,23 +46,38 @@ the next endpoint only when it is idempotent and its body can be sent again, bef
 ## Budgets
 
 - **Records phase**: the HTTPS resolution and every endpoint attempt share one deadline, 2 × ct from the start of the
-  resolution. Each endpoint gets at most ct, or what is left. When nothing is left, the remaining endpoints are not
-  tried.
+  resolution, ct being the call's connect timeout (`HttpTimeout`'s `connectTimeoutMillis`, else the engine's; a WebTransport
+  session's is the engine's). Each
+  endpoint's attempt gets ct, or what is left of the phase when that is less, all its setups included (an HTTP/3 race
+  and its TCP fallback, a repeat on a new connection, a call that joins a setup already under way). An endpoint is
+  tried whenever anything is left; when nothing is, the remaining endpoints are not tried.
 - **Resolution**:
   - It waits while the origin's addresses resolve, then at most `httpsRecordWait` (50 ms) longer (RFC 9460 section 5.1).
-  - With ECH from the records, or a protected source, it waits for the HTTPS answer itself, up to ct (RFC 9848
-    section 5.3).
+  - With ECH from the records, or a protected source, it waits for the HTTPS answer itself (RFC 9848 section 5.3).
+  - Every wait of the resolution is at most ct and inside the records phase: R ≤ ct.
   - An answer that does not come within that wait counts as no records over a non-protected source (section 3), and as
     a failure over a protected one (section 3.1).
-- **Origin**: the non-SVCB connection to the origin, after the records phase, always gets its own full ct (section 3:
-  "the client now attempts to use non-SVCB connection modes").
-- **Worst case**: a call's connect phase takes at most about 3 × ct, the records phase plus the origin. For an
-  SVCB-reliant call, which has no origin, it is 2 × ct. HTTP/3 and TCP racing inside one attempt share that attempt's
-  budget. `HttpTimeout`'s `requestTimeoutMillis`, when set, bounds the whole call. Its default is no limit.
+- **Origin**: the non-SVCB connection to the origin, after the records phase, always gets its own full ct for each
+  setup (section 3: "the client now attempts to use non-SVCB connection modes").
+- **Worst case**: a call's connection setup takes at most max(R, 2 × ct) + O. R is inside the records phase, so the
+  first term is 2 × ct; without records it is 0. O is the origin's, by mode:
+
+  | Mode | O |
+  |---|---|
+  | Auto, TCP to the origin | ct per HTTP/1.1 or HTTP/2 setup: one, and one more for its repeat on a new connection (a stale pooled connection, HTTP_1_1_REQUIRED, a 417 to `Expect: 100-continue`): 2 × ct |
+  | Preferred, the hints | ct for HTTP/3 (the request not sent), then ct for the fallback to TCP: 2 × ct |
+  | H3Only | ct for each HTTP/3 connection, up to three (a new one after each request the server did not process), and one more for the ECH retry: 4 × ct |
+  | SVCB-reliant (all `ech`), any mode | none: there is no origin, so the call takes at most 2 × ct |
+  | WebTransport | ct for the connection, then 10 s for the server's SETTINGS and 10 s for its answer to the CONNECT: ct + 20 s for one try; the session tries another connection up to two times after a refusal the server did not process and up to two after a connection that ended as the session joined it, each with up to 20 s more (its connections share the one ct); an SVCB-reliant session, which has no origin, adds the same waits to the 2 × ct of the phase instead |
+
+  TLS is inside each ct. A call through a proxy takes no records path: O alone. Every repeat counts in
+  `ProtocolDiagnostics.attempts`, and at most one request that went out is repeated per call (RFC 9110 section 9.2.2).
+  HTTP/3 and TCP racing inside one attempt share that attempt's budget. `HttpTimeout`'s `requestTimeoutMillis`, when
+  set, bounds the whole call. Its default is no limit.
 - **WebSocket SETTINGS**: the wait for SETTINGS on a QUIC-only endpoint is bounded by what the attempt's ct has left,
   and by the connection's end.
 - **WebTransport**: the same records phase and origin budget. After the connection, the server's SETTINGS and its answer
-  to the CONNECT get 10 s each.
+  to the CONNECT get 10 s each (the WebTransport row of the worst case).
 
 ## The table
 

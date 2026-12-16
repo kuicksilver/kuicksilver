@@ -852,8 +852,11 @@ public class KuicksilverEngineConfig : HttpClientEngineConfig() {
      * Connect timeout when `HttpTimeout` sets none (TCP + TLS, or the QUIC handshake; the name resolution and the wait
      * for a pool slot share it), per connection: an HTTP/3 race and its fallback each get it. With
      * `network { httpsRecords }` the records' resolution and their endpoints share twice this, each endpoint at most
-     * this, and the origin after them gets it again: at most about three times in all, for a request and a WebTransport
-     * session alike, and `HttpTimeout`'s `requestTimeoutMillis`, when set (it has no default), bounds the whole call. A
+     * this, or what is left when that is less, and the origin after them gets it again for each setup: at most twice
+     * this plus the origin's setups, twice for `Auto` and `Preferred` (a repeat on a new connection; HTTP/3, then TCP),
+     * four times for `H3Only` (up to three HTTP/3 connections and an ECH retry), none when every endpoint has `ech`, and
+     * once for a WebTransport session, whose SETTINGS and CONNECT then get ten seconds each (docs/spec/endpoint-selection.md,
+     * Budgets). `HttpTimeout`'s `requestTimeoutMillis`, when set (it has no default), bounds the whole call. A
      * WebSocket over HTTP/1.1 is connecting until the server answers its opening handshake (RFC 6455 section 4.1): that
      * answer must arrive within the same timeout, else the WebSocket fails with `ConnectTimeoutException`.
      */

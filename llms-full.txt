@@ -1321,10 +1321,14 @@ for an `Alt-Svc` header, as browsers do. Off by default. The rules:
   call (RFC 9110 section 9.2.2: a failed automatic retry is not retried): a second such failure, at an endpoint or in
   HTTP/3's fallback to TCP at the origin, is the call's, and the repeat counts in `ProtocolDiagnostics.attempts` and
   emits `retry`. The records'
-  resolution and the endpoints share twice the connect timeout, each endpoint at most one (an endpoint that would get
-  less than that once the budget is spent is not tried), and the origin, tried after them, gets one of its own: a
-  request whose endpoints never answer is served or fails within about three connect timeouts (two when every endpoint
-  has `ech`, as it has no origin to go to), and later requests skip the endpoints marked broken, below;
+  resolution and the endpoints share twice the connect timeout (the call's), each endpoint at most one, or what is
+  left when that is less (an endpoint is tried while anything is left; once nothing is, the rest are not), and the
+  origin, tried after them, gets a full connect timeout for each setup. A call's connection setup takes at most
+  2 × connectTimeout for the records phase (the resolution within it) plus the origin's: 2 × for `Auto`'s TCP (one
+  repeat on a new connection), 2 × for `Preferred` and the hints (HTTP/3, then TCP), 4 × for `H3Only` (up to three
+  HTTP/3 connections and an ECH retry), none when every endpoint has `ech` (no origin to go to), and for WebTransport
+  one, then 10 s each for SETTINGS and the CONNECT's answer per connection tried. Later requests skip the endpoints
+  marked broken, below;
   `HttpTimeout`'s `requestTimeoutMillis`, when set (it has no default), bounds the whole call. A WebTransport session's setup has the same budget
   ([endpoint selection](https://github.com/kuicksilver/kuicksilver/blob/main/docs/spec/endpoint-selection.md#budgets)). TLS and the request still name the origin, and the certificate is
   checked against the origin's name whatever the record says; a QUIC endpoint that fails while its TCP side works is
@@ -3518,7 +3522,9 @@ are the client's to set (`enabled` and `maxSessions` there are derived from `htt
 Extended CONNECT and `reset_stream_at` turned on for a WebTransport-capable connection;
 `connectTimeout` bounds the connection's setup, then the server's SETTINGS and its answer to the CONNECT get ten seconds
 each (with `network { httpsRecords }` the records' resolution and the endpoints' connections share twice `connectTimeout`,
-each endpoint at most one, and the origin, tried after them, gets one of its own: at most about three in all).
+each endpoint at most one, and the origin, tried after them, gets one of its own: at most 2 × `connectTimeout`, then
+one for the origin and 10 s each for its SETTINGS and the CONNECT's answer, per connection the session tries;
+[endpoint selection](https://github.com/kuicksilver/kuicksilver/blob/main/docs/spec/endpoint-selection.md#budgets) has the worst case of each mode).
 There is no fallback: a server without WebTransport fails with `Http3Exception.Settings`. Refused with
 `UnsupportedOperationException`: `http3 { enabled = false }`, and a proxy that applies to the URL — WebTransport runs
 over UDP, which an HTTP proxy does not carry — unless the host is exempt from the proxy or
@@ -5499,7 +5505,7 @@ everything else in the blocks `tls { ech { } }`, `http3 { earlyData { } stall { 
 
 | Option | Type | Default | Since | Status | 🔒 | Description |
 |---|---|---|---|---|---|---|
-| `connectTimeout` | `Duration` | 10 s | 0.2.0 | stable | | connect timeout (TCP + TLS, or the QUIC handshake; the name resolution and the wait for a pool slot share it) when `HttpTimeout` sets none, per connection (an HTTP/3 race and its fallback each get it); with HTTPS records their resolution and endpoints share twice this, each endpoint at most this, and the origin after them gets it again, at most about three times in all for a request or a WebTransport session, and `HttpTimeout`'s `requestTimeoutMillis`, when set (it has no default), bounds the whole call; a WebSocket over HTTP/1.1 also waits at most this long for the answer to its opening handshake (`ConnectTimeoutException`). It is also the QUIC and TLS handshake deadline, which the engine derives from it |
+| `connectTimeout` | `Duration` | 10 s | 0.2.0 | stable | | connect timeout (TCP + TLS, or the QUIC handshake; the name resolution and the wait for a pool slot share it) when `HttpTimeout` sets none, per connection (an HTTP/3 race and its fallback each get it); with HTTPS records their resolution and endpoints share twice this, each endpoint at most this, and the origin after them gets it again for each setup: at most 2 × this plus the origin's setups, which depend on the mode ([endpoint selection](https://github.com/kuicksilver/kuicksilver/blob/main/docs/spec/endpoint-selection.md#budgets): 2 × for `Auto` and `Preferred`, 4 × for `H3Only`, none for an origin whose every endpoint has `ech`, one and 10 s each for SETTINGS and the CONNECT for WebTransport), and `HttpTimeout`'s `requestTimeoutMillis`, when set (it has no default), bounds the whole call; a WebSocket over HTTP/1.1 also waits at most this long for the answer to its opening handshake (`ConnectTimeoutException`). It is also the QUIC and TLS handshake deadline, which the engine derives from it |
 | `socketTimeout` | `Duration?` | 10 s (0.3.0; was none) | 0.3.0 | stable | | the time without progress on a call when `HttpTimeout` sets no `socketTimeoutMillis` (OkHttp's `readTimeout` and `writeTimeout`): from the request until the response head over every piece of the request body taken and every response byte that arrives, then over every read of the response body; fails with `SocketTimeoutException`. `HttpTimeout`'s value wins (`INFINITE_TIMEOUT_MS`: none for a request). Not applied by default to WebSockets, SSE (the `SSE` plugin's requests, and `text/event-stream` bodies the request's `Accept` asked for) and WebTransport; a per-request `timeout { }` still applies to them. Stands still while an HTTP/3 stall is in force (`stall { abandonAfter }` decides). `null` for none; at least 1 ms |
 | `proxy` (Ktor) | `ProxyConfig?` | `null` | 0.2.0 | stable | | an explicit proxy: TCP through it (HTTP/1.1, or HTTP/2 inside the tunnel; CONNECT for `https` and WebSockets, absolute form for `http`; SOCKS5 CONNECT with the proxy resolving names); off the JVM an `https://` proxy URL is TLS to the proxy; HTTP/3 is never proxied. Other proxies come from `proxies { resolver }` |
 
