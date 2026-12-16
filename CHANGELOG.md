@@ -28,6 +28,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Documentation site: "RFC 9000 section 9.6" and the like in the guide's text link the RFC compliance page of that RFC, at the first requirement of that section, for every RFC that has one.
 - Documentation site: the guide's index page shows the dependency block of its version (a development build says it is not on Maven Central) and links Quickstart, Platforms and Troubleshooting first.
 - Documentation site: the development snapshot's banner names the short commit hash (the full one in its tooltip and, on guide and API pages, a link to the commit), so it fits a phone line.
+- Documentation site: when the latest release has no "How we verify" pages, the landing page links those of the development snapshot, marked "(dev)".
 - Documentation site: every API reference page links back to its version's guide and to all versions, in Dokka's header bar.
 - Troubleshooting: "Find your symptom" now reaches every entry; new entries for `TlsException.Protocol` and
   `AlertReceived` and for musl (Alpine) Linux; an "Exception types" table names every public exception type.

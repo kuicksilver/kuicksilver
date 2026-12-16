@@ -1515,7 +1515,10 @@ def landing(out):
     start = "latest/guide/quickstart.html" if quick else "latest/guide/index.html"
     buttons = (f'<a class="button primary" href="{start}">{"Quickstart" if quick else "Guide"}</a>'
                '<a class="button" href="latest/api/index.html">API reference</a>'
-               + ('<a class="button" href="latest/verify/index.html">How we verify</a>' if has(latest, "verify/index.html") else "")
+               + ('<a class="button" href="latest/verify/index.html">How we verify</a>' if has(latest, "verify/index.html") else
+                  # a release without its verification pages: the development snapshot's, marked as such
+                  f'<a class="button" href="{DEV}/verify/index.html">How we verify ({DEV})</a>'
+                  if latest != DEV and os.path.isfile(os.path.join(out, DEV, "verify", "index.html")) else "")
                + f'<a class="button" href="{REPO}">GitHub</a>')
 
     def code(v):

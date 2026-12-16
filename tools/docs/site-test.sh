@@ -270,6 +270,13 @@ case "$(guard auto "$SHA" "$SHA" "$OLD" ahead)" in "skip: the published snapshot
   || fail "negative_devRollback" "$r1 $r2"
 if guard auto abc "$SHA" - - || guard sometimes "$SHA" "$SHA" - -; then fail "negative_devGuardArguments: accepted"
 else pass "negative_devGuardArguments: a short SHA or an unknown mode is refused"; fi
+vd="$tmp/verifydev"
+"${site[@]}" build --version 0.3.0 --ref v0.3.0 --api "$tmp/api" --guide "$repo/docs/guide" --out "$vd" 2>/dev/null
+"${site[@]}" build --version 0.4.0-SNAPSHOT --ref "$SHA" --api "$tmp/api" --guide "$repo/docs/guide" --out "$vd" --dir dev --snapshot "$SHA" 2>/dev/null
+mkdir -p "$vd/dev/verify"; printf '<html><body>v</body></html>\n' > "$vd/dev/verify/index.html"; "${site[@]}" index "$vd" 2>/dev/null
+grep -q '<a class="button" href="dev/verify/index.html">How we verify (dev)</a>' "$vd/index.html" \
+  && ! grep -q 'href="latest/verify/index.html"' "$vd/index.html" && "${site[@]}" check "$vd" >/dev/null 2>&1 \
+  && pass "landing: a release without verify pages links dev's, marked (dev)" || fail "landing dev verify link"
 mkdir -p "$tmp/devonly"
 if "${site[@]}" build --version 0.4.0-SNAPSHOT --ref "$SHA" --api "$tmp/api" --guide "$repo/docs/guide" --out "$tmp/devonly" \
      --dir dev --snapshot "$SHA" 2>/dev/null && grep -q 'No release has its pages here yet' "$tmp/devonly/index.html" \
