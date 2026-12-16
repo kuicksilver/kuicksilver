@@ -953,6 +953,13 @@ public class ConnectionCore internal constructor(
     /** Test hook: a packet of this space and number was refused by `admitsPacketFrom`. */
     internal var pathRefusedForTest: ((io.kuicksilver.quic.recovery.SpaceId, Long) -> Unit)? = null
 
+    /**
+     * Test hooks: the receiver starts a packet (before `processPacket`) and is done with it (after its `settleAdmitted` and
+     * `settleRetired`), in a datagram as it arrives and in a held packet fed again; the pairs nest when a packet's keys feed held ones.
+     */
+    internal var packetStartedForTest: (() -> Unit)? = null
+    internal var packetDoneForTest: (() -> Unit)? = null
+
     /** Server: the endpoint's preferred address, advertised in the transport parameters (RFC 9000 section 9.6); null: none. */
     internal var preferredAddress: PreferredAddress? = null
 

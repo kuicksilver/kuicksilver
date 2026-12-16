@@ -1,10 +1,10 @@
 diff --git a/kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/fuzz/ConnectionInvariants.kt b/kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/fuzz/ConnectionInvariants.kt
 --- a/kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/fuzz/ConnectionInvariants.kt
 +++ b/kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/fuzz/ConnectionInvariants.kt
-@@ -829,7 +829,7 @@
+@@ -866,7 +866,7 @@
                  // a held packet fed again (its own datagram's seq, not the one being handled) is refused inside the handling of
                  // the datagram that brought its keys, among other packets (RFC 9001 section 5.7): the rest of that handling is
-                 // theirs, and nothing of the held one runs after this hook
+                 // theirs, and the packet's own is judged when it is done
 -                if (!c.receiver.inZeroRtt && c.receiver.creditSeq == c.receiver.datagramSeq) {
 +                if (!c.receiver.inZeroRtt) {
                      refusedInDatagram = true

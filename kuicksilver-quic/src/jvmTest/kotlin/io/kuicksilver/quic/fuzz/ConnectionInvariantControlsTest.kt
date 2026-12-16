@@ -4,13 +4,17 @@ package io.kuicksilver.quic.fuzz
 
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.quic.CongestionController
+import io.kuicksilver.quic.ConnectionCore
 import io.kuicksilver.quic.Cubic
 import io.kuicksilver.quic.NullCryptoProvider
+import io.kuicksilver.quic.TransportError
+import io.kuicksilver.quic.core.fail
 import io.kuicksilver.quic.fuzz.ConnProgram.DF
 import io.kuicksilver.quic.fuzz.ConnProgram.ECN
 import io.kuicksilver.quic.fuzz.ConnProgram.E_ECN_PATH
 import io.kuicksilver.quic.fuzz.ConnProgram.LIVE
 import io.kuicksilver.quic.fuzz.ConnProgram.num
+import io.kuicksilver.quic.recovery.SpaceId
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -161,6 +165,89 @@ class ConnectionInvariantControlsTest {
         assertEquals(0x0aL, closed.code) // PROTOCOL_VIOLATION
         assertEquals(0x1eL, closed.frameType) // HANDSHAKE_DONE
     }
+
+    /**
+     * A tamper that runs [inject] on the server inside every refusal of `admitsPacketFrom` ([held]: the refused packet is a held one
+     * fed again), [before] the invariants' own refusal hook (as a token spent inside the gate would be) or after it; [refusals]
+     * counts them by kind, so a run shows that it reached the refusal the control is about.
+     */
+    private fun onRefusal(
+        refusals: IntArray,
+        before: Boolean,
+        inject: (ConnectionCore, held: Boolean) -> Unit,
+    ): (EndpointNet) -> Unit {
+        var wrapped: ((SpaceId, Long) -> Unit)? = null
+        return { net ->
+            val s = net.serverCore
+            val hook = s?.pathRefusedForTest
+            if (s != null && hook != null && hook !== wrapped) {
+                wrapped = { space, pn ->
+                    val held = s.receiver.creditSeq != s.receiver.datagramSeq
+                    refusals[if (held) 1 else 0]++
+                    if (before) inject(s, held)
+                    hook(space, pn)
+                    if (!before) inject(s, held)
+                }
+                s.pathRefusedForTest = wrapped
+            }
+        }
+    }
+
+    /** F6 per packet: a glitch token spent after a held packet was refused, still inside its handling, is caught. */
+    @Test fun negative_aTokenSpentAfterARefusedHeldPacketIsCaught() {
+        val refusals = IntArray(2)
+        ConnectionFuzz(heldRefusalThenClose, NullCryptoProvider, onRefusal(refusals, before = false) { _, _ -> }).run()
+        assertEquals(1, refusals[1])
+        val e =
+            assertFailsWith<IllegalStateException> {
+                ConnectionFuzz(
+                    heldRefusalThenClose,
+                    NullCryptoProvider,
+                    onRefusal(IntArray(2), before = false) { s, held ->
+                        if (held) s.glitch!!.spend(s.now)
+                    },
+                ).run()
+            }
+        assertContains(e.message ?: "", "server spent 1 glitch token(s) on a packet it refused")
+    }
+
+    /** F6 per packet: a close begun after a held packet was refused, still inside its handling, is caught. */
+    @Test fun negative_aCloseAfterARefusedHeldPacketIsCaught() {
+        val e =
+            assertFailsWith<IllegalStateException> {
+                ConnectionFuzz(
+                    heldRefusalThenClose,
+                    NullCryptoProvider,
+                    onRefusal(IntArray(2), before = false) { s, held ->
+                        if (held) s.fail(TransportError.PROTOCOL_VIOLATION, 0, "planted", null)
+                    },
+                ).run()
+            }
+        assertContains(e.message ?: "", "server closed while handling a packet it refused")
+    }
+
+    /**
+     * F6 per packet: a glitch token spent by the gate itself on a refusal, before the refusal hook, is caught, for a held packet and
+     * for one of the datagram being handled ([refusalInDatagram]).
+     */
+    @Test fun negative_aTokenSpentInsideTheGateOnARefusalIsCaught() {
+        for (program in listOf(heldRefusalThenClose, refusalInDatagram)) {
+            val refusals = IntArray(2)
+            ConnectionFuzz(program, NullCryptoProvider, onRefusal(refusals, before = true) { _, _ -> }).run()
+            assertEquals(true, refusals.sum() > 0)
+            val e =
+                assertFailsWith<IllegalStateException> {
+                    ConnectionFuzz(
+                        program,
+                        NullCryptoProvider,
+                        onRefusal(IntArray(2), before = true) { s, _ ->
+                            s.glitch!!.spend(s.now)
+                        },
+                    ).run()
+                }
+            assertContains(e.message ?: "", "server spent 1 glitch token(s) on a packet it refused")
+        }
+    }
 }
 
 /**
@@ -185,4 +272,22 @@ internal val heldRefusalThenClose: ByteArray =
         }.step()
         .tick(10)
         .steps(3)
+        .build()
+
+/**
+ * After the handshake the client's 1-RTT datagrams come from a new address five times in a row, 5 ms apart: the budget of new paths
+ * runs out and the last are refused in the datagram being handled ([ConnectionInvariantControlsTest.negative_aTokenSpentInsideTheGateOnARefusalIsCaught]).
+ */
+internal val refusalInDatagram: ByteArray =
+    ConnProgram
+        .Builder(0)
+        .app(0, 0, num(10), byteArrayOf(0))
+        .step()
+        .apply {
+            for (i in 0 until 6) {
+                net(0, 8 or 2)
+                app(0, 1, byteArrayOf(0), num(10))
+                step()
+            }
+        }.steps(3)
         .build()

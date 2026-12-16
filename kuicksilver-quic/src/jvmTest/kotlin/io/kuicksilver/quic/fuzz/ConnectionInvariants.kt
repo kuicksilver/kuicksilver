@@ -471,6 +471,7 @@ internal class ConnectionInvariants(
         side: Int,
         f: Flight,
     ) {
+        if (side == 1) packetViolation?.let { fail(it) }
         if (side == 1 && refusedInDatagram) {
             refusedInDatagram = false
             hooked?.let { c ->
@@ -775,14 +776,31 @@ internal class ConnectionInvariants(
     private var refusedInDatagram = false
     private var glitchAtRefusal = 0L
 
+    /** F6 per packet: what the server held when each packet being processed started, innermost last (held ones fed again nest). */
+    private class PacketStart(
+        val glitch: Long,
+        val state: ConnectionState,
+    ) {
+        var refused = false
+    }
+
+    private val packetStarts = ArrayList<PacketStart>()
+
+    /**
+     * The first F6 violation of a packet, found inside the core (whose isolation would turn an exception into an internal close and
+     * hide it behind the close), thrown once the endpoint handled the datagram ([handled]) or at the round's end.
+     */
+    private var packetViolation: String? = null
+
     /**
      * The bound on per-path state (docs/architecture.md, A1 and B1): F1 at most four paths; F2 every controller a stored packet or a
      * lost-packet record refers to is a live path's or a retired one, at most eight; F3 at most `retiredControllers` retired, none a
      * live path's; F4 the server's paths for new addresses within the budget (`newPathBurst` + one per second, the preferred socket's
      * own token aside); F5 a refused packet is not recorded for acknowledgement; F6 a refusal leaves the connection open and spends no
-     * glitch token, checked when it happens and again once the endpoint handled the datagram of a refused 1-RTT packet ([handled]:
-     * nothing follows a short header in its datagram, so the rest of the handling is that of the packet; timers run after; a held
-     * packet refused when fed again is judged at its refusal only, the handling around it being that of other packets); F8 every
+     * glitch token, checked for the packet from its start to its end (`packetStartedForTest` .. `packetDoneForTest`: the gate, the
+     * refusal and the settling after it, in a datagram or fed again), and again once the endpoint handled the datagram of a refused
+     * 1-RTT packet ([handled]: nothing follows a short header in its datagram, so the rest of the handling is that of the packet;
+     * timers run after; a held packet fed again is judged per packet only, the handling around it being that of other packets); F8 every
      * path made by the gate had its first sight (`Path.opened`) by the end of the round; F9 no two paths hold one peer address on one
      * socket (packets find their path by both). F7 is `recoveryViolationForTest`, checked every round by the harness.
      */
@@ -792,12 +810,30 @@ internal class ConnectionInvariants(
     ) {
         pathBoundViolation(c)?.let { fail("${name(side)}: $it") }
         if (side != 1) return
+        packetViolation?.let { fail(it) }
         // RFC 9000 section 8.1: a held long-header packet fed again would count its datagram toward a move's accounting twice
         if (c.receiver.replayedHandshakeCounted != 0L) fail("server counted a held Initial or Handshake packet toward an address again")
         if (hooked !== c) {
             hooked = c
             admittedAt.clear()
             refusedInDatagram = false
+            packetStarts.clear()
+            packetViolation = null
+            c.packetStartedForTest = { packetStarts += PacketStart(c.glitch?.spent ?: 0L, c.state) }
+            c.packetDoneForTest = {
+                val start = packetStarts.removeLastOrNull()
+                if (start != null && start.refused && packetViolation == null) {
+                    val spent = (c.glitch?.spent ?: 0L) - start.glitch
+                    packetViolation =
+                        if (spent != 0L) {
+                            "server spent $spent glitch token(s) on a packet it refused"
+                        } else if (c.state != start.state) {
+                            "server closed while handling a packet it refused (${start.state} -> ${c.state})"
+                        } else {
+                            null
+                        }
+                }
+            }
             c.pathAdmittedForTest = { p ->
                 if (p.socket != io.kuicksilver.quic.PREFERRED_SOCKET) {
                     admittedAt.addLast(c.now.nanos)
@@ -826,9 +862,10 @@ internal class ConnectionInvariants(
                 if (st == ConnectionState.Closing || st == ConnectionState.Draining || st == ConnectionState.Closed) {
                     fail("server closed on refusing packet $pn")
                 }
+                packetStarts.lastOrNull()?.refused = true // judged when the packet is done (packetDoneForTest)
                 // a held packet fed again (its own datagram's seq, not the one being handled) is refused inside the handling of
                 // the datagram that brought its keys, among other packets (RFC 9001 section 5.7): the rest of that handling is
-                // theirs, and nothing of the held one runs after this hook
+                // theirs, and the packet's own is judged when it is done
                 if (!c.receiver.inZeroRtt && c.receiver.creditSeq == c.receiver.datagramSeq) {
                     refusedInDatagram = true
                     glitchAtRefusal = c.glitch?.spent ?: 0L
