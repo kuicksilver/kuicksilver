@@ -22,7 +22,11 @@ public interface QuicPath {
     /** The peer address this path sends to (its own: another path of the connection may send elsewhere). */
     public val remoteAddress: InetSocketAddress
 
-    /** Unknown, Validating, Validated, Failed or Closed (RFC 9000 section 8.2). */
+    /**
+     * Unknown, Validating, Validated, Failed or Closed (RFC 9000 section 8.2), as the connection holds it. Validated is not
+     * final: the state goes back to Validating while the connection validates the path again, as a server does with the path
+     * a client left (section 9.3.3) or with an address it reverted to once that path can send.
+     */
     public val state: StateFlow<PathState>
 
     /**
