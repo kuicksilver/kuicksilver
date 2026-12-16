@@ -161,6 +161,13 @@ internal class Path(
      */
     var responsesHeldInPoll: Long = -1L
 
+    /**
+     * The same for the responses owed on this path from another local address than its own (stray, [Paths.nextStrayResponse]): they
+     * need a peer ID no path used and room to retire it after. Kept apart from [responsesHeldInPoll], so a stray that waits never holds
+     * the path's own responses, which leave with the path's own ID.
+     */
+    var strayResponsesHeldInPoll: Long = -1L
+
     /** Validation gives up at this time (RFC 9000 section 8.2.4: 3 x the larger of the PTO and a new path's PTO). */
     var challengeDeadline: TimeMark = TimeMark.NEVER
 
@@ -635,10 +642,12 @@ internal class Paths(
 
     /**
      * The index of the first response owed from another local address than its path's ([responseFrom] set), or -1; one whose path
-     * waits for a peer connection ID in poll [held] ([Path.responsesHeldInPoll]) is passed over.
+     * waits for a peer connection ID in poll [held] ([Path.strayResponsesHeldInPoll]) is passed over.
      */
     fun nextStrayResponse(held: Long = -1L): Int {
-        for (i in 0 until responses) if (responseFrom[i] != null && (held < 0 || responsePath[i]!!.responsesHeldInPoll != held)) return i
+        for (i in 0 until responses) {
+            if (responseFrom[i] != null && (held < 0 || responsePath[i]!!.strayResponsesHeldInPoll != held)) return i
+        }
         return -1
     }
 

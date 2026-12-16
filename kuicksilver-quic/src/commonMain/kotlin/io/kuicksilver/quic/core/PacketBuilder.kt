@@ -150,7 +150,7 @@ internal class PacketBuilder(
                 // 9.3: "it will not be able to send anything on the new path until the peer provides one"; section 8.2.2: "MUST respond")
                 val peer = if (c.cids.canRetireOneMore()) c.cids.takePathPeer() else null
                 if (peer == null) {
-                    target.responsesHeldInPoll = pollSeq
+                    target.strayResponsesHeldInPoll = pollSeq
                     continue
                 }
                 val dcid = peer.cid

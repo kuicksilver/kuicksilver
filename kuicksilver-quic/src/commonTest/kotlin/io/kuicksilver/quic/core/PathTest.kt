@@ -26,6 +26,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNotSame
@@ -3906,4 +3907,68 @@ class PathTest {
             assertTrue(p.confirmed(c))
         }
     }
+
+    /**
+     * A client path P whose second PATH_CHALLENGE reaches another address of a wildcard server than P's ([a] and [b]): that stray
+     * response cannot leave ([blockStray]: the retirement backlog full, or no spare ID of the client's) and waits. P's own responses
+     * still leave with P's own peer ID: the client's later validation of P, answered from P's address, succeeds (RFC 9000 section
+     * 8.2.2: "MUST respond", "MUST NOT delay transmission of a packet containing a PATH_RESPONSE frame unless constrained by congestion
+     * control"). The first version of the held responses marked the whole path, so a waiting stray held P's own responses too.
+     */
+    private fun heldStrayLeavesThePathsOwnResponses(blockStray: (ConnectionCore) -> Unit) {
+        val a = InetSocketAddress("192.0.2.10", 443)
+        val b = InetSocketAddress("192.0.2.11", 443)
+        val p = EndpointPair()
+        p.use { _ ->
+            p.serverLocal = a
+            val c = p.connect()
+            assertTrue(p.confirmed(c))
+            p.settle()
+            val s = p.server()
+            val socket = PathId(20)
+            val source = InetSocketAddress("10.0.1.1", 1001)
+            p.clientSocketSources[socket] = source
+            p.clientListens += source
+            var probes = 0
+            p.filterToServer = { _, bytes ->
+                if (bytes.size >= 1200) probes++
+                val stray = bytes.size >= 1200 && probes == 2
+                if (stray) blockStray(s)
+                p.serverLocal = if (stray) b else a
+                true
+            }
+            p.filterToClient = { _, _ -> probes >= 3 } // the first two answers are lost: the third challenge is P's own
+            val id = c.addPath(p.serverAddr, p.now, socket)
+            c.probePath(id, p.now)
+
+            fun ended(from: Int) =
+                p.events[c]!!.drop(from).firstOrNull {
+                    (it is ConnectionEvent.PathValidated && it.path == id) || (it is ConnectionEvent.PathFailed && it.path == id)
+                }
+            assertTrue(p.runUntil(5.seconds) { ended(0) != null })
+            assertTrue(probes >= 3, "three challenges reached the server: $probes")
+            assertIs<ConnectionEvent.PathValidated>(ended(0), "the third challenge, at P's own address, is answered")
+            p.runUntil(3.seconds) { s.paths.all.none { it.state == PathState.Validating } }
+            val path = s.paths.all.single { it.isRemote(source) }
+            assertTrue(s.paths.nextStrayResponseFor(path) >= 0, "the stray response still waits")
+            // the server's own validation of P is over: no challenge of ours carries P's responses any more
+            p.filterToServer = { _, _ ->
+                p.serverLocal = a
+                true
+            }
+            val from = p.events[c]!!.size
+            val sent = s.pathResponsesSentForTest
+            c.probePath(id, p.now)
+            assertTrue(p.runUntil(10.seconds) { ended(from) != null })
+            assertIs<ConnectionEvent.PathValidated>(ended(from), "the client's validation of P again is answered")
+            assertTrue(s.pathResponsesSentForTest > sent)
+            assertNull(p.closed(s))
+        }
+    }
+
+    @Test fun negative_aStrayResponseWaitingForRetirementRoomLeavesThePathsOwnResponses() =
+        heldStrayLeavesThePathsOwnResponses { it.cids.testRetireBacklogFull = true }
+
+    @Test fun negative_aStrayResponseWaitingForASpareIdLeavesThePathsOwnResponses() =
+        heldStrayLeavesThePathsOwnResponses { s -> for (seq in s.cids.peerSeqsForTest()) s.cids.markUsedForTest(seq) }
 }
