@@ -465,13 +465,17 @@ internal class ConnectionInvariants(
         } else if (c != null && size >= 21 && resetShaped(side, c, f)) {
             QuicReach.hit("reset.invalidIgnored")
         }
+        if (side == 1) serverHandling = true
     }
 
     override fun handled(
         side: Int,
         f: Flight,
     ) {
-        if (side == 1) packetViolation?.let { fail(it) }
+        if (side == 1) {
+            serverHandling = false
+            packetViolation?.let { fail(it) }
+        }
         if (side == 1 && refusedInDatagram) {
             refusedInDatagram = false
             hooked?.let { c ->
@@ -792,6 +796,9 @@ internal class ConnectionInvariants(
      */
     private var packetViolation: String? = null
 
+    /** Between [delivered] and [handled] of a datagram to the server: only a refusal then may arm the datagram's check. */
+    private var serverHandling = false
+
     /**
      * The bound on per-path state (docs/architecture.md, A1 and B1): F1 at most four paths; F2 every controller a stored packet or a
      * lost-packet record refers to is a live path's or a retired one, at most eight; F3 at most `retiredControllers` retired, none a
@@ -799,7 +806,7 @@ internal class ConnectionInvariants(
      * own token aside); F5 a refused packet is not recorded for acknowledgement; F6 a refusal leaves the connection open and spends no
      * glitch token, checked for the packet from its start to its end (`packetStartedForTest` .. `packetDoneForTest`: the gate, the
      * refusal and the settling after it, in a datagram or fed again), and again once the endpoint handled the datagram of a refused
-     * 1-RTT packet ([handled]: nothing follows a short header in its datagram, so the rest of the handling is that of the packet;
+     * 1-RTT packet, refused while that datagram was handled ([handled]: nothing follows a short header in its datagram, so the rest of the handling is that of the packet;
      * timers run after; a held packet fed again is judged per packet only, the handling around it being that of other packets); F8 every
      * path made by the gate had its first sight (`Path.opened`) by the end of the round; F9 no two paths hold one peer address on one
      * socket (packets find their path by both). F7 is `recoveryViolationForTest`, checked every round by the harness.
@@ -865,8 +872,9 @@ internal class ConnectionInvariants(
                 packetStarts.lastOrNull()?.refused = true // judged when the packet is done (packetDoneForTest)
                 // a held packet fed again (its own datagram's seq, not the one being handled) is refused inside the handling of
                 // the datagram that brought its keys, among other packets (RFC 9001 section 5.7): the rest of that handling is
-                // theirs, and the packet's own is judged when it is done
-                if (!c.receiver.inZeroRtt && c.receiver.creditSeq == c.receiver.datagramSeq) {
+                // theirs, and the packet's own is judged when it is done; so is a refusal outside the handling of any datagram (a
+                // handshake that completes in `resumeVerify` or `resumeSni` feeds held packets there): no datagram is its doing
+                if (serverHandling && !c.receiver.inZeroRtt && c.receiver.creditSeq == c.receiver.datagramSeq) {
                     refusedInDatagram = true
                     glitchAtRefusal = c.glitch?.spent ?: 0L
                 }

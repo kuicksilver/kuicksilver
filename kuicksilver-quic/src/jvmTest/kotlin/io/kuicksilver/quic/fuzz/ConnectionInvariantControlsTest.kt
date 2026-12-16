@@ -5,8 +5,10 @@ package io.kuicksilver.quic.fuzz
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.quic.CongestionController
 import io.kuicksilver.quic.ConnectionCore
+import io.kuicksilver.quic.ConnectionEvent
 import io.kuicksilver.quic.Cubic
 import io.kuicksilver.quic.NullCryptoProvider
+import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.TransportError
 import io.kuicksilver.quic.core.fail
 import io.kuicksilver.quic.fuzz.ConnProgram.DF
@@ -247,6 +249,40 @@ class ConnectionInvariantControlsTest {
                 }
             assertContains(e.message ?: "", "server spent 1 glitch token(s) on a packet it refused")
         }
+    }
+
+    /**
+     * A refusal outside the handling of any datagram arms nothing for the next one. A server handshake that completes in
+     * `resumeVerify` or `resumeSni` feeds its held packets there, so their refusals fall between two datagrams (the fuzzer's server
+     * verifies no client certificate and picks no SNI later, so the refusal is made by hand here, between two rounds). The next
+     * datagram's HANDSHAKE_DONE closes the server (RFC 9000 section 19.20), which is that datagram's doing.
+     */
+    @Test fun negative_aRefusalBetweenDatagramsArmsNothingForTheNext() {
+        var round = 0
+        var refusedOutside = false
+        var closedBy: QuicException.ConnectionLost? = null
+        val program =
+            ConnProgram
+                .Builder(0)
+                .steps(3)
+                .raw(0, 3, byteArrayOf(0x1e))
+                .app(0, 0, num(10), byteArrayOf(0))
+                .steps(3)
+                .build()
+        ConnectionFuzz(program, NullCryptoProvider, tamper = { net ->
+            round++
+            val s = net.serverCore
+            val hook = s?.pathRefusedForTest
+            if (s != null && hook != null && round == 4) {
+                hook(SpaceId.Application, 1_000_000L) // a packet number nothing sent, so nothing records it
+                refusedOutside = true
+            }
+            for (e in net.serverEvents) if (e is ConnectionEvent.Closed) closedBy = e.reason
+        }).run()
+        assertEquals(true, refusedOutside)
+        val closed = closedBy as QuicException.ConnectionLost.TransportClosed
+        assertEquals(TransportError.PROTOCOL_VIOLATION, closed.code)
+        assertEquals(0x1eL, closed.frameType) // HANDSHAKE_DONE
     }
 }
 
