@@ -188,6 +188,8 @@ import importlib.util
 spec = importlib.util.spec_from_file_location("s", "tools/docs/site.py"); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 assert "</script" not in m.SCRIPT.lower() and "<!--" not in m.SCRIPT and "http" not in m.SCRIPT
 ' && pass "one inline script per page, nothing loaded by URL, no end tag, comment or URL inside it" || fail "page script"
+grep -qF 'if (s && (!sections || (every(t) && !named)))' "$q" \
+  && pass "search: a page is listed once (its section hit, not the page too, when a section heading has every term)" || fail "search page once"
 "$py" -I -B -c '
 import importlib.util, re
 spec = importlib.util.spec_from_file_location("s", "tools/docs/site.py"); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
