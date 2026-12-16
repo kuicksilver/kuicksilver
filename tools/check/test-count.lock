@@ -1795,6 +1795,8 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientConfigMa
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientConfigMappingTest.proxyTlsBlock
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientConfigMappingTest.streamLimitsFitWebTransportOrAreKept
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientConfigMappingTest.tlsBlockReachesTheConnection
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientConnectBudgetTest.negative_aCallThatJoinsACappedSetupGetsItsOwnBudget
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientConnectBudgetTest.negative_aSessionThatWaitsForACappedExtraSetupGetsItsOwnBudget
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientConnectUdpProxyTest.aUrlTheProxyDoesNotApplyToGoesDirectly
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientConnectUdpProxyTest.credentialsGoToTheProxy
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientConnectUdpProxyTest.http3ThroughTheProxy
@@ -2070,6 +2072,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.h
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.largeResponseIsComplete
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.negative_aBodyOfAnotherLengthThanItsContentLengthIsNotSentAsComplete
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.negative_aBodyOfAnotherLengthThatFailsBeforeItsHeadersAreWrittenSendsNothing
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.negative_aPrefaceMissUnderACappedBudgetNamesTheCallsConnectTimeout
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.negative_aProtocolUpgradeBodyFailsBeforeAnyConnection
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.negative_aRequestCancelledDuringTheHealthCheckGivesItsStreamBack
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.negative_aServerThatAllowsNoStreamIsARefusal
