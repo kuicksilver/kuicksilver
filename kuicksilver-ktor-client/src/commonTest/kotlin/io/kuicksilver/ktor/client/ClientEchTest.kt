@@ -997,6 +997,107 @@ class ClientEchTest {
     private fun loopback4(port: Int) = listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), port))
 
     /**
+     * The SVCB-reliant failure (RFC 9848 section 5.1) after the endpoint `gone.test` was tried: the IOException that says
+     * so, caused by that endpoint's failure (its name has no addresses), not a failure before any connection.
+     */
+    private fun assertReliantFailure(
+        e: Throwable,
+        case: String,
+    ) {
+        val reliant = "could be reached, and all of them have an ech parameter"
+        assertTrue(reliant in e.message.orEmpty(), "$case: ${e.message}")
+        // the original, not a copy coroutines' stack-trace recovery made of it (with the original as its cause)
+        val thrown = generateSequence(e) { it.cause }.last { reliant in it.message.orEmpty() }
+        val cause = assertNotNull(thrown.cause, "$case: no cause")
+        assertTrue("gone.test resolved to no address" in cause.message.orEmpty(), "$case: $cause")
+    }
+
+    /**
+     * The success path of RFC 9848 in the modes that connect at once: `Preferred` and `H3Only` reach an origin through its
+     * record's endpoint `alt.test` (another name than the origin's), over HTTP/3, with ECH: the server sees the origin's
+     * name as the inner one only, and the endpoint's name is what was resolved.
+     */
+    @Test fun preferredAndH3OnlyGoThroughAnEchRecordEndpoint() =
+        h3Test {
+            val names = Names()
+            val (server, port) = echServer(EchServerKeys(listOf(keyA)), names)
+            try {
+                val name = "_$port._https.server.test"
+                val rec = record(name, "alt.test", "h3", ech = listA.bytes, noDefaultAlpn = true)
+                for (mode in listOf(Http3Discovery.Preferred, Http3Discovery.H3Only)) {
+                    val asked = Names()
+                    testClient(mode, engine = {
+                        resolverForTest = { h, p ->
+                            asked.add(h)
+                            loopback(h, p)
+                        }
+                        connectTimeout = 20.seconds
+                        network { httpsRecords = HttpsRecordsForTest { n -> if (n == name) listOf(rec) else emptyList() } }
+                    }).use { c ->
+                        val r = c.get("https://server.test:$port/")
+                        assertEquals("ok", r.bodyAsText(), "$mode")
+                        assertEquals(HttpProtocolVersion.HTTP_3_0, r.version, "$mode")
+                        assertEquals(ProtocolReason.HttpsRecord, r.kuicksilverDiagnostics?.reason, "$mode")
+                    }
+                    assertTrue("alt.test" in asked.all(), "$mode: the endpoint was not resolved: ${asked.all()}")
+                    assertEquals(listOf<String?>("server.test"), names.all(), "$mode: the inner name only")
+                    names.clear()
+                }
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    /**
+     * A WebTransport session through its origin's record endpoint `alt.test`, with ECH (RFC 9460 section 9.1: TLS and the
+     * request name the origin): the server sees `server.test` as the inner name and in `:authority`, and the application's
+     * origin field as it was sent, while `alt.test` is what was resolved.
+     */
+    @Test fun aWebTransportSessionGoesThroughAnEchRecordEndpoint() =
+        h3Test {
+            val names = Names()
+            val seen = kotlin.concurrent.atomics.AtomicReference<Pair<String?, String>?>(null)
+            val (server, port) =
+                echServer(EchServerKeys(listOf(keyA)), names, webTransport = true, wtSeen = { o, a -> seen.store(o to a) })
+            try {
+                val name = "_$port._https.server.test"
+                val asked = Names()
+                testClient(Http3Discovery.Auto, engine = {
+                    resolverForTest = { h, p ->
+                        asked.add(h)
+                        loopback(h, p)
+                    }
+                    connectTimeout = 20.seconds
+                    network {
+                        httpsRecords =
+                            HttpsRecordsForTest { n ->
+                                if (n ==
+                                    name
+                                ) {
+                                    listOf(record(name, "alt.test", "h3", ech = listA.bytes, noDefaultAlpn = true))
+                                } else {
+                                    emptyList()
+                                }
+                            }
+                    }
+                }).use { c ->
+                    val origin = "https://server.test:$port"
+                    val session =
+                        c.webTransport(
+                            "https://server.test:$port/wt",
+                            headers = io.kuicksilver.http3.Http3Headers(kotlin.collections.listOf("origin" to origin)),
+                        )
+                    session.close(0, "")
+                    assertEquals(origin to "server.test", seen.load())
+                }
+                assertTrue("alt.test" in asked.all(), "the endpoint was not resolved: ${asked.all()}")
+                assertEquals(listOf<String?>("server.test"), names.all(), "the inner name only")
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    /**
      * RFC 9848 sections 5.1 and 5.3 in the modes that connect to the origin at once: `Preferred`, `http3 { hints }` and
      * `H3Only` resolve the origin's HTTPS records before any ClientHello, as `Auto` does, and an SVCB-reliant request
      * (every endpoint has `ech`) never reaches the origin without ECH. Before, these modes asked for no records and sent
@@ -1029,7 +1130,8 @@ class ClientEchTest {
                         network { httpsRecords = source }
                         more()
                     }).use { c ->
-                        assertFailsWith<Throwable>(mode) { c.get("https://server.test:$port/") }
+                        val e = assertFailsWith<kotlinx.io.IOException>(mode) { c.get("https://server.test:$port/") }
+                        assertReliantFailure(e, mode)
                     }
                     assertTrue(asked.load() >= 1, "$mode: the records were not asked for")
                 }
@@ -1060,7 +1162,8 @@ class ClientEchTest {
                     connectTimeout = 20.seconds
                     network { httpsRecords = source }
                 }).use { c ->
-                    assertFailsWith<Throwable> { c.webTransport("https://server.test:$port/wt") }
+                    val e = assertFailsWith<kotlinx.io.IOException> { c.webTransport("https://server.test:$port/wt") }
+                    assertReliantFailure(e, "WebTransport")
                 }
                 assertTrue(asked.load() >= 1, "the records were not asked for")
                 assertEquals(emptyList(), names.all(), "the session reached the origin without ECH")

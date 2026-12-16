@@ -2343,7 +2343,8 @@ internal class H1Pool(
             )
             val raw =
                 io.kuicksilver.ktor.network.raceAddresses(
-                    host,
+                    // a failure names the name looked up: an HTTPS record endpoint's TargetName, not the origin
+                    dns.raceHost(host),
                     dns.resolution(host, port),
                     config.network.happyEyeballsDelay ?: kotlin.time.Duration.INFINITE,
                     dns.order(),

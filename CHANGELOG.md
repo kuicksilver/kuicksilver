@@ -626,6 +626,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   that one failure blocked every `H3Only` request to an ECH-reliant origin for 5 minutes, doubling up to 2 days, without
   a ClientHello. A marked endpoint is now tried last when the request has no other way (`H3Only`, or every endpoint has
   `ech`), and a pooled connection to it is used first.
+- Ktor client: a TCP connection to an HTTPS record's endpoint that fails names the endpoint's TargetName ("alt.example
+  resolved to no address"), not the origin's name, which was never looked up for it.
 - Ktor client: with `network { httpsRecords }` and HTTP/3 off (`http3 { enabled = false }` or the kill switch), an HTTPS
   record whose every ALPN needs QUIC is ignored, as RFC 9460 section 8 has it for a record no connection can be made to:
   it no longer makes the request SVCB-optional (an origin whose only usable endpoints have `ech` is no longer reached
