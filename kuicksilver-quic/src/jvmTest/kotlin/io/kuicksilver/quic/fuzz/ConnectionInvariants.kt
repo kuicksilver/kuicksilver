@@ -20,6 +20,9 @@ import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.TransportError
 import io.kuicksilver.quic.VersionProfile
 import io.kuicksilver.quic.core.Path
+import io.kuicksilver.quic.core.hasDcidForTest
+import io.kuicksilver.quic.core.idleDeadline
+import io.kuicksilver.quic.recovery.SpaceId
 import io.kuicksilver.quic.wire.FrameDecoder
 import io.kuicksilver.quic.wire.PacketHeaderCodec
 import io.kuicksilver.quic.wire.PacketHeaderView
@@ -749,6 +752,7 @@ internal class ConnectionInvariants(
             for ((cid, t) in c.cids.peerTokensForTest()) if (t != null) seenTokens[side].getOrPut(hex(cid.toByteArray())) { t }
             pathRules(side, c)
             boundRules(side, c)
+            responseRules(side, c)
             ecnCounts(side, c)
         }
         clientRules(net.client)
@@ -783,7 +787,8 @@ internal class ConnectionInvariants(
      * glitch token, checked when it happens and again once the endpoint handled the datagram of a refused 1-RTT packet ([handled]:
      * nothing follows a short header in its datagram, so the rest of the handling is that of the packet; timers run after); F8 every
      * path made by the gate had its first sight (`Path.opened`) by the end of the round; F9 no two paths hold one peer address on one
-     * socket (packets find their path by both). F7 is `recoveryViolationForTest`, checked every round by the harness.
+     * socket (packets find their path by both). F7 is `recoveryViolationForTest`, checked every round by the harness; F10, that owed
+     * PATH_RESPONSEs leave once they can, is [responseRules].
      */
     private fun boundRules(
         side: Int,
@@ -884,6 +889,106 @@ internal class ConnectionInvariants(
                     "${name(
                         side,
                     )} path ${p.id.value} validated ECN though no marked datagram of it arrived marked (RFC 9000 section 13.4.2.1)",
+                )
+            }
+        }
+    }
+
+    /**
+     * F10: after the round's poll, a PATH_RESPONSE stays queued only while it cannot be sent (RFC 9000 section 8.2.2: "MUST respond",
+     * "MUST NOT delay transmission ... unless constrained by congestion control"): one owed from the path's own address waits for a
+     * peer connection ID it may use there (section 9.5; `hasDcidForTest`: `dcidFor` taking none), one owed from another address of
+     * ours for a spare ID and room to retire it, and either for anti-amplification budget (section 8.1: under 64 bytes left).
+     * Judged when the connection sends 1-RTT, is not closing and is not past its idle deadline, and for other paths than the active
+     * one when the poll left room in its batch. The active path's own responses ride its regular datagrams: they may stay only when
+     * that poll sent a whole send quantum and the datagrams it built on the path were full of them (none when the quantum went to
+     * other paths), the path waits for a peer ID, or its budget is under 64 bytes; a full congestion window holds none of them.
+     */
+    private fun responseRules(
+        side: Int,
+        c: ConnectionCore,
+    ) {
+        countRules(side, c)
+        val n = net.lastPollCount[c] ?: return
+        if (c.writeKeys[3] == null || c.closeFrame != null) return
+        val st = c.state
+        if (st == ConnectionState.Closing || st == ConnectionState.Draining || st == ConnectionState.Closed) return
+        // past the idle deadline nothing is sent (section 10.1): the connection is idle whatever is queued
+        if (c.idleDeadline() <= net.now) return
+        val a = c.paths.active
+        // the active path's own responses go in its regular datagrams, ahead of everything else and of the window check: they may
+        // stay only past one send quantum (the one limit congestion control puts on those datagrams), and then only as many as the
+        // datagrams that poll built on the path had no room for; never because the window is full, nor because a batch filled
+        // with datagrams that together stayed below the quantum and so had room for them
+        if (a.ownResponses > 0 && (a.amplification.validated || a.amplification.budget() >= 64) && !a.waitsForPeerCid) {
+            val bytes = net.lastPollBytes[c] ?: 0
+            if (bytes < c.cc.sendQuantum) {
+                fail(
+                    "${name(side)} kept ${a.ownResponses} PATH_RESPONSEs on its active path after a poll of $n datagrams, $bytes bytes, " +
+                        "below its send quantum of ${c.cc.sendQuantum} (RFC 9000 section 8.2.2)",
+                )
+            }
+            // a poll whose quantum went to other paths' datagrams built none on this one, and its responses wait for the next; each
+            // regular datagram it did build there took what fitted of them: about 127 in 1200 bytes, here counted from the
+            // datagram's size less the most a header (20-byte ID, 4-byte packet number, tag), an ACK frame and a PATH_CHALLENGE
+            // take, once the connection is confirmed and no packet of another space can share the datagram
+            val (path, before) = net.lastPollActiveOwed[c] ?: (null to 0)
+            val sizes = net.lastPollToActive[c].orEmpty()
+            if (path === a && st == ConnectionState.Confirmed && sizes.isNotEmpty()) {
+                val ack =
+                    c.loss
+                        .space(SpaceId.Application)
+                        .ack
+                        .ackOverhead(net.now, c.config.ackDelayExponent)
+                val room = sizes.sumOf { maxOf(0, (it - 1 - 20 - 4 - 16 - ack - 9) / 9) }
+                if (a.ownResponses > before - room) {
+                    fail(
+                        "${name(side)} kept ${a.ownResponses} PATH_RESPONSEs on its active path after a poll of its whole send " +
+                            "quantum whose ${sizes.size} datagrams there had room for $room of the $before owed (RFC 9000 section 8.2.2)",
+                    )
+                }
+            }
+        }
+        if (n >= EndpointNet.BATCH) return
+        for (p in c.paths.all) {
+            if (!p.amplification.validated && p.amplification.budget() < 64) continue
+            if (p.strayResponses > 0 && c.cids.canRetireOneMore() && c.cids.hasSparePeer()) {
+                fail(
+                    "${name(side)} kept ${p.strayResponses} PATH_RESPONSEs to ${p.remote} from another address of ours after its poll, " +
+                        "with a spare ID and room to retire it (RFC 9000 section 8.2.2)",
+                )
+            }
+            if (p !== c.paths.active && p.ownResponses > 0 && c.hasDcidForTest(p)) {
+                fail(
+                    "${name(side)} kept ${p.ownResponses} PATH_RESPONSEs to ${p.remote} after its poll, with an ID to send them " +
+                        "(RFC 9000 section 8.2.2)",
+                )
+            }
+        }
+    }
+
+    /**
+     * F10 judges by the paths' counts of owed responses (`Path.ownResponses`, `Path.strayResponses`), which the poll reads instead of
+     * the queue: every round they are recounted from the queue, every entry of which belongs to a live path.
+     */
+    private fun countRules(
+        side: Int,
+        c: ConnectionCore,
+    ) {
+        val q = c.paths
+        val own = IdentityHashMap<Path, Int>()
+        val stray = IdentityHashMap<Path, Int>()
+        for (i in 0 until q.responses) {
+            val p = q.responsePath[i] ?: fail("${name(side)}'s owed PATH_RESPONSE $i has no path")
+            if (q.all.none { it === p }) fail("${name(side)} owes a PATH_RESPONSE on path ${p.id.value}, which is gone")
+            val m = if (q.responseFrom[i] == null) own else stray
+            m[p] = (m[p] ?: 0) + 1
+        }
+        for (p in q.all) {
+            if (p.ownResponses != (own[p] ?: 0) || p.strayResponses != (stray[p] ?: 0)) {
+                fail(
+                    "${name(side)} path ${p.id.value} counts ${p.ownResponses} own and ${p.strayResponses} stray PATH_RESPONSEs, the " +
+                        "queue holds ${own[p] ?: 0} and ${stray[p] ?: 0}",
                 )
             }
         }

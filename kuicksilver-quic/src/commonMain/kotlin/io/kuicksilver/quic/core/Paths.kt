@@ -111,7 +111,10 @@ internal class Path(
     /** The last [SENT_CHALLENGES] challenges of this validation: a PATH_RESPONSE to any of them validates (as quic-go). */
     private val sentChallenges = LongArray(SENT_CHALLENGES)
     private val sentUndersized = BooleanArray(SENT_CHALLENGES)
-    private var sentChallengeCount = 0
+
+    /** How many PATH_CHALLENGEs this validation sent (0 before its first). */
+    var sentChallengeCount = 0
+        private set
 
     /** Records [data] as the next PATH_CHALLENGE of this validation (RFC 9000 section 13.3: a different payload each time). */
     fun onChallengeSent(data: Long) {
@@ -144,7 +147,22 @@ internal class Path(
     fun forgetChallenges() {
         challenge = 0
         sentChallengeCount = 0
+        firstChallengeAt = TimeMark.NEVER
+        firstValidationTimeout = Duration.ZERO
     }
+
+    /**
+     * The validation timeout when [firstChallengeAt] was set: the deadline follows a larger PTO, but never past the first challenge
+     * plus 3 x this (RFC 9000 section 8.2.4: "SHOULD abandon path validation based on a timer").
+     */
+    var firstValidationTimeout: Duration = Duration.ZERO
+
+    /**
+     * When this validation's first PATH_CHALLENGE left ([TimeMark.NEVER] before it): RFC 9000 section 8.2.4's timeout runs from it,
+     * three times the larger of the current PTO and a new path's, so the deadline follows a PTO that grows, up to the cap of
+     * [firstValidationTimeout] (`extendForCurrentPto`).
+     */
+    var firstChallengeAt: TimeMark = TimeMark.NEVER
 
     /** When the latest PATH_CHALLENGE went out on this path (any validation); [TimeMark.NEVER] before the first. */
     var lastChallengeAt: TimeMark = TimeMark.NEVER
@@ -154,6 +172,25 @@ internal class Path(
 
     /** A PATH_CHALLENGE must go out on this path at the next poll. */
     var challengePending: Boolean = false
+
+    /**
+     * The poll (`PacketBuilder`'s count) that could not send this path's owed PATH_RESPONSEs: it found no peer connection ID it may use
+     * there (RFC 9000 section 9.5), no anti-amplification budget (under 64 bytes, section 8.1), or built nothing. They stay queued,
+     * and that poll goes on to the other paths; the next one tries again ([Paths.nextProbe]).
+     */
+    var responsesHeldInPoll: Long = -1L
+
+    /**
+     * The same for the responses owed on this path from another local address than its own (stray, [Paths.nextStrayPath]): held when
+     * no peer ID no path used is left, or no room to retire it after, when the budget is under 64 bytes, or when their datagram built
+     * nothing. Kept apart from [responsesHeldInPoll], so a stray that waits never holds
+     * the path's own responses, which leave with the path's own ID.
+     */
+    var strayResponsesHeldInPoll: Long = -1L
+
+    /** PATH_RESPONSEs queued for this path ([Paths.queueResponse]) from its own local address, and from another one (stray). */
+    var ownResponses: Int = 0
+    var strayResponses: Int = 0
 
     /** Validation gives up at this time (RFC 9000 section 8.2.4: 3 x the larger of the PTO and a new path's PTO). */
     var challengeDeadline: TimeMark = TimeMark.NEVER
@@ -222,6 +259,17 @@ internal class Path(
     /** Server, while [waitsForPeerCid]: the address is validated again once the path can send (a PATH_CHALLENGE cannot leave before). */
     var revalidateOnceSending: Boolean = false
 
+    /**
+     * Server: the application probed the path while it waited for a peer connection ID (`probePath`). Its validation starts once
+     * the path can send; if it still cannot at this time, one validation timeout after the probe, the probe gives up with
+     * [io.kuicksilver.quic.PathFailureReason.NoSpareConnectionId] and the path keeps its state. A path the connection left while
+     * it waited sends with an ID of its own: the probe then goes out with its section 9.3.3 validation, or, if that one is still
+     * deferred at this time, this moves to its `revalidateAt` and the deferred validation carries the probe (`onProbeWaitOver`).
+     * A switch back to the path starts the probe's validation at once (`switchPath`). Either way its first PATH_CHALLENGE leaves
+     * no sooner than a PTO after the path's latest one (section 8.2.1). NEVER while no probe waits.
+     */
+    var probeWaitsUntil: TimeMark = TimeMark.NEVER
+
     /** Server: the sequence number of the ID of ours the client's latest 1-RTT packet on this path carried; -1 before one. */
     var lastRxDcidSeq: Long = -1L
 
@@ -280,6 +328,19 @@ internal class Path(
         val hv = handshakeValidated
         handshakeValidated = other.handshakeValidated
         other.handshakeValidated = hv
+        swapChallengesWith(other)
+        val revalidate = revalidateAt
+        revalidateAt = other.revalidateAt
+        other.revalidateAt = revalidate
+    }
+
+    /**
+     * Exchanges with [other] the validation in flight: the challenges sent (a PATH_RESPONSE to any of them validates the address
+     * they went to, RFC 9000 section 8.2.3), their schedule and pace (section 8.2.1, [lastChallengeAt] included) and the deadline
+     * with what it follows (section 8.2.4). Part of [swapAddressWith]; on its own when a fresh path takes an address with its
+     * validation (`ConnectionCore.openHandshakeCandidate`).
+     */
+    fun swapChallengesWith(other: Path) {
         val c = challenge
         challenge = other.challenge
         other.challenge = c
@@ -309,9 +370,12 @@ internal class Path(
         val lastAt = lastChallengeAt
         lastChallengeAt = other.lastChallengeAt
         other.lastChallengeAt = lastAt
-        val revalidate = revalidateAt
-        revalidateAt = other.revalidateAt
-        other.revalidateAt = revalidate
+        val firstAt = firstChallengeAt
+        firstChallengeAt = other.firstChallengeAt
+        other.firstChallengeAt = firstAt
+        val firstVt = firstValidationTimeout
+        firstValidationTimeout = other.firstValidationTimeout
+        other.firstValidationTimeout = firstVt
     }
 
     override fun toString(): String = "Path(${id.value}, $remote, $state)"
@@ -355,14 +419,19 @@ internal class Paths(
      * PATH_RESPONSEs owed, in arrival order (RFC 9000 section 8.2.2: "MUST respond by echoing the data contained in the PATH_CHALLENGE
      * frame in a PATH_RESPONSE frame"): every challenge is queued and answered once. [responseFrom] is the local address the challenge
      * reached when that is not its path's own (a server on a wildcard socket with several addresses), null for the path's: the response
-     * "MUST be sent on the network path where the PATH_CHALLENGE was received", so such a one leaves from that address. The queue is
-     * drained by every poll; past [FREE_RESPONSES] waiting each challenge costs a glitch token, and at [MAX_RESPONSES] the connection
-     * closes (ConnectionCore.onPathChallenge), so a flood ends the connection rather than going unanswered or growing memory.
+     * "MUST be sent on the network path where the PATH_CHALLENGE was received", so such a one leaves from that address. Every poll
+     * sends what it may; a response that cannot leave yet (no peer connection ID it may use there, section 9.5, or no room to retire
+     * a stray's; no anti-amplification budget left, section 8.1) stays queued until it can, or until its path goes. Past
+     * [FREE_RESPONSES] waiting each challenge costs a glitch token, and at [MAX_RESPONSES] the connection closes
+     * (ConnectionCore.onPathChallenge), so a flood ends the connection rather than going unanswered or growing memory.
      */
     var responseData = LongArray(4)
     var responsePath = arrayOfNulls<Path>(4)
     var responseFrom = arrayOfNulls<InetSocketAddress>(4)
     var responses = 0
+
+    /** Queue entries looked at to find a response (all the scans of the queue): the cost of the owed responses per poll and datagram. */
+    var responseScansForTest = 0L
 
     /** Told about a path dropped to make room for a new one (the core retires its peer connection ID). */
     var onEvicted: ((Path) -> Unit)? = null
@@ -541,7 +610,11 @@ internal class Paths(
     private inline fun dropResponses(drop: (Path) -> Boolean) {
         var w = 0
         for (i in 0 until responses) {
-            if (drop(responsePath[i]!!)) continue
+            val p = responsePath[i]!!
+            if (drop(p)) {
+                if (responseFrom[i] == null) p.ownResponses-- else p.strayResponses--
+                continue
+            }
             responseData[w] = responseData[i]
             responsePath[w] = responsePath[i]
             responseFrom[w] = responseFrom[i]
@@ -574,14 +647,12 @@ internal class Paths(
         responsePath[responses] = path
         responseFrom[responses] = from
         responses++
+        if (from == null) path.ownResponses++ else path.strayResponses++
         return true
     }
 
     /** A response waits for [path] from its own local address. */
-    fun hasResponseFor(path: Path): Boolean {
-        for (i in 0 until responses) if (responsePath[i] === path && responseFrom[i] == null) return true
-        return false
-    }
+    fun hasResponseFor(path: Path): Boolean = path.ownResponses > 0
 
     /** Removes and returns the first queued response for [path] from its own local address, or null. */
     fun takeResponseFor(path: Path): Long? = take(path, null)
@@ -591,7 +662,12 @@ internal class Paths(
         from: Path,
         to: Path,
     ) {
+        if (from === to || from.ownResponses + from.strayResponses == 0) return
         for (i in 0 until responses) if (responsePath[i] === from) responsePath[i] = to
+        to.ownResponses += from.ownResponses
+        to.strayResponses += from.strayResponses
+        from.ownResponses = 0
+        from.strayResponses = 0
     }
 
     /** Removes and returns the first queued response for [path] owed from the local address [from], or null. */
@@ -604,7 +680,9 @@ internal class Paths(
         path: Path,
         from: InetSocketAddress?,
     ): Long? {
+        if (if (from == null) path.ownResponses == 0 else path.strayResponses == 0) return null
         for (i in 0 until responses) {
+            responseScansForTest++
             if (responsePath[i] === path && responseFrom[i] == from) {
                 val d = responseData[i]
                 for (k in i until responses - 1) {
@@ -615,6 +693,7 @@ internal class Paths(
                 responses--
                 responsePath[responses] = null
                 responseFrom[responses] = null
+                if (from == null) path.ownResponses-- else path.strayResponses--
                 return d
             }
         }
@@ -623,31 +702,42 @@ internal class Paths(
 
     /** The index of the first response owed to [path] from another local address than its own, or -1. */
     fun nextStrayResponseFor(path: Path): Int {
-        for (i in 0 until responses) if (responsePath[i] === path && responseFrom[i] != null) return i
+        if (path.strayResponses == 0) return -1
+        for (i in 0 until responses) {
+            responseScansForTest++
+            if (responsePath[i] === path && responseFrom[i] != null) return i
+        }
         return -1
     }
 
-    /** The index of the first response owed from another local address than its path's ([responseFrom] set), or -1. */
-    fun nextStrayResponse(): Int {
-        for (i in 0 until responses) if (responseFrom[i] != null) return i
-        return -1
+    /**
+     * The first path owed a response from another local address than its own ([responseFrom] set, [Path.strayResponses]), or null;
+     * one whose strays were held in poll [held] ([Path.strayResponsesHeldInPoll]: no ID, no budget, or nothing built) is passed over. Looks at the
+     * paths' counts, not at the queue.
+     */
+    fun nextStrayPath(held: Long = -1L): Path? {
+        for (k in 0 until all.size) {
+            val p = all[k]
+            if (p.strayResponses > 0 && (held < 0 || p.strayResponsesHeldInPoll != held)) return p
+        }
+        return null
     }
 
-    /** Drops the responses owed to [path] from [from] (none can be sent: no budget, no connection ID, no room). */
-    fun dropResponsesFrom(
-        path: Path,
-        from: InetSocketAddress,
-    ) {
-        while (take(path, from) != null) {}
-    }
-
-    /** The next path owed a probe datagram of its own; the active path comes first when its PATH_CHALLENGE is pending, so the first datagram on a rebound path is the probe and not a coalesced flight or a PMTU probe (RFC 9000 section 9.1). */
-    fun nextProbe(): Path? {
-        if (active.challengePending) return active
+    /**
+     * The next path owed a probe datagram of its own; the active path comes first when its PATH_CHALLENGE is pending, so the first
+     * datagram on a rebound path is the probe and not a coalesced flight or a PMTU probe (RFC 9000 section 9.1). A path whose responses
+     * were held in poll [held] ([Path.responsesHeldInPoll]: no peer ID, no budget, or nothing built) is owed nothing more in that poll. With [skipActive]
+     * (the active path waits for a peer ID) the active path is owed nothing.
+     */
+    fun nextProbe(
+        held: Long = -1L,
+        skipActive: Boolean = false,
+    ): Path? {
+        if (active.challengePending && !skipActive) return active
         for (i in 0 until all.size) {
             val p = all[i]
             if (p !== active &&
-                (p.challengePending || hasResponseFor(p))
+                (p.challengePending || (hasResponseFor(p) && (held < 0 || p.responsesHeldInPoll != held)))
             ) {
                 return p
             }

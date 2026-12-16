@@ -1,0 +1,13 @@
+diff --git a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/PacketBuilder.kt b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/PacketBuilder.kt
+index 538363426..f1a83526d 100644
+--- a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/PacketBuilder.kt
++++ b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/PacketBuilder.kt
+@@ -847,7 +847,7 @@ internal class PacketBuilder(
+                     c.pathChallengesSentForTest++
+                     c.challengeDataSentForTest.recordForTest(target.challenge)
+                 } // RFC 9000 section 8.2.1: expanded to 1200 bytes
+-                while (w.remaining >=
++                while (!congested && w.remaining >=
+                     9
+                 ) {
+                     val r =

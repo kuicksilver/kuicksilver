@@ -1,6 +1,9 @@
 # quic.connectionNull: <input> <SHA-256 of its bytes> <SHA-256 of the operations its program decodes> (16 hex digits each);
 # written by CommittedCorpusReplayTest with KUICKSILVER_FUZZ_FORMATS=record (docs/process.md)
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-abandon-signals-active	80bf4bd3ac25bc90	e9aabc3da99d8ff7
+kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-active-response-behind-the-window	280e8ccfb158da97	1ad9b5aa16d12d1a
+kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-active-response-waits-for-the-window	eba37b9681600b8b	0ec9e112c89ea387
+kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-active-responses-behind-stream-data	8187e3e5bf42d068	f4272d0cf7bc64fa
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-challenge-record-unbounded	e3bfdf0373a85928	d429900585776416
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-client-id-from-late-packet	133929fad06493c5	f991db9c907d8aaa
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-empty-datagram-no-room	3a8ec6418efa192c	0636616d19ae13e4
@@ -19,8 +22,9 @@ kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTe
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-reset-final-size-beyond-window	864bbe63d7984a55	9713c0e6bd02b888
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-retired-cids-unbounded	efb1081bc9ef2e74	2affdd6bc3eea704
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-retired-ring-unbounded	80bf4bd3ac25bc90	e9aabc3da99d8ff7
-kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-server-cid-model-forged-datagram	06ed42799a882bda	d6b0a066f56db28a
-kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-server-cid-model-late-packet-before-first-send	4acb9427e4af6748	25620d97bb5f8434
+kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-server-cid-model-forged-datagram	9e9d0b6bc7893dc1	e1e1694fc77e171c
+kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-server-cid-model-late-packet-before-first-send	4e18a81c2801a94d	358eac5acc67b00d
+kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-stray-hold-blocks-own-responses	ca92983c12d7efc4	9ec71153440da8b0
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-waiting-revert-probed-with-the-kept-id	f1791b9b52a866a3	ec0a9763a67596c2
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/seed-crypto-past-sealed-handshake	a84f6a923fcbbcb6	77faf9bf72be4900
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/seed-crypto-past-sealed-initial	ced6c0627111a2e6	346db19366efc480
@@ -81,6 +85,9 @@ kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTe
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/seed-handshake-levels	da690c7a63f32081	1df35a5c475e2986
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/seed-network	c3b1d3b746d967e8	5c25beaad8968705
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/seed-new-connection-ids	816b4e90459d58ac	cd7475b1b8eda49d
+kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/seed-path-active-challenge-during-transfer	8187e3e5bf42d068	f4272d0cf7bc64fa
+kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/seed-path-active-challenge-full-window	280e8ccfb158da97	1ad9b5aa16d12d1a
+kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/seed-path-active-challenges-past-one-packet	eba37b9681600b8b	0ec9e112c89ea387
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/seed-path-caps-lost	080e0bef3890e804	1ad7af673a2a9248
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/seed-path-challenge-response	fdc78e00a938653c	b2c791eae92d1aba
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/seed-path-client-migration	5b01dde7f9da98f0	b95ba688b72e1a48
@@ -93,7 +100,7 @@ kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTe
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/seed-path-ecn-unread	e43d3a1fab84b617	3cfecbb5967ac826
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/seed-path-ecn-validate	b773a9ec541933a9	a6a63eb49c22727b
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/seed-path-fallback-after-failed-validation	555d255f4b5347ce	a021072ee484bd3f
-kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/seed-path-migration-storm	bf395a667def3a6e	2c20e04ba2e933bd
+kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/seed-path-migration-storm	d5bd2ddb4e2de0cf	9b3eb77e730f7903
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/seed-path-no-viable-path	35cbda44af7b8daa	9cd98a97b3bb3911
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/seed-path-pmtud-black-hole	41338d281e75e08c	be01cc15d3176388
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/seed-path-pmtud-forged-ptb	64aecd508d792fdc	4383175131b82df4
@@ -129,6 +136,7 @@ kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTe
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/seed-path-revert-then-client-with-another-id	b75152e47e82f968	396317ccedf5da8a
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/seed-path-revert-then-retire-prior-to	b45149154a3683e1	04f0d96611ff58db
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/seed-path-revert-to-last-validated-address	af6106f28f335451	3df79885524e6912
+kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/seed-path-server-addresses	ca92983c12d7efc4	9ec71153440da8b0
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/seed-path-server-crash	a79949dd209c66e8	b15066fc9b9571d5
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/seed-path-storm-blackout	80bf4bd3ac25bc90	e9aabc3da99d8ff7
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/seed-path-stranger	71c87f042be3abd0	867b89ca5a3c94ae

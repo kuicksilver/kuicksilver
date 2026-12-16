@@ -319,16 +319,20 @@ internal object ConnectionPathSeeds {
             )
         // an off-path observer races copies of the client's datagrams from fresh addresses (RFC 9000 section 21.1.3.2): the server's
         // budget of new paths admits four, refuses the rest unacknowledged; once the path it moved to (a copy's address) was quiet for
-        // a PTO, the next copy takes the reserve token
+        // a PTO, the next copy takes the reserve token. A bulk transfer before each burst queues the client datagrams the storm copies
+        // (the one at the start is sent and acknowledged by the time of the first burst)
         m["migration-storm"] =
             b(0)
                 .bulk()
                 .run(6)
+                .bulk()
                 .path(0, E_MIGRATE, one(ConnProgram.MIGRATE_STORM))
                 .run(1)
+                .bulk()
                 .path(0, E_MIGRATE, one(ConnProgram.MIGRATE_STORM))
                 .run(1)
                 .tick(15)
+                .bulk()
                 .path(0, E_MIGRATE, one(ConnProgram.MIGRATE_STORM))
                 .run(4)
                 .build()
@@ -443,6 +447,75 @@ internal object ConnectionPathSeeds {
                 .run(10)
                 .path(0, E_MIGRATE, one(2))
                 .run(10)
+                .build()
+        // the server's one socket has two addresses (E_MIGRATE's serverAddress): the client's new path opens at the first, with the
+        // server's datagrams to the client lost; its challenges then reach the second while the server has no spare ID of the client's
+        // (two at most, `small`), so their answers from there wait, and the challenges that reach the first again are answered at once
+        m["server-addresses"] =
+            b(ConnProgram.SMALL)
+                .bulk()
+                .run(10)
+                .path(0, E_MIGRATE, one(ConnProgram.MIGRATE_SERVER_ADDRESS))
+                .run(5)
+                .block(1)
+                .path(0, E_MIGRATE, one(0))
+                .run(5)
+                .path(0, E_MIGRATE, one(ConnProgram.MIGRATE_SERVER_ADDRESS))
+                .tick(3)
+                .run(5)
+                .path(0, E_MIGRATE, one(ConnProgram.MIGRATE_SERVER_ADDRESS))
+                .tick(3)
+                .run(5)
+                .block(1)
+                .run(20)
+                .build()
+        // the server's window is full (its datagrams to the client lost, so nothing it sent is acknowledged) when the client
+        // challenges the active path: the PATH_RESPONSE is not congestion controlled (RFC 9000 section 9.1) and leaves at once
+        m["active-challenge-full-window"] =
+            b(0)
+                .bulk(1)
+                .bulk(1)
+                .bulk(1)
+                .run(1)
+                .block(1)
+                .run(1)
+                .frame(0, 3, "PATH_CHALLENGE", 0x21)
+                .run(3)
+                .frame(0, 3, "PATH_CHALLENGE", 0x31)
+                .run(3)
+                .block(1)
+                .run(20)
+                .build()
+        // the same full window, and the client's PATH_CHALLENGEs on the active path need more than one packet of responses (two
+        // datagrams of 111 each): the acknowledgement they elicit asks for one packet, the rest of the responses for the next ones
+        m["active-challenges-past-one-packet"] =
+            b(0)
+                .bulk(1)
+                .bulk(1)
+                .bulk(1)
+                .run(1)
+                .block(1)
+                .run(2)
+                .apply {
+                    repeat(2) { k ->
+                        val challenges = java.io.ByteArrayOutputStream()
+                        repeat(111) { i -> challenges.write(byteArrayOf(0x1a, 1, 2, 3, 4, 5, k.toByte(), (i shr 8).toByte(), i.toByte())) }
+                        raw(0, 3, challenges.toByteArray())
+                    }
+                }.run(4)
+                .block(1)
+                .run(20)
+                .build()
+        // the client challenges the active path while the server sends a bulk transfer with room in its window: every poll sends a
+        // whole send quantum of data, and the response goes ahead of it
+        m["active-challenge-during-transfer"] =
+            b(0)
+                .apply { repeat(40) { bulk(1) } }
+                .run(3)
+                .frame(0, 3, "PATH_CHALLENGE", 0x41)
+                .run(1)
+                .frame(0, 3, "PATH_CHALLENGE", 0x51)
+                .run(3)
                 .build()
         // a migration socket the client moved to loses ECN marking, then DF, after it opened (E_CAPS's client-socket variant)
         m["client-socket-caps-lost"] =

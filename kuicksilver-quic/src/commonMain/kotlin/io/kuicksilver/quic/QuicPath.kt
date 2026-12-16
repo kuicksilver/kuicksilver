@@ -22,14 +22,24 @@ public interface QuicPath {
     /** The peer address this path sends to (its own: another path of the connection may send elsewhere). */
     public val remoteAddress: InetSocketAddress
 
-    /** Unknown, Validating, Validated, Failed or Closed (RFC 9000 section 8.2). */
+    /**
+     * Unknown, Validating, Validated, Failed or Closed (RFC 9000 section 8.2), as the connection holds it. Validated is not
+     * final: the state goes back to Validating while the connection validates the path again, as a server does with the path
+     * a client left (section 9.3.3) or with an address it reverted to once that path can send.
+     */
     public val state: StateFlow<PathState>
 
     /**
      * Sends a PATH_CHALLENGE and suspends until the path is validated (true) or gives up after the validation timeout (false).
      * A probe needs a connection ID from the peer that no other path used (RFC 9000 section 9.5): right after the handshake the peer's
      * NEW_CONNECTION_ID frames may still be on their way, so the probe first waits up to the validation timeout for one, and
-     * fails with [PathFailureReason.NoSpareConnectionId] ([PathEvent.Failed.reason]) if none comes.
+     * fails with [PathFailureReason.NoSpareConnectionId] ([PathEvent.Failed.reason]) if none comes. The same holds on a server's
+     * active path that waits for a connection ID of the client's after a failed validation: the probe returns false with that
+     * reason if none comes within the validation timeout, and the path stays validated and active ([state] shows Validated
+     * throughout, as nothing is sent until the ID comes). If the connection moves off that path meanwhile, the probe goes out
+     * from there with the path's own ID, once the path can send and no sooner than its re-validation would: [state] then goes
+     * to Validating, and the probe ends as any other does, with a [PathFailureReason.NoSpareConnectionId] if the path has no ID
+     * of its own either.
      */
     public suspend fun probe(): Boolean
 
@@ -46,19 +56,28 @@ public interface QuicPath {
 
 /** What happens to a connection's paths; collect [QuicConnection.pathEvents]. */
 public sealed interface PathEvent {
-    /** [path][PathEvent.Validated.path] answered our PATH_CHALLENGE (RFC 9000 section 8.2.3), or the handshake validated it. */
+    /**
+     * [path][PathEvent.Validated.path] answered our PATH_CHALLENGE (RFC 9000 section 8.2.3), or the handshake validated a path
+     * it moved to. The path a connection opens on gets no event: the handshake validates it (section 8.1), and its
+     * [QuicPath.state] reads Validated from then on.
+     */
     public class Validated internal constructor(
         /** The path that was validated. */
         public val path: QuicPath,
     ) : PathEvent
 
     /**
-     * [path][PathEvent.Failed.path] never answered within the validation timeout, 3 x the larger of both PTOs (RFC 9000 section 8.2.4), or [reason][PathEvent.Failed.reason] says
-     * why it could not be probed.
+     * [path][PathEvent.Failed.path] never answered within the validation timeout from its first PATH_CHALLENGE, 3 x the larger of both
+     * PTOs (RFC 9000 section 8.2.4), or [reason][PathEvent.Failed.reason] says why it could not be probed: no connection ID to send
+     * with ([PathFailureReason.NoSpareConnectionId]), or, on a server, an address that sent too little for any PATH_CHALLENGE
+     * ([PathFailureReason.AntiAmplificationLimit]).
      */
     public class Failed
         internal constructor(
-            /** The path that could not be validated. */
+            /**
+             * The path that could not be validated. With [PathFailureReason.NoSpareConnectionId] on a server's active path that
+             * waits for an ID of the client's, only the probe gave up: the path stays validated and active, and must not be closed.
+             */
             public val path: QuicPath,
             /** Why the validation failed. */
             @property:ExperimentalKuicksilverApi public val reason: PathFailureReason,

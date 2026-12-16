@@ -741,6 +741,12 @@ internal class ConnectionIdManager(
         return p
     }
 
+    /** [p], taken by [takePathPeer], went out in no packet: it is unused again, a spare for the next path. */
+    fun returnUnusedPathPeer(p: Peer) {
+        p.heldByPath = false
+        if (p !== current) p.used = false
+    }
+
     /** True while [p] is one of the peer's active IDs (a retire_prior_to may have removed it). */
     fun isActive(p: Peer): Boolean {
         for (i in peer.indices) if (peer[i] === p) return true

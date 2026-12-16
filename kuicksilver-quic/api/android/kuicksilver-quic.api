@@ -755,6 +755,7 @@ public final class io/kuicksilver/quic/PathEvent$Validated : io/kuicksilver/quic
 }
 
 public final class io/kuicksilver/quic/PathFailureReason : java/lang/Enum {
+	public static final field AntiAmplificationLimit Lio/kuicksilver/quic/PathFailureReason;
 	public static final field NoSpareConnectionId Lio/kuicksilver/quic/PathFailureReason;
 	public static final field ValidationTimeout Lio/kuicksilver/quic/PathFailureReason;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;

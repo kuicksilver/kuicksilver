@@ -55,9 +55,9 @@ internal class PathRuntime(
             withContext(loop.dispatcher) {
                 if (validation.isCompleted) validation = CompletableDeferred()
                 failureReason = null
-                stateFlow.value =
-                    PathState.Validating
                 conn.core.probePath(id, loop.now())
+                // the core's state: Validating, or Validated while a server's path waits for a peer ID before its challenge can leave
+                stateFlow.value = conn.core.pathState(id)
                 loop.flush(conn.core)
                 validation
             } // a validated path is re-validated

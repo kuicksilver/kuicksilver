@@ -71,15 +71,32 @@ internal val PREFERRED_SOCKET: PathId = PathId(-1)
 /** Why a path failed validation ([ConnectionEvent.PathFailed], [PathEvent.Failed], [PathValidationException]). */
 @ExperimentalKuicksilverApi
 public enum class PathFailureReason {
-    /** No PATH_RESPONSE within the validation timeout of the last PATH_CHALLENGE period (RFC 9000 section 8.2.4). */
+    /**
+     * No PATH_RESPONSE within the validation timeout from the validation's first PATH_CHALLENGE (RFC 9000 section 8.2.4: three times
+     * the larger of the current PTO and a new path's).
+     */
     ValidationTimeout,
 
     /**
      * The peer had not given us a connection ID we had not used yet, and none came within the validation timeout: a probe on a
-     * new path must not reuse the active path's ID, or an observer could link the two (RFC 9000 section 9.5). Usually seen right
-     * after the handshake, before the peer's NEW_CONNECTION_ID frames arrived; retrying once one arrives succeeds.
+     * new path must not reuse the active path's ID, or an observer could link the two (RFC 9000 section 9.5). On a client usually
+     * seen right after the handshake, before the peer's NEW_CONNECTION_ID frames arrived; retrying once one arrives succeeds. A
+     * server reports it for its own validations too: a section 9.3.3 re-validation of a path the client left, or of a client's
+     * new address, that had no ID to send with. Such a validation waits for one for its validation timeout and resumes by
+     * itself as soon as an ID is usable (a NEW_CONNECTION_ID, a spare given back, or the current one where the client's packets
+     * there carry the active path's ID). On a server's active path that waits for an ID of the client's (after it reverted to
+     * an address the client left), only the probe gave up: the path stays validated and active, and must not be closed (the
+     * active path cannot be).
      */
     NoSpareConnectionId,
+
+    /**
+     * No PATH_CHALLENGE could leave within the validation timeout: the address had sent too little for the anti-amplification
+     * limit to allow one (RFC 9000 section 8.1: "MUST NOT send more than three times as many bytes as the number of bytes it has
+     * received"). A server reports it for a client address that sent a few small datagrams and then went quiet; a datagram more
+     * from that address would have let the challenge leave, and its validation period starts with that challenge.
+     */
+    AntiAmplificationLimit,
 }
 
 /**
@@ -94,6 +111,7 @@ public class PathValidationException(
         when (reason) {
             PathFailureReason.ValidationTimeout -> "path validation failed"
             PathFailureReason.NoSpareConnectionId -> "path validation failed: no spare connection ID from the peer"
+            PathFailureReason.AntiAmplificationLimit -> "path validation failed: the anti-amplification limit allowed no PATH_CHALLENGE"
         },
     )
 

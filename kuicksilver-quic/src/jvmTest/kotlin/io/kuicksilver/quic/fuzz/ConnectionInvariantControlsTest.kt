@@ -6,6 +6,7 @@ import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.quic.CongestionController
 import io.kuicksilver.quic.Cubic
 import io.kuicksilver.quic.NullCryptoProvider
+import io.kuicksilver.quic.core.hasDcidForTest
 import io.kuicksilver.quic.fuzz.ConnProgram.DF
 import io.kuicksilver.quic.fuzz.ConnProgram.ECN
 import io.kuicksilver.quic.fuzz.ConnProgram.E_ECN_PATH
@@ -15,6 +16,7 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 
 /**
  * Negative controls of the connection fuzzer's path and ECN invariants ([ConnectionInvariants], [MtuCheckedCc]): each corrupts
@@ -43,6 +45,76 @@ class ConnectionInvariantControlsTest {
             .app(0, 0, num(5000), byteArrayOf(1))
             .steps(10)
             .build()
+
+    @Test fun negative_aPathResponseKeptWithAnIdToSendItIsCaught() {
+        // F10: a response owed on the server's old path after the client moved, put in the queue after the poll as one a poll had
+        // passed over would be, though the path holds a peer ID and its address is validated
+        caught(ConnectionPathSeeds.programs.getValue("client-migration"), "after its poll, with an ID to send them") { net ->
+            val s = net.serverCore ?: return@caught
+            val p =
+                s.paths.all.firstOrNull { it !== s.paths.active && it.amplification.validated && s.hasDcidForTest(it) }
+                    ?: return@caught
+            if (p.ownResponses == 0) s.paths.queueResponse(1L, p, null)
+        }
+    }
+
+    @Test fun negative_aResponseKeptOnTheActivePathIsCaught() {
+        // F10 on the active path: a response owed there put in the queue after a poll that sent less than its send quantum
+        caught(transfer, "PATH_RESPONSEs on its active path after a poll of") { net ->
+            val s = net.serverCore ?: return@caught
+            if (s.paths.active.ownResponses == 0) s.paths.queueResponse(1L, s.paths.active, null)
+        }
+    }
+
+    @Test fun negative_aSendQuantumTakenByProbesOfOtherPathsHoldsTheActiveResponsesOneRound() {
+        // F10's quantum excuse, the case it is for: a BBR server (send quantum max(pacing rate / 1000, 2 x MSS), 3324 bytes here)
+        // answers the client's three probes of new addresses in 3600 bytes, so its poll builds no datagram on the active path, and
+        // the response a PATH_CHALLENGE that came in the same round owes there leaves with the next poll (RFC 9000 section 8.2.2:
+        // "unless constrained by congestion control"). The challenge is queued just before the server polls the round the probes
+        // came, so it does not depend on the client's own send quantum, which holds its datagram on the active path a round
+        val program =
+            ConnProgram
+                .Builder(ConnProgram.SETUP, ConnProgram.BBR)
+                .apply {
+                    repeat(3) { step(4) }
+                    repeat(3) { path(0, ConnProgram.E_MIGRATE, byteArrayOf(0)) }
+                    repeat(10) { step(4) }
+                }.build()
+        var queued = false
+        var held = 0
+        var answered = false
+        ConnectionFuzz(program, NullCryptoProvider, tamper = { net ->
+            val s = net.serverCore ?: return@ConnectionFuzz
+            if (!queued) {
+                net.beforePoll = { side, c ->
+                    if (side == 1 && !queued && c.paths.all.count { it !== c.paths.active && it.ownResponses > 0 } >= 3) {
+                        queued = true
+                        c.paths.queueResponse(0x5157L, c.paths.active, null)
+                    }
+                }
+            }
+            if (!queued) return@ConnectionFuzz
+            val a = s.paths.active
+            if (a.ownResponses > 0) {
+                assertEquals(emptyList(), net.lastPollToActive[s])
+                assertTrue((net.lastPollBytes[s] ?: 0) >= s.cc.sendQuantum)
+                held++
+            } else if (held > 0) {
+                answered = true
+            }
+        }).run()
+        assertEquals(1, held, "the response waits exactly one poll")
+        assertTrue(answered)
+    }
+
+    @Test fun negative_aCountOfOwedResponsesThatDriftedFromTheQueueIsCaught() {
+        // F10's counts: one more own response counted on the server's active path than its queue holds
+        caught(ConnectionPathSeeds.programs.getValue("client-migration"), "own and 0 stray PATH_RESPONSEs, the queue holds") { net ->
+            val s = net.serverCore ?: return@caught
+            val a = s.paths.active
+            if (a.ownResponses == 0) a.ownResponses = 1
+        }
+    }
 
     @Test fun negative_anMtuAboveWhatThePathDeliveredIsCaught() {
         // no DF: nothing above 1200 bytes ever crosses, so a raised MTU is one the network never confirmed

@@ -29,6 +29,7 @@ import io.kuicksilver.quic.runtime.ConnectionRuntime
 import io.kuicksilver.tls.KslQuicCrypto
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
@@ -344,7 +345,11 @@ class MigrationApiTest {
 
     @Test fun serverPathListStaysBoundedAcrossMigrations() =
         runBlocking {
-            ApiPair.open().use { p ->
+            // the server's budget of new paths (three at once while the old path carries traffic, a fourth after a quiet PTO, one per
+            // second after) is not what this test is about: six moves may come within a few hundred milliseconds (below), faster than
+            // it permits (RFC 9000 section 9.3, "If the recipient permits the migration"), so the server here permits sixteen at once
+            // and refuses none of them, however fast the moves run
+            ApiPair.open(serverQuic = quicConfig { limits = io.kuicksilver.quic.QuicLimits(newPathBurst = 16) }).use { p ->
                 withTimeout(60.seconds) {
                     // the core keeps at most four paths and evicts the oldest; the server's runtime must drop the evicted ones too (six moves: seven addresses)
                     val (c, s) = p.connect()
@@ -352,10 +357,12 @@ class MigrationApiTest {
                         val change = c.migrate(p.net.open(InetSocketAddress("10.0.1.$i", 1000 + i)))
                         change.old.close()
                         assertTrue(echo(c, s, 4 shl 10), "echo after migration $i")
-                        // the server probes each previous address (RFC 9000 section 9.3.3) and never evicts a path under validation:
-                        // the next move waits until the probe of the closed address has failed
+                        // the server probes each previous address (RFC 9000 section 9.3.3); the next move waits until that probe ended:
+                        // failed, after the validation timeout, when the close came first, or answered at once when the server's probe
+                        // reached the address before the close did (then the moves follow each other within milliseconds)
                         withTimeout(10.seconds) { while (s.paths.any { it.state.value == PathState.Validating }) delay(10) }
                     }
+                    assertEquals(0L, s.stats.newPathsRefused, "no move was refused")
                     val rt = s as ConnectionRuntime
                     assertTrue(s.paths.size <= 4, "server paths: ${s.paths}")
                     assertTrue(rt.pathCountForTest <= 4, "server path runtimes: ${rt.pathCountForTest}")
@@ -444,6 +451,190 @@ class MigrationApiTest {
                     assertEquals(PathState.Failed, path.state.value)
                     assertIs<PathEvent.Failed>(events.await())
                     assertTrue(echo(c, s, 64 shl 10), "traffic stays on the old path")
+                    c.close()
+                    s.close()
+                }
+            }
+        }
+
+    /**
+     * The path a connection opens on reads Validated once the handshake completed (RFC 9000 section 8.1: completing it validates
+     * the client's address, and the client's view of the server's), before anything probed it: the core settles it without a
+     * path event, and `QuicPath.state` follows the core on both ends.
+     */
+    @Test fun theFirstPathReadsValidatedOnceTheHandshakeCompleted() =
+        runBlocking {
+            ApiPair.open().use { p ->
+                withTimeout(20.seconds) {
+                    val (c, s) = p.connect()
+                    assertTrue(echo(c, s, 1024), "the handshake completed on both ends")
+                    for ((side, conn) in listOf("client" to c, "server" to s)) {
+                        val path = conn.paths.single()
+                        val rt = conn as ConnectionRuntime
+                        val core = kotlinx.coroutines.withContext(rt.loopDispatcherForTest) { rt.core.pathState(path.id) }
+                        assertEquals(PathState.Validated, core, "$side core")
+                        assertEquals(PathState.Validated, path.state.value, "$side QuicPath.state")
+                    }
+                    c.close()
+                    s.close()
+                }
+            }
+        }
+
+    /** The server's budget of new paths is not what the two tests below are about: it refuses none of their addresses. */
+    private val noBudget = quicConfig { limits = io.kuicksilver.quic.QuicLimits(newPathBurst = 16) }
+
+    /** Every path event of [s] from now on, none missed (unconfined: the collector subscribes before this returns). */
+    private fun kotlinx.coroutines.CoroutineScope.eventsOf(s: QuicConnection): Pair<Channel<PathEvent>, kotlinx.coroutines.Job> {
+        val events = Channel<PathEvent>(Channel.UNLIMITED)
+        return events to launch(kotlinx.coroutines.Dispatchers.Unconfined) { s.pathEvents.collect { events.trySend(it) } }
+    }
+
+    /** The next event of [events] that [match]es, the others skipped. */
+    private suspend fun next(
+        events: Channel<PathEvent>,
+        match: (PathEvent) -> Boolean,
+    ): PathEvent =
+        withTimeout(10.seconds) {
+            var e = events.receive()
+            while (!match(e)) e = events.receive()
+            e
+        }
+
+    /**
+     * A client move as the server sees it: its PathChanged, then the end of its section 9.3.3 validation of the path left
+     * (answered, as the client keeps that path open). Returns the server's path left and the one moved to.
+     */
+    private suspend fun move(
+        c: QuicConnection,
+        events: Channel<PathEvent>,
+        to: InetSocketAddress,
+        net: io.kuicksilver.quic.MemoryNetwork,
+    ): Pair<io.kuicksilver.quic.QuicPath, io.kuicksilver.quic.QuicPath> {
+        c.migrate(net.open(to))
+        val changed = next(events) { it is PathEvent.Changed } as PathEvent.Changed
+        next(events) { (it is PathEvent.Validated && it.path === changed.old) || (it is PathEvent.Failed && it.path === changed.old) }
+        return changed.old to changed.new
+    }
+
+    /**
+     * A peer migration right after the previous one: the server re-validates the path the client left (RFC 9000 section 9.3.3),
+     * its challenge deferred to a PTO after the one that validated it (section 8.2.1), so the core starts it with no path event.
+     * The server's `QuicPath.state` of that path goes Validated, Validating, Validated, as the core's does.
+     */
+    @Test fun aServersPreviousPathShowsItsRevalidationAfterAPeerMigration() =
+        runBlocking {
+            ApiPair.open(serverQuic = noBudget).use { p ->
+                withTimeout(30.seconds) {
+                    val (c, s) = p.connect()
+                    val (events, watchEvents) = eventsOf(s)
+                    val (_, a) = move(c, events, InetSocketAddress("10.0.2.1", 2001), p.net)
+                    withTimeout(10.seconds) { a.state.first { it == PathState.Validated } }
+                    val states = Channel<PathState>(Channel.UNLIMITED)
+                    // unconfined: every value the loop sets reaches the channel, none conflated away
+                    val watch = launch(kotlinx.coroutines.Dispatchers.Unconfined) { a.state.collect { states.trySend(it) } }
+                    // the seam: whether the core deferred a's re-validation at the switch, the case this test is about (one
+                    // started at once comes with the PathChanged handler's state, and would pass without the sync)
+                    val rt = s as ConnectionRuntime
+                    val deferred = kotlinx.coroutines.CompletableDeferred<Boolean>()
+                    kotlinx.coroutines.withContext(rt.loopDispatcherForTest) {
+                        rt.core.pathChangedForTest = { _, _ ->
+                            val left = rt.core.paths.byId(a.id)
+                            deferred.complete(left != null && left.revalidateAt != io.kuicksilver.quic.TimeMark.NEVER)
+                        }
+                    }
+                    val (left, _) = move(c, events, InetSocketAddress("10.0.2.2", 2002), p.net)
+                    assertTrue(left === a)
+                    assertTrue(deferred.await(), "the server deferred the re-validation of the path left")
+                    watch.cancel()
+                    watchEvents.cancel()
+                    val seen = generateSequence { states.tryReceive().getOrNull() }.toList()
+                    assertEquals(PathState.Validated, a.state.value, "states: $seen")
+                    val i = seen.indexOf(PathState.Validating)
+                    assertTrue(i > 0 && seen[i - 1] == PathState.Validated && seen.drop(i).contains(PathState.Validated), "states: $seen")
+                    assertTrue(echo(c, s, 4 shl 10))
+                    c.close()
+                    s.close()
+                }
+            }
+        }
+
+    /**
+     * A client probe from a fifth address (no move) makes the server's core drop the oldest of its four paths to make room, with no
+     * path event. The server's runtime of that path is closed in the same drain: when the next path event comes (the server's
+     * validation of the fifth address), it is closed already, and the runtimes number four, not five.
+     */
+    @Test fun aServerPathDroppedForAFifthAddressClosesItsRuntimeBeforeTheNextEvent() =
+        runBlocking {
+            ApiPair.open(serverQuic = noBudget).use { p ->
+                withTimeout(40.seconds) {
+                    val (c, s) = p.connect()
+                    val rt = s as ConnectionRuntime
+                    val first = s.paths.single()
+                    val (events, watchEvents) = eventsOf(s)
+                    for (i in 1..3) move(c, events, InetSocketAddress("10.0.3.$i", 3000 + i), p.net)
+                    watchEvents.cancel()
+                    // no validation of the server's is left to end with an event the watcher below would take for the next one
+                    for (q in s.paths) withTimeout(10.seconds) { q.state.first { it != PathState.Validating } }
+                    assertEquals(4, rt.pathCountForTest, "a runtime for each of the server's four paths")
+                    val initial = c.paths.first { it.id == io.kuicksilver.quic.PathId.Initial }
+                    initial.close() // room for a fifth path on the client
+                    withTimeout(5.seconds) { initial.state.first { it == PathState.Closed } }
+                    val atEvent = kotlinx.coroutines.CompletableDeferred<Pair<PathState, Int>>()
+                    // unconfined: the collector runs as the loop emits the event, so it sees the runtimes as they were then
+                    val watch =
+                        launch(kotlinx.coroutines.Dispatchers.Unconfined) {
+                            s.pathEvents.collect { atEvent.complete(first.state.value to rt.pathCountForTest) }
+                        }
+                    assertTrue(c.addPath(p.net.open(InetSocketAddress("10.0.3.9", 3009))).probe(), "the server answers the fifth address")
+                    val (state, count) = withTimeout(10.seconds) { atEvent.await() }
+                    watch.cancel()
+                    assertEquals(PathState.Closed, state, "the dropped path's runtime is closed before the next path event")
+                    assertEquals(4, count, "the runtimes at that event")
+                    assertTrue(echo(c, s, 4 shl 10))
+                    c.close()
+                    s.close()
+                }
+            }
+        }
+
+    /**
+     * `QuicPath.probe` on a server's active path that waits for a connection ID of the client's (as after a revert whose address
+     * has no unused ID, RFC 9000 section 9.5; set directly here) can send no PATH_CHALLENGE. It waits up to the validation timeout
+     * for an ID, as a client's probe does, then returns false with [io.kuicksilver.quic.PathFailureReason.NoSpareConnectionId]:
+     * the path stays validated and active, its state never showing Validating or Failed, and the connection carries data once the
+     * path may send again.
+     */
+    @Test fun negative_aServerProbeOfAnActivePathWaitingForAnIdGivesUpAfterTheValidationTimeout() =
+        runBlocking {
+            ApiPair.open().use { p ->
+                withTimeout(20.seconds) {
+                    val (c, s) = p.connect()
+                    assertTrue(echo(c, s, 4 shl 10))
+                    val rt = s as ConnectionRuntime
+                    val path = s.paths.single()
+                    kotlinx.coroutines.withContext(rt.loopDispatcherForTest) { rt.core.paths.active.waitsForPeerCid = true }
+                    val states = ArrayList<PathState>()
+                    val watch = launch(start = CoroutineStart.UNDISPATCHED) { path.state.collect { states += it } }
+                    val events = async(start = CoroutineStart.UNDISPATCHED) { s.pathEvents.first() }
+                    // when it gives up (one validation timeout) is checked in virtual time by PathGapsTest's
+                    // negative_aProbeOfARevertThatGetsNoIdGivesUpAfterTheValidationTimeout
+                    assertFalse(path.probe(), "no ID came")
+                    val failed = assertIs<PathEvent.Failed>(events.await())
+                    assertEquals(io.kuicksilver.quic.PathFailureReason.NoSpareConnectionId, failed.reason)
+                    assertEquals(PathState.Validated, path.state.value)
+                    watch.cancel()
+                    assertTrue(states.none { it == PathState.Validating || it == PathState.Failed }, "the states shown: $states")
+                    val core =
+                        kotlinx.coroutines.withContext(rt.loopDispatcherForTest) {
+                            val a = rt.core.paths.active
+                            assertEquals(path.id, a.id)
+                            assertEquals(PathState.Validated, a.state)
+                            a.waitsForPeerCid = false
+                            rt.core
+                        }
+                    assertEquals(io.kuicksilver.quic.ConnectionState.Confirmed, core.state)
+                    assertTrue(echo(c, s, 64 shl 10), "the connection goes on")
                     c.close()
                     s.close()
                 }

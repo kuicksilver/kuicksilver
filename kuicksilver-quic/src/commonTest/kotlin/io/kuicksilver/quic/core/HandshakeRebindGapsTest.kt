@@ -644,6 +644,87 @@ class HandshakeRebindGapsTest {
         }
     }
 
+    /**
+     * RFC 9000 section 8.2.1 spaces PATH_CHALLENGEs per address: a handshake-time move leaves the time of the last one with the
+     * address, on the candidate that holds it now (as a swap with the candidate does). The new address's first challenge leads the
+     * first datagram there at once; the address left, challenged again (section 9.3.3), waits for a PTO after its last one.
+     */
+    @Test fun negative_aHandshakeMoveLeavesTheLastChallengesTimeWithItsAddress() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = midHandshake(p)
+            val a = s.paths.active
+            a.state = PathState.Validated
+            a.validatedAt = s.now
+            a.amplification.validated = true
+            s.paths.lastValidated = a
+            val last = s.now
+            a.lastChallengeAt = last // a PATH_CHALLENGE to the first address a moment ago
+            s.handshakePacketFrom(other, 100)
+            val k = assertNotNull(s.handshakeCandidate)
+            assertTrue(a.isRemote(other))
+            assertEquals(PathState.Validating, a.state)
+            assertTrue(a.challengePending, "the new address's first PATH_CHALLENGE leaves at once")
+            assertEquals(last, k.lastChallengeAt, "the last challenge's time stays with its address")
+            assertEquals(PathState.Validating, k.state)
+            assertFalse(k.challengePending, "the address left is challenged no sooner than a PTO after its last challenge")
+            assertTrue(k.nextChallengeAt >= last + s.pto(), "its first challenge at ${k.nextChallengeAt - last} after the last one")
+        }
+    }
+
+    /**
+     * The guard of `challengeLeftAddress`: a candidate that takes a Validating state with no deadline (no order of ours leaves the
+     * active path so, the move hands over the deadline with the challenges) validates its address again, with a deadline (RFC 9000
+     * section 8.2.4: "SHOULD abandon path validation based on a timer"), rather than stay Validating with no timer that ends it.
+     */
+    @Test fun negative_aCandidateWithoutADeadlineValidatesAgain() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = midHandshake(p)
+            val a = s.paths.active
+            a.amplification.validated = true
+            s.startValidation(a)
+            a.challengeDeadline = io.kuicksilver.quic.TimeMark.NEVER // the state the guard is for
+            s.handshakePacketFrom(other, 100)
+            val k = assertNotNull(s.handshakeCandidate)
+            assertTrue(a.isRemote(other))
+            assertEquals(PathState.Validating, k.state)
+            assertTrue(k.challengeDeadline != io.kuicksilver.quic.TimeMark.NEVER, "a validating candidate with no deadline")
+            assertTrue(k.challengePending || k.nextChallengeAt != io.kuicksilver.quic.TimeMark.NEVER, "and no challenge to come")
+        }
+    }
+
+    /**
+     * As above, with a PATH_CHALLENGE already sent to the address the active path leaves: the validation under way goes on with the
+     * candidate that takes the address, its challenges included, so a PATH_RESPONSE to that challenge validates the address it was
+     * sent to (RFC 9000 section 8.2.3). Its next challenge there keeps the section 8.2.1 gap from that one.
+     */
+    @Test fun negative_aChallengeInFlightToTheAddressLeftStillValidatesIt() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = midHandshake(p)
+            val a = s.paths.active
+            a.amplification.validated = true
+            s.startValidation(a)
+            val d = s.newChallengeData(a)
+            a.challengePending = false // sent, as the packet builder marks it
+            val sentAt = s.now
+            val old = a.remote
+            s.handshakePacketFrom(other, 100)
+            val k = assertNotNull(s.handshakeCandidate)
+            assertTrue(k.isRemote(old))
+            assertEquals(PathState.Validating, k.state)
+            assertTrue(k.answers(d), "the challenge sent to $old goes with that address")
+            assertFalse(a.answers(d), "the active path, now at $other, does not answer for $old")
+            assertEquals(sentAt, k.lastChallengeAt)
+            assertFalse(k.challengePending, "the next challenge there waits for the gap")
+            s.onTimeout(k.nextChallengeAt) // the repeat timer: the gap is checked with the PTO of now
+            if (k.challengePending) assertTrue(s.now - sentAt >= s.pto(), "a repeat ${s.now - sentAt} after the challenge, PTO ${s.pto()}")
+            s.onPathResponse(d)
+            assertEquals(PathState.Validated, k.state, "the answer validates the address it was sent to")
+        }
+    }
+
     /** Handshake-time moves are for the handshake only: once it completed, a late datagram's completion moves nothing (RFC 9000 section 9). */
     @Test fun negative_noHandshakeMoveAfterTheHandshake() {
         val p = EndpointPair()

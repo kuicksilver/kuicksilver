@@ -72,6 +72,7 @@ internal object QuicReach {
             "migration.socketCapsLost",
             "paths.refused",
             "paths.reserveSpent",
+            "migration.strayResponseHeld",
         )
 
     private val counts = ConcurrentHashMap<String, AtomicLong>()
@@ -146,6 +147,8 @@ internal object QuicReach {
         // only ungated handshake-time moves reach (LossAccountingAttackTest); PathBoundTest drives it with a budget that never runs out
         if (c.packetsAbandoned > 0) hit("paths.abandoned")
         if ((c.pathBudget?.reserveTaken ?: 0L) > 0) hit("paths.reserveSpent")
+        // a PATH_RESPONSE owed from another of the server's addresses than its path's waited past the poll (a wildcard socket)
+        if (all.any { it.strayResponses > 0 }) hit("migration.strayResponseHeld")
         for (w in io.kuicksilver.quic.core.WaitRelease.entries) {
             if (c.pathWaitReleasesForTest[w.ordinal] >
                 0

@@ -294,8 +294,9 @@ private fun ConnectionCore.resumeCidWaiters() {
 }
 
 /**
- * Client: [p] has no peer connection ID of its own and the peer gave us none spare (typically right after the handshake, before its
- * NEW_CONNECTION_ID frames arrived). Reusing the active path's ID would let an observer link the paths (RFC 9000 section 9.5), so
+ * [p], not the active path, has no peer connection ID of its own and the peer gave us none spare (on a client typically right
+ * after the handshake, before its NEW_CONNECTION_ID frames arrived; on a server a path the client left while the server waited
+ * for an ID, [Path.waitsForPeerCid]). Reusing the active path's ID would let an observer link the paths (RFC 9000 section 9.5), so
  * no PATH_CHALLENGE goes out: the path waits up to the validation timeout for a NEW_CONNECTION_ID ([resumeCidWaiters]) and then
  * fails with [PathFailureReason.NoSpareConnectionId]. quic-go keeps such a path queued for probing until an ID arrives
  * (path_manager_outgoing.go NextPathToProbe); ngtcp2 and quiche refuse at once (NGTCP2_ERR_CONN_ID_BLOCKED, OutOfIdentifiers).
@@ -303,10 +304,27 @@ private fun ConnectionCore.resumeCidWaiters() {
 internal fun ConnectionCore.awaitPeerCid(p: Path) {
     if (!p.awaitingCid) {
         p.awaitingCid = true
-        p.challengeDeadline = now + validationTimeout()
+        // a validation under way that lost its ID keeps its period: section 8.2.4's timeout is not started over by the wait
+        p.challengeDeadline = minOf(p.challengeDeadline, now + validationTimeout())
     }
     p.challengePending = false
     p.nextChallengeAt = TimeMark.NEVER
+}
+
+/**
+ * A validation of [p], not the active path, that waits for a peer ID of its own ([awaitPeerCid]) starts afresh once [p] can send
+ * without a NEW_CONNECTION_ID: the client's packets there carried the active path's ID of ours, so the current one may be kept
+ * (section 9.5's MAY, [DcidChoice.Kept]), or a spare reserved elsewhere was given back unused. [dcidChoiceFor] decides without
+ * reserving anything. Without it, the validation would send nothing for its whole period and fail with an ID at hand, against
+ * section 9.3.3's "MUST validate the previously active path".
+ */
+internal fun ConnectionCore.resumeOnceSendable(p: Path) {
+    if (p.awaitingCid && p.state == PathState.Validating && p !== paths.active && dcidChoiceFor(p) != DcidChoice.None) startValidation(p)
+}
+
+/** [resumeOnceSendable] for every path: at each poll, so an ID that became usable by any means is used. */
+internal fun ConnectionCore.resumeSendableWaiters() {
+    for (i in 0 until paths.all.size) resumeOnceSendable(paths.all[i])
 }
 
 /**
@@ -618,6 +636,7 @@ internal fun ConnectionCore.onPathPacket(
         startValidation(p) // a path first seen through the peer's probe is validated once it carries anything else
     }
     notePeerDcid(p)
+    resumeOnceSendable(p) // the client's packet may have made an ID usable there (Kept, section 9.5)
     p.lastReceivedAt = now
     if (nonProbing &&
         pn > largestNonProbingPn
@@ -873,8 +892,17 @@ private fun ConnectionCore.initPathOnSocket(
 /** A validating path silent this long may give its slot to a probe from a new address (quic-go's pathTimeout). */
 private val PATH_IDLE_TIMEOUT: Duration = 5.seconds
 
-internal fun ConnectionCore.startValidation(p: Path) {
+/**
+ * Starts a validation of [p]. Its first PATH_CHALLENGE is [spaced] a PTO after the latest one there (RFC 9000 section 8.2.1),
+ * except for the full-size validation an undersized challenge's answer calls for: that challenge was answered, so the next one
+ * is no repeat of an unanswered probe.
+ */
+internal fun ConnectionCore.startValidation(
+    p: Path,
+    spaced: Boolean = true,
+) {
     p.revalidateAt = TimeMark.NEVER
+    p.probeWaitsUntil = TimeMark.NEVER // a probe that waited for an ID follows this validation
     p.forgetChallenges()
     p.challengePending = true
     p.state = PathState.Validating
@@ -883,9 +911,24 @@ internal fun ConnectionCore.startValidation(p: Path) {
     p.challengeRetries = 0
     p.challengeDeadline = now + validationTimeout()
     p.nextChallengeAt = now + nextChallengeDelay(p)
+    if (spaced) spaceFirstChallenge(p)
     // a client probe reserves its peer ID now; without a spare one it waits for a NEW_CONNECTION_ID instead of spending its
-    // validation period on challenges that cannot be sent
+    // validation period on challenges that cannot be sent (a server's path waits so at its first poll, [PacketBuilder])
     if (role == TlsRole.Client && p !== paths.active && dcidFor(p) == null) awaitPeerCid(p)
+}
+
+/**
+ * RFC 9000 section 8.2.1: "An endpoint SHOULD NOT probe a new path with packets containing a PATH_CHALLENGE frame more frequently
+ * than it would send an Initial packet." The first PATH_CHALLENGE of the validation [startValidation] just began on [p] leaves no
+ * sooner than a PTO after the latest one there, whatever began it (a switch, a probe, a resumed wait for an ID, a validation
+ * once more after one that timed out): until then it is not pending, and the repeat timer sends it at that time.
+ */
+private fun ConnectionCore.spaceFirstChallenge(p: Path) {
+    val last = p.lastChallengeAt
+    if (last == TimeMark.NEVER || now - last >= pto()) return
+    p.challengePending = false
+    p.nextChallengeAt = last + pto()
+    p.challengeRetries = 0 // the timer's firing then sends the first challenge, no repeat: the schedule starts from it
 }
 
 /**
@@ -920,8 +963,8 @@ internal fun ConnectionCore.onRevalidateDue(p: Path) {
 }
 
 /**
- * The gap before the next PATH_CHALLENGE repeat on [p]: one PTO for the first two repeats, so three challenges (at 0, 1 and 2 PTO) go out
- * inside the 3 x PTO validation timeout, then doubled on every further unanswered repeat (capped at 64 x PTO), so a dead path is not probed
+ * The gap before the next PATH_CHALLENGE repeat on [p]: one PTO for the first two repeats, so three challenges (at 0, 1 and 2 PTO from
+ * the first one, which also starts the validation timeout: [newChallengeData]) go out inside the 3 x PTO timeout, then doubled on every further unanswered repeat (capped at 64 x PTO), so a dead path is not probed
  * once per PTO for as long as it is remembered (RFC 9000 sections 8.2.1 and 8.2.4; the backoff of RFC 9002 section 6.2.1, as quic-go's
  * path_manager_outgoing.go doubles its probe interval).
  */
@@ -969,6 +1012,11 @@ internal fun ConnectionCore.switchPath(
     loss.rttEpochFrom = p.rttEpoch
     // RFC 9000 section 9.3.3: probe the previous path too, against off-path forwarding
     if (challengeOld && old.state == PathState.Validated) revalidatePreviousPath(old)
+    // a probe [old] waited with can go out now that [old] sends with an ID of its own: at once, unless the section 9.3.3 validation
+    // is deferred (revalidatePreviousPath), which carries the probe (onRevalidateDue, or onProbeWaitOver if that comes first)
+    if (oldWaited && old.probeWaitsUntil != TimeMark.NEVER && old.revalidateAt == TimeMark.NEVER && old.state != PathState.Validating) {
+        startValidation(old)
+    }
     // RFC 9000 section 9.5: the new path keeps the unused ID it probed with (or takes one); the old path keeps its own while it is still probed, otherwise it is retired
     val held = p.peerCid?.takeIf { cids.isActive(it) }
     p.peerCid = null
@@ -1001,6 +1049,11 @@ internal fun ConnectionCore.switchPath(
         p.revalidateOnceSending = false
         startValidation(p)
     }
+    // a validation of [p] that waited for an ID of its own (awaitPeerCid) starts afresh: as the active path it sends with the
+    // current one, and its challenge never left
+    if (p.awaitingCid && p.state == PathState.Validating && !p.waitsForPeerCid) startValidation(p)
+    // a probe [p] waits with (left while it waited, back before its deferred validation was due) goes out now that it can send
+    if (p.probeWaitsUntil != TimeMark.NEVER && !p.waitsForPeerCid && p.state != PathState.Validating) startValidation(p)
     qlog?.metricsUpdated(stats, now)
 }
 
@@ -1011,38 +1064,159 @@ internal fun ConnectionCore.switchPath(
  * "Due to network changes outside the control of its peer ... it MAY continue to use the current connection ID"), and a zero-length ID
  * is never a link.
  */
-internal fun ConnectionCore.dcidFor(p: Path): ConnectionId? {
-    if (p === paths.active || remoteCid.length == 0) return remoteCid
-    // the handshake-time candidate: the client did not choose this address change (a NAT rebinding), so the current ID may go there
-    // too (section 9.5: "it MAY continue to use the current connection ID"); the client has no spare IDs to give before the handshake
-    if (p.handshakeCandidate) return remoteCid
-    p.peerCid?.let {
-        if (cids.isActive(it)) return it.cid
-        p.peerCid = null
+internal fun ConnectionCore.dcidFor(p: Path): ConnectionId? =
+    when (dcidChoiceFor(p)) {
+        DcidChoice.Current -> {
+            remoteCid
+        }
+
+        DcidChoice.Held -> {
+            p.peerCid!!.cid
+        }
+
+        DcidChoice.Spare -> {
+            val peer = cids.takePathPeer()!!
+            p.peerCid = peer
+            peer.cid
+        }
+
+        DcidChoice.Kept -> {
+            p.peerCid = null
+            linkCurrentId(p.lastRxDcidSeq)
+            remoteCid
+        }
+
+        DcidChoice.None -> {
+            p.peerCid = null
+            null
+        }
     }
-    cids.takePathPeer()?.let {
-        p.peerCid = it
-        return it.cid
-    }
-    // the current ID only toward a new client address from the same local address (a NAT rebinding the client did not choose, section
-    // 9.5 MAY); "MUST NOT reuse a connection ID when sending from more than one local address": a path that took another address of
-    // ours (its first datagram reached it) waits for a spare one
-    return if (mayKeepCurrentId(p, paths.active)) {
-        linkCurrentId(p.lastRxDcidSeq)
-        remoteCid
-    } else {
-        null
-    }
+
+/** Which peer ID a packet to a path carries ([dcidChoiceFor]). */
+internal enum class DcidChoice {
+    /** The current one: the active path's, or a path that may share it. */
+    Current,
+
+    /** The unused one the path reserved on its first packet. */
+    Held,
+
+    /** An unused one, reserved now. */
+    Spare,
+
+    /** The current one toward a new client address from the same local address (section 9.5's MAY). */
+    Kept,
+
+    /** None: sending would link the path to another. */
+    None,
 }
+
+/**
+ * The decision of [dcidFor] with none of its effects (no ID taken, no link fixed, a stale reservation left as it is), so that what
+ * the tests and the fuzzer judge is the rule itself.
+ */
+internal fun ConnectionCore.dcidChoiceFor(p: Path): DcidChoice =
+    when {
+        p === paths.active || remoteCid.length == 0 -> {
+            DcidChoice.Current
+        }
+
+        // the handshake-time candidate: the client did not choose this address change (a NAT rebinding), so the current ID may go
+        // there too (section 9.5: "it MAY continue to use the current connection ID"); the client has no spare IDs to give before the
+        // handshake
+        p.handshakeCandidate -> {
+            DcidChoice.Current
+        }
+
+        p.peerCid?.let { cids.isActive(it) } == true -> {
+            DcidChoice.Held
+        }
+
+        cids.hasSparePeer() -> {
+            DcidChoice.Spare
+        }
+
+        // the current ID only toward a new client address from the same local address (a NAT rebinding the client did not choose,
+        // section 9.5 MAY); "MUST NOT reuse a connection ID when sending from more than one local address": a path that took another
+        // address of ours (its first datagram reached it) waits for a spare one
+        mayKeepCurrentId(p, paths.active) -> {
+            DcidChoice.Kept
+        }
+
+        else -> {
+            DcidChoice.None
+        }
+    }
+
+/** Whether [dcidFor] would find a peer ID for [p], taking none (the connection fuzzer's check that owed responses leave, F10). */
+internal fun ConnectionCore.hasDcidForTest(p: Path): Boolean = dcidChoiceFor(p) != DcidChoice.None
 
 /** Fresh unpredictable data for the PATH_CHALLENGE about to go out on [p] (RFC 9000 sections 8.2.1 and 13.3). */
 internal fun ConnectionCore.newChallengeData(p: Path): Long {
     var d = random.nextLong()
     while (d == 0L || p.answers(d)) d = random.nextLong()
+    if (p.sentChallengeCount == 0 && p.state == PathState.Validating) {
+        // RFC 9000 section 8.2.1: "To initiate path validation, an endpoint sends a PATH_CHALLENGE frame". The validation's period
+        // and its repeats run from this first challenge, however late it leaves (spaced a PTO after the path's last one, held by
+        // the anti-amplification limit, or no poll sooner): section 8.2.4's timeout "allows for multiple PTOs to expire prior to
+        // failing path validation", so three challenges, at 0, 1 and 2 PTO from this one, go out before it fails
+        // a first challenge a late poll sends after the deadline (pending since before, the timer not run yet) gives no new period
+        if (p.challengeDeadline > now) p.challengeDeadline = maxOf(p.challengeDeadline, now + validationTimeout())
+        p.challengeRetries = 0
+        p.firstChallengeAt = now
+        p.firstValidationTimeout = validationTimeout()
+        p.onChallengeSent(d)
+        p.lastChallengeAt = now
+        p.nextChallengeAt = now + nextChallengeDelay(p)
+        return d
+    }
+    // a repeat a late poll sends after the deadline (pending since before, the timer not run yet) leaves that deadline past
+    if (p.state == PathState.Validating && p.challengeDeadline > now) extendForCurrentPto(p)
     p.onChallengeSent(d)
     p.lastChallengeAt = now
+    // a repeat sent later than its timer (no poll sooner) must not bring the next one within a PTO of it (section 8.2.1: no more
+    // often than an Initial)
+    val earliest = now + pto()
+    if (p.nextChallengeAt < earliest) p.nextChallengeAt = earliest
     return d
 }
+
+/**
+ * RFC 9000 section 8.2.4: "three times the larger of the current PTO or the PTO for the new path", from the validation's first
+ * PATH_CHALLENGE. When the PTO grew since that challenge (the active path changed, or its RTT did), the deadline moves to the
+ * first challenge plus the timeout of now, so the repeats spaced by the larger PTO (section 8.2.1) still fit: "This timeout allows
+ * for multiple PTOs to expire prior to failing path validation". Called at every repeat sent and whenever the gap defers one; it
+ * never brings the deadline closer. The PTO is the peer's to raise (its RTT samples and max_ack_delay), so the deadline is capped:
+ * never past the first challenge plus 3 x the validation timeout at that challenge ([Path.firstValidationTimeout], 9 x the larger
+ * of that PTO and a new path's: at least 9.2 s, 156 s with the largest max_ack_delay), or a peer that raised the PTO before
+ * every repeat could hold the validation without end with one challenge sent ("SHOULD abandon path validation based on a timer").
+ */
+internal fun ConnectionCore.extendForCurrentPto(p: Path) {
+    val first = p.firstChallengeAt
+    if (first == TimeMark.NEVER) return
+    val vt = minOf(validationTimeout(), p.firstValidationTimeout * 3)
+    p.challengeDeadline = maxOf(p.challengeDeadline, first + vt)
+}
+
+/**
+ * A datagram from [p]'s address raised its anti-amplification budget (RFC 9000 section 8.1). A validation whose first PATH_CHALLENGE
+ * the limit held sends it with the next poll, or when its section 8.2.1 gap ends, instead of at its next repeat timer: the timer
+ * keeps its backoff (no wakeup every PTO while the budget stays short), and a budget that comes late in the validation timeout
+ * still gets the challenge out, which then starts the validation's period and its repeats ([newChallengeData]).
+ */
+internal fun ConnectionCore.onPathCredited(p: Path) {
+    if (p.state != PathState.Validating || p.sentChallengeCount != 0 || p.challengePending || p.awaitingCid) return
+    if (p.amplification.validated || p.amplification.budget() < MIN_PROBE_BUDGET || p.challengeDeadline <= now) return
+    val last = p.lastChallengeAt
+    if (last != TimeMark.NEVER && now - last < pto()) {
+        // the repeat timer sends it once the gap is met, and no later: its backoff may have put the next firing past the gap's end
+        if (p.nextChallengeAt > last + pto()) p.nextChallengeAt = last + pto()
+        return
+    }
+    p.challengePending = true
+}
+
+/** The smallest anti-amplification budget a probe datagram is built in ([PacketBuilder]); below it the probe waits. */
+internal const val MIN_PROBE_BUDGET = 64
 
 /** A path that stopped probing gives its peer ID back (retired: it was used, RFC 9000 section 9.5). */
 internal fun ConnectionCore.releasePathCid(p: Path) {
@@ -1157,6 +1331,7 @@ private fun ConnectionCore.revertTo(
         if (k.waitsForPeerCid) {
             k.state = PathState.Validated
             k.challengePending = false
+            k.awaitingCid = false // the wait for an ID belongs to a validation; this path's is waitsForPeerCid now
             k.challengeDeadline = TimeMark.NEVER
             k.nextChallengeAt = TimeMark.NEVER
             k.revalidateOnceSending = true
@@ -1208,10 +1383,34 @@ private fun ConnectionCore.releasePeerCidWait(
     a.keptPeer = null
     a.waitDcidSeq = -1L
     pathWaitReleasesForTest[cause.ordinal]++
-    if (a.revalidateOnceSending) {
+    if (a.revalidateOnceSending || a.probeWaitsUntil != TimeMark.NEVER) {
         a.revalidateOnceSending = false
         startValidation(a)
     }
+}
+
+/**
+ * An application probe of [p] that waited for a peer connection ID ([Path.probeWaitsUntil]) got none within the validation
+ * timeout: only the probe gives up (`QuicPath.probe` returns false), with [PathFailureReason.NoSpareConnectionId] as a client's
+ * does. The path is not failed: a server's active path that fails reverts or closes the connection, for an address nobody
+ * found unreachable. A re-validation the revert postponed there ([Path.revalidateOnceSending]) still starts with the ID. A path
+ * that stopped waiting (the connection left it, [switchPath]) is validated now instead, as it can send, unless its deferred
+ * section 9.3.3 validation is still pending: the probe then waits for that one.
+ */
+internal fun ConnectionCore.onProbeWaitOver(p: Path) {
+    p.probeWaitsUntil = TimeMark.NEVER
+    if (!p.waitsForPeerCid) {
+        // the path stopped waiting (switchPath). Its deferred section 9.3.3 validation carries the probe while it is pending: its
+        // challenge leaves no sooner than a PTO after the last one (section 8.2.1). The timers run revalidateAt before this, so
+        // it is later than now; at that time onRevalidateDue starts the validation, or, the path being active again, this does
+        if (p.revalidateAt != TimeMark.NEVER && p !== paths.active) {
+            p.probeWaitsUntil = p.revalidateAt
+            return
+        }
+        if (p.state != PathState.Validating) startValidation(p)
+        return
+    }
+    events += ConnectionEvent.PathFailed(p.id, PathFailureReason.NoSpareConnectionId)
 }
 
 /**
@@ -1346,7 +1545,7 @@ internal fun ConnectionCore.onPathResponse(data: Long) {
             if (p.answeredUndersized(data)) {
                 // RFC 9000 section 8.2.1: the address is validated, the path MTU is not: "the endpoint MUST perform a second path
                 // validation by sending a PATH_CHALLENGE frame in a datagram of at least 1200 bytes" (as ngtcp2's UNDERSIZED entries)
-                startValidation(p)
+                startValidation(p, spaced = false)
                 return
             }
             if (p.handshakeCandidate) {
@@ -1869,10 +2068,11 @@ internal fun ConnectionCore.restoreHandshakeAddress(
     onRestored()
 }
 
-/** No PATH_CHALLENGE of [p]'s current validation is pending, repeated or awaited any more. */
+/** No PATH_CHALLENGE of [p]'s current validation is pending, repeated or awaited (nor an ID for one) any more. */
 private fun clearValidation(p: Path) {
     p.forgetChallenges()
     p.challengePending = false
+    p.awaitingCid = false
     p.handshakeValidated = false
     p.challengeDeadline = TimeMark.NEVER
     p.nextChallengeAt = TimeMark.NEVER
@@ -1934,19 +2134,26 @@ private fun ConnectionCore.openHandshakeCandidate(
     k.amplification.restore(p.amplification.received, p.amplification.sent, p.amplification.validated)
     k.state = p.state
     k.validatedAt = p.validatedAt
+    // the validation in flight goes with its address, as in [swapWithHandshakeCandidate]: a PATH_RESPONSE to a challenge sent there
+    // validates it (section 8.2.3), and section 8.2.1 spaces challenges per address, so the new address gets its first challenge at
+    // once and the one left keeps its gap; the active path is left with the fresh path's nothing
+    k.swapChallengesWith(p)
     handshakeCandidate = k
     challengeLeftAddress(k)
 }
 
 /**
  * The candidate [k] holds the address the active path just left: a validated one is validated again (section 9.3.3, as [switchPath]
- * does for a validated previous path), a validation under way goes on. An address nothing was validated on stays as it is until the
- * active path returns there: the client could not read a 1-RTT PATH_CHALLENGE there anyway (no ServerHello reached it), and
- * challenging every address a copied datagram came from would only spend budget.
+ * does for a validated previous path), a validation under way goes on, with its challenges, deadline and timers
+ * ([Path.swapChallengesWith]). A Validating candidate with no deadline would be one no timer ends (section 8.2.4): its
+ * validation starts over. An address nothing was validated on stays as it is until the active path returns there:
+ * the client could not read a 1-RTT PATH_CHALLENGE there anyway (no ServerHello reached it), and challenging every address a copied
+ * datagram came from would only spend budget.
  */
 private fun ConnectionCore.challengeLeftAddress(k: Path) {
     k.handshakeValidated = false
-    if (k.state == PathState.Validated || (k.state != PathState.Validating && k.amplification.validated)) startValidation(k)
+    val copied = k.state == PathState.Validating && k.challengeDeadline == TimeMark.NEVER
+    if (k.state == PathState.Validated || copied || (k.state != PathState.Validating && k.amplification.validated)) startValidation(k)
 }
 
 /**

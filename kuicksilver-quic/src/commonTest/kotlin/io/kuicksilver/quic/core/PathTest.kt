@@ -14,6 +14,7 @@ import io.kuicksilver.quic.ConnectionCore
 import io.kuicksilver.quic.ConnectionEvent
 import io.kuicksilver.quic.CoreFixtures
 import io.kuicksilver.quic.NewReno
+import io.kuicksilver.quic.PacketBatch
 import io.kuicksilver.quic.PathChangeReason
 import io.kuicksilver.quic.PathId
 import io.kuicksilver.quic.PathState
@@ -26,6 +27,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNotSame
@@ -136,7 +138,8 @@ class PathTest {
     /**
      * A stray PATH_RESPONSE takes a peer ID for one datagram and retires it after. With the retirement backlog full (a peer that leaves
      * our RETIRE_CONNECTION_ID frames unacknowledged) the ID could not be retired and would stay used for good, a spare lost per
-     * response: the response is dropped instead and the spare stays.
+     * response: no ID is taken and the spare stays; the response waits, and leaves once the backlog has room (RFC 9000 section 8.2.2,
+     * "MUST respond"; until 0.3.0 it was dropped).
      */
     @Test fun negative_strayPathResponseTakesNoIdWithAFullRetirementBacklog() {
         val a = InetSocketAddress("192.0.2.10", 443)
@@ -160,6 +163,12 @@ class PathTest {
             assertEquals(responsesBefore, s.pathResponsesSentForTest)
             assertEquals(spares, s.cids.peerSeqsForTest(), "no peer ID taken")
             assertTrue(s.cids.hasSparePeer(), "the spare is still unused")
+            assertTrue(s.paths.responses > 0, "the response waits")
+            s.cids.testRetireBacklogFull = false
+            p.settle(3)
+            assertTrue(b in p.serverSentLocal.drop(sentBefore), "the response left from $b once an ID could be retired after it")
+            assertEquals(responsesBefore + 1, s.pathResponsesSentForTest)
+            assertEquals(0, s.paths.responses)
         }
     }
 
@@ -3897,6 +3906,456 @@ class PathTest {
             assertSame(before, s.paths.active.rtt, "a port-only change keeps the estimator")
             assertTrue(before.hasSample, "the flight sent to the old port is sampled")
             assertTrue(p.confirmed(c))
+        }
+    }
+
+    /**
+     * A client path P whose second PATH_CHALLENGE reaches another address of a wildcard server than P's ([a] and [b]): that stray
+     * response cannot leave ([blockStray]: the retirement backlog full, or no spare ID of the client's) and waits. P's own responses
+     * still leave with P's own peer ID: the client's later validation of P, answered from P's address, succeeds (RFC 9000 section
+     * 8.2.2: "MUST respond", "MUST NOT delay transmission of a packet containing a PATH_RESPONSE frame unless constrained by congestion
+     * control"). The first version of the held responses marked the whole path, so a waiting stray held P's own responses too.
+     */
+    private fun heldStrayLeavesThePathsOwnResponses(blockStray: (ConnectionCore) -> Unit) {
+        val a = InetSocketAddress("192.0.2.10", 443)
+        val b = InetSocketAddress("192.0.2.11", 443)
+        val p = EndpointPair()
+        p.use { _ ->
+            p.serverLocal = a
+            val c = p.connect()
+            assertTrue(p.confirmed(c))
+            p.settle()
+            val s = p.server()
+            val socket = PathId(20)
+            val source = InetSocketAddress("10.0.1.1", 1001)
+            p.clientSocketSources[socket] = source
+            p.clientListens += source
+            var probes = 0
+            p.filterToServer = { _, bytes ->
+                if (bytes.size >= 1200) probes++
+                val stray = bytes.size >= 1200 && probes == 2
+                if (stray) blockStray(s)
+                p.serverLocal = if (stray) b else a
+                true
+            }
+            p.filterToClient = { _, _ -> probes >= 3 } // the first two answers are lost: the third challenge is P's own
+            val id = c.addPath(p.serverAddr, p.now, socket)
+            c.probePath(id, p.now)
+
+            fun ended(from: Int) =
+                p.events[c]!!.drop(from).firstOrNull {
+                    (it is ConnectionEvent.PathValidated && it.path == id) || (it is ConnectionEvent.PathFailed && it.path == id)
+                }
+            assertTrue(p.runUntil(5.seconds) { ended(0) != null })
+            assertTrue(probes >= 3, "three challenges reached the server: $probes")
+            assertIs<ConnectionEvent.PathValidated>(ended(0), "the third challenge, at P's own address, is answered")
+            p.runUntil(3.seconds) { s.paths.all.none { it.state == PathState.Validating } }
+            val path = s.paths.all.single { it.isRemote(source) }
+            assertTrue(s.paths.nextStrayResponseFor(path) >= 0, "the stray response still waits")
+            // the server's own validation of P is over: no challenge of ours carries P's responses any more
+            p.filterToServer = { _, _ ->
+                p.serverLocal = a
+                true
+            }
+            val from = p.events[c]!!.size
+            val sent = s.pathResponsesSentForTest
+            c.probePath(id, p.now)
+            assertTrue(p.runUntil(10.seconds) { ended(from) != null })
+            assertIs<ConnectionEvent.PathValidated>(ended(from), "the client's validation of P again is answered")
+            assertTrue(s.pathResponsesSentForTest > sent)
+            assertNull(p.closed(s))
+        }
+    }
+
+    @Test fun negative_aStrayResponseWaitingForRetirementRoomLeavesThePathsOwnResponses() =
+        heldStrayLeavesThePathsOwnResponses { it.cids.testRetireBacklogFull = true }
+
+    @Test fun negative_aStrayResponseWaitingForASpareIdLeavesThePathsOwnResponses() =
+        heldStrayLeavesThePathsOwnResponses { s -> for (seq in s.cids.peerSeqsForTest()) s.cids.markUsedForTest(seq) }
+
+    /**
+     * Responses that wait cost nothing per datagram: a path with no peer ID of its own holds 600 owed PATH_RESPONSEs and 400 stray
+     * ones wait for room to retire an ID (a peer that keeps us short of IDs and challenges at the glitch refill rate), while data
+     * flows on the active path. The checks made for every datagram and poll look at the counts of the path, not at the queue: the
+     * queue is looked into only to send.
+     */
+    @Test fun negative_heldResponsesCostNoQueueScansPerDatagram() {
+        val p = EndpointPair()
+        p.use { _ ->
+            p.serverLocal = InetSocketAddress("192.0.2.10", 443)
+            val c = p.connect()
+            assertTrue(p.confirmed(c))
+            p.settle()
+            val s = p.server()
+            val held =
+                s.paths.add(
+                    s.paths.active.socket,
+                    InetSocketAddress("10.0.7.1", 7001),
+                    s.config.congestionController(),
+                    s.config.newPathInitialRtt,
+                    evict = false,
+                    now = s.now,
+                )!!
+            held.local = s.paths.active.local
+            held.amplification.validated = true
+            for (seq in s.cids.peerSeqsForTest()) s.cids.markUsedForTest(seq) // no spare ID: the path's own responses wait
+            s.cids.testRetireBacklogFull = true // and the strays wait for room to retire one
+            repeat(600) { assertTrue(s.paths.queueResponse(it + 1L, held)) }
+            repeat(400) { assertTrue(s.paths.queueResponse(it + 1000L, held, InetSocketAddress("192.0.2.11", 443))) }
+            val scans = s.paths.responseScansForTest
+            val id = c.openStream(true)
+            repeat(100) {
+                c.writeStream(id, ByteArray(500) { 0x47 }, 0, 500, false)
+                p.step()
+            }
+            assertEquals(1000, s.paths.responses, "all still wait")
+            val per = (s.paths.responseScansForTest - scans) / 100
+            assertTrue(per < 16, "$per queue entries looked at per round")
+            assertNull(p.closed(s))
+        }
+    }
+
+    /**
+     * The same for responses held for want of anti-amplification budget (section 8.1): one unvalidated path that received nothing
+     * holds 600 own responses, another 400 strays, with a spare ID and room to retire it. The strays' hold is decided from the path's
+     * budget before the queue is looked into.
+     */
+    @Test fun negative_responsesHeldForBudgetCostNoQueueScansPerDatagram() {
+        val p = EndpointPair()
+        p.use { _ ->
+            p.serverLocal = InetSocketAddress("192.0.2.10", 443)
+            val c = p.connect()
+            assertTrue(p.confirmed(c))
+            p.settle()
+            val s = p.server()
+
+            fun unvalidated(a: InetSocketAddress): Path {
+                val q = s.paths.add(s.paths.active.socket, a, s.config.congestionController(), s.config.newPathInitialRtt, false, s.now)!!
+                q.local = s.paths.active.local
+                return q
+            }
+            val x = unvalidated(InetSocketAddress("10.0.7.1", 7001))
+            val y = unvalidated(InetSocketAddress("10.0.7.2", 7002))
+            repeat(600) { assertTrue(s.paths.queueResponse(it + 1L, x)) }
+            repeat(400) { assertTrue(s.paths.queueResponse(it + 1000L, y, InetSocketAddress("192.0.2.11", 443))) }
+            assertTrue(s.cids.hasSparePeer() && s.cids.canRetireOneMore(), "only the budget holds the strays")
+            val scans = s.paths.responseScansForTest
+            val id = c.openStream(true)
+            repeat(100) {
+                c.writeStream(id, ByteArray(500) { 0x47 }, 0, 500, false)
+                p.step()
+            }
+            assertEquals(1000, s.paths.responses, "all still wait")
+            val per = (s.paths.responseScansForTest - scans) / 100
+            assertTrue(per < 16, "$per queue entries looked at per round")
+            assertNull(p.closed(s))
+        }
+    }
+
+    /**
+     * RFC 9000 section 8.1 ("MUST NOT send more than three times as many bytes as the number of bytes they have received") and section
+     * 8.2.2 ("MUST respond"): an unvalidated path that received one expanded datagram (1200 bytes) and sent 2400 of its 3600 already
+     * (our own PATH_CHALLENGE and a response, both expanded) owes two more responses, one of them to a challenge that reached another
+     * local address of the server (a stray). The stray's expanded datagram takes the rest of the budget; the path's own response waits
+     * for more bytes from the address instead of being dropped, and leaves once the next datagram arrives, within three times what was
+     * received.
+     */
+    @Test fun negative_aResponseBeyondTheAmplificationBudgetWaitsForMoreBytes() {
+        val p = EndpointPair()
+        val batch = io.kuicksilver.quic.PacketBatch(16)
+        try {
+            p.serverLocal = InetSocketAddress("192.0.2.10", 443)
+            val c = p.connect()
+            assertTrue(p.confirmed(c))
+            p.settle()
+            val s = p.server()
+            val path =
+                s.paths.add(
+                    s.paths.active.socket,
+                    InetSocketAddress("10.0.7.1", 7001),
+                    s.config.congestionController(),
+                    s.config.newPathInitialRtt,
+                    evict = false,
+                    now = s.now,
+                )!!
+            path.local = s.paths.active.local
+            assertTrue(s.cids.hasSparePeer())
+            path.amplification.onReceived(1200)
+            path.amplification.onSent(2400)
+            assertTrue(s.paths.queueResponse(0x5101, path, InetSocketAddress("192.0.2.11", 443)))
+            assertTrue(s.paths.queueResponse(0x5102, path))
+            val sent = s.pathResponsesSentForTest
+            s.poll(batch, p.now)
+            assertEquals(sent + 1, s.pathResponsesSentForTest, "the stray left and took the budget")
+            assertTrue(path.amplification.budget() < 64)
+            assertTrue(s.paths.hasResponseFor(path), "the path's own response waits")
+            batch.clear()
+            s.poll(batch, p.now)
+            assertTrue(s.paths.hasResponseFor(path), "still, with no more bytes")
+            path.amplification.onReceived(1200) // the next datagram from the address
+            batch.clear()
+            s.poll(batch, p.now)
+            assertEquals(sent + 2, s.pathResponsesSentForTest, "both answered")
+            assertEquals(0, s.paths.responses)
+            assertTrue(path.amplification.sent <= 3 * path.amplification.received, "within three times what was received")
+        } finally {
+            batch.close()
+            p.close()
+        }
+    }
+
+    /**
+     * The stray loop's own hold (sections 8.1 and 8.2.2): an unvalidated path used its whole budget, then a small datagram (20 bytes,
+     * 60 bytes of budget) brought a challenge that reached another local address of the server. Its response waits for the address's
+     * next datagram instead of being dropped, and leaves then, from the address the challenge reached.
+     */
+    @Test fun negative_aStrayResponseBeyondTheAmplificationBudgetWaitsForMoreBytes() {
+        val p = EndpointPair()
+        val batch = io.kuicksilver.quic.PacketBatch(16)
+        try {
+            p.serverLocal = InetSocketAddress("192.0.2.10", 443)
+            val c = p.connect()
+            assertTrue(p.confirmed(c))
+            p.settle()
+            val s = p.server()
+            val path =
+                s.paths.add(
+                    s.paths.active.socket,
+                    InetSocketAddress("10.0.7.1", 7001),
+                    s.config.congestionController(),
+                    s.config.newPathInitialRtt,
+                    evict = false,
+                    now = s.now,
+                )!!
+            path.local = s.paths.active.local
+            assertTrue(s.cids.hasSparePeer())
+            path.amplification.onReceived(1200)
+            path.amplification.onSent(3600)
+            path.amplification.onReceived(20)
+            val other = InetSocketAddress("192.0.2.11", 443)
+            assertTrue(s.paths.queueResponse(0x5201, path, other))
+            val sent = s.pathResponsesSentForTest
+            s.poll(batch, p.now)
+            assertEquals(sent, s.pathResponsesSentForTest, "nothing fits in 60 bytes")
+            assertEquals(1, path.strayResponses, "the stray waits")
+            batch.clear()
+            s.poll(batch, p.now)
+            assertEquals(1, path.strayResponses, "still, with no more bytes")
+            path.amplification.onReceived(1200) // the next datagram from the address
+            batch.clear()
+            val n = s.poll(batch, p.now)
+            assertEquals(sent + 1, s.pathResponsesSentForTest, "answered")
+            assertTrue((0 until n).any { batch.localAddress(it) == other }, "from the address the challenge reached")
+            assertEquals(0, s.paths.responses)
+            assertTrue(path.amplification.sent <= 3 * path.amplification.received, "within three times what was received")
+        } finally {
+            batch.close()
+            p.close()
+        }
+    }
+
+    /**
+     * A stray response whose datagram could not be built (here a batch whose slots hold too few bytes for any packet) waits, and the
+     * peer ID taken for it goes back unused: no packet carried it, so it stays a spare (RFC 9000 section 9.5) instead of being retired
+     * at every poll.
+     */
+    @Test fun negative_aStrayDatagramThatBuildsNothingRetiresNoPeerId() {
+        val p = EndpointPair()
+        val small = io.kuicksilver.quic.PacketBatch(4, 30)
+        val batch = io.kuicksilver.quic.PacketBatch(16)
+        try {
+            p.serverLocal = InetSocketAddress("192.0.2.10", 443)
+            val c = p.connect()
+            assertTrue(p.confirmed(c))
+            p.settle()
+            val s = p.server()
+            val other = InetSocketAddress("192.0.2.11", 443)
+            assertTrue(s.paths.queueResponse(0x5301, s.paths.active, other))
+            val spares = spares(s)
+            assertTrue(spares > 0)
+            val sent = s.pathResponsesSentForTest
+            repeat(3) {
+                small.clear()
+                s.poll(small, p.now)
+            }
+            assertEquals(sent, s.pathResponsesSentForTest, "nothing fits in 30 bytes")
+            assertEquals(1, s.paths.active.strayResponses, "the stray waits")
+            assertEquals(spares, spares(s), "no peer ID was spent on it")
+            s.poll(batch, p.now)
+            assertEquals(sent + 1, s.pathResponsesSentForTest, "it leaves in a datagram that fits")
+            assertEquals(spares - 1, spares(s), "taking one ID, retired after it")
+        } finally {
+            small.close()
+            batch.close()
+            p.close()
+        }
+    }
+
+    /**
+     * RFC 9000 section 9.1 ("PATH_CHALLENGE, PATH_RESPONSE ... are not subject to congestion control" in the sense that validation
+     * must not wait on it) and section 8.2.2 ("MUST NOT delay transmission of a packet containing a PATH_RESPONSE frame unless
+     * constrained by congestion control"): with the server's window full (its datagrams to the client lost, so nothing is
+     * acknowledged), a PATH_CHALLENGE on the active path is answered in the server's next datagram all the same.
+     */
+    @Test fun negative_aChallengeOnTheActivePathIsAnsweredWithTheWindowFull() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val c = p.connect()
+            assertTrue(p.confirmed(c))
+            p.settle()
+            val s = p.server()
+            p.filterToClient = { _, _ -> false }
+            val id = s.openStream(true)
+            s.writeStream(id, ByteArray(200_000) { 0x52 }, 0, 200_000, false)
+            repeat(3) { p.step() }
+            assertTrue(s.cc.bytesInFlight + 1200 > s.cc.cwnd, "the window is full: ${s.cc.bytesInFlight} of ${s.cc.cwnd}")
+            val sent = s.pathResponsesSentForTest
+            c.testInjectFrames += 3 to byteArrayOf(0x1a, 1, 2, 3, 4, 5, 6, 7, 8)
+            repeat(2) { p.step() }
+            assertEquals(sent + 1, s.pathResponsesSentForTest, "answered at once")
+            assertEquals(0, s.paths.responses)
+        }
+    }
+
+    /**
+     * A PATH_RESPONSE on the active path that waited for anti-amplification budget (an address not validated, section 8.1) leaves as
+     * soon as the budget comes, with the window full and nothing else due: the datagram that brought the budget elicits no
+     * acknowledgement (an ACK-only packet), so the response alone asks for the packet (sections 8.2.2 "MUST respond" and 9.1).
+     */
+    @Test fun negative_aResponseOnTheActivePathLeavesOnceTheBudgetComesWithTheWindowFull() {
+        val p = EndpointPair()
+        val batch = io.kuicksilver.quic.PacketBatch(16)
+        try {
+            val c = p.connect()
+            assertTrue(p.confirmed(c))
+            p.settle()
+            val s = p.server()
+            p.filterToClient = { _, _ -> false }
+            val id = s.openStream(true)
+            s.writeStream(id, ByteArray(200_000) { 0x52 }, 0, 200_000, false)
+            repeat(3) { p.step() }
+            while (s.poll(batch, p.now) > 0) batch.clear() // nothing else due: every acknowledgement is out
+            batch.clear()
+            assertTrue(s.cc.bytesInFlight + 1200 > s.cc.cwnd, "the window is full: ${s.cc.bytesInFlight} of ${s.cc.cwnd}")
+            val a = s.paths.active
+            a.amplification.restore(400, 1200, false) // an address not validated (yet), its budget spent
+            assertTrue(s.paths.queueResponse(0x5401, a))
+            s.poll(batch, p.now)
+            assertEquals(1, a.ownResponses, "no budget: it waits")
+            a.amplification.onReceived(400) // an ACK-only datagram from the address
+            batch.clear()
+            s.poll(batch, p.now)
+            assertEquals(0, a.ownResponses, "it leaves with the budget")
+        } finally {
+            batch.close()
+            p.close()
+        }
+    }
+
+    /**
+     * The same with more challenges before one poll than one packet holds responses for (about 127 after the ACK in 1200 bytes): the
+     * acknowledgement they elicit asks for one packet only, so the responses left ask for the next ones themselves (sections 8.2.2 and
+     * 9.1). A peer reaches this with two datagrams of PATH_CHALLENGEs; all 260 are answered with the window full.
+     */
+    @Test fun negative_challengesBeyondOnePacketOfResponsesAreAllAnsweredWithTheWindowFull() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val c = p.connect()
+            assertTrue(p.confirmed(c))
+            p.settle()
+            val s = p.server()
+            p.filterToClient = { _, _ -> false }
+            val id = s.openStream(true)
+            s.writeStream(id, ByteArray(200_000) { 0x52 }, 0, 200_000, false)
+            repeat(3) { p.step() }
+            assertTrue(s.cc.bytesInFlight + 1200 > s.cc.cwnd, "the window is full: ${s.cc.bytesInFlight} of ${s.cc.cwnd}")
+            val sent = s.pathResponsesSentForTest
+            repeat(260) { i -> c.testInjectFrames += 3 to byteArrayOf(0x1a, 1, 2, 3, 4, 5, 6, (i shr 8).toByte(), i.toByte()) }
+            repeat(4) { p.step() }
+            assertEquals(sent + 260, s.pathResponsesSentForTest, "all answered")
+            assertEquals(0, s.paths.responses)
+            assertNull(p.closed(s))
+        }
+    }
+
+    /**
+     * A PATH_CHALLENGE on the active path during a bulk transfer with room in the window: the response goes ahead of the data, in the
+     * next datagram, not once the data runs out (section 8.2.2: "MUST NOT delay transmission of a packet containing a PATH_RESPONSE").
+     */
+    @Test fun negative_aChallengeOnTheActivePathIsAnsweredAheadOfABulkTransfer() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val c = p.connect()
+            assertTrue(p.confirmed(c))
+            p.settle()
+            val s = p.server()
+            val id = s.openStream(true)
+            s.writeStream(id, ByteArray(2_000_000) { 0x52 }, 0, 2_000_000, false)
+            repeat(5) { p.step() }
+            val sent = s.pathResponsesSentForTest
+            c.testInjectFrames += 3 to byteArrayOf(0x1a, 1, 2, 3, 4, 5, 6, 7, 8)
+            repeat(2) { p.step() }
+            assertTrue(s.streams.hasStreamData(), "the transfer goes on")
+            assertEquals(sent + 1, s.pathResponsesSentForTest, "answered at once")
+            assertEquals(0, s.paths.responses)
+        }
+    }
+
+    /**
+     * Section 8.2.2's "unless constrained by congestion control": a BBR server's send quantum (max(pacing rate / 1000, 2 x MSS),
+     * 3324 bytes here) taken by the responses three other paths owe, one datagram each, leaves the main loop no room, so the
+     * response the active path owes waits for the next poll, which sends it in its first datagram (the invariants' F10 excuses
+     * such a poll only when it built no datagram on the active path). With CUBIC's 12000-byte quantum the same poll sends it.
+     */
+    @Test fun negative_aBbrSendQuantumTakenByOtherPathsLeavesTheActiveResponseForTheNextPoll() {
+        for (bbr in listOf(true, false)) {
+            val p = if (bbr) EndpointPair(serverQuic = quicConfig { congestionController = { Bbr() } }) else EndpointPair()
+            p.use { _ ->
+                val c = p.connect()
+                assertTrue(p.confirmed(c))
+                repeat(5) { p.step() }
+                val s = p.server.connections().single()
+                val a = s.paths.active
+                for (i in 0 until 3) {
+                    val q =
+                        assertNotNull(
+                            s.paths.add(
+                                a.socket,
+                                InetSocketAddress("10.0.7.${i + 1}", 47000 + i),
+                                s.config.congestionController(),
+                                s.config.newPathInitialRtt,
+                                evict = false,
+                            ),
+                        )
+                    q.local = a.local
+                    q.state = PathState.Validated
+                    q.validatedAt = s.now
+                    q.lastReceivedAt = s.now
+                    q.amplification.validated = true
+                    s.paths.queueResponse(0x7700L + i, q)
+                }
+                s.paths.queueResponse(0x7710L, a)
+                val out = PacketBatch(16)
+                try {
+                    val n = s.poll(out, s.now)
+                    val bytes = (0 until n).sumOf { out.length(it) }
+                    val toActive = (0 until n).count { out.address(it) == a.remote }
+                    if (bbr) {
+                        assertTrue(bytes >= s.cc.sendQuantum, "bbr: $bytes bytes, quantum ${s.cc.sendQuantum}")
+                        assertEquals(0, toActive, "bbr: no datagram on the active path")
+                        assertEquals(1, a.ownResponses, "bbr: the response waits")
+                        out.clear()
+                        val m = s.poll(out, s.now)
+                        assertTrue(m > 0 && out.address(0) == a.remote, "bbr: the next poll sends it first")
+                    } else {
+                        assertTrue(toActive > 0, "cubic: a datagram on the active path")
+                    }
+                    assertEquals(0, a.ownResponses, "bbr=$bbr: answered")
+                    assertEquals(0, s.paths.responses)
+                } finally {
+                    out.close()
+                }
+            }
         }
     }
 }

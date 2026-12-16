@@ -743,10 +743,19 @@ println("now on ${change.new.localAddress} (${change.reason})")
 ```
 
 `addPath(io)` opens a path through another socket, `probe()` validates it with a `PATH_CHALLENGE` (and re-validates a path
-already validated), `switchTo()` moves the connection, `close()` forgets the path and closes its socket on the loop (on the active path it
+already validated; a `probe()` within a PTO of the path's last `PATH_CHALLENGE`, on a client or a server, waits for that
+PTO before its first one, RFC 9000 section 8.2.1, and its validation timeout runs from that challenge), `switchTo()` moves the connection, `close()` forgets the path and closes its socket on the loop (on the active path it
 throws `IllegalStateException` and changes nothing). `migrate` does the
 three in a row and throws `PathValidationException` (an `IllegalStateException`, "path validation failed") when the new
 socket never hears back, leaving the connection where it was.
+
+Moves in quick succession: a server may refuse a migration it does not permit (RFC 9000 section 9.3), and one that
+limits the rate of new client addresses refuses moves made faster than that. A Kuicksilver server permits three new
+addresses at once while the old path still carries traffic (a fourth once it has been quiet for a PTO), then one per
+second. `migrate` then fails with `PathFailureReason.ValidationTimeout` as if the new network could not reach the
+server, the connection stays on the path it was on, and the same move retried succeeds within one to two seconds.
+Addresses "SHOULD only be changed infrequently" (section 9.5): a client that moves on every network event should
+coalesce them.
 
 Migration timing: a probe on a new path must carry a connection ID of the server that no other path used, so an
 observer cannot link the two networks (RFC 9000 section 9.5). The server issues its spare IDs, up to the client's
@@ -755,7 +764,18 @@ handshake. If the network changes before they did (a lost datagram, a peer that 
 reuse the active path's ID: it waits up to three times the larger of the PTO and a new path's PTO (about 3 s) for a `NEW_CONNECTION_ID`, probes as soon as
 one arrives, and otherwise fails with `PathFailureReason.NoSpareConnectionId` (`PathEvent.Failed.reason`,
 `PathValidationException.reason`) rather than as a silent path. Migrating right after `connect()` therefore needs no
-wait of its own. `paths` lists the live paths (the first is the one the connection started on), `activePath` is the one it sends on now,
+wait of its own. On a server, `probe()` of the active path while it waits for a connection ID of the client's (after a
+failed validation it fell back from with no unused ID left for the old address) waits the same way and then returns
+false with that reason; the path stays validated and active. If the connection moves off that path meanwhile, the probe
+goes out from there with the path's own ID, and the path's `state` goes to Validating. A server's own validation of a
+path with no ID to send with (the section 9.3.3 re-validation of an address the client left, or a client's new
+address) reports `Failed` with that reason too, after the same wait, unless an ID becomes usable there first. A
+server's validation of a client address that sent too little for even one `PATH_CHALLENGE` (RFC 9000 section 8.1: no
+more than three times what it received) reports `Failed` with `PathFailureReason.AntiAmplificationLimit` after the
+validation timeout; a challenge that leaves later, once the address sent more (at any time within that timeout), starts
+the validation's period. The period is three times the larger of the current PTO and a new path's, so it grows with a
+PTO that grows during the validation, up to a cap of three times the period at the first challenge (at least 9.2 s,
+about 156 s with the largest `max_ack_delay` a peer may send). `paths` lists the live paths (the first is the one the connection started on), `activePath` is the one it sends on now,
 and `pathEvents` reports `Validated`, `Failed` and `Changed`, for
 the peer's moves too, and `SocketLost` when the system took a path's socket away (see
 [Suspended apps and lost sockets](#suspended-apps-and-lost-sockets)). Migration needs a confirmed handshake and a server that did not advertise `disable_active_migration`;

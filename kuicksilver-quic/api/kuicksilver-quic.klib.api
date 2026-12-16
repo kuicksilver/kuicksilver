@@ -135,6 +135,7 @@ final enum class io.kuicksilver.quic/PathChangeReason : kotlin/Enum<io.kuicksilv
 }
 
 final enum class io.kuicksilver.quic/PathFailureReason : kotlin/Enum<io.kuicksilver.quic/PathFailureReason> { // io.kuicksilver.quic/PathFailureReason|null[0]
+    enum entry AntiAmplificationLimit // io.kuicksilver.quic/PathFailureReason.AntiAmplificationLimit|null[0]
     enum entry NoSpareConnectionId // io.kuicksilver.quic/PathFailureReason.NoSpareConnectionId|null[0]
     enum entry ValidationTimeout // io.kuicksilver.quic/PathFailureReason.ValidationTimeout|null[0]
 

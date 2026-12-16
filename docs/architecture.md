@@ -2,7 +2,8 @@
 
 This document describes the high-level architecture of Kuicksilver. If you want to find your way around the code, read
 it first. Decisions and their reasons live in the ADRs (`docs/adr/`, one decision per file); the RFC coverage is in
-`docs/spec/rfc-compliance.md`, the threat model in `docs/spec/threat-model.md`, the user guides in `docs/guide/`.
+`docs/spec/rfc-compliance.md`, the threat model in `docs/spec/threat-model.md`, the orders of a path's validation in
+`docs/spec/path-validation.md`, the user guides in `docs/guide/`.
 
 ## Bird's Eye View
 

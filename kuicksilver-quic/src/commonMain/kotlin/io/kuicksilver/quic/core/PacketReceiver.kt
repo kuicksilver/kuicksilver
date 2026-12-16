@@ -164,6 +164,7 @@ internal class PacketReceiver(
         c.bytesReceived += length
         val p = c.paths.byRemote(socket, from) ?: return false
         p.amplification.onReceived(length) // per-path bytes; RFC 9000 sections 8.1 and 9.3.1: an unvalidated path has a 3x budget
+        c.onPathCredited(p)
         return true
     }
 

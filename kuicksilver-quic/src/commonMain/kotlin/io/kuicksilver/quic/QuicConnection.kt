@@ -98,6 +98,10 @@ public interface QuicConnection : AutoCloseable {
      * [PathFailureReason.NoSpareConnectionId] when the server gave no spare connection ID in time (right after the handshake the probe
      * waits for one, see [QuicPath.probe]). When the path validated but the switch finds no unused connection ID left for it
      * ([QuicPath.switchTo]), the IllegalStateException of the switch is thrown and the path and [newIo] are closed the same way.
+     * A server may refuse moves made in quick succession (RFC 9000 section 9.3, "If the recipient permits the migration"; a
+     * Kuicksilver server permits three new client addresses at once while the old path carries traffic, a fourth once it has been
+     * quiet for a PTO, then one per second): the validation then times out ([PathFailureReason.ValidationTimeout]), the connection
+     * stays where it was, and the move retried succeeds within one to two seconds.
      */
     public suspend fun migrate(newIo: DatagramIo): PathEvent.Changed
 

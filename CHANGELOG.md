@@ -130,6 +130,54 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   every challenge it processes is answered on its own path (RFC 9000 section 8.2.2: "MUST respond", "on the network path
   where the PATH_CHALLENGE frame was received"). A refused address takes no glitch token and counts in
   `newPathsRefused`.
+- QUIC: a PATH_RESPONSE owed on a path for which the endpoint had no unused connection ID of the peer's (a server whose
+  paths held all the client's IDs when a further address probed it, until the client issued a new one), or for which
+  an ID could not be retired after it, was dropped, and the peer's validation succeeded only if it challenged again in
+  time. The response now waits for an ID it may use there and leaves with it (RFC 9000 section 8.2.2: "MUST respond";
+  section 9.3: "it will not be able to send anything on the new path until the peer provides one"). A response beyond
+  an unvalidated address's anti-amplification budget (section 8.1) likewise waits for the address's next datagram
+  instead of being dropped.
+- QUIC: while a server's path it had gone back to waited for a connection ID of the client's (RFC 9000 section 9.5), it
+  sent nothing at all, so a PATH_RESPONSE owed on another path that held an ID of its own waited too, and a client
+  moving there to recover saw its validation time out. Such responses and probes now leave with that path's own ID
+  (section 8.2.2: "MUST respond").
+- QUIC: `QuicPath.probe` on a server's path that waited for a connection ID of the client's started a validation whose
+  PATH_CHALLENGE could not leave (RFC 9000 section 9.5), so the path failed after its validation period and the
+  connection closed. The probe now waits for the ID, as the server's own re-validation there does, for up to the
+  validation timeout. If none comes it returns false with `PathFailureReason.NoSpareConnectionId`, as a client's probe
+  does. The path stays validated and active, and its `state` shows Validated throughout while the connection stays on it.
+- QUIC: a probe of a server's path that waited for an ID could still give up with `NoSpareConnectionId` after the
+  connection had left that path, which by then could send with an ID of its own. The probe now goes out from there: at
+  once, with the section 9.3.3 re-validation of the path when one is under way or deferred, or when the connection
+  returns to the path, and in every case only after the PTO gap: no sooner than a PTO after the path's last
+  PATH_CHALLENGE (section 8.2.1). The path's `state` shows Validating meanwhile. A server's validation of a path with no
+  ID to send with now fails with `NoSpareConnectionId` after the validation timeout, as a client's does, not with
+  `ValidationTimeout` for a challenge that never left; it resumes by itself once an ID is usable there, as a new
+  validation with a period of its own, and a wait in the middle of a validation never extends that validation's period.
+- QUIC: every validation's first PATH_CHALLENGE now leaves no sooner than a PTO after the path's last one, and each
+  repeat no sooner than a PTO after the challenge it repeats (RFC 9000 section 8.2.1): a validation started by a
+  switch, by a probe, by a wait for an ID that ended, or the server's further validation of an address after one timed
+  out sent at once before. The full-size validation an undersized challenge's answer calls for still starts at once.
+  The gap is the PTO when the challenge leaves, and it is kept per address, also across a server's handshake-time
+  move to a new client address.
+- QUIC: a path validation's period now runs from its first PATH_CHALLENGE (RFC 9000 sections 8.2.1 and 8.2.4: the
+  timeout "allows for multiple PTOs to expire prior to failing path validation"). A validation whose first challenge
+  left later than its start (the PTO gap after the path's last challenge, or the anti-amplification limit) failed after
+  two challenges, about two PTOs after the first. It now sends three, at 0, 1 and 2 PTOs from the first, before it
+  fails, while the PTO allows: a first challenge held by the anti-amplification limit leaves with the datagram that
+  raises the address's budget, however late in the period, and a PTO that grows after the first challenge moves the
+  deadline with it, to the first challenge plus three times the larger PTO (section 8.2.4: "the current PTO"). The
+  deadline is capped at the first challenge plus three times the validation timeout at that challenge (at least
+  9.2 s, about 156 s with the largest max_ack_delay), so a peer that keeps raising the PTO cannot hold a validation
+  open.
+  A server's validation of a client address that sent too little for even one challenge (section 8.1) failed
+  with `ValidationTimeout` for a challenge that never left. It now fails with the new
+  `PathFailureReason.AntiAmplificationLimit`, still after the validation timeout.
+- QUIC: `QuicPath.state` of the path a connection opened on read `Unknown` for the whole connection, on the client and
+  on the server, although the completed handshake validated it (RFC 9000 section 8.1): the state changed only with a
+  path event, and the core settles that path, and some others, without one: the deferred re-validation of the path a
+  client left (section 9.3.3), and a path dropped to make room for a new one, whose runtime now closes at once. The
+  state now follows the core's after every event drain; the first path gets no `PathEvent`, its `state` reads it.
 - QUIC: when a client moved to another IP during the handshake, the server took the acknowledgement of its flight sent to
   the old IP as the first RTT sample of the estimator it had just started over for the new one; packets sent to an
   address before its RTT estimator starts over now give no sample (RFC 9000 section 9.4: packets sent on the old path

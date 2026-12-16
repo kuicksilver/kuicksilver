@@ -115,6 +115,9 @@ class ConnectionFuzzTest {
  *   to its active local address (the client's NAT maps back to the address the server went to, and a router sends them to that
  *   server address; before 0.3.0's fuzzer review the byte 3 meant 0), and for a byte of exactly 4: toggles losing the server's
  *   datagrams to the client's newest socket's address (one direction to one address broken; before, 4 meant 1); for a byte of
+ *   exactly 5 ([MIGRATE_SERVER_ADDRESS]): the client's datagrams reach another of the server's addresses on its one socket, the
+ *   first time [EndpointNet.SERVER_LOCAL_A], then by turns [EndpointNet.SERVER_LOCAL_B] and A again (before 0.3.0 final, 5 meant
+ *   2); for a byte of
  *   exactly 254 ([MIGRATE_STORM]): a copy of each client datagram queued towards the server, from a fresh address, goes ahead of
  *   it (an off-path observer racing it; before 0.3.0 final, 254 meant 2); [E_STRANGER] the
  *   server's latest datagram reaches the client from an address it never used; [E_PREFERRED_LOSS] toggles losing everything sent
@@ -216,6 +219,15 @@ internal object ConnProgram {
 
     /** The byte of [E_MIGRATE] that toggles losing the server's datagrams to the client's newest socket. */
     const val MIGRATE_DROP_TO_NEW_SOCKET = 4
+
+    /**
+     * The byte of [E_MIGRATE] that moves the client's datagrams to another of the server's addresses on its one socket (a wildcard
+     * socket with several, [EndpointNet.serverLocal]): from none told to [EndpointNet.SERVER_LOCAL_A], then between it and
+     * [EndpointNet.SERVER_LOCAL_B]. A challenge that reaches another address than its path's is answered from there (RFC 9000
+     * section 8.2.2). Before 0.3.0 final the byte meant closePath (no committed input's E_MIGRATE had it when it was given this
+     * meaning).
+     */
+    const val MIGRATE_SERVER_ADDRESS = 5
 
     /**
      * The byte of [E_MIGRATE] for a migration storm: an off-path observer's copy of each of the client's datagrams queued towards the
@@ -1150,6 +1162,7 @@ internal class ConnectionFuzz(
                 when (v) {
                     ConnProgram.MIGRATE_REDIRECT -> "redirect"
                     ConnProgram.MIGRATE_DROP_TO_NEW_SOCKET -> "dropToNewSocket toggle"
+                    ConnProgram.MIGRATE_SERVER_ADDRESS -> "serverAddress"
                     ConnProgram.MIGRATE_STORM -> "storm"
                     else -> listOf("addPath", "switchPath", "closePath")[v % 3]
                 }
@@ -1161,6 +1174,10 @@ internal class ConnectionFuzz(
         }
         if (v == ConnProgram.MIGRATE_STORM) {
             storm()
+            return
+        }
+        if (v == ConnProgram.MIGRATE_SERVER_ADDRESS) {
+            net.serverLocal = if (net.serverLocal == EndpointNet.SERVER_LOCAL_A) EndpointNet.SERVER_LOCAL_B else EndpointNet.SERVER_LOCAL_A
             return
         }
         if (v == ConnProgram.MIGRATE_DROP_TO_NEW_SOCKET) {

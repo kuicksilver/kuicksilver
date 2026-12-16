@@ -67,6 +67,7 @@ import io.kuicksilver.quic.core.setMtu
 import io.kuicksilver.quic.core.settleRetired
 import io.kuicksilver.quic.core.startValidation
 import io.kuicksilver.quic.core.switchPath
+import io.kuicksilver.quic.core.validationTimeout
 import io.kuicksilver.quic.flow.RecvFlowController
 import io.kuicksilver.quic.flow.SendFlowController
 import io.kuicksilver.quic.flow.StreamLimits
@@ -1214,9 +1215,10 @@ public class ConnectionCore internal constructor(
         if (idleDeadline() <= now) return 0
         this.now = now
         settleRetired()
-        // a reverted path with no connection ID of the peer it may use: nothing can go out (RFC 9000 sections 9.3, 9.5)
-        if (paths.active.waitsForPeerCid) return 0
-        if (tlsDirty) {
+        // a reverted path with no connection ID of the peer it may use: nothing can go out on it (RFC 9000 sections 9.3, 9.5), but
+        // the PATH_RESPONSEs owed on other paths that hold an ID of their own still leave (section 8.2.2: "MUST respond")
+        val activeBlocked = paths.active.waitsForPeerCid
+        if (tlsDirty && !activeBlocked) {
             tlsDirty = false
             driveTls(now)
             // keys TLS installed just now replay the packets held for them, and one may carry the peer's CONNECTION_CLOSE:
@@ -1224,7 +1226,7 @@ public class ConnectionCore internal constructor(
             // keys, after the application side read the events of this one
             if (state == ConnectionState.Draining || state == ConnectionState.Closed) return 0
         }
-        val n = builder.poll(out, now)
+        val n = builder.poll(out, now, activeBlocked)
         settleRetired()
         armBlockedRepeat(now)
         if (discardInitialPending) {
@@ -1542,7 +1544,15 @@ public class ConnectionCore internal constructor(
         return p.id
     }
 
-    /** Sends a PATH_CHALLENGE on [id]; the outcome arrives as [ConnectionEvent.PathValidated] or [ConnectionEvent.PathFailed]. */
+    /**
+     * Sends a PATH_CHALLENGE on [id]; the outcome arrives as [ConnectionEvent.PathValidated] or [ConnectionEvent.PathFailed]. On a
+     * server's path that waits for a connection ID of the client's (its active path after a revert, RFC 9000 section 9.5) nothing
+     * can leave: the validation starts once the client gives one, and if none comes within the validation timeout a
+     * [ConnectionEvent.PathFailed] with [PathFailureReason.NoSpareConnectionId] reports that the probe gave up, the path keeping
+     * its state (validated, and active). The PATH_CHALLENGE leaves no sooner than a PTO after the path's latest one (section
+     * 8.2.1, `spaceFirstChallenge`): a probe of a path whose section 9.3.3 validation is deferred honours that deferral, its
+     * challenge going at the time the deferred one would have.
+     */
     public fun probePath(
         id: PathId,
         now: TimeMark,
@@ -1551,7 +1561,15 @@ public class ConnectionCore internal constructor(
             paths.byId(id) ?: throw IllegalStateException("unknown path $id")
         check(p.state != PathState.Closed) { "path $id is closed" }
         this.now = now
-        if (p.state != PathState.Validating) startValidation(p)
+        if (p.state == PathState.Validating) return
+        // a path that waits for a peer connection ID can send no PATH_CHALLENGE (RFC 9000 section 9.5): its validation period starts
+        // once it can, as a revert's re-validation does, never while nothing can leave; the probe waits for that up to the
+        // validation timeout, as a client's probe waits for an ID (awaitPeerCid), apart from the revert's own re-validation
+        if (!p.waitsForPeerCid) {
+            startValidation(p)
+        } else if (p.probeWaitsUntil == TimeMark.NEVER) {
+            p.probeWaitsUntil = now + validationTimeout()
+        }
     }
 
     /**

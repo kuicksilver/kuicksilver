@@ -579,7 +579,8 @@ internal class ConnectionRuntime(
             is ConnectionEvent.PathFailed -> {
                 loop.observer.pathValidated(this, false)
                 val p = pathRuntime(e.path)
-                p.stateFlow.value = PathState.Failed
+                // a probe that waited for a peer ID and gave up leaves the path validated (ConnectionCore.onProbeWaitOver)
+                p.stateFlow.value = if (core.pathState(e.path) == PathState.Validated) PathState.Validated else PathState.Failed
                 p.failureReason = e.reason
                 if (!p.validation.isCompleted) p.validation.complete(false)
                 pathEventFlow.tryEmit(PathEvent.Failed(p, e.reason))
@@ -1009,8 +1010,33 @@ internal class ConnectionRuntime(
                 for (t in tokens) loop.storeToken(store, key, t)
             }
         }
+        syncPathStates()
         forgetDroppedRemotes()
         refreshPathInfos()
+    }
+
+    /**
+     * Each path's [QuicPath.state] as the core holds it now. The core settles some states without a path event: the handshake
+     * validates the path a connection opens on (RFC 9000 section 8.1, on both ends), a deferred section 9.3.3 re-validation of
+     * the path a peer left starts on a timer, a postponed probe leaves the path validated, a probe of a path the connection left
+     * meanwhile starts its validation on a timer (onProbeWaitOver), and a path may be dropped to make room for another (its
+     * runtime is closed as [prunePaths] closes one). A switch of the active path, a revert included, comes with its PathChanged
+     * event, whose handler sets the state. By index: the loop runs this for every drain. Loop dispatcher only.
+     */
+    private fun syncPathStates() {
+        var dropped = false
+        val list = pathList
+        for (i in 0 until list.size) {
+            val p = list[i]
+            if (p.stateFlow.value == PathState.Closed) continue
+            if (core.paths.byId(p.id) == null) {
+                if (p.id != activePathId) dropped = true
+                continue
+            }
+            val st = core.pathState(p.id)
+            if (st != p.stateFlow.value) p.stateFlow.value = st
+        }
+        if (dropped) prunePaths()
     }
 
     /**
