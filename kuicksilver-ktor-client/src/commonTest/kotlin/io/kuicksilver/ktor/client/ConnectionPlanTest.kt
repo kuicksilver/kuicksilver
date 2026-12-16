@@ -98,6 +98,9 @@ class ConnectionPlanTest {
         /** A lookup that never answers, over a source that is not protected. */
         Stall,
 
+        /** The records of [Row.endpoints], one second late: the resolution takes part of the records phase. */
+        Slow,
+
         /** A protected source whose lookup fails (RFC 9460 section 3.1). */
         SecureFails,
     }
@@ -377,6 +380,28 @@ class ConnectionPlanTest {
                 within = listOf(4200.milliseconds),
             ),
             Row(
+                "P2 Preferred, records 1 s late, two dead endpoints: the second gets what is left, then the origin (rv-plat10 d)",
+                Http3Discovery.Preferred,
+                listOf(Endpoint("ep1.test", Ep.Dead), Endpoint("ep2.test", Ep.Dead)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = false)),
+                records = Records.Slow,
+                connectTimeout = 1500.milliseconds,
+                // 1 s resolution, 1.5 s for the first endpoint, the 0.5 s left for the second: 3.0 s, not 4.0 s
+                atLeast = 2800.milliseconds,
+                within = listOf(3600.milliseconds),
+            ),
+            Row(
+                "T2 WebTransport, records 1 s late, two dead endpoints: the second gets what is left, the origin a full one (rv-plat10 MAJOR-D)",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep1.test", Ep.Dead), Endpoint("ep2.test", Ep.Dead)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0)),
+                call = Call.WebTransport,
+                records = Records.Slow,
+                connectTimeout = 1500.milliseconds,
+                atLeast = 2800.milliseconds,
+                within = listOf(3600.milliseconds),
+            ),
+            Row(
                 "T2 WebTransport, a lookup that never answers, not protected: the origin (rv-plat10 MAJOR-D)",
                 Http3Discovery.Auto,
                 emptyList(),
@@ -558,9 +583,24 @@ class ConnectionPlanTest {
                 network {
                     httpsRecords =
                         when (row.records) {
-                            Records.Answer -> HttpsRecordsForTest { n -> if (n == owner) recs else emptyList() }
-                            Records.Stall -> HttpsRecordsForTest { kotlinx.coroutines.awaitCancellation() }
-                            Records.SecureFails -> HttpsRecordSource.Exchange(secure = true) { throw kotlinx.io.IOException("no answer") }
+                            Records.Answer -> {
+                                HttpsRecordsForTest { n -> if (n == owner) recs else emptyList() }
+                            }
+
+                            Records.Slow -> {
+                                HttpsRecordsForTest { n ->
+                                    kotlinx.coroutines.delay(1.seconds)
+                                    if (n == owner) recs else emptyList()
+                                }
+                            }
+
+                            Records.Stall -> {
+                                HttpsRecordsForTest { kotlinx.coroutines.awaitCancellation() }
+                            }
+
+                            Records.SecureFails -> {
+                                HttpsRecordSource.Exchange(secure = true) { throw kotlinx.io.IOException("no answer") }
+                            }
                         }
                 }
                 row.engine(this, port)

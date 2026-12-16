@@ -2130,12 +2130,19 @@ internal class KuicksilverEngine(
                 break
             }
             val route = routes.of(e)
+            val budget = minOf(timeout, left)
+            // the pool's connection setup reads the call's connect timeout: this endpoint's budget caps it
+            data.attributes.put(
+                ConnectDeadlineKey,
+                kotlin.time.TimeSource.Monotonic
+                    .markNow() + budget.milliseconds,
+            )
             try {
                 return h3.webTransport(
                     url,
                     request,
                     protocols,
-                    minOf(timeout, left),
+                    budget,
                     endpoint = H3Target(url.host, e.host, e.port, route),
                     endpointDns = dns.connectTo(e.host, e.port, route),
                     unreachable = ::EndpointUnreachable,
@@ -2143,6 +2150,8 @@ internal class KuicksilverEngine(
                 )
             } catch (x: EndpointUnreachable) {
                 lastFailure = x.cause
+            } finally {
+                data.attributes.remove(ConnectDeadlineKey)
             }
         }
         if (echReliant && outOfTime) {
