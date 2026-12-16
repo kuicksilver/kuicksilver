@@ -1078,7 +1078,8 @@ def runner_matrix(m, model):
     src = model.get("runner_source") or model.get("run") or {}
     when = f'{str(src.get("date", ""))[:10]}, {m("prov.link", id=src.get("id"))}' if src else ""
     cases = sorted({c["case"] for c in cells})
-    out = [f'<h2 id="matrix">{esc(m("interop.matrix"))}</h2>', runner_source_note(m, model),
+    # the run's note stands once, under the runner's h2 above: the matrix is of the same run
+    out = [f'<h2 id="matrix">{esc(m("interop.matrix"))}</h2>',
            f"<p>{esc(m('interop.matrixIntro'))} {esc(m('interop.requiredNote'))}</p>",
            '<p class="filter"><label>' + esc(m("ui.filter")) + ' <input type="search" data-filter="interop-matrix" '
            'autocomplete="off" spellcheck="false"></label></p>',

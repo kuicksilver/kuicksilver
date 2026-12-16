@@ -231,7 +231,7 @@ if build "$ow" --interop-meta "$wk/meta.json" --interop-data "$wk/data" > /dev/n
    && has "$ow/0.3.0/verify/interop.html" "the cells below are from the newest weekly run, of commit ${OTHER:0:12} on 2026-12-07" \
    && has "$ow/0.3.0/verify/interop.html" 'href="https://github.com/kuicksilver/kuicksilver/actions/runs/2002/artifacts/77"' \
    && has "$ow/0.3.0/verify/interop.html" '<td>2026-12-07, CI run 2002</td>' \
-   && python3 -I -c 'import sys; t = open(sys.argv[1], encoding="utf-8").read(); h = t.index("QUIC Interop Runner</h2>"); n = t.index("from the newest weekly run", h); assert n < t.index("<table", h), "the weekly note comes after the runner summary"' "$ow/0.3.0/verify/interop.html"; then
+   && python3 -I -c 'import sys; t = open(sys.argv[1], encoding="utf-8").read(); h = t.index("QUIC Interop Runner</h2>"); n = t.index("from the newest weekly run", h); assert n < t.index("<table", h), "the weekly note comes after the runner summary"; assert t.count("from the newest weekly run") == 1, "the weekly note twice"' "$ow/0.3.0/verify/interop.html"; then
   pass "weekly interop: a page without its own interop run shows the newest weekly run's cells, labelled with its commit and date"
 else fail "weekly interop: a page without its own interop run shows the newest weekly run's cells"; fi
 # pages.yml passed over a newer weekly run (no readable interop records): the page does not call this one the newest
