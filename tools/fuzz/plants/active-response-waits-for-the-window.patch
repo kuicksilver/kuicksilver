@@ -1,0 +1,13 @@
+diff --git a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/PacketBuilder.kt b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/PacketBuilder.kt
+index 538363426..c7e2c2177 100644
+--- a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/PacketBuilder.kt
++++ b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/PacketBuilder.kt
+@@ -501,7 +501,7 @@ internal class PacketBuilder(
+         }
+         if (hasAckToSend(space, now)) return true
+         // path validation is not congestion controlled (RFC 9000 section 9.1): a rebind while the window is full must still be challenged
+-        if (space == SpaceId.Application && (c.path.challengePending || c.paths.hasResponseFor(c.path))) return true
++        if (space == SpaceId.Application && c.path.challengePending) return true
+         return !congested && hasData(space)
+     }
+ 

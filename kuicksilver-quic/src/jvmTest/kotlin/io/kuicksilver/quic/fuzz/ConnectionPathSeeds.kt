@@ -465,6 +465,23 @@ internal object ConnectionPathSeeds {
                 .block(1)
                 .run(20)
                 .build()
+        // the server's window is full (its datagrams to the client lost, so nothing it sent is acknowledged) when the client
+        // challenges the active path: the PATH_RESPONSE is not congestion controlled (RFC 9000 section 9.1) and leaves at once
+        m["active-challenge-full-window"] =
+            b(0)
+                .bulk(1)
+                .bulk(1)
+                .bulk(1)
+                .run(1)
+                .block(1)
+                .run(1)
+                .frame(0, 3, "PATH_CHALLENGE", 0x21)
+                .run(3)
+                .frame(0, 3, "PATH_CHALLENGE", 0x31)
+                .run(3)
+                .block(1)
+                .run(20)
+                .build()
         // a migration socket the client moved to loses ECN marking, then DF, after it opened (E_CAPS's client-socket variant)
         m["client-socket-caps-lost"] =
             b(DF or ECN)

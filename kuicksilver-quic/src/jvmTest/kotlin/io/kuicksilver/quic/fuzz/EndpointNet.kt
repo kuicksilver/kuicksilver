@@ -318,6 +318,9 @@ internal class EndpointNet(
     /** The datagrams each connection's last poll of the current step put in its batch (the invariants' F10). */
     val lastPollCount = java.util.IdentityHashMap<ConnectionCore, Int>()
 
+    /** The bytes of those datagrams (F10: a poll that sent its send quantum may leave the active path's responses for the next). */
+    val lastPollBytes = java.util.IdentityHashMap<ConnectionCore, Int>()
+
     /** The preferred-address socket goes down (the endpoint runtime's `dropPreferred`). */
     fun preferredDown() {
         for (c in server.connections().toList()) c.preferredSocketDown()
@@ -441,6 +444,7 @@ internal class EndpointNet(
         batch.clear()
         val n = c.poll(batch, now)
         lastPollCount[c] = n
+        lastPollBytes[c] = (0 until n).sumOf { batch.length(it) }
         if (n > 0) observer.polled(side, c)
         for (i in 0 until n) {
             val bytes = batch.buffer(i).toByteArray(batch.length(i))
@@ -522,6 +526,7 @@ internal class EndpointNet(
     fun step() {
         timedThisStep.clear()
         lastPollCount.clear()
+        lastPollBytes.clear()
         for (ep in arrayOf(clientEp, server)) {
             for (c in ep.connections().toList()) {
                 if (c.nextTimeoutOrNever() <= now) {

@@ -57,6 +57,14 @@ class ConnectionInvariantControlsTest {
         }
     }
 
+    @Test fun negative_aResponseKeptOnTheActivePathIsCaught() {
+        // F10 on the active path: a response owed there put in the queue after a poll that sent less than its send quantum
+        caught(transfer, "PATH_RESPONSEs on its active path after a poll of") { net ->
+            val s = net.serverCore ?: return@caught
+            if (s.paths.active.ownResponses == 0) s.paths.queueResponse(1L, s.paths.active, null)
+        }
+    }
+
     @Test fun negative_aCountOfOwedResponsesThatDriftedFromTheQueueIsCaught() {
         // F10's counts: one more own response counted on the server's active path than its queue holds
         caught(ConnectionPathSeeds.programs.getValue("client-migration"), "own and 0 stray PATH_RESPONSEs, the queue holds") { net ->

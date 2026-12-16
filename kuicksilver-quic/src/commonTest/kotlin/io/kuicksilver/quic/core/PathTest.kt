@@ -4189,4 +4189,65 @@ class PathTest {
             p.close()
         }
     }
+
+    /**
+     * RFC 9000 section 9.1 ("PATH_CHALLENGE, PATH_RESPONSE ... are not subject to congestion control" in the sense that validation
+     * must not wait on it) and section 8.2.2 ("MUST NOT delay transmission of a packet containing a PATH_RESPONSE frame unless
+     * constrained by congestion control"): with the server's window full (its datagrams to the client lost, so nothing is
+     * acknowledged), a PATH_CHALLENGE on the active path is answered in the server's next datagram all the same.
+     */
+    @Test fun negative_aChallengeOnTheActivePathIsAnsweredWithTheWindowFull() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val c = p.connect()
+            assertTrue(p.confirmed(c))
+            p.settle()
+            val s = p.server()
+            p.filterToClient = { _, _ -> false }
+            val id = s.openStream(true)
+            s.writeStream(id, ByteArray(200_000) { 0x52 }, 0, 200_000, false)
+            repeat(3) { p.step() }
+            assertTrue(s.cc.bytesInFlight + 1200 > s.cc.cwnd, "the window is full: ${s.cc.bytesInFlight} of ${s.cc.cwnd}")
+            val sent = s.pathResponsesSentForTest
+            c.testInjectFrames += 3 to byteArrayOf(0x1a, 1, 2, 3, 4, 5, 6, 7, 8)
+            repeat(2) { p.step() }
+            assertEquals(sent + 1, s.pathResponsesSentForTest, "answered at once")
+            assertEquals(0, s.paths.responses)
+        }
+    }
+
+    /**
+     * A PATH_RESPONSE on the active path that waited for anti-amplification budget (an address not validated, section 8.1) leaves as
+     * soon as the budget comes, with the window full and nothing else due: the datagram that brought the budget elicits no
+     * acknowledgement (an ACK-only packet), so the response alone asks for the packet (sections 8.2.2 "MUST respond" and 9.1).
+     */
+    @Test fun negative_aResponseOnTheActivePathLeavesOnceTheBudgetComesWithTheWindowFull() {
+        val p = EndpointPair()
+        val batch = io.kuicksilver.quic.PacketBatch(16)
+        try {
+            val c = p.connect()
+            assertTrue(p.confirmed(c))
+            p.settle()
+            val s = p.server()
+            p.filterToClient = { _, _ -> false }
+            val id = s.openStream(true)
+            s.writeStream(id, ByteArray(200_000) { 0x52 }, 0, 200_000, false)
+            repeat(3) { p.step() }
+            while (s.poll(batch, p.now) > 0) batch.clear() // nothing else due: every acknowledgement is out
+            batch.clear()
+            assertTrue(s.cc.bytesInFlight + 1200 > s.cc.cwnd, "the window is full: ${s.cc.bytesInFlight} of ${s.cc.cwnd}")
+            val a = s.paths.active
+            a.amplification.restore(400, 1200, false) // an address not validated (yet), its budget spent
+            assertTrue(s.paths.queueResponse(0x5401, a))
+            s.poll(batch, p.now)
+            assertEquals(1, a.ownResponses, "no budget: it waits")
+            a.amplification.onReceived(400) // an ACK-only datagram from the address
+            batch.clear()
+            s.poll(batch, p.now)
+            assertEquals(0, a.ownResponses, "it leaves with the budget")
+        } finally {
+            batch.close()
+            p.close()
+        }
+    }
 }

@@ -21,6 +21,7 @@ import io.kuicksilver.quic.TransportError
 import io.kuicksilver.quic.VersionProfile
 import io.kuicksilver.quic.core.Path
 import io.kuicksilver.quic.core.hasDcidForTest
+import io.kuicksilver.quic.core.idleDeadline
 import io.kuicksilver.quic.wire.FrameDecoder
 import io.kuicksilver.quic.wire.PacketHeaderCodec
 import io.kuicksilver.quic.wire.PacketHeaderView
@@ -897,8 +898,10 @@ internal class ConnectionInvariants(
      * "MUST NOT delay transmission ... unless constrained by congestion control"): one owed from the path's own address waits for a
      * peer connection ID it may use there (section 9.5; `hasDcidForTest`: `dcidFor` taking none), one owed from another address of
      * ours for a spare ID and room to retire it, and either for anti-amplification budget (section 8.1: under 64 bytes left).
-     * Judged when the poll left room in its batch and the connection sends 1-RTT and is not closing; the active path's own
-     * responses ride its regular datagrams, which congestion control may hold, and are not judged here.
+     * Judged when the connection sends 1-RTT, is not closing and is not past its idle deadline, and for other paths than the active
+     * one when the poll left room in its batch. The active path's own responses ride its regular datagrams: they may stay only when
+     * that poll sent a whole send quantum, the path waits for a peer ID, or its budget is under 64 bytes; a full congestion window
+     * holds none of them.
      */
     private fun responseRules(
         side: Int,
@@ -906,9 +909,25 @@ internal class ConnectionInvariants(
     ) {
         countRules(side, c)
         val n = net.lastPollCount[c] ?: return
-        if (n >= EndpointNet.BATCH || c.writeKeys[3] == null || c.closeFrame != null) return
+        if (c.writeKeys[3] == null || c.closeFrame != null) return
         val st = c.state
         if (st == ConnectionState.Closing || st == ConnectionState.Draining || st == ConnectionState.Closed) return
+        // past the idle deadline nothing is sent (section 10.1): the connection is idle whatever is queued
+        if (c.idleDeadline() <= net.now) return
+        val a = c.paths.active
+        // the active path's own responses go in its regular datagrams, written ahead of the window check: they may stay only past
+        // one send quantum (the one limit congestion control puts on those datagrams), not because the window is full, nor because
+        // a batch filled with datagrams that together stayed below the quantum and so had room for them
+        if (a.ownResponses > 0 && (a.amplification.validated || a.amplification.budget() >= 64) && !a.waitsForPeerCid) {
+            val bytes = net.lastPollBytes[c] ?: 0
+            if (bytes < c.cc.sendQuantum) {
+                fail(
+                    "${name(side)} kept ${a.ownResponses} PATH_RESPONSEs on its active path after a poll of $n datagrams, $bytes bytes, " +
+                        "below its send quantum of ${c.cc.sendQuantum} (RFC 9000 section 8.2.2)",
+                )
+            }
+        }
+        if (n >= EndpointNet.BATCH) return
         for (p in c.paths.all) {
             if (!p.amplification.validated && p.amplification.budget() < 64) continue
             if (p.strayResponses > 0 && c.cids.canRetireOneMore() && c.cids.hasSparePeer()) {
