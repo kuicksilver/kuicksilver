@@ -27,11 +27,13 @@ import kotlin.time.Duration.Companion.seconds
  * The orders in which a server path's validation can start, wait and switch (docs/spec/path-validation.md): a deferred section
  * 9.3.3 re-validation (`revalidateAt`), an application probe waiting for a peer ID (`probeWaitsUntil`), a revert's re-validation
  * once the path can send (`revalidateOnceSending`), a waiting active path (`waitsForPeerCid`), a validation waiting for an ID
- * (`awaitingCid`), and the switches away from and back to the path. Every row is driven in 10 ms steps, the server's timers
- * and polls with no peer answering, and every row is held to the same invariants ([Watch]):
+ * (`awaitingCid`), and the switches away from and back to the path; and the client's orders that share them (rows C1 to C3).
+ * Every row is driven in 10 ms steps, the timers and polls of one end with no peer answering, and every row is held to the same
+ * invariants ([Watch]):
  *
  * - RFC 9000 section 9.5: no datagram to the path's address without an ID usable there;
- * - section 8.2.1: no PATH_CHALLENGE to the path sooner than a PTO after the previous one;
+ * - section 8.2.1: no PATH_CHALLENGE to the path sooner than a PTO after the previous one, but for the full-size one an
+ *   undersized challenge's answer calls for ([Watch.answerUndersized]);
  * - section 8.2.4: a validation is abandoned by its first PATH_CHALLENGE (its start when none could leave) plus the validation
  *   timeout, never later;
  * - one validation at a time: at most one outcome per row;
@@ -43,7 +45,7 @@ import kotlin.time.Duration.Companion.seconds
 class PathValidationOrderTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
-    /** The invariants of a row on the server [s]'s path [k], checked at every step [drive] makes. */
+    /** The invariants of a row on the path [k] of [s] (the server's, or the client's in the client rows), checked at every step [drive] makes. */
     private class Watch(
         val s: ConnectionCore,
         val k: Path,
@@ -54,27 +56,49 @@ class PathValidationOrderTest {
         val validated = ArrayList<TimeMark>()
         var datagrams = 0
         var challenges = 0
+
+        /**
+         * Section 8.2.1's one exception: the answer to an undersized challenge "MUST" be followed by a second validation with a
+         * full-size PATH_CHALLENGE, which may leave within a PTO of the answered one ([answerUndersized]).
+         */
+        private var fullSizeDue = false
         private var lastChallenge = k.lastChallengeAt
         private var validating = k.state == PathState.Validating
         private var awaiting = k.awaitingCid
+        private var sent = k.sentChallengeCount
         private var start = if (validating) s.now else TimeMark.NEVER
+        private var vtAtStart = vt
         private var firstSinceStart = TimeMark.NEVER
+        private var vtAtFirst = vt
 
         /** Whether a datagram to [k]'s address may leave now (section 9.5). */
         private fun usable(): Boolean = if (k === s.paths.active) !k.waitsForPeerCid else s.dcidChoiceFor(k) != DcidChoice.None
 
-        /** A validation (re)started since the last look: from another state, or a wait for an ID that ended. */
+        /**
+         * A validation (re)started since the last look: from another state, a wait for an ID that ended, or a validation started
+         * over on a path already validating (its challenges forgotten).
+         */
         private fun look() {
             if (k.awaitingCid && k.state != PathState.Validating && violations.none { it.startsWith("awaitingCid") }) {
                 violations += "awaitingCid on a ${k.state} path at ${s.now}"
             }
             val now = k.state == PathState.Validating
-            if (now && (!validating || (awaiting && !k.awaitingCid))) {
+            if (now && (!validating || (awaiting && !k.awaitingCid) || k.sentChallengeCount < sent)) {
                 start = s.now
+                vtAtStart = s.validationTimeout()
                 firstSinceStart = TimeMark.NEVER
             }
             validating = now
             awaiting = k.awaitingCid
+            sent = k.sentChallengeCount
+        }
+
+        /** The peer answers [k]'s latest challenge, which left in a datagram below 1200 bytes (section 8.2.1). */
+        fun answerUndersized() {
+            if (!k.answeredUndersized(k.challenge)) violations += "setup: k's latest challenge was not undersized"
+            fullSizeDue = true
+            s.onPathResponse(k.challenge)
+            look()
         }
 
         fun drive(d: Duration) {
@@ -93,29 +117,38 @@ class PathValidationOrderTest {
                 } finally {
                     out.close()
                 }
+                // a validation the poll itself started over (resumeSendableWaiters) before the challenge it sent: that challenge is
+                // the new validation's first
+                look()
                 if (k.lastChallengeAt != lastChallenge) {
                     val at = k.lastChallengeAt
                     challenges++
                     // the PTO the connection has now, the one an Initial would wait (it changes with the active path)
                     val pto = s.pto()
-                    if (lastChallenge != TimeMark.NEVER && at - lastChallenge < pto) {
+                    if (lastChallenge != TimeMark.NEVER && at - lastChallenge < pto && !fullSizeDue) {
                         violations += "8.2.1: a PATH_CHALLENGE ${at - lastChallenge} after the previous one, PTO $pto"
                     }
-                    if (firstSinceStart == TimeMark.NEVER) firstSinceStart = at
+                    fullSizeDue = false
+                    if (firstSinceStart == TimeMark.NEVER) {
+                        firstSinceStart = at
+                        vtAtFirst = s.validationTimeout()
+                    }
                     lastChallenge = at
                 }
                 for (e in generateSequence { s.nextEvent() }) {
                     if (e is ConnectionEvent.PathValidated && e.path == k.id) validated += s.now
                     if (e !is ConnectionEvent.PathFailed || e.path != k.id) continue
                     outcomes += e
-                    val base = if (firstSinceStart != TimeMark.NEVER) firstSinceStart else start
-                    if (base != TimeMark.NEVER && s.now - base > vt + 20.milliseconds) {
-                        violations += "8.2.4: ${e.reason} ${s.now - base} after the validation's first challenge or start, VT $vt"
+                    val first = firstSinceStart != TimeMark.NEVER
+                    val base = if (first) firstSinceStart else start
+                    val limit = if (first) vtAtFirst else vtAtStart
+                    if (base != TimeMark.NEVER && s.now - base > limit + 20.milliseconds) {
+                        violations += "8.2.4: ${e.reason} ${s.now - base} after the validation's first challenge or start, VT $limit"
                     }
                     if (e.reason == PathFailureReason.NoSpareConnectionId && usable()) {
                         violations += "reason: NoSpareConnectionId at ${s.now} while an ID is usable"
                     }
-                    if (e.reason == PathFailureReason.ValidationTimeout && firstSinceStart == TimeMark.NEVER) {
+                    if (e.reason == PathFailureReason.ValidationTimeout && !first) {
                         violations += "reason: ValidationTimeout with no PATH_CHALLENGE sent"
                     }
                 }
@@ -133,14 +166,20 @@ class PathValidationOrderTest {
         val name: String,
         /** The PathFailed reasons expected for the path, in order; null leaves them to the invariants. */
         val expect: List<PathFailureReason>?,
+        /** The row drives the client's connection instead of the server's. */
+        val client: Boolean = false,
         val body: PathValidationOrderTest.(ConnectionCore) -> Watch,
     )
 
-    private fun serverOf(p: EndpointPair): ConnectionCore {
+    /** The server's connection of [p] once the handshake is confirmed, or the client's with [client]. */
+    private fun coreOf(
+        p: EndpointPair,
+        client: Boolean,
+    ): ConnectionCore {
         val c = p.connect()
         kotlin.test.assertTrue(p.confirmed(c))
         repeat(5) { p.step() }
-        return p.server.connections().single()
+        return if (client) c else p.server.connections().single()
     }
 
     private fun addValidated(
@@ -218,6 +257,22 @@ class PathValidationOrderTest {
         s: ConnectionCore,
         k: Path,
     ) = s.switchPath(k, PathChangeReason.PeerMigration, challengeOld = false)
+
+    /** A path of the server's to a new client address [a], validated for amplification unless [budget] (bytes received there). */
+    private fun newAddress(
+        s: ConnectionCore,
+        a: InetSocketAddress = InetSocketAddress("10.0.0.7", 40007),
+        budget: Int? = null,
+    ): Path {
+        val active = s.paths.active
+        val k = s.paths.add(active.socket, a, s.config.congestionController(), s.config.newPathInitialRtt, evict = false)!!
+        k.local = active.local
+        if (budget == null) k.amplification.validated = true else k.amplification.onReceived(budget)
+        return k
+    }
+
+    /** A path of the client's on a new socket to the server's address, not probed yet. */
+    private fun clientPath(c: ConnectionCore): Path = c.paths.byId(c.addPath(c.paths.active.remote, c.now))!!
 
     private val timeout = PathFailureReason.ValidationTimeout
     private val noId = PathFailureReason.NoSpareConnectionId
@@ -433,6 +488,57 @@ class PathValidationOrderTest {
                     if (challenges == 0) violations += "no PATH_CHALLENGE for the probe"
                 }
             },
+            // U: an undersized PATH_CHALLENGE (the address's budget below 1200 bytes) is answered: the full-size validation section
+            // 8.2.1 requires starts at once, its challenge within a PTO of the answered one (the invariant's one exception)
+            Row("U an undersized challenge is answered", listOf(timeout)) { s ->
+                val k = newAddress(s, budget = 120)
+                s.startValidation(k)
+                Watch(s, k).apply {
+                    drive(10.milliseconds)
+                    if (challenges != 1) violations += "setup: $challenges challenges before the answer"
+                    answerUndersized()
+                    drive(vt + 2.seconds)
+                    if (challenges < 2) violations += "no full-size PATH_CHALLENGE after the undersized one's answer"
+                }
+            },
+            // C1: the client probes a path within a PTO of the path's last challenge: the first PATH_CHALLENGE waits for L + PTO
+            Row("C1 client: a probe within a PTO of the path's last challenge", listOf(timeout), client = true) { c ->
+                val k = clientPath(c)
+                k.state = PathState.Validated
+                k.lastChallengeAt = c.now
+                c.probePath(k.id, c.now)
+                Watch(c, k).apply {
+                    drive(vt + 2.seconds)
+                    if (challenges < 3) violations += "$challenges PATH_CHALLENGEs, not 3 or more"
+                }
+            },
+            // C2: the client probes with no spare ID of the server's: the validation waits for one (A), then a NEW_CONNECTION_ID
+            Row("C2 client: a probe waiting for an ID, then NEW_CONNECTION_ID", listOf(timeout), client = true) { c ->
+                leaveSpares(c, 0)
+                val k = clientPath(c)
+                c.probePath(k.id, c.now)
+                Watch(c, k).apply {
+                    if (!k.awaitingCid) violations += "setup: the probe does not wait for an ID"
+                    drive(500.milliseconds)
+                    giveId(c, 40)
+                    drive(vt + 2.seconds)
+                    if (challenges == 0) violations += "no PATH_CHALLENGE once the ID came"
+                }
+            },
+            // C3: as C2, a spare the client reserved elsewhere is given back unused: the validation resumes with it
+            Row("C3 client: a probe waiting for an ID, then a spare is given back", listOf(timeout), client = true) { c ->
+                leaveSpares(c, 1)
+                val spare = c.cids.takePathPeer()!! // reserved elsewhere: none left for k
+                val k = clientPath(c)
+                c.probePath(k.id, c.now)
+                Watch(c, k).apply {
+                    if (!k.awaitingCid) violations += "setup: the probe does not wait for an ID"
+                    drive(500.milliseconds)
+                    c.cids.returnUnusedPathPeer(spare)
+                    drive(vt + 2.seconds)
+                    if (challenges == 0) violations += "no PATH_CHALLENGE once a spare is back"
+                }
+            },
             // 16: k removed while its deferred validation and the probe's deadline are set: nothing more of k's
             Row("16 removed with revalidateAt and the probe's deadline set", emptyList()) { s ->
                 val k = waitingK(s)
@@ -453,7 +559,7 @@ class PathValidationOrderTest {
             val p = EndpointPair()
             p.use { _ ->
                 try {
-                    val w = row.body(this, serverOf(p))
+                    val w = row.body(this, coreOf(p, row.client))
                     w.check(row.name)
                     if (row.expect != null) assertEquals(row.expect, w.outcomes.map { it.reason }, row.name)
                 } catch (e: AssertionError) {

@@ -111,7 +111,10 @@ internal class Path(
     /** The last [SENT_CHALLENGES] challenges of this validation: a PATH_RESPONSE to any of them validates (as quic-go). */
     private val sentChallenges = LongArray(SENT_CHALLENGES)
     private val sentUndersized = BooleanArray(SENT_CHALLENGES)
-    private var sentChallengeCount = 0
+
+    /** How many PATH_CHALLENGEs this validation sent (0 before its first). */
+    var sentChallengeCount = 0
+        private set
 
     /** Records [data] as the next PATH_CHALLENGE of this validation (RFC 9000 section 13.3: a different payload each time). */
     fun onChallengeSent(data: Long) {
