@@ -26,7 +26,7 @@ block() { # <status> <since> <code> <test> <open> [extra key line]
 }
 note() { # <status mark> <block text> [prose tests line]
   { printf '# RFC 1 — Test\n\n## <a id="s1"></a>§1 — one\n\nStatus: %s since 0.3.0 · [summary](../rfc-compliance.md#x)\n\n' "$1"
-    printf '**Summary.** The decoder refuses what it cannot read.\n\n%s\n\n%s\n' "$2" "${3:-- \`ATest.alpha\`}"; } > "$r/docs/spec/rfc/1.md"
+    printf '**Summary.** The decoder refuses what it cannot read.\n\n%s\n\n%s\n' "$2" "${3:-- a frame it cannot read is refused: \`ATest.alpha\`}"; } > "$r/docs/spec/rfc/1.md"
 }
 good() { block done 0.3.0 "$m/Codec.kt:Codec.decode" ATest.alpha none; }
 summary() { # [extra table row]
@@ -82,19 +82,23 @@ note ✅ "$(block done 0.3.0 "$m/Codec.kt" ATest.gamma none)"; regen
 expect 1 "negative: a test that does not exist" "| test | r-one: ATest has no test gamma"
 mkdir -p "$r/kuicksilver-y/src/commonTest/kotlin/y"
 printf 'package y\n\nclass ATest {\n    @Test fun alpha() {}\n}\n' > "$r/kuicksilver-y/src/commonTest/kotlin/y/ATest.kt"
-note ✅ "$(block done 0.3.0 "$m/Codec.kt" 'ATest.*' none)" '- `ATest.alpha`'; regen
+note ✅ "$(block done 0.3.0 "$m/Codec.kt" 'ATest.*' none)" '- refused: `ATest.alpha`'; regen
 expect 1 "negative: a test class two modules declare, unqualified" "ATest.* is in 2 files"
-note ✅ "$(block done 0.3.0 "$m/Codec.kt" 'x.ATest.*' none)" '- `ATest.alpha`'; regen
+note ✅ "$(block done 0.3.0 "$m/Codec.kt" 'x.ATest.*' none)" '- refused: `ATest.alpha`'; regen
 expect 0 "a package-qualified test class picks its file (the prose may name it unqualified)" "0 finding(s)"
 grep -q '"kuicksilver-x/src/commonTest/kotlin/x/ATest.kt"' "$r/docs/spec/rfc-compliance.json" && ! grep -q 'kotlin/y/ATest.kt' "$r/docs/spec/rfc-compliance.json" \
   && echo "ok: the JSON names the qualified file only" || { echo "FAIL: the JSON names the qualified file only"; rc=1; }
 rm -r "$r/kuicksilver-y"
 note ✅ "$(good)" '- `ATest.alpha`, `.negative_beta`'; regen
 expect 1 "negative: a test the prose names that no block lists" "| mapping | #s1: the prose names ATest.negative_beta"
-note ✅ "$(good)" $'- `ATest.alpha`\n\n**Open items.**\n\n- the 15 s timer is not run'; regen
+note ✅ "$(good)" $'- refused: `ATest.alpha`\n\n**Open items.**\n\n- the 15 s timer is not run'; regen
 expect 1 "negative: a prose open item while every block says open: none" "its **Open items.** name an open item"
-note ✅ "$(good)" $'- `ATest.alpha`\n\n**Open items.** None.'; regen
+note ✅ "$(good)" $'- refused: `ATest.alpha`\n\n**Open items.** None.'; regen
 expect 0 "an Open items paragraph of None passes" "0 finding(s)"
+note ✅ "$(good)" '- `ATest.alpha`'; regen
+expect 1 "negative: a prose bullet that only lists tests (the blocks list them)" "a prose bullet that only lists tests"
+note ✅ "$(good)" '- a frame it cannot read is refused: `ATest.alpha`'; regen
+expect 0 "a prose bullet that says what a test pins passes" "0 finding(s)"
 note 🔶 "$(good)"; regen
 expect 1 "negative: a Status line its blocks contradict" "Status 🔶 but its blocks make it ✅"
 { note ✅ "$(good)"; printf '\n## <a id="s2"></a>§2 — two\n\nStatus: ✅ since 0.3.0 · [summary](../rfc-compliance.md#x)\n' >> "$r/docs/spec/rfc/1.md"; }; regen

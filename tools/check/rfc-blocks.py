@@ -18,7 +18,8 @@ every note that has blocks (a migrated note):
   test      a test item names an existing test or test class (resolved as tools/check/rfc-tests.py resolves a span), in
             one file: a name more than one file declares is qualified by its package (stream.StreamStateTest.*);
   mapping   every test the section's prose names (the rfc-tests mapping of that section) is listed in one of its blocks,
-            so the blocks are the complete index of what pins the section;
+            so the blocks are the complete index of what pins the section, and no prose bullet only lists tests (the
+            blocks are that list: one source per fact);
   region    docs/spec/rfc-compliance.md has exactly one generated region per migrated note, none for another note, and no
             hand-kept row of a migrated note outside its region;
   stale     docs/spec/rfc-compliance.md, docs/spec/rfc-compliance.json, llms-spec.txt or the migrated notes llms.txt names
@@ -47,6 +48,23 @@ def load(name, path):
 rb = load("ksl_rfc_blocks", os.path.join(HERE, "..", "docs", "rfc_blocks.py"))
 rt = load("ksl_rfc_tests", os.path.join(HERE, "rfc-tests.py"))
 C_COMMENTS = re.compile(r"/\*.*?\*/|//[^\n]*|#[^\n]*", re.S)   # C, shell and Python comments of a code path that is no Kotlin
+
+
+LABELS = {"client", "server", "and", "or", "the", "jvm", "native", "android", "ios", "linux", "macos", "windows", "also",
+          "with", "in", "of"}
+
+
+def bare_words(line, body, n):
+    """The words of a prose bullet (with its indented continuation lines) outside code spans, labels such as "client:"
+    aside: none when it only names tests."""
+    text = [line]
+    for m, t in body:
+        if m > n and t.startswith("  "):
+            text.append(t)
+        elif m > n:
+            break
+    plain = re.sub(r"`[^`]*`", " ", " ".join(text))
+    return [w for w in re.findall(r"[A-Za-z0-9][\w.-]*", plain) if w.lower() not in LABELS]
 
 
 def unqualified(name):
@@ -106,6 +124,17 @@ def main(argv):
     secs_by_doc = {}
     for doc, anchor, line, status, body in rt.sections(root, files):
         secs_by_doc.setdefault(doc, []).append((line, body))
+    def only_tests(line):
+        """Whether every code span of the bullet names a test or test class (not an API name or a file)."""
+        last, spans = None, re.findall(r"`([^`]+)`", line)
+        for sp in spans:
+            for tok in re.split(r"[\s,]+", sp.strip()):
+                ok, cls, _ = rt.resolve(idx, tok, last)
+                if not ok:
+                    return False
+                last = cls or last
+        return bool(spans)
+
     for note in rb.migrated(all_notes):
         for n, p in note.problems:
             findings.append(f"{note.path}:{n} | format | {p}")
@@ -154,6 +183,12 @@ def main(argv):
                     and all(str(b.fields.get("open", "none")).strip().lower() == "none" for b in s.blocks):
                 findings.append(f"{note.path}:{line} | section | #{s.anchor}: its **Open items.** name an open item, but "
                                 "every block says open: none (make the block partial or open with that item)")
+            # one source per fact: a bullet of the prose that only names tests repeats the blocks (a bullet that says
+            # what a test pins, citing it, stays: the mapping below keeps its names inside the blocks)
+            for n, t in body:
+                if t.startswith("- ") and "`" in t and not bare_words(t, body, n) and only_tests(t):
+                    findings.append(f"{note.path}:{n} | mapping | #{s.anchor}: a prose bullet that only lists tests: "
+                                    "the blocks' tests: are that list (delete it, or say what the tests pin)")
             _, _, prose, blocks = rt.check_section(idx, body)
             have = set(blocks)
             for name in dict.fromkeys(prose):
