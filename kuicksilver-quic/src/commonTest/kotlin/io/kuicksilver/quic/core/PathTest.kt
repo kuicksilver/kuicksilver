@@ -4015,6 +4015,43 @@ class PathTest {
     }
 
     /**
+     * The same for responses held for want of anti-amplification budget (section 8.1): one unvalidated path that received nothing
+     * holds 600 own responses, another 400 strays, with a spare ID and room to retire it. The strays' hold is decided from the path's
+     * budget before the queue is looked into.
+     */
+    @Test fun negative_responsesHeldForBudgetCostNoQueueScansPerDatagram() {
+        val p = EndpointPair()
+        p.use { _ ->
+            p.serverLocal = InetSocketAddress("192.0.2.10", 443)
+            val c = p.connect()
+            assertTrue(p.confirmed(c))
+            p.settle()
+            val s = p.server()
+
+            fun unvalidated(a: InetSocketAddress): Path {
+                val q = s.paths.add(s.paths.active.socket, a, s.config.congestionController(), s.config.newPathInitialRtt, false, s.now)!!
+                q.local = s.paths.active.local
+                return q
+            }
+            val x = unvalidated(InetSocketAddress("10.0.7.1", 7001))
+            val y = unvalidated(InetSocketAddress("10.0.7.2", 7002))
+            repeat(600) { assertTrue(s.paths.queueResponse(it + 1L, x)) }
+            repeat(400) { assertTrue(s.paths.queueResponse(it + 1000L, y, InetSocketAddress("192.0.2.11", 443))) }
+            assertTrue(s.cids.hasSparePeer() && s.cids.canRetireOneMore(), "only the budget holds the strays")
+            val scans = s.paths.responseScansForTest
+            val id = c.openStream(true)
+            repeat(100) {
+                c.writeStream(id, ByteArray(500) { 0x47 }, 0, 500, false)
+                p.step()
+            }
+            assertEquals(1000, s.paths.responses, "all still wait")
+            val per = (s.paths.responseScansForTest - scans) / 100
+            assertTrue(per < 16, "$per queue entries looked at per round")
+            assertNull(p.closed(s))
+        }
+    }
+
+    /**
      * RFC 9000 section 8.1 ("MUST NOT send more than three times as many bytes as the number of bytes they have received") and section
      * 8.2.2 ("MUST respond"): an unvalidated path that received one expanded datagram (1200 bytes) and sent 2400 of its 3600 already
      * (our own PATH_CHALLENGE and a response, both expanded) owes two more responses, one of them to a challenge that reached another

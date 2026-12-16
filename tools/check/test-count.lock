@@ -5871,6 +5871,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.negative_owedP
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.negative_pathChallengeQueueCap
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.negative_pathResponseQueueHasAHardBound
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.negative_racedHandshakePacketDoesNotValidateTheSpoofedAddress
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.negative_responsesHeldForBudgetCostNoQueueScansPerDatagram
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.negative_rttOfAPacketToTheOldIpDoesNotFeedTheResetEstimator
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.negative_spoofedAddressKeptFreshFallsBackToTheClientWithinTheValidationTimeout
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.negative_spoofedCopyOfTheCompletingDatagramOnlyDelaysTheHandshake

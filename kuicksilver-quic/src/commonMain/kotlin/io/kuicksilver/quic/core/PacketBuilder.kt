@@ -146,19 +146,20 @@ internal class PacketBuilder(
                     target.strayResponsesHeldInPoll = pollSeq
                     continue
                 }
-                val i = c.paths.nextStrayResponseFor(target)
-                val from = c.paths.responseFrom[i]!!
                 var limit = minOf(out.segmentSize, target.mtu)
                 if (!target.amplification.validated) {
                     val budget = target.amplification.budget()
                     if (budget < 64) {
                         // section 8.1: nothing more to this address before it sends more ("MUST NOT send more than three times"): the
-                        // responses wait for its next datagram (section 8.2.2: "MUST respond")
+                        // responses wait for its next datagram (section 8.2.2: "MUST respond"), also decided before the queue is
+                        // looked into
                         target.strayResponsesHeldInPoll = pollSeq
                         continue
                     }
                     limit = minOf(limit.toLong(), budget).toInt()
                 }
+                val i = c.paths.nextStrayResponseFor(target)
+                val from = c.paths.responseFrom[i]!!
                 val peer = c.cids.takePathPeer()!!
                 val dcid = peer.cid
                 probeTarget = target
