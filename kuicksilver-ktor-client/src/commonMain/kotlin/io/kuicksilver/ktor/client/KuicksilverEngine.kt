@@ -1772,7 +1772,9 @@ internal class KuicksilverEngine(
         // section 8: an h3 record is compatible only while HTTP/3 can be used, with HTTP/3 on and the kill switch read (once:
         // the https request after the redirect reads it again, as every https request does)
         val quic = config.http3.enabled && http3Allowed()
-        withTimeoutOrNull(config.connectTimeout) {
+        // the call's own connect timeout (HttpTimeout's, else the engine's), as for the https request's resolution
+        val connectTimeout = data.baseConnectTimeoutMillis(config).milliseconds
+        withTimeoutOrNull(connectTimeout) {
             coroutineScope {
                 val query =
                     async {
@@ -1783,7 +1785,7 @@ internal class KuicksilverEngine(
                             echFromRecords,
                         )
                     }
-                val addresses = records.background { lookupQuietly(dns, url.host, url.port) }
+                val addresses = records.background { lookupQuietly(dns, url.host, url.port, connectTimeout) }
                 select {
                     query.onJoin {}
                     addresses.onJoin {}
@@ -1884,7 +1886,7 @@ internal class KuicksilverEngine(
         val supported = supportedAlpn(webSocket, quic = quic, tcp = tcp)
         val secure = config.network.httpsRecords.isSecure()
         val altAuthority = alt?.let { (it.host ?: url.host) to it.port }
-        val (origin, altResolution) = awaitResolutions(records, url, dns, supported, secure, altAuthority, echFromRecords)
+        val (origin, altResolution) = awaitResolutions(records, url, dns, supported, secure, altAuthority, phase, echFromRecords)
         // the addresses the answers carried for endpoint names: no follow-up query for them (section 5)
         for (r in listOf(origin, altResolution)) (r as? HttpsResolution.Endpoints)?.addresses?.forEach { (h, a) -> dns.seed(h, a) }
         if (origin is HttpsResolution.Failed && secure) {
@@ -2096,7 +2098,17 @@ internal class KuicksilverEngine(
                 }.build()
         val dns = config.newRequestDns(events.dnsObserver(data))
         val secure = config.network.httpsRecords.isSecure()
-        val (origin, _) = awaitResolutions(records, url, dns, supportedAlpn(webSocket = false, tcp = false), secure, null, echFromRecords)
+        val (origin, _) =
+            awaitResolutions(
+                records,
+                url,
+                dns,
+                supportedAlpn(webSocket = false, tcp = false),
+                secure,
+                null,
+                phase,
+                echFromRecords,
+            )
         (origin as? HttpsResolution.Endpoints)?.addresses?.forEach { (h, a) -> dns.seed(h, a) }
         if (origin is HttpsResolution.Failed && secure) {
             throw kotlinx.io.IOException(
@@ -2388,15 +2400,18 @@ internal class KuicksilverEngine(
         secure: Boolean,
         // an Alt-Svc alt-authority to resolve as well (section 9.3)
         altAuthority: Pair<String, Int>?,
+        // the call's records phase: the resolution waits within it, at most ct (ConnectBudget.forWait), the call's own
+        // connect timeout and not the engine's
+        phase: ConnectBudget,
         // the client offers ECH from the records (RFC 9848): their `ech` is kept, and no ClientHello goes out before the
         // resolution completed (section 5.3, MUST), within the connect timeout
         ech: Boolean = false,
     ): Pair<HttpsResolution, HttpsResolution> {
         // section 5: "clients SHOULD issue speculative A and/or AAAA queries in parallel with each SVCB query, based on a
         // predicted value of TargetName": an alias target, looked up into the request's resolution
-        val prefetch: (String) -> Unit = { name -> records.background { lookupQuietly(dns, name, url.port) } }
+        val prefetch: (String) -> Unit = { name -> records.background { lookupQuietly(dns, name, url.port, phase.forWait()) } }
         // the origin's addresses, for the TCP side: in the background, so records that are in do not wait for them
-        val addresses = records.background { lookupQuietly(dns, url.host, url.port) }
+        val addresses = records.background { lookupQuietly(dns, url.host, url.port, phase.forWait()) }
         val originProgress = AliasProgress()
         val altProgress = AliasProgress()
 
@@ -2411,7 +2426,7 @@ internal class KuicksilverEngine(
         // set inside the scope, as they are read: resolutions read as the connect timeout fires are the resolutions, not a
         // cut (the timeout dropped them, also when it landed while the scope completed)
         var resolved: Pair<HttpsResolution, HttpsResolution>? = null
-        withTimeoutOrNull(config.connectTimeout) {
+        withTimeoutOrNull(phase.forWait()) {
             coroutineScope {
                 val originJob = async { records.resolve(url.host, url.port, supported, originProgress, ech, prefetch) }
                 val altJob =
@@ -2452,15 +2467,16 @@ internal class KuicksilverEngine(
         return resolved ?: (cut(originProgress) to (if (altAuthority == null) HttpsResolution.None else cut(altProgress)))
     }
 
-    /** [dns]'s answer for [name], within the connect timeout; a failure stays in [dns] for the connection that needs it. */
+    /** [dns]'s answer for [name], within [timeout] (the call's); a failure stays in [dns] for the connection that needs it. */
     @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
     private suspend fun lookupQuietly(
         dns: RequestDns,
         name: String,
         port: Int,
+        timeout: kotlin.time.Duration,
     ) {
         try {
-            withTimeoutOrNull(config.connectTimeout) { dns.lookup(name, port) }
+            withTimeoutOrNull(timeout) { dns.lookup(name, port) }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {

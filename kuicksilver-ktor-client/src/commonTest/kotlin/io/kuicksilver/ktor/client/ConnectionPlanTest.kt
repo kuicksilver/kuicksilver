@@ -143,6 +143,8 @@ class ConnectionPlanTest {
         /** The origin's name resolves to no address. */
         val originDead: Boolean = false,
         val connectTimeout: Duration = 3.seconds,
+        /** The call's own connect timeout (HttpTimeout's connectTimeoutMillis), which [connectTimeout] gives way to. */
+        val callConnectTimeout: Duration? = null,
         /** Every datagram the client receives over QUIC is held this long (a longer round trip). */
         val receiveDelay: Duration = Duration.ZERO,
         /** The longest each call may take; one per call, the last for every later one (null: no bound). */
@@ -511,6 +513,17 @@ class ConnectionPlanTest {
                 engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
             ),
             Row(
+                "R1 H3Only, the engine's connect timeout 6 s and the call's 1 s, a lookup that never answers: the resolution waits the call's (rv-plat11 MAJOR-2)",
+                Http3Discovery.H3Only,
+                emptyList(),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = false)),
+                records = Records.Stall,
+                connectTimeout = 6.seconds,
+                callConnectTimeout = 1.seconds,
+                // the resolution within the call's 1 s, then the origin: about 1 s; with the engine's 6 s, 6 s
+                within = listOf(3.seconds),
+            ),
+            Row(
                 "R2 a protected lookup that fails abandons the call",
                 Http3Discovery.Preferred,
                 emptyList(),
@@ -675,7 +688,15 @@ class ConnectionPlanTest {
                         }
                 }
                 row.engine(this, port)
-            }, block = { if (row.call == Call.WebSocket) install(io.ktor.client.plugins.websocket.WebSockets) }).use { c ->
+            }, block = {
+                if (row.call == Call.WebSocket) install(io.ktor.client.plugins.websocket.WebSockets)
+                row.callConnectTimeout?.let { ct ->
+                    install(io.ktor.client.plugins.HttpTimeout) {
+                        connectTimeoutMillis =
+                            ct.inWholeMilliseconds
+                    }
+                }
+            }).use { c ->
                 val results =
                     if (row.parallel) {
                         coroutineScope { (0 until row.calls).map { async { timed(c, row, port) } }.awaitAll() }
