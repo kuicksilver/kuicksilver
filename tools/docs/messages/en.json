@@ -86,6 +86,7 @@
   "interop.perPeer": "Per peer",
   "interop.lastRun": "Run",
   "interop.fromWeekly": "This commit's CI run had no interop job: the cells below are from the newest weekly run, of commit {sha} on {date}, not of this commit.",
+  "interop.fromWeeklySame": "The CI run of this commit shown above had no interop job: the cells below are from another run of this same commit, its weekly run of {date}.",
   "interop.requiredNote": "An outlined cell is required (tools/interop/required.json): CI fails when it goes red; a faint red one is a known failure of a peer, described in docs/spec/interop.md.",
   "interop.required": "required",
   "interop.notRequired": "not required",

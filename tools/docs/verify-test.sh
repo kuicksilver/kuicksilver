@@ -234,6 +234,16 @@ if build "$ow" --interop-meta "$wk/meta.json" --interop-data "$wk/data" > /dev/n
    && python3 -I -c 'import sys; t = open(sys.argv[1], encoding="utf-8").read(); h = t.index("QUIC Interop Runner</h2>"); n = t.index("from the newest weekly run", h); assert n < t.index("<table", h), "the weekly note comes after the runner summary"' "$ow/0.3.0/verify/interop.html"; then
   pass "weekly interop: a page without its own interop run shows the newest weekly run's cells, labelled with its commit and date"
 else fail "weekly interop: a page without its own interop run shows the newest weekly run's cells"; fi
+# a failed weekly run of this very commit (its successful run, which the page's own lookup takes, had no interop job)
+ws2="$tmp/weeklysame"; mkdir -p "$ws2/data"; sed "s/$OTHER/$SHA/" "$wk/meta.json" > "$ws2/meta.json"
+(cd "$ws" && "${py[@]}" collect --lane interop-jvm-quic-go --host 'Linux x64 (QUIC Interop Runner)' --out "$ws2/data/i.json" --sha "$SHA" --run-id 2002 \
+  --interop-runner 'jvm:interop/*.json' --interop-artifact 77 2> /dev/null)
+os2="$tmp/withweeklysame"; site_dir "$os2"
+if build "$os2" --interop-meta "$ws2/meta.json" --interop-data "$ws2/data" > /dev/null 2>&1 \
+   && has "$os2/0.3.0/verify/interop.html" "from another run of this same commit, its weekly run of 2026-12-07" \
+   && ! has "$os2/0.3.0/verify/interop.html" "not of this commit"; then
+  pass "weekly interop of the same commit: labelled as another run of this commit"
+else fail "weekly interop of the same commit"; fi
 sed -i.bak 's/"run_id": 2002/"run_id": 2003/' "$wk/data/i.json"; rm -f "$wk/data/i.json.bak"
 ob="$tmp/badweekly"; site_dir "$ob"
 if build "$ob" --interop-meta "$wk/meta.json" --interop-data "$wk/data" > /dev/null 2>&1 && ! grep -q 'id="matrix"' "$ob/0.3.0/verify/interop.html"; then

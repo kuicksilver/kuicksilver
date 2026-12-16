@@ -772,8 +772,11 @@ def build_model(args):
             fmeta, frecs = {}, []
         runner, cells_out = runner_model(frecs, required)
         if cells_out:
-            runner_source = {"own": False, "sha": fmeta.get("headSha", ""), "id": fmeta.get("databaseId"),
-                             "date": fmeta.get("createdAt", ""), "url": fmeta.get("url", ""), "event": fmeta.get("event", "")}
+            # own: this commit's run had no interop lanes; same: the weekly run is of this commit all the same (a failed
+            # one, which the commit's own lookup of a successful run does not take)
+            runner_source = {"own": False, "same": fmeta.get("headSha") == args.sha, "sha": fmeta.get("headSha", ""),
+                             "id": fmeta.get("databaseId"), "date": fmeta.get("createdAt", ""), "url": fmeta.get("url", ""),
+                             "event": fmeta.get("event", ""), "conclusion": fmeta.get("conclusion", "")}
     sizes = [s for rec in records for s in rec["sizes"]]
     bench = {}
     for rec in records:
@@ -994,7 +997,8 @@ def runner_source_note(m, model):
     if not src or src.get("own"):
         return ""
     link = f'<a href="{esc(src.get("url", ""))}">{esc(m("prov.link", id=src.get("id")))}</a>' if src.get("url") else ""
-    return (f'<p class="note">{esc(m("interop.fromWeekly", sha=str(src.get("sha", ""))[:12], date=str(src.get("date", ""))[:10]))}'
+    key = "interop.fromWeeklySame" if src.get("same") else "interop.fromWeekly"
+    return (f'<p class="note">{esc(m(key, sha=str(src.get("sha", ""))[:12], date=str(src.get("date", ""))[:10]))}'
             f" {link}</p>")
 
 

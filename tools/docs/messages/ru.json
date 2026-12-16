@@ -86,6 +86,7 @@
   "interop.perPeer": "По пирам",
   "interop.lastRun": "Прогон",
   "interop.fromWeekly": "В прогоне CI этого коммита не было interop: ячейки ниже — из последнего еженедельного прогона, коммит {sha} от {date}, а не этого коммита.",
+  "interop.fromWeeklySame": "В прогоне CI этого коммита, указанном выше, не было interop: ячейки ниже — из другого прогона этого же коммита, еженедельного от {date}.",
   "interop.requiredNote": "Ячейка в рамке обязательна (tools/interop/required.json): CI падает, если она красная; бледно-красная — известная ошибка пира, описана в docs/spec/interop.md.",
   "interop.required": "обязательна",
   "interop.notRequired": "не обязательна",

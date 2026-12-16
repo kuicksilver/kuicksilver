@@ -86,6 +86,7 @@
   "interop.perPeer": "按对端",
   "interop.lastRun": "运行",
   "interop.fromWeekly": "该提交的 CI 运行没有互操作作业：下面的单元格来自最新的每周运行（提交 {sha}，{date}），而非该提交。",
+  "interop.fromWeeklySame": "上面所示该提交的 CI 运行没有互操作作业：下面的单元格来自同一提交的另一次运行，即 {date} 的每周运行。",
   "interop.requiredNote": "带边框的单元格是必需的（tools/interop/required.json）：变红时 CI 失败；浅红色的是对端的已知问题，见 docs/spec/interop.md。",
   "interop.required": "必需",
   "interop.notRequired": "非必需",
