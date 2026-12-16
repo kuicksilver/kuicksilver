@@ -690,34 +690,7 @@ internal class KuicksilverEngine(
         d: ProtocolDiagnostics,
     ) {
         d.reason = reason
-        d.fallback =
-            if (protocol == HttpProtocolVersion.HTTP_3_0) {
-                null
-            } else {
-                when (reason) {
-                    ProtocolReason.NotSecure -> FallbackReason.NotSecure
-
-                    ProtocolReason.Proxy -> FallbackReason.Proxy
-
-                    ProtocolReason.Configuration -> FallbackReason.Configuration
-
-                    ProtocolReason.NoAlternative -> FallbackReason.NoAlternative
-
-                    ProtocolReason.BrokenAlternative -> FallbackReason.BrokenAlternative
-
-                    ProtocolReason.WebSocket -> FallbackReason.WebSocket
-
-                    ProtocolReason.Http3Disabled -> FallbackReason.Http3Disabled
-
-                    // the application's store, so its configuration: HttpResponse.http3Fallback says Configuration
-                    ProtocolReason.AltSvcStoreFailed -> FallbackReason.Configuration
-
-                    // set by the caller from the HTTP/3 failure, if any
-                    ProtocolReason.Race, ProtocolReason.Fallback, ProtocolReason.ExistingConnection,
-                    ProtocolReason.HttpsRecord,
-                    -> d.fallback
-                }
-            }
+        d.fallback = if (protocol == HttpProtocolVersion.HTTP_3_0) null else fallbackOf(reason) ?: d.fallback
         if (protocol == HttpProtocolVersion.HTTP_1_1 && d.h2Refused && d.fallback != FallbackReason.H2Refused) {
             // HTTP/1.1 because the server refused HTTP/2: that is what the call needs to say; the HTTP/3 reason stays in the log
             d.h3Fallback = d.fallback
@@ -725,6 +698,31 @@ internal class KuicksilverEngine(
         }
         events.emit("protocolSelected") { protocolSelected(data, protocol, reason) }
     }
+
+    /** The fallback reason a TCP connection for [reason] reports; null: the caller's, from the HTTP/3 failure if any. */
+    private fun fallbackOf(reason: ProtocolReason): FallbackReason? =
+        when (reason) {
+            ProtocolReason.NotSecure -> FallbackReason.NotSecure
+
+            ProtocolReason.Proxy -> FallbackReason.Proxy
+
+            ProtocolReason.Configuration -> FallbackReason.Configuration
+
+            ProtocolReason.NoAlternative -> FallbackReason.NoAlternative
+
+            ProtocolReason.BrokenAlternative -> FallbackReason.BrokenAlternative
+
+            ProtocolReason.WebSocket -> FallbackReason.WebSocket
+
+            ProtocolReason.Http3Disabled -> FallbackReason.Http3Disabled
+
+            // the application's store, so its configuration: HttpResponse.http3Fallback says Configuration
+            ProtocolReason.AltSvcStoreFailed -> FallbackReason.Configuration
+
+            ProtocolReason.Race, ProtocolReason.Fallback, ProtocolReason.ExistingConnection,
+            ProtocolReason.HttpsRecord,
+            -> null
+        }
 
     /**
      * The TCP path (HTTP/1.1, or HTTP/2 when the server picks it): `protocolSelected` goes out with the protocol of the
@@ -1917,6 +1915,9 @@ internal class KuicksilverEngine(
         for (e in originEndpoints) {
             attempts += Attempt(e.takeIf { quic && it.quic }, e.takeIf { tcp && it.tcp }, false, altSvc = false, fromRecords = true)
         }
+        // why this request is on TCP alone, or without Alt-Svc (HTTP/3 off or switched off, a store that is behind): a
+        // record's TCP endpoint that serves it says so too, as the origin would (an HTTP/3 one clears it, selected)
+        reason?.let(::fallbackOf)?.let { d.fallback = it }
         val triedQuic = HashSet<String>()
         val triedTcp = HashSet<String>()
         // one ECH route per endpoint with `ech` (RFC 9848), shared by its QUIC and TCP sides: one retry for both

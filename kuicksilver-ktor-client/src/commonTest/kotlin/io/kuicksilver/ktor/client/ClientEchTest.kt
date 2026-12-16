@@ -739,6 +739,62 @@ class ClientEchTest {
         }
 
     /**
+     * A request over TCP alone that a record's TCP endpoint serves still says why it is not on HTTP/3: the fallback reason
+     * of the TCP-only path (`http3 { enabled = false }`: Configuration; the kill switch: Http3Disabled; a store that is
+     * behind: Configuration), not null, which means HTTP/3. Before, the records' path dropped it.
+     */
+    @Test fun negative_aRecordsTcpEndpointKeepsTheFallbackReason() =
+        clientTest {
+            val names = Names()
+            val (server, port) = echServer(null, names)
+            try {
+                val name = "_$port._https.server.test"
+                val inner = InMemoryAltSvcStore()
+                val throwing =
+                    object : AltSvcStore by inner {
+                        override var networkId: String?
+                            get() = inner.networkId
+                            set(_) = error("store unavailable")
+                    }
+                val paths: List<Triple<String, FallbackReason, KuicksilverEngineConfig.() -> Unit>> =
+                    listOf(
+                        Triple("HTTP/3 off", FallbackReason.Configuration, { http3 { enabled = false } }),
+                        Triple("kill switch", FallbackReason.Http3Disabled, { http3 { allowed = { false } } }),
+                        Triple("store behind", FallbackReason.Configuration, {
+                            network { networkId = { "wifi" } }
+                            http3 { altSvcStore = throwing }
+                        }),
+                    )
+                for ((path, fallback, more) in paths) {
+                    testClient(Http3Discovery.Auto, engine = {
+                        resolverForTest = loopback
+                        network {
+                            httpsRecords =
+                                HttpsRecordsForTest { n ->
+                                    if (n ==
+                                        name
+                                    ) {
+                                        listOf(record(name, "tcp.test", "http/1.1", ech = null))
+                                    } else {
+                                        emptyList()
+                                    }
+                                }
+                        }
+                        more()
+                    }).use { c ->
+                        val r = c.get("https://server.test:$port/")
+                        assertEquals("ok", r.bodyAsText(), path)
+                        val d = assertNotNull(r.kuicksilverDiagnostics, path)
+                        assertEquals(ProtocolReason.HttpsRecord, d.reason, path)
+                        assertEquals(fallback, d.fallback, path)
+                    }
+                }
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    /**
      * RFC 9848 sections 5.1 and 5.3 in the modes that connect to the origin at once: `Preferred`, `http3 { hints }` and
      * `H3Only` resolve the origin's HTTPS records before any ClientHello, as `Auto` does, and an SVCB-reliant request
      * (every endpoint has `ech`) never reaches the origin without ECH. Before, these modes asked for no records and sent
