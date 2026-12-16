@@ -904,6 +904,7 @@ internal class ConnectionInvariants(
         side: Int,
         c: ConnectionCore,
     ) {
+        countRules(side, c)
         val n = net.lastPollCount[c] ?: return
         if (n >= EndpointNet.BATCH || c.writeKeys[3] == null || c.closeFrame != null) return
         val st = c.state
@@ -920,6 +921,33 @@ internal class ConnectionInvariants(
                 fail(
                     "${name(side)} kept ${p.ownResponses} PATH_RESPONSEs to ${p.remote} after its poll, with an ID to send them " +
                         "(RFC 9000 section 8.2.2)",
+                )
+            }
+        }
+    }
+
+    /**
+     * F10 judges by the paths' counts of owed responses (`Path.ownResponses`, `Path.strayResponses`), which the poll reads instead of
+     * the queue: every round they are recounted from the queue, every entry of which belongs to a live path.
+     */
+    private fun countRules(
+        side: Int,
+        c: ConnectionCore,
+    ) {
+        val q = c.paths
+        val own = IdentityHashMap<Path, Int>()
+        val stray = IdentityHashMap<Path, Int>()
+        for (i in 0 until q.responses) {
+            val p = q.responsePath[i] ?: fail("${name(side)}'s owed PATH_RESPONSE $i has no path")
+            if (q.all.none { it === p }) fail("${name(side)} owes a PATH_RESPONSE on path ${p.id.value}, which is gone")
+            val m = if (q.responseFrom[i] == null) own else stray
+            m[p] = (m[p] ?: 0) + 1
+        }
+        for (p in q.all) {
+            if (p.ownResponses != (own[p] ?: 0) || p.strayResponses != (stray[p] ?: 0)) {
+                fail(
+                    "${name(side)} path ${p.id.value} counts ${p.ownResponses} own and ${p.strayResponses} stray PATH_RESPONSEs, the " +
+                        "queue holds ${own[p] ?: 0} and ${stray[p] ?: 0}",
                 )
             }
         }

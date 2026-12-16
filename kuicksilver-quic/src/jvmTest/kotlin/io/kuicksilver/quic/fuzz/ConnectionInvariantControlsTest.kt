@@ -57,6 +57,15 @@ class ConnectionInvariantControlsTest {
         }
     }
 
+    @Test fun negative_aCountOfOwedResponsesThatDriftedFromTheQueueIsCaught() {
+        // F10's counts: one more own response counted on the server's active path than its queue holds
+        caught(ConnectionPathSeeds.programs.getValue("client-migration"), "own and 0 stray PATH_RESPONSEs, the queue holds") { net ->
+            val s = net.serverCore ?: return@caught
+            val a = s.paths.active
+            if (a.ownResponses == 0) a.ownResponses = 1
+        }
+    }
+
     @Test fun negative_anMtuAboveWhatThePathDeliveredIsCaught() {
         // no DF: nothing above 1200 bytes ever crosses, so a raised MTU is one the network never confirmed
         caught(transfer, "above the largest datagram the network delivered") { net -> net.client.paths.active.mtu = 1400 }
