@@ -2636,11 +2636,15 @@ internal fun parsedEch(bytes: ByteArray): io.kuicksilver.tls.EchConfigList? =
         null
     }
 
-/** An endpoint whose SETTINGS do not allow Extended CONNECT (RFC 9220 section 3): no WebSocket there, though HTTP/3 works. */
+/**
+ * An endpoint that gave no SETTINGS allowing Extended CONNECT (RFC 9220 section 3): none came within the budget, the
+ * connection closed first, or they did not allow it. No WebSocket there, though HTTP/3 may work.
+ */
 internal class ExtendedConnectRefused(
     alt: String,
 ) : kotlinx.io.IOException(
-        "$alt does not allow Extended CONNECT (SETTINGS_ENABLE_CONNECT_PROTOCOL, RFC 9220 section 3): no WebSocket over it",
+        "$alt gave no SETTINGS allowing Extended CONNECT (none came, the connection closed first, or they did not allow it; " +
+            "SETTINGS_ENABLE_CONNECT_PROTOCOL, RFC 9220 section 3): no WebSocket over it",
     )
 
 /**

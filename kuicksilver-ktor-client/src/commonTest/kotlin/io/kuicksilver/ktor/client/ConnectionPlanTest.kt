@@ -404,6 +404,15 @@ class ConnectionPlanTest {
                 within = listOf(4200.milliseconds),
             ),
             Row(
+                "W2 H3Only WebSocket, reliant, the only endpoint without Extended CONNECT: the failure says why (rv-plat10 n2)",
+                Http3Discovery.H3Only,
+                listOf(Endpoint("noconnect.test", Ep.NoExtendedConnect)),
+                listOf(Outcome.Fails(kotlinx.io.IOException::class, "no SETTINGS allowing Extended CONNECT")),
+                call = Call.WebSocket,
+                ech = true,
+                unmarked = listOf("noconnect.test"),
+            ),
+            Row(
                 "R1 a lookup that never answers, not protected: the origin within its connect timeout",
                 Http3Discovery.Preferred,
                 emptyList(),
