@@ -172,6 +172,18 @@ assert f["regression"]["tests"] == 2
 assert d["benchmarks"]["goodput"][0]["median_kbps"] == 9200 and d["benchmarks"]["handshakes"][0]["median"] == 1745
 html = {n: open(f"{v}/verify/{n}.html", encoding="utf-8").read() for n in ("interop", "fuzzing", "conformance", "benchmarks", "platforms", "index")}
 assert '<span class="fail">h2 ✗</span>' in html["interop"] and "OkHttpToServerH2Test.post1MiB()" in html["interop"]
+# the interop matrix: a grid per role, peer × case, a cell per result with its pair, case and lane; the per-peer N/M
+rc = {(c["role"], c["peer"], c["case"]): c["result"] for c in d["runner_cells"]}
+assert rc == {("client", "quic-go", "handshake"): "succeeded", ("client", "quic-go", "multiplexing"): "failed",
+              ("server", "quic-go", "handshake"): "succeeded", ("server", "quic-go", "transfer"): "succeeded",
+              ("server", "quic-go", "chacha20"): "unsupported"}, rc
+im = html["interop"]
+assert '<table class="matrix sortable" data-filtered="interop-matrix">' in im and im.count('<table class="matrix') == 2, im
+assert 'title="kuicksilver → quic-go: multiplexing, failed (linux-native' in im and 'title="quic-go → kuicksilver: chacha20, unsupported' in im
+assert '<tr class="red"><th scope="row">quic-go</th><td>jvm</td><td class="num" data-sort="0.500">1/2</td>' in im, im
+assert '<tr class="green"><th scope="row">quic-go</th><td>jvm</td><td class="num" data-sort="1.000">2/2</td>' in im
+assert '<td class="cell nodata" data-sort="3">·</td>' in im   # a case the other role did not run
+assert '#im-red:checked ~ table tbody tr.green' in im and '<input type="search" data-filter="interop-matrix"' in im
 assert "on another commit" in html["fuzzing"] and "(" + "fedcba987654" + ")" in html["fuzzing"] and "It is not a result of this commit" in html["fuzzing"]
 assert "h2spec (h2c)" in html["conformance"] and "not run in hosted CI" in html["conformance"] and "h3spec (server)" in html["conformance"]
 assert "Autobahn (client)" in html["conformance"] and "(1 recorded, each with the RFC text that allows its verdict)" in html["conformance"], html["conformance"]

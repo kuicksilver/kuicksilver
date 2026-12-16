@@ -83,7 +83,7 @@ SITE_URL = "https://kuicksilver.github.io/kuicksilver/"
 SCHEMA = 2   # 2: run_attempt
 # the version of verify/data.json (the model the pages are rendered from): raise it with any change of its keys, so that
 # keep never renders an older one with code that reads it differently
-MODEL_SCHEMA = 3   # 2: dir and snapshot (the development snapshot /dev/); 3: bench (the allocation figures)
+MODEL_SCHEMA = 3   # 2: dir and snapshot (the development snapshot /dev/); 3: bench (the allocation figures; runner_cells, optional, read with get)
 SHA = re.compile(r"^[0-9a-f]{40}$")
 # the platform matrix, in this order; a target without a record shows "no data"
 TARGETS = ["jvm", "android", "iosArm64", "iosSimulatorArm64", "macosArm64", "linuxX64", "linuxArm64", "mingwX64"]
@@ -112,6 +112,20 @@ header nav.lang a[aria-current] { font-weight: 600; color: var(--fg); text-decor
 .pass { color: #1a7f37; font-weight: 600; } .fail { color: #cf222e; font-weight: 600; } .warn { color: #9a6700; font-weight: 600; }
 @media (prefers-color-scheme: dark) { .pass { color: #3fb950; } .fail { color: #f85149; } .warn { color: #d29922; } }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+table.matrix td.cell { text-align: center; padding: 2px 6px; } table.matrix td.cell a { text-decoration: none; }
+table.matrix th.case { vertical-align: bottom; padding: 4px 2px; } table.matrix th.case span { writing-mode: vertical-rl;
+  transform: rotate(180deg); white-space: nowrap; font-size: 13px; }
+table.matrix th[scope=row] { position: sticky; left: 0; background: var(--bg); z-index: 1; }
+th.case button.sort::after { content: none; } th.case[aria-sort] span { text-decoration: underline; }
+td.cell.pass { background: rgba(26, 127, 55, .15); } td.cell.fail { background: rgba(207, 34, 46, .18); }
+td.cell.pass a, td.cell.pass span { color: #2da44e; } td.cell.fail a, td.cell.fail span { color: #e5534b; font-weight: 700; }
+.rfc-filter { margin: 8px 0 12px; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
+.rfc-filter > input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.rfc-filter > label { cursor: pointer; border: 1px solid var(--line); border-radius: 999px; padding: 2px 12px; font-size: 14px; }
+.rfc-filter > input:checked + label { background: var(--hi); border-color: var(--link); font-weight: 600; }
+.rfc-filter > input:focus-visible + label { outline: 2px solid var(--link); outline-offset: 2px; }
+.rfc-filter > h3, .rfc-filter > table { flex: 0 0 100%; }
+#im-red:checked ~ table tbody tr.green { display: none; }
 .badges img { margin-right: 6px; }
 figure.metric { margin: 8px 0 4px; overflow-x: auto; }
 svg.chart { max-width: 100%; height: auto; }
@@ -617,7 +631,7 @@ def build_model(args):
     for c in interop:
         c["status"] = "fail" if c["failed"] else "pass" if c["passed"] else "empty"
     conformance = [c for rec in records for c in rec["conformance"]]
-    runner = {}
+    runner, cells_out = {}, []
     for rec in records:
         for cell in rec["interop_runner"]:
             ours = cell["server"] if cell["server"].startswith("kuicksilver") else cell["client"]
@@ -626,6 +640,8 @@ def build_model(args):
             r = runner.setdefault((cell["image"], peer, role), {"image": cell["image"], "peer": peer, "role": role,
                                                                  "succeeded": 0, "failed": 0, "unsupported": 0, "failures": []})
             res = cell["result"]
+            cells_out.append({"image": cell["image"], "ours": ours, "peer": peer, "role": role, "case": cell["case"],
+                              "result": res if res in ("succeeded", "unsupported") else "failed", "lane": rec["lane"]})
             if res == "succeeded":
                 r["succeeded"] += 1
             elif res == "unsupported":
@@ -654,6 +670,8 @@ def build_model(args):
         "unmapped": unmapped,
         "conformance": conformance,
         "runner": sorted(runner.values(), key=lambda r: (r["image"], r["peer"], r["role"])),
+        # every cell of the QUIC Interop Runner: Kuicksilver (ours, an image) as client or server against a peer, one case
+        "runner_cells": sorted(cells_out, key=lambda c: (c["role"], c["peer"], c["image"], c["case"])),
         "fuzz": fuzz_model(args.src, args.fuzz_targets, args.fuzz_meta, args.fuzz_stats, records),
         "sizes": sizes,
         # the figures of the kuicksilver-bench tests (allocation gate, idle footprint), in history.BENCH order
@@ -833,6 +851,75 @@ def page_interop(m, model):
                                               "col.unsupported", "col.status")], rows, nums=(3, 4, 5)))
     else:
         out.append(nodata(m, "interop.runnerNone"))
+    if model.get("runner_cells"):
+        out.append(runner_matrix(m, model))
+    return "\n".join(out)
+
+
+RESULT_MARK = {"succeeded": ("pass", "✓"), "failed": ("fail", "✗"), "unsupported": ("nodata", "–")}
+
+
+def runner_matrix(m, model):
+    """The QUIC Interop Runner as the runner's own site shows it: per role a grid of peer (and image) × test case, a cell
+    per result, linked to the CI run whose verify-<lane> record holds it; a summary per peer; a result filter of style
+    only and a text filter and column sorting from the page's script."""
+    cells = model["runner_cells"]
+    run = model.get("run") or {}
+    when = f'{run.get("date", "")[:10]}, {m("prov.link", id=run.get("id"))}' if run else ""
+    cases = sorted({c["case"] for c in cells})
+    out = [f'<h2 id="matrix">{esc(m("interop.matrix"))}</h2>', f"<p>{esc(m('interop.matrixIntro'))}</p>",
+           '<p class="filter"><label>' + esc(m("ui.filter")) + ' <input type="search" data-filter="interop-matrix" '
+           'autocomplete="off" spellcheck="false"></label></p>',
+           '<div class="rfc-filter" role="group" aria-label="' + esc(m("ui.show")) + '">'
+           '<input type="radio" name="im-f" id="im-all" checked><label for="im-all">' + esc(m("interop.allRows")) + "</label>"
+           '<input type="radio" name="im-f" id="im-red"><label for="im-red">' + esc(m("interop.redRows")) + "</label>"]
+    for role in ("client", "server"):
+        mine = [c for c in cells if c["role"] == role]
+        if not mine:
+            continue
+        rows = sorted({(c["peer"], c["image"], c["ours"]) for c in mine})
+        head = ("<tr><th scope=\"col\">" + esc(m("col.peer")) + "</th><th scope=\"col\">" + esc(m("col.image"))
+                + '</th><th scope="col" class="num">' + esc(m("interop.passedOf")) + "</th>"
+                + "".join(f'<th scope="col" class="case"><span>{esc(k)}</span></th>' for k in cases) + "</tr>")
+        body = []
+        for peer, image, ours in rows:
+            by = {c["case"]: c for c in mine if (c["peer"], c["image"]) == (peer, image)}
+            ok = sum(1 for c in by.values() if c["result"] == "succeeded")
+            tried = sum(1 for c in by.values() if c["result"] != "unsupported")
+            red = any(c["result"] == "failed" for c in by.values())
+            tds = []
+            for k in cases:
+                c = by.get(k)
+                if not c:
+                    tds.append('<td class="cell nodata" data-sort="3">·</td>')
+                    continue
+                cls, glyph = RESULT_MARK[c["result"]]
+                pair = f"{ours} → {peer}" if role == "client" else f"{peer} → {ours}"
+                title = f"{pair}: {k}, {c['result']} ({c['lane']}{', ' + when if when else ''})"
+                link = (f'<a href="{esc(run["url"])}" title="{esc(title)}" aria-label="{esc(title)}">{glyph}</a>'
+                        if run.get("url") else f'<span title="{esc(title)}">{glyph}</span>')
+                tds.append(f'<td class="cell {cls}" data-sort="{ {"pass": 0, "fail": 2, "nodata": 1}[cls] }">{link}</td>')
+            body.append(f'<tr class="{"red" if red else "green"}"><th scope="row">{esc(peer)}</th><td>{esc(image)}</td>'
+                        f'<td class="num" data-sort="{ok / tried if tried else 0:.3f}">{ok}/{tried}</td>{"".join(tds)}</tr>')
+        out.append(f'<h3>{esc(m("interop.as" + role.capitalize()))}</h3>'
+                   f'<table class="matrix sortable" data-filtered="interop-matrix"><thead>{head}</thead>'
+                   f'<tbody>{"".join(body)}</tbody></table>')
+    out.append("</div>")
+    peers = sorted({c["peer"] for c in cells})
+    srows = []
+    for peer in peers:
+        mine = [c for c in cells if c["peer"] == peer]
+        part = []
+        for role in ("client", "server"):
+            r = [c for c in mine if c["role"] == role]
+            ok = sum(1 for c in r if c["result"] == "succeeded")
+            tried = sum(1 for c in r if c["result"] != "unsupported")
+            part.append(f'<td class="num" data-sort="{ok / tried if tried else 0:.3f}">{ok}/{tried}</td>')
+        srows.append(f'<tr><th scope="row">{esc(peer)}</th>{"".join(part)}<td>{esc(when)}</td></tr>')
+    out.append(f'<h3>{esc(m("interop.perPeer"))}</h3><table class="sortable"><thead><tr><th scope="col">{esc(m("col.peer"))}</th>'
+               f'<th scope="col" class="num">{esc(m("interop.asClient"))}</th><th scope="col" class="num">'
+               f'{esc(m("interop.asServer"))}</th><th scope="col">{esc(m("interop.lastRun"))}</th></tr></thead>'
+               f'<tbody>{"".join(srows)}</tbody></table>')
     return "\n".join(out)
 
 
