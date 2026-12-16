@@ -393,6 +393,7 @@ if [ -f "$g/quic-more.html" ] && [ ! -e "$g/quic-gone.html" ] && grep -q "has no
   && grep -q 'href="quic-more.html#a-third-level">the third level' "$g/tls.html" \
   && grep -q 'href="quic.html#limits-and-pipes">limits' "$g/quic-more.html" && grep -q 'href="#a-third-level">the third' "$g/quic-more.html" \
   && grep -q '<ul class="sub"><li><a href="quic-more.html"' "$g/tls.html" && grep -q 'rel="next" href="quic-more.html"' "$g/quic.html" && grep -qF 'querySelector("ul.parts[data-anchors]")' "$g/quic.html" \
+  && grep -qF 'Object.prototype.hasOwnProperty.call(map, hash)' "$g/quic.html" && ! grep -qF 'hash = decodeURIComponent(location.hash.slice(1));' "$g/quic.html" \
   && python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1])); assert m=={"quic":{"markup-in-a-heading--more":"quic-more","a-third-level":"quic-more"}}, m' "$g/anchors.json" \
   && "${site[@]}" check "$tmp/splitout" >/dev/null 2>&1; then
   pass "split page: overview keeps every moved id and maps it, parts with their sections, links across parts and pages, sidebar and pager, an unknown anchor skipped with a warning"

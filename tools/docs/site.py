@@ -234,9 +234,12 @@ SCRIPT = r"""
   var say = function (k, f) { return b.getAttribute("data-" + k) || f; };
   // a split page's overview: a link to a section that moved goes on to its part (the overview keeps the id, so
   // without the script the reader lands on that part's entry)
-  var moved = d.querySelector("ul.parts[data-anchors]"), hash = decodeURIComponent(location.hash.slice(1));
-  if (moved && hash) {
-    try { var to = JSON.parse(moved.getAttribute("data-anchors"))[hash]; if (to) location.replace(to + "#" + encodeURIComponent(hash)); } catch (e) {}
+  var moved = d.querySelector("ul.parts[data-anchors]");
+  if (moved && location.hash.length > 1) {
+    try {   // a malformed hash (%E0%A4) throws here, not in the rest of the script; only the map's own keys count
+      var hash = decodeURIComponent(location.hash.slice(1)), map = JSON.parse(moved.getAttribute("data-anchors"));
+      if (Object.prototype.hasOwnProperty.call(map, hash) && typeof map[hash] === "string") location.replace(map[hash] + "#" + encodeURIComponent(hash));
+    } catch (e) {}
   }
   if (navigator.clipboard) each("main pre", function (pre) {
     var wrap = d.createElement("div"), btn = d.createElement("button");
