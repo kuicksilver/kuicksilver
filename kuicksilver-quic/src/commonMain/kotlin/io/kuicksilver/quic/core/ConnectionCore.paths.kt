@@ -1187,7 +1187,7 @@ internal fun ConnectionCore.newChallengeData(p: Path): Long {
  * for multiple PTOs to expire prior to failing path validation". Called at every repeat sent and whenever the gap defers one; it
  * never brings the deadline closer. The PTO is the peer's to raise (its RTT samples and max_ack_delay), so the deadline is capped:
  * never past the first challenge plus 3 x the validation timeout at that challenge ([Path.firstValidationTimeout], 9 x the larger
- * of that PTO and a new path's: 9.2 s by default, 156 s with the largest max_ack_delay), or a peer that raised the PTO before
+ * of that PTO and a new path's: at least 9.2 s, 156 s with the largest max_ack_delay), or a peer that raised the PTO before
  * every repeat could hold the validation without end with one challenge sent ("SHOULD abandon path validation based on a timer").
  */
 internal fun ConnectionCore.extendForCurrentPto(p: Path) {
