@@ -484,7 +484,8 @@ mkdir -p "$tmp/rfc/0.3.0/verify"; printf '<html><body>v</body></html>\n' | tee "
 "${site[@]}" index "$tmp/rfc" 2>/dev/null
 grep -q '<!--ksl:vlink:interop--><a class="vlink" href="../verify/interop.html">interop results</a><!--/ksl:vlink-->' "$rp/1.html" \
   && "${site[@]}" check "$tmp/rfc" >/dev/null 2>&1 && grep -q 'href="latest/rfc/index.html">RFC compliance</a>' "$tmp/rfc/index.html" \
-  && pass "rfc: index links the verify page once it exists, every link resolves, the landing page links the RFC index" \
+  && grep -q '"u":"rfc/1.html"' "$tmp/rfc/0.3.0/search-index.js" \
+  && pass "rfc: index links the verify page once it exists, every link resolves, the landing page links the RFC index, search finds the RFC pages" \
   || fail "rfc verify link and landing"
 "${site[@]}" build --version 0.3.0 --ref v0.3.0 --api "$tmp/api" --guide "$repo/docs/guide" --out "$tmp/rfc-none" --rfc "$tmp/missing.json" 2>/dev/null
 [ ! -e "$tmp/rfc-none/0.3.0/rfc" ] && grep -q 'blob/main/docs/spec/rfc-compliance.md">RFC compliance</a>' "$tmp/rfc-none/index.html" \

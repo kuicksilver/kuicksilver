@@ -992,9 +992,10 @@ def snippet(text, limit=160):
 
 
 def search_index(base):
-    """search-index.js of a version directory: the guide pages but its index, and the English "How we verify" pages."""
+    """search-index.js of a version directory: the guide pages but its index, the English "How we verify" pages and the
+    RFC pages (a search for "RFC 9000" or a section's title finds its requirements)."""
     entries = []
-    for section in ("guide", "verify"):
+    for section in ("guide", "verify", "rfc"):
         d = os.path.join(base, section)
         if not os.path.isdir(d):
             continue
