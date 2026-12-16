@@ -81,6 +81,8 @@ pages = ["notes"]
 EOF
 printf '<html><body><a href="mod/index.html">mod</a></body></html>\n' > "$tmp/api/index.html"
 printf '<html><body><a href="missing--root--.html">param</a></body></html>\n' > "$tmp/api/mod/index.html"
+mkdir -p "$tmp/api/mod/-codec"   # a page in Dokka's layout: its header bar with the theme and search controls
+printf '<html><head></head><body><header class="navigation" id="navigation-wrapper"><a href="../../index.html">Kuicksilver</a><div class="navigation-controls"><button>Switch theme</button></div></header></body></html>\n' > "$tmp/api/mod/-codec/index.html"
 
 build() { "${site[@]}" build --version "$1" --ref "$2" --api "$tmp/api" --guide "$repo/docs/guide" --out "$3" --date 2026-01-02T03:04:05Z 2>/dev/null; }
 
@@ -101,6 +103,10 @@ grep -q '<input type="checkbox" disabled checked> done' "$q" && grep -q '<input 
 grep -q 'Copyright 2026' "$q" && fail "licence comment is dropped" || pass "licence comment is dropped"
 grep -q '<title>QUIC with Kuicksilver - Kuicksilver 0.3.0</title>' "$q" && pass "page title from the h1" || fail "page title"
 [ -f "$out/0.3.0/api/mod/index.html" ] && pass "API copied under <version>/api" || fail "API copy"
+grep -q '<header class="navigation" id="navigation-wrapper"><a href="../../index.html">Kuicksilver</a><nav class="ksl-site" aria-label="Kuicksilver 0.3.0" style="[^"]*"><a style="[^"]*" href="../../../guide/index.html">Guide</a><a style="[^"]*" href="../../../../index.html">All versions</a></nav><div class="navigation-controls">' "$out/0.3.0/api/mod/-codec/index.html" \
+  && grep -q '<body><nav class="ksl-site" aria-label="Kuicksilver 0.3.0" style="padding:6px 16px;[^"]*"><a style="[^"]*" href="../guide/index.html">Guide</a><a style="[^"]*" href="../../index.html">All versions</a></nav><a href="mod/index.html">' "$out/0.3.0/api/index.html" \
+  && [ "$(grep -o 'class="ksl-site"' "$out/0.3.0/api/mod/-codec/index.html" | wc -l | tr -d ' ')" = 1 ] \
+  && pass "API pages link back to the guide and all versions: in Dokka's header bar, else at the top, once" || fail "API back-links"
 if "${site[@]}" check "$out" >/dev/null 2>&1; then pass "check passes (broken link inside the API is not counted)"; else fail "check of a good site"; fi
 
 # page structure: grouped sidebar from nav.toml, table of contents, previous / next, heading links, highlighting

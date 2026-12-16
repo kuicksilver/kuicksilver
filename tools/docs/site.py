@@ -476,6 +476,27 @@ def highlight(code, lang, _attrs=""):
 NOINDEX = '<meta name="robots" content="noindex">\n'
 
 
+API_NAV = re.compile(r'(<div class="navigation-controls">)')
+
+
+def api_backlink(text, vroot, version):
+    """An API (Dokka) page with links back to the site: the version's guide and all versions (the landing page), in
+    Dokka's own header bar before its controls (its theme and search buttons), else at the top of the body. vroot: the
+    relative path from the page to the version directory. A page that has them already is left as it is."""
+    if 'class="ksl-site"' in text:
+        return text
+    esc = html.escape
+    style = ("display:flex;gap:12px;align-items:center;margin:0 12px;font:14px/1.5 sans-serif;flex-wrap:wrap")
+    link = "color:inherit;text-decoration:underline;text-underline-offset:3px"
+    bar = (f'<nav class="ksl-site" aria-label="Kuicksilver {esc(version)}" style="{style}">'
+           f'<a style="{link}" href="{vroot}guide/index.html">Guide</a>'
+           f'<a style="{link}" href="{vroot}../index.html">All versions</a></nav>')
+    if API_NAV.search(text):
+        return API_NAV.sub(lambda m: bar + m.group(1), text, count=1)
+    top = bar.replace('style="', 'style="padding:6px 16px;border-bottom:1px solid #d1d9e0;', 1)
+    return re.sub(r"(<body[^>]*>)", lambda m: m.group(1) + top, text, count=1)
+
+
 def snapshot_banner(sha, date, landing="../../index.html"):
     """The notice on every page of a development snapshot (the guide, the API reference; the verification pages have
     their own, translated, from tools/docs/verify.py)."""
@@ -1474,24 +1495,30 @@ def main():
     shutil.rmtree(target, ignore_errors=True)
     shutil.copytree(args.api, os.path.join(target, "api"))
     banner = snapshot_banner(args.snapshot, args.snapshot_date)
+    styled = ""
     if banner:
         # the same notice at the top of every API page (Dokka's own layout below it)
         # (Dokka pages sit at every depth: no relative link to the landing page there)
         styled = snapshot_banner(args.snapshot, args.snapshot_date, landing="").replace(
             'class="snapshot"', 'class="snapshot" style="background:#fff8c5;color:#3b2300;padding:8px 16px;'
             'font:14px/1.5 sans-serif;border-bottom:1px solid #d4a72c"')
-        for d, _, files in os.walk(os.path.join(target, "api")):
-            for f in files:
-                if f.endswith(".html"):
-                    p = os.path.join(d, f)
-                    text = open(p, encoding="utf-8", errors="replace").read()
-                    new = re.sub(r"(<body[^>]*>)", lambda m: m.group(1) + styled, text, count=1)
+    api_root = os.path.join(target, "api")
+    for d, _, files in os.walk(api_root):
+        for f in files:
+            if f.endswith(".html"):
+                p = os.path.join(d, f)
+                text = open(p, encoding="utf-8", errors="replace").read()
+                vroot = "../" * os.path.relpath(p, target).replace(os.sep, "/").count("/")
+                new = api_backlink(text, vroot, name)
+                if styled:
+                    new = re.sub(r"(<body[^>]*>)", lambda m: m.group(1) + styled, new, count=1)
                     if re.search(r"<head(?:\s[^>]*)?>", new):   # <head>, never <header>
                         new = re.sub(r"(<head(?:\s[^>]*)?>)", lambda m: m.group(1) + NOINDEX, new, count=1)
                     else:   # a page without a head: one with the tag before the body
                         new = re.sub(r"(<body[^>]*>)", lambda m: "<head>" + NOINDEX + "</head>" + m.group(1), new, count=1)
-                    if new != text:
-                        write(p, new)
+                if new != text:
+                    write(p, new)
+    if banner:
         write(os.path.join(target, "snapshot.json"), json.dumps({"sha": args.snapshot, "date": args.snapshot_date,
                                                                  "version": args.version}) + "\n")
     else:
