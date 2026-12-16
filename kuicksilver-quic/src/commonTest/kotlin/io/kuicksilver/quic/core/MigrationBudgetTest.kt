@@ -739,6 +739,50 @@ class MigrationBudgetTest {
     }
 
     /**
+     * What waiting costs the peer: a validation whose every PATH_CHALLENGE finds no unused peer ID on the server (the client's
+     * NEW_CONNECTION_ID held back for its whole validation period). The challenges wait together; past [Paths.FREE_RESPONSES] waiting
+     * each further one costs a glitch token: the client's whole series (eight challenges in its validation period, the backoff of
+     * `PathTest.pathChallengeRepeatsBackOff`) costs five of the bucket's 1000 tokens, which refill at 33 per second, and nothing
+     * closes. The validation times out on the client; once the ID arrives the waiting responses leave, and later answers are ignored.
+     */
+    @Test fun negative_aValidationWaitingForAPeerIdCostsFiveGlitchTokens() {
+        val p = EndpointPair(serverQuic = io.kuicksilver.quic.quicConfig { limits = io.kuicksilver.quic.QuicLimits(newPathBurst = 16) })
+        val c = p.connect()
+        assertTrue(p.confirmed(c))
+        repeat(30) { p.step() }
+        p.use { _ ->
+            val s = p.server.connections().single()
+            for (k in 1..4) assertTrue(clientMove(p, c, s, k), "move $k")
+            c.cids.holdNewCidsForTest = true
+            val socket = io.kuicksilver.quic.PathId(30)
+            val source = InetSocketAddress("10.0.2.1", 2001)
+            p.clientSocketSources[socket] = source
+            p.clientListens += source
+            val glitches = s.stats.glitchTokensSpent
+            val challenges = c.pathChallengesSentForTest
+            val id = c.addPath(p.serverAddr, p.now, socket)
+            c.probePath(id, p.now)
+            assertTrue(
+                p.runUntil(kotlin.time.Duration.parse("10s")) {
+                    p.events[c]!!.any { it is io.kuicksilver.quic.ConnectionEvent.PathFailed && it.path == id }
+                },
+                "the validation timed out",
+            )
+            val sent = c.pathChallengesSentForTest - challenges
+            val spent = s.stats.glitchTokensSpent - glitches
+            assertEquals(8, sent, "the client's challenges")
+            assertEquals((sent - Paths.FREE_RESPONSES).toLong(), spent, "one token for each beyond the free ones")
+            assertNull(p.closed(s))
+            assertNull(p.closed(c))
+            c.cids.holdNewCidsForTest = false
+            repeat(50) { p.step() }
+            assertEquals(0, s.paths.responses, "the waiting responses left once the ID came")
+            assertNull(p.closed(s))
+            assertNull(p.closed(c))
+        }
+    }
+
+    /**
      * The order of MigrationApiTest's six moves on loaded CI runners, with the default budget: about 50 ms of virtual time per move,
      * far above the budget (four paths at once, one per second after; RFC 9000 section 9.5: "addresses SHOULD only be changed
      * infrequently"). The moves beyond it are refused whole while the budget is spent (section 9.3: "If the recipient permits the
