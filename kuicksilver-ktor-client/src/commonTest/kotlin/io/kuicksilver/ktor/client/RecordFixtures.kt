@@ -5,8 +5,11 @@ package io.kuicksilver.ktor.client
 import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.server.application.install
 import io.ktor.server.engine.embeddedServer
+import io.ktor.server.request.receiveText
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
+import io.ktor.server.routing.post
+import io.ktor.server.routing.put
 import io.ktor.server.routing.routing
 import io.ktor.websocket.readText
 import io.kuicksilver.ktor.server.webTransport
@@ -73,6 +76,17 @@ internal suspend fun echServer(
             if (webSocket) install(io.ktor.server.websocket.WebSockets)
             routing {
                 get("/") {
+                    hits.incrementAndFetch()
+                    call.respondText("ok")
+                }
+                // the request methods of ConnectionPlanTest's rows that are not idempotent or not replayable
+                post("/") {
+                    call.receiveText()
+                    hits.incrementAndFetch()
+                    call.respondText("ok")
+                }
+                put("/") {
+                    call.receiveText()
                     hits.incrementAndFetch()
                     call.respondText("ok")
                 }

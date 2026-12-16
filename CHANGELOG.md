@@ -618,6 +618,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   and races HTTP/3 to the origin only once every endpoint failed. The records' resolution and the endpoints share
   twice `connectTimeout`, each endpoint at most one, and the origin after them gets one of its own (RFC 9460 section
   3), for a request and a WebTransport session alike: at most about three in all, two for an SVCB-reliant origin.
+- Ktor client: through the origin's HTTPS records, a request that went out over HTTP/3 and lost its connection before
+  the response is sent to the next endpoint at most once per call, and only when it is idempotent with a body that can
+  be sent again (RFC 9110 section 9.2.2: "A client SHOULD NOT automatically retry a failed automatic retry"). A second
+  such failure, at a later endpoint or in HTTP/3's fallback to TCP at the origin, is the call's. Before, a GET reached
+  every endpoint and then the origin, up to 33 sends of a request each server may have processed. The repeat counts in
+  `ProtocolDiagnostics.attempts` and emits the `retry` event.
 - Ktor client: a WebSocket through an HTTPS record's endpoint that it can reach over QUIC alone (`H3Only`, or a
   `no-default-alpn` `alpn=h3` record in any mode) opens that endpoint's QUIC connection and goes over HTTP/3 when its
   SETTINGS allow Extended CONNECT (RFC 9220); an endpoint whose SETTINGS do not is followed by the next one (RFC 9460

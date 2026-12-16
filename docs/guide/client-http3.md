@@ -145,7 +145,11 @@ for an `Alt-Svc` header, as browsers do. Off by default. The rules:
   `alpn=h3` means QUIC and TCP, `alpn=h2` TCP, and `no-default-alpn` with `alpn=h3` QUIC only); QUIC and TCP race as for
   an `Alt-Svc` alternative ([Racing and fallback](#racing-and-fallback)), TCP connecting to the endpoint's target and
   port, both offering the engine's usual ALPN lists. An endpoint that cannot be connected to is followed by the next one,
-  and after the last by the origin as without records. The records'
+  and after the last by the origin as without records. A request that went out and lost its connection before the
+  response goes to the next endpoint only when it is idempotent with a body that can be sent again, and only once per
+  call (RFC 9110 section 9.2.2: a failed automatic retry is not retried): a second such failure, at an endpoint or in
+  HTTP/3's fallback to TCP at the origin, is the call's, and the repeat counts in `ProtocolDiagnostics.attempts` and
+  emits `retry`. The records'
   resolution and the endpoints share twice the connect timeout, each endpoint at most one (an endpoint that would get
   less than that once the budget is spent is not tried), and the origin, tried after them, gets one of its own: a
   request whose endpoints never answer is served or fails within about three connect timeouts (two when every endpoint

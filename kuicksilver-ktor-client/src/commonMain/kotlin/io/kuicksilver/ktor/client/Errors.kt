@@ -96,6 +96,14 @@ internal class ConnectBudget private constructor(
 internal val ConnectBudgetKey: io.ktor.util.AttributeKey<ConnectBudget> =
     io.ktor.util.AttributeKey("io.kuicksilver.ktor.client.ConnectBudget")
 
+/**
+ * Set once the call repeated a request that went out and failed before its response (h3Alone moving on to the next
+ * endpoint, or HTTP/3's fallback to TCP): RFC 9110 section 9.2.2, "A client SHOULD NOT automatically retry a failed
+ * automatic retry", so a later failure of a request that went out is the call's. A new one per call (execute removes
+ * the one a redirect or a retry copied).
+ */
+internal val SentRepeatKey: io.ktor.util.AttributeKey<Unit> = io.ktor.util.AttributeKey("io.kuicksilver.ktor.client.SentRepeat")
+
 /** Whether the attempt that runs now for the request has a [ConnectBudget.capped] budget. */
 internal fun HttpRequestData.budgetCapped(): Boolean = attributes.getOrNull(ConnectBudgetKey)?.capped == true
 

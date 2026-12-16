@@ -594,6 +594,7 @@ internal class KuicksilverEngine(
         val diagnostics = ProtocolDiagnostics()
         data.attributes.put(KuicksilverDiagnosticsKey, diagnostics)
         data.attributes.remove(NeverIndexedReceivedKey) // a redirect or a retry copies the previous response's
+        data.attributes.remove(SentRepeatKey) // the same: this call has repeated no request yet
         data.attributes.remove(NoCoalescingKey) // a 421 of the previous call's coalesced attempt is not this call's
         data.attributes.remove(AbandonResponseKey) // nor the previous call's response (a redirect or a retry copies them)
         data.attributes.remove(io.kuicksilver.ktor.client.h3.KeptRequestBodyKey) // nor the channel it kept (released at its end)
@@ -2321,8 +2322,14 @@ internal class KuicksilverEngine(
         } catch (e: Throwable) {
             if (e.isCredentialRefusal()) throw e
             // RFC 9110 section 9.2.2, as h3WithFallback: a request that went out goes on to the next endpoint only when it
-            // is idempotent and its body can be sent again, and only before any response
-            if (data.method.isIdempotent() && (e is QuicException || e is Http3Exception) && data.body.isReplayable()) {
+            // is idempotent and its body can be sent again, only before any response, and once per call ("A client SHOULD
+            // NOT automatically retry a failed automatic retry")
+            if (data.method.isIdempotent() && (e is QuicException || e is Http3Exception) && data.body.isReplayable() &&
+                !data.attributes.contains(SentRepeatKey)
+            ) {
+                data.attributes.put(SentRepeatKey, Unit)
+                d.attempts++
+                events.emit("retry") { retry(data, d.attempts, e) }
                 throw EndpointUnreachable(e, marks = marksEndpoint(e, e, data))
             }
             throw e
@@ -2530,8 +2537,10 @@ internal class KuicksilverEngine(
             // RFC 9110 section 9.2.2: only an idempotent request is repeated, and only before any response (execute returns
             // with the response head: a failure after it is the body's, which the call reads, never here)
             if (data.method.isIdempotent() && (e is QuicException || e is Http3Exception || e is QuicStalledException) &&
-                data.body.isReplayable()
+                data.body.isReplayable() && !data.attributes.contains(SentRepeatKey)
             ) {
+                // the call's one repeat of a request that went out (SentRepeatKey): a failure after it is the call's
+                data.attributes.put(SentRepeatKey, Unit)
                 fallbackToH1(target, data, callContext, e, tcpDns, d, setupFailures)
             } else {
                 throw e

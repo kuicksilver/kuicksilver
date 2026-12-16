@@ -5,6 +5,9 @@ package io.kuicksilver.ktor.client
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.get
+import io.ktor.client.request.post
+import io.ktor.client.request.put
+import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpProtocolVersion
 import io.ktor.websocket.readText
@@ -51,7 +54,17 @@ import kotlin.time.TimeSource
 class ConnectionPlanTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
-    enum class Call { Get, WebSocket, WebTransport }
+    enum class Call {
+        Get,
+        WebSocket,
+        WebTransport,
+
+        /** A POST with a body: not idempotent (RFC 9110 section 9.2.2). */
+        Post,
+
+        /** A PUT whose body is read from a channel once (ReadChannelContent): idempotent, but its body cannot be sent again. */
+        StreamedPut,
+    }
 
     /** What stands behind an endpoint of the records. */
     enum class Ep {
@@ -81,6 +94,9 @@ class ConnectionPlanTest {
 
         /** An HTTP/3 server that answers each request with GOAWAY and then closes with H3_NO_ERROR (RFC 9114 section 5.2). */
         GoAwayClose,
+
+        /** An HTTP/3 server that takes each request and then closes the connection with H3_INTERNAL_ERROR: it may have processed it. */
+        Crashes,
 
         /**
          * [Rejects] over QUIC, and on the same port over TCP a listener that closes its first connection at once (the race's
@@ -155,6 +171,8 @@ class ConnectionPlanTest {
         val unmarked: List<String> = emptyList(),
         /** The endpoints that must have a broken mark after the calls, with its level. */
         val marked: Map<String, Int> = emptyMap(),
+        /** How many times the request reached a server, the origin's and the endpoints' together, over all the calls (null: not checked). */
+        val sends: Int? = null,
         val engine: KuicksilverEngineConfig.(port: Int) -> Unit = {},
     )
 
@@ -537,6 +555,44 @@ class ConnectionPlanTest {
                 unmarked = listOf("ep2.test"),
                 marked = mapOf("ep1.test" to 0),
             ),
+            // MAJOR-1: at most one automatic repeat of a request that went out (RFC 9110 section 9.2.2)
+            Row(
+                "LC H3Only, three endpoints that take the GET and drop the connection: one repeat, then the call fails (rv-plat11 MAJOR-1)",
+                Http3Discovery.H3Only,
+                listOf(Endpoint("ep1.test", Ep.Crashes), Endpoint("ep2.test", Ep.Crashes), Endpoint("ep3.test", Ep.Crashes)),
+                listOf(Outcome.Fails(Throwable::class)),
+                sends = 2,
+            ),
+            Row(
+                "LC Preferred, three endpoints that take the GET and drop the connection: one repeat, then the call fails (rv-plat11 MAJOR-1)",
+                Http3Discovery.Preferred,
+                listOf(Endpoint("ep1.test", Ep.Crashes), Endpoint("ep2.test", Ep.Crashes), Endpoint("ep3.test", Ep.Crashes)),
+                listOf(Outcome.Fails(Throwable::class)),
+                sends = 2,
+            ),
+            Row(
+                "LC H3Only, an endpoint that takes the POST and drops the connection: no repeat (rv-plat11 MAJOR-1)",
+                Http3Discovery.H3Only,
+                listOf(Endpoint("ep1.test", Ep.Crashes), Endpoint("ep2.test", Ep.Live)),
+                listOf(Outcome.Fails(Throwable::class)),
+                call = Call.Post,
+                sends = 1,
+            ),
+            Row(
+                "LC H3Only, an endpoint that takes a streamed PUT and drops the connection: no repeat, its body is gone (rv-plat11 MAJOR-1)",
+                Http3Discovery.H3Only,
+                listOf(Endpoint("ep1.test", Ep.Crashes), Endpoint("ep2.test", Ep.Live)),
+                listOf(Outcome.Fails(Throwable::class)),
+                call = Call.StreamedPut,
+                sends = 1,
+            ),
+            Row(
+                "LC H3Only, an endpoint that takes the GET and drops the connection, then a live one: the one repeat serves it (rv-plat11 MAJOR-1)",
+                Http3Discovery.H3Only,
+                listOf(Endpoint("ep1.test", Ep.Crashes), Endpoint("ep2.test", Ep.Live)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = true)),
+                sends = 2,
+            ),
             Row(
                 "R1 a lookup that never answers, not protected: the origin within its connect timeout",
                 Http3Discovery.Preferred,
@@ -589,8 +645,10 @@ class ConnectionPlanTest {
     private suspend fun runRow(row: Row) {
         val names = Names()
         val keys = if (row.ech) EchServerKeys(listOf(EchKey(EchTestKeys.A))) else null
+        // every request a server took: the origin's, and the endpoints' that take one and drop it
+        val sends = AtomicInt(0)
         val (origin, port) =
-            echServer(keys, names, webSocket = row.call == Call.WebSocket, webTransport = row.call == Call.WebTransport)
+            echServer(keys, names, sends, webSocket = row.call == Call.WebSocket, webTransport = row.call == Call.WebTransport)
         val serving = CoroutineScope(Dispatchers.Default + SupervisorJob())
         val extras = ArrayList<suspend () -> Unit>()
         try {
@@ -652,7 +710,14 @@ class ConnectionPlanTest {
 
                         Ep.GoAwayClose -> {
                             val h = goAwayServer()
-                            serving.launch { goAwayAndClose(h) }
+                            serving.launch { goAwayAndClose(h, sends) }
+                            extras += { h.close() }
+                            h.localAddress.port
+                        }
+
+                        Ep.Crashes -> {
+                            val h = goAwayServer()
+                            serving.launch { takeAndCrash(h, sends) }
                             extras += { h.close() }
                             h.localAddress.port
                         }
@@ -749,6 +814,7 @@ class ConnectionPlanTest {
                     val level = engine.altSvcLevelForTest("https://server.test:$port", "$name:${setup.ports.getValue(name)}")
                     assertEquals(want, level, "the level of $name's mark")
                 }
+                row.sends?.let { assertEquals(it, sends.load(), "the times a server took the request") }
             }
             if (row.ech) {
                 val seen = names.all()
@@ -802,6 +868,27 @@ class ConnectionPlanTest {
                 Call.WebTransport -> {
                     c.webTransport("https://server.test:$port/wt").close(0, "")
                     Result(HttpProtocolVersion.HTTP_3_0, null, null, m.elapsedNow())
+                }
+
+                Call.Post -> {
+                    val r = c.post("https://server.test:$port/") { setBody("x") }
+                    assertEquals("ok", r.bodyAsText())
+                    Result(r.version, r.kuicksilverDiagnostics?.reason, null, m.elapsedNow())
+                }
+
+                Call.StreamedPut -> {
+                    val r =
+                        c.put("https://server.test:$port/") {
+                            setBody(
+                                object : io.ktor.http.content.OutgoingContent.ReadChannelContent() {
+                                    override fun readFrom(): io.ktor.utils.io.ByteReadChannel =
+                                        io.ktor.utils.io
+                                            .ByteReadChannel("x")
+                                },
+                            )
+                        }
+                    assertEquals("ok", r.bodyAsText())
+                    Result(r.version, r.kuicksilverDiagnostics?.reason, null, m.elapsedNow())
                 }
             }
         } catch (e: AssertionError) {
@@ -873,20 +960,40 @@ class ConnectionPlanTest {
                 }.build(),
         )
 
-    /** Answers each request on [h]'s connections with GOAWAY, then closes the connection with H3_NO_ERROR. */
-    private suspend fun goAwayAndClose(h: io.kuicksilver.http3.Http3Endpoint) =
-        coroutineScope {
-            while (true) {
-                val conn = h.accept()
-                launch {
-                    runCatching {
-                        conn.acceptRequest()
-                        conn.goAway()
-                        conn.close(io.kuicksilver.http3.Http3ErrorCode.NO_ERROR, "")
-                    }
+    /** Answers each request on [h]'s connections with GOAWAY, then closes the connection with H3_NO_ERROR; counts them in [took]. */
+    private suspend fun goAwayAndClose(
+        h: io.kuicksilver.http3.Http3Endpoint,
+        took: AtomicInt,
+    ) = coroutineScope {
+        while (true) {
+            val conn = h.accept()
+            launch {
+                runCatching {
+                    conn.acceptRequest()
+                    took.incrementAndFetch()
+                    conn.goAway()
+                    conn.close(io.kuicksilver.http3.Http3ErrorCode.NO_ERROR, "")
                 }
             }
         }
+    }
+
+    /** Takes each request on [h]'s connections, counts it in [took], and closes the connection with H3_INTERNAL_ERROR. */
+    private suspend fun takeAndCrash(
+        h: io.kuicksilver.http3.Http3Endpoint,
+        took: AtomicInt,
+    ) = coroutineScope {
+        while (true) {
+            val conn = h.accept()
+            launch {
+                runCatching {
+                    conn.acceptRequest()
+                    took.incrementAndFetch()
+                    conn.close(io.kuicksilver.http3.Http3ErrorCode.INTERNAL_ERROR, "crash")
+                }
+            }
+        }
+    }
 
     /** Accepts [q]'s connections and holds them open, sending nothing: no SETTINGS ever come. */
     private suspend fun holdEveryConnection(q: QuicEndpoint) =
