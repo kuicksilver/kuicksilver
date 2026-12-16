@@ -319,16 +319,20 @@ internal object ConnectionPathSeeds {
             )
         // an off-path observer races copies of the client's datagrams from fresh addresses (RFC 9000 section 21.1.3.2): the server's
         // budget of new paths admits four, refuses the rest unacknowledged; once the path it moved to (a copy's address) was quiet for
-        // a PTO, the next copy takes the reserve token
+        // a PTO, the next copy takes the reserve token. A bulk transfer before each burst queues the client datagrams the storm copies
+        // (the one at the start is sent and acknowledged by the time of the first burst)
         m["migration-storm"] =
             b(0)
                 .bulk()
                 .run(6)
+                .bulk()
                 .path(0, E_MIGRATE, one(ConnProgram.MIGRATE_STORM))
                 .run(1)
+                .bulk()
                 .path(0, E_MIGRATE, one(ConnProgram.MIGRATE_STORM))
                 .run(1)
                 .tick(15)
+                .bulk()
                 .path(0, E_MIGRATE, one(ConnProgram.MIGRATE_STORM))
                 .run(4)
                 .build()

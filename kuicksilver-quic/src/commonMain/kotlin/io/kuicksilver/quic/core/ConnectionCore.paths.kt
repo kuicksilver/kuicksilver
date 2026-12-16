@@ -1115,6 +1115,10 @@ internal fun ConnectionCore.newChallengeData(p: Path): Long {
     while (d == 0L || p.answers(d)) d = random.nextLong()
     p.onChallengeSent(d)
     p.lastChallengeAt = now
+    // the repeat is timed from the validation's start; a first challenge sent later (no poll sooner) must not bring the repeat
+    // within a PTO of it (section 8.2.1: no more often than an Initial)
+    val earliest = now + pto()
+    if (p.nextChallengeAt < earliest) p.nextChallengeAt = earliest
     return d
 }
 

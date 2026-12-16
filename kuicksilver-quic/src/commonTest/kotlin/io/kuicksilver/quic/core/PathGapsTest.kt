@@ -715,6 +715,44 @@ class PathGapsTest {
         }
     }
 
+    /**
+     * A validation's first PATH_CHALLENGE leaves later than the validation started (no poll came sooner): its repeat waits a PTO
+     * from that challenge, not from the start (RFC 9000 section 8.2.1, "SHOULD NOT probe a new path with packets containing a
+     * PATH_CHALLENGE frame more frequently than it would send an Initial packet").
+     */
+    @Test fun negative_aChallengeRepeatWaitsAPtoFromTheChallengeSentNotFromTheStart() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = serverOf(p)
+            val a = s.paths.active
+            val cc = s.config.congestionController()
+            val k = s.paths.add(a.socket, InetSocketAddress("10.0.0.7", 40007), cc, s.config.newPathInitialRtt, evict = false)!!
+            k.local = a.local
+            k.amplification.validated = true
+            s.startValidation(k)
+            s.onTimeout(s.now + s.pto() / 2) // no poll meanwhile
+            val sent = ArrayList<TimeMark>()
+            var last = k.lastChallengeAt
+            val end = s.now + 3.seconds
+            while (s.now < end) {
+                val out = io.kuicksilver.quic.PacketBatch(16)
+                try {
+                    s.poll(out, s.now)
+                } finally {
+                    out.close()
+                }
+                if (k.lastChallengeAt != last) {
+                    last = k.lastChallengeAt
+                    sent += last
+                }
+                s.onTimeout(s.now + 10.milliseconds)
+            }
+            assertTrue(sent.size >= 2, "challenges at $sent")
+            val pto = s.pto()
+            for (i in 1 until sent.size) assertTrue(sent[i] - sent[i - 1] >= pto, "challenges at $sent, PTO $pto")
+        }
+    }
+
     /** The client gives [s] a spare connection ID with sequence number [seq]. */
     private fun giveId(
         s: ConnectionCore,
