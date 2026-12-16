@@ -602,7 +602,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   its frames follow: they are discarded like every late frame on a stream we reset (RFC 9113 section 5.4.2: a
   `RST_STREAM` is the last frame an endpoint sends on a stream). The peer's reset used to make the core forget that it
   had reset the stream, and the next frame on it was answered with `RST_STREAM` `STREAM_CLOSED`.
-- Ktor client: with `network { httpsRecords }`, an `Auto` https request that goes over TCP alone
+- Ktor client: with `network { httpsRecords }`, an https request that goes over TCP alone, in every discovery mode
   (`http3 { enabled = false }` or the `http3 { allowed }` kill switch) now resolves the origin's HTTPS records first and
   connects to their TCP endpoints, as RFC 9460 section 3 has it; with ECH from the records no ClientHello goes out
   before that resolution (RFC 9848 section 5.3, MUST), and an origin whose every endpoint has `ech` is never reached
