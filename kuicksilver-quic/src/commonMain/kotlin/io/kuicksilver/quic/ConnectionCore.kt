@@ -955,7 +955,9 @@ public class ConnectionCore internal constructor(
 
     /**
      * Test hooks: the receiver starts a packet (before `processPacket`) and is done with it (after its `settleAdmitted` and
-     * `settleRetired`), in a datagram as it arrives and in a held packet fed again; the pairs nest when a packet's keys feed held ones.
+     * `settleRetired`), in a datagram as it arrives and in a held packet fed again. The pairs may nest, should a packet's keys ever
+     * feed held ones while it is processed; today the server feeds them outside its receive loop (`afterInput`, `resumeVerify`,
+     * `resumeSni`), so they do not.
      */
     internal var packetStartedForTest: (() -> Unit)? = null
     internal var packetDoneForTest: (() -> Unit)? = null

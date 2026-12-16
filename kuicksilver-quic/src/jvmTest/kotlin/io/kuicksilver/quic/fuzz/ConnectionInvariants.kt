@@ -784,7 +784,7 @@ internal class ConnectionInvariants(
     private var refusedInDatagram = false
     private var glitchAtRefusal = 0L
 
-    /** F6 per packet: what the server held when each packet being processed started, innermost last (held ones fed again nest). */
+    /** F6 per packet: what the server held when each packet being processed started, innermost last (held ones fed again may nest; today they run outside the receive loop). */
     private class PacketStart(
         val glitch: Long,
         val state: ConnectionState,
