@@ -162,6 +162,7 @@ nav.pages ul { list-style: none; padding: 0; margin: 0; }
 nav.pages ul.sub { margin-left: 12px; border-left: 1px solid var(--line); font-size: 0.95em; }
 .part-of { color: var(--muted); font-size: 0.9em; margin-bottom: -8px; }
 p.first a { font-weight: 600; }
+nav.parts-short p { background: var(--code); border-left: 3px solid var(--link); padding: 6px 10px; border-radius: 0 6px 6px 0; }
 ul.parts > li { margin-bottom: 8px; } ul.parts > li > a { font-weight: 600; } ul.parts ul { margin-top: 2px; }
 nav.pages li { margin: 2px 0; }
 nav.pages a { display: block; padding: 2px 8px; border-radius: 4px; text-decoration: none; overflow-wrap: anywhere; }
@@ -933,7 +934,14 @@ def render_guide(src, dst, version, ref, banner="", rfc=None):
                                    f"<h1>{html.escape(ptitle)}</h1>\n" + render(a, b),
                            [o[:3] for o in outline if a <= o[3] < b])
         amap = html.escape(json.dumps({k: f"{v}.html" for k, v in sorted(anchors[name].items())}, separators=(",", ":")))
-        pages[name] = (title, render(0, intro_end) + '<h2 id="parts-of-this-page">The parts of this page</h2>\n'
+        # near the top too: the intro of a long page can run to screens before the full list at its end
+        short = ('<nav class="parts-short" aria-label="The parts of this page"><p><strong>In parts:</strong> '
+                 + " · ".join(f'<a href="{part}.html">{html.escape(ptitle)}</a>' for part, ptitle, _, _ in cuts[name])
+                 + ' · <a href="#parts-of-this-page">all sections</a></p></nav>\n')
+        intro = render(0, intro_end)
+        m = re.search(r"</h1>\s*(?:<p>.*?</p>\s*)?", intro, re.S)
+        intro = intro[:m.end()] + short + intro[m.end():] if m else short + intro
+        pages[name] = (title, intro + '<h2 id="parts-of-this-page">The parts of this page</h2>\n'
                        f'<ul class="parts" data-anchors="{amap}">' + "".join(items) + "</ul>\n",
                        [o[:3] for o in outline if o[3] < intro_end] + [("h2", "parts-of-this-page", "The parts of this page")])
     os.makedirs(dst, exist_ok=True)

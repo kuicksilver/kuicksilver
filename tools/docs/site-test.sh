@@ -385,6 +385,8 @@ if [ -f "$g/quic-more.html" ] && [ ! -e "$g/quic-gone.html" ] && grep -q "has no
   && grep -q '<h1>More QUIC</h1>' "$g/quic-more.html" && grep -q '<div class="part-of">Part of <a href="quic.html">' "$g/quic-more.html" \
   && grep -q 'id="a-third-level"' "$g/quic-more.html" && ! grep -q 'id="limits-and-pipes"' "$g/quic-more.html" \
   && grep -q '<li id="markup-in-a-heading--more"><a href="quic-more.html#markup-in-a-heading--more">' "$g/quic.html" \
+  && grep -q '<nav class="parts-short" aria-label="The parts of this page"><p><strong>In parts:</strong> <a href="quic-more.html">More QUIC</a> · <a href="#parts-of-this-page">all sections</a>' "$g/quic.html" \
+  && python3 -I -c 'import sys; t = open(sys.argv[1]).read(); assert t.index("parts-short") < t.index("<h2"), "the short list comes after the first h2"' "$g/quic.html" \
   && grep -q '<span id="a-third-level"></span>' "$g/quic.html" && grep -q 'data-anchors="{&quot;a-third-level&quot;:&quot;quic-more.html&quot;' "$g/quic.html" \
   && grep -q 'href="quic-more.html#a-third-level">the third level' "$g/tls.html" \
   && grep -q 'href="quic.html#limits-and-pipes">limits' "$g/quic-more.html" && grep -q 'href="#a-third-level">the third' "$g/quic-more.html" \
