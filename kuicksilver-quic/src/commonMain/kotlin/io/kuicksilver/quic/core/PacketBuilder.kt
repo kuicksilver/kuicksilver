@@ -137,7 +137,6 @@ internal class PacketBuilder(
         pacerWakeup = TimeMark.NEVER
         // probes of other paths first: a PATH_CHALLENGE or PATH_RESPONSE must go to its own address (RFC 9000 section 8.2)
         if (c.writeKeys[3] != null && c.closeFrame == null) {
-            c.resumeSendableWaiters() // a validation that waits for an ID resumes once one is usable (a spare given back, a kept ID)
             // a PATH_RESPONSE "MUST be sent on the network path where the PATH_CHALLENGE was received" (section 8.2.2): one that reached
             // another of our addresses than its path's leaves from that address, in a datagram of its own
             while (count < out.capacity) {
@@ -194,6 +193,9 @@ internal class PacketBuilder(
                 c.bytesSent += n
                 target.amplification.onSent(n)
             }
+            // a validation that waits for an ID resumes once one is usable (a spare given back, a kept ID), after the stray responses
+            // took theirs: a spare one of them takes would leave the resumed validation without an ID, its period started over
+            c.resumeSendableWaiters()
             while (count < out.capacity) {
                 val target = c.paths.nextProbe(pollSeq, skipActive = activeBlocked) ?: break
                 var limit = minOf(out.segmentSize, target.mtu)

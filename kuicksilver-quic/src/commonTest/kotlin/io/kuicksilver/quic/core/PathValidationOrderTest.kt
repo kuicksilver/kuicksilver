@@ -423,6 +423,26 @@ class PathValidationOrderTest {
                     if (challenges == 0) violations += "no PATH_CHALLENGE once a spare is back"
                 }
             },
+            // 10c: as 10b, a PATH_RESPONSE owed from another of our addresses (a stray one) takes the spare given back in the same
+            // poll: the wait goes on with its own deadline, it is not started over with a new period
+            Row("10c waiting for an ID, a spare given back and taken by a stray PATH_RESPONSE", listOf(noId)) { s ->
+                val k = waitingK(s)
+                s.probePath(k.id, s.now)
+                val x = leave(s, k, challengeOld = false)
+                giveId(s, 40)
+                val spare = s.cids.takePathPeer()!! // reserved elsewhere: none left for k
+                Watch(s, k).apply {
+                    drive(500.milliseconds)
+                    if (!k.awaitingCid) violations += "setup: k does not wait for an ID"
+                    for (seq in 0L..64L) s.cids.onRetireAcked(seq) // the client acknowledged our RETIRE_CONNECTION_IDs: room for one more
+                    if (!s.cids.canRetireOneMore()) violations += "setup: no room to retire the stray response's ID"
+                    x.amplification.validated = true // the client's datagrams there
+                    s.paths.queueResponse(0x5a5aL, x, InetSocketAddress("10.0.9.9", 4433))
+                    s.cids.returnUnusedPathPeer(spare)
+                    drive(vt + 2.seconds)
+                    if (s.paths.responses != 0) violations += "setup: the stray PATH_RESPONSE did not leave"
+                }
+            },
             // 11 (rv-bound10 rvb10_extend): a validation under way loses its ID (a Retire Prior To, no spare left); its wait for
             // one ends with the validation period it already had, not a new one
             Row("11 an ID lost in the middle of a validation", null) { s ->
