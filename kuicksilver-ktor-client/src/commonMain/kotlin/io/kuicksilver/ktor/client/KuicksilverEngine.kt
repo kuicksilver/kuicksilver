@@ -2344,7 +2344,7 @@ internal class KuicksilverEngine(
         left: kotlin.time.Duration,
     ): Boolean? {
         conn.peerSettings.value?.let { return it.enableConnectProtocol }
-        // a connection that ended already is found by the select below, which reads the SETTINGS it may have left
+        // a connection that ended already is found by the select below
         if (left <= kotlin.time.Duration.ZERO) return null
         return withTimeoutOrNull(left) {
             coroutineScope {
@@ -2352,8 +2352,8 @@ internal class KuicksilverEngine(
                 try {
                     select {
                         settings.onAwait { it?.enableConnectProtocol }
-                        // SETTINGS that came with the end still answer
-                        conn.closed.onAwait { conn.peerSettings.value?.enableConnectProtocol }
+                        // a connection that ended carries no WebSocket, whatever SETTINGS came with the end
+                        conn.closed.onAwait { null }
                     }
                 } finally {
                     settings.cancel()
