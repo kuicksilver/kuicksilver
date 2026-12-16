@@ -19,6 +19,7 @@ import io.kuicksilver.quic.core.checkPmtuBlackHoles
 import io.kuicksilver.quic.core.discardZeroRttKeys
 import io.kuicksilver.quic.core.dropHandshakeCandidate
 import io.kuicksilver.quic.core.ecnPathFailed
+import io.kuicksilver.quic.core.extendForCurrentPto
 import io.kuicksilver.quic.core.fail
 import io.kuicksilver.quic.core.idleDeadline
 import io.kuicksilver.quic.core.keepAliveDeadline
@@ -229,6 +230,7 @@ internal fun ConnectionCore.runDueTimers(now: TimeMark) {
             val last = p.lastChallengeAt
             val pto = pto()
             if (last != TimeMark.NEVER && now - last < pto) {
+                extendForCurrentPto(p) // the repeat waits for the larger PTO, and so does the timeout (section 8.2.4)
                 // section 8.2.1 with the PTO the connection has now, the one an Initial would wait: the timer was set with an
                 // earlier, smaller one (the active path changed, or its RTT grew), so the challenge waits for the rest of the gap
                 p.nextChallengeAt = last + pto

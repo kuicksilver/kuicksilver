@@ -584,6 +584,20 @@ class PathValidationOrderTest {
                     if (challenges < 3) violations += "$challenges PATH_CHALLENGEs once the budget came, not 3"
                 }
             },
+            // 6c: the active path's PTO grows right after the first PATH_CHALLENGE left: the validation timeout follows it (section
+            // 8.2.4: "three times the larger of the current PTO"), so three challenges still leave
+            Row("6c the PTO grows after the first challenge", listOf(timeout)) { s ->
+                val k = newAddress(s)
+                s.startValidation(k)
+                Watch(s, k).apply {
+                    drive(20.milliseconds)
+                    if (challenges != 1) violations += "setup: $challenges challenges before the PTO grew"
+                    val active = s.paths.active
+                    active.rtt.onSample(2500.milliseconds, Duration.ZERO, true, 25.milliseconds) // a PTO near 2.9 s
+                    drive(vt * 4)
+                    if (challenges < 3) violations += "$challenges PATH_CHALLENGEs, not 3"
+                }
+            },
             // C1: the client probes a path within a PTO of the path's last challenge: the first PATH_CHALLENGE waits for L + PTO
             Row("C1 client: a probe within a PTO of the path's last challenge", listOf(timeout), client = true) { c ->
                 val k = clientPath(c)

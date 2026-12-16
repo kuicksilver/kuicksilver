@@ -147,7 +147,14 @@ internal class Path(
     fun forgetChallenges() {
         challenge = 0
         sentChallengeCount = 0
+        firstChallengeAt = TimeMark.NEVER
     }
+
+    /**
+     * When this validation's first PATH_CHALLENGE left ([TimeMark.NEVER] before it): RFC 9000 section 8.2.4's timeout runs from it,
+     * three times the larger of the current PTO and a new path's, so the deadline follows a PTO that grows (`newChallengeData`).
+     */
+    var firstChallengeAt: TimeMark = TimeMark.NEVER
 
     /** When the latest PATH_CHALLENGE went out on this path (any validation); [TimeMark.NEVER] before the first. */
     var lastChallengeAt: TimeMark = TimeMark.NEVER
@@ -342,6 +349,9 @@ internal class Path(
         val lastAt = lastChallengeAt
         lastChallengeAt = other.lastChallengeAt
         other.lastChallengeAt = lastAt
+        val firstAt = firstChallengeAt
+        firstChallengeAt = other.firstChallengeAt
+        other.firstChallengeAt = firstAt
         val revalidate = revalidateAt
         revalidateAt = other.revalidateAt
         other.revalidateAt = revalidate
