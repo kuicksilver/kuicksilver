@@ -78,6 +78,51 @@ class ClientConnectBudgetTest {
     }
 
     /**
+     * rv-plat12 m-F join_own: a call whose attempt is capped at 300 ms joins a setup another call opened with its full 3 s,
+     * to an address whose handshake never completes. The joiner waits for that setup no longer than its own budget: it
+     * fails at about 300 ms, not when the opener's 3 s run out.
+     */
+    @Test fun negative_aCappedJoinerWaitsOnlyItsOwnBudget() {
+        if (!quicServerExpected) return skipTest("no QUIC server is declared for this platform (quicServerExpected)")
+        clientTest(30.seconds) {
+            val (server, port) = echServer(null, Names())
+            val ios = FaultyIos().apply { cut() }
+            try {
+                testClient(Http3Discovery.H3Only, engine = {
+                    resolverForTest = { _, p -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), p)) }
+                    connectTimeout = 3.seconds
+                    http3 { endpointIoForTest = { local -> ios.open(local) } }
+                }).use { c ->
+                    val engine = c.engine as KuicksilverEngine
+                    val t = H3Target("server.test", "server.test", port)
+
+                    fun request() = HttpRequestBuilder().apply { url("https://server.test:$port/") }.build()
+                    val a = request()
+                    val b = request()
+                    b.attributes.put(ConnectBudgetKey, ConnectBudget.attempt(3.seconds, 300.milliseconds))
+                    val started = CompletableDeferred<Unit>()
+                    engine.h3.beforeSetupForTest = { started.complete(Unit) }
+                    coroutineScope {
+                        val first = async { runCatching { engine.h3.connection(t, a) } }
+                        withTimeout(10.seconds) { started.await() }
+                        engine.h3.beforeSetupForTest = null
+                        val joined =
+                            kotlin.time.TimeSource.Monotonic
+                                .markNow()
+                        val rb = runCatching { engine.h3.connection(t, b) }
+                        val took = joined.elapsedNow()
+                        assertTrue(rb.exceptionOrNull()?.isSetupTimeout() == true, "B's wait ended as a setup timeout: $rb")
+                        assertTrue(took < 1500.milliseconds, "B waited $took for A's setup, past its 300 ms")
+                        first.await()
+                    }
+                }
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+    }
+
+    /**
      * rv-plat11 mB_wt, the joiner of [negative_aCallThatJoinsACappedSetupGetsItsOwnBudget] for WebTransport: the pooled
      * connection is full (two sessions, two per connection), session A starts an extra connection under 300 ms (an
      * endpoint's capped attempt), and session B, with its own 3 s, waits for that setup. The handshake takes longer than

@@ -2290,11 +2290,14 @@ internal class H3Pool(
         d: kotlinx.coroutines.Deferred<Http3Connection>,
         data: HttpRequestData,
     ): Http3Connection {
+        val wait = data.connectTimeoutMillis(config)
         val own =
             kotlin.time.TimeSource.Monotonic
-                .markNow() + data.connectTimeoutMillis(config).milliseconds
+                .markNow() + wait.milliseconds
         try {
-            return d.await()
+            // no longer than this call's own budget (a capped attempt's is shorter than the opener's): the setup goes on
+            // for the others, and this call's wait ends as its connect timeout (rv-plat12 m-F join_own)
+            return withTimeoutOrNull(wait) { d.await() } ?: throw data.connectTimeoutException(wait, null)
         } catch (x: CancellationException) {
             throw x
         } catch (x: Throwable) {

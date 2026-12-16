@@ -656,6 +656,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor client: with `network { httpsRecords }` and no HTTPS endpoint, a 421 from a cached Alt-Svc alternative now sends
   the request to the origin over TCP (RFC 7838 section 6); it failed with "no endpoint of the HTTPS records could be
   reached".
+- Ktor client: a call that joins another call's HTTP/3 setup waits for it no longer than its own connect budget (a
+  capped endpoint attempt's is shorter than the opener's); it waited until the opener's setup ended.
 - Ktor client: a call that joins another call's HTTP/3 setup sets up one of its own only when that setup's budget ended
   well before its own (a capped endpoint attempt, a shorter `HttpTimeout`), and then only with what its own budget has
   left. Before, every joiner of a timed-out setup started a second setup with a full connect timeout: a call to a dead
