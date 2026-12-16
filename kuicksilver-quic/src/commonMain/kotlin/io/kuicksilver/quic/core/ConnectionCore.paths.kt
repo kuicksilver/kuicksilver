@@ -311,6 +311,22 @@ internal fun ConnectionCore.awaitPeerCid(p: Path) {
 }
 
 /**
+ * A validation of [p], not the active path, that waits for a peer ID of its own ([awaitPeerCid]) starts afresh once [p] can send
+ * without a NEW_CONNECTION_ID: the client's packets there carried the active path's ID of ours, so the current one may be kept
+ * (section 9.5's MAY, [DcidChoice.Kept]), or a spare reserved elsewhere was given back unused. [dcidChoiceFor] decides without
+ * reserving anything. Without it, the validation would send nothing for its whole period and fail with an ID at hand, against
+ * section 9.3.3's "MUST validate the previously active path".
+ */
+internal fun ConnectionCore.resumeOnceSendable(p: Path) {
+    if (p.awaitingCid && p.state == PathState.Validating && p !== paths.active && dcidChoiceFor(p) != DcidChoice.None) startValidation(p)
+}
+
+/** [resumeOnceSendable] for every path: at each poll, so an ID that became usable by any means is used. */
+internal fun ConnectionCore.resumeSendableWaiters() {
+    for (i in 0 until paths.all.size) resumeOnceSendable(paths.all[i])
+}
+
+/**
  * RETIRE_CONNECTION_ID: the ID keeps routing for 3 x PTO (RFC 9000 section 5.1.2); one for an ID already gone, or one whose
  * replacement waits because the peer retires faster than we replace (ConnectionIdManager.fill), costs a glitch token.
  */
@@ -619,6 +635,7 @@ internal fun ConnectionCore.onPathPacket(
         startValidation(p) // a path first seen through the peer's probe is validated once it carries anything else
     }
     notePeerDcid(p)
+    resumeOnceSendable(p) // the client's packet may have made an ID usable there (Kept, section 9.5)
     p.lastReceivedAt = now
     if (nonProbing &&
         pn > largestNonProbingPn

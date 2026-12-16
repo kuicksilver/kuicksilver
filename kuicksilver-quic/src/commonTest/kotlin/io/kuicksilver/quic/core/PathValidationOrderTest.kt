@@ -317,6 +317,41 @@ class PathValidationOrderTest {
                     drive(vt + 2.seconds)
                 }
             },
+            // 10 (rv-bound10 rvb10_keptLater): as 7, then the client's packets on k carry the same ID of ours as on the active
+            // path (a NAT rebinding it did not choose): the current ID is usable there (section 9.5's MAY), the validation resumes
+            Row("10 waiting for an ID, then the current ID becomes usable there", listOf(timeout)) { s ->
+                val k = waitingK(s)
+                s.probePath(k.id, s.now)
+                leave(s, k, challengeOld = false)
+                Watch(s, k).apply {
+                    drive(500.milliseconds)
+                    val linked = s.cids.currentPeer?.linkedDcidSeq ?: -1
+                    val seq = if (linked >= 0) linked.toLong() else 0L
+                    s.activeDcidSeq = seq
+                    s.paths.active.lastRxDcidSeq = seq
+                    s.rxDcidSeq = seq
+                    s.rxDcidNewest = true
+                    s.onPathPacket(k.socket, k.remote, 1_000_000L, nonProbing = false)
+                    if (s.dcidChoiceFor(k) != DcidChoice.Kept) violations += "setup: k's choice is ${s.dcidChoiceFor(k)}"
+                    drive(vt + 2.seconds)
+                    if (challenges == 0) violations += "no PATH_CHALLENGE once the current ID is usable on k"
+                }
+            },
+            // 10b: as 7, a spare reserved elsewhere is given back unused (returnUnusedPathPeer): the validation resumes with it
+            Row("10b waiting for an ID, then a spare is given back", listOf(timeout)) { s ->
+                val k = waitingK(s)
+                s.probePath(k.id, s.now)
+                leave(s, k, challengeOld = false)
+                giveId(s, 40)
+                val spare = s.cids.takePathPeer()!! // reserved elsewhere: none left for k
+                Watch(s, k).apply {
+                    drive(500.milliseconds)
+                    if (!k.awaitingCid) violations += "setup: k does not wait for an ID"
+                    s.cids.returnUnusedPathPeer(spare)
+                    drive(vt + 2.seconds)
+                    if (challenges == 0) violations += "no PATH_CHALLENGE once a spare is back"
+                }
+            },
             // 12: as 7, then the active path fails and the server reverts (section 9.3.2)
             Row("12 waiting for an ID, then the active path fails", null) { s ->
                 val k = waitingK(s)
