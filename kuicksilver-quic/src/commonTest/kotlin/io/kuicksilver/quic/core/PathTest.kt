@@ -4013,4 +4013,56 @@ class PathTest {
             assertNull(p.closed(s))
         }
     }
+
+    /**
+     * RFC 9000 section 8.1 ("MUST NOT send more than three times as many bytes as the number of bytes they have received") and section
+     * 8.2.2 ("MUST respond"): an unvalidated path that received one expanded datagram (1200 bytes) and sent 2400 of its 3600 already
+     * (our own PATH_CHALLENGE and a response, both expanded) owes two more responses, one of them to a challenge that reached another
+     * local address of the server (a stray). The stray's expanded datagram takes the rest of the budget; the path's own response waits
+     * for more bytes from the address instead of being dropped, and leaves once the next datagram arrives, within three times what was
+     * received.
+     */
+    @Test fun negative_aResponseBeyondTheAmplificationBudgetWaitsForMoreBytes() {
+        val p = EndpointPair()
+        val batch = io.kuicksilver.quic.PacketBatch(16)
+        try {
+            p.serverLocal = InetSocketAddress("192.0.2.10", 443)
+            val c = p.connect()
+            assertTrue(p.confirmed(c))
+            p.settle()
+            val s = p.server()
+            val path =
+                s.paths.add(
+                    s.paths.active.socket,
+                    InetSocketAddress("10.0.7.1", 7001),
+                    s.config.congestionController(),
+                    s.config.newPathInitialRtt,
+                    evict = false,
+                    now = s.now,
+                )!!
+            path.local = s.paths.active.local
+            assertTrue(s.cids.hasSparePeer())
+            path.amplification.onReceived(1200)
+            path.amplification.onSent(2400)
+            assertTrue(s.paths.queueResponse(0x5101, path, InetSocketAddress("192.0.2.11", 443)))
+            assertTrue(s.paths.queueResponse(0x5102, path))
+            val sent = s.pathResponsesSentForTest
+            s.poll(batch, p.now)
+            assertEquals(sent + 1, s.pathResponsesSentForTest, "the stray left and took the budget")
+            assertTrue(path.amplification.budget() < 64)
+            assertTrue(s.paths.hasResponseFor(path), "the path's own response waits")
+            batch.clear()
+            s.poll(batch, p.now)
+            assertTrue(s.paths.hasResponseFor(path), "still, with no more bytes")
+            path.amplification.onReceived(1200) // the next datagram from the address
+            batch.clear()
+            s.poll(batch, p.now)
+            assertEquals(sent + 2, s.pathResponsesSentForTest, "both answered")
+            assertEquals(0, s.paths.responses)
+            assertTrue(path.amplification.sent <= 3 * path.amplification.received, "within three times what was received")
+        } finally {
+            batch.close()
+            p.close()
+        }
+    }
 }

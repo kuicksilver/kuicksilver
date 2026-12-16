@@ -677,7 +677,7 @@ internal class Paths(
     /** The index of the first response owed from another local address than its path's ([responseFrom] set), or -1. */
     fun nextStrayResponse(): Int = nextStrayPath()?.let { nextStrayResponseFor(it) } ?: -1
 
-    /** Drops the responses owed to [path] from [from] (none can be sent: no budget, no connection ID, no room). */
+    /** Drops the responses owed to [path] from [from]. */
     fun dropResponsesFrom(
         path: Path,
         from: InetSocketAddress,

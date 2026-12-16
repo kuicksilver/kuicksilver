@@ -147,7 +147,9 @@ internal class PacketBuilder(
                 if (!target.amplification.validated) {
                     val budget = target.amplification.budget()
                     if (budget < 64) {
-                        c.paths.dropResponsesFrom(target, from)
+                        // section 8.1: nothing more to this address before it sends more ("MUST NOT send more than three times"): the
+                        // responses wait for its next datagram (section 8.2.2: "MUST respond")
+                        target.strayResponsesHeldInPoll = pollSeq
                         continue
                     }
                     limit = minOf(limit.toLong(), budget).toInt()
@@ -167,7 +169,7 @@ internal class PacketBuilder(
                     }
                 if (pnExhausted) return exhausted(count)
                 if (n == 0) {
-                    c.paths.dropResponsesFrom(target, from)
+                    target.strayResponsesHeldInPoll = pollSeq // nothing could be built: the next poll tries again
                     continue
                 }
                 out.setLength(count, n)
@@ -186,13 +188,11 @@ internal class PacketBuilder(
                 var limit = minOf(out.segmentSize, target.mtu)
                 if (!target.amplification.validated) {
                     val budget = target.amplification.budget()
-                    if (budget <
-                        64
-                    ) {
+                    if (budget < 64) {
+                        // section 8.1: our own challenge waits for its retry timer, the responses owed there for the address's next
+                        // datagram (section 8.2.2: "MUST respond")
                         target.challengePending = false
-                        while (c.paths.takeResponseFor(target) !=
-                            null
-                        ) {}
+                        target.responsesHeldInPoll = pollSeq
                         continue
                     }
                     limit = minOf(limit.toLong(), budget).toInt()
@@ -219,6 +219,7 @@ internal class PacketBuilder(
                 if (pnExhausted) return exhausted(count)
                 if (n == 0) {
                     target.challengePending = false
+                    target.responsesHeldInPoll = pollSeq // nothing could be built: the responses wait for the next poll
                     continue
                 }
                 out.setLength(count, n)
