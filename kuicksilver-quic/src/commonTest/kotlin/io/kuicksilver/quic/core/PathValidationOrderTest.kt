@@ -651,6 +651,30 @@ class PathValidationOrderTest {
                     if (wakeups > maxHeldWakeups) violations += "$wakeups repeat timer firings for a first challenge the budget holds"
                 }
             },
+            // Z5 (rv-bound14 g1): as Z4, the path holding a challenge L of an earlier validation: late in the period the PTO grows so
+            // that the gap from L ends 30 ms before the deadline, the backoff's next firing comes after it, and then a datagram
+            // brings the budget inside that gap: the first challenge leaves when the gap ends, not never
+            Row("Z5 the budget inside a section 8.2.1 gap grown late in the period", listOf(timeout)) { s ->
+                s.loss.peerMaxAckDelay = Duration.ZERO
+                val active = s.paths.active
+                repeat(30) { active.rtt.onSample(1.milliseconds, Duration.ZERO, true, Duration.ZERO) }
+                val k = newAddress(s, budget = 20)
+                k.lastChallengeAt = s.now - 1.milliseconds
+                val l = k.lastChallengeAt
+                s.startValidation(k)
+                val d = k.challengeDeadline
+                Watch(s, k).apply {
+                    drive(d - 100.milliseconds - s.now)
+                    if (challenges != 0) violations += "setup: $challenges challenges before the budget"
+                    if (k.nextChallengeAt <= d) k.nextChallengeAt = d + 50.milliseconds // the backoff's next firing past the deadline
+                    s.loss.peerMaxAckDelay = (d - 30.milliseconds - l) - (s.pto() - s.loss.peerMaxAckDelay)
+                    if (l + s.pto() != d - 30.milliseconds) violations += "setup: the gap ends ${l + s.pto() - d} from the deadline"
+                    s.receiver.countOnly(1200, k.remote, k.socket) // a datagram from the address
+                    drive(200.milliseconds, step = 1.milliseconds)
+                    if (challenges == 0) violations += "no PATH_CHALLENGE once the budget came and the gap ended"
+                    drive(s.validationTimeout() + 1.seconds)
+                }
+            },
             // 6c: the active path's PTO grows right after the first PATH_CHALLENGE left: the validation timeout follows it (section
             // 8.2.4: "three times the larger of the current PTO"), so three challenges still leave
             Row("6c the PTO grows after the first challenge", listOf(timeout)) { s ->
