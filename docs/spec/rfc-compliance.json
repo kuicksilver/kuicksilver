@@ -4457,16 +4457,14 @@
        ]
       },
       {
-       "name": "StreamStateTest.*",
+       "name": "stream.StreamStateTest.*",
        "files": [
-        "kuicksilver-http2/src/commonTest/kotlin/io/kuicksilver/http2/core/StreamStateTest.kt",
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/stream/StreamStateTest.kt"
        ]
       },
       {
-       "name": "FlowControlTest.*",
+       "name": "flow.FlowControlTest.*",
        "files": [
-        "kuicksilver-http2/src/commonTest/kotlin/io/kuicksilver/http2/core/FlowControlTest.kt",
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/flow/FlowControlTest.kt"
        ]
       },
@@ -5123,9 +5121,8 @@
        ]
       },
       {
-       "name": "FrameCodecTest.*",
+       "name": "wire.FrameCodecTest.*",
        "files": [
-        "kuicksilver-http2/src/commonTest/kotlin/io/kuicksilver/http2/frame/FrameCodecTest.kt",
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/wire/FrameCodecTest.kt"
        ]
       },

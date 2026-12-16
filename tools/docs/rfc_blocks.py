@@ -334,9 +334,9 @@ def test_files(idx, name):
     if idx is None:
         return []
     t = name.replace("#", ".")
-    parts = t.split(".")
+    parts, pkg = t.split("."), []
     while len(parts) > 1 and parts[0][:1].islower():
-        parts = parts[1:]
+        pkg.append(parts.pop(0))   # a package qualifier: stream.StreamStateTest, the file under .../stream/
     if len(parts) >= 2 and parts[-2][:1].isupper():
         cls, member = parts[-2], parts[-1]
         files = set(idx.files.get(cls, ()))
@@ -344,8 +344,11 @@ def test_files(idx, name):
             narrowed = files & set(idx.files.get(member, ()))
             if narrowed:
                 files = narrowed
-        return sorted(files)
-    return sorted(idx.files.get(parts[-1], ()))
+    else:
+        files = set(idx.files.get(parts[-1], ()))
+    if pkg:
+        files = {f for f in files if "/" + "/".join(pkg) + "/" in "/" + f}
+    return sorted(files)
 
 
 def model(all_notes, idx):

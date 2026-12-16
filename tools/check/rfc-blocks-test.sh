@@ -5,7 +5,7 @@
 # Status line and generated views agree passes; each planted break fails with its kind: an unknown key, keys out of
 # order, a value YAML would read otherwise, a block without its anchor, a level or status outside the set, a done
 # requirement with an open item, an n-a one without a reason, a code file that is not tracked, a symbol the file does not
-# have, a test that does not exist, a test the prose names that no block lists, a Status line its blocks contradict, a
+# have, a test that does not exist, a test class two modules declare named without its package, a test the prose names that no block lists, a Status line its blocks contradict, a
 # section of a migrated note without a block, a stale JSON, a hand-kept row of a migrated note and a missing region.
 # Usage: rfc-blocks-test.sh
 # shellcheck disable=SC2016   # the Markdown written below has backticks, not command substitutions
@@ -68,6 +68,15 @@ note ✅ "$(block done 0.3.0 "$m/Codec.kt:Codec.encode" ATest.alpha none)"; rege
 expect 1 "negative: a symbol the file does not have" "Codec.kt has no encode"
 note ✅ "$(block done 0.3.0 "$m/Codec.kt" ATest.gamma none)"; regen
 expect 1 "negative: a test that does not exist" "| test | r-one: ATest has no test gamma"
+mkdir -p "$r/kuicksilver-y/src/commonTest/kotlin/y"
+printf 'package y\n\nclass ATest {\n    @Test fun alpha() {}\n}\n' > "$r/kuicksilver-y/src/commonTest/kotlin/y/ATest.kt"
+note ✅ "$(block done 0.3.0 "$m/Codec.kt" 'ATest.*' none)" '- `ATest.alpha`'; regen
+expect 1 "negative: a test class two modules declare, unqualified" "ATest.* is in 2 files"
+note ✅ "$(block done 0.3.0 "$m/Codec.kt" 'x.ATest.*' none)" '- `ATest.alpha`'; regen
+expect 0 "a package-qualified test class picks its file (the prose may name it unqualified)" "0 finding(s)"
+grep -q '"kuicksilver-x/src/commonTest/kotlin/x/ATest.kt"' "$r/docs/spec/rfc-compliance.json" && ! grep -q 'kotlin/y/ATest.kt' "$r/docs/spec/rfc-compliance.json" \
+  && echo "ok: the JSON names the qualified file only" || { echo "FAIL: the JSON names the qualified file only"; rc=1; }
+rm -r "$r/kuicksilver-y"
 note ✅ "$(good)" '- `ATest.alpha`, `.negative_beta`'; regen
 expect 1 "negative: a test the prose names that no block lists" "| mapping | #s1: the prose names ATest.negative_beta"
 note 🔶 "$(good)"; regen

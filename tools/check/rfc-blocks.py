@@ -12,7 +12,8 @@ every note that has blocks (a migrated note):
   section   every section with a Status: line has blocks and a **Summary.** paragraph, and its Status mark and since are
             what its blocks make (all done: ✅ since the latest; any partial, or done and open: 🔶; all open: ⬜; all n-a: ❌);
   code      a code path is a tracked file, and its symbol (each part of `A.b`) a name in that file;
-  test      a test item names an existing test or test class (resolved as tools/check/rfc-tests.py resolves a span);
+  test      a test item names an existing test or test class (resolved as tools/check/rfc-tests.py resolves a span), in
+            one file: a name more than one file declares is qualified by its package (stream.StreamStateTest.*);
   mapping   every test the section's prose names (the rfc-tests mapping of that section) is listed in one of its blocks,
             so the blocks are the complete index of what pins the section;
   region    docs/spec/rfc-compliance.md has exactly one generated region per migrated note, none for another note, and no
@@ -43,8 +44,17 @@ rb = load("ksl_rfc_blocks", os.path.join(HERE, "..", "docs", "rfc_blocks.py"))
 rt = load("ksl_rfc_tests", os.path.join(HERE, "rfc-tests.py"))
 
 
+def unqualified(name):
+    """A test name without its package qualifier (stream.StreamStateTest.x -> StreamStateTest.x)."""
+    parts = name.replace("#", ".").split(".")
+    while len(parts) > 1 and parts[0][:1].islower():
+        parts = parts[1:]
+    return ".".join(parts)
+
+
 def covered(name, block_names):
-    """Whether a test the prose names is listed in the blocks."""
+    """Whether a test the prose names is listed in the blocks (package qualifiers aside: they only pick the file)."""
+    name, block_names = unqualified(name), {unqualified(b) for b in block_names}
     if name in block_names:
         return True
     if "." not in name:
@@ -91,6 +101,16 @@ def main(argv):
                 ok, cls, problem = rt.resolve(idx, t, None)
                 if not ok:
                     findings.append(f"{note.path}:{b.line} | test | {b.id}: {problem or t + ' is no test or test class'}")
+                    continue
+                where = rb.test_files(idx, t)
+                # the page and the JSON would link one of them: say which (one test in the platform variants of a file
+                # of one directory, test_udp.c and test_udp_win.c, is one test)
+                if len(where) > 1 and len({os.path.dirname(w) for w in where}) > 1:
+                    hint = " or ".join(f"{w.rsplit('/', 2)[-2]}.{unqualified(t)}" for w in where)
+                    findings.append(f"{note.path}:{b.line} | test | {b.id}: {t} is in {len(where)} files "
+                                    f"({', '.join(where)}): qualify it with its package ({hint})")
+                elif not where and t != unqualified(t):
+                    findings.append(f"{note.path}:{b.line} | test | {b.id}: no file of {t} is under its package path")
         # the rfc-tests mapping of each section against its blocks
         by_line = {s.line: s for s in note.sections}
         for line, body in secs_by_doc.get(note.path, []):
