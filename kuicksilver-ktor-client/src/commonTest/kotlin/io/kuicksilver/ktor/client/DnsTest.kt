@@ -1,9 +1,14 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
-@file:OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class, io.kuicksilver.annotations.InternalKuicksilverApi::class)
+@file:OptIn(
+    io.kuicksilver.annotations.ExperimentalKuicksilverApi::class,
+    io.kuicksilver.annotations.InternalKuicksilverApi::class,
+    kotlin.concurrent.atomics.ExperimentalAtomicApi::class,
+)
 
 package io.kuicksilver.ktor.client
 
+import io.ktor.client.request.get
 import io.kuicksilver.ktor.network.TcpAddress
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -31,6 +36,37 @@ class DnsTest {
      * A-label, a zone that is not unreserved or percent-encoded ASCII text other than NUL); a host name, an A-label, an IP literal
      * with a zone are taken.
      */
+    /**
+     * A host with an empty label is no domain name (RFC 1035 sections 2.3.1 and 3.1: the null label is the root's alone),
+     * so it is refused before any route with one error, whatever the platform's resolver or an application's `Dns` would
+     * make of it: `..localhost` is no name under `localhost` (RFC 6761 section 6.3), and no resolver is asked. Before, the
+     * outcome was the resolver's. A trailing dot (the root) is no empty label.
+     */
+    @Test fun negative_aHostWithAnEmptyLabelIsRefused() {
+        for (host in listOf("..localhost", "a..localhost", ".a.localhost", "a..test", ".test", "a.test..", ".")) {
+            val e = assertFailsWith<IOException>(host) { requireOneReading(host) }
+            assertEquals("$host is not a host name: it has an empty label (RFC 1035 section 3.1)", e.message, host)
+        }
+        for (host in listOf("a.test.", "localhost.", "a.localhost")) requireOneReading(host)
+    }
+
+    @Test fun negative_aRequestToAHostWithAnEmptyLabelAsksNoResolver() =
+        clientTest {
+            val asked = kotlin.concurrent.atomics.AtomicInt(0)
+            testClient(Http3Discovery.Auto, engine = {
+                resolverForTest = { _, _ ->
+                    asked.addAndFetch(1)
+                    listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), 9))
+                }
+            }).use { c ->
+                for (url in listOf("https://a..localhost:9/", "http://a..test:9/")) {
+                    val e = assertFailsWith<IOException>(url) { c.get(url) }
+                    assertTrue("it has an empty label" in e.message.orEmpty(), "$url: ${e.message}")
+                }
+            }
+            assertEquals(0, asked.load(), "a resolver was asked")
+        }
+
     @Test fun negative_aHostWithMoreThanOneReadingIsRefused() {
         for (host in listOf(
             "%31%32%37.0.0.1",

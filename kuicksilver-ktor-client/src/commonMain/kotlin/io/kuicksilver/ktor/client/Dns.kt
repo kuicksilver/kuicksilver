@@ -370,7 +370,8 @@ internal fun numericAnswer(
  * no such tables on every platform, and one reading of the Unicode text by the proxy rules and another by a proxy or the
  * system's resolver is what this check is for; the URL carries the A-label (`xn--...`, RFC 5890 section 2.3.2.1), as
  * DNS, SNI and the cleartext policy already need ([cleartextPolicyHost]). The engine checks it before any route (a proxy
- * included), so a proxy never reads such a host its own way past rules that never saw its address.
+ * included), so a proxy never reads such a host its own way past rules that never saw its address. A name with an empty
+ * label (`a..b`, `.a`) is refused too: it is no domain name (RFC 1035 section 3.1), whatever a resolver would make of it.
  */
 internal fun requireOneReading(urlHost: String) {
     val host = unbracketed(urlHost) // the zone as written: it is checked before it is decoded (socketHost)
@@ -391,6 +392,12 @@ internal fun requireOneReading(urlHost: String) {
         throw IOException("$host is percent-encoded: the engine does not decode a host (RFC 3986 section 3.2.2); write it decoded")
     }
     val h = host.lowercase().removeSuffix(".")
+    // RFC 1035 sections 2.3.1 and 3.1: the null label is the root's alone, so `a..b`, `.a` or `.` is no domain name;
+    // refused here, the outcome is not left to the platform's resolver or an application's Dns (`..localhost` is no name
+    // under localhost, RFC 6761 section 6.3)
+    if (host.isNotEmpty() && h.split('.').any { it.isEmpty() }) {
+        throw IOException("$host is not a host name: it has an empty label (RFC 1035 section 3.1)")
+    }
     if (AltSvcDestination.numericV4(h) && AltSvcDestination.inetAton(h) == null) {
         throw IOException("$host is neither a host name nor an IP address that every platform reads alike; it is not looked up")
     }
