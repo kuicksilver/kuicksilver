@@ -90,88 +90,6 @@ class ClientEchTest {
 
     private val loopback: suspend (String, Int) -> List<TcpAddress> = { _, p -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), p)) }
 
-    /** The server names the server's ClientHellos carried, in order. */
-    private class Names {
-        private val lock = Mutex()
-        private val seen = ArrayList<String?>()
-
-        suspend fun add(name: String?) = lock.withLock { seen += name }
-
-        suspend fun all(): List<String?> = lock.withLock { seen.toList() }
-
-        suspend fun clear() = lock.withLock { seen.clear() }
-    }
-
-    /** A Kuicksilver server (TLS and HTTP/3 on one port) with [keys], answering "ok" and counting the requests in [hits]. */
-    private suspend fun echServer(
-        keys: EchServerKeys?,
-        names: Names,
-        hits: AtomicInt = AtomicInt(0),
-        onHello: suspend (String?) -> Unit = {},
-        earlyData: Boolean = false,
-        webTransport: Boolean = false,
-        // an echo WebSocket at /ws; overHttp3 false: SETTINGS without enable_connect_protocol (RFC 9220)
-        webSocket: Boolean = false,
-        overHttp3: Boolean = true,
-        // the origin field and the :authority host of each WebTransport CONNECT
-        wtSeen: (origin: String?, authority: String) -> Unit = { _, _ -> },
-    ): Pair<TestServer, Int> {
-        val server =
-            embeddedServer(KuicksilverServer, configure = {
-                http3 {
-                    earlyData { enabled = earlyData }
-                    if (webTransport) this.webTransport { enabled = true }
-                }
-                webSockets { this.overHttp3 = overHttp3 }
-                tlsConnector {
-                    tls { identity = ClientFixtures.identity() }
-                    host = "127.0.0.1"
-                    port = 0
-                    tls { echKeys = keys }
-                    tls {
-                        sniSelector = { hello ->
-                            names.add(hello.serverName)
-                            onHello(hello.serverName)
-                            // the one certificate covers the inner name and the public_name (RFC 9849 section 6.1.7)
-                            io.kuicksilver.tls.ServerTlsOverride(ClientFixtures.identity())
-                        }
-                    }
-                }
-            }) {
-                if (webSocket) install(io.ktor.server.websocket.WebSockets)
-                routing {
-                    get("/") {
-                        hits.incrementAndFetch()
-                        call.respondText("ok")
-                    }
-                    if (webTransport) {
-                        webTransport("/wt", checkOrigin = { origin, call ->
-                            wtSeen(origin, call.request.local.serverHost)
-                            true
-                        }) { session -> session.closed.await() }
-                    }
-                    if (webSocket) {
-                        serverWebSocket("/ws") {
-                            for (f in incoming) {
-                                if (f is io.ktor.websocket.Frame.Text) {
-                                    send(
-                                        io.ktor.websocket.Frame
-                                            .Text(f.readText()),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        server.startSuspend(false)
-        return server to
-            server.engine
-                .resolvedConnectors()
-                .first()
-                .port
-    }
-
     private fun client(
         discovery: Http3Discovery? = null,
         more: KuicksilverEngineConfig.() -> Unit = {},
@@ -823,25 +741,6 @@ class ClientEchTest {
         }
 
     /** A WebSocket round trip on [c] to [url]: the echo of "x", and the protocol it went over. */
-
-    /** A bare QUIC server on loopback offering [alpn], with the test certificate; nothing serves its connections. */
-    private suspend fun quicServer(alpn: String): io.kuicksilver.quic.QuicEndpoint =
-        io.kuicksilver.quic.QuicEndpoint.bind(
-            InetSocketAddress("127.0.0.1", 0),
-            io.kuicksilver.quic.QuicEndpointConfig
-                .Builder()
-                .apply {
-                    server =
-                        io.kuicksilver.quic.QuicServerConfig
-                            .Builder(
-                                io.kuicksilver.tls.tlsConfig(io.kuicksilver.tls.TlsRole.Server) {
-                                    this.alpn = kotlin.collections.listOf(alpn)
-                                    identity = ClientFixtures.identity()
-                                },
-                            ).build()
-                }.build(),
-        )
-
     private suspend fun wsRoundTrip(
         c: io.ktor.client.HttpClient,
         url: String,
