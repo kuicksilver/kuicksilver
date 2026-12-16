@@ -65,6 +65,7 @@ import io.kuicksilver.ktor.client.checkCoalescing
 import io.kuicksilver.ktor.client.coalescingRetired
 import io.kuicksilver.ktor.client.connectTimeoutException
 import io.kuicksilver.ktor.client.connectTimeoutMillis
+import io.kuicksilver.ktor.client.countRepeat
 import io.kuicksilver.ktor.client.echRejectionIn
 import io.kuicksilver.ktor.client.h1.ExpectationFailedKey
 import io.kuicksilver.ktor.client.h1.ORDERLY_CLOSE_TIMEOUT
@@ -3324,9 +3325,8 @@ internal class H3Pool(
                     lock.withLock { connections[t.key]?.let { if (it === entry) connections.remove(t.key) } }
                     // a repeat on a new connection, counted as the RequestNotProcessed one below is
                     repeats++
-                    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-                    diagnostics?.let { it.attempts++ }
-                    events.emit("retry") { retry(data, repeats + 1, e) }
+                    val number = data.countRepeat(repeats + 1)
+                    events.emit("retry") { retry(data, number, e) }
                     continue
                 }
                 // the server refused the handshake (a CRYPTO_ERROR before the handshake was confirmed: certificate_required
@@ -3351,18 +3351,16 @@ internal class H3Pool(
                         )
                     }
                     repeats++
-                    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-                    diagnostics?.let { it.attempts++ }
-                    events.emit("retry") { retry(data, repeats + 1, e) }
+                    val number = data.countRepeat(repeats + 1)
+                    events.emit("retry") { retry(data, number, e) }
                     continue
                 }
                 if (e is ExpectationFailedRepeat) {
                     // once: the request no longer expects from here on, so a second 417 is the call's answer
                     h3RequestMark(data, H3Mark.ExpectationFailed)
                     repeats++
-                    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-                    diagnostics?.let { it.attempts++ }
-                    events.emit("retry") { retry(data, repeats + 1, e) }
+                    val number = data.countRepeat(repeats + 1)
+                    events.emit("retry") { retry(data, number, e) }
                     continue
                 }
                 if (e !is Http3Exception.RequestNotProcessed) throw e
@@ -3382,9 +3380,8 @@ internal class H3Pool(
                 }
                 if (++attempts > 2) throw H3NotSent(e)
                 repeats++
-                @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-                diagnostics?.let { it.attempts++ }
-                events.emit("retry") { retry(data, repeats + 1, e) }
+                val number = data.countRepeat(repeats + 1)
+                events.emit("retry") { retry(data, number, e) }
             }
         }
     }

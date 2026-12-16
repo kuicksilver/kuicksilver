@@ -115,6 +115,18 @@ internal val ConnectBudgetKey: io.ktor.util.AttributeKey<ConnectBudget> =
 internal val SentRepeatKey: io.ktor.util.AttributeKey<Unit> = io.ktor.util.AttributeKey("io.kuicksilver.ktor.client.SentRepeat")
 
 /**
+ * The one owner of the call's repeat count: counts a repeat in the call's `ProtocolDiagnostics.attempts` and returns its
+ * number there, the `retry` event's attempt, so every layer (the engine, the HTTP/1.1 and HTTP/2 pool, the HTTP/3 pool)
+ * numbers it the same (rv-plat12 n3); [layer], the layer's own number, when the call has no diagnostics.
+ */
+@OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+internal fun io.ktor.client.request.HttpRequestData.countRepeat(layer: Int): Int {
+    val d = attributes.getOrNull(KuicksilverDiagnosticsKey) ?: return layer
+    d.attempts++
+    return d.attempts
+}
+
+/**
  * The one owner of the rule "at most one automatic repeat of a request that went out, per call" (RFC 9110 section
  * 9.2.2: only an idempotent request whose body can be sent again, and "A client SHOULD NOT automatically retry a failed
  * automatic retry"): true, and the call's repeat claimed ([SentRepeatKey]), when the request may go again; false when it

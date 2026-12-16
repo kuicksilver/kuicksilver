@@ -47,6 +47,7 @@ import io.kuicksilver.ktor.client.coalescingRetired
 import io.kuicksilver.ktor.client.connectTimeoutException
 import io.kuicksilver.ktor.client.connectTimeoutMillis
 import io.kuicksilver.ktor.client.connectTimeoutWhat
+import io.kuicksilver.ktor.client.countRepeat
 import io.kuicksilver.ktor.client.evictEldest
 import io.kuicksilver.ktor.client.h2.H2Conn
 import io.kuicksilver.ktor.client.h2.H2Http11Required
@@ -1652,10 +1653,9 @@ internal class H1Pool(
                         // would have said after its stream, whatever the order: the connection, protocolSelected,
                         // connectionAcquired
                         if (!e.refusal && ++h2Repeats <= 2) {
-                            @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-                            diagnostics?.let { it.attempts++ }
                             attempt++
-                            events.emit("retry") { retry(data, attempt, e.loss) }
+                            val number = data.countRepeat(attempt)
+                            events.emit("retry") { retry(data, number, e.loss) }
                             continue
                         }
                         announceLost(data, e) { protocol ->
@@ -1763,19 +1763,17 @@ internal class H1Pool(
                         if (h2Repeats > 2) data.attributes.put(io.kuicksilver.ktor.client.H2NotProcessedKey, Unit)
                         throw e.cause
                     }
-                    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-                    diagnostics?.let { it.attempts++ }
                     attempt++
-                    events.emit("retry") { retry(data, attempt, e.cause) }
+                    val number = data.countRepeat(attempt)
+                    events.emit("retry") { retry(data, number, e.cause) }
                     continue
                 } catch (e: io.kuicksilver.ktor.client.ExpectationFailedRepeat) {
                     // RFC 9110 section 10.1.1: the request goes once more without its expectation, as below over HTTP/1.1
                     // (after this one repeat the request no longer expects, so a second 417 is the call's answer)
                     data.attributes.put(ExpectationFailedKey, Unit)
-                    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-                    diagnostics?.let { it.attempts++ }
                     attempt++
-                    events.emit("retry") { retry(data, attempt, e) }
+                    val number = data.countRepeat(attempt)
+                    events.emit("retry") { retry(data, number, e) }
                     continue
                 } catch (e: H2Misdirected) {
                     // RFC 9110 section 15.5.20: "A client that receives a 421 (Misdirected Request) response MAY retry the
@@ -1791,10 +1789,9 @@ internal class H1Pool(
                             e,
                         )
                     }
-                    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-                    diagnostics?.let { it.attempts++ }
                     attempt++
-                    events.emit("retry") { retry(data, attempt, e) }
+                    val number = data.countRepeat(attempt)
+                    events.emit("retry") { retry(data, number, e) }
                     continue
                 } catch (e: H2Http11Required) {
                     // RFC 9113 section 7: the server wants this request over HTTP/1.1; the route offers only http/1.1 for a while
@@ -1810,10 +1807,7 @@ internal class H1Pool(
                         )
                     }
                     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-                    diagnostics?.let {
-                        it.h2Refused = true
-                        it.attempts++
-                    }
+                    diagnostics?.let { it.h2Refused = true }
                     if (e.bodyConsumed) {
                         throw io.kuicksilver.ktor.client.RequestBodyConsumedException(
                             "the server asked for HTTP/1.1 (HTTP_1_1_REQUIRED) and the request's streamed body was already consumed",
@@ -1821,7 +1815,8 @@ internal class H1Pool(
                         )
                     }
                     attempt++
-                    events.emit("retry") { retry(data, attempt, e.cause) }
+                    val number = data.countRepeat(attempt)
+                    events.emit("retry") { retry(data, number, e.cause) }
                     continue
                 } catch (e: Throwable) {
                     // the connection's end (one instance for every stream of it) is never this call's to carry
@@ -2107,10 +2102,9 @@ internal class H1Pool(
                 // never sent, so it can be. The 417's connection was closed: it promised a body it never got
                 if (response.statusCode == HttpStatusCode.ExpectationFailed && !bodySent && expectsContinue(data)) {
                     data.attributes.put(ExpectationFailedKey, Unit)
-                    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-                    data.attributes.getOrNull(io.kuicksilver.ktor.client.KuicksilverDiagnosticsKey)?.let { it.attempts++ }
                     attempt++
-                    events.emit("retry") { retry(data, attempt, IllegalStateException("417 Expectation Failed to Expect: 100-continue")) }
+                    val number = data.countRepeat(attempt)
+                    events.emit("retry") { retry(data, number, IllegalStateException("417 Expectation Failed to Expect: 100-continue")) }
                     continue
                 }
                 return response
@@ -2150,10 +2144,9 @@ internal class H1Pool(
                     data.claimSentRepeat(replayable = true)
                 ) {
                     first = false
-                    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-                    data.attributes.getOrNull(io.kuicksilver.ktor.client.KuicksilverDiagnosticsKey)?.let { it.attempts++ }
                     attempt++
-                    events.emit("retry") { retry(data, attempt, e) }
+                    val number = data.countRepeat(attempt)
+                    events.emit("retry") { retry(data, number, e) }
                     continue
                 }
                 throw e

@@ -2346,8 +2346,8 @@ internal class KuicksilverEngine(
             // is idempotent and its body can be sent again, only before any response, and once per call ("A client SHOULD
             // NOT automatically retry a failed automatic retry")
             if ((e is QuicException || e is Http3Exception) && data.claimSentRepeat(data.body.isReplayable())) {
-                d.attempts++
-                events.emit("retry") { retry(data, d.attempts, e) }
+                val number = data.countRepeat(d.attempts + 1)
+                events.emit("retry") { retry(data, number, e) }
                 throw EndpointUnreachable(e, marks = marksEndpoint(e, e, data))
             }
             throw e
@@ -2369,8 +2369,8 @@ internal class KuicksilverEngine(
         if (!data.attributes.contains(H2PrefaceMissedKey)) return null
         data.attributes.remove(H2PrefaceMissedKey)
         if (!data.claimSentRepeat(data.body.isReplayable())) return null
-        d.attempts++
-        events.emit("retry") { retry(data, d.attempts, e) }
+        val number = data.countRepeat(d.attempts + 1)
+        events.emit("retry") { retry(data, number, e) }
         return EndpointUnreachable(e)
     }
 

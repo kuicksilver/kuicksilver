@@ -264,6 +264,8 @@ class ConnectionPlanTest {
         val attempts: Int? = null,
         /** How many `retry` events the calls emitted (null: not checked). */
         val retryEvents: Int? = null,
+        /** The attempt numbers of the `retry` events, in order, over all calls (null: not checked). */
+        val retryAttempts: List<Int>? = null,
         /** The marks are checked once the race's lost QUIC side settled (it settles after the call, in the background). */
         val settleRaceLoser: Boolean = false,
         /** The WebTransport sessions stay open until the last call ended (each call then needs a session slot of its own). */
@@ -838,6 +840,19 @@ class ConnectionPlanTest {
                 listOf(Outcome.Served(null, viaRecord = true)),
                 call = Call.Post,
                 sends = 4,
+            ),
+            Row(
+                "LC Auto, a QUIC-only endpoint that takes the GET and crashes, then an HTTP/2 one that refuses it: the retry events number the call's attempts, not each layer's (rv-plat12 n3)",
+                Http3Discovery.Auto,
+                listOf(
+                    Endpoint("crash.test", Ep.Crashes),
+                    Endpoint("refuse.test", Ep.RefusesH2Streams, listOf("h2"), quicOnly = false),
+                    Endpoint("ep.test", Ep.Live),
+                ),
+                listOf(Outcome.Served(null, viaRecord = true)),
+                // the engine's repeat after the crash (2), then the HTTP/2 pool's two repeats (3, 4)
+                retryAttempts = listOf(2, 3, 4),
+                sends = 5,
             ),
             // a 421 from an Alt-Svc alternative whose TCP side is the origin's: the request goes to the origin (RFC 7838
             // section 6), with records looked up as without (rv-plat12 MAJOR-3)
@@ -1526,6 +1541,7 @@ class ConnectionPlanTest {
             val kinds = row.endpoints.associate { it.name to it.ep }
             val queries = AtomicInt(0)
             val retries = AtomicInt(0)
+            val retryNumbers = kotlin.concurrent.atomics.AtomicReference(emptyList<Int>())
             val held = ArrayList<io.kuicksilver.http3.WebTransportSession>()
 
             suspend fun withProxy(block: suspend (proxyPort: Int?) -> Unit) =
@@ -1655,6 +1671,7 @@ class ConnectionPlanTest {
                                     cause: Throwable,
                                 ) {
                                     retries.incrementAndFetch()
+                                    retryNumbers.update { it + attempt }
                                 }
                             }
                     }
@@ -1713,6 +1730,13 @@ class ConnectionPlanTest {
                     }
                     row.attempts?.let { assertEquals(it, results.first().attempts, "the first call's attempts") }
                     row.retryEvents?.let { assertEquals(it, retries.load(), "the retry events") }
+                    row.retryAttempts?.let {
+                        assertEquals(
+                            it,
+                            retryNumbers.load(),
+                            "the retry events' attempts",
+                        )
+                    }
                     row.after?.invoke(engine)
                     for (name in row.unmarked) {
                         val level = engine.altSvcLevelForTest("https://server.test:$port", "$name:${setup.ports.getValue(name)}")
