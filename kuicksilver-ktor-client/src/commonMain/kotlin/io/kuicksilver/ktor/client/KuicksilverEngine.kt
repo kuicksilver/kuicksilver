@@ -2029,6 +2029,10 @@ internal class KuicksilverEngine(
                 misdirected = true
             } catch (e: EndpointUnreachable) {
                 lastFailure = e.cause
+                // TCP to the origin as the alternative's TCP side ran under the alternative's budget, which its HTTP/3 side
+                // may have spent: the origin is still tried after the phase, with a connect timeout of its own (RFC 9460
+                // section 3: the non-SVCB connection is never starved)
+                if (a.tcpToOrigin) triedTcp -= ""
                 val cause = e.cause
                 // what h3Alone judged a failure of the endpoint itself (marksAlternativeBroken), never on the origin's own
                 // key, which the origin's own connections are judged under, and not for a name that did not resolve

@@ -636,6 +636,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   6 s for a lookup that never answered. An endpoint whose setup timed out with less than ct left is no longer marked
   broken: the timeout is the budget's (RFC 7838 section 2.4). A call that joins another call's setup under way gets
   its own budget instead of failing with what the other's cap left (a `connect_timeout=1 ms` failure).
+- Ktor client: with `network { httpsRecords }` and a cached Alt-Svc alternative whose TCP side is TCP to the origin
+  (the records have no TCP endpoint), a failed alternative no longer leaves the call without the origin: TCP to the
+  origin is tried after the records phase with a connect timeout of its own (RFC 9460 section 3). Before, an HTTP/3
+  side that spent the alternative's connect timeout left its TCP side 1 ms, and the call failed with that timeout.
 - Ktor client: an HTTP/2 connection that does not send its SETTINGS preface in time fails the call with the call's
   own connect timeout in its message, not the value the connection was opened with by an earlier call.
 - Ktor client: a WebSocket through an HTTPS record's endpoint that it can reach over QUIC alone (`H3Only`, or a

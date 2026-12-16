@@ -919,6 +919,28 @@ class ConnectionPlanTest {
                 calls = 2,
                 sends = 2,
             ),
+            Row(
+                "A7 Auto, a dead QUIC-only endpoint and a cached Alt-Svc on the origin's name: the alternative is the endpoint (section 9.3), its TCP side the origin's, which is tried again with a connect timeout of its own (rv-plat11 gap 12)",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep.test", Ep.Dead)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_2_0, viaRecord = false)),
+                // the alternative's HTTP/3 (without a head start) spends the attempt's 3 s, its TCP side gets nothing; then the
+                // origin over TCP, and the endpoint not again: about 3 s, not 6 s. Before, the call failed with a 1 ms timeout
+                within = listOf(4500.milliseconds),
+                engine = { port ->
+                    http3 {
+                        altSvcStore =
+                            InMemoryAltSvcStore().apply {
+                                val expires =
+                                    kotlin.time.Clock.System
+                                        .now()
+                                        .toEpochMilliseconds() + 3_600_000
+                                put("https://server.test:$port", listOf(AltSvcEntry("h3", null, port, expires, false)))
+                            }
+                        expert { raceHeadStart = RaceHeadStart.NoRace }
+                    }
+                },
+            ),
         )
 
     /** Every row of [plan]; a row that fails names itself. */
