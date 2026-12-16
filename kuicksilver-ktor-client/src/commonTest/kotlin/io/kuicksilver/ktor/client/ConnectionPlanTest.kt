@@ -729,12 +729,12 @@ class ConnectionPlanTest {
                 Http3Discovery.Auto,
                 listOf(Endpoint("ep.test", Ep.RejectsTcpHolds, listOf("h3", "h2"), quicOnly = false)),
                 listOf(Outcome.Served(null, viaRecord = false)),
-                connectTimeout = 1500.milliseconds,
-                // a longer round trip over QUIC: the handshake and the rejected requests take about 1 s of the endpoint's
-                // 1.5 s, and the fallback's TCP connection gets the rest, then the origin (about 1.5 s); with a connect
-                // timeout of its own the fallback alone would take 1.5 s (about 2.5 s)
-                receiveDelay = 300.milliseconds,
-                within = listOf(2200.milliseconds),
+                connectTimeout = 3.seconds,
+                // a longer round trip over QUIC: the handshake and the rejected requests take part of the endpoint's 3 s, and
+                // the fallback's TCP connection gets the rest, then the origin (3.7 s observed); with a connect timeout of its
+                // own the fallback alone takes 3 s more (8 s observed). Wide apart, so a loaded host stays inside the bound
+                receiveDelay = 500.milliseconds,
+                within = listOf(5500.milliseconds),
             ),
             Row(
                 "B1 Preferred, records 1 s late, a dead endpoint, then a live one over a 600 ms round trip: its handshake cut short by the phase's remainder marks nothing (rv-plat11 MAJOR-3)",
