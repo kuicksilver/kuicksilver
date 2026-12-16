@@ -2085,7 +2085,7 @@ internal class KuicksilverEngine(
             }
         if (h3t != null) {
             d.alternative(h3t.host, h3t.port, if (a.altSvc) AlternativeSource.AltSvc else AlternativeSource.HttpsRecord)
-            if (a.altSvc) events.emit("altSvcUsed") { altSvcUsed(data, "${uriHost(h3t.host)}:${h3t.port}") }
+            if (a.altSvc) events.emit("altSvcUsed") { altSvcUsed(data, altUsedValue(h3t.host, h3t.port)) }
         }
         if (a.fromRecords) {
             val e = a.h3 ?: a.tcp!!
