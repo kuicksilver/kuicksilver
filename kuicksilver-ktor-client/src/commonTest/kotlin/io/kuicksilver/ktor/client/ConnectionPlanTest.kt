@@ -122,6 +122,29 @@ class ConnectionPlanTest {
 
         /** [Crashes] over QUIC, and on the same port over TCP a forwarder to the origin's server (a working TCP side). */
         CrashesTcpForward,
+
+        /**
+         * The origin's server behind a relay that answers a ClientHello of 3 or more datagrams (a resumption's) as msquic
+         * does, from a provisional SCID ([UdpRelay.onlyLargeClientHellos]): a full handshake works, a resumed one ends with
+         * `ServerConnectionIdChanged` (`resumptionOffered`).
+         */
+        ScidChangeOnResumption,
+
+        /**
+         * [Rejects] with session tickets (0-RTT on) behind the relay of [ScidChangeOnResumption]: the first connection makes
+         * a full handshake and brings a ticket, the repeat of the rejected request goes on a new connection that resumes it
+         * and ends with `ServerConnectionIdChanged`.
+         */
+        RejectsScidChangeOnResumption,
+
+        /**
+         * [Rejects] whose admission lets only the first connection in and drops every later client Initial: the repeat of a
+         * rejected request goes on a new connection (RFC 9114 section 5.2) whose handshake runs into the connect timeout.
+         */
+        RejectsThenDrops,
+
+        /** The origin's server behind a relay that [blockedRelay] names: a row's `before` may block it between two calls. */
+        LiveRelayed,
     }
 
     /** An endpoint: a ServiceMode record for [name] with [alpn] (`no-default-alpn` when [quicOnly]). */
@@ -209,6 +232,8 @@ class ConnectionPlanTest {
         val target: ((port: Int) -> String)? = null,
         /** Runs before each call (its index), for calls one after the other: a change between them. */
         val before: (suspend (engine: KuicksilverEngine, call: Int) -> Unit)? = null,
+        /** Runs after the calls, before the marks are checked: a check of the row's own. */
+        val after: (suspend (engine: KuicksilverEngine) -> Unit)? = null,
         /** How many times the origin's HTTPS records were asked for, over all the calls (null: not checked). */
         val queries: Int? = null,
         /** The client goes through an HTTP CONNECT proxy, which tunnels one connection to the origin's server. */
@@ -225,6 +250,8 @@ class ConnectionPlanTest {
         val settleRaceLoser: Boolean = false,
         /** The WebTransport sessions stay open until the last call ended (each call then needs a session slot of its own). */
         val holdSessions: Boolean = false,
+        /** The origin's server and the client have 0-RTT on: the client offers its session tickets (a resumed handshake). */
+        val earlyData: Boolean = false,
         /** Ktor's HttpRequestRetry runs a failed call again this many times (a new execute with the request's attributes). */
         val retries: Int = 0,
         /** How many HTTP/3 connections the pool holds after the calls (null: not checked). */
@@ -449,6 +476,73 @@ class ConnectionPlanTest {
                 unmarked = listOf("ep.test"),
             ),
             Row(
+                "P2 Preferred, a resumed handshake the endpoint answers from a new SCID, then the next endpoint: no mark " +
+                    "(rv-plat11 me_resump2)",
+                Http3Discovery.Preferred,
+                listOf(Endpoint("scid.test", Ep.ScidChangeOnResumption), Endpoint("ep.test", Ep.Live)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = true)),
+                calls = 2,
+                earlyData = true,
+                // the second call resumes with the first one's ticket (it resumes whichever endpoint of the origin)
+                before = { engine, i ->
+                    if (i == 1) {
+                        val ticket = withTimeoutOrNull(10.seconds) { while (engine.h3.ticketsForTest() == 0) kotlinx.coroutines.yield() }
+                        kotlin.test.assertNotNull(ticket, "no session ticket from the first call")
+                        engine.h3.dropConnectionsForTest().forEach { it.close() }
+                    }
+                },
+                unmarked = listOf("scid.test"),
+                // the second call's handshake did meet the new SCID on resumption: the origin's host is in the backoff
+                after = { engine -> assertTrue(engine.h3.noResumption.avoids("server.test"), "no resumed SCID change") },
+                engine = { _ -> http3 { earlyData { enabled = true } } },
+            ),
+            Row(
+                "P2 Preferred, a rejected request whose repeat resumes on a new connection the endpoint answers from a new " +
+                    "SCID, then the next endpoint: no mark (rv-plat11 me_resump)",
+                Http3Discovery.Preferred,
+                listOf(Endpoint("reject.test", Ep.RejectsScidChangeOnResumption), Endpoint("ep.test", Ep.Live)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = true)),
+                earlyData = true,
+                unmarked = listOf("reject.test"),
+                after = { engine -> assertTrue(engine.h3.noResumption.avoids("server.test"), "no resumed SCID change") },
+                engine = { _ -> http3 { earlyData { enabled = true } } },
+            ),
+            // a setup that timed out under a capped budget says nothing against the endpoint, also when it is the new connection
+            // of a repeat (the pool's, RFC 9114 section 5.2) after the request's own connection worked
+            Row(
+                "P2 Preferred, the second endpoint, under the cap, rejects the request and its repeat's new connection times " +
+                    "out: no mark (rv-plat11 r3_endpoint)",
+                Http3Discovery.Preferred,
+                listOf(Endpoint("dead.test", Ep.Dead), Endpoint("reject.test", Ep.RejectsThenDrops)),
+                listOf(Outcome.Served(null, viaRecord = false)),
+                connectTimeout = 1500.milliseconds,
+                unmarked = listOf("reject.test"),
+                engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+            ),
+            run {
+                val on = AtomicInt(0)
+                Row(
+                    "P2 Preferred, as r3_endpoint on an endpoint with TCP too, whose fallback takes the origin's pooled TCP " +
+                        "connection: no mark (rv-plat11 r3_fallback)",
+                    Http3Discovery.Preferred,
+                    listOf(
+                        Endpoint("dead.test", Ep.Dead),
+                        Endpoint("reject.test", Ep.RejectsThenDrops, alpn = listOf("h3", "h2"), quicOnly = false),
+                    ),
+                    // the first call without HTTP/3 (the kill switch): its TCP connection to the origin stays in the pool
+                    listOf(Outcome.Served(HttpProtocolVersion.HTTP_2_0), Outcome.Served(HttpProtocolVersion.HTTP_2_0)),
+                    connectTimeout = 1500.milliseconds,
+                    before = { _, i -> if (i == 1) on.store(1) },
+                    unmarked = listOf("reject.test"),
+                    engine = { _ ->
+                        http3 {
+                            allowed = { on.load() == 1 }
+                            expert { raceHeadStart = RaceHeadStart.NoRace }
+                        }
+                    },
+                )
+            },
+            Row(
                 "H2 H3Only, the origin's own name as endpoint fails once: no mark on the origin's key (rv-plat10 MAJOR-C)",
                 Http3Discovery.H3Only,
                 listOf(Endpoint("server.test", Ep.DeadOnce)),
@@ -534,6 +628,24 @@ class ConnectionPlanTest {
                 calls = 2,
                 holdSessions = true,
                 connectTimeout = 1500.milliseconds,
+                engine = { _ -> http3 { webTransport { maxSessionsPerConnection = 1 } } },
+            ),
+            // the endpoint's capped attempt bounds its extra connection too: a second session past a full connection waits what
+            // the phase has left, not a whole connect timeout, before the origin
+            Row(
+                "T2 WebTransport, a late answer, a dead endpoint, a capped one whose extra connection does not come up: the origin after what the phase had left (rv-plat11 m3)",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep1.test", Ep.Dead), Endpoint("wt.test", Ep.LiveRelayed)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0)),
+                call = Call.WebTransport,
+                calls = 2,
+                holdSessions = true,
+                records = Records.Slow,
+                connectTimeout = 1500.milliseconds,
+                // 1 s lookup + 1.5 s dead endpoint + the 0.5 s left for wt.test's extra connection, then the origin; with a
+                // whole connect timeout for that connection it is 4 s (3.02 s and 4.04 s observed)
+                within = listOf(null, 3800.milliseconds),
+                before = { _, i -> if (i == 1) blockedRelay!!.blocked = true },
                 engine = { _ -> http3 { webTransport { maxSessionsPerConnection = 1 } } },
             ),
             Row(
@@ -998,6 +1110,9 @@ class ConnectionPlanTest {
             ),
         )
 
+    /** The relay of the running row's [Ep.LiveRelayed] endpoint. */
+    @kotlin.concurrent.Volatile private var blockedRelay: UdpRelay? = null
+
     /** Every row of [plan]; a row that fails names itself. */
     @Test fun everyRowOfThePlan() {
         // a declared switch per platform, not a probe: where it is true a server that does not come up fails the test
@@ -1030,6 +1145,7 @@ class ConnectionPlanTest {
                 webSocket = Call.WebSocket in kindsOfCalls,
                 overHttp3 = row.originExtendedConnect,
                 webTransport = Call.WebTransport in kindsOfCalls,
+                earlyData = row.earlyData,
             )
         val serving = CoroutineScope(Dispatchers.Default + SupervisorJob())
         val extras = ArrayList<suspend () -> Unit>()
@@ -1070,6 +1186,20 @@ class ConnectionPlanTest {
                                 selector.close()
                                 q.close()
                             }
+                            q.localAddress.port
+                        }
+
+                        Ep.RejectsThenDrops -> {
+                            val admitted = AtomicInt(0)
+                            val q =
+                                quicServer(
+                                    "h3",
+                                    ConnectionAdmission {
+                                        if (admitted.fetchAndAdd(1) == 0) AdmissionDecision.Allow else AdmissionDecision.Drop
+                                    },
+                                )
+                            serving.launch { rejectEveryRequest(q) }
+                            extras += { q.close() }
                             q.localAddress.port
                         }
 
@@ -1136,6 +1266,40 @@ class ConnectionPlanTest {
                             serving.launch { serveThenGoAway(h, sends) }
                             extras += { h.close() }
                             h.localAddress.port
+                        }
+
+                        Ep.LiveRelayed -> {
+                            val relayed = kotlinx.coroutines.CompletableDeferred<Int>()
+                            serving.launch {
+                                udpRelay(port) { p, relay ->
+                                    blockedRelay = relay
+                                    relayed.complete(p)
+                                    kotlinx.coroutines.awaitCancellation()
+                                }
+                            }
+                            relayed.await()
+                        }
+
+                        Ep.ScidChangeOnResumption, Ep.RejectsScidChangeOnResumption -> {
+                            val behind =
+                                if (e.ep == Ep.ScidChangeOnResumption) {
+                                    port
+                                } else {
+                                    val q = quicServer("h3", acceptEarlyData = true)
+                                    serving.launch { rejectEveryRequest(q) }
+                                    extras += { q.close() }
+                                    q.localAddress.port
+                                }
+                            val relayed = kotlinx.coroutines.CompletableDeferred<Int>()
+                            serving.launch {
+                                udpRelay(behind) { p, relay ->
+                                    relay.msquicProvisionalScid = true
+                                    relay.onlyLargeClientHellos = true
+                                    relayed.complete(p)
+                                    kotlinx.coroutines.awaitCancellation()
+                                }
+                            }
+                            relayed.await()
                         }
 
                         Ep.NoExtendedConnect -> {
@@ -1312,6 +1476,7 @@ class ConnectionPlanTest {
                     }
                     row.attempts?.let { assertEquals(it, results.first().attempts, "the first call's attempts") }
                     row.retryEvents?.let { assertEquals(it, retries.load(), "the retry events") }
+                    row.after?.invoke(engine)
                     for (name in row.unmarked) {
                         val level = engine.altSvcLevelForTest("https://server.test:$port", "$name:${setup.ports.getValue(name)}")
                         assertEquals(-1, level, "$name is marked broken")

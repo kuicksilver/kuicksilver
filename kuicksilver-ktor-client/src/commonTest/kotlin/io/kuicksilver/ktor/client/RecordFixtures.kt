@@ -118,12 +118,17 @@ internal suspend fun echServer(
             .port
 }
 
-/** A bare QUIC server on loopback offering [alpn], with the test certificate; nothing serves its connections. */
+/**
+ * A bare QUIC server on loopback offering [alpn], with the test certificate; nothing serves its connections. With
+ * [acceptEarlyData] it issues session tickets (a QUIC server issues them only when it accepts 0-RTT).
+ */
+@OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
 internal suspend fun quicServer(
     alpn: String,
     admission: io.kuicksilver.quic.ConnectionAdmission =
         io.kuicksilver.quic.ConnectionAdmission
             .default(),
+    acceptEarlyData: Boolean = false,
 ): io.kuicksilver.quic.QuicEndpoint =
     io.kuicksilver.quic.QuicEndpoint.bind(
         InetSocketAddress("127.0.0.1", 0),
@@ -137,7 +142,8 @@ internal suspend fun quicServer(
                                 this.alpn = kotlin.collections.listOf(alpn)
                                 identity = ClientFixtures.identity()
                             },
-                        ).build()
+                        ).apply { this.acceptEarlyData = acceptEarlyData }
+                        .build()
                 this.admission = admission
             }.build(),
     )
