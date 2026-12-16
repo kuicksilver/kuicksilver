@@ -161,6 +161,7 @@ nav.pages details:not([open]) > summary { display: list-item; cursor: pointer; f
 nav.pages ul { list-style: none; padding: 0; margin: 0; }
 nav.pages ul.sub { margin-left: 12px; border-left: 1px solid var(--line); font-size: 0.95em; }
 .part-of { color: var(--muted); font-size: 0.9em; margin-bottom: -8px; }
+p.first a { font-weight: 600; }
 ul.parts > li { margin-bottom: 8px; } ul.parts > li > a { font-weight: 600; } ul.parts ul { margin-top: 2px; }
 nav.pages li { margin: 2px 0; }
 nav.pages a { display: block; padding: 2px 8px; border-radius: 4px; text-decoration: none; overflow-wrap: anywhere; }
@@ -981,9 +982,19 @@ def render_guide(src, dst, version, ref, banner="", rfc=None):
             '<ul>' + "".join(f'<li><a href="{c}.html">{html.escape(titles[c])}</a></li>' for c in family[n]) + "</ul>"
             if family[n] else "") + "</li>" for n in ps)
         sections.append(f'<h2 id="{gid}">{html.escape(gtitle)}</h2>\n<ul>{rows}</ul>\n')
+    if version.endswith("-SNAPSHOT") or banner:   # never on Maven Central
+        dep = ('<p>This is a development build: its artifacts are not on Maven Central. The dependency of the newest '
+               'release is on <a href="../../index.html">the landing page</a>.</p>\n')
+    else:
+        dep = (f'<p>The dependency, with the BOM for the versions of all modules:</p>\n<pre><code class="language-kotlin">'
+               f'{highlight(INSTALL.format(v=version), "kotlin")}</code></pre>\n')
+    first = [(n, label) for n, label in (("quickstart", "Quickstart"), ("platforms", "Platforms"),
+                                          ("troubleshooting", "Troubleshooting")) if n in titles]
+    quick = ('<p class="first">' + " · ".join(f'<a href="{n}.html">{label}</a>' for n, label in first) + "</p>\n") if first else ""
     body = (f"<h1>Kuicksilver {html.escape(version)} guide</h1>\n"
             f'<p>New here? Start with the <a href="{order[0]}.html">{html.escape(titles[order[0]])}</a>. '
-            'The <a href="../api/index.html">API reference</a> documents every public declaration.</p>\n' + "".join(sections))
+            'The <a href="../api/index.html">API reference</a> documents every public declaration.</p>\n'
+            + quick + dep + "".join(sections))
     write(os.path.join(dst, "index.html"),
           page(f"Guide - Kuicksilver {version}", version, body + pager("index"), nav("index"), banner=banner, toc=toc(outline)))
 

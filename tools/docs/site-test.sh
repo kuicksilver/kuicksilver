@@ -135,7 +135,8 @@ grep -q '<pre><code>&lt;b&gt;no language&lt;/b&gt; = plain text' "$q" && pass "a
 grep -q '<span class="tok-k">export</span> A=<span class="tok-s">&quot;x&quot;</span> <span class="tok-c"># a comment</span>\|<span class="tok-k">export</span> A=<span class="tok-s">"x"</span> <span class="tok-c"># a comment</span>' "$q" \
   && pass "sh highlighting: keyword, string, comment" || fail "sh highlighting" "$(grep -A1 'language-sh' "$q")"
 grep -q '<h2 id="protocols">Protocols</h2>' "$g/index.html" && grep -q '<h2 id="reference-">Reference &amp; &lt;more&gt;</h2>' "$g/index.html" \
-  && pass "the guide index lists the pages by group" || fail "guide index groups"
+  && grep -q 'kuicksilver-bom:0.3.0' "$g/index.html" && ! grep -q '<p class="first">' "$g/index.html" \
+  && pass "the guide index lists the pages by group, with the release's dependency block (no quick links the guide lacks)" || fail "guide index groups"
 
 # versions: earlier ones are kept, latest/ is the newest final release
 mkdir -p "$out/0.2.1/guide" "$out/0.2.1/api"
@@ -274,6 +275,7 @@ if "${site[@]}" build --version 0.4.0-SNAPSHOT --ref "$SHA" --api "$tmp/api" --g
      --dir dev --snapshot "$SHA" 2>/dev/null && grep -q 'No release has its pages here yet' "$tmp/devonly/index.html" \
      && grep -q 'kuicksilver-bom:0.4.0-SNAPSHOT' "$tmp/devonly/index.html" \
      && grep -q 'href="dev/api/index.html"' "$tmp/devonly/index.html" && grep -q "of <code>$SHA</code>" "$tmp/devonly/latest/guide/quic.html" \
+     && grep -q 'its artifacts are not on Maven Central' "$tmp/devonly/dev/guide/index.html" && ! grep -q 'kuicksilver-bom:' "$tmp/devonly/dev/guide/index.html" \
      && grep -q '<meta name="robots" content="noindex">' "$tmp/devonly/latest/index.html" "$tmp/devonly/dev/index.html"; then
   pass "dev: a site with only the snapshot: latest/ is dev (noindex), the landing says to build from source"; else fail "dev: a site with only the snapshot"; fi
 # latest/ without a final release: the newest prerelease (rc10 after rc9), else dev, else the newest -SNAPSHOT build
@@ -356,6 +358,7 @@ grep -q '<h1 id="platforms">Platforms</h1>' "$g/platforms.html" && grep -q '<h2 
   && ! grep -q 'Kotlin version' "$g/platforms.html" && grep -q 'blob/v0.3.0/docs/guide/ios.md#x\|href="ios.md' "$g/platforms.html" \
   && grep -q 'href="platforms.html">platforms</a>' "$g/tls.html" && grep -q 'href="platforms.html#limits-per-platform">limits</a>' "$g/tls.html" \
   && grep -q 'blob/v0.3.0/docs/stability.md#kotlin-version' "$g/tls.html" && grep -q '<a href="platforms.html"' "$g/index.html" \
+  && grep -q '<p class="first"><a href="platforms.html">Platforms</a></p>' "$g/index.html" \
   && pass "generated page: platforms from docs/stability.md (its section only), links into that section go to it, others to GitHub" \
   || fail "generated platforms page"
 rm "$gp/docs/stability.md"
