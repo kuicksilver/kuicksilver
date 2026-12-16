@@ -470,7 +470,7 @@ for mode, bg in zip(("light", "dark"), bgs):
 assert "var(--cell-known)" in v.STYLE and "#c47070; font-weight" not in v.STYLE
 EOF
 # the excerpt of a failed cell: paths of every runner and host form, token-shaped strings and colour escapes removed
-python3 -I - tools/docs/verify.py "$tmp/excerpt.txt" <<'EOF' && pass "excerpt: paths, tokens and colour escapes removed" || fail "excerpt sanitizer"
+python3 -I - tools/docs/verify.py "$tmp/excerpt.txt" <<'EOF' && pass "excerpt: paths, tokens and colour escapes removed, and nothing else" || fail "excerpt sanitizer"
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("v", sys.argv[1]); v = importlib.util.module_from_spec(spec)
 sys.dont_write_bytecode = True; spec.loader.exec_module(v)
@@ -483,6 +483,16 @@ e = v._excerpt(sys.argv[2])
 for bad in ("__w", "/mnt", "/srv", "Volumes", "~/", "$HOME", "${HOME}", "USERPROFILE", tok, "Z9Z9", "abcdefghijklmnop", "\x1b"):
     assert bad not in e, (bad, e)
 assert e.count("<path>") == 8 and e.count("<token>") == 3 and "red done" in e, e
+# no over-redaction: words after "token" or "basic", a URL path, a path inside a word or a name, a peer's file:line
+keep = {"Retry token verification failed": None, "received token successfully": None,
+        "basic connectivity check failed": None, "see https://example.org/home/index.html": None,
+        "at kuicksilver/optimizations.kt:12": None, "error in /variables": None,
+        "panic (/opt/quic-go/server.go:12)": "panic (<path>/server.go:12)", "user /Users/some.one": "user <path>",
+        "Authorization: Basic dXNlcjpwYXNzd29yZA==": "Authorization: Basic <token>"}
+for line, want in keep.items():
+    open(sys.argv[2], "w").write(line + "\n")
+    got = v._excerpt(sys.argv[2])
+    assert got == (want or line), (line, got)
 EOF
 # the development snapshot (/dev/): the same data and rules, a banner with the commit and date on every page in every
 # language, the canonical and hreflang URLs under /dev/, and keep renders a kept dev page as dev again

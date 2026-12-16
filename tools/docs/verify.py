@@ -175,11 +175,27 @@ def _module(path):
 
 
 RERUN = re.compile(r"-rerun(\d*)-")   # run-local.sh: <peer>-<role>-rerun[N]-<case>.json, a cell run again
-# what a log excerpt published on the site never shows: home, temporary and runner paths, and anything after them
-_PATHS = re.compile(r"(?:/home|/Users|/root|/tmp|/private|/var|/opt|/runner|/github|/__w|/mnt|/srv|/Volumes|/media"
-                    r"|~/|\$HOME\b|\$\{HOME\}|%USERPROFILE%|[A-Za-z]:\\)[^\s'\"]*")
-# token-shaped strings a log could echo (GitHub tokens, an Authorization header), and terminal colour escapes
-_TOKENS = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})|(?i:\b(?:bearer|token|basic)\s+)[A-Za-z0-9._~+/=-]{12,}")
+# what a log excerpt published on the site never shows: the directories of home, temporary and runner paths (a path
+# begins at a word boundary: /home in https://example.org/home/x or /opt in optimizations.kt is none, nor /var in
+# /variables); the file name and :line of a path two or more names deep stay (<path>/server.go:12), a user's name never
+_PATHS = re.compile(r"(?<![\w.:/\\-])(?:(?:/home|/Users|/root|/tmp|/private|/var|/opt|/runner|/github|/__w|/mnt|/srv"
+                    r"|/Volumes|/media)(?![\w.-])|~(?=/)|\$HOME\b|\$\{HOME\}|%USERPROFILE%|[A-Za-z]:(?=\\))[^\s'\"()]*")
+_FILE = re.compile(r"[\w-]+\.[A-Za-z]\w{0,7}(?::\d+){0,2}")
+
+
+def _redact_path(m):
+    """<path>, or <path>/name.ext:line when the path names a file two or more names below its prefix."""
+    names = [x for x in re.split(r"[/\\]", m.group(0)) if x][1:]   # the names after the prefix
+    if len(names) >= 2 and _FILE.fullmatch(names[-1]):
+        return "<path>/" + names[-1]
+    return "<path>"
+
+
+# what a log could echo of a secret: GitHub tokens, and the value of an Authorization header or a Bearer credential (a
+# word after "token" or "basic" is no secret: "Retry token verification failed" stays), and terminal colour escapes
+_TOKENS = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})"
+                     r"|(?i:\bauthorization:\s*(?:(?:bearer|basic|token)\s+)?)[^\s'\"]+"
+                     r"|(?i:\bbearer\s+)[A-Za-z0-9._~+/=-]{12,}")
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07")
 EXCERPT_LINES, EXCERPT_CHARS = 20, 1500
 
@@ -197,6 +213,12 @@ def _safe_rel(path):
     return path if path and re.fullmatch(r"[\w.+-]+(?:/[\w.+-]+)*", path) and ".." not in path.split("/") else ""
 
 
+def _token(m):
+    """The secret of a token match replaced, the header name kept (Authorization: <token>)."""
+    head = re.match(r"(?i)authorization:\s*(?:(?:bearer|basic|token)\s+)?|bearer\s+", m.group(0))
+    return (head.group(0) if head else "") + "<token>"
+
+
 def _excerpt(path):
     """The last lines of a failed cell's output.txt, paths replaced: what the page shows after the artifact expired."""
     try:
@@ -204,7 +226,7 @@ def _excerpt(path):
     except OSError:
         return ""
     text = "\n".join(_ANSI.sub("", line).rstrip() for line in lines[-EXCERPT_LINES:])
-    text = _PATHS.sub("<path>", _TOKENS.sub("<token>", text))
+    text = _PATHS.sub(_redact_path, _TOKENS.sub(_token, text))
     return text[-EXCERPT_CHARS:]
 
 
