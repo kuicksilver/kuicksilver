@@ -8,6 +8,10 @@
                      DIR/nav.toml (every page in exactly one group, or the build fails); code blocks highlighted here,
                      at build time
       OUT/V/version.json  the version and DATE (its commit date, shown on the landing page)
+      OUT/V/rfc/     the RFC compliance pages, from docs/spec/rfc-compliance.json of this checkout (--rfc another file;
+                     tools/docs/rfc_blocks.py makes it): an index with the counts per note and one page per note with a
+                     row per requirement, a status filter (style only, no script) and links to the code and tests at R;
+                     the JSON itself beside them. Without the file (an older tag) there is no RFC section
       then everything `index` does, so building into a copy of the published site adds a version and keeps the others
   site.py build ... --dir dev --snapshot SHA --snapshot-date DATE
                      the development snapshot of a commit on main instead of a release: built into OUT/dev/, with a banner
@@ -59,6 +63,8 @@ SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
 GUIDE_MARKER = re.compile(r"^[ \t]*//[ \t]*guide:[a-z0-9-]+:[A-Za-z0-9_-]+(?:[ \t]*\([^)\n]*\))?[ \t]*\n", re.M)
 # the parts of a generated page that depend on the other versions in the site, rewritten by `index`
 REGION = re.compile(r"<!--ksl:(versions|verify)-->.*?<!--/ksl:\1-->", re.S)
+# a link of an RFC page to a "How we verify" page, written by `index` when the version has that page
+VLINK = re.compile(r"<!--ksl:vlink:([a-z]+)-->.*?<!--/ksl:vlink-->", re.S)
 SEARCH_INDEX = "search-index.js"
 # the labels of the shared header and script; tools/docs/verify.py passes its translations (tools/docs/messages)
 LABELS = {"nav.guide": "Guide", "nav.api": "API reference", "nav.verify": "How we verify", "nav.skip": "Skip to content",
@@ -651,6 +657,48 @@ def render_guide(src, dst, version, ref, banner=""):
           page(f"Guide - Kuicksilver {version}", version, body + pager("index"), nav("index"), banner=banner, toc=toc(outline)))
 
 
+def render_rfc(src, dst, version, ref, guide_dst=None, banner=""):
+    """OUT/V/rfc/: the pages of tools/docs/rfc_blocks.py made from src (docs/spec/rfc-compliance.json); nothing without
+    it. A note's page links the guide pages that name its RFC (guide_dst: the rendered guide)."""
+    if not src or not os.path.isfile(src):
+        return False
+    import importlib.util
+    sys.dont_write_bytecode = True
+    spec = importlib.util.spec_from_file_location("ksl_rfc_blocks", os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                                                 "rfc_blocks.py"))
+    rb = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rb)
+    with open(src, encoding="utf-8") as fh:
+        data = json.load(fh)
+    if data.get("schema") != rb.SCHEMA:   # a tag's data of another schema than this generator reads
+        print(f"site.py: {src} has schema {data.get('schema')}, not {rb.SCHEMA}: no RFC section", file=sys.stderr)
+        return False
+    os.makedirs(dst, exist_ok=True)
+    shutil.copyfile(src, os.path.join(dst, "rfc-compliance.json"))
+    guides = {}
+    if guide_dst and os.path.isdir(guide_dst):
+        for f in sorted(os.listdir(guide_dst)):
+            if f.endswith(".html") and f != "index.html":
+                text = open(os.path.join(guide_dst, f), encoding="utf-8").read()
+                t = re.search(r"<h1[^>]*>(.*?)</h1>", text, re.S)
+                guides[f] = (re.sub(r"<[^>]+>", "", t.group(1)).strip() if t else f[:-5], text)
+    style = STYLE + rb.STYLE
+
+    def wrap(title, body):
+        return document(title, header("../../", "../", "rfc", version), body, head=NOINDEX if banner else "",
+                        banner=banner, style=style)
+
+    for n in data["notes"]:
+        stem = n["file"].rsplit("/", 1)[-1][:-3]
+        num = n["rfc"].removeprefix("RFC ")
+        links = [(t, f"../guide/{f}") for f, (t, text) in guides.items()
+                 if re.search(rf"\bRFC[ \u00a0]{re.escape(num)}\b", text)]
+        write(os.path.join(dst, stem + ".html"),
+              wrap(f"{n['rfc']} compliance - Kuicksilver {version}", rb.page_note(n, REPO, ref, links)))
+    write(os.path.join(dst, "index.html"), wrap(f"RFC compliance - Kuicksilver {version}", rb.page_index(data, REPO, ref)))
+    return True
+
+
 def task(item_open, inline):
     """GitHub task list items: '[ ] ' / '[x] ' at the start of a list item becomes a disabled checkbox."""
     m = re.match(r"^\[([ xX])\] ", inline.content)
@@ -883,7 +931,13 @@ def refresh(out, entries):
                                  if has_verify else "")
                     return f"<!--ksl:{m.group(1)}-->{inner}<!--/ksl:{m.group(1)}-->"
 
-                write_if_changed(path, REGION.sub(region, text))
+                def vlink(m):
+                    page = m.group(1)
+                    ok = os.path.isfile(os.path.join(base, "verify", page + ".html"))
+                    inner = f'<a class="vlink" href="{vroot}verify/{page}.html">{html.escape(page)} results</a>' if ok else ""
+                    return f"<!--ksl:vlink:{page}-->{inner}<!--/ksl:vlink-->"
+
+                write_if_changed(path, VLINK.sub(vlink, REGION.sub(region, text)))
         if marked:
             write_if_changed(os.path.join(base, SEARCH_INDEX), search_index(base))
 
@@ -920,9 +974,10 @@ def _inline(md):
     return "".join(out) + html.escape(md[pos:])
 
 
-def features(root=SOURCE_ROOT):
+def features(root=SOURCE_ROOT, rfc_href=None):
     """The landing page's feature table: the rows of the README's "Features" table (one source for both), or "" when
-    the README has none."""
+    the README has none. rfc_href: the site's RFC compliance index, when the version has one (else the summary on
+    GitHub)."""
     try:
         with open(os.path.join(root, "README.md"), encoding="utf-8") as f:
             text = f.read()
@@ -936,7 +991,7 @@ def features(root=SOURCE_ROOT):
     body = "".join(f'<tr><th scope="row">{_inline(a.strip())}</th><td>{_inline(b.strip())}</td></tr>' for a, b in rows)
     return ('<h2 id="features">Features</h2>\n<p><em>exp.</em>: experimental API. What is not supported, or only in part: '
             f'<a href="{REPO}#features">the README</a>; every requirement with its tests: '
-            f'<a href="{REPO}/blob/main/docs/spec/rfc-compliance.md">RFC compliance</a>.</p>\n'
+            f'<a href="{rfc_href or REPO + "/blob/main/docs/spec/rfc-compliance.md"}">RFC compliance</a>.</p>\n'
             '<table><thead><tr><th scope="col">Area</th><th scope="col">What you get</th></tr></thead>'
             f"<tbody>{body}</tbody></table>\n")
 
@@ -1034,7 +1089,7 @@ def landing(out):
         '<p class="pitch">QUIC, HTTP/3 and TLS 1.3 for Kotlin Multiplatform, with drop-in Ktor client and server engines.</p>\n'
         f'<div class="buttons">{buttons}</div>\n'
         f'<h2 id="install">Install</h2>\n{install}'
-        f"{features()}"
+        f"{features(rfc_href='latest/rfc/index.html' if has(latest, 'rfc/index.html') else None)}"
         '<h2 id="versions">Versions</h2>\n'
         "<p><code>latest/</code> is the newest final release; until there is one, the newest prerelease, and until there is "
         "one, the development snapshot (dev) of <code>main</code>.</p>\n"
@@ -1295,6 +1350,8 @@ def main():
     b.add_argument("--snapshot", help="the commit of a development snapshot (with --dir dev)")
     b.add_argument("--snapshot-date", default="", help="its commit date")
     b.add_argument("--date", default="", help="a release's commit date (version.json, shown on the landing page)")
+    b.add_argument("--rfc", default=os.path.join(SOURCE_ROOT, "docs", "spec", "rfc-compliance.json"),
+                   help="the RFC compliance data (tools/docs/rfc_blocks.py); default: this checkout's")
     sub.add_parser("index").add_argument("out")
     c = sub.add_parser("check")
     c.add_argument("out")
@@ -1346,6 +1403,7 @@ def main():
     else:
         write(os.path.join(target, "version.json"), json.dumps({"version": args.version, "date": args.date}) + "\n")
     render_guide(args.guide, os.path.join(target, "guide"), args.version, args.ref, banner)
+    render_rfc(args.rfc, os.path.join(target, "rfc"), args.version, args.ref, os.path.join(target, "guide"), banner)
     latest = landing(args.out)
     print(f"site.py: {target} built; latest is {latest}", file=sys.stderr)
     return 0

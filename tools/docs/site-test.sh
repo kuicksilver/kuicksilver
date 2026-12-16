@@ -432,5 +432,43 @@ printf '<html><body><span>&lt;ERROR CLASS&gt; ERROR CLASS: Symbol not found for 
 if ratchet "$rat" "$tmp/base.properties" "$tmp/undoc.txt"; then fail "negative_errorClass: check passed"; else pass "negative_errorClass fails the check"; fi
 if "${site[@]}" check "$rat" --baseline "$tmp/base.properties" >/dev/null 2>&1; then fail "negative_baselineWithoutVersion: accepted"; else pass "negative_baselineWithoutVersion is refused"; fi
 
+# the RFC section (tools/docs/rfc_blocks.py): pages from a compliance JSON, a static status filter, links at the ref
+cat > "$tmp/rfc.json" <<'EOF'
+{"schema": 1, "levels": [], "statuses": ["done", "partial", "open", "n-a"], "unmigrated": [{"file": "docs/spec/rfc/9001.md", "rfc": "RFC 9001", "title": "RFC 9001 — TLS"}],
+ "notes": [{"file": "docs/spec/rfc/1.md", "rfc": "RFC 1", "title": "RFC 1 — Test", "counts": {"done": 1, "partial": 1, "open": 0, "n-a": 0},
+  "sections": [{"anchor": "s1", "heading": "§1 — one", "status": "🔶", "since": "0.3.0", "summary": "One."}],
+  "requirements": [
+   {"id": "r-1-a", "section": "s1", "clause": "§1", "level": "MUST", "req": "It decodes <script>alert(1)</script> `frames`.", "status": "done", "since": "0.3.0",
+    "code": [{"path": "kuicksilver-x/src/commonMain/kotlin/x/Codec.kt", "symbol": "Codec.decode"}], "tests": [{"name": "ATest.alpha", "files": ["kuicksilver-x/src/commonTest/kotlin/x/ATest.kt"]}], "verify": ["interop"], "open": "none"},
+   {"id": "r-1-b", "section": "s1", "clause": "§1.1", "level": "SHOULD", "req": "It times out.", "status": "partial", "since": "0.3.0",
+    "code": [{"path": "kuicksilver-x/src/commonMain/kotlin/x/Codec.kt", "symbol": ""}], "tests": [], "verify": [], "open": "the 15 s timer"}]}]}
+EOF
+"${site[@]}" build --version 0.3.0 --ref v0.3.0 --api "$tmp/api" --guide "$repo/docs/guide" --out "$tmp/rfc" --rfc "$tmp/rfc.json" 2>/dev/null
+rp="$tmp/rfc/0.3.0/rfc"
+grep -q '<tr class="s-done" id="r-1-a">' "$rp/1.html" && grep -q '<tr class="s-partial" id="r-1-b">' "$rp/1.html" \
+  && grep -q '<input type="radio" name="rfc-f" id="f-partial"><label for="f-partial">partial (1)</label>' "$rp/1.html" \
+  && grep -q '#f-partial:checked ~ table tbody tr:not(.s-partial)' "$rp/1.html" \
+  && pass "rfc: a row per requirement with its status class, and a filter of style only" || fail "rfc note page"
+grep -q 'href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0/kuicksilver-x/src/commonMain/kotlin/x/Codec.kt"' "$rp/1.html" \
+  && grep -q 'href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0/kuicksilver-x/src/commonTest/kotlin/x/ATest.kt"><code>ATest.alpha</code>' "$rp/1.html" \
+  && grep -q '<strong>Open:</strong> the 15 s timer' "$rp/1.html" \
+  && pass "rfc: code and tests link to their files at the ref, an open item is shown" || fail "rfc links"
+grep -q '&lt;script&gt;alert(1)&lt;/script&gt; <code>frames</code>' "$rp/1.html" && ! grep -q '<script>alert' "$rp/1.html" \
+  && pass "attack: a requirement's text is escaped, its code spans kept" || fail "rfc escaping"
+grep -q '<a href="1.html">RFC 1 — Test</a>' "$rp/index.html" && grep -q 'blob/v0.3.0/docs/spec/rfc/9001.md' "$rp/index.html" \
+  && cmp -s "$tmp/rfc.json" "$rp/rfc-compliance.json" \
+  && pass "rfc: the index lists migrated notes and links the others on GitHub; the JSON is published" || fail "rfc index"
+grep -q '<!--ksl:vlink:interop--><!--/ksl:vlink-->' "$rp/1.html" && pass "rfc: no verify link while the version has no verify pages" \
+  || fail "rfc verify link before verify"
+mkdir -p "$tmp/rfc/0.3.0/verify"; printf '<html><body>v</body></html>\n' | tee "$tmp/rfc/0.3.0/verify/index.html" > "$tmp/rfc/0.3.0/verify/interop.html"
+"${site[@]}" index "$tmp/rfc" 2>/dev/null
+grep -q '<!--ksl:vlink:interop--><a class="vlink" href="../verify/interop.html">interop results</a><!--/ksl:vlink-->' "$rp/1.html" \
+  && "${site[@]}" check "$tmp/rfc" >/dev/null 2>&1 && grep -q 'href="latest/rfc/index.html">RFC compliance</a>' "$tmp/rfc/index.html" \
+  && pass "rfc: index links the verify page once it exists, every link resolves, the landing page links the RFC index" \
+  || fail "rfc verify link and landing"
+"${site[@]}" build --version 0.3.0 --ref v0.3.0 --api "$tmp/api" --guide "$repo/docs/guide" --out "$tmp/rfc-none" --rfc "$tmp/missing.json" 2>/dev/null
+[ ! -e "$tmp/rfc-none/0.3.0/rfc" ] && grep -q 'blob/main/docs/spec/rfc-compliance.md">RFC compliance</a>' "$tmp/rfc-none/index.html" \
+  && pass "negative_noRfcData: no RFC section, the landing page links the summary on GitHub" || fail "negative_noRfcData"
+
 [ "$fails" -eq 0 ] && { echo "site-test.sh: all passed"; exit 0; }
 echo "site-test.sh: $fails failed"; exit 1
