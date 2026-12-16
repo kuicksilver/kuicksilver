@@ -1,11 +1,11 @@
 diff --git a/kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/fuzz/ConnectionInvariants.kt b/kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/fuzz/ConnectionInvariants.kt
 --- a/kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/fuzz/ConnectionInvariants.kt
 +++ b/kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/fuzz/ConnectionInvariants.kt
-@@ -874,7 +874,7 @@
-                 // the datagram that brought its keys, among other packets (RFC 9001 section 5.7): the rest of that handling is
-                 // theirs, and the packet's own is judged when it is done; so is a refusal outside the handling of any datagram (a
-                 // handshake that completes in `resumeVerify` or `resumeSni` feeds held packets there): no datagram is its doing
--                if (serverHandling && !c.receiver.inZeroRtt && c.receiver.creditSeq == c.receiver.datagramSeq) {
+@@ -878,7 +878,7 @@
+                 // section 5.7), so the rest of that handling is theirs and the held packet's own is judged when it is done; so is a
+                 // refusal outside the handling of any datagram (a handshake that completes in `resumeVerify` or `resumeSni` feeds
+                 // held packets there): no datagram is its doing
+-                if (serverHandling && !c.receiver.inZeroRtt && !c.receiver.replayingForTest) {
 +                if (serverHandling && !c.receiver.inZeroRtt) {
                      refusedInDatagram = true
                      glitchAtRefusal = c.glitch?.spent ?: 0L

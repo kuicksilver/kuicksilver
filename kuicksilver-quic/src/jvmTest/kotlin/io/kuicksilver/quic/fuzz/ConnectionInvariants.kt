@@ -482,7 +482,10 @@ internal class ConnectionInvariants(
                 val spent = c.glitch?.spent ?: 0L
                 if (spent != glitchAtRefusal) fail("server spent ${spent - glitchAtRefusal} glitch token(s) on a datagram it refused")
                 val st = c.state
-                if (st == ConnectionState.Closing || st == ConnectionState.Draining || st == ConnectionState.Closed) {
+                // a Stateless Reset found after the receive loop is the datagram's own (RFC 9000 section 10.3.1: the comparison
+                // "MUST be performed" when its first packet failed, and a refused 1-RTT packet may end in a valid token)
+                val reset = c.closedReason is QuicException.ConnectionLost.StatelessReset
+                if (!reset && (st == ConnectionState.Closing || st == ConnectionState.Draining || st == ConnectionState.Closed)) {
                     fail("server closed while handling a datagram it refused a packet of")
                 }
             }
@@ -870,11 +873,12 @@ internal class ConnectionInvariants(
                     fail("server closed on refusing packet $pn")
                 }
                 packetStarts.lastOrNull()?.refused = true // judged when the packet is done (packetDoneForTest)
-                // a held packet fed again (its own datagram's seq, not the one being handled) is refused inside the handling of
-                // the datagram that brought its keys, among other packets (RFC 9001 section 5.7): the rest of that handling is
-                // theirs, and the packet's own is judged when it is done; so is a refusal outside the handling of any datagram (a
-                // handshake that completes in `resumeVerify` or `resumeSni` feeds held packets there): no datagram is its doing
-                if (serverHandling && !c.receiver.inZeroRtt && c.receiver.creditSeq == c.receiver.datagramSeq) {
+                // only a packet of the receive loop arms the datagram's check: a held packet fed again, even one of the datagram
+                // being handled, is refused inside the handling of the packet that brought its keys, among other packets (RFC 9001
+                // section 5.7), so the rest of that handling is theirs and the held packet's own is judged when it is done; so is a
+                // refusal outside the handling of any datagram (a handshake that completes in `resumeVerify` or `resumeSni` feeds
+                // held packets there): no datagram is its doing
+                if (serverHandling && !c.receiver.inZeroRtt && !c.receiver.replayingForTest) {
                     refusedInDatagram = true
                     glitchAtRefusal = c.glitch?.spent ?: 0L
                 }

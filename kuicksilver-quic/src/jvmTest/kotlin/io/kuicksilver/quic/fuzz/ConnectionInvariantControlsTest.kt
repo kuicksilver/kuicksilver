@@ -6,6 +6,7 @@ import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.quic.CongestionController
 import io.kuicksilver.quic.ConnectionCore
 import io.kuicksilver.quic.ConnectionEvent
+import io.kuicksilver.quic.ConnectionState
 import io.kuicksilver.quic.Cubic
 import io.kuicksilver.quic.NullCryptoProvider
 import io.kuicksilver.quic.QuicException
@@ -283,6 +284,105 @@ class ConnectionInvariantControlsTest {
         val closed = closedBy as QuicException.ConnectionLost.TransportClosed
         assertEquals(TransportError.PROTOCOL_VIOLATION, closed.code)
         assertEquals(0x1eL, closed.frameType) // HANDSHAKE_DONE
+    }
+
+    /**
+     * A tamper that wraps the invariants' refusal and packet-done hooks on the server once they exist: [refused] runs inside each
+     * refusal, around the invariants' own hook ([inside] runs within it), and [done] after the invariants judged each packet.
+     */
+    private fun aroundRefusal(
+        refused: (ConnectionCore, inside: () -> Unit) -> Unit,
+        done: (ConnectionCore) -> Unit,
+    ): (EndpointNet) -> Unit {
+        var wrappedRefusal: ((SpaceId, Long) -> Unit)? = null
+        var wrappedDone: (() -> Unit)? = null
+        return { net ->
+            val s = net.serverCore
+            val refusal = s?.pathRefusedForTest
+            val packetDone = s?.packetDoneForTest
+            if (s != null && refusal != null && refusal !== wrappedRefusal) {
+                wrappedRefusal = { space, pn -> refused(s) { refusal(space, pn) } }
+                s.pathRefusedForTest = wrappedRefusal
+            }
+            if (s != null && packetDone != null && packetDone !== wrappedDone) {
+                wrappedDone = {
+                    packetDone()
+                    done(s)
+                }
+                s.packetDoneForTest = wrappedDone
+            }
+        }
+    }
+
+    /**
+     * F6's datagram check judges only the datagram's own refusal, never a Stateless Reset the receiver finds after its loop: a
+     * datagram whose first packet failed is compared with the reset tokens (RFC 9000 section 10.3.1, "the comparison MUST be
+     * performed"), and a refused 1-RTT packet behind it that ends in a valid token makes the connection drain. Here the drain is
+     * made by hand once the refused packet of the datagram being handled is done, as `checkStatelessReset` makes it; no datagram
+     * carried a valid reset, so the reset rule of the round's end catches the hand-made one, after F6 kept quiet.
+     */
+    @Test fun negative_aStatelessResetAfterARefusedPacketIsNoRefusalsDoing() {
+        var drained = 0
+        var pending = false
+        val e =
+            assertFailsWith<IllegalStateException> {
+                ConnectionFuzz(
+                    refusalInDatagram,
+                    NullCryptoProvider,
+                    aroundRefusal({ s, inside ->
+                        if (!s.receiver.replayingForTest) pending = true
+                        inside()
+                    }) { s ->
+                        if (pending && drained == 0) {
+                            pending = false
+                            drained++
+                            s.state = ConnectionState.Draining
+                            val reason = QuicException.ConnectionLost.StatelessReset()
+                            s.closedReason = reason
+                            s.events += ConnectionEvent.Closed(reason)
+                        }
+                    },
+                ).run()
+            }
+        assertContains(e.message ?: "", "without a valid Stateless Reset in that round")
+        assertEquals(1, drained)
+    }
+
+    /**
+     * F6's datagram check is not armed by a held packet fed again, even one of the datagram being handled (a coalesced 1-RTT packet
+     * held behind the Handshake packet that completes the handshake): its refusal is judged per packet, and what follows in the
+     * datagram's handling is the Handshake packet's (here a close made by hand once the refused packet is done, as `checkTlsInput`
+     * closes on Handshake CRYPTO left after the Finished, RFC 9001 section 4.1.3). The held packet is made one of the current
+     * datagram by giving it that datagram's seq inside the refusal.
+     */
+    @Test fun negative_aHeldPacketOfTheCurrentDatagramArmsNoDatagramCheck() {
+        var closed = 0
+        var pending = false
+        ConnectionFuzz(
+            heldRefusalThenClose,
+            NullCryptoProvider,
+            aroundRefusal({ s, inside ->
+                if (s.receiver.replayingForTest) {
+                    val seq = s.receiver.creditSeq
+                    s.receiver.creditSeq = s.receiver.datagramSeq
+                    try {
+                        inside()
+                    } finally {
+                        s.receiver.creditSeq = seq
+                    }
+                    pending = true
+                } else {
+                    inside()
+                }
+            }) { s ->
+                if (pending && closed == 0) {
+                    pending = false
+                    closed++
+                    s.fail(TransportError.PROTOCOL_VIOLATION, 0x06, "Handshake data after the Finished", null)
+                }
+            },
+        ).run()
+        assertEquals(1, closed)
     }
 }
 
