@@ -15,6 +15,7 @@ import io.ktor.http.Url
 import io.ktor.network.sockets.openReadChannel
 import io.ktor.network.sockets.openWriteChannel
 import io.ktor.utils.io.copyAndClose
+import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.readBuffer
 import io.ktor.utils.io.writeFully
 import io.ktor.websocket.readText
@@ -149,6 +150,12 @@ class ConnectionPlanTest {
 
         /** A TLS server over TCP that negotiates h2 and then never sends its HTTP/2 preface (RFC 9113 section 3.4). */
         NoH2Preface,
+
+        /**
+         * [CrashesTcpForward] whose forwarder, once [poisonForTcp] ran, drops the next request on a connection it accepted
+         * before (counted as a send) and closes it: a pooled HTTP/1.1 connection the server closed under a request.
+         */
+        CrashesTcpPoisonable,
     }
 
     /** An endpoint: a ServiceMode record for [name] with [alpn] (`no-default-alpn` when [quicOnly]). */
@@ -776,6 +783,19 @@ class ConnectionPlanTest {
             ),
             // MAJOR-1: at most one automatic repeat of a request that went out (RFC 9110 section 9.2.2)
             Row(
+                "LC Preferred, a dual endpoint whose QUIC takes the GET and crashes, then its TCP side's pooled HTTP/1.1 connection that the server closed under the repeat: no stale-connection retry after the call's repeat (rv-plat12 MAJOR-1)",
+                Http3Discovery.Preferred,
+                listOf(Endpoint("ep1.test", Ep.CrashesTcpPoisonable, quicOnly = false)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_1_1), Outcome.Fails(kotlinx.io.IOException::class)),
+                // call 1: the crash and the fallback (2); call 2: the crash and the repeat on the pooled connection (2)
+                sends = 4,
+                before = { engine, i -> if (i == 1) poisonForTcp!!(engine) },
+                engine = { _ ->
+                    http2 { enabled = false }
+                    http3 { expert { raceHeadStart = RaceHeadStart.NoRace } }
+                },
+            ),
+            Row(
                 "LC H3Only, three endpoints that take the GET and drop the connection: one repeat, then the call fails (rv-plat11 MAJOR-1)",
                 Http3Discovery.H3Only,
                 listOf(Endpoint("ep1.test", Ep.Crashes), Endpoint("ep2.test", Ep.Crashes), Endpoint("ep3.test", Ep.Crashes)),
@@ -1133,6 +1153,9 @@ class ConnectionPlanTest {
             ),
         )
 
+    /** Expires the mark of the running row's [Ep.CrashesTcpPoisonable] endpoint and poisons its forwarder's connections. */
+    @kotlin.concurrent.Volatile private var poisonForTcp: (suspend (KuicksilverEngine) -> Unit)? = null
+
     /** The relay of the running row's [Ep.LiveRelayed] endpoint. */
     @kotlin.concurrent.Volatile private var blockedRelay: UdpRelay? = null
 
@@ -1269,6 +1292,32 @@ class ConnectionPlanTest {
                                     .tcp()
                                     .bind("127.0.0.1", h.localAddress.port)
                             serving.launch { forwardEvery(tcp, selector, port) }
+                            extras += {
+                                tcp.close()
+                                selector.close()
+                                h.close()
+                            }
+                            h.localAddress.port
+                        }
+
+                        Ep.CrashesTcpPoisonable -> {
+                            val h = goAwayServer()
+                            serving.launch { takeAndCrash(h, sends) }
+                            val selector =
+                                io.ktor.network.selector
+                                    .SelectorManager(Dispatchers.Default)
+                            val tcp =
+                                io.ktor.network.sockets
+                                    .aSocket(selector)
+                                    .tcp()
+                                    .bind("127.0.0.1", h.localAddress.port)
+                            val generation = AtomicInt(0)
+                            serving.launch { forwardPoisonable(tcp, selector, port, generation, sends) }
+                            val alt = "${e.name}:${h.localAddress.port}"
+                            poisonForTcp = { engine ->
+                                engine.expireAltSvcMarkForTest("https://server.test:$port", alt)
+                                generation.incrementAndFetch()
+                            }
                             extras += {
                                 tcp.close()
                                 selector.close()
@@ -1709,6 +1758,51 @@ class ConnectionPlanTest {
     }
 
     /** Takes each request on [h]'s connections, counts it in [took], and closes the connection with H3_INTERNAL_ERROR. */
+
+    /**
+     * [forwardEvery], except that a connection accepted before [generation] moved on drops the client's next bytes (a
+     * request, counted in [dropped]) and closes: RFC 9112 section 9.3.1's pooled connection the server closed.
+     */
+    private suspend fun forwardPoisonable(
+        tcp: io.ktor.network.sockets.ServerSocket,
+        selector: io.ktor.network.selector.SelectorManager,
+        port: Int,
+        generation: AtomicInt,
+        dropped: AtomicInt,
+    ) = coroutineScope {
+        while (true) {
+            val s = tcp.accept()
+            val born = generation.load()
+            launch {
+                runCatching {
+                    io.ktor.network.sockets
+                        .aSocket(selector)
+                        .tcp()
+                        .connect("127.0.0.1", port)
+                        .use { o ->
+                            coroutineScope {
+                                val back = launch { runCatching { o.openReadChannel().copyAndClose(s.openWriteChannel(autoFlush = true)) } }
+                                val sIn = s.openReadChannel()
+                                val oOut = o.openWriteChannel(autoFlush = true)
+                                val b = ByteArray(16384)
+                                while (true) {
+                                    val n = sIn.readAvailable(b, 0, b.size)
+                                    if (n < 0) break
+                                    if (generation.load() != born) {
+                                        dropped.incrementAndFetch()
+                                        break
+                                    }
+                                    oOut.writeFully(b, 0, n)
+                                }
+                                back.cancel()
+                            }
+                        }
+                }
+                s.close()
+            }
+        }
+    }
+
     private suspend fun takeAndCrash(
         h: io.kuicksilver.http3.Http3Endpoint,
         took: AtomicInt,

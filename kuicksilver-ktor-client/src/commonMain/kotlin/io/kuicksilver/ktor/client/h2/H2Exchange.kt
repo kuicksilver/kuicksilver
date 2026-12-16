@@ -39,6 +39,7 @@ import io.kuicksilver.ktor.client.PriorityUpdater
 import io.kuicksilver.ktor.client.PriorityUpdaterKey
 import io.kuicksilver.ktor.client.baseConnectTimeoutMillis
 import io.kuicksilver.ktor.client.bodySocketTimeoutMillis
+import io.kuicksilver.ktor.client.claimSentRepeat
 import io.kuicksilver.ktor.client.connectTimeoutException
 import io.kuicksilver.ktor.client.h1.CONTINUE_TIMEOUT
 import io.kuicksilver.ktor.client.h1.expectsContinue
@@ -49,7 +50,6 @@ import io.kuicksilver.ktor.client.h3.H3Pool.Companion.headersOf
 import io.kuicksilver.ktor.client.h3.H3Pool.Companion.isReplayable
 import io.kuicksilver.ktor.client.h3.H3Pool.Companion.unwrap
 import io.kuicksilver.ktor.client.h3.KeptRequestBodyKey
-import io.kuicksilver.ktor.client.isIdempotent
 import io.kuicksilver.ktor.client.priority
 import io.kuicksilver.ktor.client.socketTimeoutMillis
 import io.kuicksilver.ktor.client.withSocketInactivityTimeout
@@ -415,7 +415,8 @@ internal suspend fun h2Exchange(
         if (onStream || onConnection) {
             // RFC 9110 section 9.2.2 (owner decision 2026-11-05): even a reset of our own stream does not prove the server
             // did not act on the request, so a POST is not sent twice behind the application's back
-            val mayRepeat = e.notProcessed || (data.method.isIdempotent() && body.isReplayable())
+            // one that may have been processed goes again only as the call's one repeat (claimSentRepeat)
+            val mayRepeat = e.notProcessed || data.claimSentRepeat(body.isReplayable())
             throw H2Http11Required(e, consumed, mayRepeat)
         }
         // REFUSED_STREAM twice on one connection retires it (OkHttp RealConnection.trackFailure); the streams a GOAWAY

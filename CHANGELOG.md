@@ -640,6 +640,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   (the records have no TCP endpoint), a failed alternative no longer leaves the call without the origin: TCP to the
   origin is tried after the records phase with a connect timeout of its own (RFC 9460 section 3). Before, an HTTP/3
   side that spent the alternative's connect timeout left its TCP side 1 ms, and the call failed with that timeout.
+- Ktor client: at most one automatic repeat of a request that went out, per call, now holds in the pools too (RFC 9110
+  section 9.2.2): the HTTP/1.1 retry on a pooled connection the server closed, and an HTTP/2 HTTP_1_1_REQUIRED after the
+  request may have been processed, no longer send it a third time after HTTP/3's fallback or an endpoint's repeat.
 - Ktor client: with `network { httpsRecords }`, an endpoint whose TCP connection comes up but whose server never sends
   its HTTP/2 preface within the endpoint's budget (RFC 9113 section 3.4) is left for the next endpoint, then the origin,
   for an idempotent request whose body can be sent again, once per call (RFC 9110 section 9.2.2). Before, the call

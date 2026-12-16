@@ -109,6 +109,21 @@ internal val ConnectBudgetKey: io.ktor.util.AttributeKey<ConnectBudget> =
 internal val SentRepeatKey: io.ktor.util.AttributeKey<Unit> = io.ktor.util.AttributeKey("io.kuicksilver.ktor.client.SentRepeat")
 
 /**
+ * The one owner of the rule "at most one automatic repeat of a request that went out, per call" (RFC 9110 section
+ * 9.2.2: only an idempotent request whose body can be sent again, and "A client SHOULD NOT automatically retry a failed
+ * automatic retry"): true, and the call's repeat claimed ([SentRepeatKey]), when the request may go again; false when it
+ * is not idempotent, its body cannot be sent again ([replayable]) or the call repeated one already. Every layer that
+ * sends again a request the server may have processed asks here: the engine (an endpoint's lost request, HTTP/3's
+ * fallback to TCP, an HTTP/2 preface miss), the HTTP/1.1 stale-connection retry and HTTP/2's HTTP_1_1_REQUIRED after a
+ * loss. A request the server did not process (RFC 9113 section 8.7, RFC 9114 section 4.1.1) goes again without it.
+ */
+internal fun io.ktor.client.request.HttpRequestData.claimSentRepeat(replayable: Boolean): Boolean {
+    if (!method.isIdempotent() || !replayable || attributes.contains(SentRepeatKey)) return false
+    attributes.put(SentRepeatKey, Unit)
+    return true
+}
+
+/**
  * Set by the HTTP/2 exchange when the request's connection came up over TCP and TLS but the server's preface never came
  * within the connect budget (RFC 9113 section 3.4), the failure a ConnectTimeoutException: the connection was not set up,
  * so an endpoint of the HTTPS records is left for the next one (KuicksilverEngine.prefaceMissed). Read once, then removed.

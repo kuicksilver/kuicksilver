@@ -39,6 +39,7 @@ import io.kuicksilver.ktor.client.ResolvedProxy
 import io.kuicksilver.ktor.client.WEBSOCKET_NOT_CONNECTED
 import io.kuicksilver.ktor.client.bodySocketTimeoutMillis
 import io.kuicksilver.ktor.client.checkCoalescing
+import io.kuicksilver.ktor.client.claimSentRepeat
 import io.kuicksilver.ktor.client.cleartextNotPermitted
 import io.kuicksilver.ktor.client.cleartextPolicyHost
 import io.kuicksilver.ktor.client.coalescingRetired
@@ -54,7 +55,6 @@ import io.kuicksilver.ktor.client.h2.H2Pool
 import io.kuicksilver.ktor.client.h2.H2RefusedRoutes
 import io.kuicksilver.ktor.client.h2.h2Exchange
 import io.kuicksilver.ktor.client.h2.h2WebSocket
-import io.kuicksilver.ktor.client.isIdempotent
 import io.kuicksilver.ktor.client.mayCoalesce
 import io.kuicksilver.ktor.client.newRequestDns
 import io.kuicksilver.ktor.client.newWebSocketKey
@@ -2127,9 +2127,12 @@ internal class H1Pool(
                 // nor is a WebSocket handshake the server did not answer within the connect timeout.
                 // `e !is TlsException` is intentionally not reached for a TLS failure read through the connection's channel
                 // (it arrives wrapped): a TLS failure on a reused connection is the stale-connection case this retry is for
-                if (reused && first && bodyJob == null && data.method.isIdempotent() &&
+                // It is the call's one repeat of a request that went out (claimSentRepeat): after another one (HTTP/3's
+                // fallback, an endpoint's repeat) the closed connection is the call's failure (RFC 9110 section 9.2.2)
+                if (reused && first && bodyJob == null &&
                     (e is ClosedReadChannelException || e is kotlinx.io.IOException) && e !is TlsException &&
-                    e !is SocketTimeoutException && e !is io.ktor.client.network.sockets.ConnectTimeoutException
+                    e !is SocketTimeoutException && e !is io.ktor.client.network.sockets.ConnectTimeoutException &&
+                    data.claimSentRepeat(replayable = true)
                 ) {
                     first = false
                     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)

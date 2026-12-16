@@ -2331,10 +2331,7 @@ internal class KuicksilverEngine(
             // RFC 9110 section 9.2.2, as h3WithFallback: a request that went out goes on to the next endpoint only when it
             // is idempotent and its body can be sent again, only before any response, and once per call ("A client SHOULD
             // NOT automatically retry a failed automatic retry")
-            if (data.method.isIdempotent() && (e is QuicException || e is Http3Exception) && data.body.isReplayable() &&
-                !data.attributes.contains(SentRepeatKey)
-            ) {
-                data.attributes.put(SentRepeatKey, Unit)
+            if ((e is QuicException || e is Http3Exception) && data.claimSentRepeat(data.body.isReplayable())) {
                 d.attempts++
                 events.emit("retry") { retry(data, d.attempts, e) }
                 throw EndpointUnreachable(e, marks = marksEndpoint(e, e, data))
@@ -2357,8 +2354,7 @@ internal class KuicksilverEngine(
     ): EndpointUnreachable? {
         if (!data.attributes.contains(H2PrefaceMissedKey)) return null
         data.attributes.remove(H2PrefaceMissedKey)
-        if (!data.method.isIdempotent() || !data.body.isReplayable() || data.attributes.contains(SentRepeatKey)) return null
-        data.attributes.put(SentRepeatKey, Unit)
+        if (!data.claimSentRepeat(data.body.isReplayable())) return null
         d.attempts++
         events.emit("retry") { retry(data, d.attempts, e) }
         return EndpointUnreachable(e)
@@ -2564,11 +2560,10 @@ internal class KuicksilverEngine(
             if (e is QuicStalledException) markStalled(target, data, e, d)
             // RFC 9110 section 9.2.2: only an idempotent request is repeated, and only before any response (execute returns
             // with the response head: a failure after it is the body's, which the call reads, never here)
-            if (data.method.isIdempotent() && (e is QuicException || e is Http3Exception || e is QuicStalledException) &&
-                data.body.isReplayable() && !data.attributes.contains(SentRepeatKey)
+            if ((e is QuicException || e is Http3Exception || e is QuicStalledException) &&
+                data.claimSentRepeat(data.body.isReplayable())
             ) {
-                // the call's one repeat of a request that went out (SentRepeatKey): a failure after it is the call's
-                data.attributes.put(SentRepeatKey, Unit)
+                // the call's one repeat of a request that went out (claimSentRepeat): a failure after it is the call's
                 fallbackToH1(target, data, callContext, e, tcpDns, d, setupFailures)
             } else {
                 throw e
