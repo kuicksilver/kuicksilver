@@ -65,6 +65,7 @@ kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTe
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionTls/seed-network	c3b1d3b746d967e8	5c25beaad8968705
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionTls/seed-new-connection-ids	816b4e90459d58ac	cd7475b1b8eda49d
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionTls/seed-path-active-challenge-full-window	280e8ccfb158da97	1ad9b5aa16d12d1a
+kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionTls/seed-path-active-challenges-past-one-packet	eba37b9681600b8b	0ec9e112c89ea387
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionTls/seed-path-caps-lost	080e0bef3890e804	1ad7af673a2a9248
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionTls/seed-path-challenge-response	fdc78e00a938653c	b2c791eae92d1aba
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionTls/seed-path-client-migration	5b01dde7f9da98f0	b95ba688b72e1a48

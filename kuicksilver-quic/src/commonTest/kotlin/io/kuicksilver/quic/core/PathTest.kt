@@ -4250,4 +4250,30 @@ class PathTest {
             p.close()
         }
     }
+
+    /**
+     * The same with more challenges before one poll than one packet holds responses for (about 127 after the ACK in 1200 bytes): the
+     * acknowledgement they elicit asks for one packet only, so the responses left ask for the next ones themselves (sections 8.2.2 and
+     * 9.1). A peer reaches this with two datagrams of PATH_CHALLENGEs; all 260 are answered with the window full.
+     */
+    @Test fun negative_challengesBeyondOnePacketOfResponsesAreAllAnsweredWithTheWindowFull() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val c = p.connect()
+            assertTrue(p.confirmed(c))
+            p.settle()
+            val s = p.server()
+            p.filterToClient = { _, _ -> false }
+            val id = s.openStream(true)
+            s.writeStream(id, ByteArray(200_000) { 0x52 }, 0, 200_000, false)
+            repeat(3) { p.step() }
+            assertTrue(s.cc.bytesInFlight + 1200 > s.cc.cwnd, "the window is full: ${s.cc.bytesInFlight} of ${s.cc.cwnd}")
+            val sent = s.pathResponsesSentForTest
+            repeat(260) { i -> c.testInjectFrames += 3 to byteArrayOf(0x1a, 1, 2, 3, 4, 5, 6, (i shr 8).toByte(), i.toByte()) }
+            repeat(4) { p.step() }
+            assertEquals(sent + 260, s.pathResponsesSentForTest, "all answered")
+            assertEquals(0, s.paths.responses)
+            assertNull(p.closed(s))
+        }
+    }
 }

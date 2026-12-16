@@ -482,6 +482,26 @@ internal object ConnectionPathSeeds {
                 .block(1)
                 .run(20)
                 .build()
+        // the same full window, and the client's PATH_CHALLENGEs on the active path need more than one packet of responses (two
+        // datagrams of 111 each): the acknowledgement they elicit asks for one packet, the rest of the responses for the next ones
+        m["active-challenges-past-one-packet"] =
+            b(0)
+                .bulk(1)
+                .bulk(1)
+                .bulk(1)
+                .run(1)
+                .block(1)
+                .run(2)
+                .apply {
+                    repeat(2) { k ->
+                        val challenges = java.io.ByteArrayOutputStream()
+                        repeat(111) { i -> challenges.write(byteArrayOf(0x1a, 1, 2, 3, 4, 5, k.toByte(), (i shr 8).toByte(), i.toByte())) }
+                        raw(0, 3, challenges.toByteArray())
+                    }
+                }.run(4)
+                .block(1)
+                .run(20)
+                .build()
         // a migration socket the client moved to loses ECN marking, then DF, after it opened (E_CAPS's client-socket variant)
         m["client-socket-caps-lost"] =
             b(DF or ECN)

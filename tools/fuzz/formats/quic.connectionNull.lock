@@ -2,7 +2,7 @@
 # written by CommittedCorpusReplayTest with KUICKSILVER_FUZZ_FORMATS=record (docs/process.md)
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-abandon-signals-active	80bf4bd3ac25bc90	e9aabc3da99d8ff7
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-active-response-behind-the-window	280e8ccfb158da97	1ad9b5aa16d12d1a
-kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-active-response-waits-for-the-window	b996b9c7e2ceef7a	7daaf3e38d03e6ea
+kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-active-response-waits-for-the-window	eba37b9681600b8b	0ec9e112c89ea387
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-challenge-record-unbounded	e3bfdf0373a85928	d429900585776416
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-client-id-from-late-packet	133929fad06493c5	f991db9c907d8aaa
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-empty-datagram-no-room	3a8ec6418efa192c	0636616d19ae13e4
@@ -85,6 +85,7 @@ kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTe
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/seed-network	c3b1d3b746d967e8	5c25beaad8968705
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/seed-new-connection-ids	816b4e90459d58ac	cd7475b1b8eda49d
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/seed-path-active-challenge-full-window	280e8ccfb158da97	1ad9b5aa16d12d1a
+kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/seed-path-active-challenges-past-one-packet	eba37b9681600b8b	0ec9e112c89ea387
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/seed-path-caps-lost	080e0bef3890e804	1ad7af673a2a9248
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/seed-path-challenge-response	fdc78e00a938653c	b2c791eae92d1aba
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/seed-path-client-migration	5b01dde7f9da98f0	b95ba688b72e1a48
