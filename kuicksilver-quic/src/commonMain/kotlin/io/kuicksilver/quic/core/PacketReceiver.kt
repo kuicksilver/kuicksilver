@@ -133,6 +133,9 @@ internal class PacketReceiver(
     /** The packets being fed again by [replayBuffered], whose datagrams [markDatagramCredited] may mark too. */
     private var replaying: List<Buffered>? = null
 
+    /** Test probe: held packets are being fed again ([replayBuffered]), so the packet being processed was held, possibly from this datagram. */
+    internal val replayingForTest: Boolean get() = replaying != null
+
     /** What a path made now for the packet being processed may be credited: the datagram's bytes, or nothing once they counted. */
     val datagramCredit: Int get() = if (datagramCredited) 0 else datagramLength
 
@@ -239,10 +242,12 @@ internal class PacketReceiver(
                 continue
             }
             lastOutcome = OUTCOME_NONE
+            c.packetStartedForTest?.invoke()
             val ok = processPacket(data, from)
             // a path made beside four for this packet gets its slot even when its frames did not all run (an error, a refusal)
             c.settleAdmitted()
             c.settleRetired()
+            c.packetDoneForTest?.invoke()
             if (c.state == ConnectionState.Closed) return // ended by this packet (a switched server SCID): nothing more to read
             if (first == FIRST_NONE) {
                 // a duplicate (or a packet from the address the connection left) was decrypted: the check may be skipped
@@ -844,9 +849,11 @@ internal class PacketReceiver(
                         b.bytes.size
                     ) {
                         if (!PacketHeaderCodec.parse(buf, off, b.bytes.size, c.localCid.length, hv)) break
+                        c.packetStartedForTest?.invoke()
                         processPacket(buf, b.from)
                         c.settleAdmitted()
                         c.settleRetired()
+                        c.packetDoneForTest?.invoke()
                         if (hv.packetEnd <=
                             off
                         ) {

@@ -1,0 +1,12 @@
+diff --git a/kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/fuzz/ConnectionInvariants.kt b/kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/fuzz/ConnectionInvariants.kt
+--- a/kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/fuzz/ConnectionInvariants.kt
++++ b/kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/fuzz/ConnectionInvariants.kt
+@@ -878,7 +878,7 @@
+                 // section 5.7), so the rest of that handling is theirs and the held packet's own is judged when it is done; so is a
+                 // refusal outside the handling of any datagram (a handshake that completes in `resumeVerify` or `resumeSni` feeds
+                 // held packets there): no datagram is its doing
+-                if (serverHandling && !c.receiver.inZeroRtt && !c.receiver.replayingForTest) {
++                if (serverHandling && !c.receiver.inZeroRtt) {
+                     refusedInDatagram = true
+                     glitchAtRefusal = c.glitch?.spent ?: 0L
+                 }

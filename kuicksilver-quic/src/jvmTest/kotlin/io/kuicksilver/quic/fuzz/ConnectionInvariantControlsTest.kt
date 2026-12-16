@@ -4,14 +4,21 @@ package io.kuicksilver.quic.fuzz
 
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.quic.CongestionController
+import io.kuicksilver.quic.ConnectionCore
+import io.kuicksilver.quic.ConnectionEvent
+import io.kuicksilver.quic.ConnectionState
 import io.kuicksilver.quic.Cubic
 import io.kuicksilver.quic.NullCryptoProvider
+import io.kuicksilver.quic.QuicException
+import io.kuicksilver.quic.TransportError
+import io.kuicksilver.quic.core.fail
 import io.kuicksilver.quic.core.hasDcidForTest
 import io.kuicksilver.quic.fuzz.ConnProgram.DF
 import io.kuicksilver.quic.fuzz.ConnProgram.ECN
 import io.kuicksilver.quic.fuzz.ConnProgram.E_ECN_PATH
 import io.kuicksilver.quic.fuzz.ConnProgram.LIVE
 import io.kuicksilver.quic.fuzz.ConnProgram.num
+import io.kuicksilver.quic.recovery.SpaceId
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -204,4 +211,318 @@ class ConnectionInvariantControlsTest {
         cc.onMtuUpdate(1452)
         assertContains(violations.single(), "raised the congestion window")
     }
+
+    /**
+     * F6 judges the refusal of a packet, not what other packets do in the same handling: a server holds 1-RTT packets until its
+     * handshake completes (RFC 9001 section 5.7) and feeds them inside the handling of the datagram that completed it. There one
+     * held packet from a fifth address is refused (the budget of new paths is spent) and a later one, from the client's own
+     * address, carries HANDSHAKE_DONE, which a server closes on (RFC 9000 section 19.20: PROTOCOL_VIOLATION). The close is that
+     * packet's doing, so the run passes; the refusal and the close must both have happened, or the program tests nothing.
+     */
+    @Test fun negative_aRefusedHeldPacketIsJudgedApartFromTheReplayAroundIt() {
+        var refusedHeld = 0
+        var closedBy: QuicException.ConnectionLost? = null
+        var wrapped: ((SpaceId, Long) -> Unit)? = null
+        ConnectionFuzz(heldRefusalThenClose, NullCryptoProvider, tamper = { net ->
+            val s = net.serverCore ?: return@ConnectionFuzz
+            val hook = s.pathRefusedForTest
+            if (hook != null && hook !== wrapped) {
+                wrapped = { space, pn ->
+                    if (s.receiver.creditSeq != s.receiver.datagramSeq) refusedHeld++
+                    hook(space, pn)
+                }
+                s.pathRefusedForTest = wrapped
+            }
+            for (e in net.serverEvents) if (e is ConnectionEvent.Closed) closedBy = e.reason
+        }).run()
+        assertEquals(1, refusedHeld)
+        val closed = closedBy as QuicException.ConnectionLost.TransportClosed
+        assertEquals(TransportError.PROTOCOL_VIOLATION, closed.code)
+        assertEquals(0x1eL, closed.frameType) // HANDSHAKE_DONE
+    }
+
+    /**
+     * A tamper that runs [inject] on the server inside every refusal of `admitsPacketFrom` ([held]: the refused packet is a held one
+     * fed again), [before] the invariants' own refusal hook (as a token spent inside the gate would be) or after it; [refusals]
+     * counts them by kind, so a run shows that it reached the refusal the control is about.
+     */
+    private fun onRefusal(
+        refusals: IntArray,
+        before: Boolean,
+        inject: (ConnectionCore, held: Boolean) -> Unit,
+    ): (EndpointNet) -> Unit {
+        var wrapped: ((SpaceId, Long) -> Unit)? = null
+        return { net ->
+            val s = net.serverCore
+            val hook = s?.pathRefusedForTest
+            if (s != null && hook != null && hook !== wrapped) {
+                wrapped = { space, pn ->
+                    val held = s.receiver.creditSeq != s.receiver.datagramSeq
+                    refusals[if (held) 1 else 0]++
+                    if (before) inject(s, held)
+                    hook(space, pn)
+                    if (!before) inject(s, held)
+                }
+                s.pathRefusedForTest = wrapped
+            }
+        }
+    }
+
+    /** F6 per packet: a glitch token spent after a held packet was refused, still inside its handling, is caught. */
+    @Test fun negative_aTokenSpentAfterARefusedHeldPacketIsCaught() {
+        val refusals = IntArray(2)
+        ConnectionFuzz(heldRefusalThenClose, NullCryptoProvider, onRefusal(refusals, before = false) { _, _ -> }).run()
+        assertEquals(1, refusals[1])
+        val e =
+            assertFailsWith<IllegalStateException> {
+                ConnectionFuzz(
+                    heldRefusalThenClose,
+                    NullCryptoProvider,
+                    onRefusal(IntArray(2), before = false) { s, held ->
+                        if (held) s.glitch!!.spend(s.now)
+                    },
+                ).run()
+            }
+        assertContains(e.message ?: "", "server spent 1 glitch token(s) on a packet it refused")
+    }
+
+    /** F6 per packet: a close begun after a held packet was refused, still inside its handling, is caught. */
+    @Test fun negative_aCloseAfterARefusedHeldPacketIsCaught() {
+        val clean = IntArray(2)
+        ConnectionFuzz(heldRefusalThenClose, NullCryptoProvider, onRefusal(clean, before = false) { _, _ -> }).run()
+        assertEquals(1, clean[1])
+        val refusals = IntArray(2)
+        val e =
+            assertFailsWith<IllegalStateException> {
+                ConnectionFuzz(
+                    heldRefusalThenClose,
+                    NullCryptoProvider,
+                    onRefusal(refusals, before = false) { s, held ->
+                        if (held) s.fail(TransportError.PROTOCOL_VIOLATION, 0, "planted", null)
+                    },
+                ).run()
+            }
+        assertEquals(1, refusals[1])
+        assertContains(e.message ?: "", "server closed while handling a packet it refused")
+    }
+
+    /**
+     * F6 per packet: a glitch token spent by the gate itself on a refusal, before the refusal hook, is caught, for a held packet and
+     * for one of the datagram being handled ([refusalInDatagram]).
+     */
+    @Test fun negative_aTokenSpentInsideTheGateOnARefusalIsCaught() {
+        for (program in listOf(heldRefusalThenClose, refusalInDatagram)) {
+            val refusals = IntArray(2)
+            ConnectionFuzz(program, NullCryptoProvider, onRefusal(refusals, before = true) { _, _ -> }).run()
+            assertEquals(true, refusals.sum() > 0)
+            val e =
+                assertFailsWith<IllegalStateException> {
+                    ConnectionFuzz(
+                        program,
+                        NullCryptoProvider,
+                        onRefusal(IntArray(2), before = true) { s, _ ->
+                            s.glitch!!.spend(s.now)
+                        },
+                    ).run()
+                }
+            assertContains(e.message ?: "", "server spent 1 glitch token(s) on a packet it refused")
+        }
+    }
+
+    /**
+     * A refusal outside the handling of any datagram arms nothing for the next one. A server handshake that completes in
+     * `resumeVerify` or `resumeSni` feeds its held packets there, so their refusals fall between two datagrams (the fuzzer's server
+     * verifies no client certificate and picks no SNI later, so the refusal is made by hand here, between two rounds). The next
+     * datagram's HANDSHAKE_DONE closes the server (RFC 9000 section 19.20), which is that datagram's doing.
+     */
+    @Test fun negative_aRefusalBetweenDatagramsArmsNothingForTheNext() {
+        var round = 0
+        var refusedOutside = false
+        var closedBy: QuicException.ConnectionLost? = null
+        val program =
+            ConnProgram
+                .Builder(0)
+                .steps(3)
+                .raw(0, 3, byteArrayOf(0x1e))
+                .app(0, 0, num(10), byteArrayOf(0))
+                .steps(3)
+                .build()
+        ConnectionFuzz(program, NullCryptoProvider, tamper = { net ->
+            round++
+            val s = net.serverCore
+            val hook = s?.pathRefusedForTest
+            if (s != null && hook != null && round == 4) {
+                hook(SpaceId.Application, 1_000_000L) // a packet number nothing sent, so nothing records it
+                refusedOutside = true
+            }
+            for (e in net.serverEvents) if (e is ConnectionEvent.Closed) closedBy = e.reason
+        }).run()
+        assertEquals(true, refusedOutside)
+        val closed = closedBy as QuicException.ConnectionLost.TransportClosed
+        assertEquals(TransportError.PROTOCOL_VIOLATION, closed.code)
+        assertEquals(0x1eL, closed.frameType) // HANDSHAKE_DONE
+    }
+
+    /**
+     * A tamper that wraps the invariants' refusal and packet-done hooks on the server once they exist: [refused] runs inside each
+     * refusal, around the invariants' own hook ([inside] runs within it), and [done] after the invariants judged each packet.
+     */
+    private fun aroundRefusal(
+        refused: (ConnectionCore, inside: () -> Unit) -> Unit,
+        done: (ConnectionCore) -> Unit,
+    ): (EndpointNet) -> Unit {
+        var wrappedRefusal: ((SpaceId, Long) -> Unit)? = null
+        var wrappedDone: (() -> Unit)? = null
+        return { net ->
+            val s = net.serverCore
+            val refusal = s?.pathRefusedForTest
+            val packetDone = s?.packetDoneForTest
+            if (s != null && refusal != null && refusal !== wrappedRefusal) {
+                wrappedRefusal = { space, pn -> refused(s) { refusal(space, pn) } }
+                s.pathRefusedForTest = wrappedRefusal
+            }
+            if (s != null && packetDone != null && packetDone !== wrappedDone) {
+                wrappedDone = {
+                    packetDone()
+                    done(s)
+                }
+                s.packetDoneForTest = wrappedDone
+            }
+        }
+    }
+
+    /**
+     * F6's datagram check judges only the datagram's own refusal, never a Stateless Reset the receiver finds after its loop: a
+     * datagram whose first packet failed is compared with the reset tokens (RFC 9000 section 10.3.1, "the comparison MUST be
+     * performed"), and a refused 1-RTT packet behind it that ends in a valid token makes the connection drain. Here the drain is
+     * made by hand once the refused packet of the datagram being handled is done, as `checkStatelessReset` makes it; no datagram
+     * carried a valid reset, so the reset rule of the round's end catches the hand-made one, after F6 kept quiet.
+     */
+    @Test fun negative_aStatelessResetAfterARefusedPacketIsNoRefusalsDoing() {
+        var drained = 0
+        var pending = false
+        val e =
+            assertFailsWith<IllegalStateException> {
+                ConnectionFuzz(
+                    refusalInDatagram,
+                    NullCryptoProvider,
+                    aroundRefusal({ s, inside ->
+                        if (!s.receiver.replayingForTest) pending = true
+                        inside()
+                    }) { s ->
+                        if (pending && drained == 0) {
+                            pending = false
+                            drained++
+                            s.state = ConnectionState.Draining
+                            val reason = QuicException.ConnectionLost.StatelessReset()
+                            s.closedReason = reason
+                            s.events += ConnectionEvent.Closed(reason)
+                        }
+                    },
+                ).run()
+            }
+        assertContains(e.message ?: "", "without a valid Stateless Reset in that round")
+        assertEquals(1, drained)
+    }
+
+    /**
+     * F6's datagram check is not armed by a held packet fed again, even one of the datagram being handled (a coalesced 1-RTT packet
+     * held behind the Handshake packet that completes the handshake): its refusal is judged per packet, and what follows in the
+     * datagram's handling is the Handshake packet's (here a close made by hand once the refused packet is done, as `checkTlsInput`
+     * closes on Handshake CRYPTO left after the Finished, RFC 9001 section 4.1.3). The held packet is made one of the current
+     * datagram by giving it that datagram's seq inside the refusal.
+     */
+    @Test fun negative_aHeldPacketOfTheCurrentDatagramArmsNoDatagramCheck() {
+        var closed = 0
+        var pending = false
+        ConnectionFuzz(
+            heldRefusalThenClose,
+            NullCryptoProvider,
+            aroundRefusal({ s, inside ->
+                if (s.receiver.replayingForTest) {
+                    val seq = s.receiver.creditSeq
+                    s.receiver.creditSeq = s.receiver.datagramSeq
+                    try {
+                        inside()
+                    } finally {
+                        s.receiver.creditSeq = seq
+                    }
+                    pending = true
+                } else {
+                    inside()
+                }
+            }) { s ->
+                if (pending && closed == 0) {
+                    pending = false
+                    closed++
+                    s.fail(TransportError.PROTOCOL_VIOLATION, 0x06, "Handshake data after the Finished", null)
+                }
+            },
+        ).run()
+        assertEquals(1, closed)
+    }
+
+    /**
+     * The per-packet check checks its own hooks: a packet whose done call is lost (an early return or `continue` placed between the
+     * receiver's two calls) would leave its frame unjudged, so a start left over when the datagram is handled fails the round.
+     */
+    @Test fun negative_aLostPacketDoneIsCaught() {
+        var dropped = 0
+        var wrapped: (() -> Unit)? = null
+        val e =
+            assertFailsWith<IllegalStateException> {
+                ConnectionFuzz(refusalInDatagram, NullCryptoProvider, tamper = { net ->
+                    val s = net.serverCore
+                    val done = s?.packetDoneForTest
+                    if (s != null && done != null && done !== wrapped) {
+                        wrapped = { if (dropped++ != 0) done() }
+                        s.packetDoneForTest = wrapped
+                    }
+                }).run()
+            }
+        assertContains(e.message ?: "", "packet start/done unbalanced")
+        assertEquals(true, dropped > 0)
+    }
 }
+
+/**
+ * The client's Finished is lost; four 1-RTT datagrams follow, each from a new address (NET rebind), the last one with HANDSHAKE_DONE
+ * from the client's own address; the server holds them all until the Finished comes again with the PTO, then the three first make
+ * paths, the fourth is refused and the fifth closes the connection ([ConnectionInvariantControlsTest.negative_aRefusedHeldPacketIsJudgedApartFromTheReplayAroundIt]).
+ */
+internal val heldRefusalThenClose: ByteArray =
+    ConnProgram
+        .Builder(ConnProgram.LIVE)
+        .steps(3)
+        .net(0, 0)
+        .app(0, 0, num(10), byteArrayOf(0))
+        .step()
+        .apply {
+            for (i in 0 until 4) {
+                net(0, 8 or 2)
+                if (i == 3) raw(0, 3, byteArrayOf(0x1e))
+                app(0, 1, byteArrayOf(0), num(10))
+                step()
+            }
+        }.step()
+        .tick(10)
+        .steps(3)
+        .build()
+
+/**
+ * After the handshake the client's 1-RTT datagrams come from a new address five times in a row, 5 ms apart: the budget of new paths
+ * runs out and the last are refused in the datagram being handled ([ConnectionInvariantControlsTest.negative_aTokenSpentInsideTheGateOnARefusalIsCaught]).
+ */
+internal val refusalInDatagram: ByteArray =
+    ConnProgram
+        .Builder(0)
+        .app(0, 0, num(10), byteArrayOf(0))
+        .step()
+        .apply {
+            for (i in 0 until 6) {
+                net(0, 8 or 2)
+                app(0, 1, byteArrayOf(0), num(10))
+                step()
+            }
+        }.steps(3)
+        .build()
