@@ -1010,8 +1010,31 @@ internal class ConnectionRuntime(
                 for (t in tokens) loop.storeToken(store, key, t)
             }
         }
+        syncPathStates()
         forgetDroppedRemotes()
         refreshPathInfos()
+    }
+
+    /**
+     * Each path's [QuicPath.state] as the core holds it now. The core settles some states without a path event: the handshake
+     * validates the path a connection opens on (RFC 9000 section 8.1, on both ends), a server's revert takes the path it falls
+     * back to as validated, a postponed probe leaves the path validated, and a path may be dropped to make room for another (its
+     * runtime is closed as [prunePaths] closes one). By index: the loop runs this for every drain. Loop dispatcher only.
+     */
+    private fun syncPathStates() {
+        var dropped = false
+        val list = pathList
+        for (i in 0 until list.size) {
+            val p = list[i]
+            if (p.stateFlow.value == PathState.Closed) continue
+            if (core.paths.byId(p.id) == null) {
+                if (p.id != activePathId) dropped = true
+                continue
+            }
+            val st = core.pathState(p.id)
+            if (st != p.stateFlow.value) p.stateFlow.value = st
+        }
+        if (dropped) prunePaths()
     }
 
     /**

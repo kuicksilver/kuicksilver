@@ -457,6 +457,30 @@ class MigrationApiTest {
         }
 
     /**
+     * The path a connection opens on reads Validated once the handshake completed (RFC 9000 section 8.1: completing it validates
+     * the client's address, and the client's view of the server's), before anything probed it: the core settles it without a
+     * path event, and `QuicPath.state` follows the core on both ends.
+     */
+    @Test fun theFirstPathReadsValidatedOnceTheHandshakeCompleted() =
+        runBlocking {
+            ApiPair.open().use { p ->
+                withTimeout(20.seconds) {
+                    val (c, s) = p.connect()
+                    assertTrue(echo(c, s, 1024), "the handshake completed on both ends")
+                    for ((side, conn) in listOf("client" to c, "server" to s)) {
+                        val path = conn.paths.single()
+                        val rt = conn as ConnectionRuntime
+                        val core = kotlinx.coroutines.withContext(rt.loopDispatcherForTest) { rt.core.pathState(path.id) }
+                        assertEquals(PathState.Validated, core, "$side core")
+                        assertEquals(PathState.Validated, path.state.value, "$side QuicPath.state")
+                    }
+                    c.close()
+                    s.close()
+                }
+            }
+        }
+
+    /**
      * `QuicPath.probe` on a server's active path that waits for a connection ID of the client's (as after a revert whose address
      * has no unused ID, RFC 9000 section 9.5; set directly here) can send no PATH_CHALLENGE. It waits up to the validation timeout
      * for an ID, as a client's probe does, then returns false with [io.kuicksilver.quic.PathFailureReason.NoSpareConnectionId]:
