@@ -8535,7 +8535,8 @@ println("now on ${change.new.localAddress} (${change.reason})")
 ```
 
 `addPath(io)` opens a path through another socket, `probe()` validates it with a `PATH_CHALLENGE` (and re-validates a path
-already validated), `switchTo()` moves the connection, `close()` forgets the path and closes its socket on the loop (on the active path it
+already validated; a `probe()` within a PTO of the path's last `PATH_CHALLENGE`, on a client or a server, waits for that
+PTO before its first one, RFC 9000 section 8.2.1, and its validation timeout runs from that challenge), `switchTo()` moves the connection, `close()` forgets the path and closes its socket on the loop (on the active path it
 throws `IllegalStateException` and changes nothing). `migrate` does the
 three in a row and throws `PathValidationException` (an `IllegalStateException`, "path validation failed") when the new
 socket never hears back, leaving the connection where it was.

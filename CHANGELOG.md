@@ -152,12 +152,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   returns to the path, and in every case only after the PTO gap: no sooner than a PTO after the path's last
   PATH_CHALLENGE (section 8.2.1). The path's `state` shows Validating meanwhile. A server's validation of a path with no
   ID to send with now fails with `NoSpareConnectionId` after the validation timeout, as a client's does, not with
-  `ValidationTimeout` for a challenge that never left; it resumes by itself once an ID is usable there, and the wait
-  never extends the validation's period.
+  `ValidationTimeout` for a challenge that never left; it resumes by itself once an ID is usable there, as a new
+  validation with a period of its own, and a wait in the middle of a validation never extends that validation's period.
 - QUIC: every validation's first PATH_CHALLENGE now leaves no sooner than a PTO after the path's last one, and each
   repeat no sooner than a PTO after the challenge it repeats (RFC 9000 section 8.2.1): a validation started by a
   switch, by a probe, by a wait for an ID that ended, or the server's further validation of an address after one timed
   out sent at once before. The full-size validation an undersized challenge's answer calls for still starts at once.
+  The gap is the PTO when the challenge leaves, and it is kept per address, also across a server's handshake-time
+  move to a new client address.
 - QUIC: a path validation's period now runs from its first PATH_CHALLENGE (RFC 9000 sections 8.2.1 and 8.2.4: the
   timeout "allows for multiple PTOs to expire prior to failing path validation"). A validation whose first challenge
   left later than its start (the PTO gap after the path's last challenge, or the anti-amplification limit) failed after
