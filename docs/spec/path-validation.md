@@ -42,7 +42,7 @@ commonTest, package `io.kuicksilver.quic.core`) drives one row per order and hol
 | 9 | A | The client comes back to the path | The validation starts afresh with the current ID | §9.5, §8.2.1 | 9 |
 | 10 | A | The client's packets there make the current ID usable (Kept) | The validation starts afresh with it, at that packet (`resumeOnceSendable`) | §9.3.3, §9.5 | 10 |
 | 10b | A | A spare reserved elsewhere is given back unused | The validation starts afresh at the next poll (`resumeSendableWaiters`) | §9.3.3, §9.5 | 10b |
-| 11 | Validating, its ID retired, no spare | Polls | A from the next poll; the validation timeout starts over | §8.2.4 | open (NIT 1) |
+| 11 | Validating, its ID retired, no spare | Polls | A from the next poll, within the validation period it already had | §8.2.4 | 11 |
 | 12 | A | The active path fails (§9.3.2) | The revert; the invariants hold | §9.3.2 | 12 |
 | 13 | W, D | No ID within the validation timeout | Only the probe gives up (`NoSpareConnectionId`); the path stays validated and active | §9.5 | 13 |
 | 13b | W, D | An ID comes | The probe's validation starts with it | §9.5, §8.2.1 | 13b |

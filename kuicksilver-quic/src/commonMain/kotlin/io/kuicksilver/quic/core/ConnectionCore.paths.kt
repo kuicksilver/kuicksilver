@@ -304,7 +304,8 @@ private fun ConnectionCore.resumeCidWaiters() {
 internal fun ConnectionCore.awaitPeerCid(p: Path) {
     if (!p.awaitingCid) {
         p.awaitingCid = true
-        p.challengeDeadline = now + validationTimeout()
+        // a validation under way that lost its ID keeps its period: section 8.2.4's timeout is not started over by the wait
+        p.challengeDeadline = minOf(p.challengeDeadline, now + validationTimeout())
     }
     p.challengePending = false
     p.nextChallengeAt = TimeMark.NEVER

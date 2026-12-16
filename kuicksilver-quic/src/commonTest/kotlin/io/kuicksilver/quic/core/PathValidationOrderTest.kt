@@ -163,12 +163,13 @@ class PathValidationOrderTest {
     private fun giveId(
         s: ConnectionCore,
         seq: Long,
+        retirePriorTo: Long = 0,
     ) {
         val frame =
             PacketBuffer
                 .of(ByteArray(8) { (0x60 + seq).toByte() } + ByteArray(16) { 0x44 })
         try {
-            s.onNewConnectionId(seq, 0, frame, 0, 8, 8)
+            s.onNewConnectionId(seq, retirePriorTo, frame, 0, 8, 8)
         } finally {
             frame.close()
         }
@@ -350,6 +351,23 @@ class PathValidationOrderTest {
                     s.cids.returnUnusedPathPeer(spare)
                     drive(vt + 2.seconds)
                     if (challenges == 0) violations += "no PATH_CHALLENGE once a spare is back"
+                }
+            },
+            // 11 (rv-bound10 rvb10_extend): a validation under way loses its ID (a Retire Prior To, no spare left); its wait for
+            // one ends with the validation period it already had, not a new one
+            Row("11 an ID lost in the middle of a validation", null) { s ->
+                val a = s.paths.active
+                val cc = s.config.congestionController()
+                val k = s.paths.add(a.socket, InetSocketAddress("10.0.0.7", 40007), cc, s.config.newPathInitialRtt, evict = false)!!
+                k.local = a.local
+                k.amplification.validated = true
+                s.startValidation(k)
+                Watch(s, k).apply {
+                    drive(1500.milliseconds)
+                    if (challenges == 0) violations += "setup: no PATH_CHALLENGE before the ID went"
+                    giveId(s, 60, retirePriorTo = 60)
+                    drive(vt * 3)
+                    if (outcomes.isEmpty()) violations += "the validation never ended"
                 }
             },
             // 12: as 7, then the active path fails and the server reverts (section 9.3.2)
