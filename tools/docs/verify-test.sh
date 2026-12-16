@@ -223,7 +223,7 @@ else fail "privacy: tools/check/build-paths.py on the generated site" "$(cat "$t
 
 # the newest weekly run's interop cells on a page whose commit has no interop run of its own: labelled with that run
 wk="$tmp/weekly"; mkdir -p "$wk/data"
-printf '{"databaseId": 2002, "headSha": "%s", "createdAt": "2026-12-07T03:17:00Z", "url": "https://github.com/kuicksilver/kuicksilver/actions/runs/2002", "conclusion": "failure", "event": "schedule", "attempt": 1}\n' "$OTHER" > "$wk/meta.json"
+printf '{"databaseId": 2002, "headSha": "%s", "createdAt": "2026-12-07T03:17:00Z", "url": "https://github.com/kuicksilver/kuicksilver/actions/runs/2002", "conclusion": "failure", "event": "schedule", "attempt": 1, "newest": true}\n' "$OTHER" > "$wk/meta.json"
 (cd "$ws" && "${py[@]}" collect --lane interop-jvm-quic-go --host 'Linux x64 (QUIC Interop Runner)' --out "$wk/data/i.json" --sha "$OTHER" --run-id 2002 \
   --interop-runner 'jvm:interop/*.json' --interop-artifact 77 2> /dev/null)
 ow="$tmp/withweekly"; site_dir "$ow"
@@ -234,8 +234,25 @@ if build "$ow" --interop-meta "$wk/meta.json" --interop-data "$wk/data" > /dev/n
    && python3 -I -c 'import sys; t = open(sys.argv[1], encoding="utf-8").read(); h = t.index("QUIC Interop Runner</h2>"); n = t.index("from the newest weekly run", h); assert n < t.index("<table", h), "the weekly note comes after the runner summary"' "$ow/0.3.0/verify/interop.html"; then
   pass "weekly interop: a page without its own interop run shows the newest weekly run's cells, labelled with its commit and date"
 else fail "weekly interop: a page without its own interop run shows the newest weekly run's cells"; fi
+# pages.yml passed over a newer weekly run (no readable interop records): the page does not call this one the newest
+sed 's/"newest": true/"newest": false/' "$wk/meta.json" > "$tmp/meta-older.json"
+oo="$tmp/withweeklyolder"; site_dir "$oo"
+if build "$oo" --interop-meta "$tmp/meta-older.json" --interop-data "$wk/data" > /dev/null 2>&1 \
+   && has "$oo/0.3.0/verify/interop.html" "the cells below are from an earlier weekly run, of commit ${OTHER:0:12} on 2026-12-07" \
+   && ! has "$oo/0.3.0/verify/interop.html" "newest weekly run"; then
+  pass "weekly interop: a run chosen after a newer one was passed over is not called the newest"
+else fail "weekly interop: an older weekly run is not the newest"; fi
+# an empty or cut interop-meta.json (a gh call that failed half-way) is refused: the page goes on without weekly cells
+for bad in "" '{"databaseId": 20'; do
+  printf '%s' "$bad" > "$tmp/meta-bad.json"; obm="$tmp/withweeklybad"; rm -rf "$obm"; site_dir "$obm"
+  if build "$obm" --interop-meta "$tmp/meta-bad.json" --interop-data "$wk/data" > "$tmp/bad.out" 2>&1 \
+     && grep -q "the weekly interop run is not used: meta-bad.json does not read as JSON" "$tmp/bad.out" \
+     && ! grep -q 'id="matrix"' "$obm/0.3.0/verify/interop.html"; then
+    pass "negative_weeklyMetaBroken: an interop-meta.json of '${bad:-(empty)}' is refused and the build goes on"
+  else fail "negative_weeklyMetaBroken: '${bad:-(empty)}'" "$(tail -3 "$tmp/bad.out")"; fi
+done
 # a weekly run that had 12 interop jobs of which one left a record: the note says so
-sed 's/"attempt": 1}/"attempt": 1, "interopJobs": 12}/' "$wk/meta.json" > "$tmp/meta-12.json"
+sed 's/"attempt": 1,/"attempt": 1, "interopJobs": 12,/' "$wk/meta.json" > "$tmp/meta-12.json"
 o12="$tmp/withweekly12"; site_dir "$o12"
 if build "$o12" --interop-meta "$tmp/meta-12.json" --interop-data "$wk/data" > /dev/null 2>&1 \
    && has "$o12/0.3.0/verify/interop.html" "Only 1 of its 12 interop jobs left results" && ! has "$ow/0.3.0/verify/interop.html" "interop jobs left results"; then

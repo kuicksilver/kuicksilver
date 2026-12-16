@@ -687,14 +687,23 @@ def load_required(src):
 
 
 def load_interop(meta_path, data_dir):
-    """(meta, records) of the newest weekly run's interop lanes (pages.yml): its own commit, any conclusion (a red cell is
-    what the page is for); records of another commit or run are refused, other lanes ignored."""
+    """(meta, records) of the weekly run's interop lanes (pages.yml: the newest weekly run with interop records, which says
+    "newest": true when no newer one was passed over): its own commit, any conclusion (a red cell is what the page is
+    for); a file that is no JSON object, or records of another commit or run, are refused, other lanes ignored."""
     if not meta_path or not os.path.isfile(meta_path):
         return {}, []
-    meta = load_json(meta_path)
+    def read(path):   # an empty or cut file (a gh call that failed half-way) refuses the run, it does not stop the build
+        try:
+            got = load_json(path)
+        except (ValueError, OSError) as e:
+            raise Refused(f"{os.path.basename(path)} does not read as JSON ({e})") from None
+        if not isinstance(got, dict):
+            raise Refused(f"{os.path.basename(path)} is no JSON object")
+        return got
+    meta = read(meta_path)
     by_lane = {}
     for f in sorted(glob.glob(os.path.join(data_dir or "", "**", "*.json"), recursive=True)) if data_dir else []:
-        rec = load_json(f)
+        rec = read(f)
         if rec.get("schema") != SCHEMA or not str(rec.get("lane", "")).startswith("interop-"):
             continue
         if rec.get("sha") != meta.get("headSha") or rec.get("run_id") != meta.get("databaseId"):
@@ -796,6 +805,9 @@ def build_model(args):
             runner_source = {"own": False, "same": fmeta.get("headSha") == args.sha, "sha": fmeta.get("headSha", ""),
                              "id": fmeta.get("databaseId"), "date": fmeta.get("createdAt", ""), "url": fmeta.get("url", ""),
                              "event": fmeta.get("event", ""), "conclusion": fmeta.get("conclusion", ""),
+                             # newest: pages.yml passed over no newer weekly run (one without readable interop
+                             # records); only then does the page call it the newest
+                             "newest": fmeta.get("newest") is True,
                              # lanes with records of the run's interop jobs (a cancelled or expired one has none)
                              "lanes": len(frecs), "lanes_of": fmeta.get("interopJobs")
                              if isinstance(fmeta.get("interopJobs"), int) else None}
@@ -1014,12 +1026,14 @@ RESULT_MARK = {"succeeded": ("pass", "✓"), "failed": ("fail", "✗"), "unsuppo
 
 
 def runner_source_note(m, model):
-    """Which run the runner's cells are from, when it is not this commit's: the newest weekly run, its commit and date."""
+    """Which run the runner's cells are from, when it is not this commit's: a weekly run (the newest only when pages.yml
+    says so), its commit and date."""
     src = model.get("runner_source") or {}
     if not src or src.get("own"):
         return ""
     link = f'<a href="{esc(src.get("url", ""))}">{esc(m("prov.link", id=src.get("id")))}</a>' if src.get("url") else ""
-    key = "interop.fromWeeklySame" if src.get("same") else "interop.fromWeekly"
+    key = ("interop.fromWeeklySame" if src.get("same") else "interop.fromWeekly" if src.get("newest")
+           else "interop.fromWeeklyOlder")
     part = ""
     if isinstance(src.get("lanes_of"), int) and isinstance(src.get("lanes"), int) and src["lanes"] < src["lanes_of"]:
         part = " " + esc(m("interop.lanesOf", n=src["lanes"], total=src["lanes_of"]))
@@ -1719,8 +1733,9 @@ def main():
     b.add_argument("--snapshot-date", help="with --dir dev: the commit date shown in the snapshot banner")
     b.add_argument("--messages", default=os.path.join(HERE, "messages"))
     b.add_argument("--pairs", default=os.path.join(HERE, "engine-pairs.tsv"))
-    b.add_argument("--interop-meta", help="the newest weekly build.yml run with interop records (gh run view JSON): its "
-                   "cells are shown, labelled with its commit and date, when the commit's own run has none")
+    b.add_argument("--interop-meta", help="the newest weekly build.yml run with interop records (gh run view JSON, with "
+                   "newest: true when no newer run was passed over): its cells are shown, labelled with its commit and "
+                   "date, when the commit's own run has none")
     b.add_argument("--interop-data", help="that run's verify-interop-* records")
     k = sub.add_parser("keep")
     k.add_argument("--new", required=True)
