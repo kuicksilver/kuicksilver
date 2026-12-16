@@ -115,6 +115,9 @@ class ConnectionFuzzTest {
  *   to its active local address (the client's NAT maps back to the address the server went to, and a router sends them to that
  *   server address; before 0.3.0's fuzzer review the byte 3 meant 0), and for a byte of exactly 4: toggles losing the server's
  *   datagrams to the client's newest socket's address (one direction to one address broken; before, 4 meant 1); for a byte of
+ *   exactly 5 ([MIGRATE_SERVER_ADDRESS]): the client's datagrams reach another of the server's addresses on its one socket, the
+ *   first time [EndpointNet.SERVER_LOCAL_A], then by turns [EndpointNet.SERVER_LOCAL_B] and A again (before 0.3.0 final, 5 meant
+ *   2); for a byte of
  *   exactly 254 ([MIGRATE_STORM]): a copy of each client datagram queued towards the server, from a fresh address, goes ahead of
  *   it (an off-path observer racing it; before 0.3.0 final, 254 meant 2); [E_STRANGER] the
  *   server's latest datagram reaches the client from an address it never used; [E_PREFERRED_LOSS] toggles losing everything sent
