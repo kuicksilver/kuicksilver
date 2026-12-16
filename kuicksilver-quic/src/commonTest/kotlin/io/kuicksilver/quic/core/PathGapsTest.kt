@@ -119,8 +119,8 @@ class PathGapsTest {
 
     /**
      * RFC 9000 section 8.2.2: "An endpoint MUST NOT send more than one PATH_RESPONSE frame in response to one PATH_CHALLENGE frame"
-     * and sends it on the path the challenge arrived on: a queued response is taken by its own path only, and dropping the
-     * responses owed to one source drops every one of them.
+     * and sends it on the path the challenge arrived on: a queued response is taken by its own path only, and the responses owed from
+     * another local address are taken from that address only, once each.
      */
     @Test fun negative_pathResponsesStayWithTheirPath() {
         val ps = paths()
@@ -133,8 +133,14 @@ class PathGapsTest {
         val from = InetSocketAddress("10.0.9.9", 1)
         ps.queueResponse(3, a, from)
         ps.queueResponse(4, a, from)
-        ps.dropResponsesFrom(a, from)
-        assertEquals(-1, ps.nextStrayResponse(), "both responses owed to $from are gone")
+        assertNull(ps.takeResponseFor(a), "not from the path's own address")
+        assertNull(ps.takeResponseFrom(b, from), "nor by another path")
+        assertSame(a, ps.nextStrayPath())
+        assertEquals(3L, ps.takeResponseFrom(a, from))
+        assertEquals(4L, ps.takeResponseFrom(a, from))
+        assertNull(ps.takeResponseFrom(a, from))
+        assertNull(ps.nextStrayPath(), "both responses owed from $from are gone")
+        assertEquals(0, a.strayResponses)
         assertEquals(0, ps.responses)
     }
 

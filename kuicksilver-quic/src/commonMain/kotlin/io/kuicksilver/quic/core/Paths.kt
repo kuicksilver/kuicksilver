@@ -678,17 +678,6 @@ internal class Paths(
         return null
     }
 
-    /** The index of the first response owed from another local address than its path's ([responseFrom] set), or -1. */
-    fun nextStrayResponse(): Int = nextStrayPath()?.let { nextStrayResponseFor(it) } ?: -1
-
-    /** Drops the responses owed to [path] from [from]. */
-    fun dropResponsesFrom(
-        path: Path,
-        from: InetSocketAddress,
-    ) {
-        while (take(path, from) != null) {}
-    }
-
     /**
      * The next path owed a probe datagram of its own; the active path comes first when its PATH_CHALLENGE is pending, so the first
      * datagram on a rebound path is the probe and not a coalesced flight or a PMTU probe (RFC 9000 section 9.1). A path whose responses
