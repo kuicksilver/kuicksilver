@@ -644,6 +644,63 @@ class PathGapsTest {
         }
     }
 
+    /** As below, with no section 9.3.3 validation of k (a revert): the probe goes out at once, as k can send now. */
+    @Test fun negative_aProbeOfAPathLeftWhileItWaitedGoesOutWithTheMove() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = serverOf(p)
+            val k = waitingRevert(s, revalidating = false)
+            while (s.nextEvent() != null) { /* the revert's own events */ }
+            s.probePath(k.id, s.now)
+            val x = addValidated(s, k.socket, InetSocketAddress("10.0.0.9", 40009))
+            x.local = k.local
+            s.switchPath(x, io.kuicksilver.quic.PathChangeReason.ValidationFailed, challengeOld = false)
+            assertEquals(PathState.Validating, k.state, "the probe's validation started with the move")
+            assertEquals(TimeMark.NEVER, k.probeWaitsUntil)
+        }
+    }
+
+    /**
+     * The client moves away from the server's waiting active path k shortly before the wait of a probe of k would give up, and the
+     * section 9.3.3 re-validation of k is deferred (k's last challenge is less than a PTO old, section 8.2.1). k now sends with an
+     * ID of its own, so the probe follows that re-validation: it reports no NoSpareConnectionId while k can send, and the
+     * re-validation starts at its time.
+     */
+    @Test fun negative_aProbeOfAPathLeftWhileItWaitedFollowsItsDeferredRevalidation() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = serverOf(p)
+            val k = waitingRevert(s, revalidating = false)
+            while (s.nextEvent() != null) { /* the revert's own events */ }
+            s.probePath(k.id, s.now)
+            val deadline = k.probeWaitsUntil
+            assertTrue(deadline != TimeMark.NEVER, "the probe waits")
+            val pto = s.pto()
+            while (s.now < deadline - pto / 2) s.onTimeout(minOf(s.now + 20.milliseconds, deadline - pto / 2))
+            assertTrue(s.now - (deadline - s.validationTimeout()) > pto * 2, "the move comes more than 2 PTO after the probe")
+            val x = addValidated(s, k.socket, InetSocketAddress("10.0.0.9", 40009))
+            x.local = k.local
+            k.lastChallengeAt = s.now // a challenge of k less than a PTO ago: the re-validation is deferred
+            s.switchPath(x, io.kuicksilver.quic.PathChangeReason.PeerMigration, challengeOld = true)
+            assertFalse(k.waitsForPeerCid)
+            assertTrue(k.revalidateAt != TimeMark.NEVER, "deferred")
+            val events = ArrayList<io.kuicksilver.quic.ConnectionEvent>()
+            var started = TimeMark.NEVER
+            val end = s.now + 2.seconds
+            while (s.now < end) {
+                s.onTimeout(s.now + 10.milliseconds)
+                if (started == TimeMark.NEVER && k.state == PathState.Validating) started = s.now
+                events += generateSequence { s.nextEvent() }
+            }
+            val gaveUp =
+                events.filterIsInstance<io.kuicksilver.quic.ConnectionEvent.PathFailed>().filter {
+                    it.reason == io.kuicksilver.quic.PathFailureReason.NoSpareConnectionId
+                }
+            assertEquals(emptyList(), gaveUp, "events: $events")
+            assertTrue(started != TimeMark.NEVER, "the re-validation carries the probe")
+        }
+    }
+
     /**
      * Nothing goes to an address that waits for a peer ID, a PATH_CHALLENGE pending there included: it would carry the ID kept from
      * the path the connection left, linking the two (RFC 9000 section 9.5). The poll passes over the waiting active path in its probe

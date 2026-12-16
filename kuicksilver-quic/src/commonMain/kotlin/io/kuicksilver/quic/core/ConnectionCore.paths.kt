@@ -970,6 +970,11 @@ internal fun ConnectionCore.switchPath(
     loss.rttEpochFrom = p.rttEpoch
     // RFC 9000 section 9.3.3: probe the previous path too, against off-path forwarding
     if (challengeOld && old.state == PathState.Validated) revalidatePreviousPath(old)
+    // a probe [old] waited with can go out now that [old] sends with an ID of its own: at once, unless the section 9.3.3 validation
+    // is deferred (revalidatePreviousPath), which carries the probe (onRevalidateDue, or onProbeWaitOver if that comes first)
+    if (oldWaited && old.probeWaitsUntil != TimeMark.NEVER && old.revalidateAt == TimeMark.NEVER && old.state != PathState.Validating) {
+        startValidation(old)
+    }
     // RFC 9000 section 9.5: the new path keeps the unused ID it probed with (or takes one); the old path keeps its own while it is still probed, otherwise it is retired
     val held = p.peerCid?.takeIf { cids.isActive(it) }
     p.peerCid = null
@@ -1281,10 +1286,16 @@ private fun ConnectionCore.releasePeerCidWait(
  * An application probe of [p] that waited for a peer connection ID ([Path.probeWaitsUntil]) got none within the validation
  * timeout: only the probe gives up (`QuicPath.probe` returns false), with [PathFailureReason.NoSpareConnectionId] as a client's
  * does. The path is not failed: a server's active path that fails reverts or closes the connection, for an address nobody
- * found unreachable. A re-validation the revert postponed there ([Path.revalidateOnceSending]) still starts with the ID.
+ * found unreachable. A re-validation the revert postponed there ([Path.revalidateOnceSending]) still starts with the ID. A path
+ * that stopped waiting (the connection left it, [switchPath]) is validated now instead: it can send.
  */
 internal fun ConnectionCore.onProbeWaitOver(p: Path) {
     p.probeWaitsUntil = TimeMark.NEVER
+    if (!p.waitsForPeerCid) {
+        // the path stopped waiting (switchPath) and its validation is still deferred: the probe goes out now, as the path can send
+        if (p.state != PathState.Validating) startValidation(p)
+        return
+    }
     events += ConnectionEvent.PathFailed(p.id, PathFailureReason.NoSpareConnectionId)
 }
 

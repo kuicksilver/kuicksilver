@@ -244,7 +244,9 @@ internal class Path(
     /**
      * Server: the application probed the path while it waited for a peer connection ID (`probePath`). Its validation starts once
      * the path can send; if it still cannot at this time, one validation timeout after the probe, the probe gives up with
-     * [io.kuicksilver.quic.PathFailureReason.NoSpareConnectionId] and the path keeps its state. NEVER while no probe waits.
+     * [io.kuicksilver.quic.PathFailureReason.NoSpareConnectionId] and the path keeps its state. A path the connection left while
+     * it waited sends with an ID of its own: the probe then goes out with its section 9.3.3 validation, or at this time if that
+     * one is still deferred. NEVER while no probe waits.
      */
     var probeWaitsUntil: TimeMark = TimeMark.NEVER
 
