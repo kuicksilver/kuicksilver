@@ -7234,6 +7234,7 @@ kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.fuzz.CampaignTableTest.negative
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.fuzz.CommittedCorpusReplayTest.everyCommittedInputPasses
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.fuzz.ConnectionFuzzTest.connectionNull
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.fuzz.ConnectionFuzzTest.connectionTls
+kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.fuzz.ConnectionInvariantControlsTest.negative_aPathResponseKeptWithAnIdToSendItIsCaught
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.fuzz.ConnectionInvariantControlsTest.negative_aPathWithoutDplpmtudOnADfSocketIsCaught
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.fuzz.ConnectionInvariantControlsTest.negative_aPathWithoutEcnOnAMarkingSocketIsCaught
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.fuzz.ConnectionInvariantControlsTest.negative_aWindowRaisedByAnMtuUpdateIsCaught

@@ -444,6 +444,27 @@ internal object ConnectionPathSeeds {
                 .path(0, E_MIGRATE, one(2))
                 .run(10)
                 .build()
+        // the server's one socket has two addresses (E_MIGRATE's serverAddress): the client's new path opens at the first, with the
+        // server's datagrams to the client lost; its challenges then reach the second while the server has no spare ID of the client's
+        // (two at most, `small`), so their answers from there wait, and the challenges that reach the first again are answered at once
+        m["server-addresses"] =
+            b(ConnProgram.SMALL)
+                .bulk()
+                .run(10)
+                .path(0, E_MIGRATE, one(ConnProgram.MIGRATE_SERVER_ADDRESS))
+                .run(5)
+                .block(1)
+                .path(0, E_MIGRATE, one(0))
+                .run(5)
+                .path(0, E_MIGRATE, one(ConnProgram.MIGRATE_SERVER_ADDRESS))
+                .tick(3)
+                .run(5)
+                .path(0, E_MIGRATE, one(ConnProgram.MIGRATE_SERVER_ADDRESS))
+                .tick(3)
+                .run(5)
+                .block(1)
+                .run(20)
+                .build()
         // a migration socket the client moved to loses ECN marking, then DF, after it opened (E_CAPS's client-socket variant)
         m["client-socket-caps-lost"] =
             b(DF or ECN)

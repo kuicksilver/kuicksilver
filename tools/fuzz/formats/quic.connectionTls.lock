@@ -112,6 +112,7 @@ kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTe
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionTls/seed-path-revert-then-client-with-another-id	b75152e47e82f968	396317ccedf5da8a
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionTls/seed-path-revert-then-retire-prior-to	b45149154a3683e1	04f0d96611ff58db
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionTls/seed-path-revert-to-last-validated-address	af6106f28f335451	3df79885524e6912
+kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionTls/seed-path-server-addresses	ca92983c12d7efc4	9ec71153440da8b0
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionTls/seed-path-server-crash	a79949dd209c66e8	b15066fc9b9571d5
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionTls/seed-path-storm-blackout	80bf4bd3ac25bc90	e9aabc3da99d8ff7
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionTls/seed-path-stranger	71c87f042be3abd0	867b89ca5a3c94ae

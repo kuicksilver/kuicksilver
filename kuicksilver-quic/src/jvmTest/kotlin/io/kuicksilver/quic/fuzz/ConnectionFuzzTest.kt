@@ -218,6 +218,15 @@ internal object ConnProgram {
     const val MIGRATE_DROP_TO_NEW_SOCKET = 4
 
     /**
+     * The byte of [E_MIGRATE] that moves the client's datagrams to another of the server's addresses on its one socket (a wildcard
+     * socket with several, [EndpointNet.serverLocal]): from none told to [EndpointNet.SERVER_LOCAL_A], then between it and
+     * [EndpointNet.SERVER_LOCAL_B]. A challenge that reaches another address than its path's is answered from there (RFC 9000
+     * section 8.2.2). Before 0.3.0 final the byte meant closePath (no committed input's E_MIGRATE had it when it was given this
+     * meaning).
+     */
+    const val MIGRATE_SERVER_ADDRESS = 5
+
+    /**
      * The byte of [E_MIGRATE] for a migration storm: an off-path observer's copy of each of the client's datagrams queued towards the
      * server, from a fresh address each, reaches the server ahead of it (RFC 9000 section 21.1.3.2). Before 0.3.0 final the byte meant
      * closePath (254 modulo 3).
@@ -1150,6 +1159,7 @@ internal class ConnectionFuzz(
                 when (v) {
                     ConnProgram.MIGRATE_REDIRECT -> "redirect"
                     ConnProgram.MIGRATE_DROP_TO_NEW_SOCKET -> "dropToNewSocket toggle"
+                    ConnProgram.MIGRATE_SERVER_ADDRESS -> "serverAddress"
                     ConnProgram.MIGRATE_STORM -> "storm"
                     else -> listOf("addPath", "switchPath", "closePath")[v % 3]
                 }
@@ -1161,6 +1171,10 @@ internal class ConnectionFuzz(
         }
         if (v == ConnProgram.MIGRATE_STORM) {
             storm()
+            return
+        }
+        if (v == ConnProgram.MIGRATE_SERVER_ADDRESS) {
+            net.serverLocal = if (net.serverLocal == EndpointNet.SERVER_LOCAL_A) EndpointNet.SERVER_LOCAL_B else EndpointNet.SERVER_LOCAL_A
             return
         }
         if (v == ConnProgram.MIGRATE_DROP_TO_NEW_SOCKET) {

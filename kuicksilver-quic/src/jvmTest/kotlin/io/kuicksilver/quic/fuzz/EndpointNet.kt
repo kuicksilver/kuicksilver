@@ -138,7 +138,7 @@ internal class EndpointNet(
 
     var now: TimeMark = TimeMark(1_000_000_000L)
         private set
-    private val batch = PacketBatch(16)
+    private val batch = PacketBatch(BATCH)
     val preferredAddress: PreferredAddress? = if (preferred) PreferredAddress(PREFERRED, null) else null
 
     val server: EndpointCore =
@@ -308,6 +308,16 @@ internal class EndpointNet(
         server.remove(s)
     }
 
+    /**
+     * The server's own address the datagrams to [SERVER] reach, as a wildcard socket with several addresses reports it
+     * ([io.kuicksilver.quic.PacketBatch.localAddress]); null: the socket does not tell. Paths made while it is set take it as their
+     * local end, so a challenge that reaches the other one is owed an answer from there (ConnProgram.MIGRATE_SERVER_ADDRESS).
+     */
+    var serverLocal: InetSocketAddress? = null
+
+    /** The datagrams each connection's last poll of the current step put in its batch (the invariants' F10). */
+    val lastPollCount = java.util.IdentityHashMap<ConnectionCore, Int>()
+
     /** The preferred-address socket goes down (the endpoint runtime's `dropPreferred`). */
     fun preferredDown() {
         for (c in server.connections().toList()) c.preferredSocketDown()
@@ -352,8 +362,9 @@ internal class EndpointNet(
         observer.delivered(side, g)
         val ep = endpoint(side)
         val b = PacketBuffer.of(g.bytes)
+        val local = if (side == 1 && socket == PathId.Initial) serverLocal else null
         try {
-            ep.handleDatagram(b, g.bytes.size, g.from, g.ecn, now, socket, null)
+            ep.handleDatagram(b, g.bytes.size, g.from, g.ecn, now, socket, local)
         } finally {
             b.close()
         }
@@ -429,6 +440,7 @@ internal class EndpointNet(
     ): Int {
         batch.clear()
         val n = c.poll(batch, now)
+        lastPollCount[c] = n
         if (n > 0) observer.polled(side, c)
         for (i in 0 until n) {
             val bytes = batch.buffer(i).toByteArray(batch.length(i))
@@ -509,6 +521,7 @@ internal class EndpointNet(
      */
     fun step() {
         timedThisStep.clear()
+        lastPollCount.clear()
         for (ep in arrayOf(clientEp, server)) {
             for (c in ep.connections().toList()) {
                 if (c.nextTimeoutOrNever() <= now) {
@@ -585,6 +598,13 @@ internal class EndpointNet(
         val CLIENT = InetSocketAddress("10.0.0.1", 40000)
         val SERVER = InetSocketAddress("10.0.0.2", 443)
         val PREFERRED = InetSocketAddress("10.0.0.3", 4433)
+
+        /** The server's addresses on its one socket ([serverLocal]); the client sees both as [SERVER]. */
+        val SERVER_LOCAL_A = InetSocketAddress("192.0.2.10", 443)
+        val SERVER_LOCAL_B = InetSocketAddress("192.0.2.11", 443)
+
+        /** The datagrams a poll may put in the batch. */
+        const val BATCH = 16
 
         /** A server address the client never dialled nor was offered. */
         val STRANGER = InetSocketAddress("10.0.0.9", 443)

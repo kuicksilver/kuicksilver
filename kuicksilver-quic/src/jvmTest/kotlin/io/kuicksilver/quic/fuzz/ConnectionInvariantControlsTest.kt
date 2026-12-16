@@ -6,6 +6,7 @@ import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.quic.CongestionController
 import io.kuicksilver.quic.Cubic
 import io.kuicksilver.quic.NullCryptoProvider
+import io.kuicksilver.quic.core.hasDcidForTest
 import io.kuicksilver.quic.fuzz.ConnProgram.DF
 import io.kuicksilver.quic.fuzz.ConnProgram.ECN
 import io.kuicksilver.quic.fuzz.ConnProgram.E_ECN_PATH
@@ -43,6 +44,18 @@ class ConnectionInvariantControlsTest {
             .app(0, 0, num(5000), byteArrayOf(1))
             .steps(10)
             .build()
+
+    @Test fun negative_aPathResponseKeptWithAnIdToSendItIsCaught() {
+        // F10: a response owed on the server's old path after the client moved, put in the queue after the poll as one a poll had
+        // passed over would be, though the path holds a peer ID and its address is validated
+        caught(ConnectionPathSeeds.programs.getValue("client-migration"), "after its poll, with an ID to send them") { net ->
+            val s = net.serverCore ?: return@caught
+            val p =
+                s.paths.all.firstOrNull { it !== s.paths.active && it.amplification.validated && s.hasDcidForTest(it) }
+                    ?: return@caught
+            if (p.ownResponses == 0) s.paths.queueResponse(1L, p, null)
+        }
+    }
 
     @Test fun negative_anMtuAboveWhatThePathDeliveredIsCaught() {
         // no DF: nothing above 1200 bytes ever crosses, so a raised MTU is one the network never confirmed

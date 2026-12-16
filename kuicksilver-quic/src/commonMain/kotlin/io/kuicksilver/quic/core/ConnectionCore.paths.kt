@@ -1035,6 +1035,11 @@ internal fun ConnectionCore.dcidFor(p: Path): ConnectionId? {
     }
 }
 
+/** Whether [dcidFor] would find a peer ID for [p], taking none (the connection fuzzer's check that owed responses leave, F10). */
+internal fun ConnectionCore.hasDcidForTest(p: Path): Boolean =
+    p === paths.active || remoteCid.length == 0 || p.handshakeCandidate || p.peerCid?.let { cids.isActive(it) } == true ||
+        cids.hasSparePeer() || mayKeepCurrentId(p, paths.active)
+
 /** Fresh unpredictable data for the PATH_CHALLENGE about to go out on [p] (RFC 9000 sections 8.2.1 and 13.3). */
 internal fun ConnectionCore.newChallengeData(p: Path): Long {
     var d = random.nextLong()

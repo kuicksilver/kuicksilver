@@ -20,6 +20,7 @@ import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.TransportError
 import io.kuicksilver.quic.VersionProfile
 import io.kuicksilver.quic.core.Path
+import io.kuicksilver.quic.core.hasDcidForTest
 import io.kuicksilver.quic.wire.FrameDecoder
 import io.kuicksilver.quic.wire.PacketHeaderCodec
 import io.kuicksilver.quic.wire.PacketHeaderView
@@ -749,6 +750,7 @@ internal class ConnectionInvariants(
             for ((cid, t) in c.cids.peerTokensForTest()) if (t != null) seenTokens[side].getOrPut(hex(cid.toByteArray())) { t }
             pathRules(side, c)
             boundRules(side, c)
+            responseRules(side, c)
             ecnCounts(side, c)
         }
         clientRules(net.client)
@@ -783,7 +785,8 @@ internal class ConnectionInvariants(
      * glitch token, checked when it happens and again once the endpoint handled the datagram of a refused 1-RTT packet ([handled]:
      * nothing follows a short header in its datagram, so the rest of the handling is that of the packet; timers run after); F8 every
      * path made by the gate had its first sight (`Path.opened`) by the end of the round; F9 no two paths hold one peer address on one
-     * socket (packets find their path by both). F7 is `recoveryViolationForTest`, checked every round by the harness.
+     * socket (packets find their path by both). F7 is `recoveryViolationForTest`, checked every round by the harness; F10, that owed
+     * PATH_RESPONSEs leave once they can, is [responseRules].
      */
     private fun boundRules(
         side: Int,
@@ -884,6 +887,39 @@ internal class ConnectionInvariants(
                     "${name(
                         side,
                     )} path ${p.id.value} validated ECN though no marked datagram of it arrived marked (RFC 9000 section 13.4.2.1)",
+                )
+            }
+        }
+    }
+
+    /**
+     * F10: after the round's poll, a PATH_RESPONSE stays queued only while it cannot be sent (RFC 9000 section 8.2.2: "MUST respond",
+     * "MUST NOT delay transmission ... unless constrained by congestion control"): one owed from the path's own address waits for a
+     * peer connection ID it may use there (section 9.5; `hasDcidForTest`: `dcidFor` taking none), one owed from another address of
+     * ours for a spare ID and room to retire it, and either for anti-amplification budget (section 8.1: under 64 bytes left).
+     * Judged when the poll left room in its batch and the connection sends 1-RTT and is not closing; the active path's own
+     * responses ride its regular datagrams, which congestion control may hold, and are not judged here.
+     */
+    private fun responseRules(
+        side: Int,
+        c: ConnectionCore,
+    ) {
+        val n = net.lastPollCount[c] ?: return
+        if (n >= EndpointNet.BATCH || c.writeKeys[3] == null || c.closeFrame != null) return
+        val st = c.state
+        if (st == ConnectionState.Closing || st == ConnectionState.Draining || st == ConnectionState.Closed) return
+        for (p in c.paths.all) {
+            if (!p.amplification.validated && p.amplification.budget() < 64) continue
+            if (p.strayResponses > 0 && c.cids.canRetireOneMore() && c.cids.hasSparePeer()) {
+                fail(
+                    "${name(side)} kept ${p.strayResponses} PATH_RESPONSEs to ${p.remote} from another address of ours after its poll, " +
+                        "with a spare ID and room to retire it (RFC 9000 section 8.2.2)",
+                )
+            }
+            if (p !== c.paths.active && p.ownResponses > 0 && c.hasDcidForTest(p)) {
+                fail(
+                    "${name(side)} kept ${p.ownResponses} PATH_RESPONSEs to ${p.remote} after its poll, with an ID to send them " +
+                        "(RFC 9000 section 8.2.2)",
                 )
             }
         }
