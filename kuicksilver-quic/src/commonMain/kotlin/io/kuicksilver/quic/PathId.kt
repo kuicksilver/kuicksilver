@@ -71,7 +71,10 @@ internal val PREFERRED_SOCKET: PathId = PathId(-1)
 /** Why a path failed validation ([ConnectionEvent.PathFailed], [PathEvent.Failed], [PathValidationException]). */
 @ExperimentalKuicksilverApi
 public enum class PathFailureReason {
-    /** No PATH_RESPONSE within the validation timeout of the last PATH_CHALLENGE period (RFC 9000 section 8.2.4). */
+    /**
+     * No PATH_RESPONSE within the validation timeout from the validation's first PATH_CHALLENGE (RFC 9000 section 8.2.4: three times
+     * the larger of the current PTO and a new path's).
+     */
     ValidationTimeout,
 
     /**

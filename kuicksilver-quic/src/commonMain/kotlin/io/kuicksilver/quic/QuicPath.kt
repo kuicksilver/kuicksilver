@@ -67,8 +67,10 @@ public sealed interface PathEvent {
     ) : PathEvent
 
     /**
-     * [path][PathEvent.Failed.path] never answered within the validation timeout, 3 x the larger of both PTOs (RFC 9000 section 8.2.4), or [reason][PathEvent.Failed.reason] says
-     * why it could not be probed.
+     * [path][PathEvent.Failed.path] never answered within the validation timeout from its first PATH_CHALLENGE, 3 x the larger of both
+     * PTOs (RFC 9000 section 8.2.4), or [reason][PathEvent.Failed.reason] says why it could not be probed: no connection ID to send
+     * with ([PathFailureReason.NoSpareConnectionId]), or, on a server, an address that sent too little for any PATH_CHALLENGE
+     * ([PathFailureReason.AntiAmplificationLimit]).
      */
     public class Failed
         internal constructor(
