@@ -328,6 +328,19 @@ internal class Path(
         val hv = handshakeValidated
         handshakeValidated = other.handshakeValidated
         other.handshakeValidated = hv
+        swapChallengesWith(other)
+        val revalidate = revalidateAt
+        revalidateAt = other.revalidateAt
+        other.revalidateAt = revalidate
+    }
+
+    /**
+     * Exchanges with [other] the validation in flight: the challenges sent (a PATH_RESPONSE to any of them validates the address
+     * they went to, RFC 9000 section 8.2.3), their schedule and pace (section 8.2.1, [lastChallengeAt] included) and the deadline
+     * with what it follows (section 8.2.4). Part of [swapAddressWith]; on its own when a fresh path takes an address with its
+     * validation (`ConnectionCore.openHandshakeCandidate`).
+     */
+    fun swapChallengesWith(other: Path) {
         val c = challenge
         challenge = other.challenge
         other.challenge = c
@@ -363,9 +376,6 @@ internal class Path(
         val firstVt = firstValidationTimeout
         firstValidationTimeout = other.firstValidationTimeout
         other.firstValidationTimeout = firstVt
-        val revalidate = revalidateAt
-        revalidateAt = other.revalidateAt
-        other.revalidateAt = revalidate
     }
 
     override fun toString(): String = "Path(${id.value}, $remote, $state)"

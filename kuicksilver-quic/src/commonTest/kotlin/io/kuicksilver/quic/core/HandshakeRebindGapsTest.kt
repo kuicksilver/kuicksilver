@@ -687,10 +687,40 @@ class HandshakeRebindGapsTest {
             s.handshakePacketFrom(other, 100)
             val k = assertNotNull(s.handshakeCandidate)
             assertTrue(a.isRemote(other))
-            if (k.state == PathState.Validating) {
-                assertTrue(k.challengeDeadline != io.kuicksilver.quic.TimeMark.NEVER, "a validating candidate with no deadline")
-                assertTrue(k.challengePending || k.nextChallengeAt != io.kuicksilver.quic.TimeMark.NEVER, "and no challenge to come")
-            }
+            assertEquals(PathState.Validating, k.state)
+            assertTrue(k.challengeDeadline != io.kuicksilver.quic.TimeMark.NEVER, "a validating candidate with no deadline")
+            assertTrue(k.challengePending || k.nextChallengeAt != io.kuicksilver.quic.TimeMark.NEVER, "and no challenge to come")
+        }
+    }
+
+    /**
+     * As above, with a PATH_CHALLENGE already sent to the address the active path leaves: the validation under way goes on with the
+     * candidate that takes the address, its challenges included, so a PATH_RESPONSE to that challenge validates the address it was
+     * sent to (RFC 9000 section 8.2.3). Its next challenge there keeps the section 8.2.1 gap from that one.
+     */
+    @Test fun negative_aChallengeInFlightToTheAddressLeftStillValidatesIt() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = midHandshake(p)
+            val a = s.paths.active
+            a.amplification.validated = true
+            s.startValidation(a)
+            val d = s.newChallengeData(a)
+            a.challengePending = false // sent, as the packet builder marks it
+            val sentAt = s.now
+            val old = a.remote
+            s.handshakePacketFrom(other, 100)
+            val k = assertNotNull(s.handshakeCandidate)
+            assertTrue(k.isRemote(old))
+            assertEquals(PathState.Validating, k.state)
+            assertTrue(k.answers(d), "the challenge sent to $old goes with that address")
+            assertFalse(a.answers(d), "the active path, now at $other, does not answer for $old")
+            assertEquals(sentAt, k.lastChallengeAt)
+            assertFalse(k.challengePending, "the next challenge there waits for the gap")
+            s.onTimeout(k.nextChallengeAt) // the repeat timer: the gap is checked with the PTO of now
+            if (k.challengePending) assertTrue(s.now - sentAt >= s.pto(), "a repeat ${s.now - sentAt} after the challenge, PTO ${s.pto()}")
+            s.onPathResponse(d)
+            assertEquals(PathState.Validated, k.state, "the answer validates the address it was sent to")
         }
     }
 

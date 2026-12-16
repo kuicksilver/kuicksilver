@@ -2134,19 +2134,18 @@ private fun ConnectionCore.openHandshakeCandidate(
     k.amplification.restore(p.amplification.received, p.amplification.sent, p.amplification.validated)
     k.state = p.state
     k.validatedAt = p.validatedAt
-    // section 8.2.1 spaces PATH_CHALLENGEs per address: the last one's time goes with its address, as in
-    // [swapWithHandshakeCandidate], so the new address gets its first challenge at once and the one left keeps its gap
-    k.lastChallengeAt = p.lastChallengeAt
-    p.lastChallengeAt = TimeMark.NEVER
+    // the validation in flight goes with its address, as in [swapWithHandshakeCandidate]: a PATH_RESPONSE to a challenge sent there
+    // validates it (section 8.2.3), and section 8.2.1 spaces challenges per address, so the new address gets its first challenge at
+    // once and the one left keeps its gap; the active path is left with the fresh path's nothing
+    k.swapChallengesWith(p)
     handshakeCandidate = k
     challengeLeftAddress(k)
 }
 
 /**
  * The candidate [k] holds the address the active path just left: a validated one is validated again (section 9.3.3, as [switchPath]
- * does for a validated previous path), a validation under way goes on. A fresh candidate ([openHandshakeCandidate]) copies only the
- * Validating state, not the challenges, deadline or timers, which stay with the active path: its validation starts over there, or no
- * timer would ever end it (section 8.2.4). An address nothing was validated on stays as it is until the active path returns there:
+ * does for a validated previous path), a validation under way goes on, with its challenges, deadline and timers ([Path.swapChallengesWith]).
+ * A Validating candidate with no deadline would be one no timer ends (section 8.2.4): its validation starts over. An address nothing was validated on stays as it is until the active path returns there:
  * the client could not read a 1-RTT PATH_CHALLENGE there anyway (no ServerHello reached it), and challenging every address a copied
  * datagram came from would only spend budget.
  */
