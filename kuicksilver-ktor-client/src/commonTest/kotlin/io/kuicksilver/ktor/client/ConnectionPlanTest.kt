@@ -135,11 +135,15 @@ class ConnectionPlanTest {
             val viaRecord: Boolean? = null,
         ) : Outcome()
 
-        /** Failed with a [type] somewhere in its causes, whose text has [text] and, with [withCause], a cause of its own. */
+        /**
+         * Failed with a [type] somewhere in its causes (the failure itself with [outer]), whose text has [text] and, with
+         * [withCause], a cause of its own.
+         */
         data class Fails(
             val type: kotlin.reflect.KClass<out Throwable>,
             val text: String? = null,
             val withCause: Boolean = false,
+            val outer: Boolean = false,
         ) : Outcome()
     }
 
@@ -480,7 +484,8 @@ class ConnectionPlanTest {
                 "T2 WebTransport, reliant, three dead endpoints: ConnectTimeoutException after 2 x connectTimeout (rv-plat9 m3)",
                 Http3Discovery.Auto,
                 listOf(Endpoint("ep1.test", Ep.Dead), Endpoint("ep2.test", Ep.Dead), Endpoint("ep3.test", Ep.Dead)),
-                listOf(Outcome.Fails(io.ktor.client.network.sockets.ConnectTimeoutException::class, withCause = true)),
+                // the failure itself, not an IOException with the timeout somewhere in its causes (rv-plat11 n3)
+                listOf(Outcome.Fails(io.ktor.client.network.sockets.ConnectTimeoutException::class, withCause = true, outer = true)),
                 call = Call.WebTransport,
                 ech = true,
                 connectTimeout = 1500.milliseconds,
@@ -929,7 +934,7 @@ class ConnectionPlanTest {
             is Outcome.Fails -> {
                 val e = r.failure ?: throw AssertionError("$at was served over ${r.protocol}, expected a failure")
                 val match =
-                    generateSequence(e) { it.cause }.firstOrNull {
+                    (if (want.outer) sequenceOf(e) else generateSequence(e) { it.cause }).firstOrNull {
                         want.type.isInstance(it) &&
                             (want.text == null || want.text in "${it.message}") &&
                             (!want.withCause || it.cause != null)
