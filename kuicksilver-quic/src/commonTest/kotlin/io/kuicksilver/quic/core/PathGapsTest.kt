@@ -716,6 +716,31 @@ class PathGapsTest {
     }
 
     /**
+     * RFC 9000 section 8.2.4: a repeat that a late poll sends after the validation's deadline (its challenge pending since before,
+     * the timer not run yet) does not move that past deadline, even with a larger PTO: the validation has ended, and the next timer
+     * fails it.
+     */
+    @Test fun negative_aRepeatSentPastTheDeadlineLeavesTheDeadlinePast() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = serverOf(p)
+            val a = s.paths.active
+            val cc = s.config.congestionController()
+            val k = s.paths.add(a.socket, InetSocketAddress("10.0.0.7", 40007), cc, s.config.newPathInitialRtt, evict = false)!!
+            k.local = a.local
+            k.amplification.validated = true
+            s.startValidation(k)
+            s.newChallengeData(k) // the first challenge
+            s.onTimeout(s.now + 100.milliseconds)
+            val past = s.now - 1.milliseconds
+            k.challengeDeadline = past
+            a.rtt.onSample(2.seconds, kotlin.time.Duration.ZERO, true, 25.milliseconds) // a larger PTO, and timeout, than at the first
+            s.newChallengeData(k) // a repeat a late poll sends
+            assertEquals(past, k.challengeDeadline)
+        }
+    }
+
+    /**
      * A validation's first PATH_CHALLENGE leaves later than the validation started (no poll came sooner): its repeat waits a PTO
      * from that challenge, not from the start (RFC 9000 section 8.2.1, "SHOULD NOT probe a new path with packets containing a
      * PATH_CHALLENGE frame more frequently than it would send an Initial packet").

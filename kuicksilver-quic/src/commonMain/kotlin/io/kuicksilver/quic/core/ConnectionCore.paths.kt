@@ -1168,7 +1168,8 @@ internal fun ConnectionCore.newChallengeData(p: Path): Long {
         p.nextChallengeAt = now + nextChallengeDelay(p)
         return d
     }
-    if (p.state == PathState.Validating) extendForCurrentPto(p)
+    // a repeat a late poll sends after the deadline (pending since before, the timer not run yet) leaves that deadline past
+    if (p.state == PathState.Validating && p.challengeDeadline > now) extendForCurrentPto(p)
     p.onChallengeSent(d)
     p.lastChallengeAt = now
     // a repeat sent later than its timer (no poll sooner) must not bring the next one within a PTO of it (section 8.2.1: no more
