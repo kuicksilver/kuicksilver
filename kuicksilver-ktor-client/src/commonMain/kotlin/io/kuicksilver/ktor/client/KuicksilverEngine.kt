@@ -1765,7 +1765,15 @@ internal class KuicksilverEngine(
         var decided: List<Boolean?>? = null
         withTimeoutOrNull(config.connectTimeout) {
             coroutineScope {
-                val query = async { records.upgradesToHttps(https.host, https.port, supportedAlpn(webSocket = false), echFromRecords) }
+                val query =
+                    async {
+                        records.upgradesToHttps(
+                            https.host,
+                            https.port,
+                            supportedAlpn(webSocket = false, quic = config.http3.enabled),
+                            echFromRecords,
+                        )
+                    }
                 val addresses = records.background { lookupQuietly(dns, url.host, url.port) }
                 select {
                     query.onJoin {}
@@ -1858,7 +1866,7 @@ internal class KuicksilverEngine(
     ): HttpResponseData {
         val url = data.url
         val dns = config.newRequestDns(events.dnsObserver(data))
-        val supported = supportedAlpn(webSocket, tcp = tcp)
+        val supported = supportedAlpn(webSocket, quic = quic, tcp = tcp)
         val secure = config.network.httpsRecords.isSecure()
         val altAuthority = alt?.let { (it.host ?: url.host) to it.port }
         val (origin, altResolution) = awaitResolutions(records, url, dns, supported, secure, altAuthority, echFromRecords)
@@ -2176,11 +2184,15 @@ internal class KuicksilverEngine(
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
     private fun supportedAlpn(
         webSocket: Boolean,
-        // false: QUIC alone (H3Only, WebTransport): only h3, so the RFC 9460 section 8 rule ignores the records it cannot use
+        // false: TCP alone (HTTP/3 off or switched off): no h3. Section 8: a record is compatible only if a connection to it
+        // is possible, so one this request cannot use is ignored, and SVCB reliance (RFC 9848 section 5.1) is judged
+        // over the records it can
+        quic: Boolean = true,
+        // false: QUIC alone (H3Only, WebTransport): only h3
         tcp: Boolean = true,
     ): Set<String> =
         buildSet {
-            add("h3")
+            if (quic) add("h3")
             if (tcp) {
                 add(HTTPS_DEFAULT_ALPN)
                 if (config.http2.enabled && !webSocket) add("h2")

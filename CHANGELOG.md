@@ -611,6 +611,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   origin; `H3Only` and WebTransport try the endpoints with `h3` over QUIC and then the origin; an origin whose every
   endpoint has `ech` is never reached without it (section 5.1). Before, these modes asked for no records and sent the
   origin's name in clear SNI.
+- Ktor client: with `network { httpsRecords }` and HTTP/3 off (`http3 { enabled = false }` or the kill switch), an HTTPS
+  record whose every ALPN needs QUIC is ignored, as RFC 9460 section 8 has it for a record no connection can be made to:
+  it no longer makes the request SVCB-optional (an origin whose only usable endpoints have `ech` is no longer reached
+  without ECH, RFC 9848 section 5.1) nor fails a request that has no usable record (it goes to the origin, section 3),
+  and it no longer turns an `http://` request into a redirect to `https://` (section 9.5).
 
 ## [0.3.0-rc1] - 2026-12-08
 

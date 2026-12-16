@@ -161,6 +161,24 @@ class ClientHttpsUpgradeTest {
             }
         }
 
+    /**
+     * Section 8: with `http3 { enabled = false }` a record whose every ALPN needs QUIC cannot be connected to, so it is
+     * incompatible and triggers no redirect. Before, `h3` counted as usable while HTTP/3 was off.
+     */
+    @Test fun negative_aQuicOnlyRecordDoesNotRedirectWithHttp3Off() =
+        clientTest {
+            val (plain, port) = testServer(plain = true) { routing { get("/") { call.respondText("plain") } } }
+            try {
+                val name = "_$port._https.server.test"
+                val records = mapOf(name to listOf(rec(name, 1, ".", "h3", noDefaultAlpn = true)))
+                client(records, more = { http3 { enabled = false } }).use { c ->
+                    assertEquals("plain", c.get("http://server.test:$port/").bodyAsText())
+                }
+            } finally {
+                plain.stopSuspend(0, 0)
+            }
+        }
+
     @Test fun aliasToDotDoesNotRedirect() =
         clientTest {
             // section 12: an AliasMode "." is ignored

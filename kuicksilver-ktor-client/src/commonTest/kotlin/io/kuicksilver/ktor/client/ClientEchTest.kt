@@ -694,6 +694,51 @@ class ClientEchTest {
         }
 
     /**
+     * RFC 9460 section 8 over TCP alone: a record whose every ALPN needs QUIC is incompatible and ignored, so it neither
+     * makes a request SVCB-optional nor SVCB-reliant (RFC 9848 section 5.1, RFC 9460 section 3 steps 4 and 5). With an
+     * `h3`-only record without `ech` beside a TCP record with `ech`, the request is SVCB-reliant and never reaches the
+     * origin without ECH; with `h3`-only records alone, SVCB resolution failed and the request goes to the origin. Before,
+     * `h3` counted as usable over TCP alone: the first case reached the origin without ECH, the second failed.
+     */
+    @Test fun negative_overTcpAloneQuicOnlyRecordsAreIgnored() =
+        clientTest {
+            val names = Names()
+            val (server, port) = echServer(null, names)
+            try {
+                val name = "_$port._https.server.test"
+                val resolver: suspend (String, Int) -> List<TcpAddress> = { h, p -> if (h == "gone.test") emptyList() else loopback(h, p) }
+                val offs: List<Pair<String, KuicksilverEngineConfig.() -> Unit>> =
+                    listOf(
+                        "kill switch" to { http3 { allowed = { false } } },
+                        "HTTP/3 off" to { http3 { enabled = false } },
+                    )
+                for ((off, more) in offs) {
+                    fun client(vararg rs: SvcbRecord) =
+                        testClient(Http3Discovery.Auto, engine = {
+                            resolverForTest = resolver
+                            connectTimeout = 20.seconds
+                            network { httpsRecords = HttpsRecordsForTest { n -> if (n == name) rs.toList() else emptyList() } }
+                            more()
+                        })
+                    // reliant: the only compatible record has ech
+                    client(
+                        record(name, "gone.test", "h3", ech = null, noDefaultAlpn = true),
+                        record(name, "gone.test", "h2", ech = listA.bytes),
+                    ).use { c -> assertFailsWith<Throwable>(off) { c.get("https://server.test:$port/") } }
+                    assertEquals(emptyList(), names.all(), "$off: an SVCB-reliant request reached the origin without ECH")
+                    // optional: no compatible record, so the origin as without records
+                    client(record(name, "gone.test", "h3", ech = listA.bytes, noDefaultAlpn = true)).use { c ->
+                        assertEquals("ok", c.get("https://server.test:$port/").bodyAsText(), off)
+                    }
+                    assertEquals(listOf<String?>("server.test"), names.all(), "$off: the origin was not reached")
+                    names.clear()
+                }
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    /**
      * RFC 9848 sections 5.1 and 5.3 in the modes that connect to the origin at once: `Preferred`, `http3 { hints }` and
      * `H3Only` resolve the origin's HTTPS records before any ClientHello, as `Auto` does, and an SVCB-reliant request
      * (every endpoint has `ech`) never reaches the origin without ECH. Before, these modes asked for no records and sent
