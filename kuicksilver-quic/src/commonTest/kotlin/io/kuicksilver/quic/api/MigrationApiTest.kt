@@ -29,6 +29,7 @@ import io.kuicksilver.quic.runtime.ConnectionRuntime
 import io.kuicksilver.tls.KslQuicCrypto
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
@@ -474,6 +475,110 @@ class MigrationApiTest {
                         assertEquals(PathState.Validated, core, "$side core")
                         assertEquals(PathState.Validated, path.state.value, "$side QuicPath.state")
                     }
+                    c.close()
+                    s.close()
+                }
+            }
+        }
+
+    /** The server's budget of new paths is not what the two tests below are about: it refuses none of their addresses. */
+    private val noBudget = quicConfig { limits = io.kuicksilver.quic.QuicLimits(newPathBurst = 16) }
+
+    /** Every path event of [s] from now on, none missed (unconfined: the collector subscribes before this returns). */
+    private fun kotlinx.coroutines.CoroutineScope.eventsOf(s: QuicConnection): Pair<Channel<PathEvent>, kotlinx.coroutines.Job> {
+        val events = Channel<PathEvent>(Channel.UNLIMITED)
+        return events to launch(kotlinx.coroutines.Dispatchers.Unconfined) { s.pathEvents.collect { events.trySend(it) } }
+    }
+
+    /** The next event of [events] that [match]es, the others skipped. */
+    private suspend fun next(
+        events: Channel<PathEvent>,
+        match: (PathEvent) -> Boolean,
+    ): PathEvent =
+        withTimeout(10.seconds) {
+            var e = events.receive()
+            while (!match(e)) e = events.receive()
+            e
+        }
+
+    /**
+     * A client move as the server sees it: its PathChanged, then the end of its section 9.3.3 validation of the path left
+     * (answered, as the client keeps that path open). Returns the server's path left and the one moved to.
+     */
+    private suspend fun move(
+        c: QuicConnection,
+        events: Channel<PathEvent>,
+        to: InetSocketAddress,
+        net: io.kuicksilver.quic.MemoryNetwork,
+    ): Pair<io.kuicksilver.quic.QuicPath, io.kuicksilver.quic.QuicPath> {
+        c.migrate(net.open(to))
+        val changed = next(events) { it is PathEvent.Changed } as PathEvent.Changed
+        next(events) { (it is PathEvent.Validated && it.path === changed.old) || (it is PathEvent.Failed && it.path === changed.old) }
+        return changed.old to changed.new
+    }
+
+    /**
+     * A peer migration right after the previous one: the server re-validates the path the client left (RFC 9000 section 9.3.3),
+     * its challenge deferred to a PTO after the one that validated it (section 8.2.1), so the core starts it with no path event.
+     * The server's `QuicPath.state` of that path goes Validated, Validating, Validated, as the core's does.
+     */
+    @Test fun aServersPreviousPathShowsItsRevalidationAfterAPeerMigration() =
+        runBlocking {
+            ApiPair.open(serverQuic = noBudget).use { p ->
+                withTimeout(30.seconds) {
+                    val (c, s) = p.connect()
+                    val (events, watchEvents) = eventsOf(s)
+                    val (_, a) = move(c, events, InetSocketAddress("10.0.2.1", 2001), p.net)
+                    withTimeout(10.seconds) { a.state.first { it == PathState.Validated } }
+                    val states = Channel<PathState>(Channel.UNLIMITED)
+                    // unconfined: every value the loop sets reaches the channel, none conflated away
+                    val watch = launch(kotlinx.coroutines.Dispatchers.Unconfined) { a.state.collect { states.trySend(it) } }
+                    val (left, _) = move(c, events, InetSocketAddress("10.0.2.2", 2002), p.net)
+                    assertTrue(left === a)
+                    watch.cancel()
+                    watchEvents.cancel()
+                    val seen = generateSequence { states.tryReceive().getOrNull() }.toList()
+                    assertEquals(PathState.Validated, a.state.value, "states: $seen")
+                    val i = seen.indexOf(PathState.Validating)
+                    assertTrue(i > 0 && seen[i - 1] == PathState.Validated && seen.drop(i).contains(PathState.Validated), "states: $seen")
+                    assertTrue(echo(c, s, 4 shl 10))
+                    c.close()
+                    s.close()
+                }
+            }
+        }
+
+    /**
+     * A client probe from a fifth address (no move) makes the server's core drop the oldest of its four paths to make room, with no
+     * path event. The server's runtime of that path is closed in the same drain: when the next path event comes (the server's
+     * validation of the fifth address), it is closed already, and the runtimes number four, not five.
+     */
+    @Test fun aServerPathDroppedForAFifthAddressClosesItsRuntimeBeforeTheNextEvent() =
+        runBlocking {
+            ApiPair.open(serverQuic = noBudget).use { p ->
+                withTimeout(40.seconds) {
+                    val (c, s) = p.connect()
+                    val rt = s as ConnectionRuntime
+                    val first = s.paths.single()
+                    val (events, watchEvents) = eventsOf(s)
+                    for (i in 1..3) move(c, events, InetSocketAddress("10.0.3.$i", 3000 + i), p.net)
+                    watchEvents.cancel()
+                    assertEquals(4, rt.pathCountForTest, "a runtime for each of the server's four paths")
+                    val initial = c.paths.first { it.id == io.kuicksilver.quic.PathId.Initial }
+                    initial.close() // room for a fifth path on the client
+                    withTimeout(5.seconds) { initial.state.first { it == PathState.Closed } }
+                    val atEvent = kotlinx.coroutines.CompletableDeferred<Pair<PathState, Int>>()
+                    // unconfined: the collector runs as the loop emits the event, so it sees the runtimes as they were then
+                    val watch =
+                        launch(kotlinx.coroutines.Dispatchers.Unconfined) {
+                            s.pathEvents.collect { atEvent.complete(first.state.value to rt.pathCountForTest) }
+                        }
+                    assertTrue(c.addPath(p.net.open(InetSocketAddress("10.0.3.9", 3009))).probe(), "the server answers the fifth address")
+                    val (state, count) = withTimeout(10.seconds) { atEvent.await() }
+                    watch.cancel()
+                    assertEquals(PathState.Closed, state, "the dropped path's runtime is closed before the next path event")
+                    assertEquals(4, count, "the runtimes at that event")
+                    assertTrue(echo(c, s, 4 shl 10))
                     c.close()
                     s.close()
                 }

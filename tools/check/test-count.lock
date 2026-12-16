@@ -5130,6 +5130,8 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.FinalSizeTest.receivedOf
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.FinalSizeTest.resetAtGivesBothSidesTheSameFinalSize
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.FinalSizeTest.resetGivesBothSidesTheSameFinalSize
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.FinalSizeTest.stopSendingStillTellsTheReceiverTheFinalSize
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.MigrationApiTest.aServerPathDroppedForAFifthAddressClosesItsRuntimeBeforeTheNextEvent
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.MigrationApiTest.aServersPreviousPathShowsItsRevalidationAfterAPeerMigration
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.MigrationApiTest.addPathBeyondFourThrows
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.MigrationApiTest.addPathThatFailsClosesTheCallersSocket
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.MigrationApiTest.allPathsFailedClosesNoViablePath
