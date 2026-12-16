@@ -58,6 +58,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
@@ -1930,23 +1931,28 @@ internal class KuicksilverEngine(
         fun echOf(e: HttpsEndpoint?): EchRoute? = echRoutes.of(e)
         var misdirected = false
         var lastFailure: Throwable? = null
+        var tried = 0
         for (a in attempts) {
             if (misdirected && a.altSvc) continue
+            val tcpKey = if (a.tcpToOrigin) "" else a.tcp?.let { "${it.host}:${it.port}" }
+            val tcpDns =
+                when {
+                    tcpKey == null || tcpKey in triedTcp || !tcp -> null
+                    a.tcpToOrigin -> dns
+                    else -> dns.connectTo(a.tcp!!.host, a.tcp.port, echOf(a.tcp))
+                }
             val h3t =
                 a.h3
                     ?.takeIf { altKey(it.host, it.port) !in triedQuic }
                     ?.let { H3Target(url.host, it.host, it.port, echOf(it)) }
-                    ?.takeIf { !webSocket || h3.canConnectProtocol(it) }
-            val tcpKey = if (a.tcpToOrigin) "" else a.tcp?.let { "${it.host}:${it.port}" }
-            val tcpDns =
-                when {
-                    tcpKey == null || tcpKey in triedTcp -> null
-                    a.tcpToOrigin -> dns
-                    else -> dns.connectTo(a.tcp!!.host, a.tcp.port, echOf(a.tcp))
-                }
+                    // a WebSocket takes HTTP/3 only where SETTINGS allow Extended CONNECT (RFC 9220): with a TCP side it
+                    // goes there unless a pooled connection allows it already; with none, the QUIC connection is opened
+                    // to learn it (h3Alone)
+                    ?.takeIf { !webSocket || tcpDns == null || h3.canConnectProtocol(it) }
             if (h3t == null && tcpDns == null) continue
             if (h3t != null) triedQuic += "${h3t.host}:${h3t.port}"
             if (tcpDns != null) triedTcp += tcpKey!!
+            tried++
             try {
                 val r = attempt(a, h3t, tcpDns, data, callContext, network, d, dns, webSocket, altAuthority)
                 if (learn) learnAltSvc(url, r, verifiedTls = true)
@@ -1970,8 +1976,15 @@ internal class KuicksilverEngine(
         if ("" in triedTcp) throw lastFailure ?: IllegalStateException("no endpoint of the HTTPS records could be reached")
         if (echReliant) {
             throw kotlinx.io.IOException(
-                "no endpoint of the HTTPS records of ${url.host} could be reached, and all of them have an ech parameter: the " +
-                    "request does not fall back to a connection without ECH (RFC 9848 section 5.1)",
+                (
+                    if (tried > 0) {
+                        "no endpoint of the HTTPS records of ${url.host} could be reached"
+                    } else {
+                        "no endpoint of the HTTPS records of ${url.host} can carry this request"
+                    }
+                ) +
+                    ", and all of them have an ech parameter: the request does not fall back to a connection without ECH " +
+                    "(RFC 9848 section 5.1)",
                 lastFailure,
             )
         }
@@ -2097,7 +2110,7 @@ internal class KuicksilverEngine(
             }
 
             h3t != null -> {
-                h3Alone(h3t, data, callContext, network, extra, d, dns)
+                h3Alone(h3t, data, callContext, network, extra, d, dns, webSocket)
             }
 
             else -> {
@@ -2130,9 +2143,10 @@ internal class KuicksilverEngine(
         }
 
     /**
-     * An endpoint of the origin's HTTPS records that offers QUIC only (`no-default-alpn`, RFC 9460 section 7.1.2): HTTP/3
-     * there, no TCP. A broken mark, a connection that fails, or a request that HTTP/3 never sent, is [EndpointUnreachable]:
-     * the next endpoint is tried.
+     * An endpoint of the origin's HTTPS records over QUIC alone (`no-default-alpn`, RFC 9460 section 7.1.2, or a request
+     * with no TCP: H3Only): HTTP/3 there, on the pooled connection first. A connection that fails, a WebSocket's endpoint
+     * whose SETTINGS do not allow Extended CONNECT (RFC 9220 section 3), or a request that HTTP/3 never sent, is
+     * [EndpointUnreachable], as is a broken mark: the next endpoint is tried.
      */
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
     private suspend fun h3Alone(
@@ -2143,6 +2157,7 @@ internal class KuicksilverEngine(
         extraHeaders: List<Pair<String, String>>,
         d: ProtocolDiagnostics,
         dns: RequestDns,
+        webSocket: Boolean,
     ): HttpResponseData {
         val origin = originKey(data.url)
         val alt = "${t.host}:${t.port}"
@@ -2162,6 +2177,13 @@ internal class KuicksilverEngine(
                 throw EndpointUnreachable(e)
             }
         if (existing == null) altSvcLock.withLock { recordQuicWorking(network, origin, alt, conn) }
+        if (webSocket && peerAllowsExtendedConnect(conn) != true) {
+            throw EndpointUnreachable(
+                kotlinx.io.IOException(
+                    "$alt does not allow Extended CONNECT (SETTINGS_ENABLE_CONNECT_PROTOCOL, RFC 9220 section 3): no WebSocket over it",
+                ),
+            )
+        }
         selected(
             data,
             HttpProtocolVersion.HTTP_3_0,
@@ -2181,6 +2203,10 @@ internal class KuicksilverEngine(
             throw EndpointUnreachable(e.cause ?: e)
         }
     }
+
+    /** Whether the peer's SETTINGS on [conn] allow Extended CONNECT, waited for within the connect timeout; null: none came. */
+    private suspend fun peerAllowsExtendedConnect(conn: io.kuicksilver.http3.Http3Connection): Boolean? =
+        withTimeoutOrNull(config.connectTimeout) { conn.peerSettings.first { it != null } }?.enableConnectProtocol
 
     /**
      * The ALPN ids this request may use, for the SVCB ALPN sets (RFC 9460 section 7.1.2): a WebSocket's own TCP connection

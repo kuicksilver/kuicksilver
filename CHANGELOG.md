@@ -615,6 +615,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   origin; `H3Only` and WebTransport try the endpoints with `h3` over QUIC and then the origin; an origin whose every
   endpoint has `ech` is never reached without it (section 5.1). Before, these modes asked for no records and sent the
   origin's name in clear SNI.
+- Ktor client: a WebSocket through an HTTPS record's endpoint that it can reach over QUIC alone (`H3Only`, or a
+  `no-default-alpn` `alpn=h3` record in any mode) opens that endpoint's QUIC connection and goes over HTTP/3 when its
+  SETTINGS allow Extended CONNECT (RFC 9220); an endpoint whose SETTINGS do not is followed by the next one (RFC 9460
+  section 3). Before, such an endpoint was skipped unless a pooled connection already allowed Extended CONNECT, so an
+  ECH-reliant origin failed every first WebSocket without a connection attempt. When no endpoint can carry the request at
+  all, the error says so instead of "could be reached".
 - Ktor client: with `network { httpsRecords }` and HTTP/3 off (`http3 { enabled = false }` or the kill switch), an HTTPS
   record whose every ALPN needs QUIC is ignored, as RFC 9460 section 8 has it for a record no connection can be made to:
   it no longer makes the request SVCB-optional (an origin whose only usable endpoints have `ech` is no longer reached

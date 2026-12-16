@@ -5,6 +5,7 @@
 package io.kuicksilver.ktor.client
 
 import io.ktor.client.engine.ProxyBuilder
+import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpProtocolVersion
@@ -13,6 +14,7 @@ import io.ktor.network.selector.SelectorManager
 import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.network.sockets.openReadChannel
 import io.ktor.network.sockets.openWriteChannel
+import io.ktor.server.application.install
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
@@ -24,6 +26,7 @@ import io.ktor.utils.io.readByteArray
 import io.ktor.utils.io.readLine
 import io.ktor.utils.io.writeByteArray
 import io.ktor.utils.io.writeStringUtf8
+import io.ktor.websocket.readText
 import io.kuicksilver.ktor.client.dns.HttpsEndpoint
 import io.kuicksilver.ktor.client.dns.SvcbRecord
 import io.kuicksilver.ktor.client.h3.resendsAfterEarlyEchRejection
@@ -59,6 +62,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
+import io.ktor.server.websocket.webSocket as serverWebSocket
 import io.kuicksilver.ktor.server.Kuicksilver as KuicksilverServer
 
 /**
@@ -104,6 +108,11 @@ class ClientEchTest {
         onHello: suspend (String?) -> Unit = {},
         earlyData: Boolean = false,
         webTransport: Boolean = false,
+        // an echo WebSocket at /ws; overHttp3 false: SETTINGS without enable_connect_protocol (RFC 9220)
+        webSocket: Boolean = false,
+        overHttp3: Boolean = true,
+        // the origin field and the :authority host of each WebTransport CONNECT
+        wtSeen: (origin: String?, authority: String) -> Unit = { _, _ -> },
     ): Pair<TestServer, Int> {
         val server =
             embeddedServer(KuicksilverServer, configure = {
@@ -111,6 +120,7 @@ class ClientEchTest {
                     earlyData { enabled = earlyData }
                     if (webTransport) this.webTransport { enabled = true }
                 }
+                webSockets { this.overHttp3 = overHttp3 }
                 tlsConnector {
                     tls { identity = ClientFixtures.identity() }
                     host = "127.0.0.1"
@@ -126,13 +136,29 @@ class ClientEchTest {
                     }
                 }
             }) {
+                if (webSocket) install(io.ktor.server.websocket.WebSockets)
                 routing {
                     get("/") {
                         hits.incrementAndFetch()
                         call.respondText("ok")
                     }
                     if (webTransport) {
-                        webTransport("/wt") { session -> session.closed.await() }
+                        webTransport("/wt", checkOrigin = { origin, call ->
+                            wtSeen(origin, call.request.local.serverHost)
+                            true
+                        }) { session -> session.closed.await() }
+                    }
+                    if (webSocket) {
+                        serverWebSocket("/ws") {
+                            for (f in incoming) {
+                                if (f is io.ktor.websocket.Frame.Text) {
+                                    send(
+                                        io.ktor.websocket.Frame
+                                            .Text(f.readText()),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -791,6 +817,124 @@ class ClientEchTest {
                 }
             } finally {
                 server.stopSuspend(0, 0)
+            }
+        }
+
+    /** A WebSocket round trip on [c] to [url]: the echo of "x", and the protocol it went over. */
+    private suspend fun wsRoundTrip(
+        c: io.ktor.client.HttpClient,
+        url: String,
+    ): HttpProtocolVersion? {
+        var protocol: HttpProtocolVersion? = null
+        c.webSocket(url) {
+            protocol = call.response.kuicksilverDiagnostics?.protocol
+            send(
+                io.ktor.websocket.Frame
+                    .Text("x"),
+            )
+            assertEquals("x", (withTimeout(10.seconds) { incoming.receive() } as io.ktor.websocket.Frame.Text).readText())
+        }
+        return protocol
+    }
+
+    /**
+     * RFC 9460 section 3 and RFC 9220 for a WebSocket through an ECH-reliant record's endpoint: an endpoint with no TCP
+     * side for this request (H3Only, or `no-default-alpn`) is opened over QUIC, and the WebSocket goes there over HTTP/3
+     * once its SETTINGS allow Extended CONNECT, in every mode, with ECH. Before, a WebSocket took such an endpoint only
+     * on a pooled connection that already allowed Extended CONNECT, so a first one never did: it failed with "no endpoint
+     * ... could be reached" without a single ClientHello.
+     */
+    @Test fun negative_aWebSocketOpensAQuicOnlyRecordEndpoint() =
+        h3Test {
+            val names = Names()
+            val (server, port) = echServer(EchServerKeys(listOf(keyA)), names, webSocket = true)
+            try {
+                val name = "_$port._https.server.test"
+                val cases: List<Triple<Http3Discovery, SvcbRecord, Boolean>> =
+                    listOf(
+                        Triple(Http3Discovery.H3Only, record(name, "alt.test", "h3", "h2", ech = listA.bytes), true),
+                        Triple(Http3Discovery.H3Only, record(name, "alt.test", "h3", ech = listA.bytes, noDefaultAlpn = true), true),
+                        Triple(Http3Discovery.Preferred, record(name, "alt.test", "h3", ech = listA.bytes, noDefaultAlpn = true), true),
+                        Triple(Http3Discovery.Auto, record(name, "alt.test", "h3", ech = listA.bytes, noDefaultAlpn = true), true),
+                        // with a TCP side the WebSocket takes it (HTTP/1.1 Upgrade, RFC 9220 needs a connection first)
+                        Triple(Http3Discovery.Preferred, record(name, "alt.test", "h3", "h2", ech = listA.bytes), false),
+                        Triple(Http3Discovery.Auto, record(name, "alt.test", "h3", "h2", ech = listA.bytes), false),
+                    )
+                for ((mode, rec, overQuic) in cases) {
+                    val asked = Names()
+                    testClient(mode, engine = {
+                        resolverForTest = { h, p ->
+                            asked.add(h)
+                            loopback(h, p)
+                        }
+                        connectTimeout = 20.seconds
+                        network { httpsRecords = HttpsRecordsForTest { n -> if (n == name) listOf(rec) else emptyList() } }
+                    }, block = { install(io.ktor.client.plugins.websocket.WebSockets) }).use { c ->
+                        val protocol = wsRoundTrip(c, "wss://server.test:$port/ws")
+                        val case = "$mode ${rec.alpn} noDefaultAlpn=${rec.noDefaultAlpn}"
+                        assertEquals(if (overQuic) HttpProtocolVersion.HTTP_3_0 else HttpProtocolVersion.HTTP_1_1, protocol, case)
+                        assertTrue("alt.test" in asked.all(), "$case: the endpoint was not resolved")
+                    }
+                    val seen = names.all()
+                    assertTrue(seen.isNotEmpty() && seen.all { it == "server.test" }, "$mode: not over ECH to the endpoint: $seen")
+                    names.clear()
+                }
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    /**
+     * RFC 9220 section 3 and RFC 9460 section 3: an endpoint whose SETTINGS do not allow Extended CONNECT cannot carry a
+     * WebSocket, so the next endpoint is tried, as for one that could not be connected to.
+     */
+    @Test fun negative_anEndpointWithoutExtendedConnectIsFollowedByTheNext() =
+        h3Test {
+            val namesNo = Names()
+            val namesOk = Names()
+            val (no, portNo) = echServer(EchServerKeys(listOf(keyA)), namesNo, webSocket = true, overHttp3 = false)
+            val (ok, portOk) = echServer(EchServerKeys(listOf(keyA)), namesOk, webSocket = true)
+            try {
+                val name = "_$portNo._https.server.test"
+                val records =
+                    listOf(
+                        SvcbRecord(
+                            1,
+                            "alt.test",
+                            kotlin.collections.listOf("h3"),
+                            true,
+                            portNo,
+                            emptyList(),
+                            emptyList(),
+                            300,
+                            name,
+                            listA.bytes,
+                        ),
+                        SvcbRecord(
+                            2,
+                            "alt.test",
+                            kotlin.collections.listOf("h3"),
+                            true,
+                            portOk,
+                            emptyList(),
+                            emptyList(),
+                            300,
+                            name,
+                            listA.bytes,
+                        ),
+                    )
+                testClient(Http3Discovery.H3Only, engine = {
+                    resolverForTest = loopback
+                    connectTimeout = 20.seconds
+                    network { httpsRecords = HttpsRecordsForTest { n -> if (n == name) records else emptyList() } }
+                }, block = { install(io.ktor.client.plugins.websocket.WebSockets) }).use { c ->
+                    assertEquals(HttpProtocolVersion.HTTP_3_0, wsRoundTrip(c, "wss://server.test:$portNo/ws"))
+                }
+                assertEquals(listOf<String?>("server.test"), namesNo.all(), "the first endpoint was tried")
+                assertEquals(listOf<String?>("server.test"), namesOk.all(), "the second endpoint carried it")
+            } finally {
+                no.stopSuspend(0, 0)
+                ok.stopSuspend(0, 0)
             }
         }
 
