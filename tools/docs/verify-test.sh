@@ -234,6 +234,19 @@ if build "$ow" --interop-meta "$wk/meta.json" --interop-data "$wk/data" > /dev/n
    && python3 -I -c 'import sys; t = open(sys.argv[1], encoding="utf-8").read(); h = t.index("QUIC Interop Runner</h2>"); n = t.index("from the newest weekly run", h); assert n < t.index("<table", h), "the weekly note comes after the runner summary"' "$ow/0.3.0/verify/interop.html"; then
   pass "weekly interop: a page without its own interop run shows the newest weekly run's cells, labelled with its commit and date"
 else fail "weekly interop: a page without its own interop run shows the newest weekly run's cells"; fi
+# the weekly run's own required cells: its record says which cells its commit's tools/interop/required.json requires,
+# and the page shows that, not what this commit's file says (here: transfer required there, handshake not)
+wr="$tmp/weeklyreq"; cp -R "$ws" "$wr"; mkdir -p "$wr/tools/interop" "$tmp/weeklyreqdata"
+printf '{"required": ["quic-go->kuicksilver:transfer"]}\n' > "$wr/tools/interop/required.json"
+(cd "$wr" && "${py[@]}" collect --lane interop-jvm-quic-go --host 'Linux x64 (QUIC Interop Runner)' --out "$tmp/weeklyreqdata/i.json" --sha "$OTHER" --run-id 2002 \
+  --interop-runner 'jvm:interop/*.json' 2> /dev/null)
+owr="$tmp/withweeklyreq"; site_dir "$owr"
+if build "$owr" --interop-meta "$wk/meta.json" --interop-data "$tmp/weeklyreqdata" > /dev/null 2>&1 \
+   && python3 -I -c 'import json, sys; d = json.load(open(sys.argv[1])); c = {(x["role"], x["case"]): x for x in d["runner_cells"]}; assert c[("server", "transfer")]["required"] and not c[("server", "handshake")]["required"], c' "$owr/0.3.0/verify/data.json" \
+   && python3 -I -c 'import json, sys; r = json.load(open(sys.argv[1])); assert all("required" in c for c in r["interop_runner"])' "$tmp/weeklyreqdata/i.json" \
+   && ! python3 -I -c 'import json, sys; r = json.load(open(sys.argv[1])); assert any("required" in c for c in r["interop_runner"])' "$wk/data/i.json" 2> /dev/null; then
+  pass "weekly interop: the required cells are those of the weekly run's commit (from its record), not this commit's"
+else fail "weekly interop: required cells of the weekly run's commit"; fi
 # a failed weekly run of this very commit (its successful run, which the page's own lookup takes, had no interop job)
 ws2="$tmp/weeklysame"; mkdir -p "$ws2/data"; sed "s/$OTHER/$SHA/" "$wk/meta.json" > "$ws2/meta.json"
 (cd "$ws" && "${py[@]}" collect --lane interop-jvm-quic-go --host 'Linux x64 (QUIC Interop Runner)' --out "$ws2/data/i.json" --sha "$SHA" --run-id 2002 \

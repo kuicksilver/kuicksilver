@@ -394,6 +394,10 @@ def collect(args):
             sys.exit(f"verify.py collect: --interop-artifact '{args.interop_artifact}' is not an artifact id")
         rec["interop_artifact"] = int(args.interop_artifact)
     runner_cells = {}
+    # the cells CI requires at the commit collected (its checkout): a page of another commit shows that commit's
+    # requirement, not its own (verify.py build reads the ref's file only for records without it)
+    req_file = os.path.join("tools", "interop", "required.json")
+    required_here = load_required(".") if args.interop_runner and os.path.isfile(req_file) else None
     for spec in args.interop_runner or []:
         image, pattern = _split(spec, "--interop-runner")
         for f in matched("--interop-runner", spec, _files(pattern)):
@@ -424,6 +428,8 @@ def collect(args):
                         entry = {"image": image, "server": server, "client": client, "case": case,
                                  "result": cell.get("result", ""), "attempt": attempt, "log": _safe_rel(rel),
                                  "started": when["start_time"], "ended": when["end_time"]}
+                        if required_here is not None:
+                            entry["required"] = f"{client}->{server}:{case}" in required_here
                         if entry["result"] not in ("succeeded", "unsupported") and log_dir:
                             entry["excerpt"] = _excerpt(os.path.join(os.path.dirname(os.path.abspath(f)), log_dir,
                                                                      f"{server}_{client}", case, "output.txt"))
@@ -714,7 +720,8 @@ def runner_model(records, required):
             res = cell["result"]
             out = {"image": cell["image"], "ours": ours, "peer": peer, "role": role, "case": cell["case"],
                    "result": res if res in ("succeeded", "unsupported") else "failed", "lane": rec["lane"],
-                   "required": f'{cell["client"]}->{cell["server"]}:{cell["case"]}' in required}
+                   "required": cell["required"] if isinstance(cell.get("required"), bool)
+                   else f'{cell["client"]}->{cell["server"]}:{cell["case"]}' in required}
             for k in ("log", "started", "ended", "excerpt", "runs"):
                 if cell.get(k):
                     out[k] = cell[k]
