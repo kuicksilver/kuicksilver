@@ -2139,13 +2139,16 @@ private fun ConnectionCore.openHandshakeCandidate(
 
 /**
  * The candidate [k] holds the address the active path just left: a validated one is validated again (section 9.3.3, as [switchPath]
- * does for a validated previous path), a validation under way goes on. An address nothing was validated on stays as it is until the
- * active path returns there: the client could not read a 1-RTT PATH_CHALLENGE there anyway (no ServerHello reached it), and
- * challenging every address a copied datagram came from would only spend budget.
+ * does for a validated previous path), a validation under way goes on. A fresh candidate ([openHandshakeCandidate]) copies only the
+ * Validating state, not the challenges, deadline or timers, which stay with the active path: its validation starts over there, or no
+ * timer would ever end it (section 8.2.4). An address nothing was validated on stays as it is until the active path returns there:
+ * the client could not read a 1-RTT PATH_CHALLENGE there anyway (no ServerHello reached it), and challenging every address a copied
+ * datagram came from would only spend budget.
  */
 private fun ConnectionCore.challengeLeftAddress(k: Path) {
     k.handshakeValidated = false
-    if (k.state == PathState.Validated || (k.state != PathState.Validating && k.amplification.validated)) startValidation(k)
+    val copied = k.state == PathState.Validating && k.challengeDeadline == TimeMark.NEVER
+    if (k.state == PathState.Validated || copied || (k.state != PathState.Validating && k.amplification.validated)) startValidation(k)
 }
 
 /**

@@ -672,6 +672,28 @@ class HandshakeRebindGapsTest {
         }
     }
 
+    /**
+     * A handshake-time move from an address whose validation is under way: the candidate that takes the address keeps a validation
+     * there, with a deadline (RFC 9000 section 8.2.4: "SHOULD abandon path validation based on a timer"), not a Validating state
+     * copied with no deadline and no challenge, which no timer would ever end.
+     */
+    @Test fun negative_aCandidateCopiedFromAValidatingPathHasADeadline() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = midHandshake(p)
+            val a = s.paths.active
+            a.amplification.validated = true
+            s.startValidation(a)
+            s.handshakePacketFrom(other, 100)
+            val k = assertNotNull(s.handshakeCandidate)
+            assertTrue(a.isRemote(other))
+            if (k.state == PathState.Validating) {
+                assertTrue(k.challengeDeadline != io.kuicksilver.quic.TimeMark.NEVER, "a validating candidate with no deadline")
+                assertTrue(k.challengePending || k.nextChallengeAt != io.kuicksilver.quic.TimeMark.NEVER, "and no challenge to come")
+            }
+        }
+    }
+
     /** Handshake-time moves are for the handshake only: once it completed, a late datagram's completion moves nothing (RFC 9000 section 9). */
     @Test fun negative_noHandshakeMoveAfterTheHandshake() {
         val p = EndpointPair()
