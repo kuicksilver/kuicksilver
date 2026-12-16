@@ -217,6 +217,9 @@ internal fun ConnectionCore.runDueTimers(now: TimeMark) {
                 p.challengePending = true
                 p.challengeDeadline = now + validationTimeout()
                 p.nextChallengeAt = now + nextChallengeDelay(p)
+            } else if (p.sentChallengeCount == 0) {
+                // no PATH_CHALLENGE left in the whole period (section 8.1 held every one): no challenge timed out
+                onPathFailed(p, PathFailureReason.AntiAmplificationLimit)
             } else {
                 onPathFailed(p)
             }

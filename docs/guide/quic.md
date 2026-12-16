@@ -768,7 +768,10 @@ failed validation it fell back from with no unused ID left for the old address) 
 false with that reason; the path stays validated and active. If the connection moves off that path meanwhile, the probe
 goes out from there with the path's own ID, and the path's `state` goes to Validating. A server's own validation of a
 path with no ID to send with (the section 9.3.3 re-validation of an address the client left, or a client's new
-address) reports `Failed` with that reason too, after the same wait, unless an ID becomes usable there first. `paths` lists the live paths (the first is the one the connection started on), `activePath` is the one it sends on now,
+address) reports `Failed` with that reason too, after the same wait, unless an ID becomes usable there first. A
+server's validation of a client address that sent too little for even one `PATH_CHALLENGE` (RFC 9000 section 8.1: no
+more than three times what it received) reports `Failed` with `PathFailureReason.AntiAmplificationLimit` after the
+validation timeout; a challenge that leaves later, once the address sent more, starts the validation's period. `paths` lists the live paths (the first is the one the connection started on), `activePath` is the one it sends on now,
 and `pathEvents` reports `Validated`, `Failed` and `Changed`, for
 the peer's moves too, and `SocketLost` when the system took a path's socket away (see
 [Suspended apps and lost sockets](#suspended-apps-and-lost-sockets)). Migration needs a confirmed handshake and a server that did not advertise `disable_active_migration`;

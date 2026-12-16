@@ -158,6 +158,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   repeat no sooner than a PTO after the challenge it repeats (RFC 9000 section 8.2.1): a validation started by a
   switch, by a probe, by a wait for an ID that ended, or the server's further validation of an address after one timed
   out sent at once before. The full-size validation an undersized challenge's answer calls for still starts at once.
+- QUIC: a path validation's period now runs from its first PATH_CHALLENGE (RFC 9000 sections 8.2.1 and 8.2.4: the
+  timeout "allows for multiple PTOs to expire prior to failing path validation"). A validation whose first challenge
+  left later than its start (the PTO gap after the path's last challenge, or the anti-amplification limit) failed after
+  two challenges, about two PTOs after the first. It now sends three, at 0, 1 and 2 PTOs from the first, before it
+  fails. A server's validation of a client address that sent too little for even one challenge (section 8.1) failed
+  with `ValidationTimeout` for a challenge that never left. It now fails with the new
+  `PathFailureReason.AntiAmplificationLimit`, still after the validation timeout.
 - QUIC: `QuicPath.state` of the path a connection opened on read `Unknown` for the whole connection, on the client and
   on the server, although the completed handshake validated it (RFC 9000 section 8.1): the state changed only with a
   path event, and the core settles that path, and some others, without one: the deferred re-validation of the path a

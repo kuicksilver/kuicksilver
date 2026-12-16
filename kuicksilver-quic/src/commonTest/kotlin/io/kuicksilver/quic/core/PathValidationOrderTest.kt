@@ -38,7 +38,7 @@ import kotlin.time.Duration.Companion.seconds
  *   timeout, neither later nor sooner;
  * - one validation at a time: at most one outcome per row;
  * - the outcome's reason is the right one: NoSpareConnectionId only while no ID is usable, ValidationTimeout only after a
- *   PATH_CHALLENGE left;
+ *   PATH_CHALLENGE left, AntiAmplificationLimit only when none could;
  * - a wait for an ID (`awaitingCid`) belongs to a validation: only a Validating path waits.
  */
 @OptIn(ExperimentalKuicksilverApi::class, DelicateKuicksilverApi::class)
@@ -155,6 +155,9 @@ class PathValidationOrderTest {
                     }
                     if (e.reason == PathFailureReason.ValidationTimeout && !first) {
                         violations += "reason: ValidationTimeout with no PATH_CHALLENGE sent"
+                    }
+                    if (e.reason == PathFailureReason.AntiAmplificationLimit && first) {
+                        violations += "reason: AntiAmplificationLimit after a PATH_CHALLENGE left"
                     }
                 }
                 look()
@@ -507,6 +510,27 @@ class PathValidationOrderTest {
                     answerUndersized()
                     drive(vt + 2.seconds)
                     if (challenges < 2) violations += "no full-size PATH_CHALLENGE after the undersized one's answer"
+                }
+            },
+            // Z1: a new client address that sent too little for any PATH_CHALLENGE (section 8.1): none ever leaves, the validation
+            // fails at its start plus the validation timeout, and not for a challenge that timed out
+            Row("Z1 the anti-amplification budget at zero throughout", listOf(PathFailureReason.AntiAmplificationLimit)) { s ->
+                val k = newAddress(s, budget = 0)
+                s.startValidation(k)
+                Watch(s, k).apply {
+                    drive(vt + 2.seconds)
+                    if (challenges > 0) violations += "$challenges PATH_CHALLENGEs with no budget"
+                }
+            },
+            // Z2: as Z1, the address sends more half-way through the period: the first PATH_CHALLENGE starts the period
+            Row("Z2 the anti-amplification budget at zero when due, then more from the address", listOf(timeout)) { s ->
+                val k = newAddress(s, budget = 0)
+                s.startValidation(k)
+                Watch(s, k).apply {
+                    drive(1500.milliseconds)
+                    k.amplification.onReceived(1200)
+                    drive(vt + 2.seconds)
+                    if (challenges < 3) violations += "$challenges PATH_CHALLENGEs once the budget came, not 3"
                 }
             },
             // C1: the client probes a path within a PTO of the path's last challenge: the first PATH_CHALLENGE waits for L + PTO

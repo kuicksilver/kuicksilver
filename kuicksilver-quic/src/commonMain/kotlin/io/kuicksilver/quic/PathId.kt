@@ -86,6 +86,14 @@ public enum class PathFailureReason {
      * active path cannot be).
      */
     NoSpareConnectionId,
+
+    /**
+     * No PATH_CHALLENGE could leave within the validation timeout: the address had sent too little for the anti-amplification
+     * limit to allow one (RFC 9000 section 8.1: "MUST NOT send more than three times as many bytes as the number of bytes it has
+     * received"). A server reports it for a client address that sent a few small datagrams and then went quiet; a datagram more
+     * from that address would have let the challenge leave, and its validation period starts with that challenge.
+     */
+    AntiAmplificationLimit,
 }
 
 /**
@@ -100,6 +108,7 @@ public class PathValidationException(
         when (reason) {
             PathFailureReason.ValidationTimeout -> "path validation failed"
             PathFailureReason.NoSpareConnectionId -> "path validation failed: no spare connection ID from the peer"
+            PathFailureReason.AntiAmplificationLimit -> "path validation failed: the anti-amplification limit allowed no PATH_CHALLENGE"
         },
     )
 
