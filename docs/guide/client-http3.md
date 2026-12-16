@@ -150,7 +150,7 @@ for an `Alt-Svc` header, as browsers do. Off by default. The rules:
   less than that once the budget is spent is not tried), and the origin, tried after them, gets one of its own: a
   request whose endpoints never answer is served or fails within about three connect timeouts (two when every endpoint
   has `ech`, as it has no origin to go to), and later requests skip the endpoints marked broken, below;
-  `HttpTimeout`'s `requestTimeoutMillis` bounds the whole call. A WebTransport session's setup has the same budget
+  `HttpTimeout`'s `requestTimeoutMillis`, when set (it has no default), bounds the whole call. A WebTransport session's setup has the same budget
   ([endpoint selection](../spec/endpoint-selection.md#budgets)). TLS and the request still name the origin, and the certificate is
   checked against the origin's name whatever the record says; a QUIC endpoint that fails while its TCP side works is
   marked broken like an alternative (`httpsRecordUsed` and `altSvcMarkedBroken` report both). An endpoint reached over
