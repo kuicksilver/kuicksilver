@@ -344,7 +344,10 @@ class MigrationApiTest {
 
     @Test fun serverPathListStaysBoundedAcrossMigrations() =
         runBlocking {
-            ApiPair.open().use { p ->
+            // the server's budget of new paths (four at once, one per second after) is not what this test is about: six moves may come
+            // within a few hundred milliseconds (below), faster than it permits (RFC 9000 section 9.3, "If the recipient permits the
+            // migration"), so the server here permits sixteen at once and refuses none of them, however fast the moves run
+            ApiPair.open(serverQuic = quicConfig { limits = io.kuicksilver.quic.QuicLimits(newPathBurst = 16) }).use { p ->
                 withTimeout(60.seconds) {
                     // the core keeps at most four paths and evicts the oldest; the server's runtime must drop the evicted ones too (six moves: seven addresses)
                     val (c, s) = p.connect()
@@ -352,10 +355,12 @@ class MigrationApiTest {
                         val change = c.migrate(p.net.open(InetSocketAddress("10.0.1.$i", 1000 + i)))
                         change.old.close()
                         assertTrue(echo(c, s, 4 shl 10), "echo after migration $i")
-                        // the server probes each previous address (RFC 9000 section 9.3.3) and never evicts a path under validation:
-                        // the next move waits until the probe of the closed address has failed
+                        // the server probes each previous address (RFC 9000 section 9.3.3); the next move waits until that probe ended:
+                        // failed, after the validation timeout, when the close came first, or answered at once when the server's probe
+                        // reached the address before the close did (then the moves follow each other within milliseconds)
                         withTimeout(10.seconds) { while (s.paths.any { it.state.value == PathState.Validating }) delay(10) }
                     }
+                    assertEquals(0L, s.stats.newPathsRefused, "no move was refused")
                     val rt = s as ConnectionRuntime
                     assertTrue(s.paths.size <= 4, "server paths: ${s.paths}")
                     assertTrue(rt.pathCountForTest <= 4, "server path runtimes: ${rt.pathCountForTest}")
