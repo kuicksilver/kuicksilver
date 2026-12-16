@@ -614,7 +614,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   MUST, with ECH from the records). `Preferred` and the hints try the records' endpoints and then race HTTP/3 to the
   origin; `H3Only` and WebTransport try the endpoints with `h3` over QUIC and then the origin; an origin whose every
   endpoint has `ech` is never reached without it (section 5.1). Before, these modes asked for no records and sent the
-  origin's name in clear SNI.
+  origin's name in clear SNI. So `Preferred` with records that list TCP endpoints only goes over TCP to them, and races
+  HTTP/3 to the origin only once every endpoint failed.
 - Ktor client: a WebSocket through an HTTPS record's endpoint that it can reach over QUIC alone (`H3Only`, or a
   `no-default-alpn` `alpn=h3` record in any mode) opens that endpoint's QUIC connection and goes over HTTP/3 when its
   SETTINGS allow Extended CONNECT (RFC 9220); an endpoint whose SETTINGS do not is followed by the next one (RFC 9460

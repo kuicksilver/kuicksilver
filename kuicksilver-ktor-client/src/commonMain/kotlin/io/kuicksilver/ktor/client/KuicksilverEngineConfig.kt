@@ -36,7 +36,12 @@ public enum class Http3Discovery {
     /** TCP first (HTTP/2 or HTTP/1.1); HTTP/3 once the origin advertised it with `Alt-Svc` (RFC 7838). The default. */
     Auto,
 
-    /** HTTP/3 by prior knowledge, falling back to TCP (like `curl --http3`). */
+    /**
+     * HTTP/3 by prior knowledge, falling back to TCP (like `curl --http3`). With `network { httpsRecords }` the origin's
+     * HTTPS records come first (RFC 9460 section 3): their endpoints are tried over the transports their ALPN sets allow,
+     * so an origin whose records list TCP endpoints only is reached over TCP, and HTTP/3 to the origin is raced only once
+     * every endpoint failed.
+     */
     Preferred,
 
     /** HTTP/3 only, no fallback (like `curl --http3-only`). */
