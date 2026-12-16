@@ -12,6 +12,9 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpProtocolVersion
 import io.ktor.http.Url
+import io.ktor.network.sockets.openReadChannel
+import io.ktor.network.sockets.openWriteChannel
+import io.ktor.utils.io.copyAndClose
 import io.ktor.utils.io.writeFully
 import io.ktor.websocket.readText
 import io.kuicksilver.ktor.client.dns.SvcbRecord
@@ -35,6 +38,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.incrementAndFetch
@@ -115,6 +119,9 @@ class ConnectionPlanTest {
 
         /** [Crashes] for the first request it takes, then a server that answers "ok". */
         CrashesOnce,
+
+        /** [Crashes] over QUIC, and on the same port over TCP a forwarder to the origin's server (a working TCP side). */
+        CrashesTcpForward,
     }
 
     /** An endpoint: a ServiceMode record for [name] with [alpn] (`no-default-alpn` when [quicOnly]). */
@@ -210,6 +217,14 @@ class ConnectionPlanTest {
         val originExtendedConnect: Boolean = true,
         /** The records carry an ECH configuration the servers no longer have (key B): they reject it, with retry configs. */
         val staleEch: Boolean = false,
+        /** The first call's `ProtocolDiagnostics.attempts` (null: not checked). */
+        val attempts: Int? = null,
+        /** How many `retry` events the calls emitted (null: not checked). */
+        val retryEvents: Int? = null,
+        /** The marks are checked once the race's lost QUIC side settled (it settles after the call, in the background). */
+        val settleRaceLoser: Boolean = false,
+        /** The WebTransport sessions stay open until the last call ended (each call then needs a session slot of its own). */
+        val holdSessions: Boolean = false,
         /** Ktor's HttpRequestRetry runs a failed call again this many times (a new execute with the request's attributes). */
         val retries: Int = 0,
         /** How many HTTP/3 connections the pool holds after the calls (null: not checked). */
@@ -456,7 +471,8 @@ class ConnectionPlanTest {
                 "H3 H3Only, reliant, three dead endpoints: the call fails after 2 x connectTimeout (rv-plat10 d)",
                 Http3Discovery.H3Only,
                 listOf(Endpoint("ep1.test", Ep.Dead), Endpoint("ep2.test", Ep.Dead), Endpoint("ep3.test", Ep.Dead)),
-                listOf(Outcome.Fails(kotlinx.io.IOException::class, "RFC 9848 section 5.1", withCause = true)),
+                // the third is left out, not tried with nothing left (rv-plat11 o_left)
+                listOf(Outcome.Fails(kotlinx.io.IOException::class, "could be reached within twice the connect timeout", withCause = true)),
                 ech = true,
                 connectTimeout = 1500.milliseconds,
                 atLeast = 2800.milliseconds,
@@ -508,6 +524,17 @@ class ConnectionPlanTest {
                 // as the Preferred row: 3.0 s, not 4.0 s
                 atLeast = 2800.milliseconds,
                 within = listOf(3800.milliseconds),
+            ),
+            Row(
+                "T2 WebTransport, two dead endpoints, two sessions held at once with one per connection: the origin's extra connection gets a full connect timeout (rv-plat11 majD_wtorigin)",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep1.test", Ep.Dead), Endpoint("ep2.test", Ep.Dead)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0)),
+                call = Call.WebTransport,
+                calls = 2,
+                holdSessions = true,
+                connectTimeout = 1500.milliseconds,
+                engine = { _ -> http3 { webTransport { maxSessionsPerConnection = 1 } } },
             ),
             Row(
                 "T2 WebTransport, a lookup that never answers, not protected: the origin (rv-plat10 MAJOR-D)",
@@ -606,7 +633,9 @@ class ConnectionPlanTest {
                 records = Records.Slow,
                 connectTimeout = 1500.milliseconds,
                 receiveDelay = 600.milliseconds,
-                // ep2 gets the 0.5 s left, less than its handshake: a timeout under the cap (RFC 7838 section 2.4)
+                // ep2 gets the 0.5 s left, less than its handshake: a timeout under the cap (RFC 7838 section 2.4); TCP wins
+                // the race, and the lost QUIC side settles after the call
+                settleRaceLoser = true,
                 unmarked = listOf("ep2.test"),
                 marked = mapOf("ep1.test" to 0),
             ),
@@ -646,6 +675,32 @@ class ConnectionPlanTest {
                 Http3Discovery.H3Only,
                 listOf(Endpoint("ep1.test", Ep.Crashes), Endpoint("ep2.test", Ep.Live)),
                 listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = true)),
+                sends = 2,
+                // the repeat counts and is reported; the endpoint whose connection failed with an error is marked (as HS)
+                attempts = 2,
+                retryEvents = 1,
+                marked = mapOf("ep1.test" to 0),
+            ),
+            Row(
+                "LC Preferred, the repeat used at a QUIC-only endpoint, then a dual one that drops the GET over HTTP/3: no fallback to its TCP side (rv-plat11 MAJOR-1)",
+                Http3Discovery.Preferred,
+                listOf(Endpoint("ep1.test", Ep.Crashes), Endpoint("ep2.test", Ep.CrashesTcpForward, listOf("h3", "h2"), quicOnly = false)),
+                listOf(Outcome.Fails(io.kuicksilver.http3.Http3Exception::class)),
+                // HTTP/3 first at the dual endpoint, so its GET goes out there before any TCP
+                engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+                sends = 2,
+            ),
+            Row(
+                "LC Preferred, the repeat used by a dual endpoint's fallback that cannot connect, then a QUIC-only one that drops the GET: no second repeat (rv-plat11 MAJOR-1)",
+                Http3Discovery.Preferred,
+                listOf(
+                    // its TCP port has no listener: the fallback's connection is refused, so the next endpoint is tried
+                    Endpoint("ep1.test", Ep.Crashes, listOf("h3", "h2"), quicOnly = false),
+                    Endpoint("ep2.test", Ep.Crashes),
+                    Endpoint("ep3.test", Ep.Live),
+                ),
+                listOf(Outcome.Fails(io.kuicksilver.http3.Http3Exception::class)),
+                engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
                 sends = 2,
             ),
             Row(
@@ -1049,6 +1104,26 @@ class ConnectionPlanTest {
                             h.localAddress.port
                         }
 
+                        Ep.CrashesTcpForward -> {
+                            val h = goAwayServer()
+                            serving.launch { takeAndCrash(h, sends) }
+                            val selector =
+                                io.ktor.network.selector
+                                    .SelectorManager(Dispatchers.Default)
+                            val tcp =
+                                io.ktor.network.sockets
+                                    .aSocket(selector)
+                                    .tcp()
+                                    .bind("127.0.0.1", h.localAddress.port)
+                            serving.launch { forwardEvery(tcp, selector, port) }
+                            extras += {
+                                tcp.close()
+                                selector.close()
+                                h.close()
+                            }
+                            h.localAddress.port
+                        }
+
                         Ep.CrashesOnce -> {
                             val h = goAwayServer()
                             serving.launch { crashOnceThenServe(h, sends) }
@@ -1097,6 +1172,8 @@ class ConnectionPlanTest {
             for (e in row.endpoints) lookups[e.name] = AtomicInt(0)
             val kinds = row.endpoints.associate { it.name to it.ep }
             val queries = AtomicInt(0)
+            val retries = AtomicInt(0)
+            val held = ArrayList<io.kuicksilver.http3.WebTransportSession>()
 
             suspend fun withProxy(block: suspend (proxyPort: Int?) -> Unit) =
                 if (row.proxy) ClientProxyTest().tunnelProxy(port) { p, _ -> block(p) } else block(null)
@@ -1177,6 +1254,18 @@ class ConnectionPlanTest {
                             }
                     }
                     row.engine(this, port)
+                    observability {
+                        eventListener =
+                            object : KuicksilverEventListener() {
+                                override fun retry(
+                                    request: io.ktor.client.request.HttpRequestData,
+                                    attempt: Int,
+                                    cause: Throwable,
+                                ) {
+                                    retries.incrementAndFetch()
+                                }
+                            }
+                    }
                     proxyPort?.let { proxy = ProxyBuilder.http(Url("http://127.0.0.1:$it")) }
                 }, block = {
                     if (Call.WebSocket in kindsOfCalls) install(io.ktor.client.plugins.websocket.WebSockets)
@@ -1196,6 +1285,8 @@ class ConnectionPlanTest {
                 }).use { c ->
                     // the ECH status of every handshake to the origin's server that served a call of an `ech` row: over TCP the
                     // WebSocket connections (the requests' go back to the pool), over QUIC the pooled connections after the calls
+                    val raceLoser = kotlinx.coroutines.CompletableDeferred<Unit>()
+                    if (row.settleRaceLoser) (c.engine as KuicksilverEngine).raceLoserSettledForTest = { raceLoser.complete(Unit) }
                     val echSeen =
                         kotlin.concurrent.atomics
                             .AtomicReference(emptyList<io.kuicksilver.tls.EchStatus>())
@@ -1210,11 +1301,17 @@ class ConnectionPlanTest {
                         } else {
                             (0 until row.calls).map { i ->
                                 row.before?.invoke(c.engine as KuicksilverEngine, i)
-                                timed(c, row, port, i)
+                                timed(c, row, port, i, held)
                             }
                         }
                     for ((i, r) in results.withIndex()) check(row, i, r)
+                    held.forEach { runCatching { it.close(0, "") } }
                     val engine = c.engine as KuicksilverEngine
+                    if (row.settleRaceLoser) {
+                        assertTrue(withTimeoutOrNull(10.seconds) { raceLoser.await() } != null, "the race's lost QUIC side never settled")
+                    }
+                    row.attempts?.let { assertEquals(it, results.first().attempts, "the first call's attempts") }
+                    row.retryEvents?.let { assertEquals(it, retries.load(), "the retry events") }
                     for (name in row.unmarked) {
                         val level = engine.altSvcLevelForTest("https://server.test:$port", "$name:${setup.ports.getValue(name)}")
                         assertEquals(-1, level, "$name is marked broken")
@@ -1261,6 +1358,7 @@ class ConnectionPlanTest {
         val reason: ProtocolReason?,
         val failure: Throwable?,
         val took: Duration,
+        val attempts: Int? = null,
     )
 
     private suspend fun timed(
@@ -1268,6 +1366,7 @@ class ConnectionPlanTest {
         row: Row,
         port: Int,
         i: Int,
+        held: MutableList<io.kuicksilver.http3.WebTransportSession> = ArrayList(),
     ): Result {
         val m = TimeSource.Monotonic.markNow()
         return try {
@@ -1275,7 +1374,7 @@ class ConnectionPlanTest {
                 Call.Get -> {
                     val r = c.get(row.target?.invoke(port) ?: "https://server.test:$port/")
                     assertEquals("ok", r.bodyAsText())
-                    Result(r.version, r.kuicksilverDiagnostics?.reason, null, m.elapsedNow())
+                    Result(r.version, r.kuicksilverDiagnostics?.reason, null, m.elapsedNow(), r.kuicksilverDiagnostics?.attempts)
                 }
 
                 Call.WebSocket -> {
@@ -1295,7 +1394,8 @@ class ConnectionPlanTest {
                 }
 
                 Call.WebTransport -> {
-                    c.webTransport("https://server.test:$port/wt").close(0, "")
+                    val session = c.webTransport("https://server.test:$port/wt")
+                    if (row.holdSessions) held += session else session.close(0, "")
                     Result(HttpProtocolVersion.HTTP_3_0, null, null, m.elapsedNow())
                 }
 
@@ -1420,6 +1520,32 @@ class ConnectionPlanTest {
                     took.incrementAndFetch()
                     conn.close(io.kuicksilver.http3.Http3ErrorCode.INTERNAL_ERROR, "crash")
                 }
+            }
+        }
+    }
+
+    /** Forwards every TCP connection [tcp] accepts to the origin's server on [port], both ways. */
+    private suspend fun forwardEvery(
+        tcp: io.ktor.network.sockets.ServerSocket,
+        selector: io.ktor.network.selector.SelectorManager,
+        port: Int,
+    ) = coroutineScope {
+        while (true) {
+            val s = tcp.accept()
+            launch {
+                runCatching {
+                    io.ktor.network.sockets
+                        .aSocket(selector)
+                        .tcp()
+                        .connect("127.0.0.1", port)
+                        .use { o ->
+                            coroutineScope {
+                                launch { runCatching { s.openReadChannel().copyAndClose(o.openWriteChannel(autoFlush = true)) } }
+                                runCatching { o.openReadChannel().copyAndClose(s.openWriteChannel(autoFlush = true)) }
+                            }
+                        }
+                }
+                s.close()
             }
         }
     }
