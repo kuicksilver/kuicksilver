@@ -148,8 +148,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   does. The path stays validated and active, and its `state` shows Validated throughout.
 - QUIC: `QuicPath.state` of the path a connection opened on read `Unknown` for the whole connection, on the client and
   on the server, although the completed handshake validated it (RFC 9000 section 8.1): the state changed only with a
-  path event, and the core settles that path, and some others (the path a server falls back to, one dropped to make
-  room for a new one), without one. The state now follows the core's after every event drain.
+  path event, and the core settles that path, and some others, without one: the deferred re-validation of the path a
+  client left (section 9.3.3), and a path dropped to make room for a new one, whose runtime now closes at once. The
+  state now follows the core's after every event drain; the first path gets no `PathEvent`, its `state` reads it.
 - QUIC: when a client moved to another IP during the handshake, the server took the acknowledgement of its flight sent to
   the old IP as the first RTT sample of the estimator it had just started over for the new one; packets sent to an
   address before its RTT estimator starts over now give no sample (RFC 9000 section 9.4: packets sent on the old path

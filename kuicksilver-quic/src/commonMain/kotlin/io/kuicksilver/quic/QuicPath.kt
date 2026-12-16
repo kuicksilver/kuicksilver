@@ -49,7 +49,11 @@ public interface QuicPath {
 
 /** What happens to a connection's paths; collect [QuicConnection.pathEvents]. */
 public sealed interface PathEvent {
-    /** [path][PathEvent.Validated.path] answered our PATH_CHALLENGE (RFC 9000 section 8.2.3), or the handshake validated it. */
+    /**
+     * [path][PathEvent.Validated.path] answered our PATH_CHALLENGE (RFC 9000 section 8.2.3), or the handshake validated a path
+     * it moved to. The path a connection opens on gets no event: the handshake validates it (section 8.1), and its
+     * [QuicPath.state] reads Validated from then on.
+     */
     public class Validated internal constructor(
         /** The path that was validated. */
         public val path: QuicPath,
