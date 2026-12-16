@@ -819,6 +819,19 @@ class ConnectionPlanTest {
                 sends = 2,
                 engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
             ),
+            Row(
+                "A3 Auto, reliant, a cached Alt-Svc alternative whose 421 comes after the records phase: no endpoint is tried, and the phase's timeout is the cause (rv-plat12 o_lastfail)",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep.test", Ep.Live)),
+                // the call's IOException carries the phase's connect timeout as its cause, not null
+                listOf(Outcome.Fails(io.ktor.client.network.sockets.ConnectTimeoutException::class)),
+                // the alternative's 421 alone: the phase is spent when it comes
+                sends = 1,
+                ech = true,
+                misdirectingAltSvc = 3500.milliseconds,
+                connectTimeout = 1500.milliseconds,
+                engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+            ),
             // MAJOR-1: at most one automatic repeat of a request that went out (RFC 9110 section 9.2.2)
             Row(
                 "LC Preferred, a dual endpoint whose QUIC takes the GET and crashes, then its TCP side's pooled HTTP/1.1 connection that the server closed under the repeat: no stale-connection retry after the call's repeat (rv-plat12 MAJOR-1)",
