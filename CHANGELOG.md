@@ -640,6 +640,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   (the records have no TCP endpoint), a failed alternative no longer leaves the call without the origin: TCP to the
   origin is tried after the records phase with a connect timeout of its own (RFC 9460 section 3). Before, an HTTP/3
   side that spent the alternative's connect timeout left its TCP side 1 ms, and the call failed with that timeout.
+- Ktor client: an HTTP/2 connection's wait for the server's preface and its health PING are bounded by the connection's
+  connect timeout, not by what a capped endpoint attempt had left: a pooled connection no longer pays for one call's cap.
+  The capped call itself still gives up when its own budget ends.
 - Ktor client: an HTTPS record lookup now runs up to 30 s whatever the engine's `connectTimeout`; each request waits for
   it at most its own connect timeout. A request with a longer `HttpTimeout` connect timeout than the engine's lost
   records (or, over a protected source, failed) that came within its own wait.

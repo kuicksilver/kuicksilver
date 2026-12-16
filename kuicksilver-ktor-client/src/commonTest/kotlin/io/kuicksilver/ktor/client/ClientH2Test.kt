@@ -1208,6 +1208,63 @@ class ClientH2Test {
         }
 
     /**
+     * A connection-wide timer is the connection's, not one call's (rv-plat12 m-C): a call whose attempt has 300 ms left of
+     * a 2 s connect timeout opens an HTTP/2 connection whose server never sends SETTINGS. The connection waits for the
+     * preface with the full connect timeout (what TCP and TLS left of 2 s, not of 300 ms), while the call itself gives up
+     * when its own budget ends: a connect timeout after about 300 ms, not 2 s.
+     */
+    @Test fun negative_aCappedCallLeavesTheConnectionItsWholePrefaceWait() =
+        clientTest {
+            tlsWithSilentUdp(listOf("h2"), silentUdp = false, handler = { _, _, input, _ ->
+                runCatching { input.readBuffer() }
+            }) { port ->
+                testClient(engine = { connectTimeout = 2.seconds }).use { c ->
+                    val waits = mutableListOf<kotlin.time.Duration>()
+                    engine(c).h1.prefaceTimeoutForTest = { waits += it }
+                    val started =
+                        kotlin.time.TimeSource.Monotonic
+                            .markNow()
+                    assertFailsWith<io.ktor.client.network.sockets.ConnectTimeoutException> {
+                        c.get("https://127.0.0.1:$port/") {
+                            attributes.put(ConnectBudgetKey, ConnectBudget.attempt(2.seconds, 300.milliseconds))
+                        }
+                    }
+                    val took = started.elapsedNow()
+                    assertEquals(1, waits.size, "one SETTINGS wait: $waits")
+                    assertTrue(waits[0] > 1.seconds, "the connection's SETTINGS wait got ${waits[0]}, a call's capped remainder")
+                    assertTrue(took < 1200.milliseconds, "the capped call waited $took for the preface, past its 300 ms")
+                }
+            }
+        }
+
+    /**
+     * The health PING of an idle pooled HTTP/2 connection is bounded by the connection's connect timeout (half of it), not
+     * by a capped call's remainder (rv-plat12 m-C): a call with 40 ms left of a 4 s connect timeout PINGs with a 2 s bound,
+     * and a PING that answers keeps the connection for everyone.
+     */
+    @Test fun negative_aCappedCallPingsWithTheConnectionsBound() =
+        clientTest {
+            tlsH2WithSilentUdp(onRequest = { _, r -> ok(r) }) { port, _ ->
+                testClient(engine = { connectTimeout = 4.seconds }).use { c ->
+                    val e = engine(c)
+                    assertEquals(HttpProtocolVersion.HTTP_2_0, c.get("https://127.0.0.1:$port/").version)
+                    e.h1.h2HealthAfterIdleMillis = 0 // the next reuse is checked
+                    val bounds = mutableListOf<Long>()
+                    e.h1.healthTimeoutForTest = { bounds += it }
+                    runCatching {
+                        c.get("https://127.0.0.1:$port/") {
+                            attributes.put(ConnectBudgetKey, ConnectBudget.attempt(4.seconds, 40.milliseconds))
+                        }
+                    }
+                    assertEquals(listOf(2_000L), bounds, "the health PING's bound")
+                    assertEquals(1, e.h1.h2.connectionCount, "the connection stays for the next calls")
+                    e.h1.h2HealthAfterIdleMillis = Long.MAX_VALUE
+                    assertEquals("h2", c.get("https://127.0.0.1:$port/").bodyAsText())
+                }
+            }
+        }
+
+    /**
      * The wait for the server's SETTINGS gets what the connect timeout left after TCP and TLS, not the whole timeout again:
      * a server whose TLS handshake takes 3 s (it accepts late) and that then never sends its SETTINGS fails a call with an
      * 8 s connect timeout at about 8 s, not at about 11 s. The wait's deadline is read from the pool, not timed: about 5 s

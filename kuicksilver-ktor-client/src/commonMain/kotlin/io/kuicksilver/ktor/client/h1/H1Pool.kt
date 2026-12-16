@@ -37,6 +37,7 @@ import io.kuicksilver.ktor.client.PriorityUpdaterKey
 import io.kuicksilver.ktor.client.RequestDns
 import io.kuicksilver.ktor.client.ResolvedProxy
 import io.kuicksilver.ktor.client.WEBSOCKET_NOT_CONNECTED
+import io.kuicksilver.ktor.client.baseConnectTimeoutMillis
 import io.kuicksilver.ktor.client.bodySocketTimeoutMillis
 import io.kuicksilver.ktor.client.checkCoalescing
 import io.kuicksilver.ktor.client.claimSentRepeat
@@ -703,6 +704,9 @@ internal class H1Pool(
      * left of the connect timeout): a test reads the budget the step got instead of timing it.
      */
     internal var prefaceTimeoutForTest: ((Duration) -> Unit)? = null
+
+    /** Test hook: told the bound of each health PING ([healthTimeoutMillis]). */
+    internal var healthTimeoutForTest: ((Long) -> Unit)? = null
 
     /** Test hook: runs once a WebSocket's addresses (its connecting keys) were resolved, still inside the connect timeout. */
     internal var remoteHostsForTest: (suspend () -> Unit)? = null
@@ -1464,15 +1468,24 @@ internal class H1Pool(
         if (c.client.receivedIdleMillis < h2HealthAfterIdleMillis) return true
         try {
             healthCheckForTest?.invoke()
-            return c.client.checkHealth(healthTimeoutMillis(data))
+            val bound = healthTimeoutMillis(data).also { healthTimeoutForTest?.invoke(it) }
+            // the PING's verdict is the connection's, with its own bound; a capped call waits for it only as long as its
+            // budget lets it, and then fails as its connect timeout without judging the connection (rv-plat12 m-C); the
+            // catch below gives the reservation back
+            val own = data.connectTimeoutMillis(config)
+            if (own >= bound) return c.client.checkHealth(bound)
+            return withTimeoutOrNull(own) { c.client.checkHealth(bound) } ?: throw data.connectTimeoutException(own, null)
         } catch (e: Throwable) {
             c.client.unreserve()
             throw e
         }
     }
 
-    /** The bound of a health PING: half the connect timeout (the rest is for a new connection), at most 5 s. */
-    private fun healthTimeoutMillis(data: HttpRequestData): Long = (data.connectTimeoutMillis(config) / 2).coerceIn(1, 5_000)
+    /**
+     * The bound of a health PING: half the connection's connect timeout (the rest is for a new connection), at most 5 s; a
+     * connection-wide verdict, so never a capped call's remainder.
+     */
+    private fun healthTimeoutMillis(data: HttpRequestData): Long = (data.baseConnectTimeoutMillis(config) / 2).coerceIn(1, 5_000)
 
     /**
      * [ConnectionPool.acquire] for [key] (an idle [H1Connection], or [PERMIT] to open one); with [signal], it gives up
@@ -2517,9 +2530,11 @@ internal class H1Pool(
                                             null
                                         }
                                     },
-                                    // what the connect timeout left after TCP, the proxy and TLS (at least 1 ms)
+                                    // what the connect timeout left after TCP, the proxy and TLS (at least 1 ms): the
+                                    // connection's, its full ct, never a capped call's remainder (the call's own wait ends
+                                    // with its budget, H2Exchange)
                                     prefaceTimeout =
-                                        (data.connectTimeoutMillis(config).milliseconds - connectStarted.elapsedNow())
+                                        (data.baseConnectTimeoutMillis(config).milliseconds - connectStarted.elapsedNow())
                                             .coerceAtLeast(1.milliseconds)
                                             .also { prefaceTimeoutForTest?.invoke(it) },
                                     // RFC 7838 section 4: one on a request stream is for this connection's origin; one on
@@ -2629,7 +2644,7 @@ internal class H1Pool(
                             closeTransportGracefully = { closeOrderly(null, rawOut, tcp) },
                             onChange = { h2.bump(key) },
                             prefaceTimeout =
-                                (data.connectTimeoutMillis(config).milliseconds - connectStarted.elapsedNow())
+                                (data.baseConnectTimeoutMillis(config).milliseconds - connectStarted.elapsedNow())
                                     .coerceAtLeast(1.milliseconds),
                             // no ALTSVC frame is heard: nothing authenticates a cleartext server, and an http origin never
                             // learns an alternative (threat model 3.18), as its Alt-Svc fields are not
