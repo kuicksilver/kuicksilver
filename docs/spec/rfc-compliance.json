@@ -1774,7 +1774,7 @@
      "heading": "§14, RFC 8899 — DPLPMTUD, MTU 1200 minimum",
      "status": "🔶",
      "since": "0.3.0",
-     "summary": "Each path searches its MTU from 1200 bytes with PADDING probes and reacts to Packet Too Big."
+     "summary": "Each path searches its MTU from 1200 bytes with PADDING probes and reacts to Packet Too Big; on Apple before Darwin 24, DF on IPv4-mapped traffic is unverified."
     },
     {
      "anchor": "s13-4-ecn",

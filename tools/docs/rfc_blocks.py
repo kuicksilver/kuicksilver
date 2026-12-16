@@ -98,6 +98,8 @@ class Section:
         self.since = None
         self.status_line = ""
         self.summary = None
+        self.recorded = None        # the **Recorded status.** paragraph (prose: the history of the section's status)
+        self.recorded_line = None
         self.blocks = []
 
 
@@ -143,6 +145,12 @@ def parse(root, path):
             j = i + 1
             while j < len(lines) and lines[j].strip() and not lines[j].startswith(("<a ", "```", "#")):
                 sec.summary += " " + lines[j].strip()
+                j += 1
+        elif sec and line.startswith("**Recorded status.** ") and sec.recorded is None:
+            sec.recorded, sec.recorded_line = line[len("**Recorded status.** "):].strip(), n
+            j = i + 1
+            while j < len(lines) and lines[j].strip() and not lines[j].startswith(("<a ", "```", "#", "**")):
+                sec.recorded += " " + lines[j].strip()
                 j += 1
         elif line.strip() == FENCE:
             m = ANCHOR.match(prev)
@@ -306,6 +314,11 @@ def validate(note, current=None):
             mark, since = aggregate(s.blocks)
             if s.status != mark:
                 out.append((s.line, f"section #{s.anchor}: Status {s.status} but its blocks make it {mark}"))
+            # the prose's recorded status may tell the history, but not read as met while the blocks are not: a
+            # partial or open section names its mark there too (✅ 0.2.0; 🔶 from 0.3.0 (what is open))
+            if mark in ("🔶", "⬜") and s.recorded is not None and mark not in s.recorded:
+                out.append((s.recorded_line, f"section #{s.anchor}: its **Recorded status.** does not say {mark}, which "
+                            "its blocks make it (add the mark, from which version, and what is not met)"))
             want = since if mark in ("✅", "🔶") else None
             if want and s.since != want:
                 out.append((s.line, f"section #{s.anchor}: Status says since {s.since} but its blocks make it {want}"))

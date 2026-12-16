@@ -6,7 +6,7 @@
 # order, a value YAML would read otherwise, a block without its anchor, a level or status outside the set, a done
 # requirement with an open item, an n-a one without a reason, a code file that is not tracked, a symbol the file does not
 # have (a C macro is one: # is a comment only in shell, Python and TOML), a test that does not exist, a test class two modules declare named without its package, a test the prose names that no block lists, a Status line its blocks contradict, a
-# section of a migrated note without a block, a stale JSON, a hand-kept row of a migrated note and a missing region.
+# Recorded status of ✅ alone on a partial section, a section of a migrated note without a block, a stale JSON, a hand-kept row of a migrated note and a missing region.
 # Usage: rfc-blocks-test.sh
 # shellcheck disable=SC2016   # the Markdown written below has backticks, not command substitutions
 set -uo pipefail
@@ -106,6 +106,15 @@ note ✅ "$(good)" '- `ATest.alpha`'; regen
 expect 1 "negative: a prose bullet that only lists tests (the blocks list them)" "a prose bullet that only lists tests"
 note ✅ "$(good)" '- a frame it cannot read is refused: `ATest.alpha`'; regen
 expect 0 "a prose bullet that says what a test pins passes" "0 finding(s)"
+part() { block partial 0.3.0 "$m/Codec.kt:Codec.decode" ATest.alpha 'the 15 s timer'; }
+note 🔶 "$(part)" '- a frame it cannot read is refused: `ATest.alpha`
+
+**Recorded status.** ✅ 0.2.0'; regen
+expect 1 "negative: a partial section whose Recorded status reads as met" "its **Recorded status.** does not say 🔶"
+note 🔶 "$(part)" '- a frame it cannot read is refused: `ATest.alpha`
+
+**Recorded status.** ✅ 0.2.0; 🔶 from 0.3.0 (the 15 s timer)'; regen
+expect 0 "a partial section whose Recorded status says 🔶 and what is open passes" "0 finding(s)"
 note 🔶 "$(good)"; regen
 expect 1 "negative: a Status line its blocks contradict" "Status 🔶 but its blocks make it ✅"
 { note ✅ "$(good)"; printf '\n## <a id="s2"></a>§2 — two\n\nStatus: ✅ since 0.3.0 · [summary](../rfc-compliance.md#x)\n' >> "$r/docs/spec/rfc/1.md"; }; regen

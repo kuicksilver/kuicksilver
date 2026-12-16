@@ -13,6 +13,7 @@ every note that has blocks (a migrated note):
   section   every section with a Status: line has blocks and a **Summary.** paragraph, and its Status mark and since are
             what its blocks make (all done: ✅ since the latest; any partial, or done and open: 🔶; all open: ⬜; all n-a: ❌);
             an **Open items.** paragraph that is not "None" needs a block whose open: is not none;
+            a partial or open section's **Recorded status.** says its mark (🔶, ⬜), not ✅ alone;
   code      a code path is a tracked file, and its symbol (each part of `A.b`) a name in that file's code, not only in a
             comment or a string; in Kotlin `A.b` is b declared after A (a member, an enum entry or an extension A.b);
   test      a test item names an existing test or test class (resolved as tools/check/rfc-tests.py resolves a span), in
