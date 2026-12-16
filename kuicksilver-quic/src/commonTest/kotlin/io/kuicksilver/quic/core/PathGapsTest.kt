@@ -716,6 +716,27 @@ class PathGapsTest {
     }
 
     /**
+     * RFC 9000 section 8.2.4: a first PATH_CHALLENGE that a late poll sends after the validation's deadline (pending since before,
+     * the timer not run yet) does not give the validation a new period: the deadline stays past, and the next timer fails it.
+     */
+    @Test fun negative_aFirstChallengeSentPastTheDeadlineLeavesTheDeadlinePast() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = serverOf(p)
+            val a = s.paths.active
+            val cc = s.config.congestionController()
+            val k = s.paths.add(a.socket, InetSocketAddress("10.0.0.7", 40007), cc, s.config.newPathInitialRtt, evict = false)!!
+            k.local = a.local
+            k.amplification.validated = true
+            s.startValidation(k)
+            val past = s.now - 1.milliseconds
+            k.challengeDeadline = past
+            s.newChallengeData(k) // the first challenge, a late poll sends
+            assertEquals(past, k.challengeDeadline)
+        }
+    }
+
+    /**
      * RFC 9000 section 8.2.4: a repeat that a late poll sends after the validation's deadline (its challenge pending since before,
      * the timer not run yet) does not move that past deadline, even with a larger PTO: the validation has ended, and the next timer
      * fails it.

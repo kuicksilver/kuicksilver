@@ -1159,7 +1159,8 @@ internal fun ConnectionCore.newChallengeData(p: Path): Long {
         // and its repeats run from this first challenge, however late it leaves (spaced a PTO after the path's last one, held by
         // the anti-amplification limit, or no poll sooner): section 8.2.4's timeout "allows for multiple PTOs to expire prior to
         // failing path validation", so three challenges, at 0, 1 and 2 PTO from this one, go out before it fails
-        p.challengeDeadline = maxOf(p.challengeDeadline, now + validationTimeout())
+        // a first challenge a late poll sends after the deadline (pending since before, the timer not run yet) gives no new period
+        if (p.challengeDeadline > now) p.challengeDeadline = maxOf(p.challengeDeadline, now + validationTimeout())
         p.challengeRetries = 0
         p.firstChallengeAt = now
         p.firstValidationTimeout = validationTimeout()
