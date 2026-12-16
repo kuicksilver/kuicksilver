@@ -1766,6 +1766,9 @@ internal class KuicksilverEngine(
         // dropped it, also when it landed while the scope completed, and a secure source's request failed); boxed, as the
         // decision itself may be null
         var decided: List<Boolean?>? = null
+        // section 8: an h3 record is compatible only while HTTP/3 can be used, with HTTP/3 on and the kill switch read (once:
+        // the https request after the redirect reads it again, as every https request does)
+        val quic = config.http3.enabled && http3Allowed()
         withTimeoutOrNull(config.connectTimeout) {
             coroutineScope {
                 val query =
@@ -1773,7 +1776,7 @@ internal class KuicksilverEngine(
                         records.upgradesToHttps(
                             https.host,
                             https.port,
-                            supportedAlpn(webSocket = false, quic = config.http3.enabled),
+                            supportedAlpn(webSocket = false, quic = quic),
                             echFromRecords,
                         )
                     }

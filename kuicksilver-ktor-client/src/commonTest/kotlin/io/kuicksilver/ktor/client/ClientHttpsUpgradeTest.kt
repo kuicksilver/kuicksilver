@@ -179,6 +179,21 @@ class ClientHttpsUpgradeTest {
             }
         }
 
+    /** The kill-switch twin: while `http3 { allowed }` says no, a QUIC-only record is incompatible too (section 8). */
+    @Test fun negative_aQuicOnlyRecordDoesNotRedirectWhileSwitchedOff() =
+        clientTest {
+            val (plain, port) = testServer(plain = true) { routing { get("/") { call.respondText("plain") } } }
+            try {
+                val name = "_$port._https.server.test"
+                val records = mapOf(name to listOf(rec(name, 1, ".", "h3", noDefaultAlpn = true)))
+                client(records, more = { http3 { allowed = { false } } }).use { c ->
+                    assertEquals("plain", c.get("http://server.test:$port/").bodyAsText())
+                }
+            } finally {
+                plain.stopSuspend(0, 0)
+            }
+        }
+
     @Test fun aliasToDotDoesNotRedirect() =
         clientTest {
             // section 12: an AliasMode "." is ignored
