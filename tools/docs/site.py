@@ -332,10 +332,13 @@ SCRIPT = r"""
     if (!terms.length) return show(false);
     index.forEach(function (p) {
       var t = p.t.toLowerCase(), hs = p.h.map(function (h) { return h[1].toLowerCase(); });
-      var s = score(terms, t, (p.x || "").toLowerCase(), function (w) { return hs.some(function (h) { return h.indexOf(w) >= 0; }); });
+      // the inline code of each section (exception names, messages, options): found in its section, weakly
+      var k = p.k || {}, code = function (id) { return (k[id] || "").toLowerCase(); };
+      var all = Object.keys(k).map(code).join(" ");
+      var s = score(terms, t, (p.x || "").toLowerCase() + " " + all, function (w) { return hs.some(function (h) { return h.indexOf(w) >= 0; }); });
       if (s) hits.push({ s: s + 0.5, u: p.u, t: p.t, sub: "" });
       p.h.forEach(function (h, j) {
-        var hsc = score(terms, hs[j], t);
+        var hsc = score(terms, hs[j], t, function (w) { return code(h[0]).indexOf(w) >= 0; });
         if (hsc > terms.length) hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] });
       });
     });
@@ -943,8 +946,9 @@ def version_index(out, e):
 
 
 class Outline(HTMLParser):
-    """The searchable outline of a generated page: its h1, the h2/h3 with an id and the first paragraph, all inside
-    <main> but outside its nav, aside, script and style elements and the heading links."""
+    """The searchable outline of a generated page: its h1, the h2/h3 with an id, the first paragraph and the inline code
+    of each section (exception names, error messages, option and property names; not code blocks), all inside <main>
+    but outside its nav, aside, script and style elements and the heading links."""
     VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
 
     def __init__(self):
@@ -952,6 +956,7 @@ class Outline(HTMLParser):
         self.stack, self.skip, self.main = [], None, None
         self.title, self.heads, self.para = "", [], None
         self.cur = None   # [tag, id, text parts] of the heading or first paragraph being read
+        self.section, self.code, self.pre, self.codes = "", None, 0, {}   # inline code per section id ("" before any)
 
     def handle_starttag(self, tag, attrs):
         if tag in self.VOID:
@@ -964,9 +969,16 @@ class Outline(HTMLParser):
             return
         if tag in ("nav", "aside", "script", "style") or "anchor" in (a.get("class") or "").split():
             self.skip = len(self.stack)
+            return
+        if tag == "pre":
+            self.pre += 1
+        elif tag == "code" and not self.pre and self.code is None:
+            self.code = [len(self.stack), []]
         elif self.cur is None and (tag == "h1" and not self.title or tag in ("h2", "h3") and a.get("id")
                                    or tag == "p" and self.para is None):
             self.cur = [tag, a.get("id"), [], len(self.stack)]
+            if tag in ("h2", "h3"):
+                self.section = a.get("id")
 
     def handle_endtag(self, tag):
         if tag in self.VOID or tag not in self.stack:
@@ -976,6 +988,15 @@ class Outline(HTMLParser):
             open_tag = self.stack.pop()
             if self.skip == depth:
                 self.skip = None
+            if open_tag == "pre" and self.pre and self.skip is None:
+                self.pre -= 1
+            if self.code and self.code[0] == depth:
+                term = re.sub(r"\s+", " ", "".join(self.code[1])).strip()
+                if 2 < len(term) <= 120:
+                    terms = self.codes.setdefault(self.section, [])
+                    if term not in terms:
+                        terms.append(term)
+                self.code = None
             if self.cur and self.cur[3] == depth:
                 text = re.sub(r"\s+", " ", "".join(self.cur[2])).strip()
                 if self.cur[0] == "h1":
@@ -991,8 +1012,22 @@ class Outline(HTMLParser):
                 break
 
     def handle_data(self, data):
-        if self.cur is not None and self.skip is None and self.main not in (None, -1):
-            self.cur[2].append(data)
+        if self.skip is None and self.main not in (None, -1):
+            if self.cur is not None:
+                self.cur[2].append(data)
+            if self.code is not None:
+                self.code[1].append(data)
+
+    def code_terms(self, per_section=600, limit=12000):
+        """{section id: its inline code, space-separated}: at most per_section characters a section and limit a page
+        (the search index is loaded on the first search only, but every page of a version shares it)."""
+        out, used = {}, 0
+        for sec, terms in self.codes.items():
+            text = " ".join(terms)[: min(per_section, max(0, limit - used))]
+            if text:
+                out[sec] = text
+                used += len(text)
+        return out
 
 
 def snippet(text, limit=160):
@@ -1016,8 +1051,11 @@ def search_index(base):
             p = Outline()
             p.feed(open(os.path.join(d, f), encoding="utf-8", errors="replace").read())
             p.close()
-            entries.append({"u": f"{section}/{f}", "s": section, "t": p.title or f[:-5], "h": p.heads,
-                            "x": snippet(p.para or "")})
+            entry = {"u": f"{section}/{f}", "s": section, "t": p.title or f[:-5], "h": p.heads, "x": snippet(p.para or "")}
+            codes = p.code_terms()
+            if codes:
+                entry["k"] = codes   # an older page script ignores it
+            entries.append(entry)
     return "window.kslSearchIndex = " + json.dumps(entries, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + ";\n"
 
 

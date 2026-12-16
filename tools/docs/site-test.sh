@@ -208,7 +208,9 @@ assert ["limits-and-pipes", "Limits and pipes"] in q["h"] and ["markup-in-a-head
 assert ["a-third-level", "A third level"] in q["h"] and q["x"].startswith("See TLS, the readme"), q
 assert d["guide/notes.html"]["h"] == [] and "guide/index.html" not in d, sorted(d)
 assert not any("#" == h[1][-1:] for e in d.values() for h in e["h"]), "heading link text in the index"
-' "$si"; then pass "search index: title, h2/h3 with ids, first paragraph; no index page, no heading-link text"; else fail "search index"; fi
+assert q["k"]["content-1"] == "a | b" and q["k"]["markup-in-a-heading--more"] == "heading", q.get("k")
+assert not any("shownToo" in v or "no language" in v for v in q["k"].values()), q["k"]   # no code block
+' "$si"; then pass "search index: title, h2/h3 with ids, first paragraph, each section's inline code (not code blocks); no index page, no heading-link text"; else fail "search index"; fi
 # a version with the verification pages of tools/docs/verify.py gets their link on the landing page; one without does not
 mkdir -p "$out/0.3.0/verify"
 printf '<html><body><main><h1>How we verify</h1><h2 id="tests">Tests</h2></main></body></html>\n' > "$out/0.3.0/verify/index.html"
