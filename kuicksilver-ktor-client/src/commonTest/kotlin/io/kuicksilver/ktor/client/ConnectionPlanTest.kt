@@ -3,6 +3,7 @@
 package io.kuicksilver.ktor.client
 
 import io.ktor.client.HttpClient
+import io.ktor.client.engine.ProxyBuilder
 import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.get
 import io.ktor.client.request.post
@@ -10,8 +11,11 @@ import io.ktor.client.request.put
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpProtocolVersion
+import io.ktor.http.Url
+import io.ktor.utils.io.writeFully
 import io.ktor.websocket.readText
 import io.kuicksilver.ktor.client.dns.SvcbRecord
+import io.kuicksilver.ktor.client.dns.SvcbTestEncoder
 import io.kuicksilver.ktor.network.TcpAddress
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.AdmissionDecision
@@ -105,6 +109,12 @@ class ConnectionPlanTest {
          * TCP side fails) and holds every later one without answering the TLS handshake (the fallback's connection).
          */
         RejectsTcpHolds,
+
+        /** An HTTP/3 server that answers each connection's first request, then sends GOAWAY and keeps the connection open. */
+        ServesThenGoAway,
+
+        /** [Crashes] for the first request it takes, then a server that answers "ok". */
+        CrashesOnce,
     }
 
     /** An endpoint: a ServiceMode record for [name] with [alpn] (`no-default-alpn` when [quicOnly]). */
@@ -113,9 +123,14 @@ class ConnectionPlanTest {
         val ep: Ep,
         val alpn: List<String> = listOf("h3"),
         val quicOnly: Boolean = true,
+        /** The record's `mandatory` names a key this client does not support (RFC 9460 section 8): over the wire. */
+        val unknownMandatory: Boolean = false,
     )
 
     enum class Records {
+        /** No HTTPS records looked up (`network { httpsRecords }` unset). */
+        Off,
+
         /** The records of [Row.endpoints]. */
         Answer,
 
@@ -149,14 +164,16 @@ class ConnectionPlanTest {
         ) : Outcome()
     }
 
-    class Row(
+    internal class Row(
         val id: String,
         val mode: Http3Discovery,
         val endpoints: List<Endpoint>,
         /** One per call; the last applies to every later call. */
         val outcomes: List<Outcome>,
         val call: Call = Call.Get,
-        val calls: Int = outcomes.size,
+        /** One kind per call instead of [call]. */
+        val sequence: List<Call>? = null,
+        val calls: Int = sequence?.size ?: outcomes.size,
         /** The calls run at once instead of one after the other. */
         val parallel: Boolean = false,
         /** The records' endpoints have `ech`, and the origin's server the matching key. */
@@ -181,6 +198,22 @@ class ConnectionPlanTest {
         val marked: Map<String, Int> = emptyMap(),
         /** How many times the request reached a server, the origin's and the endpoints' together, over all the calls (null: not checked). */
         val sends: Int? = null,
+        /** The URL of a [Call.Get] (null: https://server.test:port/). */
+        val target: ((port: Int) -> String)? = null,
+        /** Runs before each call (its index), for calls one after the other: a change between them. */
+        val before: (suspend (engine: KuicksilverEngine, call: Int) -> Unit)? = null,
+        /** How many times the origin's HTTPS records were asked for, over all the calls (null: not checked). */
+        val queries: Int? = null,
+        /** The client goes through an HTTP CONNECT proxy, which tunnels one connection to the origin's server. */
+        val proxy: Boolean = false,
+        /** The origin's SETTINGS allow Extended CONNECT for a WebSocket over HTTP/3 (RFC 9220). */
+        val originExtendedConnect: Boolean = true,
+        /** The records carry an ECH configuration the servers no longer have (key B): they reject it, with retry configs. */
+        val staleEch: Boolean = false,
+        /** Ktor's HttpRequestRetry runs a failed call again this many times (a new execute with the request's attributes). */
+        val retries: Int = 0,
+        /** How many HTTP/3 connections the pool holds after the calls (null: not checked). */
+        val quicConnections: Int? = null,
         val engine: KuicksilverEngineConfig.(port: Int) -> Unit = {},
     )
 
@@ -193,6 +226,16 @@ class ConnectionPlanTest {
     private val listA by lazy {
         EchConfigList.parseBase64(
             EchTestKeys.A
+                .substringAfter("-----BEGIN ECHCONFIG-----")
+                .substringBefore("-----END ECHCONFIG-----")
+                .lines()
+                .joinToString(""),
+        )
+    }
+
+    private val listB by lazy {
+        EchConfigList.parseBase64(
+            EchTestKeys.B
                 .substringAfter("-----BEGIN ECHCONFIG-----")
                 .substringBefore("-----END ECHCONFIG-----")
                 .lines()
@@ -532,7 +575,7 @@ class ConnectionPlanTest {
                 within = listOf(2200.milliseconds),
             ),
             Row(
-                "P2 Preferred, records 1 s late, a dead endpoint, then a live one over a 600 ms round trip: its handshake cut short by the phase's remainder marks nothing (rv-plat11 MAJOR-3)",
+                "B1 Preferred, records 1 s late, a dead endpoint, then a live one over a 600 ms round trip: its handshake cut short by the phase's remainder marks nothing (rv-plat11 MAJOR-3)",
                 Http3Discovery.Preferred,
                 listOf(Endpoint("ep1.test", Ep.Dead), Endpoint("ep2.test", Ep.Live)),
                 listOf(Outcome.Served(null, viaRecord = false)),
@@ -544,7 +587,7 @@ class ConnectionPlanTest {
                 marked = mapOf("ep1.test" to 0),
             ),
             Row(
-                "H3 H3Only, records 1 s late, a dead endpoint, then a live one over a 600 ms round trip: its handshake cut short by the phase's remainder marks nothing (rv-plat11 MAJOR-3)",
+                "B1 H3Only, records 1 s late, a dead endpoint, then a live one over a 600 ms round trip: its handshake cut short by the phase's remainder marks nothing (rv-plat11 MAJOR-3)",
                 Http3Discovery.H3Only,
                 listOf(Endpoint("ep1.test", Ep.Dead), Endpoint("ep2.test", Ep.Live)),
                 listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = false)),
@@ -556,7 +599,7 @@ class ConnectionPlanTest {
                 marked = mapOf("ep1.test" to 0),
             ),
             Row(
-                "A2 Auto, ep2 dual, records 1 s late, a dead endpoint, then a live one over a 600 ms round trip: its handshake cut short by the phase's remainder marks nothing (rv-plat11 MAJOR-3)",
+                "B1 Auto, ep2 dual, records 1 s late, a dead endpoint, then a live one over a 600 ms round trip: its handshake cut short by the phase's remainder marks nothing (rv-plat11 MAJOR-3)",
                 Http3Discovery.Auto,
                 listOf(Endpoint("ep1.test", Ep.Dead), Endpoint("ep2.test", Ep.Live, listOf("h3", "h2"), quicOnly = false)),
                 listOf(Outcome.Served(null)),
@@ -606,6 +649,15 @@ class ConnectionPlanTest {
                 sends = 2,
             ),
             Row(
+                "LC H3Only, a GET that used its repeat and failed, run again by HttpRequestRetry: that execute has a repeat of its own (rv-plat11 MAJOR-1)",
+                Http3Discovery.H3Only,
+                listOf(Endpoint("ep1.test", Ep.Crashes), Endpoint("ep2.test", Ep.CrashesOnce)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = true)),
+                retries = 1,
+                // the first execute: ep1, its repeat at ep2, which drops it too; the second: ep1 again, its repeat served
+                sends = 4,
+            ),
+            Row(
                 "R1 a lookup that never answers, not protected: the origin within its connect timeout",
                 Http3Discovery.Preferred,
                 emptyList(),
@@ -634,6 +686,239 @@ class ConnectionPlanTest {
                 listOf(Outcome.Fails(kotlinx.io.IOException::class, "RFC 9460 section 3.1")),
                 records = Records.SecureFails,
             ),
+            Row(
+                "R2 WebTransport, a protected lookup that fails abandons the session (rv-plat11 m-E)",
+                Http3Discovery.Auto,
+                emptyList(),
+                listOf(Outcome.Fails(kotlinx.io.IOException::class, "RFC 9460 section 3.1")),
+                call = Call.WebTransport,
+                records = Records.SecureFails,
+            ),
+            // rv-plat11 m-E: the rows of the table that had no row here
+            Row(
+                "A1 Auto, no records: TCP to the origin, which advertises HTTP/3; the next call goes there (rv-plat11 m-E)",
+                Http3Discovery.Auto,
+                emptyList(),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_2_0), Outcome.Served(HttpProtocolVersion.HTTP_3_0)),
+                records = Records.Off,
+                calls = 2,
+                // the alternative first, TCP only once it failed: on loopback TCP would win the race of an unconfirmed QUIC
+                engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+            ),
+            Row(
+                "A2 Auto, a dead QUIC-only endpoint, 3 calls: TCP to the origin, the endpoint marked and skipped (rv-plat11 m-E)",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep.test", Ep.Dead)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_2_0, viaRecord = false)),
+                calls = 3,
+                within = listOf(null, 1500.milliseconds),
+                marked = mapOf("ep.test" to 0),
+                // one lookup per call: the test's source has no cache
+                queries = 3,
+            ),
+            Row(
+                "A3 Auto, reliant, a dead endpoint: no origin, the failure names section 5.1 (rv-plat11 m-E)",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep.test", Ep.Dead)),
+                listOf(Outcome.Fails(kotlinx.io.IOException::class, "RFC 9848 section 5.1", withCause = true)),
+                ech = true,
+                connectTimeout = 1500.milliseconds,
+            ),
+            Row(
+                "A3 Preferred, reliant, a dead endpoint: no origin, the failure names section 5.1 (rv-plat11 m-E)",
+                Http3Discovery.Preferred,
+                listOf(Endpoint("ep.test", Ep.Dead)),
+                listOf(Outcome.Fails(kotlinx.io.IOException::class, "RFC 9848 section 5.1", withCause = true)),
+                ech = true,
+                connectTimeout = 1500.milliseconds,
+            ),
+            Row(
+                "A5 H3Only, the kill switch: UnsupportedOperationException, no records asked for (rv-plat11 m-E)",
+                Http3Discovery.H3Only,
+                listOf(Endpoint("ep.test", Ep.Live)),
+                listOf(Outcome.Fails(UnsupportedOperationException::class)),
+                queries = 0,
+                engine = { _ -> http3 { allowed = { false } } },
+            ),
+            Row(
+                "A5 H3Only, an http URL: UnsupportedOperationException (rv-plat11 m-E)",
+                Http3Discovery.H3Only,
+                emptyList(),
+                listOf(Outcome.Fails(UnsupportedOperationException::class)),
+                records = Records.Off,
+                target = { port -> "http://server.test:$port/" },
+            ),
+            Row(
+                "A5 H3Only through a TCP proxy: UnsupportedOperationException (rv-plat11 gap 1)",
+                Http3Discovery.H3Only,
+                emptyList(),
+                listOf(Outcome.Fails(UnsupportedOperationException::class)),
+                records = Records.Off,
+                proxy = true,
+            ),
+            Row(
+                "A5 WebTransport, the kill switch: UnsupportedOperationException (rv-plat11 gap 3)",
+                Http3Discovery.Auto,
+                emptyList(),
+                listOf(Outcome.Fails(UnsupportedOperationException::class)),
+                call = Call.WebTransport,
+                records = Records.Off,
+                engine = { _ -> http3 { allowed = { false } } },
+            ),
+            run {
+                val on = AtomicInt(1)
+                Row(
+                    "A4 Preferred, the kill switch turned on between two calls: the second goes over TCP (rv-plat11 gap 3)",
+                    Http3Discovery.Preferred,
+                    emptyList(),
+                    listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0), Outcome.Served(HttpProtocolVersion.HTTP_2_0)),
+                    records = Records.Off,
+                    before = { _, i -> if (i == 1) on.store(0) },
+                    engine = { _ ->
+                        http3 {
+                            allowed = { on.load() == 1 }
+                            expert { raceHeadStart = RaceHeadStart.NoRace }
+                        }
+                    },
+                )
+            },
+            Row(
+                "P1 Preferred, no records: HTTP/3 to the origin (rv-plat11 m-E)",
+                Http3Discovery.Preferred,
+                emptyList(),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = false)),
+                records = Records.Off,
+                engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+            ),
+            Row(
+                "H1 H3Only, no records: HTTP/3 to the origin (rv-plat11 m-E)",
+                Http3Discovery.H3Only,
+                emptyList(),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = false)),
+                records = Records.Off,
+            ),
+            Row(
+                "W1 Auto WebSocket, no records: HTTP/1.1 Upgrade to the origin (rv-plat11 m-E)",
+                Http3Discovery.Auto,
+                emptyList(),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_1_1)),
+                call = Call.WebSocket,
+                records = Records.Off,
+            ),
+            Row(
+                "W3 H3Only WebSocket, no records, an origin whose SETTINGS do not allow Extended CONNECT: the call fails (rv-plat11 gap 9)",
+                Http3Discovery.H3Only,
+                emptyList(),
+                listOf(Outcome.Fails(io.kuicksilver.http3.Http3Exception.Settings::class, "SETTINGS_ENABLE_CONNECT_PROTOCOL")),
+                call = Call.WebSocket,
+                records = Records.Off,
+                originExtendedConnect = false,
+            ),
+            Row(
+                "T1 WebTransport, no records: the origin (rv-plat11 m-E)",
+                Http3Discovery.Auto,
+                emptyList(),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0)),
+                call = Call.WebTransport,
+                records = Records.Off,
+            ),
+            Row(
+                "T3 a request, a WebTransport session and a request to the same origin: each served (rv-plat11 gap 10)",
+                Http3Discovery.Preferred,
+                emptyList(),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0)),
+                sequence = listOf(Call.Get, Call.WebTransport, Call.Get),
+                records = Records.Off,
+                engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+            ),
+            Row(
+                "R3 an http URL with records for its https one: a 307 there, then served (rv-plat11 m-E)",
+                Http3Discovery.Preferred,
+                listOf(Endpoint("ep.test", Ep.Live)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0)),
+                target = { port -> "http://server.test:$port/" },
+                engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+            ),
+            run {
+                val net = AtomicInt(0)
+                Row(
+                    "N1 Preferred, the network changes between calls: the mark of the old one is gone, the endpoint tried again (rv-plat11 m-E)",
+                    Http3Discovery.Preferred,
+                    listOf(Endpoint("ep.test", Ep.DeadOnce)),
+                    listOf(
+                        Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = false),
+                        Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = true),
+                    ),
+                    connectTimeout = 1500.milliseconds,
+                    before = { _, i -> if (i == 1) net.store(1) },
+                    unmarked = listOf("ep.test"),
+                    engine = { _ ->
+                        network { networkId = { "net${net.load()}" } }
+                        http3 { expert { raceHeadStart = RaceHeadStart.NoRace } }
+                    },
+                )
+            },
+            // rv-plat11: the table's gaps
+            Row(
+                "X1 Auto through a TCP proxy: TCP through it, no records asked for (rv-plat11 gap 1)",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep.test", Ep.Live)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_2_0, viaRecord = false)),
+                proxy = true,
+                queries = 0,
+            ),
+            Row(
+                "X1 WebTransport through a TCP proxy: UnsupportedOperationException (rv-plat11 gap 1)",
+                Http3Discovery.Auto,
+                emptyList(),
+                listOf(Outcome.Fails(UnsupportedOperationException::class)),
+                call = Call.WebTransport,
+                records = Records.Off,
+                proxy = true,
+            ),
+            Row(
+                "X2 Preferred, an IP-literal host: no records asked for (rv-plat11 gap 2)",
+                Http3Discovery.Preferred,
+                listOf(Endpoint("ep.test", Ep.Live)),
+                listOf(Outcome.Served(null, viaRecord = false)),
+                target = { port -> "https://127.0.0.1:$port/" },
+                queries = 0,
+            ),
+            Row(
+                "E1 an ECH rejection at an endpoint: the same endpoint again with the retry configurations, before the next (rv-plat11 gap 5)",
+                Http3Discovery.Preferred,
+                listOf(Endpoint("ep1.test", Ep.Live), Endpoint("ep2.test", Ep.Dead)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = true)),
+                ech = true,
+                staleEch = true,
+                // the dead second endpoint would take the whole connect timeout
+                within = listOf(2.seconds),
+                engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+            ),
+            Row(
+                "C1 an endpoint whose mandatory names a key this client does not know: left out, the origin (rv-plat11 gap 7)",
+                Http3Discovery.Preferred,
+                listOf(Endpoint("ep.test", Ep.Live, unknownMandatory = true)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = false)),
+                queries = 1,
+                engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+            ),
+            Row(
+                "C2 H3Only, an endpoint named as the origin, at its port: the origin's own key, one connection for both (rv-plat11 gap 8)",
+                Http3Discovery.H3Only,
+                listOf(Endpoint("server.test", Ep.Live)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = true)),
+                calls = 2,
+                quicConnections = 1,
+            ),
+            Row(
+                "G1 H3Only, a pooled connection that got GOAWAY: the next call opens a new one to the endpoint (rv-plat11 gap 11)",
+                Http3Discovery.H3Only,
+                listOf(Endpoint("ep.test", Ep.ServesThenGoAway)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = true)),
+                calls = 2,
+                sends = 2,
+            ),
         )
 
     /** Every row of [plan]; a row that fails names itself. */
@@ -659,8 +944,16 @@ class ConnectionPlanTest {
         val keys = if (row.ech) EchServerKeys(listOf(EchKey(EchTestKeys.A))) else null
         // every request a server took: the origin's, and the endpoints' that take one and drop it
         val sends = AtomicInt(0)
+        val kindsOfCalls = row.sequence ?: listOf(row.call)
         val (origin, port) =
-            echServer(keys, names, sends, webSocket = row.call == Call.WebSocket, webTransport = row.call == Call.WebTransport)
+            echServer(
+                keys,
+                names,
+                sends,
+                webSocket = Call.WebSocket in kindsOfCalls,
+                overHttp3 = row.originExtendedConnect,
+                webTransport = Call.WebTransport in kindsOfCalls,
+            )
         val serving = CoroutineScope(Dispatchers.Default + SupervisorJob())
         val extras = ArrayList<suspend () -> Unit>()
         try {
@@ -734,6 +1027,20 @@ class ConnectionPlanTest {
                             h.localAddress.port
                         }
 
+                        Ep.CrashesOnce -> {
+                            val h = goAwayServer()
+                            serving.launch { crashOnceThenServe(h, sends) }
+                            extras += { h.close() }
+                            h.localAddress.port
+                        }
+
+                        Ep.ServesThenGoAway -> {
+                            val h = goAwayServer()
+                            serving.launch { serveThenGoAway(h, sends) }
+                            extras += { h.close() }
+                            h.localAddress.port
+                        }
+
                         Ep.NoExtendedConnect -> {
                             val (s, p) = echServer(keys, Names(), webSocket = true, overHttp3 = false)
                             extras += { s.stopSuspend(0, 0) }
@@ -755,98 +1062,167 @@ class ConnectionPlanTest {
                         emptyList(),
                         300,
                         owner,
-                        if (row.ech) listA.bytes else null,
+                        if (!row.ech) {
+                            null
+                        } else if (row.staleEch) {
+                            listB.bytes
+                        } else {
+                            listA.bytes
+                        },
                     )
                 }
             val lookups = HashMap<String, AtomicInt>()
             for (e in row.endpoints) lookups[e.name] = AtomicInt(0)
             val kinds = row.endpoints.associate { it.name to it.ep }
-            testClient(row.mode, engine = {
-                resolverForTest = { h, p ->
-                    val n = lookups[h]?.incrementAndFetch() ?: 0
-                    when {
-                        h == "server.test" && row.originDead -> emptyList()
-                        kinds[h] == Ep.Dead -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 2), p))
-                        kinds[h] == Ep.UnresolvedOnce && n == 1 -> emptyList()
-                        kinds[h] == Ep.DeadOnce && n == 1 -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 2), p))
-                        else -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), p))
-                    }
-                }
-                connectTimeout = row.connectTimeout
-                if (row.receiveDelay.isPositive()) {
-                    val ios = FaultyIos().apply { delayReceived(row.receiveDelay) }
-                    http3 { endpointIoForTest = { local -> ios.open(local) } }
-                }
-                network {
-                    httpsRecords =
-                        when (row.records) {
-                            Records.Answer -> {
-                                HttpsRecordsForTest { n -> if (n == owner) recs else emptyList() }
-                            }
+            val queries = AtomicInt(0)
 
-                            Records.Slow -> {
-                                HttpsRecordsForTest { n ->
-                                    kotlinx.coroutines.delay(1.seconds)
-                                    if (n == owner) recs else emptyList()
+            suspend fun withProxy(block: suspend (proxyPort: Int?) -> Unit) =
+                if (row.proxy) ClientProxyTest().tunnelProxy(port) { p, _ -> block(p) } else block(null)
+            withProxy { proxyPort ->
+                testClient(row.mode, engine = {
+                    resolverForTest = { h, p ->
+                        val n = lookups[h]?.incrementAndFetch() ?: 0
+                        when {
+                            h == "server.test" && row.originDead -> emptyList()
+                            kinds[h] == Ep.Dead -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 2), p))
+                            kinds[h] == Ep.UnresolvedOnce && n == 1 -> emptyList()
+                            kinds[h] == Ep.DeadOnce && n == 1 -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 2), p))
+                            else -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), p))
+                        }
+                    }
+                    connectTimeout = row.connectTimeout
+                    if (row.receiveDelay.isPositive()) {
+                        val ios = FaultyIos().apply { delayReceived(row.receiveDelay) }
+                        http3 { endpointIoForTest = { local -> ios.open(local) } }
+                    }
+                    network {
+                        httpsRecords =
+                            when (row.records) {
+                                Records.Off -> {
+                                    HttpsRecordSource.Off
+                                }
+
+                                Records.Answer -> {
+                                    if (row.endpoints.any { it.unknownMandatory }) {
+                                        // over the wire, so the parser sees the `mandatory` key (section 8)
+                                        HttpsRecordSource.Exchange { q ->
+                                            queries.incrementAndFetch()
+                                            val answers =
+                                                recs.mapIndexed { i, r ->
+                                                    var rd = SvcbTestEncoder.encode(r)
+                                                    if (row.endpoints[i].unknownMandatory) {
+                                                        val head = 2 + SvcbTestEncoder.name(r.target).size
+                                                        // mandatory=key65000 first, key65000 (empty) last: keys in increasing order
+                                                        rd =
+                                                            rd.copyOfRange(
+                                                                0,
+                                                                head,
+                                                            ) + byteArrayOf(0, 0, 0, 2, 0xFD.toByte(), 0xE8.toByte()) +
+                                                            rd.copyOfRange(head, rd.size) + byteArrayOf(0xFD.toByte(), 0xE8.toByte(), 0, 0)
+                                                    }
+                                                    SvcbTestEncoder.rr(owner, 65, 300, rd)
+                                                }
+                                            SvcbTestEncoder.response(
+                                                owner,
+                                                answers,
+                                                id =
+                                                    ((q[0].toInt() and 0xFF) shl 8) or (q[1].toInt() and 0xFF),
+                                            )
+                                        }
+                                    } else {
+                                        HttpsRecordsForTest { n ->
+                                            if (n == owner) queries.incrementAndFetch()
+                                            if (n == owner) recs else emptyList()
+                                        }
+                                    }
+                                }
+
+                                Records.Slow -> {
+                                    HttpsRecordsForTest { n ->
+                                        kotlinx.coroutines.delay(1.seconds)
+                                        if (n == owner) queries.incrementAndFetch()
+                                        if (n == owner) recs else emptyList()
+                                    }
+                                }
+
+                                Records.Stall -> {
+                                    HttpsRecordsForTest { kotlinx.coroutines.awaitCancellation() }
+                                }
+
+                                Records.SecureFails -> {
+                                    HttpsRecordSource.Exchange(secure = true) { throw kotlinx.io.IOException("no answer") }
                                 }
                             }
-
-                            Records.Stall -> {
-                                HttpsRecordsForTest { kotlinx.coroutines.awaitCancellation() }
-                            }
-
-                            Records.SecureFails -> {
-                                HttpsRecordSource.Exchange(secure = true) { throw kotlinx.io.IOException("no answer") }
+                    }
+                    row.engine(this, port)
+                    proxyPort?.let { proxy = ProxyBuilder.http(Url("http://127.0.0.1:$it")) }
+                }, block = {
+                    if (Call.WebSocket in kindsOfCalls) install(io.ktor.client.plugins.websocket.WebSockets)
+                    if (row.retries > 0) {
+                        install(io.ktor.client.plugins.HttpRequestRetry) {
+                            maxRetries = row.retries
+                            retryOnExceptionIf { _, _ -> true }
+                            delayMillis { 0L }
+                        }
+                    }
+                    row.callConnectTimeout?.let { ct ->
+                        install(io.ktor.client.plugins.HttpTimeout) {
+                            connectTimeoutMillis =
+                                ct.inWholeMilliseconds
+                        }
+                    }
+                }).use { c ->
+                    // the ECH status of every handshake to the origin's server that served a call of an `ech` row: over TCP the
+                    // WebSocket connections (the requests' go back to the pool), over QUIC the pooled connections after the calls
+                    val echSeen =
+                        kotlin.concurrent.atomics
+                            .AtomicReference(emptyList<io.kuicksilver.tls.EchStatus>())
+                    if (row.ech) {
+                        (c.engine as KuicksilverEngine).h1.webSocketConnectionForTest = { conn ->
+                            conn.tls?.let { tls -> echSeen.update { it + tls.echStatus } }
+                        }
+                    }
+                    val results =
+                        if (row.parallel) {
+                            coroutineScope { (0 until row.calls).map { i -> async { timed(c, row, port, i) } }.awaitAll() }
+                        } else {
+                            (0 until row.calls).map { i ->
+                                row.before?.invoke(c.engine as KuicksilverEngine, i)
+                                timed(c, row, port, i)
                             }
                         }
-                }
-                row.engine(this, port)
-            }, block = {
-                if (row.call == Call.WebSocket) install(io.ktor.client.plugins.websocket.WebSockets)
-                row.callConnectTimeout?.let { ct ->
-                    install(io.ktor.client.plugins.HttpTimeout) {
-                        connectTimeoutMillis =
-                            ct.inWholeMilliseconds
+                    for ((i, r) in results.withIndex()) check(row, i, r)
+                    val engine = c.engine as KuicksilverEngine
+                    for (name in row.unmarked) {
+                        val level = engine.altSvcLevelForTest("https://server.test:$port", "$name:${setup.ports.getValue(name)}")
+                        assertEquals(-1, level, "$name is marked broken")
+                    }
+                    if (row.echUsed && row.outcomes.any { it is Outcome.Served }) {
+                        @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+                        val quic = engine.h3.connectionsForTest().map { it.quic.handshakeEchStatus }
+                        val all = echSeen.load() + quic
+                        // the name hidden for real: the server accepted the records' ECH configuration (RFC 9849), not only an
+                        // SNI of server.test, which a ClientHello without ECH would carry too (rv-plat11 m-G)
+                        assertTrue(all.isNotEmpty() && all.all { it == io.kuicksilver.tls.EchStatus.Accepted }, "ECH statuses: $all")
+                    }
+                    for ((name, want) in row.marked) {
+                        val level = engine.altSvcLevelForTest("https://server.test:$port", "$name:${setup.ports.getValue(name)}")
+                        assertEquals(want, level, "the level of $name's mark")
+                    }
+                    row.sends?.let { assertEquals(it, sends.load(), "the times a server took the request") }
+                    row.queries?.let { assertEquals(it, queries.load(), "the lookups of the origin's HTTPS records") }
+                    row.quicConnections?.let {
+                        @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+                        assertEquals(it, engine.h3.connectionsForTest().size, "the pooled HTTP/3 connections")
                     }
                 }
-            }).use { c ->
-                // the ECH status of every handshake to the origin's server that served a call of an `ech` row: over TCP the
-                // WebSocket connections (the requests' go back to the pool), over QUIC the pooled connections after the calls
-                val echSeen =
-                    kotlin.concurrent.atomics
-                        .AtomicReference(emptyList<io.kuicksilver.tls.EchStatus>())
-                if (row.ech) {
-                    (c.engine as KuicksilverEngine).h1.webSocketConnectionForTest = { conn ->
-                        conn.tls?.let { tls -> echSeen.update { it + tls.echStatus } }
-                    }
-                }
-                val results =
-                    if (row.parallel) {
-                        coroutineScope { (0 until row.calls).map { async { timed(c, row, port) } }.awaitAll() }
-                    } else {
-                        (0 until row.calls).map { timed(c, row, port) }
-                    }
-                for ((i, r) in results.withIndex()) check(row, i, r)
-                val engine = c.engine as KuicksilverEngine
-                for (name in row.unmarked) {
-                    val level = engine.altSvcLevelForTest("https://server.test:$port", "$name:${setup.ports.getValue(name)}")
-                    assertEquals(-1, level, "$name is marked broken")
-                }
-                if (row.echUsed && row.outcomes.any { it is Outcome.Served }) {
-                    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-                    val quic = engine.h3.connectionsForTest().map { it.quic.handshakeEchStatus }
-                    val all = echSeen.load() + quic
-                    // the name hidden for real: the server accepted the records' ECH configuration (RFC 9849), not only an
-                    // SNI of server.test, which a ClientHello without ECH would carry too (rv-plat11 m-G)
-                    assertTrue(all.isNotEmpty() && all.all { it == io.kuicksilver.tls.EchStatus.Accepted }, "ECH statuses: $all")
-                }
-                for ((name, want) in row.marked) {
-                    val level = engine.altSvcLevelForTest("https://server.test:$port", "$name:${setup.ports.getValue(name)}")
-                    assertEquals(want, level, "the level of $name's mark")
-                }
-                row.sends?.let { assertEquals(it, sends.load(), "the times a server took the request") }
             }
-            if (row.ech) {
+            // a rejected ClientHello carries the stale configuration's public_name, with ECH: not one without it
+            if (row.staleEch) {
+                val seen = names.all()
+                assertTrue(seen.any { it != "server.test" }, "no ClientHello with the stale configuration, so no rejection: $seen")
+            }
+            if (row.ech && !row.staleEch) {
                 val seen = names.all()
                 assertTrue(seen.all { it == "server.test" }, "a ClientHello reached the origin's server without ECH: $seen")
             }
@@ -869,12 +1245,13 @@ class ConnectionPlanTest {
         c: HttpClient,
         row: Row,
         port: Int,
+        i: Int,
     ): Result {
         val m = TimeSource.Monotonic.markNow()
         return try {
-            when (row.call) {
+            when (row.sequence?.get(i) ?: row.call) {
                 Call.Get -> {
-                    val r = c.get("https://server.test:$port/")
+                    val r = c.get(row.target?.invoke(port) ?: "https://server.test:$port/")
                     assertEquals("ok", r.bodyAsText())
                     Result(r.version, r.kuicksilverDiagnostics?.reason, null, m.elapsedNow())
                 }
@@ -1020,6 +1397,55 @@ class ConnectionPlanTest {
                     conn.acceptRequest()
                     took.incrementAndFetch()
                     conn.close(io.kuicksilver.http3.Http3ErrorCode.INTERNAL_ERROR, "crash")
+                }
+            }
+        }
+    }
+
+    /** Takes the first request on [h] and closes its connection with H3_INTERNAL_ERROR, then answers "ok"; counts them in [took]. */
+    private suspend fun crashOnceThenServe(
+        h: io.kuicksilver.http3.Http3Endpoint,
+        took: AtomicInt,
+    ) = coroutineScope {
+        val first = AtomicInt(1)
+        while (true) {
+            val conn = h.accept()
+            launch {
+                runCatching {
+                    while (true) {
+                        val r = conn.acceptRequest()
+                        took.incrementAndFetch()
+                        if (first.compareAndSet(1, 0)) {
+                            conn.close(io.kuicksilver.http3.Http3ErrorCode.INTERNAL_ERROR, "crash")
+                            return@runCatching
+                        }
+                        r.respond(200).apply {
+                            output.writeFully("ok".encodeToByteArray())
+                            finish()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Answers each connection's first request on [h] with "ok" (counted in [took]), then sends GOAWAY and holds the connection. */
+    private suspend fun serveThenGoAway(
+        h: io.kuicksilver.http3.Http3Endpoint,
+        took: AtomicInt,
+    ) = coroutineScope {
+        while (true) {
+            val conn = h.accept()
+            launch {
+                runCatching {
+                    val r = conn.acceptRequest()
+                    took.incrementAndFetch()
+                    r.respond(200).apply {
+                        output.writeFully("ok".encodeToByteArray())
+                        finish()
+                    }
+                    conn.goAway()
+                    kotlinx.coroutines.awaitCancellation()
                 }
             }
         }
