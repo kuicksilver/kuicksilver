@@ -133,7 +133,7 @@ internal class PacketReceiver(
     /** The packets being fed again by [replayBuffered], whose datagrams [markDatagramCredited] may mark too. */
     private var replaying: List<Buffered>? = null
 
-    /** Test probe: held packets are being fed again ([replayBuffered]), so the packet being processed came in an earlier datagram. */
+    /** Test probe: held packets are being fed again ([replayBuffered]), so the packet being processed was held, possibly from this datagram. */
     internal val replayingForTest: Boolean get() = replaying != null
 
     /** What a path made now for the packet being processed may be credited: the datagram's bytes, or nothing once they counted. */
