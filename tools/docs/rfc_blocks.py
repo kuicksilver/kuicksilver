@@ -420,21 +420,70 @@ def outputs(root, files, idx):
 
 # ------------------------------------------------------------------------------------------------- the site's pages
 STATUS_LABEL = {"done": "done", "partial": "partial", "open": "open", "n-a": "not applicable"}
+LEVEL_ID = {lv: lv.lower().replace(" ", "-") for lv in LEVELS}
 STYLE = """
-.rfc-counts { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 16px; padding: 0; list-style: none; }
-.rfc-counts li { border: 1px solid var(--line); border-radius: 6px; padding: 2px 10px; font-size: 14px; }
-.rfc-filter { margin: 8px 0 12px; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
-.rfc-filter input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-.rfc-filter label { cursor: pointer; border: 1px solid var(--line); border-radius: 999px; padding: 2px 12px; font-size: 14px; }
-.rfc-filter input:checked + label { background: var(--hi); border-color: var(--link); font-weight: 600; }
-.rfc-filter input:focus-visible + label { outline: 2px solid var(--link); outline-offset: 2px; }
+:root { --st-done-bg: #dafbe1; --st-done: #116329; --st-partial-bg: #fff1c2; --st-partial: #7d4e00;
+  --st-open-bg: #eaeef2; --st-open: #424a53; --st-na-bg: #f6f8fa; --st-na: #6e7781; --lv-bg: #f6f8fa; }
+@media (prefers-color-scheme: dark) { :root { --st-done-bg: rgba(46, 160, 67, .22); --st-done: #56d364;
+  --st-partial-bg: rgba(187, 128, 9, .25); --st-partial: #e3b341; --st-open-bg: rgba(110, 118, 129, .25); --st-open: #c9d1d9;
+  --st-na-bg: rgba(110, 118, 129, .12); --st-na: #8b949e; --lv-bg: rgba(110, 118, 129, .18); } }
+.rfc-counts { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 12px; padding: 0; list-style: none; }
+.rfc-counts li { font-size: 14px; }
+.rfc-tools { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin: 8px 0 12px; }
+.rfc-tools > input[type=radio] { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.rfc-tools > label.chip { cursor: pointer; border: 1px solid var(--line); border-radius: 999px; padding: 1px 10px; font-size: 13px; }
+.rfc-tools > input:checked + label.chip { background: var(--hi); border-color: var(--link); font-weight: 600; }
+.rfc-tools > input:focus-visible + label.chip { outline: 2px solid var(--link); outline-offset: 2px; }
+.rfc-tools > .sep { flex-basis: 100%; height: 0; }
+.rfc-tools > .group-label { font-size: 13px; color: var(--muted); }
+.rfc-tools > p.filter, .rfc-tools > .expand { margin: 0; }
+.rfc-tools > table, .rfc-tools > .after { flex: 0 0 100%; }
+.expand button { font: inherit; font-size: 13px; color: var(--link); background: none; border: 1px solid var(--line);
+  border-radius: 6px; padding: 1px 8px; cursor: pointer; }
 #f-done:checked ~ table tbody tr:not(.s-done), #f-partial:checked ~ table tbody tr:not(.s-partial),
-#f-open:checked ~ table tbody tr:not(.s-open), #f-n-a:checked ~ table tbody tr:not(.s-n-a) { display: none; }
-td.st { white-space: nowrap; font-weight: 600; }
-.s-done td.st { color: #1a7f37; } .s-partial td.st { color: #9a6700; } .s-open td.st { color: var(--muted); }
-@media (prefers-color-scheme: dark) { .s-done td.st { color: #3fb950; } .s-partial td.st { color: #d29922; } }
-td ul { margin: 0; padding-left: 18px; } td.req { min-width: 18em; }
-.rfc-table td { font-size: 14px; } .rfc-table code { overflow-wrap: anywhere; }
+#f-open:checked ~ table tbody tr:not(.s-open), #f-n-a:checked ~ table tbody tr:not(.s-n-a),
+#l-must:checked ~ table tbody tr:not(.l-must), #l-must-not:checked ~ table tbody tr:not(.l-must-not),
+#l-should:checked ~ table tbody tr:not(.l-should), #l-should-not:checked ~ table tbody tr:not(.l-should-not),
+#l-may:checked ~ table tbody tr:not(.l-may) { display: none; }
+.badge-st, .badge-lv { display: inline-block; border-radius: 999px; padding: 0 8px; font-size: 12px; font-weight: 600;
+  white-space: nowrap; line-height: 1.6; }
+.badge-lv { background: var(--lv-bg); border: 1px solid var(--line); font-weight: 500; letter-spacing: .02em; }
+.st-done { background: var(--st-done-bg); color: var(--st-done); } .st-partial { background: var(--st-partial-bg); color: var(--st-partial); }
+.st-open { background: var(--st-open-bg); color: var(--st-open); } .st-n-a { background: var(--st-na-bg); color: var(--st-na); }
+table.rfc-req { display: table; width: 100%; table-layout: fixed; font-size: 14px; }
+table.rfc-req th, table.rfc-req td { padding: 4px 8px; vertical-align: top; }
+table.rfc-req col.c-clause { width: 9em; } table.rfc-req tr:target { background: var(--hi); } table.rfc-req col.c-level { width: 8.5em; } table.rfc-req col.c-st { width: 7em; }
+table.rfc-req col.c-since { width: 5.5em; } table.rfc-req col.c-n { width: 9.5em; }
+td.req details > summary { cursor: pointer; list-style-position: outside; }
+td.req details > summary .line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+td.req details[open] > summary .line { white-space: normal; }
+td.req .more { margin: 6px 0 4px; padding: 8px 10px; border-left: 3px solid var(--line); background: var(--code); border-radius: 0 6px 6px 0; }
+td.req .more h4 { margin: 8px 0 2px; font-size: 13px; color: var(--muted); font-weight: 600; }
+td.req .more h4:first-child, td.req .more p.src { margin-top: 0; } td.req .more p.src { font-size: 13px; }
+td.req .more ul { margin: 0; padding-left: 0; list-style: none; }
+td.req .more li.group { margin: 2px 0 6px; }
+td.req .more ul.names { columns: 20em; column-gap: 24px; margin: 2px 0 0 12px; font-size: 12.5px; }
+td.req .more ul.names li { break-inside: avoid; overflow-wrap: normal; word-break: normal; padding-left: 1.5em; text-indent: -1.5em; }
+td.req .more code { overflow-wrap: normal; word-break: normal; }
+td.n { color: var(--muted); font-size: 13px; white-space: nowrap; }
+.rfc-bar { display: flex; height: 10px; min-width: 120px; border-radius: 5px; overflow: hidden; background: var(--st-na-bg); }
+.rfc-bar span { display: block; height: 100%; }
+.rfc-bar .b-done { background: #2da44e; } .rfc-bar .b-partial { background: #d4a72c; } .rfc-bar .b-open { background: #8c959f; }
+.rfc-bar .b-n-a { background: repeating-linear-gradient(45deg, #8c959f55 0 3px, transparent 3px 6px); }
+table.rfc-index { display: table; width: 100%; } table.rfc-index td.bar { width: 28%; vertical-align: middle; }
+table.rfc-index td.num, table.rfc-index th.num { width: 4.5em; }
+td.bar small.bar-n { display: none; }
+@media (max-width: 760px) { table.rfc-index { display: table; } table.rfc-index td.num, table.rfc-index th.num { display: none; }
+  td.bar small.bar-n { display: block; color: var(--muted); margin-top: 2px; } table.rfc-index td.bar { width: 40%; } }
+@media (max-width: 760px) {
+  table.rfc-req, table.rfc-req tbody { display: block; } table.rfc-req colgroup, table.rfc-req thead { display: none; }
+  table.rfc-req tr { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center;
+    border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 0 0 8px; }
+  table.rfc-req td { display: block; padding: 0; border: 0; }
+  table.rfc-req td.req, table.rfc-req td.n { flex: 0 0 100%; min-width: 0; overflow: hidden; }
+  table.rfc-req td.since::before { content: "since "; color: var(--muted); }
+  table.rfc-index td.bar { width: auto; }
+}
 """
 
 
@@ -445,55 +494,150 @@ def _inline(text):
                    for p in parts)
 
 
-def _filter(counts_, total):
-    radios = [("all", f"all ({total})")] + [(s, f"{STATUS_LABEL[s]} ({counts_[s]})") for s in STATUSES if counts_[s]]
-    return ('<div class="rfc-filter" role="group" aria-label="Show">'
-            + "".join(f'<input type="radio" name="rfc-f" id="f-{k}"{" checked" if k == "all" else ""}>'
-                      f'<label for="f-{k}">{html.escape(t)}</label>' for k, t in radios))
+def _breakable(name):
+    """A long identifier with break opportunities at camelCase humps, underscores and dots, never inside a word."""
+    out = html.escape(name)
+    out = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "<wbr>", out)
+    return re.sub(r"([_.])", r"\1<wbr>", out)
+
+
+def _tools(counts_, total, levels=None, filter_name=None, expand=False):
+    """The toolbar above a table: status chips (and level chips), a text filter and expand / collapse all; the chips
+    are radio buttons of style only, so the table it opens (closed after the table) is their sibling."""
+    esc = html.escape
+    out = ['<div class="rfc-tools" role="group" aria-label="Filter the requirements">',
+           '<span class="group-label">Status</span>',
+           f'<input type="radio" name="rfc-f" id="f-all" checked><label class="chip" for="f-all">all ({total})</label>']
+    out += [f'<input type="radio" name="rfc-f" id="f-{k}"><label class="chip" for="f-{k}">{esc(STATUS_LABEL[k])} ({counts_[k]})</label>'
+            for k in STATUSES if counts_[k]]
+    if levels:
+        out.append('<span class="sep"></span><span class="group-label">Level</span>'
+                   '<input type="radio" name="rfc-l" id="l-all" checked><label class="chip" for="l-all">any</label>')
+        out += [f'<input type="radio" name="rfc-l" id="l-{LEVEL_ID[lv]}"><label class="chip" for="l-{LEVEL_ID[lv]}">'
+                f'{esc(lv)} ({levels[lv]})</label>' for lv in LEVELS if levels.get(lv)]
+    out.append('<span class="sep"></span>')
+    if filter_name:
+        out.append(f'<p class="filter"><label>Text <input type="search" data-filter="{filter_name}" autocomplete="off" '
+                   'spellcheck="false"></label></p>')
+    if expand:
+        out.append('<p class="expand" hidden><button type="button" data-details="open">Expand all</button> '
+                   '<button type="button" data-details="close">Collapse all</button></p>')
+    return "".join(out)
+
+
+def _code_groups(code, blob):
+    """Code paths grouped by file: the file (linked) and its symbols, without the file's own class name in front."""
+    esc = html.escape
+    files = {}
+    for x in code:
+        files.setdefault(x["path"], []).append(x["symbol"])
+    out = []
+    for path, syms in files.items():
+        stem = os.path.splitext(os.path.basename(path))[0]
+        short = []
+        for sym in syms:
+            if not sym:
+                continue
+            parts = sym.split(".")
+            name = ".".join(parts[1:]) if len(parts) > 1 and parts[0] == stem else sym
+            short.append(f'<code title="{esc(sym)}">{_breakable(name)}</code>')
+        out.append(f'<li class="group"><a href="{esc(blob + path)}" title="{esc(path)}"><code>{esc(os.path.basename(path))}</code></a>'
+                   + (": " + ", ".join(short) if short else "") + "</li>")
+    return "<ul>" + "".join(out) + "</ul>"
+
+
+def _test_groups(tests, blob):
+    """Tests grouped by test class: "PathTest (9)" linked to its file, then its test names in columns."""
+    esc = html.escape
+    groups = {}
+    for t in tests:
+        cls, _, member = t["name"].rpartition(".")
+        if not cls:   # a bare test name: its class is the file that declares it; a bare class name: the whole class
+            stem = os.path.splitext(os.path.basename(t["files"][0]))[0] if t["files"] else ""
+            if t["name"][:1].isupper() and (not stem or stem == t["name"]):
+                cls, member = t["name"], "*"
+            else:
+                cls, member = stem or "Other tests", t["name"]
+        g = groups.setdefault(cls, {"files": t["files"], "names": []})
+        if member:
+            g["names"].append(member)
+    out = []
+    for cls, g in groups.items():
+        head = (f'<a href="{esc(blob + g["files"][0])}"><code>{_breakable(cls)}</code></a>' if g["files"]
+                else f"<code>{_breakable(cls)}</code>")
+        names = [n for n in g["names"] if n != "*"]
+        label = f" ({len(names)})" if names else " (every test)"
+        out.append(f'<li class="group">{head}{label}' + ("<ul class=\"names\">" + "".join(
+            f"<li><code>{_breakable(n)}</code></li>" for n in names) + "</ul>" if names else "") + "</li>")
+    return "<ul>" + "".join(out) + "</ul>"
 
 
 def page_note(note, repo, ref, guide_links=()):
-    """The body of one note's page: its counts, the filter and one row per requirement. Links into the repository go to
-    ref (the release tag). guide_links: (title, relative href) of guide pages on the same topic."""
+    """The body of one note's page: its counts, a toolbar (status and level chips of style only, a text filter, expand
+    and collapse all) and one compact row per requirement whose details (full text, code by file, tests by class,
+    verify pages, open item) open on demand in a <details>. Links into the repository go to ref (the release tag).
+    guide_links: (title, relative href) of guide pages on the same topic. On a phone each row is a card."""
     esc = html.escape
     blob = f"{repo}/blob/{ref}/"
     c = note["counts"]
     total = len(note["requirements"])
     heads = {s["anchor"]: s for s in note["sections"]}
+    levels = {lv: sum(1 for r in note["requirements"] if r["level"] == lv) for lv in LEVELS}
     rows = []
     for r in note["requirements"]:
         s = heads.get(r["section"], {})
-        code = "".join(f'<li><a href="{esc(blob + x["path"])}"><code>{esc(os.path.basename(x["path"]))}</code></a>'
-                       + (f' <code>{esc(x["symbol"])}</code>' if x["symbol"] else "") + "</li>" for x in r["code"])
-        tests = "".join(
-            "<li>" + (f'<a href="{esc(blob + t["files"][0])}"><code>{esc(t["name"])}</code></a>' if t["files"]
-                      else f"<code>{esc(t['name'])}</code>") + "</li>" for t in r["tests"])
-        verify = "".join(f"<!--ksl:vlink:{esc(v)}--><!--/ksl:vlink-->" for v in r["verify"])
-        note_cell = ""
-        if r.get("reason"):
-            note_cell = f"<p><strong>Not applicable:</strong> {_inline(r['reason'])}</p>"
-        if r["open"] != "none":
-            note_cell += f"<p><strong>Open:</strong> {_inline(r['open'])}</p>"
         src = f'{blob}{note["file"]}#{r["id"]}'
+        more = [f'<p class="src"><a href="{esc(src)}">How it is met, in the note</a> · section '
+                f'<a href="{esc(blob + note["file"] + "#" + r["section"])}">{esc(s.get("heading", ""))}</a></p>']
+        if r.get("reason"):
+            more.append(f"<h4>Not applicable</h4><p>{_inline(r['reason'])}</p>")
+        if r["open"] != "none":
+            more.append(f"<h4>Open</h4><p><strong>Open:</strong> {_inline(r['open'])}</p>")
+        if r["code"]:
+            more.append(f"<h4>Code ({len(r['code'])})</h4>" + _code_groups(r["code"], blob))
+        if r["tests"]:
+            more.append(f"<h4>Tests ({len(r['tests'])})</h4>" + _test_groups(r["tests"], blob))
+        if r["verify"]:
+            more.append("<h4>Verified on</h4><p>" + " ".join(f"<!--ksl:vlink:{esc(v)}--><!--/ksl:vlink-->" for v in r["verify"])
+                        + "</p>")
+        nc, nt = len(r["code"]), len(r["tests"])
+        chip = " · ".join(x for x in (f"{nc} code" if nc else "", f"{nt} test{'s' if nt != 1 else ''}" if nt else "") if x) or "—"
         rows.append(
-            f'<tr class="s-{r["status"]}" id="{esc(r["id"])}"><td><a href="{esc(src)}">{esc(r["clause"])}</a></td>'
-            f'<td>{esc(r["level"])}</td><td class="req">{_inline(r["req"])}'
-            f'<br><small><a href="{esc(blob + note["file"] + "#" + r["section"])}">{esc(s.get("heading", ""))}</a></small>'
-            f'{note_cell}</td><td class="st">{esc(STATUS_LABEL.get(r["status"], r["status"]))}</td>'
-            f'<td>{esc(r["since"])}</td><td><ul>{code}</ul></td><td><ul>{tests}</ul>{verify}</td></tr>')
+            f'<tr class="s-{r["status"]} l-{LEVEL_ID.get(r["level"], "x")}" id="{esc(r["id"])}">'
+            f'<td class="clause"><a href="#{esc(r["id"])}">{esc(r["clause"])}</a></td>'
+            f'<td class="level" data-sort="{LEVELS.index(r["level"]) if r["level"] in LEVELS else 9}">'
+            f'<span class="badge-lv">{esc(r["level"])}</span></td>'
+            f'<td class="req"><details><summary><span class="line">{_inline(r["req"])}</span></summary>'
+            f'<div class="more">{"".join(more)}</div></details></td>'
+            f'<td class="st" data-sort="{STATUSES.index(r["status"])}"><span class="badge-st st-{r["status"]}">'
+            f'{esc(STATUS_LABEL.get(r["status"], r["status"]))}</span></td>'
+            f'<td class="since">{esc(r["since"])}</td><td class="n" data-sort="{nt:04d}{nc:03d}">{esc(chip)}</td></tr>')
     guide = ("<p>In the guide: " + ", ".join(f'<a href="{esc(h)}">{esc(t)}</a>' for t, h in guide_links) + ".</p>\n"
              if guide_links else "")
     return (f"<h1>{esc(note['title'])}</h1>\n"
             f'<p>{total} requirements, from the requirement blocks of <a href="{esc(blob + note["file"])}">'
             f'{esc(note["file"])}</a>, which also holds the prose: how each one is met, its history and notes on peers. '
             f'<a href="index.html">All RFCs</a> · <a href="rfc-compliance.json">JSON</a>.</p>\n{guide}'
-            + '<ul class="rfc-counts">' + "".join(f"<li>{esc(STATUS_LABEL[k])}: {c[k]}</li>" for k in STATUSES) + "</ul>\n"
-            + _filter(c, total)
-            + '<p class="filter"><label>Filter <input type="search" data-filter="rfc" autocomplete="off" spellcheck="false"></label></p>'
-            + '<table class="rfc-table sortable" data-filtered="rfc"><thead><tr><th scope="col">Clause</th><th scope="col">Level</th>'
-              '<th scope="col">Requirement</th><th scope="col">Status</th><th scope="col">Since</th>'
-              '<th scope="col">Code</th><th scope="col">Tests</th></tr></thead><tbody>'
+            + _bar(c, wide=True) + "\n"
+            + _tools(c, total, levels, "rfc", expand=True)
+            + '<table class="rfc-req sortable" data-filtered="rfc"><colgroup><col class="c-clause"><col class="c-level"><col>'
+              '<col class="c-st"><col class="c-since"><col class="c-n"></colgroup><thead><tr><th scope="col">Clause</th>'
+              '<th scope="col">Level</th><th scope="col">Requirement</th><th scope="col">Status</th><th scope="col">Since</th>'
+              '<th scope="col">Code · tests</th></tr></thead><tbody>'
             + "".join(rows) + "</tbody></table></div>\n")
+
+
+def _bar(c, wide=False):
+    """A stacked bar of the status counts (done, partial, open, n-a), with its numbers as text for screen readers and
+    as the tooltip."""
+    total = sum(c[s] for s in STATUSES) or 1
+    text = ", ".join(f"{c[s]} {STATUS_LABEL[s]}" for s in STATUSES)
+    segs = "".join(f'<span class="b-{s}" style="width:{100 * c[s] / total:.1f}%"></span>' for s in STATUSES if c[s])
+    bar = f'<div class="rfc-bar" role="img" aria-label="{html.escape(text)}" title="{html.escape(text)}">{segs}</div>'
+    if wide:
+        return ('<ul class="rfc-counts">' + "".join(f'<li><span class="badge-st st-{s}">{html.escape(STATUS_LABEL[s])} {c[s]}</span></li>'
+                                                     for s in STATUSES) + "</ul>" + bar)
+    return bar
 
 
 def page_index(data, repo, ref):
@@ -503,13 +647,29 @@ def page_index(data, repo, ref):
     rows = []
     for n in data["notes"]:
         c = n["counts"]
+        req = sum(c.values())
+        done = c["done"] + c["n-a"]
         worst = "partial" if c["partial"] else ("open" if c["open"] else "done")
         rows.append(f'<tr class="s-{worst}"><th scope="row"><a href="{esc(n["file"].removeprefix(RFC_DIR)[:-3])}.html">'
-                    f'{esc(n["title"])}</a></th>' + "".join(f'<td class="num">{c[s]}</td>' for s in STATUSES) + "</tr>")
+                    f'{esc(n["title"])}</a></th><td class="bar" data-sort="{done / req if req else 0:.3f}">{_bar(c)}'
+                    f'<small class="bar-n" aria-hidden="true">{c["done"]} done · {c["partial"]} partial · {c["open"]} open · '
+                    f'{c["n-a"]} n-a</small></td>'
+                    f'<td class="num">{req}</td>' + "".join(f'<td class="num">{c[s]}</td>' for s in STATUSES) + "</tr>")
     for u in data["unmigrated"]:
         rows.append(f'<tr class="s-prose"><th scope="row"><a href="{esc(blob + u["file"])}">{esc(u["title"] or u["file"])}'
-                    '</a></th><td colspan="4"><small>prose only (on GitHub) until migrated</small></td></tr>')
+                    '</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td>'
+                    '<td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr>')
     req_total = sum(total.values())
+    counts_notes = {"done": sum(1 for n in data["notes"] if not n["counts"]["partial"] and not n["counts"]["open"]),
+                    "partial": sum(1 for n in data["notes"] if n["counts"]["partial"]),
+                    "open": sum(1 for n in data["notes"] if n["counts"]["open"] and not n["counts"]["partial"]), "n-a": 0}
+    tools = ('<div class="rfc-tools" role="group" aria-label="Filter the notes"><span class="group-label">Notes</span>'
+             f'<input type="radio" name="rfc-f" id="f-all" checked><label class="chip" for="f-all">all ({len(data["notes"]) + len(data["unmigrated"])})</label>'
+             f'<input type="radio" name="rfc-f" id="f-done"><label class="chip" for="f-done">all done ({counts_notes["done"]})</label>'
+             f'<input type="radio" name="rfc-f" id="f-partial"><label class="chip" for="f-partial">with partial ({counts_notes["partial"]})</label>'
+             f'<input type="radio" name="rfc-f" id="f-open"><label class="chip" for="f-open">with open ({counts_notes["open"]})</label>'
+             '<span class="sep"></span><p class="filter"><label>Text <input type="search" data-filter="rfc-index" '
+             'autocomplete="off" spellcheck="false"></label></p>')
     return ("<h1>RFC compliance</h1>\n"
             f"<p>Every requirement Kuicksilver tracks, with its clause, level, status, the release since which it holds, "
             f"the code that meets it and the tests that pin it, at <code>{esc(ref)}</code>. "
@@ -517,14 +677,10 @@ def page_index(data, repo, ref):
             f'<a href="{esc(blob)}docs/spec/rfc-compliance.md">docs/spec/rfc-compliance.md</a>. '
             f"Migration to requirement blocks is under way: {len(data['notes'])} of "
             f"{len(data['notes']) + len(data['unmigrated'])} notes so far.</p>\n"
-            + '<ul class="rfc-counts">' + f"<li>requirements: {req_total}</li>"
-            + "".join(f"<li>{esc(STATUS_LABEL[k])}: {total[k]}</li>" for k in STATUSES) + "</ul>\n"
-            + '<div class="rfc-filter" role="group" aria-label="Show">'
-              '<input type="radio" name="rfc-f" id="f-all" checked><label for="f-all">all notes</label>'
-              '<input type="radio" name="rfc-f" id="f-partial"><label for="f-partial">with partial</label>'
-              '<input type="radio" name="rfc-f" id="f-done"><label for="f-done">all done</label>'
-            + '<table class="rfc-table sortable"><thead><tr><th scope="col">Note</th>'
-            + "".join(f'<th scope="col" class="num">{esc(STATUS_LABEL[s])}</th>' for s in STATUSES)
+            f"<p>{req_total} requirements in the migrated notes.</p>" + _bar(total, wide=True) + "\n" + tools
+            + '<table class="rfc-index sortable" data-filtered="rfc-index"><thead><tr><th scope="col">Note</th>'
+              '<th scope="col">Status</th><th scope="col" class="num">Reqs</th>'
+            + "".join(f'<th scope="col" class="num"><abbr title="{esc(STATUS_LABEL[s])}">{esc(s)}</abbr></th>' for s in STATUSES)
             + "</tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>\n")
 
 

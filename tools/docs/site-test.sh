@@ -456,26 +456,36 @@ cat > "$tmp/rfc.json" <<'EOF'
   "sections": [{"anchor": "s1", "heading": "§1 — one", "status": "🔶", "since": "0.3.0", "summary": "One."}],
   "requirements": [
    {"id": "r-1-a", "section": "s1", "clause": "§1", "level": "MUST", "req": "It decodes <script>alert(1)</script> `frames`.", "status": "done", "since": "0.3.0",
-    "code": [{"path": "kuicksilver-x/src/commonMain/kotlin/x/Codec.kt", "symbol": "Codec.decode"}], "tests": [{"name": "ATest.alpha", "files": ["kuicksilver-x/src/commonTest/kotlin/x/ATest.kt"]}], "verify": ["interop"], "open": "none"},
+    "code": [{"path": "kuicksilver-x/src/commonMain/kotlin/x/Codec.kt", "symbol": "Codec.decode"}], "tests": [{"name": "ATest.alpha", "files": ["kuicksilver-x/src/commonTest/kotlin/x/ATest.kt"]},
+              {"name": "ATest.negative_aLongName", "files": ["kuicksilver-x/src/commonTest/kotlin/x/ATest.kt"]},
+              {"name": "bareOne", "files": ["kuicksilver-x/src/commonTest/kotlin/x/BTest.kt"]}], "verify": ["interop"], "open": "none"},
    {"id": "r-1-b", "section": "s1", "clause": "§1.1", "level": "SHOULD", "req": "It times out.", "status": "partial", "since": "0.3.0",
     "code": [{"path": "kuicksilver-x/src/commonMain/kotlin/x/Codec.kt", "symbol": ""}], "tests": [], "verify": [], "open": "the 15 s timer"}]}]}
 EOF
 "${site[@]}" build --version 0.3.0 --ref v0.3.0 --api "$tmp/api" --guide "$repo/docs/guide" --out "$tmp/rfc" --rfc "$tmp/rfc.json" 2>/dev/null
 rp="$tmp/rfc/0.3.0/rfc"
-grep -q '<tr class="s-done" id="r-1-a">' "$rp/1.html" && grep -q '<tr class="s-partial" id="r-1-b">' "$rp/1.html" \
-  && grep -q '<input type="radio" name="rfc-f" id="f-partial"><label for="f-partial">partial (1)</label>' "$rp/1.html" \
-  && grep -q '#f-partial:checked ~ table tbody tr:not(.s-partial)' "$rp/1.html" \
-  && pass "rfc: a row per requirement with its status class, and a filter of style only" || fail "rfc note page"
-grep -q '<table class="rfc-table sortable" data-filtered="rfc">' "$rp/1.html" && grep -q '<input type="search" data-filter="rfc"' "$rp/1.html" \
+grep -q '<tr class="s-done l-must" id="r-1-a">' "$rp/1.html" && grep -q '<tr class="s-partial l-should" id="r-1-b">' "$rp/1.html" \
+  && grep -q '<input type="radio" name="rfc-f" id="f-partial"><label class="chip" for="f-partial">partial (1)</label>' "$rp/1.html" \
+  && grep -q '<input type="radio" name="rfc-l" id="l-should"><label class="chip" for="l-should">SHOULD (1)</label>' "$rp/1.html" \
+  && grep -q '#f-partial:checked ~ table tbody tr:not(.s-partial)' "$rp/1.html" && grep -q '#l-may:checked ~ table tbody tr:not(.l-may)' "$rp/1.html" \
+  && pass "rfc: a row per requirement with its status and level classes, status and level filters of style only" || fail "rfc note page"
+grep -q '<table class="rfc-req sortable" data-filtered="rfc">' "$rp/1.html" && grep -q '<input type="search" data-filter="rfc"' "$rp/1.html" \
   && grep -q 'each("table.sortable"' "$rp/1.html" && grep -q 'aria-sort' "$rp/1.html" \
   && pass "rfc: the requirements table sorts by column and filters by text (the shared table script)" || fail "rfc sortable"
 grep -q 'href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0/kuicksilver-x/src/commonMain/kotlin/x/Codec.kt"' "$rp/1.html" \
-  && grep -q 'href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0/kuicksilver-x/src/commonTest/kotlin/x/ATest.kt"><code>ATest.alpha</code>' "$rp/1.html" \
+  && grep -q '<a href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0/kuicksilver-x/src/commonTest/kotlin/x/ATest.kt"><code>ATest</code></a> (2)<ul class="names"><li><code>alpha</code></li><li><code>negative_<wbr>a<wbr>Long<wbr>Name</code></li></ul>' "$rp/1.html" \
+  && grep -q 'x/BTest.kt"><code>BTest</code></a> (1)<ul class="names"><li><code>bare<wbr>One</code></li>' "$rp/1.html" \
+  && grep -q '<a href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0/kuicksilver-x/src/commonMain/kotlin/x/Codec.kt" title="[^"]*"><code>Codec.kt</code></a>: <code title="Codec.decode">decode</code>' "$rp/1.html" \
   && grep -q '<strong>Open:</strong> the 15 s timer' "$rp/1.html" \
-  && pass "rfc: code and tests link to their files at the ref, an open item is shown" || fail "rfc links"
+  && grep -q '<td class="req"><details><summary><span class="line">' "$rp/1.html" && grep -q '<td class="n" data-sort="0003001">1 code · 3 tests</td>' "$rp/1.html" \
+  && grep -q '<p class="expand" hidden><button type="button" data-details="open">Expand all</button>' "$rp/1.html" && grep -q 'p.expand' "$rp/1.html" \
+  && pass "rfc: one line per requirement with a counts chip; details on demand: code by file, tests by class (a bare name under its file's class), names that break at humps; expand all" \
+  || fail "rfc links and details"
 grep -q '&lt;script&gt;alert(1)&lt;/script&gt; <code>frames</code>' "$rp/1.html" && ! grep -q '<script>alert' "$rp/1.html" \
   && pass "attack: a requirement's text is escaped, its code spans kept" || fail "rfc escaping"
 grep -q '<a href="1.html">RFC 1 — Test</a>' "$rp/index.html" && grep -q 'blob/v0.3.0/docs/spec/rfc/9001.md' "$rp/index.html" \
+  && grep -q '<div class="rfc-bar" role="img" aria-label="1 done, 1 partial, 0 open, 0 not applicable" [^>]*><span class="b-done" style="width:50.0%"></span><span class="b-partial" style="width:50.0%"></span></div>' "$rp/index.html" \
+  && grep -q '<table class="rfc-index sortable" data-filtered="rfc-index">' "$rp/index.html" && grep -q 'id="f-open"' "$rp/index.html" \
   && cmp -s "$tmp/rfc.json" "$rp/rfc-compliance.json" \
   && pass "rfc: the index lists migrated notes and links the others on GitHub; the JSON is published" || fail "rfc index"
 grep -q '<!--ksl:vlink:interop--><!--/ksl:vlink-->' "$rp/1.html" && pass "rfc: no verify link while the version has no verify pages" \

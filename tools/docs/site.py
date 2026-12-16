@@ -283,6 +283,16 @@ SCRIPT = r"""
       });
     });
   });
+  // "Expand all" / "Collapse all" (p.expand, hidden without the script): every <details> of the table after them
+  each("p.expand", function (p) {
+    p.hidden = false;
+    each("p.expand button[data-details]", function (btn) {
+      btn.addEventListener("click", function () {
+        var open = btn.getAttribute("data-details") === "open";
+        each("main table details", function (x) { x.open = open; });
+      });
+    });
+  });
   each("input[data-filter]", function (inp) {
     var name = inp.getAttribute("data-filter");
     inp.addEventListener("input", function () {
