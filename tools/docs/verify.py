@@ -103,6 +103,12 @@ i18n = _load("ksl_i18n", "i18n.py")
 site = _load("ksl_site", "site.py")
 history = _load("ksl_history", "history.py")
 
+# the interop matrix's cells: a tint over the page and a glyph colour per result, each glyph at least 4.5:1 against its
+# tinted cell in both colour schemes (WCAG 1.4.3; verify-test computes it)
+CELL_TINT = {"td.cell.pass": ((26, 127, 55), .15), "td.cell.fail": ((207, 34, 46), .18),
+             "td.cell.fail.known": ((207, 34, 46), .07)}
+CELL_GLYPH = {"light": {"pass": "#116329", "fail": "#a40e26", "known": "#985252"},
+              "dark": {"pass": "#3fb950", "fail": "#ff7b72", "known": "#c47070"}}
 STYLE = site.STYLE + """
 header nav.lang { display: flex; gap: 12px; font-size: 14px; }
 header nav.lang a[aria-current] { font-weight: 600; color: var(--fg); text-decoration: none; }
@@ -117,8 +123,11 @@ table.matrix th.case { vertical-align: bottom; padding: 4px 2px; } table.matrix 
   transform: rotate(180deg); white-space: nowrap; font-size: 13px; }
 table.matrix th[scope=row] { position: sticky; left: 0; background: var(--bg); z-index: 1; }
 th.case button.sort::after { content: none; } th.case[aria-sort] span { text-decoration: underline; }
-td.cell.pass { background: rgba(26, 127, 55, .15); } td.cell.fail { background: rgba(207, 34, 46, .18); }
-td.cell.pass a, td.cell.pass span { color: #2da44e; } td.cell.fail a, td.cell.fail span { color: #e5534b; font-weight: 700; }
+""" + "".join(f"{sel} {{ background: rgba({t[0]}, {t[1]}, {t[2]}, {a}); }}\n" for sel, (t, a) in CELL_TINT.items()) + """
+td.cell.pass a, td.cell.pass span { color: var(--cell-pass); } td.cell.fail a, td.cell.fail span { color: var(--cell-fail); font-weight: 700; }
+td.cell.fail.known a, td.cell.fail.known span { color: var(--cell-known); font-weight: 400; }
+:root { """ + " ".join(f"--cell-{k}: {v};" for k, v in CELL_GLYPH["light"].items()) + """ }
+@media (prefers-color-scheme: dark) { :root { """ + " ".join(f"--cell-{k}: {v};" for k, v in CELL_GLYPH["dark"].items()) + """ } }
 .rfc-filter { margin: 8px 0 12px; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
 .rfc-filter > input { position: absolute; opacity: 0; width: 1px; height: 1px; }
 .rfc-filter > label { cursor: pointer; border: 1px solid var(--line); border-radius: 999px; padding: 2px 12px; font-size: 14px; }
@@ -126,8 +135,7 @@ td.cell.pass a, td.cell.pass span { color: #2da44e; } td.cell.fail a, td.cell.fa
 .rfc-filter > input:focus-visible + label { outline: 2px solid var(--link); outline-offset: 2px; }
 .rfc-filter > h3, .rfc-filter > table { flex: 0 0 100%; }
 #im-red:checked ~ table tbody tr.green { display: none; }
-td.cell.req { box-shadow: inset 0 0 0 2px var(--fg); } td.cell.fail.known { background: rgba(207, 34, 46, .07); }
-td.cell.fail.known a { color: #c47070; font-weight: 400; }
+td.cell.req { box-shadow: inset 0 0 0 2px var(--fg); }
 details.failed-cell { border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; margin: 0 0 6px; }
 details.failed-cell:target { border-color: var(--link); } details.failed-cell pre { max-height: 20em; }
 .badges img { margin-right: 6px; }

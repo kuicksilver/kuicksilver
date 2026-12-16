@@ -402,6 +402,25 @@ if ! PATH="$hs/bin:$PATH" bash "$hs/tools/interop/h2spec.sh" --no-build linux-x6
   pass "negative: h2spec.sh without its image leaves a fresh manifest and no old report"
 else fail "negative: h2spec.sh without its image leaves a fresh manifest and no old report"; fi
 
+# the interop matrix cells: every glyph at least 4.5:1 against its tinted cell over the page, light and dark
+python3 -I - tools/docs/verify.py <<'EOF' && pass "interop cells: glyph contrast at least 4.5:1 in both schemes" || fail "interop cell contrast"
+import importlib.util, re, sys
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("v", sys.argv[1]); v = importlib.util.module_from_spec(spec); spec.loader.exec_module(v)
+bgs = re.findall(r"--bg: (#[0-9a-f]{6})", v.site.STYLE)[:2]   # the page background, light then dark
+assert len(bgs) == 2, bgs
+hx = lambda h: tuple(int(h[i:i + 2], 16) for i in (1, 3, 5))
+lin = lambda c: c / 255 / 12.92 if c / 255 <= 0.03928 else ((c / 255 + 0.055) / 1.055) ** 2.4
+lum = lambda rgb: 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2])
+for mode, bg in zip(("light", "dark"), bgs):
+    for kind, sel in (("pass", "td.cell.pass"), ("fail", "td.cell.fail"), ("known", "td.cell.fail.known")):
+        tint, a = v.CELL_TINT[sel]
+        cell = tuple(round(tint[i] * a + hx(bg)[i] * (1 - a)) for i in range(3))
+        hi, lo = sorted((lum(hx(v.CELL_GLYPH[mode][kind])), lum(cell)), reverse=True)
+        ratio = (hi + 0.05) / (lo + 0.05)
+        assert ratio >= 4.5, (mode, kind, round(ratio, 2))
+assert "var(--cell-known)" in v.STYLE and "#c47070; font-weight" not in v.STYLE
+EOF
 # the excerpt of a failed cell: paths of every runner and host form, token-shaped strings and colour escapes removed
 python3 -I - tools/docs/verify.py "$tmp/excerpt.txt" <<'EOF' && pass "excerpt: paths, tokens and colour escapes removed" || fail "excerpt sanitizer"
 import importlib.util, sys
