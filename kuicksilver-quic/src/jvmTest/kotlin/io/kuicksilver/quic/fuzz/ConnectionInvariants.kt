@@ -784,7 +784,10 @@ internal class ConnectionInvariants(
     private var refusedInDatagram = false
     private var glitchAtRefusal = 0L
 
-    /** F6 per packet: what the server held when each packet being processed started, innermost last (held ones fed again may nest; today they run outside the receive loop). */
+    /**
+     * F6 per packet: what the server held when each packet being processed started, innermost last (held ones fed again may nest;
+     * today they are fed outside the receive loop).
+     */
     private class PacketStart(
         val glitch: Long,
         val state: ConnectionState,
@@ -814,9 +817,12 @@ internal class ConnectionInvariants(
      * live path's; F4 the server's paths for new addresses within the budget (`newPathBurst` + one per second, the preferred socket's
      * own token aside); F5 a refused packet is not recorded for acknowledgement; F6 a refusal leaves the connection open and spends no
      * glitch token, checked for the packet from its start to its end (`packetStartedForTest` .. `packetDoneForTest`: the gate, the
-     * refusal and the settling after it, in a datagram or fed again), and again once the endpoint handled the datagram of a refused
-     * 1-RTT packet, refused while that datagram was handled ([handled]: nothing follows a short header in its datagram, so the rest of the handling is that of the packet;
-     * timers run after; a held packet fed again is judged per packet only, the handling around it being that of other packets); F8 every
+     * refusal and the settling after it, in a datagram or fed again), and again once the endpoint handled the datagram of a 1-RTT
+     * packet refused in the receive loop ([handled]: nothing follows a short header in its datagram, so the rest of the handling is
+     * that of the packet; timers run after; a Stateless Reset the receiver finds after the loop is the datagram's own, RFC 9000
+     * section 10.3.1; a held packet fed again is judged per packet only, the handling around it being that of other packets). Blind
+     * spot: the receiver's own code between one packet's done and the next one's start in `replayBuffered` is no packet's, so a token
+     * spent or a close made there because of a refused held packet is attributed to none (docs/spec/threat-model.md); F8 every
      * path made by the gate had its first sight (`Path.opened`) by the end of the round; F9 no two paths hold one peer address on one
      * socket (packets find their path by both). F7 is `recoveryViolationForTest`, checked every round by the harness.
      */
