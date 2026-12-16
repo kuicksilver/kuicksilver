@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- RFC compliance in three views from one source: each requirement of a note in `docs/spec/rfc/` is a short structured block (clause, level, status, release, code, tests, open item), from which the summary rows of `docs/spec/rfc-compliance.md`, `docs/spec/rfc-compliance.json`, `llms-spec.txt` and the documentation site's new RFC pages (an index and a page per RFC with a status filter and links to the code and tests at the release tag) are generated; RFC 9000 and RFC 7838 come first, with a new note on RFC 6761 section 6.3 (localhost names), which records that the CONNECT-UDP proxy still looks up localhost target names. The rest of the notes follow.
 - Troubleshooting: "Find your symptom" now reaches every entry; new entries for `TlsException.Protocol` and
   `AlertReceived` and for musl (Alpine) Linux; an "Exception types" table names every public exception type.
 - OkHttp migration guide: a WebSockets section (`newWebSocket` and its listener as one coroutine block, the protocol,

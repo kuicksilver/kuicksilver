@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Copyright 2026 The Kuicksilver Authors
+# SPDX-License-Identifier: Apache-2.0
+# Negative controls of tools/check/rfc-blocks.py on a scratch repository: a migrated note whose blocks, code paths, tests,
+# Status line and generated views agree passes; each planted break fails with its kind: an unknown key, keys out of
+# order, a value YAML would read otherwise, a block without its anchor, a level or status outside the set, a done
+# requirement with an open item, an n-a one without a reason, a code file that is not tracked, a symbol the file does not
+# have, a test that does not exist, a test the prose names that no block lists, a Status line its blocks contradict, a
+# section of a migrated note without a block, a stale JSON, a hand-kept row of a migrated note and a missing region.
+# Usage: rfc-blocks-test.sh
+# shellcheck disable=SC2016   # the Markdown written below has backticks, not command substitutions
+set -uo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+r="$tmp/repo"; rc=0
+k="kuicksilver-x/src/commonTest/kotlin/x"; m="kuicksilver-x/src/commonMain/kotlin/x"
+mkdir -p "$r/tools/check" "$r/tools/docs" "$r/docs/spec/rfc" "$r/$k" "$r/$m"
+cp "$here/rfc-blocks.py" "$here/rfc-tests.py" "$here/kotlin_scan.py" "$r/tools/check/"
+cp "$here/../docs/rfc_blocks.py" "$r/tools/docs/"
+git -C "$r" init -q
+printf 'package x\n\nclass ATest {\n    @Test fun alpha() {}\n    @Test fun negative_beta() {}\n}\n' > "$r/$k/ATest.kt"
+printf 'package x\n\nclass Codec {\n    fun decode() {}\n}\n' > "$r/$m/Codec.kt"
+block() { # <status> <since> <code> <test> <open> [extra key line]
+  printf '<a id="r-one"></a>\n```yaml rfc-req\nclause: §1.2\nlevel: MUST\nreq: The decoder refuses a frame it cannot read.\n'
+  printf 'status: %s\n%ssince: %s\ncode:\n  - %s\ntests:\n  - %s\nopen: %s\n```\n' "$1" "${6:-}" "$2" "$3" "$4" "$5"
+}
+note() { # <status mark> <block text> [prose tests line]
+  { printf '# RFC 1 — Test\n\n## <a id="s1"></a>§1 — one\n\nStatus: %s since 0.3.0 · [summary](../rfc-compliance.md#x)\n\n' "$1"
+    printf '**Summary.** The decoder refuses what it cannot read.\n\n%s\n\n%s\n' "$2" "${3:-- \`ATest.alpha\`}"; } > "$r/docs/spec/rfc/1.md"
+}
+good() { block done 0.3.0 "$m/Codec.kt:Codec.decode" ATest.alpha none; }
+summary() { # [extra table row]
+  printf '# Summary\n\n## X\n\n| RFC | Section / topic | Status | Since | Summary | Details |\n|---|---|---|---|---|---|\n%s\n\n<!-- rfc-blocks:begin rfc/1.md -->\n<!-- rfc-blocks:end -->\n' "${1:-}" \
+    > "$r/docs/spec/rfc-compliance.md"
+}
+regen() { git -C "$r" add -A; python3 -I "$r/tools/docs/rfc_blocks.py" --write "$r" > /dev/null; git -C "$r" add -A; }
+expect() { # <0|1> <what> <pattern>
+  git -C "$r" add -A
+  python3 -I "$r/tools/check/rfc-blocks.py" "$r" > "$tmp/out.txt" 2>&1; local got=$?
+  if [ "$got" = "$1" ] && grep -qF -- "$3" "$tmp/out.txt"; then echo "ok: $2"
+  else echo "FAIL: $2 (exit $got, want $1 and '$3')"; sed 's/^/  | /' "$tmp/out.txt"; rc=1; fi
+}
+summary; note ✅ "$(good)"; regen
+expect 0 "a migrated note in agreement with its code, tests and views passes" "1 migrated notes, 1 requirements, 0 finding(s)"
+grep -q '"id": "r-one"' "$r/docs/spec/rfc-compliance.json" && grep -q 'r-one \[done, since 0.3.0\]' "$r/llms-spec.txt" \
+  && grep -qF '| RFC 1 | §1 — one | ✅ | 0.3.0 |' "$r/docs/spec/rfc-compliance.md" && echo "ok: the three views are written" \
+  || { echo "FAIL: the three views are written"; rc=1; }
+
+note ✅ "$(good | sed 's/^level: MUST$/level: MUST\nlevle: MUST/')"; regen
+expect 1 "negative: an unknown key" "| format | unknown key 'levle'"
+note ✅ "$(good | awk '/^level:/{l=$0; next} /^req:/{print; print l; next} {print}')"; regen
+expect 1 "negative: keys out of order" "| format | keys out of order"
+note ✅ "$(good | sed 's/^req: .*/req: The decoder: refuses a frame./')"; regen
+expect 1 "negative: a value YAML would not read as text" "': ' or ' #' in a value"
+note ✅ "$(good | sed '1d')"; regen
+expect 1 "negative: a block without its anchor line" "needs its anchor line"
+note ✅ "$(good | sed 's/^level: MUST$/level: MUSTN/')"; regen
+expect 1 "negative: a level outside the set" "level 'MUSTN' is none of"
+note ✅ "$(block finished 0.3.0 "$m/Codec.kt" ATest.alpha none)"; regen
+expect 1 "negative: a status outside the set" "status 'finished' is none of"
+note ✅ "$(block done 0.3.0 "$m/Codec.kt" ATest.alpha 'the 15 s timer')"; regen
+expect 1 "negative: a done requirement with an open item" "a done requirement has open: none"
+note ❌ "$(block n-a — "$m/Codec.kt" ATest.alpha none)"; regen
+expect 1 "negative: an n-a requirement without a reason" "an n-a requirement says why under reason:"
+note ✅ "$(block done 0.3.0 "$m/Gone.kt" ATest.alpha none)"; regen
+expect 1 "negative: a code file that is not tracked" "| code | r-one: $m/Gone.kt is not a tracked file"
+note ✅ "$(block done 0.3.0 "$m/Codec.kt:Codec.encode" ATest.alpha none)"; regen
+expect 1 "negative: a symbol the file does not have" "Codec.kt has no encode"
+note ✅ "$(block done 0.3.0 "$m/Codec.kt" ATest.gamma none)"; regen
+expect 1 "negative: a test that does not exist" "| test | r-one: ATest has no test gamma"
+note ✅ "$(good)" '- `ATest.alpha`, `.negative_beta`'; regen
+expect 1 "negative: a test the prose names that no block lists" "| mapping | #s1: the prose names ATest.negative_beta"
+note 🔶 "$(good)"; regen
+expect 1 "negative: a Status line its blocks contradict" "Status 🔶 but its blocks make it ✅"
+{ note ✅ "$(good)"; printf '\n## <a id="s2"></a>§2 — two\n\nStatus: ✅ since 0.3.0 · [summary](../rfc-compliance.md#x)\n' >> "$r/docs/spec/rfc/1.md"; }; regen
+expect 1 "negative: a section of a migrated note without a block" "section #s2 of a migrated note has no requirement block"
+note ✅ "$(good)"; regen
+sed -i.bak 's/refuses a frame it cannot read/refuses every frame/' "$r/docs/spec/rfc/1.md"; rm -f "$r/docs/spec/rfc/1.md.bak"
+expect 1 "negative: a view not regenerated after an edit" "docs/spec/rfc-compliance.json | stale"
+note ✅ "$(good)"; summary '| RFC 1 | §1 — one | ✅ | 0.3.0 | Old. | [details](rfc/1.md#s1) |'; regen
+expect 1 "negative: a hand-kept row of a migrated note" "a hand-kept row of the migrated rfc/1.md"
+printf '# Summary\n' > "$r/docs/spec/rfc-compliance.md"; regen
+expect 1 "negative: a migrated note without its region" "rfc/1.md is migrated: it needs exactly one"
+[ "$rc" = 0 ] && echo "all passed"
+exit "$rc"

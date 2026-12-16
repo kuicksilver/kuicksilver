@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+# Copyright 2026 The Kuicksilver Authors
+# SPDX-License-Identifier: Apache-2.0
+"""The requirement blocks of docs/spec/rfc/*.md (format: tools/docs/rfc_blocks.py) and the views made from them. For
+every note that has blocks (a migrated note):
+  format    a block that does not parse: an unknown, repeated or misordered key, a line that is no `key: value` or
+            `  - item`, a value YAML would not read as text, a block without its `<a id="r-...">` anchor line;
+  value     a field outside its set: clause, level (MUST, MUST NOT, SHOULD, SHOULD NOT, MAY), status (done, partial, open,
+            n-a), since (a version; — only for open and n-a), reason (n-a only, and required there), open (none for done,
+            the open item for partial and open), req (one sentence, no test name), verify (a "How we verify" page);
+            a done requirement names code and tests, a partial one code; a duplicate id;
+  section   every section with a Status: line has blocks and a **Summary.** paragraph, and its Status mark and since are
+            what its blocks make (all done: ✅ since the latest; any partial, or done and open: 🔶; all open: ⬜; all n-a: ❌);
+  code      a code path is a tracked file, and its symbol (each part of `A.b`) a name in that file;
+  test      a test item names an existing test or test class (resolved as tools/check/rfc-tests.py resolves a span);
+  mapping   every test the section's prose names (the rfc-tests mapping of that section) is listed in one of its blocks,
+            so the blocks are the complete index of what pins the section;
+  region    docs/spec/rfc-compliance.md has exactly one generated region per migrated note, none for another note, and no
+            hand-kept row of a migrated note outside its region;
+  stale     docs/spec/rfc-compliance.md, docs/spec/rfc-compliance.json or llms-spec.txt is not what
+            tools/docs/rfc_blocks.py --write makes of the blocks (run it).
+Usage: rfc-blocks.py [root]   (exit 1 and one line per finding as `file:line | kind | message`)
+"""
+import importlib.util
+import os
+import re
+import sys
+
+sys.dont_write_bytecode = True  # no __pycache__ in the tree
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import kotlin_scan as ks  # noqa: E402
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+rb = load("ksl_rfc_blocks", os.path.join(HERE, "..", "docs", "rfc_blocks.py"))
+rt = load("ksl_rfc_tests", os.path.join(HERE, "rfc-tests.py"))
+
+
+def covered(name, block_names):
+    """Whether a test the prose names is listed in the blocks."""
+    if name in block_names:
+        return True
+    if "." not in name:
+        return any(b.endswith("." + name) for b in block_names)
+    cls, member = name.rsplit(".", 1)
+    return f"{cls}.*" in block_names or (member == "*" and any(b.startswith(cls + ".") for b in block_names))
+
+
+def main(argv):
+    root = os.path.abspath(argv[0] if argv else os.path.join(HERE, "..", ".."))
+    files = ks.tracked(root)
+    tracked = set(files)
+    idx = rt.Index(root, files)
+    findings = []
+    all_notes = rb.notes(root, files)
+    texts = {}
+
+    def words(path):
+        if path not in texts:
+            texts[path] = set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", ks.read(root, path)))
+        return texts[path]
+
+    secs_by_doc = {}
+    for doc, anchor, line, status, body in rt.sections(root, files):
+        secs_by_doc.setdefault(doc, []).append((line, body))
+    for note in rb.migrated(all_notes):
+        for n, p in note.problems:
+            findings.append(f"{note.path}:{n} | format | {p}")
+        for n, p in rb.validate(note):
+            findings.append(f"{note.path}:{n} | value | {p}")
+        for b in note.blocks:
+            for c in b.fields.get("code", []):
+                m = rb.CODE.match(c)
+                if not m:
+                    continue
+                path, sym = m.group(1), m.group(2)
+                if path not in tracked:
+                    findings.append(f"{note.path}:{b.line} | code | {b.id}: {path} is not a tracked file")
+                elif sym:
+                    gone = [s for s in sym.split(".") if s not in words(path)]
+                    if gone:
+                        findings.append(f"{note.path}:{b.line} | code | {b.id}: {path} has no {'.'.join(gone)}")
+            for t in b.fields.get("tests", []):
+                ok, cls, problem = rt.resolve(idx, t, None)
+                if not ok:
+                    findings.append(f"{note.path}:{b.line} | test | {b.id}: {problem or t + ' is no test or test class'}")
+        # the rfc-tests mapping of each section against its blocks
+        by_line = {s.line: s for s in note.sections}
+        for line, body in secs_by_doc.get(note.path, []):
+            s = by_line.get(line)
+            if not s or not s.blocks:
+                continue
+            _, _, prose, blocks = rt.check_section(idx, body)
+            have = set(blocks)
+            for name in dict.fromkeys(prose):
+                if not covered(name, have):
+                    findings.append(f"{note.path}:{line} | mapping | #{s.anchor}: the prose names {name}, which no block "
+                                    "of the section lists under tests:")
+    # the summary's regions
+    summary = os.path.join(root, rb.SUMMARY)
+    text = open(summary, encoding="utf-8").read() if os.path.exists(summary) else ""
+    regions = [m.group(1) for m in rb.REGION.finditer(text)]
+    mig = {"rfc/" + n.stem + ".md" for n in rb.migrated(all_notes)}
+    for f in sorted(mig):
+        if regions.count(f) != 1:
+            findings.append(f"{rb.SUMMARY} | region | {f} is migrated: it needs exactly one "
+                            f"<!-- rfc-blocks:begin {f} --> region (has {regions.count(f)})")
+    for f in sorted(set(regions) - mig):
+        findings.append(f"{rb.SUMMARY} | region | the region of {f} names a note without requirement blocks")
+    outside = rb.REGION.sub(lambda m: "\n" * m.group(0).count("\n"), text)
+    for n, row in enumerate(outside.split("\n"), 1):
+        m = re.search(r"\]\((rfc/[^)#\s]+)#", row)
+        if row.startswith("|") and m and m.group(1) in mig:
+            findings.append(f"{rb.SUMMARY}:{n} | region | a hand-kept row of the migrated {m.group(1)}: its rows are "
+                            "generated from the blocks (delete this one)")
+    # the views
+    for path, want in rb.outputs(root, files, idx).items():
+        full = os.path.join(root, path)
+        have = open(full, encoding="utf-8").read() if os.path.exists(full) else None
+        if have != want:
+            findings.append(f"{path} | stale | not what the blocks make: run python3 tools/docs/rfc_blocks.py --write")
+    for x in findings:
+        print(x)
+    m = rb.migrated(all_notes)
+    print(f"rfc-blocks: {len(m)} migrated notes, {sum(len(n.blocks) for n in m)} requirements, {len(findings)} finding(s)",
+          file=sys.stderr)
+    return 1 if findings else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
