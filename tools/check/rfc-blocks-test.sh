@@ -136,6 +136,15 @@ expect 0 "a package-qualified test class picks its file (the prose may name it u
 grep -q '"kuicksilver-x/src/commonTest/kotlin/x/ATest.kt"' "$r/docs/spec/rfc-compliance.json" && ! grep -q 'kotlin/y/ATest.kt' "$r/docs/spec/rfc-compliance.json" \
   && echo "ok: the JSON names the qualified file only" || { echo "FAIL: the JSON names the qualified file only"; rc=1; }
 rm -r "$r/kuicksilver-y"
+# two packages whose last directory is the same (http2/frame, http3/frame): the hint is the shortest qualifier that
+# tells them apart, and that qualifier picks the file
+for q in p q; do mkdir -p "$r/kuicksilver-x/src/commonTest/kotlin/x/$q/frame"
+  printf 'package x.%s.frame\n\nclass BTest {\n    @Test fun alpha() {}\n}\n' "$q" > "$r/kuicksilver-x/src/commonTest/kotlin/x/$q/frame/BTest.kt"; done
+note ✅ "$(block done 0.3.0 "$m/Codec.kt" 'BTest.*' none)" '- refused: `BTest.alpha`'; regen
+expect 1 "negative: a class in two packages of one last name: the hint tells them apart" "(p.frame.BTest.* or q.frame.BTest.*)"
+note ✅ "$(block done 0.3.0 "$m/Codec.kt" 'q.frame.BTest.*' none)" '- refused: `BTest.alpha`'; regen
+expect 0 "a two-part package qualifier picks its file" "0 finding(s)"
+rm -r "$r/kuicksilver-x/src/commonTest/kotlin/x/p" "$r/kuicksilver-x/src/commonTest/kotlin/x/q"
 note ✅ "$(good)" '- `ATest.alpha`, `.negative_beta`'; regen
 expect 1 "negative: a test the prose names that no block lists" "| mapping | #s1: the prose names ATest.negative_beta"
 note ✅ "$(good)" $'- refused: `ATest.alpha`\n\n**Open items.**\n\n- the 15 s timer is not run'; regen

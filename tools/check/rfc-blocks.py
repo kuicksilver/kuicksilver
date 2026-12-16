@@ -158,6 +158,17 @@ def unqualified(name):
     return ".".join(parts)
 
 
+def package_hints(paths):
+    """The shortest package qualifier, as the last directories of each path, that tells the paths apart (frame for one
+    of http2/frame and http3/frame would not: http2.frame and http3.frame)."""
+    dirs = [os.path.dirname(p).split("/") for p in paths]
+    for k in range(1, max(len(d) for d in dirs) + 1):
+        hints = [".".join(d[-k:]) for d in dirs]
+        if len(set(hints)) == len(hints):
+            return hints
+    return [".".join(d) for d in dirs]
+
+
 def covered(name, block_names):
     """Whether a test the prose names is listed in the blocks (package qualifiers aside: they only pick the file)."""
     name, block_names = unqualified(name), {unqualified(b) for b in block_names}
@@ -256,7 +267,7 @@ def main(argv):
                 # the page and the JSON would link one of them: say which (one test in the platform variants of a file
                 # of one directory, test_udp.c and test_udp_win.c, is one test)
                 if len(where) > 1 and len({os.path.dirname(w) for w in where}) > 1:
-                    hint = " or ".join(f"{w.rsplit('/', 2)[-2]}.{unqualified(t)}" for w in where)
+                    hint = " or ".join(f"{q}.{unqualified(t)}" for q in package_hints(where))
                     findings.append(f"{note.path}:{b.line} | test | {b.id}: {t} is in {len(where)} files "
                                     f"({', '.join(where)}): qualify it with its package ({hint})")
                 elif not where and t != unqualified(t):
