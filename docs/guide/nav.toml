@@ -3,7 +3,8 @@
 # The guide's sidebar on the documentation site (tools/docs/site.py): its groups in reading order, each page by its file
 # name without .md. It is also the order of the guide's index page and of the previous / next links at the bottom of
 # every page. Every page of docs/guide must be in exactly one group and every name here must be a page, or the site
-# build fails (tools/docs/site-test.sh checks both).
+# build fails (tools/docs/site-test.sh checks both). "platforms" is made from the "Platforms" section of docs/stability.md
+# (tools/docs/site.py GENERATED), which stays its one source.
 
 [[group]]
 title = "Getting started"
@@ -23,8 +24,37 @@ pages = ["realtime", "quic", "http3", "tls", "engine-tls", "zero-rtt"]
 
 [[group]]
 title = "Operations and platforms"
-pages = ["observability", "troubleshooting", "android", "ios", "app-store", "building"]
+pages = ["observability", "troubleshooting", "platforms", "android", "ios", "app-store", "building"]
 
 [[group]]
 title = "Reference"
 pages = ["configuration", "glossary"]
+
+# The long pages are shown on the site as an overview (what is above the first part) and parts, each from the "## "
+# heading `from` to the next part. The Markdown stays one file, so every link to it, llms-full.txt and the KDoc keep
+# working; the overview keeps every id that moved and sends a link to one on to its part (guide/anchors.json maps them).
+[[split]]
+page = "quic"
+parts = [
+  { name = "quic-connections", title = "QUIC connections and streams", from = "binding-an-endpoint-and-connecting" },
+  { name = "quic-transport", title = "QUIC transport: congestion, paths and resets", from = "congestion-control" },
+  { name = "quic-servers", title = "QUIC servers: ports, load balancers and limits", from = "several-loops-on-one-port" },
+  { name = "quic-extensions", title = "QUIC reliable reset and datagrams", from = "reliable-stream-reset-experimental" },
+  { name = "quic-operations", title = "QUIC testing, errors, shutdown and qlog", from = "testing-your-application" },
+]
+
+[[split]]
+page = "configuration"
+parts = [
+  { name = "configuration-ktor", title = "Configuring the Ktor client and server", from = "ktor-client" },
+  { name = "configuration-low-level", title = "Low-level options, properties and fixed limits", from = "low-level" },
+  { name = "configuration-migrating", title = "Migrating the configuration from 0.2.x", from = "migrating-from-02x" },
+]
+
+[[split]]
+page = "troubleshooting"
+parts = [
+  { name = "troubleshooting-connections", title = "Troubleshooting connections", from = "connecting" },
+  { name = "troubleshooting-platforms", title = "Troubleshooting platforms and the native library", from = "platforms" },
+  { name = "troubleshooting-reference", title = "Exceptions, Ktor engines and key logging", from = "exception-types" },
+]

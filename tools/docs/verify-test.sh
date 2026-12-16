@@ -42,7 +42,7 @@ col() { # <lane> <host> [collect args...]
 col apple "macOS arm64" --junit 'jvm:*/build/test-results/jvmTest/*.xml' --cases kuicksilver-engine-interop 2> /dev/null \
   && col apple-native "macOS arm64" --junit 'macosArm64:*/build/test-results/macosArm64Test/*.xml' --compiled iosArm64:success 2> /dev/null \
   && col linux-native "Linux x64" --gtest 'linuxX64:kexe/*.log' --h2spec-manifest h2spec/variants.txt --h3spec-manifest h3spec/variants.txt \
-       --autobahn-manifest autobahn/variants.txt --interop-runner 'jvm:interop/*.json' --size 'klib:*/build/classes/kotlin/*/main/klib/*' --skip-module kuicksilver-testing 2> /dev/null \
+       --autobahn-manifest autobahn/variants.txt --interop-runner 'jvm:interop/*.json' --interop-artifact 4242 --size 'klib:*/build/classes/kotlin/*/main/klib/*' --skip-module kuicksilver-testing 2> /dev/null \
   && col android "Android API 35 emulator" --junit 'android:*/build/outputs/androidTest-results/connected/**/*.xml' \
        --size 'aar:aar/*.aar' --size 'jni:jni/*/*.so' 2> /dev/null \
   && col empty "nowhere" --junit 'jvm:nothing/**/*.xml' --allow-empty 2> /dev/null \
@@ -89,6 +89,7 @@ cp "$fx/src-goodput.csv" "$src/docs/benchmarks/goodput.csv"
 cp "$fx/src-handshakes.csv" "$src/docs/benchmarks/handshakes.csv"
 cp "$fx/src-env.txt" "$src/docs/benchmarks/env.txt"
 cp -R "$fx/corpus" "$src/tools/fuzz/corpus"
+mkdir -p "$src/tools/interop"; cp "$fx/src-required.json" "$src/tools/interop/required.json"
 
 site_dir() { # <dir>: a site with the version directory 0.3.0 that the pages link to (landing, guide, API reference)
   mkdir -p "$1/0.3.0/guide" "$1/0.3.0/api"
@@ -170,8 +171,39 @@ assert f["targets"] == ["quic.frameDecode", "quic.packetHeader", "tls.clientHell
 assert f["campaign"]["targets"]["quic.frameDecode"]["execs"] == 980000 and f["campaign"]["targets"]["quic.packetHeader"]["finding"]
 assert f["regression"]["tests"] == 2
 assert d["benchmarks"]["goodput"][0]["median_kbps"] == 9200 and d["benchmarks"]["handshakes"][0]["median"] == 1745
-html = {n: open(f"{v}/verify/{n}.html", encoding="utf-8").read() for n in ("interop", "fuzzing", "conformance", "benchmarks", "platforms", "index")}
+html = {n: open(f"{v}/verify/{n}.html", encoding="utf-8").read() for n in ("interop", "fuzzing", "conformance", "benchmarks", "platforms", "index", "rfc")}
 assert '<span class="fail">h2 ✗</span>' in html["interop"] and "OkHttpToServerH2Test.post1MiB()" in html["interop"]
+# the interop matrix: a grid per role, peer × case, a cell per result with its pair, case and lane; the per-peer N/M
+rc = {(c["role"], c["peer"], c["case"]): c["result"] for c in d["runner_cells"]}
+assert rc == {("client", "quic-go", "handshake"): "succeeded", ("client", "quic-go", "multiplexing"): "failed",
+              ("server", "quic-go", "handshake"): "succeeded", ("server", "quic-go", "transfer"): "succeeded",
+              ("server", "quic-go", "chacha20"): "unsupported"}, rc
+im = html["interop"]
+assert "<!--ksl:glink:platforms--><!--/ksl:glink-->" in html["platforms"]   # filled by site.py index
+assert "<!--ksl:slink:rfc--><!--/ksl:slink-->" in html["rfc"]
+assert "<!--ksl:slink:dev-->" not in html["platforms"]   # a page with its run
+assert '<table class="matrix sortable" data-filtered="interop-matrix">' in im and im.count('<table class="matrix') == 2, im
+assert 'title="kuicksilver → quic-go: multiplexing, failed · required · linux-native' in im and 'title="quic-go → kuicksilver: chacha20, unsupported · not required' in im, im
+# a cell's logs: a failed one links to its entry below (output kept, paths removed), the others to the job's artifact;
+# a rerun replaces the earlier result (runs 2) and is counted once; required cells (tools/interop/required.json) outlined
+cl = {(c["role"], c["case"]): c for c in d["runner_cells"]}
+mx = cl[("client", "multiplexing")]
+assert mx["required"] and mx["log"] == "interop/quic-go-client/quic-go_kuicksilver/multiplexing" and mx["artifact"] == 4242, mx
+assert mx["started"] == "1970-01-01T00:00:01Z" and mx["ended"] == "1970-01-01T00:00:02Z", mx   # the fixture's run times
+assert "stream limit 1000" in mx["excerpt"] and "/home/runner" not in mx["excerpt"] and "<path>" in mx["excerpt"], mx["excerpt"]
+assert cl[("client", "handshake")]["runs"] == 2 and cl[("client", "handshake")]["log"].startswith("interop/quic-go-client-rerun-handshake/"), cl
+assert cl[("server", "handshake")]["required"] and not cl[("server", "transfer")]["required"]
+assert "excerpt" not in cl[("server", "handshake")] and not cl[("server", "handshake")].get("log")   # no log directory beside it
+assert r[("quic-go", "client")]["succeeded"] == 1   # the rerun's handshake once, not twice
+assert '<td class="cell fail req" data-sort="2"><a href="#cell-client-quic-go-jvm-multiplexing"' in im, im
+assert '<details id="cell-client-quic-go-jvm-multiplexing" class="failed-cell">' in im and 'stream limit 1000' in im
+assert 'href="https://github.com/kuicksilver/kuicksilver/actions/runs/1001/artifacts/4242" title="kuicksilver → quic-go: handshake, succeeded' in im, im
+assert 'run 2 times (the last result counts)' in im and '<td class="cell pass req"' in im
+assert "newest weekly run" not in im   # the commit's own run
+assert '<tr class="red"><th scope="row">quic-go</th><td>jvm</td><td class="num" data-sort="0.500">1/2</td>' in im, im
+assert '<tr class="green"><th scope="row">quic-go</th><td>jvm</td><td class="num" data-sort="1.000">2/2</td>' in im
+assert '<td class="cell nodata" data-sort="3">·</td>' in im   # a case the other role did not run
+assert '#im-red:checked ~ table tbody tr.green' in im and '<input type="search" data-filter="interop-matrix"' in im
 assert "on another commit" in html["fuzzing"] and "(" + "fedcba987654" + ")" in html["fuzzing"] and "It is not a result of this commit" in html["fuzzing"]
 assert "h2spec (h2c)" in html["conformance"] and "not run in hosted CI" in html["conformance"] and "h3spec (server)" in html["conformance"]
 assert "Autobahn (client)" in html["conformance"] and "(1 recorded, each with the RFC text that allows its verdict)" in html["conformance"], html["conformance"]
@@ -189,11 +221,78 @@ leaks=$(grep -rlE "fixture-private|fixture-log-dir|crash-0a1b2c3d|$tmp" "$out" |
 if python3 -I tools/check/build-paths.py "$out" > "$tmp/paths.out" 2>&1; then pass "privacy: tools/check/build-paths.py on the generated site"
 else fail "privacy: tools/check/build-paths.py on the generated site" "$(cat "$tmp/paths.out")"; fi
 
+# the newest weekly run's interop cells on a page whose commit has no interop run of its own: labelled with that run
+wk="$tmp/weekly"; mkdir -p "$wk/data"
+printf '{"databaseId": 2002, "headSha": "%s", "createdAt": "2026-12-07T03:17:00Z", "url": "https://github.com/kuicksilver/kuicksilver/actions/runs/2002", "conclusion": "failure", "event": "schedule", "attempt": 1, "newest": true}\n' "$OTHER" > "$wk/meta.json"
+(cd "$ws" && "${py[@]}" collect --lane interop-jvm-quic-go --host 'Linux x64 (QUIC Interop Runner)' --out "$wk/data/i.json" --sha "$OTHER" --run-id 2002 \
+  --interop-runner 'jvm:interop/*.json' --interop-artifact 77 2> /dev/null)
+ow="$tmp/withweekly"; site_dir "$ow"
+if build "$ow" --interop-meta "$wk/meta.json" --interop-data "$wk/data" > /dev/null 2>&1 \
+   && has "$ow/0.3.0/verify/interop.html" "the cells below are from the newest weekly run, of commit ${OTHER:0:12} on 2026-12-07" \
+   && has "$ow/0.3.0/verify/interop.html" 'href="https://github.com/kuicksilver/kuicksilver/actions/runs/2002/artifacts/77"' \
+   && has "$ow/0.3.0/verify/interop.html" '<td>2026-12-07, CI run 2002</td>' \
+   && python3 -I -c 'import sys; t = open(sys.argv[1], encoding="utf-8").read(); h = t.index("QUIC Interop Runner</h2>"); n = t.index("from the newest weekly run", h); assert n < t.index("<table", h), "the weekly note comes after the runner summary"; assert t.count("from the newest weekly run") == 1, "the weekly note twice"' "$ow/0.3.0/verify/interop.html"; then
+  pass "weekly interop: a page without its own interop run shows the newest weekly run's cells, labelled with its commit and date"
+else fail "weekly interop: a page without its own interop run shows the newest weekly run's cells"; fi
+# pages.yml passed over a newer weekly run (no readable interop records): the page does not call this one the newest
+sed 's/"newest": true/"newest": false/' "$wk/meta.json" > "$tmp/meta-older.json"
+oo="$tmp/withweeklyolder"; site_dir "$oo"
+if build "$oo" --interop-meta "$tmp/meta-older.json" --interop-data "$wk/data" > /dev/null 2>&1 \
+   && has "$oo/0.3.0/verify/interop.html" "the cells below are from an earlier weekly run, of commit ${OTHER:0:12} on 2026-12-07" \
+   && ! has "$oo/0.3.0/verify/interop.html" "newest weekly run"; then
+  pass "weekly interop: a run chosen after a newer one was passed over is not called the newest"
+else fail "weekly interop: an older weekly run is not the newest"; fi
+# an empty or cut interop-meta.json (a gh call that failed half-way) is refused: the page goes on without weekly cells
+for bad in "" '{"databaseId": 20'; do
+  printf '%s' "$bad" > "$tmp/meta-bad.json"; obm="$tmp/withweeklybad"; rm -rf "$obm"; site_dir "$obm"
+  if build "$obm" --interop-meta "$tmp/meta-bad.json" --interop-data "$wk/data" > "$tmp/bad.out" 2>&1 \
+     && grep -q "the weekly interop run is not used: meta-bad.json does not read as JSON" "$tmp/bad.out" \
+     && ! grep -q 'id="matrix"' "$obm/0.3.0/verify/interop.html"; then
+    pass "negative_weeklyMetaBroken: an interop-meta.json of '${bad:-(empty)}' is refused and the build goes on"
+  else fail "negative_weeklyMetaBroken: '${bad:-(empty)}'" "$(tail -3 "$tmp/bad.out")"; fi
+done
+# a weekly run that had 12 interop jobs of which one left a record: the note says so
+sed 's/"attempt": 1,/"attempt": 1, "interopJobs": 12,/' "$wk/meta.json" > "$tmp/meta-12.json"
+o12="$tmp/withweekly12"; site_dir "$o12"
+if build "$o12" --interop-meta "$tmp/meta-12.json" --interop-data "$wk/data" > /dev/null 2>&1 \
+   && has "$o12/0.3.0/verify/interop.html" "Only 1 of its 12 interop jobs left results" && ! has "$ow/0.3.0/verify/interop.html" "interop jobs left results"; then
+  pass "weekly interop: a run with records of only some of its interop jobs says N of M"
+else fail "weekly interop: N of M lanes"; fi
+# the weekly run's own required cells: its record says which cells its commit's tools/interop/required.json requires,
+# and the page shows that, not what this commit's file says (here: transfer required there, handshake not)
+wr="$tmp/weeklyreq"; cp -R "$ws" "$wr"; mkdir -p "$wr/tools/interop" "$tmp/weeklyreqdata"
+printf '{"required": ["quic-go->kuicksilver:transfer"]}\n' > "$wr/tools/interop/required.json"
+(cd "$wr" && "${py[@]}" collect --lane interop-jvm-quic-go --host 'Linux x64 (QUIC Interop Runner)' --out "$tmp/weeklyreqdata/i.json" --sha "$OTHER" --run-id 2002 \
+  --interop-runner 'jvm:interop/*.json' 2> /dev/null)
+owr="$tmp/withweeklyreq"; site_dir "$owr"
+if build "$owr" --interop-meta "$wk/meta.json" --interop-data "$tmp/weeklyreqdata" > /dev/null 2>&1 \
+   && python3 -I -c 'import json, sys; d = json.load(open(sys.argv[1])); c = {(x["role"], x["case"]): x for x in d["runner_cells"]}; assert c[("server", "transfer")]["required"] and not c[("server", "handshake")]["required"], c' "$owr/0.3.0/verify/data.json" \
+   && python3 -I -c 'import json, sys; r = json.load(open(sys.argv[1])); assert all("required" in c for c in r["interop_runner"])' "$tmp/weeklyreqdata/i.json" \
+   && ! python3 -I -c 'import json, sys; r = json.load(open(sys.argv[1])); assert any("required" in c for c in r["interop_runner"])' "$wk/data/i.json" 2> /dev/null; then
+  pass "weekly interop: the required cells are those of the weekly run's commit (from its record), not this commit's"
+else fail "weekly interop: required cells of the weekly run's commit"; fi
+# a failed weekly run of this very commit (its successful run, which the page's own lookup takes, had no interop job)
+ws2="$tmp/weeklysame"; mkdir -p "$ws2/data"; sed "s/$OTHER/$SHA/" "$wk/meta.json" > "$ws2/meta.json"
+(cd "$ws" && "${py[@]}" collect --lane interop-jvm-quic-go --host 'Linux x64 (QUIC Interop Runner)' --out "$ws2/data/i.json" --sha "$SHA" --run-id 2002 \
+  --interop-runner 'jvm:interop/*.json' --interop-artifact 77 2> /dev/null)
+os2="$tmp/withweeklysame"; site_dir "$os2"
+if build "$os2" --interop-meta "$ws2/meta.json" --interop-data "$ws2/data" > /dev/null 2>&1 \
+   && has "$os2/0.3.0/verify/interop.html" "from another run of this same commit, its weekly run of 2026-12-07" \
+   && ! has "$os2/0.3.0/verify/interop.html" "not of this commit"; then
+  pass "weekly interop of the same commit: labelled as another run of this commit"
+else fail "weekly interop of the same commit"; fi
+sed -i.bak 's/"run_id": 2002/"run_id": 2003/' "$wk/data/i.json"; rm -f "$wk/data/i.json.bak"
+ob="$tmp/badweekly"; site_dir "$ob"
+if build "$ob" --interop-meta "$wk/meta.json" --interop-data "$wk/data" > /dev/null 2>&1 && ! grep -q 'id="matrix"' "$ob/0.3.0/verify/interop.html"; then
+  pass "negative_weeklyOtherRun: a weekly record of another run is not shown, and the build goes on"
+else fail "negative_weeklyOtherRun"; fi
+
 # --- negative controls: missing data is "no data", not a crash
 o2="$tmp/nodata"; site_dir "$o2"
 if build "$o2" > /dev/null 2>&1 && has "$o2/0.3.0/verify/platforms.html" 'No successful CI run was found for commit' \
   && has "$o2/0.3.0/verify/badges/tests.svg" 'no data' && has "$o2/0.3.0/verify/fuzzing.html" 'No fuzzing campaign was found' \
-  && has "$o2/0.3.0/verify/benchmarks.html" 'No perf.yml run for this commit'; then
+  && has "$o2/0.3.0/verify/benchmarks.html" 'No perf.yml run for this commit' \
+  && has "$o2/0.3.0/verify/platforms.html" '<!--ksl:slink:dev--><!--/ksl:slink--></p>'; then
   pass "negative: no build.yml run: every CI section says no data"
 else fail "negative: no build.yml run: every CI section says no data"; fi
 o3="$tmp/nolane"; site_dir "$o3"; mkdir -p "$tmp/emptydata"
@@ -201,7 +300,7 @@ if build "$o3" --meta "$fx/meta.json" --data "$tmp/emptydata" --fuzz-stats "$tmp
   && python3 -I -c 'import json, sys; d = json.load(open(sys.argv[1])); assert all(p["status"] == "none" for p in d["platforms"]) and not d["interop"]' \
        "$o3/0.3.0/verify/data.json" \
   && has "$o3/0.3.0/verify/interop.html" 'No data: there is no CI run for this commit' \
-  && has "$o3/0.3.0/verify/platforms.html" 'its results are no longer available' && ! has "$o3/0.3.0/verify/platforms.html" 'Data from the successful' \
+  && has "$o3/0.3.0/verify/platforms.html" 'its results are no longer available' && has "$o3/0.3.0/verify/platforms.html" 'ksl:slink:dev' && ! has "$o3/0.3.0/verify/platforms.html" 'Data from the successful' \
   && has "$o3/0.3.0/verify/badges/tests.svg" 'no data' && has "$o3/0.3.0/verify/badges/platforms.svg" 'no data' \
   && ! has "$o3/0.3.0/verify/badges/platforms.svg" '0/8' && has "$o3/0.3.0/zh/verify/index.html" '其结果已不可用' \
   && python3 -I tools/docs/site.py check "$o3" > /dev/null 2>&1; then
@@ -265,6 +364,17 @@ if "${py[@]}" keep --new "$kp/new" --old "$kp/old" 2> /dev/null && has "$kp/new/
   && has "$kp/new/verify/badges/platforms.svg" '/8 green'; then
   pass "keep: no data in the rebuild: the published data is kept in every language"
 else fail "keep: no data in the rebuild: the published data is kept in every language"; fi
+# a data.json of schema 3 written before the matrix (58d54f145: no runner_cells, no runner_source) renders through keep:
+# the runner's summary, no matrix and no weekly note
+rm -rf "$kp/new" "$kp/oldbase"; cp -R "$out/0.3.0" "$kp/oldbase"; cp -R "$o3/0.3.0" "$kp/new"
+python3 -I -c 'import json, sys; p = sys.argv[1]; d = json.load(open(p)); assert d["schema"] == 3 and d["runner"]; d.pop("runner_cells"); d.pop("runner_source", None); json.dump(d, open(p, "w"))' \
+  "$kp/oldbase/verify/data.json"
+if "${py[@]}" keep --new "$kp/new" --old "$kp/oldbase" 2> /dev/null && has "$kp/new/verify/interop.html" 'QUIC Interop Runner</h2>' \
+  && has "$kp/new/verify/interop.html" 'Data from the successful' && ! has "$kp/new/verify/interop.html" 'id="matrix"' \
+  && ! has "$kp/new/verify/interop.html" 'newest weekly run' && ! has "$kp/new/verify/interop.html" 'no longer available'; then
+  pass "keep: a schema-3 data.json from before the matrix (no runner_cells, no runner_source) renders again"
+else fail "keep: a schema-3 data.json from before the matrix renders again"; fi
+rm -rf "$kp/new" "$kp/oldbase"; cp -R "$o3/0.3.0" "$kp/new"
 # the published version lacks ru/ and zh/ (a language added since, or pages lost): all languages come from its data
 rm -rf "$kp/new" "$kp/old/ru" "$kp/old/zh"; cp -R "$o3/0.3.0" "$kp/new"
 if "${py[@]}" keep --new "$kp/new" --old "$kp/old" 2> /dev/null && has "$kp/new/ru/verify/platforms.html" 'Данные из успешного' \
@@ -340,14 +450,62 @@ if ! PATH="$hs/bin:$PATH" bash "$hs/tools/interop/h2spec.sh" --no-build linux-x6
   pass "negative: h2spec.sh without its image leaves a fresh manifest and no old report"
 else fail "negative: h2spec.sh without its image leaves a fresh manifest and no old report"; fi
 
+# the interop matrix cells: every glyph at least 4.5:1 against its tinted cell over the page, light and dark
+python3 -I - tools/docs/verify.py <<'EOF' && pass "interop cells: glyph contrast at least 4.5:1 in both schemes" || fail "interop cell contrast"
+import importlib.util, re, sys
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("v", sys.argv[1]); v = importlib.util.module_from_spec(spec); spec.loader.exec_module(v)
+bgs = re.findall(r"--bg: (#[0-9a-f]{6})", v.site.STYLE)[:2]   # the page background, light then dark
+assert len(bgs) == 2, bgs
+hx = lambda h: tuple(int(h[i:i + 2], 16) for i in (1, 3, 5))
+lin = lambda c: c / 255 / 12.92 if c / 255 <= 0.03928 else ((c / 255 + 0.055) / 1.055) ** 2.4
+lum = lambda rgb: 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2])
+for mode, bg in zip(("light", "dark"), bgs):
+    for kind, sel in (("pass", "td.cell.pass"), ("fail", "td.cell.fail"), ("known", "td.cell.fail.known")):
+        tint, a = v.CELL_TINT[sel]
+        cell = tuple(round(tint[i] * a + hx(bg)[i] * (1 - a)) for i in range(3))
+        hi, lo = sorted((lum(hx(v.CELL_GLYPH[mode][kind])), lum(cell)), reverse=True)
+        ratio = (hi + 0.05) / (lo + 0.05)
+        assert ratio >= 4.5, (mode, kind, round(ratio, 2))
+assert "var(--cell-known)" in v.STYLE and "#c47070; font-weight" not in v.STYLE
+EOF
+# the excerpt of a failed cell: paths of every runner and host form, token-shaped strings and colour escapes removed
+python3 -I - tools/docs/verify.py "$tmp/excerpt.txt" <<'EOF' && pass "excerpt: paths, tokens and colour escapes removed, and nothing else" || fail "excerpt sanitizer"
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("v", sys.argv[1]); v = importlib.util.module_from_spec(spec)
+sys.dont_write_bytecode = True; spec.loader.exec_module(v)
+tok = "gh" + "p_" + "A1b2" * 9   # built here: no token-shaped string in the repository
+lines = ["/__w/kuicksilver/kuicksilver/build/x failed", "cache /mnt/data/y", "srv /srv/www/z", "mac /Volumes/Disk/w",
+         "home ~/work/a", "env $HOME/b and ${HOME}/c", "win %USERPROFILE%\\d", "push with " + tok,
+         "pat github_" + "pat_" + "Z9" * 15, "Authorization: Bearer abcdefghijklmnop.qrs", "\x1b[31mred\x1b[0m done"]
+open(sys.argv[2], "w").write("\n".join(lines) + "\n")
+e = v._excerpt(sys.argv[2])
+for bad in ("__w", "/mnt", "/srv", "Volumes", "~/", "$HOME", "${HOME}", "USERPROFILE", tok, "Z9Z9", "abcdefghijklmnop", "\x1b"):
+    assert bad not in e, (bad, e)
+assert e.count("<path>") == 8 and e.count("<token>") == 3 and "red done" in e, e
+# no over-redaction: words after "token" or "basic", a URL path, a path inside a word or a name, a peer's file:line
+keep = {"Retry token verification failed": None, "received token successfully": None,
+        "basic connectivity check failed": None, "see https://example.org/home/index.html": None,
+        "at kuicksilver/optimizations.kt:12": None, "error in /variables": None,
+        "panic (/opt/quic-go/server.go:12)": "panic (<path>/server.go:12)", "user /Users/some.one": "user <path>",
+        "osc \x1b]0;title\x1b\\ok": "osc ok", "Authorization: Basic dXNlcjpwYXNzd29yZA==": "Authorization: Basic <token>"}
+for line, want in keep.items():
+    open(sys.argv[2], "w").write(line + "\n")
+    got = v._excerpt(sys.argv[2])
+    assert got == (want or line), (line, got)
+# an unterminated OSC run is linear: 80k openers on one line, cut to EXCERPT_CHARS first
+import time
+open(sys.argv[2], "w").write("\x1b]" * 80000 + "\n"); t0 = time.monotonic(); v._excerpt(sys.argv[2])
+assert time.monotonic() - t0 < 0.5, time.monotonic() - t0
+EOF
 # the development snapshot (/dev/): the same data and rules, a banner with the commit and date on every page in every
 # language, the canonical and hreflang URLs under /dev/, and keep renders a kept dev page as dev again
 dv="$tmp/devsite"; mkdir -p "$dv/dev/guide" "$dv/dev/api"; echo '<html></html>' | tee "$dv/index.html" "$dv/dev/guide/index.html" > "$dv/dev/api/index.html"
 if "${py[@]}" build --sha "$SHA" --version 0.3.0-SNAPSHOT --ref "$SHA" --src "$src" --out "$dv/dev" --dir dev --snapshot-date 2026-11-18T09:00:00Z \
      --meta "$fx/meta.json" --data "$data" 2> /dev/null \
-  && has "$dv/dev/verify/sizes.html" "Development snapshot of $SHA (2026-11-18T09:00:00Z), not a release." \
-  && has "$dv/dev/ru/verify/rfc.html" "Снимок разработки (development snapshot) коммита $SHA" \
-  && has "$dv/dev/zh/verify/how.html" "提交 ${SHA}（2026-11-18T09:00:00Z）的开发快照" \
+  && has "$dv/dev/verify/sizes.html" "Development snapshot of ${SHA:0:12} (2026-11-18T09:00:00Z), not a release." && has "$dv/dev/verify/sizes.html" "role=\"note\" title=\"$SHA\"" \
+  && has "$dv/dev/ru/verify/rfc.html" "Снимок разработки (development snapshot) коммита ${SHA:0:12}" \
+  && has "$dv/dev/zh/verify/how.html" "提交 ${SHA:0:12}（2026-11-18T09:00:00Z）的开发快照" \
   && has "$dv/dev/verify/index.html" 'href="https://kuicksilver.github.io/kuicksilver/dev/zh/verify/index.html"' \
   && has "$dv/dev/verify/index.html" 'href="../../index.html">All releases' \
   && ! has "$out/0.3.0/verify/index.html" 'class="snapshot"' && ! grep -rq 'name="robots"' "$out/0.3.0" \

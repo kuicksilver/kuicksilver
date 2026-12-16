@@ -11,6 +11,7 @@ py="${DOCS_PYTHON:-$HOME/.kuicksilver-tools/markdown-it/bin/python}"
 site=(env "$py" -I tools/docs/site.py)
 tmp="$(mktemp -d)"; [ -n "${SITE_TEST_KEEP:-}" ] && echo "site-test.sh: keeping $tmp" || trap 'rm -rf "$tmp"' EXIT
 fails=0
+had_cache=$([ -d tools/docs/__pycache__ ] && echo 1)   # this test writes none (python -B, dont_write_bytecode)
 pass() { echo "ok   $1"; }
 fail() { echo "FAIL $1${2:+: $2}"; fails=$((fails + 1)); }
 
@@ -81,6 +82,8 @@ pages = ["notes"]
 EOF
 printf '<html><body><a href="mod/index.html">mod</a></body></html>\n' > "$tmp/api/index.html"
 printf '<html><body><a href="missing--root--.html">param</a></body></html>\n' > "$tmp/api/mod/index.html"
+mkdir -p "$tmp/api/mod/-codec"   # a page in Dokka's layout: its header bar with the theme and search controls
+printf '<html><head></head><body><header class="navigation" id="navigation-wrapper"><a href="../../index.html">Kuicksilver</a><div class="navigation-controls"><button>Switch theme</button></div></header></body></html>\n' > "$tmp/api/mod/-codec/index.html"
 
 build() { "${site[@]}" build --version "$1" --ref "$2" --api "$tmp/api" --guide "$repo/docs/guide" --out "$3" --date 2026-01-02T03:04:05Z 2>/dev/null; }
 
@@ -101,6 +104,10 @@ grep -q '<input type="checkbox" disabled checked> done' "$q" && grep -q '<input 
 grep -q 'Copyright 2026' "$q" && fail "licence comment is dropped" || pass "licence comment is dropped"
 grep -q '<title>QUIC with Kuicksilver - Kuicksilver 0.3.0</title>' "$q" && pass "page title from the h1" || fail "page title"
 [ -f "$out/0.3.0/api/mod/index.html" ] && pass "API copied under <version>/api" || fail "API copy"
+grep -q '<header class="navigation" id="navigation-wrapper"><a href="../../index.html">Kuicksilver</a><nav class="ksl-site" aria-label="Kuicksilver 0.3.0" style="[^"]*"><a style="[^"]*" href="../../../guide/index.html">Guide</a><a style="[^"]*" href="../../../../index.html">All versions</a></nav><div class="navigation-controls">' "$out/0.3.0/api/mod/-codec/index.html" \
+  && grep -q '<body><nav class="ksl-site" aria-label="Kuicksilver 0.3.0" style="padding:6px 16px;[^"]*"><a style="[^"]*" href="../guide/index.html">Guide</a><a style="[^"]*" href="../../index.html">All versions</a></nav><a href="mod/index.html">' "$out/0.3.0/api/index.html" \
+  && [ "$(grep -o 'class="ksl-site"' "$out/0.3.0/api/mod/-codec/index.html" | wc -l | tr -d ' ')" = 1 ] \
+  && pass "API pages link back to the guide and all versions: in Dokka's header bar, else at the top, once" || fail "API back-links"
 if "${site[@]}" check "$out" >/dev/null 2>&1; then pass "check passes (broken link inside the API is not counted)"; else fail "check of a good site"; fi
 
 # page structure: grouped sidebar from nav.toml, table of contents, previous / next, heading links, highlighting
@@ -129,7 +136,8 @@ grep -q '<pre><code>&lt;b&gt;no language&lt;/b&gt; = plain text' "$q" && pass "a
 grep -q '<span class="tok-k">export</span> A=<span class="tok-s">&quot;x&quot;</span> <span class="tok-c"># a comment</span>\|<span class="tok-k">export</span> A=<span class="tok-s">"x"</span> <span class="tok-c"># a comment</span>' "$q" \
   && pass "sh highlighting: keyword, string, comment" || fail "sh highlighting" "$(grep -A1 'language-sh' "$q")"
 grep -q '<h2 id="protocols">Protocols</h2>' "$g/index.html" && grep -q '<h2 id="reference-">Reference &amp; &lt;more&gt;</h2>' "$g/index.html" \
-  && pass "the guide index lists the pages by group" || fail "guide index groups"
+  && grep -q 'kuicksilver-bom:0.3.0' "$g/index.html" && ! grep -q '<p class="first">' "$g/index.html" \
+  && pass "the guide index lists the pages by group, with the release's dependency block (no quick links the guide lacks)" || fail "guide index groups"
 
 # versions: earlier ones are kept, latest/ is the newest final release
 mkdir -p "$out/0.2.1/guide" "$out/0.2.1/api"
@@ -155,17 +163,18 @@ grep -q 'kuicksilver-bom:0.3.0&quot;\|kuicksilver-bom:0.3.0"' "$l" && grep -q '<
   && grep -q '<a href="0.4.0-rc1/index.html">0.4.0-rc1</a></th><td><span class="badge prerelease">prerelease</span></td>' "$l" \
   && grep -q '<a href="0.5.0-SNAPSHOT/index.html">0.5.0-SNAPSHOT</a></th><td><span class="badge snapshot">snapshot</span></td>' "$l" \
   && grep -q 'A newer prerelease, <a href="0.4.0-rc1/index.html">0.4.0-rc1</a>' "$l" \
-  && pass "landing: BOM of the newest final release, buttons, labelled version table with badges and dates, the newer rc named" \
+  && grep -q 'href="latest/guide/quic.html"' "$l" && ! grep -q 'href="https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/quic.md' "$l" \
+  && pass "landing: BOM of the newest final release, buttons, labelled version table with badges and dates, the newer rc named, feature links to the site's guide" \
   || fail "landing page content"
 # the version switcher: every version, the same page where it has one, else its index; the current one marked
 sw="$(sed -n 's/.*<!--ksl:versions-->\(.*\)<!--\/ksl:versions-->.*/\1/p' "$q")"
 case "$sw" in *'<li><a href="../../0.5.0-SNAPSHOT/guide/quic.html"><span>0.5.0-SNAPSHOT</span>'*'<li><a href="../../0.4.0-rc1/guide/quic.html"><span>0.4.0-rc1</span>'*'<li><a href="../../0.3.0/guide/quic.html" aria-current="true"><span>0.3.0</span>'*'<li><a href="../../0.2.1/index.html"><span>0.2.1</span>'*'<li class="all"><a href="../../index.html">All versions</a></li>'*)
   pass "switcher: newest first, the same page where it exists, else the version's index, current marked" ;; *) fail "switcher" "$sw" ;; esac
-grep -q '<!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>0.4.0-rc1</summary>' "$out/0.4.0-rc1/guide/tls.html" \
-  && pass "switcher: an older build's pages learn of a newer version" || fail "switcher in another version"
-grep -q '<details class="versions"><summary>Versions</summary><ul><li><a href="0.5.0-SNAPSHOT/index.html">' "$l" \
+grep -q '<!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>0.4.0-rc1 <span class="badge prerelease">prerelease</span></summary>' "$out/0.4.0-rc1/guide/tls.html" \
+  && pass "switcher: an older build's pages learn of a newer version, and say what they are" || fail "switcher in another version"
+grep -q '<details class="versions"><summary>Versions</summary><ul><li class="group"><span class="group-label" aria-hidden="true">Development builds</span><ul role="group" aria-label="Development builds"><li><a href="0.5.0-SNAPSHOT/index.html">' "$l" \
   && pass "switcher on the landing page links each version's index" || fail "landing switcher"
-grep -q '<summary><span class="sr">Version </span>0.3.0</summary>' "$out/latest/guide/quic.html" && grep -q 'href="../../0.4.0-rc1/guide/quic.html"' "$out/latest/guide/quic.html" \
+grep -q '<summary><span class="sr">Version </span>0.3.0 <span class="badge final">final</span> <span class="badge latest">latest</span></summary>' "$out/latest/guide/quic.html" && grep -q 'href="../../0.4.0-rc1/guide/quic.html"' "$out/latest/guide/quic.html" \
   && pass "latest/ pages switch versions like the version they copy" || fail "latest switcher"
 # the shared header: one layout on every page
 for f in "$q" "$out/0.3.0/guide/index.html" "$l"; do
@@ -180,6 +189,8 @@ import importlib.util
 spec = importlib.util.spec_from_file_location("s", "tools/docs/site.py"); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 assert "</script" not in m.SCRIPT.lower() and "<!--" not in m.SCRIPT and "http" not in m.SCRIPT
 ' && pass "one inline script per page, nothing loaded by URL, no end tag, comment or URL inside it" || fail "page script"
+grep -qF 'if (s && (!sections || (every(t) && !named)))' "$q" \
+  && pass "search: a page is listed once (its section hit, not the page too, when a section heading has every term)" || fail "search page once"
 "$py" -I -B -c '
 import importlib.util, re
 spec = importlib.util.spec_from_file_location("s", "tools/docs/site.py"); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
@@ -201,7 +212,9 @@ assert ["limits-and-pipes", "Limits and pipes"] in q["h"] and ["markup-in-a-head
 assert ["a-third-level", "A third level"] in q["h"] and q["x"].startswith("See TLS, the readme"), q
 assert d["guide/notes.html"]["h"] == [] and "guide/index.html" not in d, sorted(d)
 assert not any("#" == h[1][-1:] for e in d.values() for h in e["h"]), "heading link text in the index"
-' "$si"; then pass "search index: title, h2/h3 with ids, first paragraph; no index page, no heading-link text"; else fail "search index"; fi
+assert q["k"]["content-1"] == "a | b" and q["k"]["markup-in-a-heading--more"] == "heading", q.get("k")
+assert not any("shownToo" in v or "no language" in v for v in q["k"].values()), q["k"]   # no code block
+' "$si"; then pass "search index: title, h2/h3 with ids, first paragraph, each section's inline code (not code blocks); no index page, no heading-link text"; else fail "search index"; fi
 # a version with the verification pages of tools/docs/verify.py gets their link on the landing page; one without does not
 mkdir -p "$out/0.3.0/verify"
 printf '<html><body><main><h1>How we verify</h1><h2 id="tests">Tests</h2></main></body></html>\n' > "$out/0.3.0/verify/index.html"
@@ -237,8 +250,8 @@ diff -r "$tmp/det1" "$tmp/det2" > /dev/null && pass "deterministic output" || fa
 SHA=0123456789abcdef0123456789abcdef01234567
 "${site[@]}" build --version 0.4.0-SNAPSHOT --ref "$SHA" --api "$tmp/api" --guide "$repo/docs/guide" --out "$out" \
   --dir dev --snapshot "$SHA" --snapshot-date 2026-11-18T09:00:00Z 2>/dev/null
-grep -q "Development snapshot</strong> of <code>$SHA</code> (2026-11-18T09:00:00Z), not a release" "$out/dev/guide/quic.html" \
-  && grep -q "of <code>$SHA</code>" "$out/dev/api/mod/index.html" && grep -q "/blob/$SHA/README.md" "$out/dev/guide/quic.html" \
+grep -q "Development snapshot</strong> of <a href=\"https://github.com/kuicksilver/kuicksilver/commit/$SHA\" title=\"$SHA\"><code>${SHA:0:12}</code></a> (2026-11-18T09:00:00Z), not a release" "$out/dev/guide/quic.html" \
+  && grep -q "title=\"$SHA\"><code>${SHA:0:12}</code>" "$out/dev/api/mod/index.html" && grep -q "/blob/$SHA/README.md" "$out/dev/guide/quic.html" \
   && ! grep -q 'class="snapshot"' "$out/0.3.0/guide/quic.html" && [ -f "$out/dev/snapshot.json" ] \
   && grep -q 'href="dev/guide/index.html"' "$out/index.html" && grep -q '<span class="badge dev">dev</span></td><td>2026-11-18</td>' "$out/index.html" \
   && grep -q 'Kuicksilver 0.3.0 guide' "$out/latest/guide/index.html" && "${site[@]}" check "$out" >/dev/null 2>&1 \
@@ -260,11 +273,19 @@ case "$(guard auto "$SHA" "$SHA" "$OLD" ahead)" in "skip: the published snapshot
   || fail "negative_devRollback" "$r1 $r2"
 if guard auto abc "$SHA" - - || guard sometimes "$SHA" "$SHA" - -; then fail "negative_devGuardArguments: accepted"
 else pass "negative_devGuardArguments: a short SHA or an unknown mode is refused"; fi
+vd="$tmp/verifydev"
+"${site[@]}" build --version 0.3.0 --ref v0.3.0 --api "$tmp/api" --guide "$repo/docs/guide" --out "$vd" 2>/dev/null
+"${site[@]}" build --version 0.4.0-SNAPSHOT --ref "$SHA" --api "$tmp/api" --guide "$repo/docs/guide" --out "$vd" --dir dev --snapshot "$SHA" 2>/dev/null
+mkdir -p "$vd/dev/verify"; printf '<html><body>v</body></html>\n' > "$vd/dev/verify/index.html"; "${site[@]}" index "$vd" 2>/dev/null
+grep -q '<a class="button" href="dev/verify/index.html">How we verify (dev)</a>' "$vd/index.html" \
+  && ! grep -q 'href="latest/verify/index.html"' "$vd/index.html" && "${site[@]}" check "$vd" >/dev/null 2>&1 \
+  && pass "landing: a release without verify pages links dev's, marked (dev)" || fail "landing dev verify link"
 mkdir -p "$tmp/devonly"
 if "${site[@]}" build --version 0.4.0-SNAPSHOT --ref "$SHA" --api "$tmp/api" --guide "$repo/docs/guide" --out "$tmp/devonly" \
      --dir dev --snapshot "$SHA" 2>/dev/null && grep -q 'No release has its pages here yet' "$tmp/devonly/index.html" \
      && grep -q 'kuicksilver-bom:0.4.0-SNAPSHOT' "$tmp/devonly/index.html" \
-     && grep -q 'href="dev/api/index.html"' "$tmp/devonly/index.html" && grep -q "of <code>$SHA</code>" "$tmp/devonly/latest/guide/quic.html" \
+     && grep -q 'href="dev/api/index.html"' "$tmp/devonly/index.html" && grep -q "title=\"$SHA\"><code>${SHA:0:12}</code>" "$tmp/devonly/latest/guide/quic.html" \
+     && grep -q 'its artifacts are not on Maven Central' "$tmp/devonly/dev/guide/index.html" && ! grep -q 'kuicksilver-bom:' "$tmp/devonly/dev/guide/index.html" \
      && grep -q '<meta name="robots" content="noindex">' "$tmp/devonly/latest/index.html" "$tmp/devonly/dev/index.html"; then
   pass "dev: a site with only the snapshot: latest/ is dev (noindex), the landing says to build from source"; else fail "dev: a site with only the snapshot"; fi
 # latest/ without a final release: the newest prerelease (rc10 after rc9), else dev, else the newest -SNAPSHOT build
@@ -275,11 +296,22 @@ order="$(sed -n 's/.*<summary>Versions<\/summary><ul>\(.*\)<\/ul><\/details>.*/\
 [ "$(latest_of "$tmp/pre")" = 0.4.0-rc10 ] && grep -q 'Kuicksilver 0.4.0-rc10 is a prerelease (no final release yet); where it is published, Maven Central or GitHub only, is on <a href="https://github.com/kuicksilver/kuicksilver/releases/tag/v0.4.0-rc10">its release page</a>' "$tmp/pre/index.html" \
   && ! grep -q 'rc10[^<]*is on Maven Central' "$tmp/pre/index.html" \
   && grep -q 'kuicksilver-bom:0.4.0-rc10' "$tmp/pre/index.html" \
-  && [ "$order" = '<span>dev</span><span>0.4.0-rc10</span><span>0.4.0-rc9</span><span>0.3.9-rc2</span>' ] \
-  && pass "attack: prereleases only: latest/ is the newest (rc10 after rc9, not before), the switcher in that order" \
+  && [ "$order" = '<span>dev</span><span>0.4.0-rc10</span>' ] \
+  && pass "attack: prereleases only: latest/ is the newest (rc10 after rc9, not before), the switcher lists dev and the newest rc" \
   || fail "prerelease latest" "latest $(latest_of "$tmp/pre"), order $order"
 build 0.4.0 v0.4.0 "$tmp/pre"
 [ "$(latest_of "$tmp/pre")" = 0.4.0 ] && pass "a final release replaces the prerelease as latest" || fail "final after rc" "$(latest_of "$tmp/pre")"
+# the switcher in groups: dev with its commit, the newest rc only while newer than the newest release, every release; an
+# older rc's page lists itself under "This page" and links the latest release's same page; the latest has no such link
+sw="$(sed -n 's/.*<!--ksl:versions-->\(.*\)<!--\/ksl:versions-->.*/\1/p' "$tmp/pre/0.4.0-rc9/guide/quic.html")"
+case "$sw" in '<details class="versions"><summary><span class="sr">Version </span>0.4.0-rc9 <span class="badge prerelease">prerelease</span></summary><ul><li class="group"><span class="group-label" aria-hidden="true">This page</span><ul role="group" aria-label="This page"><li><a href="../../0.4.0-rc9/guide/quic.html" aria-current="true">'*'<li class="group"><span class="group-label" aria-hidden="true">Development builds</span><ul role="group" aria-label="Development builds"><li><a href="../../dev/guide/quic.html"><span>dev</span><span class="devof">main at <code>'"${SHA:0:7}"'</code></span></a></li></ul></li><li class="group"><span class="group-label" aria-hidden="true">Releases</span><ul role="group" aria-label="Releases"><li><a href="../../0.4.0/guide/quic.html"><span>0.4.0</span>'*'</details> <a class="newer" href="../../0.4.0/guide/quic.html">Latest release: 0.4.0</a>')
+  pass "switcher: groups (this page, dev of its commit, releases; no rc older than the release), a link to the latest release's page" ;;
+  *) fail "switcher groups" "$sw" ;; esac
+grep -q '<summary><span class="sr">Version </span>dev <span class="devof">main at <code>'"${SHA:0:7}"'</code></span></summary>' "$tmp/pre/dev/guide/quic.html" \
+  && grep -q 'class="newer" href="../../0.4.0/guide/quic.html"' "$tmp/pre/dev/guide/quic.html" \
+  && ! grep -q 'class="newer"' "$tmp/pre/0.4.0/guide/quic.html" \
+  && pass "switcher: a dev page names its commit of main and links the latest release; the latest release links nothing" \
+  || fail "switcher dev and latest"
 mkdir -p "$tmp/snaponly"; build 0.6.0-SNAPSHOT main "$tmp/snaponly"; build 0.5.0-SNAPSHOT main "$tmp/snaponly"
 [ "$(latest_of "$tmp/snaponly")" = 0.6.0-SNAPSHOT ] && "${site[@]}" check "$tmp/snaponly" >/dev/null 2>&1 \
   && pass "only -SNAPSHOT builds (a local build): latest/ is the newest" || fail "snapshot-only latest" "$(latest_of "$tmp/snaponly")"
@@ -325,6 +357,50 @@ navneg() { # <name> <expected message> <nav.toml content or - for none> [extra p
 both='[[group]]
 title = "All"
 pages = ["quic", "tls", "notes"]'
+# a generated guide page: "platforms" from the Platforms section of docs/stability.md, when nav.toml lists it
+gp="$tmp/genpage"; mkdir -p "$gp/docs/guide"; cp "$repo/docs/guide/"*.md "$gp/docs/guide/"
+printf '%s\n' '[[group]]' 'title = "All"' 'pages = ["quic", "tls", "notes", "platforms"]' > "$gp/docs/guide/nav.toml"
+printf '# Stability\n\n## Platforms\n\nTargets: `jvm`, see [the iOS checklist](guide/ios.md#x) and [limits](#limits-per-platform).\n\n### Limits per platform\n\nNone.\n\n## Kotlin version\n\n2.4.\n' > "$gp/docs/stability.md"
+printf '\nSee [platforms](../stability.md#platforms), [limits](../stability.md#limits-per-platform) and [Kotlin](../stability.md#kotlin-version).\n' >> "$gp/docs/guide/tls.md"
+"${site[@]}" build --version 0.3.0 --ref v0.3.0 --api "$tmp/api" --guide "$gp/docs/guide" --out "$tmp/genout" 2>/dev/null
+g="$tmp/genout/0.3.0/guide"
+grep -q '<h1 id="platforms">Platforms</h1>' "$g/platforms.html" && grep -q '<h2 id="limits-per-platform">Limits per platform' "$g/platforms.html" \
+  && ! grep -q 'Kotlin version' "$g/platforms.html" && grep -q 'blob/v0.3.0/docs/guide/ios.md#x\|href="ios.md' "$g/platforms.html" \
+  && grep -q 'href="platforms.html">platforms</a>' "$g/tls.html" && grep -q 'href="platforms.html#limits-per-platform">limits</a>' "$g/tls.html" \
+  && grep -q 'blob/v0.3.0/docs/stability.md#kotlin-version' "$g/tls.html" && grep -q '<a href="platforms.html"' "$g/index.html" \
+  && grep -q '<p class="first"><a href="platforms.html">Platforms</a></p>' "$g/index.html" \
+  && pass "generated page: platforms from docs/stability.md (its section only), links into that section go to it, others to GitHub" \
+  || fail "generated platforms page"
+rm "$gp/docs/stability.md"
+"${site[@]}" build --version 0.3.0 --ref v0.3.0 --api "$tmp/api" --guide "$gp/docs/guide" --out "$tmp/genout2" 2>/dev/null \
+  && [ ! -e "$tmp/genout2/0.3.0/guide/platforms.html" ] && ! grep -q 'platforms.html' "$tmp/genout2/0.3.0/guide/index.html" \
+  && pass "generated page: a tree without its source (an older tag with this nav.toml) builds without it" || fail "generated page without source"
+# a split page: an overview and parts on the site, one Markdown file; every old anchor still lands
+sp="$tmp/split"; mkdir -p "$sp/docs/guide"; cp "$repo/docs/guide/"*.md "$sp/docs/guide/"
+printf '%s\n' '[[group]]' 'title = "All"' 'pages = ["quic", "tls", "notes"]' '[[split]]' 'page = "quic"' \
+  'parts = [{ name = "quic-more", title = "More QUIC", from = "markup-in-a-heading--more" }, { name = "quic-gone", title = "Gone", from = "nope" }]' \
+  > "$sp/docs/guide/nav.toml"
+printf '\nSee [the third level](quic.md#a-third-level).\n' >> "$sp/docs/guide/tls.md"
+printf '\nBack to [limits](#limits-and-pipes), on to [the third](#a-third-level).\n' >> "$sp/docs/guide/quic.md"
+spmsg="$("${site[@]}" build --version 0.3.0 --ref v0.3.0 --api "$tmp/api" --guide "$sp/docs/guide" --out "$tmp/splitout" 2>&1)"
+g="$tmp/splitout/0.3.0/guide"
+if [ -f "$g/quic-more.html" ] && [ ! -e "$g/quic-gone.html" ] && grep -q "has no section #nope: part quic-gone left out" <<<"$spmsg" \
+  && grep -q '<h1>More QUIC</h1>' "$g/quic-more.html" && grep -q '<div class="part-of">Part of <a href="quic.html">' "$g/quic-more.html" \
+  && grep -q 'id="a-third-level"' "$g/quic-more.html" && ! grep -q 'id="limits-and-pipes"' "$g/quic-more.html" \
+  && grep -q '<li id="markup-in-a-heading--more"><a href="quic-more.html#markup-in-a-heading--more">' "$g/quic.html" \
+  && grep -q '<nav class="parts-short" aria-label="The parts of this page"><p><strong>In parts:</strong> <a href="quic-more.html">More QUIC</a> · <a href="#parts-of-this-page">all sections</a>' "$g/quic.html" \
+  && python3 -I -c 'import sys; t = open(sys.argv[1]).read(); assert t.index("parts-short") < t.index("<h2"), "the short list comes after the first h2"' "$g/quic.html" \
+  && grep -q '<span id="a-third-level"></span>' "$g/quic.html" && grep -q 'data-anchors="{&quot;a-third-level&quot;:&quot;quic-more.html&quot;' "$g/quic.html" \
+  && grep -q 'href="quic-more.html#a-third-level">the third level' "$g/tls.html" \
+  && grep -q 'href="quic.html#limits-and-pipes">limits' "$g/quic-more.html" && grep -q 'href="#a-third-level">the third' "$g/quic-more.html" \
+  && grep -q '<ul class="sub"><li><a href="quic-more.html"' "$g/tls.html" && grep -q 'rel="next" href="quic-more.html"' "$g/quic.html" && grep -qF 'querySelector("ul.parts[data-anchors]")' "$g/quic.html" \
+  && grep -qF 'Object.prototype.hasOwnProperty.call(map, hash)' "$g/quic.html" && ! grep -qF 'hash = decodeURIComponent(location.hash.slice(1));' "$g/quic.html" \
+  && python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1])); assert m=={"quic":{"markup-in-a-heading--more":"quic-more","a-third-level":"quic-more"}}, m' "$g/anchors.json" \
+  && "${site[@]}" check "$tmp/splitout" >/dev/null 2>&1; then
+  pass "split page: overview keeps every moved id and maps it, parts with their sections, links across parts and pages, sidebar and pager, an unknown anchor skipped with a warning"
+else fail "split page" "$spmsg"; fi
+navneg badSplit "split 'quic' part 1: name (a new page name), title and from (a heading id) needed" \
+  "$both"$'\n[[split]]\npage = "quic"\nparts = [{ name = "tls", title = "T", from = "content" }]'
 navneg missingPage "extra.md is in no group" "$both" extra
 navneg unknownPage "'gone' (group 'All') is not a page of the guide" "${both/\"notes\"]/\"notes\", \"gone\"]}"
 navneg twice "'tls' is in two groups" "$both
@@ -432,5 +508,97 @@ printf '<html><body><span>&lt;ERROR CLASS&gt; ERROR CLASS: Symbol not found for 
 if ratchet "$rat" "$tmp/base.properties" "$tmp/undoc.txt"; then fail "negative_errorClass: check passed"; else pass "negative_errorClass fails the check"; fi
 if "${site[@]}" check "$rat" --baseline "$tmp/base.properties" >/dev/null 2>&1; then fail "negative_baselineWithoutVersion: accepted"; else pass "negative_baselineWithoutVersion is refused"; fi
 
+# the RFC section (tools/docs/rfc_blocks.py): pages from a compliance JSON, a static status filter, links at the ref
+cat > "$tmp/rfc.json" <<'EOF'
+{"schema": 1, "levels": [], "statuses": ["done", "partial", "open", "n-a"], "unmigrated": [{"file": "docs/spec/rfc/9001.md", "rfc": "RFC 9001", "title": "RFC 9001 — TLS"}],
+ "notes": [{"file": "docs/spec/rfc/1.md", "rfc": "RFC 1", "title": "RFC 1 — Test", "counts": {"done": 1, "partial": 1, "open": 0, "n-a": 0},
+  "sections": [{"anchor": "s1", "heading": "§1 — one", "status": "🔶", "since": "0.3.0", "summary": "One."}],
+  "requirements": [
+   {"id": "r-1-a", "section": "s1", "clause": "§1", "level": "MUST", "req": "It decodes <script>alert(1)</script> `frames`.", "status": "done", "since": "0.3.0",
+    "code": [{"path": "kuicksilver-x/src/commonMain/kotlin/x/Codec.kt", "symbol": "Codec.decode"}], "tests": [{"name": "ATest.alpha", "files": ["kuicksilver-x/src/commonTest/kotlin/x/ATest.kt"]},
+              {"name": "ATest.negative_aLongName", "files": ["kuicksilver-x/src/commonTest/kotlin/x/ATest.kt"]},
+              {"name": "bareOne", "files": ["kuicksilver-x/src/commonTest/kotlin/x/BTest.kt"]}], "verify": ["interop"], "open": "none"},
+   {"id": "r-1-b", "section": "s1", "clause": "§1.1", "level": "SHOULD", "req": "It times out.", "status": "partial", "since": "0.3.0",
+    "code": [{"path": "kuicksilver-x/src/commonMain/kotlin/x/Codec.kt", "symbol": ""}], "tests": [], "verify": [], "open": "the 15 s timer"}]}]}
+EOF
+"${site[@]}" build --version 0.3.0 --ref v0.3.0 --api "$tmp/api" --guide "$repo/docs/guide" --out "$tmp/rfc" --rfc "$tmp/rfc.json" 2>/dev/null
+rp="$tmp/rfc/0.3.0/rfc"
+python3 -I -B -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("s", sys.argv[1]); s = importlib.util.module_from_spec(spec); spec.loader.exec_module(s)
+t = s.rfc_targets(sys.argv[2]); assert t["1"] == [(["1"], "r-1-a"), (["1.1"], "r-1-b")], t
+got = s.link_rfcs("<p>See RFC 1 section 1.1, RFC 1 §1, RFC 2, <code>RFC 1</code> and <a href=x>RFC 1</a>.</p><h2>RFC 1</h2>", t)
+want = ("<p>See <a class=\"rfc\" href=\"../rfc/1.html#r-1-b\">RFC 1 section 1.1</a>, <a class=\"rfc\" href=\"../rfc/1.html#r-1-a\">RFC 1 §1</a>, "
+        "RFC 2, <code>RFC 1</code> and <a href=x>RFC 1</a>.</p><h2>RFC 1</h2>")
+assert got == want, got
+assert s.link_rfcs("<p>RFC 1</p>", {}) == "<p>RFC 1</p>" and s.rfc_targets(sys.argv[2] + ".none") == {}
+' tools/docs/site.py "$tmp/rfc.json" \
+  && pass "guide text RFC NNNN links its RFC page (a section to its first requirement), not inside links, code or headings" \
+  || fail "guide RFC links"
+grep -q '<tr class="s-done l-must" id="r-1-a">' "$rp/1.html" && grep -q '<tr class="s-partial l-should" id="r-1-b">' "$rp/1.html" \
+  && grep -q '<input type="radio" name="rfc-f" id="f-partial"><label class="chip" for="f-partial">partial (1)</label>' "$rp/1.html" \
+  && grep -q '<input type="radio" name="rfc-l" id="l-should"><label class="chip" for="l-should">SHOULD (1)</label>' "$rp/1.html" \
+  && grep -q '#f-partial:checked ~ table tbody tr:not(.s-partial)' "$rp/1.html" && grep -q '#l-may:checked ~ table tbody tr:not(.l-may)' "$rp/1.html" \
+  && pass "rfc: a row per requirement with its status and level classes, status and level filters of style only" || fail "rfc note page"
+grep -q '<table class="rfc-req sortable" data-filtered="rfc">' "$rp/1.html" && grep -q '<input type="search" data-filter="rfc"' "$rp/1.html" \
+  && grep -q 'each("table.sortable"' "$rp/1.html" && grep -q 'aria-sort' "$rp/1.html" \
+  && pass "rfc: the requirements table sorts by column and filters by text (the shared table script)" || fail "rfc sortable"
+grep -q 'href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0/kuicksilver-x/src/commonMain/kotlin/x/Codec.kt"' "$rp/1.html" \
+  && grep -q '<a href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0/kuicksilver-x/src/commonTest/kotlin/x/ATest.kt"><code>ATest</code></a> (2)<ul class="names"><li><code>alpha</code></li><li><code>negative_<wbr>a<wbr>Long<wbr>Name</code></li></ul>' "$rp/1.html" \
+  && grep -q 'x/BTest.kt"><code>BTest</code></a> (1)<ul class="names"><li><code>bare<wbr>One</code></li>' "$rp/1.html" \
+  && grep -q '<a href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0/kuicksilver-x/src/commonMain/kotlin/x/Codec.kt" title="[^"]*"><code>Codec.kt</code></a>: <code title="Codec.decode">decode</code>' "$rp/1.html" \
+  && grep -q '<strong>Open:</strong> the 15 s timer' "$rp/1.html" \
+  && grep -q '<td class="clause" data-sort="s001.001"><a href="#r-1-b">§1.1</a></td>' "$rp/1.html" && grep -q '<td class="req"><details><summary><span class="line">' "$rp/1.html" && grep -q '<td class="n" data-sort="0003001">1 code · 3 tests</td>' "$rp/1.html" \
+  && grep -q '<p class="expand" hidden><button type="button" data-details="open">Expand all</button>' "$rp/1.html" && grep -q 'p.expand' "$rp/1.html" \
+  && pass "rfc: one line per requirement with a counts chip; details on demand: code by file, tests by class (a bare name under its file's class), names that break at humps; expand all" \
+  || fail "rfc links and details"
+grep -q '&lt;script&gt;alert(1)&lt;/script&gt; <code>frames</code>' "$rp/1.html" && ! grep -q '<script>alert' "$rp/1.html" \
+  && pass "attack: a requirement's text is escaped, its code spans kept" || fail "rfc escaping"
+grep -q '<a href="1.html">RFC 1 — Test</a>' "$rp/index.html" && grep -q 'blob/v0.3.0/docs/spec/rfc/9001.md' "$rp/index.html" \
+  && grep -q '<div class="rfc-bar" role="img" aria-label="1 done, 1 partial, 0 open, 0 not applicable" [^>]*><span class="b-done" style="width:50.0%"></span><span class="b-partial" style="width:50.0%"></span></div>' "$rp/index.html" \
+  && grep -q '<table class="rfc-index sortable" data-filtered="rfc-index">' "$rp/index.html" && grep -q 'id="f-open"' "$rp/index.html" \
+  && cmp -s "$tmp/rfc.json" "$rp/rfc-compliance.json" \
+  && pass "rfc: the index lists migrated notes and links the others on GitHub; the JSON is published" || fail "rfc index"
+python3 -I -B -c 'import importlib.util, sys
+spec = importlib.util.spec_from_file_location("rb", sys.argv[1]); rb = importlib.util.module_from_spec(spec); spec.loader.exec_module(rb)
+order = ["§2", "§10.2", "§10.10", "§A", "§A.2, RFC 9000 §5", "§B.1", "threat model"]
+assert sorted(order[::-1], key=rb.clause_key) == order, sorted(order[::-1], key=rb.clause_key)
+assert rb.clause_key("§1.1") == "s001.001" and rb.clause_key("§A.2, RFC 9000 §5") == "tA.002"' tools/docs/rfc_blocks.py \
+  && pass "rfc: a clause sorts by its first section number, an appendix after the sections, by its own number" || fail "rfc clause_key"
+# level none (a statement of the RFC without a BCP 14 keyword): its row, its chip and its badge say "no keyword"
+python3 -I -B -c 'import json, sys; d = json.load(open(sys.argv[1])); r = dict(d["notes"][0]["requirements"][0], id="r-1-c", level="none", req="Users are free to.")
+d["notes"][0]["requirements"].append(r); d["notes"][0]["counts"]["done"] = 2; json.dump(d, open(sys.argv[2], "w"))' "$tmp/rfc.json" "$tmp/rfc-none.json"
+"${site[@]}" build --version 0.3.0 --ref v0.3.0 --api "$tmp/api" --guide "$repo/docs/guide" --out "$tmp/rfcnone" --rfc "$tmp/rfc-none.json" 2>/dev/null
+grep -q '<tr class="s-done l-none" id="r-1-c">' "$tmp/rfcnone/0.3.0/rfc/1.html" \
+  && grep -q '<input type="radio" name="rfc-l" id="l-none"><label class="chip" for="l-none">no keyword (1)</label>' "$tmp/rfcnone/0.3.0/rfc/1.html" \
+  && grep -q '<span class="badge-lv">no keyword</span>' "$tmp/rfcnone/0.3.0/rfc/1.html" \
+  && grep -q '#l-none:checked ~ table tbody tr:not(.l-none)' "$tmp/rfcnone/0.3.0/rfc/1.html" \
+  && pass "rfc: level none shows as no keyword in its row, chip and badge, and filters like the others" || fail "rfc level none"
+rm -rf "$tmp/rfcnone"
+grep -q '<!--ksl:vlink:interop--><!--/ksl:vlink-->' "$rp/1.html" && pass "rfc: no verify link while the version has no verify pages" \
+  || fail "rfc verify link before verify"
+mkdir -p "$tmp/rfc/0.3.0/verify"; printf '<html><body>v</body></html>\n' | tee "$tmp/rfc/0.3.0/verify/index.html" > "$tmp/rfc/0.3.0/verify/interop.html"
+printf '<html lang="en"><body><p><!--ksl:slink:rfc--><!--/ksl:slink--></p></body></html>\n' > "$tmp/rfc/0.3.0/verify/rfc.html"
+"${site[@]}" index "$tmp/rfc" 2>/dev/null
+grep -q '<!--ksl:slink:rfc--><a class="slink" href="../rfc/index.html">Every requirement with its code and tests: the RFC compliance pages</a>' "$tmp/rfc/0.3.0/verify/rfc.html" \
+  && pass "rfc: the verify RFC summary links the RFC compliance pages" || fail "verify rfc summary link"
+mkdir -p "$tmp/rfc/dev/ru/verify"; printf '<html><body>d</body></html>\n' > "$tmp/rfc/dev/ru/verify/interop.html"
+mkdir -p "$tmp/rfc/0.3.0/ru/verify"; printf '<html lang="ru"><body><p class="prov">x <!--ksl:slink:dev--><!--/ksl:slink--></p></body></html>\n' \
+  | tee "$tmp/rfc/0.3.0/ru/verify/interop.html" > "$tmp/rfc/0.3.0/ru/verify/sizes.html"
+"${site[@]}" index "$tmp/rfc" 2>/dev/null
+grep -q '<!--ksl:slink:dev--><a class="slink" href="../../../dev/ru/verify/interop.html">Самые свежие результаты, ветка main (dev)</a>' "$tmp/rfc/0.3.0/ru/verify/interop.html" \
+  && grep -q '<!--ksl:slink:dev--><!--/ksl:slink-->' "$tmp/rfc/0.3.0/ru/verify/sizes.html" \
+  && pass "verify page without a run links the same page of dev, where dev has it" || fail "verify dev link"
+rm -rf "$tmp/rfc/dev" "$tmp/rfc/0.3.0/ru"; "${site[@]}" index "$tmp/rfc" 2>/dev/null
+grep -q '<!--ksl:vlink:interop--><a class="vlink" href="../verify/interop.html">interop results</a><!--/ksl:vlink-->' "$rp/1.html" \
+  && "${site[@]}" check "$tmp/rfc" >/dev/null 2>&1 && grep -q 'href="latest/rfc/index.html">RFC compliance</a>' "$tmp/rfc/index.html" \
+  && grep -q '"u":"rfc/1.html"' "$tmp/rfc/0.3.0/search-index.js" \
+  && pass "rfc: index links the verify page once it exists, every link resolves, the landing page links the RFC index, search finds the RFC pages" \
+  || fail "rfc verify link and landing"
+"${site[@]}" build --version 0.3.0 --ref v0.3.0 --api "$tmp/api" --guide "$repo/docs/guide" --out "$tmp/rfc-none" --rfc "$tmp/missing.json" 2>/dev/null
+[ ! -e "$tmp/rfc-none/0.3.0/rfc" ] && grep -q 'blob/main/docs/spec/rfc-compliance.md">RFC compliance</a>' "$tmp/rfc-none/index.html" \
+  && pass "negative_noRfcData: no RFC section, the landing page links the summary on GitHub" || fail "negative_noRfcData"
+
+if [ -n "$had_cache" ] || [ ! -d tools/docs/__pycache__ ]; then pass "no __pycache__ written into tools/docs"; else fail "__pycache__ in tools/docs"; fi
 [ "$fails" -eq 0 ] && { echo "site-test.sh: all passed"; exit 0; }
 echo "site-test.sh: $fails failed"; exit 1

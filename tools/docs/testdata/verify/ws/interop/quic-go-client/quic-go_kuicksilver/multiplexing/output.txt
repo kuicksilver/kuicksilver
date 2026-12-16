@@ -1,0 +1,4 @@
+Using the server quic-go
+multiplexing: client opened 2000 streams
+Error: /home/runner/work/kuicksilver/build/interop/x stream limit 1000
+Test failed: took longer than 60s.

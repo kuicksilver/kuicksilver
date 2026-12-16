@@ -7,7 +7,7 @@
 # unknown negative_ name fail, as do a misspelt bare name in a list after its class, a misspelt class without the Test
 # suffix and `Class#member` naming no test (a code name in the list and a peer's name after prose are no tests); a ✅ section that names no test fails unless locked, the first --update locks it, a
 # locked section that names a test now is stale, --update never adds a section to the lock, a 🔶 section is not checked,
-# and a ✅ summary row whose details section is not ✅ fails. Usage: rfc-tests-test.sh
+# and a ✅ summary row whose details section is not ✅ fails; the `tests:` items of a requirement block count as named tests. Usage: rfc-tests-test.sh
 # shellcheck disable=SC2016   # the Markdown written below has backticks, not command substitutions
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -80,6 +80,10 @@ python3 -I "$here/rfc-tests.py" --update "$r" >/dev/null 2>&1
 doc '- the interop runner'
 python3 -I "$here/rfc-tests.py" --update "$r" >/dev/null 2>&1
 expect 1 "negative: --update never adds to the lock" "| untested | the ✅ section #one"
+doc "$(printf -- '- prose without a test\n\n<a id="r-x"></a>\n```yaml rfc-req\ntests:\n  - ATest.alpha\n```')"
+expect 0 "a test listed in a requirement block counts as named" "2 ✅ sections, 0 without a test, 0 finding(s)"
+doc "$(printf -- '<a id="r-x"></a>\n```yaml rfc-req\ntests:\n  - ATest.alphaa\n```')"
+expect 1 "negative: a requirement block naming a test that does not exist" "ATest has no test alphaa"
 doc '- `ATest.alpha`'
 sed -i.bak 's/| RFC 1 | one | ✅ | 0.3.0 | One. | \[details\](rfc\/1.md#one) |/| RFC 1 | three | ✅ | 0.3.0 | Three. | [details](rfc\/1.md#three) |/' "$r/docs/spec/rfc-compliance.md"
 expect 1 "negative: a ✅ row whose details section is not ✅" "| status | the row is ✅ but its details section 1.md#three is 🔶"

@@ -54,6 +54,7 @@ class Index:
         self.names = set()  # every test name
         self.c_tests = set()
         self.words = set()  # every identifier of the tracked sources: a name in a span that is one of them is code
+        self.files = {}  # class, test name or C test -> the files that declare it (tools/docs/rfc_blocks.py links them)
         for f in files:
             if f.endswith(SOURCE_EXT) and "/corpus/" not in f and "/testdata/" not in f:
                 self.words.update(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", ks.read(root, f)))
@@ -64,6 +65,8 @@ class Index:
                 self.c_tests.update(re.findall(r'"(negative_\w+)[:"]', text))
                 # a case named at the head of its comment or of its messages: /* udp_ipv6_flow_label: ..., "name (...): SKIP"
                 self.c_tests.update(re.findall(r'(?:"|/\*\s*)([a-z][a-z0-9]*(?:_[a-z0-9]+)+)(?=:|\s\()', text))
+                for name in set(re.findall(r"\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b", text)):
+                    self.files.setdefault(name, set()).add(f)
                 continue
             if not ks.test_set(f):
                 continue
@@ -71,6 +74,7 @@ class Index:
             code = ks.blank(text)
             for m in re.finditer(r"\b(?:class|object)\s+(\w+)\s*(?:<[^>{]*>)?\s*(?:\([^{]*?\))?\s*(?::\s*([^{]*))?\{", code):
                 self.tests.setdefault(m.group(1), set())
+                self.files.setdefault(m.group(1), set()).add(f)
                 if m.group(2):
                     sup = re.findall(r"(?:^|,)\s*(?:[\w.]+\.)?(\w+)\s*(?:<[^>]*>)?\s*\(", m.group(2))
                     self.supers.setdefault(m.group(1), set()).update(sup)
@@ -81,6 +85,7 @@ class Index:
                 if cls:
                     self.tests.setdefault(cls, set()).add(t["name"])
                 self.names.add(t["name"])
+                self.files.setdefault(t["name"], set()).add(f)
 
     def tests_of(self, cls, seen=None):
         seen = seen or set()
@@ -125,15 +130,55 @@ def sections(root, files):
             yield cur
 
 
+BLOCK_FENCE = "```yaml rfc-req"  # a requirement block (tools/docs/rfc_blocks.py): its `tests:` items are test names too
+
+
+def canonical(tok, ctx=None):
+    """The test a resolved token names, as `Class.test`, `Class.*` or a bare name (package prefixes dropped; `.test`
+    taken in the class ctx), or None for a pattern (`...Suffix`, `prefix*`)."""
+    tok = tok.replace("#", ".")
+    if re.match(r"^(?:\.\.\.|…|\.…)", tok) or (tok.endswith("*") and not tok.endswith(".*")):
+        return None
+    if tok.startswith("."):
+        return f"{ctx}.{tok[1:]}" if ctx else tok[1:]
+    parts = tok.split(".")
+    while len(parts) > 1 and parts[0][:1].islower():
+        parts = parts[1:]
+    if len(parts) == 1:
+        if parts[0].endswith("*"):
+            return None  # `pkg.*`: every test of a package
+        return parts[0] + ".*" if parts[0][:1].isupper() else parts[0]
+    return ".".join(parts[-2:])
+
+
 def check_section(idx, body):
-    """(number of existing tests named, [(line, problem)])"""
-    named, problems = 0, []
+    """(number of existing tests named, [(line, problem)], the tests the prose names, the tests its requirement blocks
+    name), the last two as canonical() names in order"""
+    named, problems, prose, blocks = 0, [], [], []
     last_cls = None
     fence = False
+    block = False  # inside a requirement block: its `tests:` items are names, one per line
+    in_tests = False
     listing = False  # the previous span named a test or a test class, and only list punctuation followed it
     for n, line in body:
         if line.lstrip().startswith("```"):
             fence = not fence
+            block = fence and line.strip() == BLOCK_FENCE
+            in_tests = False
+            continue
+        if block:
+            if re.match(r"^\w", line):
+                in_tests = line.startswith("tests:")
+            item = re.match(r"^\s+-\s+(\S+)\s*$", line)
+            if in_tests and item:
+                ok, cls, problem = resolve(idx, item.group(1), None)
+                if problem:
+                    problems.append((n, problem))
+                elif not ok:
+                    problems.append((n, f"{item.group(1)} is no test or test class"))
+                else:
+                    named += 1
+                    blocks.append(canonical(item.group(1)))
             continue
         if fence:
             continue
@@ -150,7 +195,8 @@ def check_section(idx, body):
                 tok = tok.strip().rstrip(":").removesuffix("()").lstrip("@")
                 if not tok:
                     continue
-                ok, cls, problem = resolve(idx, tok, last_cls if in_list or "." in tok or tok.startswith("…") else None)
+                ctx = last_cls if in_list or "." in tok or tok.startswith("…") else None
+                ok, cls, problem = resolve(idx, tok, ctx)
                 if cls:
                     last_cls = cls
                 if problem:
@@ -158,9 +204,12 @@ def check_section(idx, body):
                 elif ok or cls:
                     listing = True
                     named += 1 if ok else 0
+                    c = canonical(tok, ctx) if ok else None
+                    if c:
+                        prose.append(c)
         if not re.search(r"`[,;]?\s*$", line):
             listing = False  # a list of tests runs on to the next line only when this one ends with a span
-    return named, problems
+    return named, problems, prose, blocks
 
 
 def resolve(idx, tok, last_cls):
@@ -265,7 +314,7 @@ def main(argv):
         if status != "✅":
             continue
         checked += 1
-        named, problems = check_section(idx, body)
+        named, problems, _, _ = check_section(idx, body)
         for n, p in problems:
             findings.append(f"{doc}:{n} | missing | {p}")
         key = f"{doc}#{anchor}"

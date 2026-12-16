@@ -226,7 +226,7 @@ jobs:
           persist-credentials: false
       - name: 'pages: the site generator of this workflow'
         run: |
-          cp site-tools/tools/docs/site.py site-tools/tools/docs/site.sh site-tools/tools/docs/i18n.py tools/docs/
+          cp site-tools/tools/docs/site.py site-tools/tools/docs/site.sh site-tools/tools/docs/i18n.py site-tools/tools/docs/rfc_blocks.py tools/docs/   # rfc_blocks.py renders the RFC pages (a tag without docs/spec/rfc-compliance.json has none)
           rm -rf tools/docs/messages && cp -R site-tools/tools/docs/messages tools/docs/messages   # the generator's labels (nav.skip, ...)
           [ -f docs/guide/nav.toml ] || cp site-tools/docs/guide/nav.toml docs/guide/nav.toml
           rm -rf site-tools
@@ -306,6 +306,45 @@ jobs:
           else
             echo "::warning::no successful build.yml run for $SHA: the pages say no data"
           fi
+          # the QUIC Interop Runner runs weekly (schedule) and on request, not on every commit: a commit whose run has no
+          # interop lanes shows the newest weekly run with interop records, labelled with that run's commit and date (verify.py
+          # build --interop-meta/--interop-data), whatever its conclusion (a red cell is what the page shows)
+          if ! ls "$d"/data/verify-interop-* > /dev/null 2>&1; then
+            # newest: no newer weekly run was passed over (one whose artifacts could not be listed or had no interop
+            # record); the page calls the run the newest only then
+            newest=true
+            wks=$(gh run list --repo "$REPO" --workflow build.yml --branch main --event schedule --status completed --limit 5 \
+                    --json databaseId --jq '.[].databaseId') \
+              || { echo "::warning::gh run list of the weekly build.yml runs failed: the interop section has no weekly cells"; wks=""; }
+            for wk in $wks; do
+              if ! names=$(gh api "repos/$REPO/actions/runs/$wk/artifacts" --paginate \
+                  --jq '.artifacts[] | select(.expired | not) | .name | select(startswith("verify-interop-"))'); then
+                echo "::warning::gh api: the artifacts of the weekly build.yml run $wk could not be listed: an older run is tried"
+                newest=false; continue
+              fi
+              [ -n "$names" ] || { newest=false; continue; }
+              # jobs: how many interop jobs the run had, so the page says when only some left records (a cancelled one);
+              # written to a .tmp file and moved into place, so a failed call leaves no empty interop-meta.json behind
+              if gh run view "$wk" --repo "$REPO" --json databaseId,attempt,headSha,headBranch,createdAt,url,event,conclusion,jobs \
+                   > "$d/interop-meta.raw.tmp" \
+                 && jq --argjson newest "$newest" '{databaseId, attempt, headSha, headBranch, createdAt, url, event, conclusion,
+                       interopJobs: ([.jobs[] | select(.name | startswith("interop ("))] | length), newest: $newest}' \
+                   "$d/interop-meta.raw.tmp" > "$d/interop-meta.json.tmp"; then
+                mv "$d/interop-meta.json.tmp" "$d/interop-meta.json"; rm -f "$d/interop-meta.raw.tmp"
+              else
+                rm -f "$d/interop-meta.raw.tmp" "$d/interop-meta.json.tmp"
+                echo "::warning::gh run view of the weekly build.yml run $wk failed: an older run is tried"
+                newest=false; continue
+              fi
+              mkdir -p "$d/interop"
+              for a in $names; do
+                gh run download "$wk" --repo "$REPO" --name "$a" --dir "$d/interop/$a" \
+                  || echo "::warning::the artifact $a of the weekly build.yml run $wk did not download: its lane has no cells"
+              done
+              echo "interop cells from the weekly build.yml run $wk"
+              break
+            done
+          fi
           if [ "$CHANNEL" = dev ]; then
             # the snapshot's guide and API reference, built by that run's apple job (tools/docs/site.sh --dev), uploaded
             # only by push runs on main
@@ -342,7 +381,8 @@ jobs:
         run: |
           d="$RUNNER_TEMP/verify-in"
           opt() { [ -e "$2" ] && printf '%s\n%s\n' "$1" "$2"; return 0; }
-          mapfile -t extra < <(opt --meta "$d/meta.json"; opt --fuzz-meta "$d/fuzz-meta.json"; opt --perf-meta "$d/perf-meta.json"; opt --fuzz-targets "$d/fuzz-targets.txt")
+          mapfile -t extra < <(opt --meta "$d/meta.json"; opt --fuzz-meta "$d/fuzz-meta.json"; opt --perf-meta "$d/perf-meta.json"; opt --fuzz-targets "$d/fuzz-targets.txt"
+                               opt --interop-meta "$d/interop-meta.json"; opt --interop-data "$d/interop")
           if [ "$CHANNEL" = dev ]; then ref="$SHA"; extra+=(--dir dev --snapshot-date "$DATE"); else ref="v$VERSION"; fi
           python3 -I tools/docs/verify.py build --sha "$SHA" --version "$VERSION" --ref "$ref" --src src \
             --out "$RUNNER_TEMP/verify-site/$DIR" --data "$d/data" --fuzz-stats "$d/fuzz" --perf "$d/perf" "${extra[@]}"
