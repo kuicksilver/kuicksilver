@@ -740,6 +740,36 @@ class PathGapsTest {
     }
 
     /**
+     * The connection leaves the server's waiting active path k with its section 9.3.3 validation deferred, and comes back to k
+     * before that validation is due (a NAT flapping back): k has its ID again and can send, so the probe's validation starts with
+     * the switch back, not at the probe's deadline, and the probe does not give up.
+     */
+    @Test fun negative_aProbeOfAPathActiveAgainBeforeItsDeferredRevalidationGoesOutWithTheSwitch() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = serverOf(p)
+            val k = waitingRevert(s, revalidating = false)
+            while (s.nextEvent() != null) { /* the revert's own events */ }
+            s.probePath(k.id, s.now)
+            val x = addValidated(s, k.socket, InetSocketAddress("10.0.0.9", 40009))
+            x.local = k.local
+            k.lastChallengeAt = s.now // the re-validation is deferred
+            s.switchPath(x, io.kuicksilver.quic.PathChangeReason.PeerMigration, challengeOld = true)
+            assertTrue(k.revalidateAt != TimeMark.NEVER, "deferred")
+            s.switchPath(k, io.kuicksilver.quic.PathChangeReason.PeerMigration, challengeOld = false)
+            assertSame(k, s.paths.active)
+            assertFalse(k.waitsForPeerCid)
+            assertEquals(PathState.Validating, k.state, "the probe's validation starts with the switch back")
+            assertEquals(TimeMark.NEVER, k.probeWaitsUntil)
+            val events = ArrayList<io.kuicksilver.quic.ConnectionEvent>()
+            val first = firstDatagramTo(s, k, s.now + 1.seconds, events)
+            assertTrue(first != TimeMark.NEVER, "a datagram to k's address")
+            val failed = events.filterIsInstance<io.kuicksilver.quic.ConnectionEvent.PathFailed>()
+            assertTrue(failed.none { it.reason == io.kuicksilver.quic.PathFailureReason.NoSpareConnectionId }, "events: $events")
+        }
+    }
+
+    /**
      * Nothing goes to an address that waits for a peer ID, a PATH_CHALLENGE pending there included: it would carry the ID kept from
      * the path the connection left, linking the two (RFC 9000 section 9.5). The poll passes over the waiting active path in its probe
      * loop as everywhere else. No code starts a validation there today (probePath and the revert postpone it until an ID comes), so

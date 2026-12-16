@@ -1007,6 +1007,8 @@ internal fun ConnectionCore.switchPath(
         p.revalidateOnceSending = false
         startValidation(p)
     }
+    // a probe [p] waits with (left while it waited, back before its deferred validation was due) goes out now that it can send
+    if (p.probeWaitsUntil != TimeMark.NEVER && !p.waitsForPeerCid && p.state != PathState.Validating) startValidation(p)
     qlog?.metricsUpdated(stats, now)
 }
 
