@@ -111,7 +111,8 @@ import kotlin.time.Duration.Companion.seconds
 /** One HTTP/1.1 connection: TCP, optionally a CONNECT tunnel, optionally TLS; its pool slot comes back when it closes. */
 internal class H1Connection(
     private val socket: Socket,
-    private val tls: TlsConnection?,
+    /** Its TLS session (null over cleartext); internal for tests that check the handshake (its ECH status). */
+    internal val tls: TlsConnection?,
     rawInput: ByteReadChannel,
     val output: ByteWriteChannel,
     val key: String,

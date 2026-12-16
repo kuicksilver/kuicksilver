@@ -18,6 +18,7 @@ import io.kuicksilver.quic.AdmissionDecision
 import io.kuicksilver.quic.ConnectionAdmission
 import io.kuicksilver.quic.QuicEndpoint
 import io.kuicksilver.quic.TransportError
+import io.kuicksilver.quic.handshakeEchStatus
 import io.kuicksilver.tls.EchConfigList
 import io.kuicksilver.tls.EchKey
 import io.kuicksilver.tls.EchServerKeys
@@ -33,6 +34,7 @@ import kotlinx.coroutines.withTimeout
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.incrementAndFetch
+import kotlin.concurrent.atomics.update
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -159,6 +161,8 @@ class ConnectionPlanTest {
         val parallel: Boolean = false,
         /** The records' endpoints have `ech`, and the origin's server the matching key. */
         val ech: Boolean = false,
+        /** The calls that are served go with the records' ECH accepted (false: a row whose records' ECH cannot apply). */
+        val echUsed: Boolean = ech,
         val records: Records = Records.Answer,
         /** The origin's name resolves to no address. */
         val originDead: Boolean = false,
@@ -227,6 +231,8 @@ class ConnectionPlanTest {
                 listOf(Endpoint("ep.test", Ep.Live, listOf("h2"), quicOnly = false)),
                 listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = false)),
                 ech = true,
+                // no endpoint is usable, so the request is not SVCB-reliant: the origin with GREASE ECH, not the records'
+                echUsed = false,
             ),
             Row(
                 "P2 Preferred, http/1.1-only record: TCP to the endpoint (rv-plat8 N1)",
@@ -803,6 +809,16 @@ class ConnectionPlanTest {
                     }
                 }
             }).use { c ->
+                // the ECH status of every handshake to the origin's server that served a call of an `ech` row: over TCP the
+                // WebSocket connections (the requests' go back to the pool), over QUIC the pooled connections after the calls
+                val echSeen =
+                    kotlin.concurrent.atomics
+                        .AtomicReference(emptyList<io.kuicksilver.tls.EchStatus>())
+                if (row.ech) {
+                    (c.engine as KuicksilverEngine).h1.webSocketConnectionForTest = { conn ->
+                        conn.tls?.let { tls -> echSeen.update { it + tls.echStatus } }
+                    }
+                }
                 val results =
                     if (row.parallel) {
                         coroutineScope { (0 until row.calls).map { async { timed(c, row, port) } }.awaitAll() }
@@ -814,6 +830,14 @@ class ConnectionPlanTest {
                 for (name in row.unmarked) {
                     val level = engine.altSvcLevelForTest("https://server.test:$port", "$name:${setup.ports.getValue(name)}")
                     assertEquals(-1, level, "$name is marked broken")
+                }
+                if (row.echUsed && row.outcomes.any { it is Outcome.Served }) {
+                    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+                    val quic = engine.h3.connectionsForTest().map { it.quic.handshakeEchStatus }
+                    val all = echSeen.load() + quic
+                    // the name hidden for real: the server accepted the records' ECH configuration (RFC 9849), not only an
+                    // SNI of server.test, which a ClientHello without ECH would carry too (rv-plat11 m-G)
+                    assertTrue(all.isNotEmpty() && all.all { it == io.kuicksilver.tls.EchStatus.Accepted }, "ECH statuses: $all")
                 }
                 for ((name, want) in row.marked) {
                     val level = engine.altSvcLevelForTest("https://server.test:$port", "$name:${setup.ports.getValue(name)}")
