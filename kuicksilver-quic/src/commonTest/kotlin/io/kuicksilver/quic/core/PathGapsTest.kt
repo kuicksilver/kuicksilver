@@ -523,6 +523,45 @@ class PathGapsTest {
         }
     }
 
+    /** The revert of [negative_aRevalidationOnARevertWaitingForAnIdStartsWithTheId]: the server's active path k waits for an ID. */
+    private fun waitingRevert(s: ConnectionCore): Path {
+        val failed = s.paths.active
+        val a = InetSocketAddress("10.0.0.8", 40008)
+        addValidated(s, io.kuicksilver.quic.PREFERRED_SOCKET, a)
+        val k = s.paths.add(failed.socket, a, s.config.congestionController(), s.config.newPathInitialRtt, evict = false)!!
+        k.local = failed.local
+        s.startValidation(k)
+        k.validatedAt = s.now - 1.seconds
+        k.lastReceivedAt = s.now
+        leaveSpares(s, 0)
+        s.onPathFailed(failed)
+        assertSame(k, s.paths.active)
+        assertTrue(k.waitsForPeerCid)
+        return k
+    }
+
+    /**
+     * Nothing goes to an address that waits for a peer ID, a PATH_CHALLENGE pending there included: it would carry the ID kept from
+     * the path the connection left, linking the two (RFC 9000 section 9.5). The poll passes over the waiting active path in its probe
+     * loop as everywhere else.
+     */
+    @Test fun negative_aChallengePendingOnAWaitingActivePathStaysIn() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = serverOf(p)
+            val k = waitingRevert(s)
+            k.challengePending = true // however it came
+            val out = io.kuicksilver.quic.PacketBatch(16)
+            try {
+                val n = s.poll(out, s.now)
+                assertEquals(0, (0 until n).count { out.address(it) == k.remote }, "nothing to the address that waits")
+                assertTrue(k.challengePending, "the challenge waits for an ID")
+            } finally {
+                out.close()
+            }
+        }
+    }
+
     /**
      * A failed active path on the server reverts to the last validated peer address (RFC 9000 section 9.3.2) through the path already
      * there for that pair; a re-validation of it under way goes on when it can send (a spare ID is left).
