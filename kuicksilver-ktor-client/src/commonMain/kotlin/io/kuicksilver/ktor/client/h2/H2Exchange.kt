@@ -400,6 +400,7 @@ internal suspend fun h2Exchange(
         // nothing takes it for a request that never left
         if (conn.client.serverPrefaceMissed && stream.openedBeforeServerSettings && !bodyStarted) {
             // the call's own connect timeout: the wait was the opener's (a budget may have capped it), the timeout is this call's
+            data.attributes.put(io.kuicksilver.ktor.client.H2PrefaceMissedKey, Unit)
             throw data.connectTimeoutException(data.baseConnectTimeoutMillis(config), e)
         }
         val consumed = bodyStarted && !body.isReplayable()

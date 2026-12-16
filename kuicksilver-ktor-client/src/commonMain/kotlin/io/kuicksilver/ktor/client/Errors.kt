@@ -108,6 +108,13 @@ internal val ConnectBudgetKey: io.ktor.util.AttributeKey<ConnectBudget> =
  */
 internal val SentRepeatKey: io.ktor.util.AttributeKey<Unit> = io.ktor.util.AttributeKey("io.kuicksilver.ktor.client.SentRepeat")
 
+/**
+ * Set by the HTTP/2 exchange when the request's connection came up over TCP and TLS but the server's preface never came
+ * within the connect budget (RFC 9113 section 3.4), the failure a ConnectTimeoutException: the connection was not set up,
+ * so an endpoint of the HTTPS records is left for the next one (KuicksilverEngine.prefaceMissed). Read once, then removed.
+ */
+internal val H2PrefaceMissedKey: io.ktor.util.AttributeKey<Unit> = io.ktor.util.AttributeKey("io.kuicksilver.ktor.client.H2PrefaceMissed")
+
 /** Whether the attempt that runs now for the request has a [ConnectBudget.capped] budget. */
 internal fun HttpRequestData.budgetCapped(): Boolean = attributes.getOrNull(ConnectBudgetKey)?.capped == true
 

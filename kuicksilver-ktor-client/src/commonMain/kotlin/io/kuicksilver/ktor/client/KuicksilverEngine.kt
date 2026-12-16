@@ -595,6 +595,7 @@ internal class KuicksilverEngine(
         data.attributes.put(KuicksilverDiagnosticsKey, diagnostics)
         data.attributes.remove(NeverIndexedReceivedKey) // a redirect or a retry copies the previous response's
         data.attributes.remove(SentRepeatKey) // the same: this call has repeated no request yet
+        data.attributes.remove(H2PrefaceMissedKey) // nor missed a preface
         data.attributes.remove(NoCoalescingKey) // a 421 of the previous call's coalesced attempt is not this call's
         data.attributes.remove(AbandonResponseKey) // nor the previous call's response (a redirect or a retry copies them)
         data.attributes.remove(io.kuicksilver.ktor.client.h3.KeptRequestBodyKey) // nor the channel it kept (released at its end)
@@ -2011,6 +2012,8 @@ internal class KuicksilverEngine(
                 val r =
                     try {
                         attempt(a, h3t, tcpDns, data, callContext, network, d, dns, webSocket, altAuthority)
+                    } catch (e: io.ktor.client.network.sockets.ConnectTimeoutException) {
+                        throw prefaceMissed(data, d, e) ?: e
                     } finally {
                         data.attributes.remove(ConnectBudgetKey)
                     }
@@ -2338,6 +2341,27 @@ internal class KuicksilverEngine(
             }
             throw e
         }
+    }
+
+    /**
+     * An endpoint whose TCP connection came up but whose server never sent its HTTP/2 preface within the attempt's budget
+     * ([H2PrefaceMissedKey], RFC 9113 section 3.4) was not set up: [EndpointUnreachable], so the next endpoint is tried (RFC
+     * 9460 section 3), for a request that may go again. Its HEADERS went out before the preface, so as any request that
+     * went out it goes on only when it is idempotent and its body can be sent again, and once per call (RFC 9110 section
+     * 9.2.2, [SentRepeatKey]); otherwise null: [e] is the call's failure, as before.
+     */
+    private fun prefaceMissed(
+        data: HttpRequestData,
+        d: ProtocolDiagnostics,
+        e: io.ktor.client.network.sockets.ConnectTimeoutException,
+    ): EndpointUnreachable? {
+        if (!data.attributes.contains(H2PrefaceMissedKey)) return null
+        data.attributes.remove(H2PrefaceMissedKey)
+        if (!data.method.isIdempotent() || !data.body.isReplayable() || data.attributes.contains(SentRepeatKey)) return null
+        data.attributes.put(SentRepeatKey, Unit)
+        d.attempts++
+        events.emit("retry") { retry(data, d.attempts, e) }
+        return EndpointUnreachable(e)
     }
 
     /**

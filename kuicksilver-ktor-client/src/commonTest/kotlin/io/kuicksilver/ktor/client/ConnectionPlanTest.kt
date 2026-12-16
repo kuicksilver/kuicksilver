@@ -15,6 +15,7 @@ import io.ktor.http.Url
 import io.ktor.network.sockets.openReadChannel
 import io.ktor.network.sockets.openWriteChannel
 import io.ktor.utils.io.copyAndClose
+import io.ktor.utils.io.readBuffer
 import io.ktor.utils.io.writeFully
 import io.ktor.websocket.readText
 import io.kuicksilver.ktor.client.dns.SvcbRecord
@@ -145,6 +146,9 @@ class ConnectionPlanTest {
 
         /** The origin's server behind a relay that [blockedRelay] names: a row's `before` may block it between two calls. */
         LiveRelayed,
+
+        /** A TLS server over TCP that negotiates h2 and then never sends its HTTP/2 preface (RFC 9113 section 3.4). */
+        NoH2Preface,
     }
 
     /** An endpoint: a ServiceMode record for [name] with [alpn] (`no-default-alpn` when [quicOnly]). */
@@ -542,6 +546,25 @@ class ConnectionPlanTest {
                     },
                 )
             },
+            // an endpoint whose TCP connection came up but whose HTTP/2 preface never came within the attempt's budget was not
+            // set up (RFC 9113 section 3.4): the next endpoint, for a request that may go again (RFC 9110 section 9.2.2)
+            Row(
+                "PM Auto, a TCP endpoint that never sends its HTTP/2 preface, then the next endpoint (race-repeat flake of B1 Auto and A7)",
+                Http3Discovery.Auto,
+                listOf(Endpoint("nopreface.test", Ep.NoH2Preface, listOf("h2"), quicOnly = false), Endpoint("ep.test", Ep.Live)),
+                listOf(Outcome.Served(null, viaRecord = true)),
+                connectTimeout = 1500.milliseconds,
+                attempts = 2,
+            ),
+            Row(
+                "PM Auto, a POST and a TCP endpoint that never sends its HTTP/2 preface: the call fails with the connection's end, not sent again (race-repeat flake of B1 Auto and A7)",
+                Http3Discovery.Auto,
+                listOf(Endpoint("nopreface.test", Ep.NoH2Preface, listOf("h2"), quicOnly = false), Endpoint("ep.test", Ep.Live)),
+                listOf(Outcome.Fails(io.kuicksilver.http2.runtime.Http2Exception::class)),
+                call = Call.Post,
+                connectTimeout = 1500.milliseconds,
+                sends = 0,
+            ),
             Row(
                 "H2 H3Only, the origin's own name as endpoint fails once: no mark on the origin's key (rv-plat10 MAJOR-C)",
                 Http3Discovery.H3Only,
@@ -1266,6 +1289,19 @@ class ConnectionPlanTest {
                             serving.launch { serveThenGoAway(h, sends) }
                             extras += { h.close() }
                             h.localAddress.port
+                        }
+
+                        Ep.NoH2Preface -> {
+                            val listening = kotlinx.coroutines.CompletableDeferred<Int>()
+                            serving.launch {
+                                tlsWithSilentUdp(listOf("h2"), silentUdp = false, handler = { _, _, input, _ ->
+                                    runCatching { input.readBuffer() }
+                                }) { p ->
+                                    listening.complete(p)
+                                    kotlinx.coroutines.awaitCancellation()
+                                }
+                            }
+                            listening.await()
                         }
 
                         Ep.LiveRelayed -> {
