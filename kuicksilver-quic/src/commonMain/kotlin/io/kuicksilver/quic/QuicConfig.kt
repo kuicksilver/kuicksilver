@@ -48,7 +48,7 @@ internal class QuicLimits(
      * Server: paths for new client addresses made at once (the token bucket's size) and per second after (its refill); the last
      * token only once the active path was quiet for a PTO. A packet from a further address is dropped unprocessed: the client's
      * validation of that path times out (`PathFailureReason.ValidationTimeout`), its connection stays where it was, and the move
-     * retried after about a second succeeds (RFC 9000 section 9.3, "If the recipient permits the migration").
+     * retried after one to two seconds succeeds (RFC 9000 section 9.3, "If the recipient permits the migration").
      */
     val newPathBurst: Int = 4,
     val newPathsPerSecond: Int = 1,

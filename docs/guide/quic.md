@@ -749,10 +749,10 @@ three in a row and throws `PathValidationException` (an `IllegalStateException`,
 socket never hears back, leaving the connection where it was.
 
 Moves in quick succession: a server may refuse a migration it does not permit (RFC 9000 section 9.3), and one that
-limits the rate of new client addresses refuses moves made faster than that. A Kuicksilver server permits four new
-addresses at once, then one per second. `migrate` then fails with `PathFailureReason.ValidationTimeout` as if the new
-network could not reach the server, the connection stays on the path it was on, and the same move retried after about a
-second succeeds. Addresses "SHOULD only be changed infrequently" (section 9.5): a client that moves on every network
+limits the rate of new client addresses refuses moves made faster than that. A Kuicksilver server permits three new
+addresses at once while the old path still carries traffic (a fourth once it has been quiet for a PTO), then one per
+second. `migrate` then fails with `PathFailureReason.ValidationTimeout` as if the new network could not reach the
+server, the connection stays on the path it was on, and the same move retried after one to two seconds succeeds. Addresses "SHOULD only be changed infrequently" (section 9.5): a client that moves on every network
 event should coalesce them.
 
 Migration timing: a probe on a new path must carry a connection ID of the server that no other path used, so an
