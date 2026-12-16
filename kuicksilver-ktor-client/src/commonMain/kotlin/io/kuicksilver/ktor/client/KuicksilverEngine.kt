@@ -2030,6 +2030,9 @@ internal class KuicksilverEngine(
                 }
                 d.attempts++
                 misdirected = true
+                // the alternative's TCP side was the origin's, but the request went over its HTTP/3: the origin is still to
+                // be tried (RFC 7838 section 6, "MAY retry the request ... at the origin"), as after a failed alternative
+                if (a.tcpToOrigin) triedTcp -= ""
             } catch (e: EndpointUnreachable) {
                 lastFailure = e.cause
                 // TCP to the origin as the alternative's TCP side ran under the alternative's budget, which its HTTP/3 side

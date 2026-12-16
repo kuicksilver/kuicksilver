@@ -265,6 +265,11 @@ class ConnectionPlanTest {
         val settleRaceLoser: Boolean = false,
         /** The WebTransport sessions stay open until the last call ended (each call then needs a session slot of its own). */
         val holdSessions: Boolean = false,
+        /**
+         * A cached Alt-Svc alternative `h3=alt.test:Q` whose HTTP/3 server answers every request with 421 Misdirected
+         * Request (RFC 7838 section 6), after this long (null: no such alternative).
+         */
+        val misdirectingAltSvc: Duration? = null,
         /** The origin's server and the client have 0-RTT on: the client offers its session tickets (a resumed handshake). */
         val earlyData: Boolean = false,
         /** Ktor's HttpRequestRetry runs a failed call again this many times (a new execute with the request's attributes). */
@@ -801,6 +806,18 @@ class ConnectionPlanTest {
                 // each about 1.6 s (call 2 ends with call 1's setup, at about 1.3 s of its own); a joiner that set up its own
                 // with a full ct took 2.76 s
                 within = listOf(2100.milliseconds),
+            ),
+            // a 421 from an Alt-Svc alternative whose TCP side is the origin's: the request goes to the origin (RFC 7838
+            // section 6), with records looked up as without (rv-plat12 MAJOR-3)
+            Row(
+                "A7 Auto, records with no endpoint and a cached Alt-Svc alternative that answers 421: the origin over TCP serves (rv-plat12 MAJOR-3)",
+                Http3Discovery.Auto,
+                emptyList(),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_2_0, viaRecord = false)),
+                misdirectingAltSvc = Duration.ZERO,
+                // the alternative's 421 and the origin's answer
+                sends = 2,
+                engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
             ),
             // MAJOR-1: at most one automatic repeat of a request that went out (RFC 9110 section 9.2.2)
             Row(
@@ -1415,6 +1432,13 @@ class ConnectionPlanTest {
                         }
                     }
             }
+            val misdirectPort =
+                row.misdirectingAltSvc?.let { wait ->
+                    val h = goAwayServer(keys)
+                    serving.launch { misdirectEvery(h, wait, sends) }
+                    extras += { h.close() }
+                    h.localAddress.port
+                }
             val setup = Setup(port, ports)
             val owner = "_$port._https.server.test"
             val recs =
@@ -1502,7 +1526,33 @@ class ConnectionPlanTest {
                                     } else {
                                         HttpsRecordsForTest { n ->
                                             if (n == owner) queries.incrementAndFetch()
-                                            if (n == owner) recs else emptyList()
+                                            when {
+                                                n == owner -> {
+                                                    recs
+                                                }
+
+                                                // the misdirecting alternative's own records: its ECH (RFC 9460 section 9.3)
+                                                n.endsWith("alt.test") && misdirectPort != null && row.ech -> {
+                                                    listOf(
+                                                        SvcbRecord(
+                                                            1,
+                                                            ".",
+                                                            listOf("h3"),
+                                                            true,
+                                                            null,
+                                                            emptyList(),
+                                                            emptyList(),
+                                                            300,
+                                                            n,
+                                                            listA.bytes,
+                                                        ),
+                                                    )
+                                                }
+
+                                                else -> {
+                                                    emptyList()
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1523,6 +1573,18 @@ class ConnectionPlanTest {
                                     HttpsRecordSource.Exchange(secure = true) { throw kotlinx.io.IOException("no answer") }
                                 }
                             }
+                    }
+                    if (misdirectPort != null) {
+                        http3 {
+                            altSvcStore =
+                                InMemoryAltSvcStore().apply {
+                                    val expires =
+                                        kotlin.time.Clock.System
+                                            .now()
+                                            .toEpochMilliseconds() + 3_600_000
+                                    put("https://server.test:$port", listOf(AltSvcEntry("h3", "alt.test", misdirectPort, expires, false)))
+                                }
+                        }
                     }
                     row.engine(this, port)
                     observability {
@@ -1752,7 +1814,7 @@ class ConnectionPlanTest {
     }
 
     /** An HTTP/3 server on loopback, with the test certificate. */
-    private suspend fun goAwayServer(): io.kuicksilver.http3.Http3Endpoint =
+    private suspend fun goAwayServer(echKeys: EchServerKeys? = null): io.kuicksilver.http3.Http3Endpoint =
         io.kuicksilver.http3.Http3Endpoint.bind(
             io.ktor.network.sockets
                 .InetSocketAddress("127.0.0.1", 0),
@@ -1765,10 +1827,35 @@ class ConnectionPlanTest {
                                 io.kuicksilver.tls.tlsConfig(io.kuicksilver.tls.TlsRole.Server) {
                                     alpn = listOf(io.kuicksilver.http3.Http3Endpoint.H3)
                                     identity = ClientFixtures.identity()
+                                    if (echKeys != null) ech { keys = echKeys }
                                 },
                             ).build()
                 }.build(),
         )
+
+    /** Answers each request on [h]'s connections with 421 Misdirected Request after [wait]; counts them in [took]. */
+    private suspend fun misdirectEvery(
+        h: io.kuicksilver.http3.Http3Endpoint,
+        wait: Duration,
+        took: AtomicInt,
+    ) = coroutineScope {
+        while (true) {
+            val conn = h.accept()
+            launch {
+                runCatching {
+                    while (true) {
+                        val r = conn.acceptRequest()
+                        took.incrementAndFetch()
+                        if (wait.isPositive()) kotlinx.coroutines.delay(wait)
+                        r.respond(421).apply {
+                            output.writeFully("misdirected".encodeToByteArray())
+                            finish()
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     /** Answers each request on [h]'s connections with GOAWAY, then closes the connection with H3_NO_ERROR; counts them in [took]. */
     private suspend fun goAwayAndClose(
