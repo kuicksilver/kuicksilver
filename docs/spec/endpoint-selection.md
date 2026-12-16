@@ -1,0 +1,92 @@
+<!--
+Copyright 2026 The Kuicksilver Authors
+SPDX-License-Identifier: Apache-2.0
+-->
+
+# Endpoint selection in the Ktor client
+
+This page says where a request, a WebSocket and a WebTransport session of the Ktor client connect. It also covers what
+each kind of failure leads to, when an alternative is marked broken, and how long each phase may take. It covers every
+discovery mode, with and without HTTPS records (`network { httpsRecords }`). The code is `KuicksilverEngine.route`,
+`autoWithRecords`, `h3Alone`, `raced`, `fallbackToH1` and `webTransportSession`. `ConnectionPlanTest` walks the rows of
+the table below, one table row per test row or more, and asserts the order, the marks and the budgets.
+
+## Terms
+
+- **Origin**: the URL's scheme, host and port. Its *own key* is `host:port`, the key HTTP/3 to the origin is marked
+  under.
+- **Endpoint**: one ServiceMode record of the origin's HTTPS records (RFC 9460 section 3), at its TargetName and port.
+  Its ALPN set decides the transports (section 7.1.2):
+  - *dual*: QUIC and TCP, which race as for an alternative;
+  - *QUIC-only*: `no-default-alpn` with `alpn=h3`, or any `h3` endpoint in `H3Only` and WebTransport;
+  - *TCP-only*: no `h3`.
+- **SVCB-reliant**: every endpoint has `ech` (RFC 9848 section 5.1). The origin is then never reached without the
+  records' ECH.
+- **ct**: the connect timeout. `HttpTimeout`'s `connectTimeoutMillis` when set, else the engine's `connectTimeout`.
+- **Mark**: a BrokenAltSvc entry for (origin, alternative). It lasts 5 minutes the first time and doubles up to 2 days
+  (RFC 7838 section 2.4). The rule is that a mark says *HTTP/3 failed where another path worked*.
+
+## Failure kinds
+
+Each kind is what an attempt at one endpoint or alternative can end with before its request went out. A failure after
+the request went out is the call's own failure, as without records.
+
+| Kind | Examples | Next step | Marks |
+|---|---|---|---|
+| TR, transient refusal | CONNECTION_CLOSE with CONNECTION_REFUSED (RFC 9000 section 5.2.2); an ECH rejection (RFC 9849 section 6.1.6) | next endpoint, then the origin | never |
+| RR, request not processed | H3_REQUEST_REJECTED, or a stream refused before processing, after the pool's repeats (RFC 9114 section 4.1.1) | next | never |
+| GA, graceful close | GOAWAY, then H3_NO_ERROR, while the request waits (RFC 9114 section 5.2) | next | never |
+| SR, stream-level error | one stream's reset, a malformed message (`Http3Exception.Protocol` with a stream id) | next | never |
+| HS, connection failure | a handshake that fails or times out, a transport or connection-level HTTP/3 error, a stall | next | yes, see the table |
+| XC, no Extended CONNECT | a WebSocket's endpoint whose SETTINGS do not allow it, or none came within the budget, or the connection closed first (RFC 9220 section 3) | next | never |
+| TN, TargetName unresolved | the endpoint's name gave no address | next | never |
+| CC, client certificate refused | `certificate_required` or `bad_certificate`, in the handshake or after this side's handshake completed (`H3FailureFacts.refusedUnconfirmed`) | the call fails with it; no next endpoint, no origin | never |
+
+## Budgets
+
+- **Records phase**: the HTTPS resolution and every endpoint attempt share one deadline, 2 × ct from the start of the
+  resolution. Each endpoint gets at most ct, or what is left. When nothing is left, the remaining endpoints are not
+  tried.
+- **Resolution**:
+  - It waits while the origin's addresses resolve, then at most `httpsRecordWait` (50 ms) longer (RFC 9460 section 5.1).
+  - With ECH from the records, or a protected source, it waits for the HTTPS answer itself, up to ct (RFC 9848
+    section 5.3).
+  - An answer that does not come within that wait counts as no records over a non-protected source (section 3), and as
+    a failure over a protected one (section 3.1).
+- **Origin**: the non-SVCB connection to the origin, after the records phase, always gets its own full ct (section 3:
+  "the client now attempts to use non-SVCB connection modes").
+- **Worst case**: a call's connect phase takes at most about 3 × ct, the records phase plus the origin. For an
+  SVCB-reliant call, which has no origin, it is 2 × ct. HTTP/3 and TCP racing inside one attempt share that attempt's
+  budget. `HttpTimeout`'s `requestTimeoutMillis`, when set, bounds the whole call. Its default is no limit.
+- **WebSocket SETTINGS**: the wait for SETTINGS on a QUIC-only endpoint is bounded by what the attempt's ct has left,
+  and by the connection's end.
+- **WebTransport**: the same records phase and origin budget. After the connection, the server's SETTINGS and its answer
+  to the CONNECT get 10 s each.
+
+## The table
+
+"Endpoints" lists what is tried, in order. Every row with records first runs the resolution of the origin's records,
+and no ClientHello goes out before it when ECH comes from the records (RFC 9848 section 5.3, MUST). A pooled connection
+to an endpoint or the origin is used first, even when the alternative is marked (a mark keeps new connections away).
+
+| Row | Call | Conditions | Endpoints tried, in order | Failures | Marks: set / read | Budget | RFC |
+|---|---|---|---|---|---|---|---|
+| A1 | Auto request | HTTP/3 on, no records (or records off) | a cached Alt-Svc alternative raced with TCP to the origin, else TCP to the origin, learning Alt-Svc | HS of the alternative: TCP serves | set when TCP served after HS (`fallbackToH1`, `raced`); a marked alternative is skipped | ct per connection | 7838 §2.4 |
+| A2 | Auto request | HTTP/3 on, records, not reliant | the cached Alt-Svc alternative (its TCP side to the first TCP endpoint), then the endpoints by priority (dual: race; QUIC-only: QUIC alone; TCP-only: TCP), then TCP to the origin | TR RR GA SR XC TN: next; HS: next; CC: the call fails | dual: set by the race when its TCP side served; QUIC-only: set once a later attempt or the origin served the call, never on the origin's own key; a marked QUIC-only endpoint is skipped | records phase 2 × ct, each ≤ ct; origin ct | 9460 §3, §7.1.2; 7838 §2.4 |
+| A3 | any request | records, SVCB-reliant (all `ech`) | the endpoints with `ech` only (not the AliasMode tail), never the origin; a marked QUIC-only endpoint is tried after the others, not skipped | as A2; when all fail: `IOException` naming section 5.1 | QUIC-only: set only when a later endpoint served | 2 × ct | 9848 §5.1, §5.3 |
+| A4 | any request but `H3Only` | HTTP/3 off (`http3 { enabled = false }`) or the kill switch | with records: the TCP endpoints; a record that needs QUIC is ignored; then TCP to the origin. Without: TCP to the origin | as A2 | none read; Auto keeps learning Alt-Svc under the kill switch | as A2 | 9460 §8; §3 |
+| A5 | `H3Only` request | the kill switch, an `http` URL or a TCP-only proxy | none: `UnsupportedOperationException` | | | | 9114 §3.1 |
+| A6 | Auto request | the Alt-Svc store is behind (it did not take the network change) | with records: as A2 without Alt-Svc and without learning; without: TCP to the origin | as A2 | marks read, none learned | as A2 | 7838 §2.2; 9848 §5.3 |
+| P1 | Preferred, or a host in `http3 { hints }` | no records | HTTP/3 raced with TCP to the origin | HS: TCP serves | set on the origin's own key when TCP served after HS; read first by the race | ct per connection | 9114 §3.1 |
+| P2 | Preferred, hints | records, not reliant | the endpoints as A2 (no Alt-Svc), then the race to the origin (P1) | as A2 | as A2 | records phase 2 × ct; origin ct | 9460 §3 |
+| H1 | `H3Only` request | no records | HTTP/3 to the origin | the call's failure | none | ct | 9114 §3.1 |
+| H2 | `H3Only` request | records, not reliant | the endpoints with `h3`, over QUIC alone, then HTTP/3 to the origin | as A2; no TCP at all | QUIC-only: set once a later endpoint or the origin served; a marked endpoint is skipped (the origin is another path) | records phase 2 × ct; origin ct | 9460 §3; 7838 §2.4 |
+| H3 | `H3Only` request | records, SVCB-reliant | as A3, QUIC alone | as A3 | as A3: marked endpoints tried last | 2 × ct | 9848 §5.1 |
+| W1 | WebSocket, Auto or Preferred | no records | HTTP/3 only on a pooled connection that allows Extended CONNECT, else HTTP/1.1 Upgrade to the origin | | as A1/P1 | ct; the HTTP/1.1 handshake's answer within ct | 9220 §3; 6455 §4.1 |
+| W2 | WebSocket, any mode | records | dual and TCP-only endpoints: their TCP side (HTTP/1.1); QUIC-only: the connection is opened and SETTINGS awaited, HTTP/3 when they allow Extended CONNECT; then the origin as W1, or over HTTP/3 in `H3Only` | XC: next, the connection stays pooled for requests; others as A2 | as A2/H2; XC never marks | as A2; the SETTINGS wait within the attempt's ct, ended by the connection's close | 9220 §3; 9460 §3 |
+| T1 | WebTransport | no records | HTTP/3 to the origin | the session's failure | none set or read | ct; SETTINGS and the CONNECT's answer 10 s each | WebTransport over HTTP/3 |
+| T2 | WebTransport | records | the endpoints with `h3` over QUIC, then the origin unless SVCB-reliant | TR RR HS TN: next; a refused session (the server's answer) and CC: the session's failure | none set or read | records phase 2 × ct, each ≤ ct; origin ct; when the records phase runs out with no origin to try: `ConnectTimeoutException` with the last failure as cause | 9460 §3; 9848 §5.1, §5.3 |
+| R1 | any | the resolution fails or does not answer, non-protected source | as without records: the origin, its full ct | | | | 9460 §3 |
+| R2 | any | the resolution fails or times out, protected source (`Exchange(secure = true)`, `ProtectedSystem`) | none: `IOException`, the call or session is abandoned | | | resolution ≤ ct | 9460 §3.1 |
+| R3 | `http` request | records usable for its `https` URL, no proxy | none: a `307` to the `https` URL | | | the resolution's | 9460 §9.5 |
+| N1 | any | the network changed | the records and the marks of the old network are cleared before anything connects | | marks cleared | | 9460 §12; 7838 §2.2 |
