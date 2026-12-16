@@ -101,7 +101,7 @@ public interface QuicConnection : AutoCloseable {
      * A server may refuse moves made in quick succession (RFC 9000 section 9.3, "If the recipient permits the migration"; a
      * Kuicksilver server permits three new client addresses at once while the old path carries traffic, a fourth once it has been
      * quiet for a PTO, then one per second): the validation then times out ([PathFailureReason.ValidationTimeout]), the connection
-     * stays where it was, and the move retried after one to two seconds succeeds.
+     * stays where it was, and the move retried succeeds within one to two seconds.
      */
     public suspend fun migrate(newIo: DatagramIo): PathEvent.Changed
 

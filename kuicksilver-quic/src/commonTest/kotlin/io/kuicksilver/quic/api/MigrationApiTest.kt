@@ -344,9 +344,10 @@ class MigrationApiTest {
 
     @Test fun serverPathListStaysBoundedAcrossMigrations() =
         runBlocking {
-            // the server's budget of new paths (four at once, one per second after) is not what this test is about: six moves may come
-            // within a few hundred milliseconds (below), faster than it permits (RFC 9000 section 9.3, "If the recipient permits the
-            // migration"), so the server here permits sixteen at once and refuses none of them, however fast the moves run
+            // the server's budget of new paths (three at once while the old path carries traffic, a fourth after a quiet PTO, one per
+            // second after) is not what this test is about: six moves may come within a few hundred milliseconds (below), faster than
+            // it permits (RFC 9000 section 9.3, "If the recipient permits the migration"), so the server here permits sixteen at once
+            // and refuses none of them, however fast the moves run
             ApiPair.open(serverQuic = quicConfig { limits = io.kuicksilver.quic.QuicLimits(newPathBurst = 16) }).use { p ->
                 withTimeout(60.seconds) {
                     // the core keeps at most four paths and evicts the oldest; the server's runtime must drop the evicted ones too (six moves: seven addresses)

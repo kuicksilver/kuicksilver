@@ -418,7 +418,7 @@ its old path and the new socket is closed.
 
 | `reason` | Message | Cause and fix |
 |---|---|---|
-| `ValidationTimeout` | "path validation failed" | no `PATH_RESPONSE` within max(3 x PTO, 6 x `initialRtt`): the new network cannot reach the server (a captive portal, no route, UDP blocked there); or the server refused the move because the client moved too often in a short time (a Kuicksilver server permits three new addresses at once while the old path carries traffic, a fourth once it has been quiet for a PTO, then one per second): the connection stays where it was, and retrying after one to two seconds succeeds |
+| `ValidationTimeout` | "path validation failed" | no `PATH_RESPONSE` within max(3 x PTO, 6 x `initialRtt`): the new network cannot reach the server (a captive portal, no route, UDP blocked there); or the server refused the move because the client moved too often in a short time (a Kuicksilver server permits three new addresses at once while the old path carries traffic, a fourth once it has been quiet for a PTO, then one per second): the connection stays where it was, and a retry succeeds within one to two seconds |
 | `NoSpareConnectionId` | "path validation failed: no spare connection ID from the peer" | the network changed before the server's spare connection IDs arrived (right after the handshake) and none came in time; retry, which `NetworkMigrator` does on its own as soon as one arrives |
 
 `migrate` and `addPath` also throw `IllegalStateException` for "only a client migrates (RFC 9000 section 9)",

@@ -752,8 +752,9 @@ Moves in quick succession: a server may refuse a migration it does not permit (R
 limits the rate of new client addresses refuses moves made faster than that. A Kuicksilver server permits three new
 addresses at once while the old path still carries traffic (a fourth once it has been quiet for a PTO), then one per
 second. `migrate` then fails with `PathFailureReason.ValidationTimeout` as if the new network could not reach the
-server, the connection stays on the path it was on, and the same move retried after one to two seconds succeeds. Addresses "SHOULD only be changed infrequently" (section 9.5): a client that moves on every network
-event should coalesce them.
+server, the connection stays on the path it was on, and the same move retried succeeds within one to two seconds.
+Addresses "SHOULD only be changed infrequently" (section 9.5): a client that moves on every network event should
+coalesce them.
 
 Migration timing: a probe on a new path must carry a connection ID of the server that no other path used, so an
 observer cannot link the two networks (RFC 9000 section 9.5). The server issues its spare IDs, up to the client's
