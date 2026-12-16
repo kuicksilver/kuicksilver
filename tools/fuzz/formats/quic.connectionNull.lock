@@ -22,7 +22,7 @@ kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTe
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-reset-final-size-beyond-window	864bbe63d7984a55	9713c0e6bd02b888
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-retired-cids-unbounded	efb1081bc9ef2e74	2affdd6bc3eea704
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-retired-ring-unbounded	80bf4bd3ac25bc90	e9aabc3da99d8ff7
-kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-server-cid-model-forged-datagram	06ed42799a882bda	d6b0a066f56db28a
+kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-server-cid-model-forged-datagram	9e9d0b6bc7893dc1	e1e1694fc77e171c
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-server-cid-model-late-packet-before-first-send	4acb9427e4af6748	25620d97bb5f8434
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-stray-hold-blocks-own-responses	ca92983c12d7efc4	9ec71153440da8b0
 kuicksilver-quic/src/jvmTest/resources/io/kuicksilver/quic/fuzz/ConnectionFuzzTestInputs/connectionNull/crash-waiting-revert-probed-with-the-kept-id	f1791b9b52a866a3	ec0a9763a67596c2
