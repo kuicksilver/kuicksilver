@@ -2735,7 +2735,7 @@
        "symbol": "settlePathOverflow"
       },
       {
-       "path": "kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/ConnectionCore.kt",
+       "path": "kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ConnectionCore.paths.kt",
        "symbol": "ConnectionCore.admitsPacketFrom"
       },
       {

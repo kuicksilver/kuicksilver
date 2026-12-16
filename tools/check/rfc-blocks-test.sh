@@ -19,7 +19,7 @@ cp "$here/rfc-blocks.py" "$here/rfc-tests.py" "$here/kotlin_scan.py" "$r/tools/c
 cp "$here/../docs/rfc_blocks.py" "$r/tools/docs/"
 git -C "$r" init -q
 printf 'package x\n\nclass ATest {\n    @Test fun alpha() {}\n    @Test fun negative_beta() {}\n}\n' > "$r/$k/ATest.kt"
-printf 'package x\n\nclass Codec {\n    fun decode() {}\n}\n' > "$r/$m/Codec.kt"
+printf 'package x\n\n/** Codec: see encode, which a later release adds. */\nclass Codec {\n    fun decode() { val n = "x".length }\n}\n' > "$r/$m/Codec.kt"
 block() { # <status> <since> <code> <test> <open> [extra key line]
   printf '<a id="r-one"></a>\n```yaml rfc-req\nclause: §1.2\nlevel: MUST\nreq: The decoder refuses a frame it cannot read.\n'
   printf 'status: %s\n%ssince: %s\ncode:\n  - %s\ntests:\n  - %s\nopen: %s\n```\n' "$1" "${6:-}" "$2" "$3" "$4" "$5"
@@ -65,7 +65,9 @@ expect 1 "negative: an n-a requirement without a reason" "an n-a requirement say
 note ✅ "$(block done 0.3.0 "$m/Gone.kt" ATest.alpha none)"; regen
 expect 1 "negative: a code file that is not tracked" "| code | r-one: $m/Gone.kt is not a tracked file"
 note ✅ "$(block done 0.3.0 "$m/Codec.kt:Codec.encode" ATest.alpha none)"; regen
-expect 1 "negative: a symbol the file does not have" "Codec.kt has no encode"
+expect 1 "negative: a symbol only a comment of the file names" "Codec.kt has no encode (outside comments and strings)"
+note ✅ "$(block done 0.3.0 "$m/Codec.kt:Codec.decode.length" ATest.alpha none)"; regen
+expect 1 "negative: A.b where b is a word of the file but no member of A" "Codec.kt declares no length in Codec.decode"
 note ✅ "$(block done 0.3.0 "$m/Codec.kt" ATest.gamma none)"; regen
 expect 1 "negative: a test that does not exist" "| test | r-one: ATest has no test gamma"
 mkdir -p "$r/kuicksilver-y/src/commonTest/kotlin/y"

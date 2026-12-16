@@ -12,7 +12,8 @@ every note that has blocks (a migrated note):
   section   every section with a Status: line has blocks and a **Summary.** paragraph, and its Status mark and since are
             what its blocks make (all done: ✅ since the latest; any partial, or done and open: 🔶; all open: ⬜; all n-a: ❌);
             an **Open items.** paragraph that is not "None" needs a block whose open: is not none;
-  code      a code path is a tracked file, and its symbol (each part of `A.b`) a name in that file;
+  code      a code path is a tracked file, and its symbol (each part of `A.b`) a name in that file's code, not only in a
+            comment or a string; in Kotlin `A.b` is b declared after A (a member, an enum entry or an extension A.b);
   test      a test item names an existing test or test class (resolved as tools/check/rfc-tests.py resolves a span), in
             one file: a name more than one file declares is qualified by its package (stream.StreamStateTest.*);
   mapping   every test the section's prose names (the rfc-tests mapping of that section) is listed in one of its blocks,
@@ -43,6 +44,7 @@ def load(name, path):
 
 rb = load("ksl_rfc_blocks", os.path.join(HERE, "..", "docs", "rfc_blocks.py"))
 rt = load("ksl_rfc_tests", os.path.join(HERE, "rfc-tests.py"))
+C_COMMENTS = re.compile(r"/\*.*?\*/|//[^\n]*|#[^\n]*", re.S)   # C, shell and Python comments of a code path that is no Kotlin
 
 
 def unqualified(name):
@@ -73,10 +75,31 @@ def main(argv):
     all_notes = rb.notes(root, files)
     texts = {}
 
-    def words(path):
+    def code_of(path):
+        """The file's code without comments and string contents (a name only a KDoc mentions is no symbol of it)."""
         if path not in texts:
-            texts[path] = set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", ks.read(root, path)))
+            raw = ks.read(root, path)
+            texts[path] = ks.blank(raw) if path.endswith((".kt", ".kts", ".java")) else C_COMMENTS.sub(" ", raw)
         return texts[path]
+
+    def words(path):
+        return set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", code_of(path)))
+
+    def member_missing(path, sym):
+        """The first part of A.b.c that is not declared inside (after the declaration of) the part before it, or None."""
+        code, parts = code_of(path), sym.split(".")
+        for outer, inner in zip(parts, parts[1:]):
+            at = re.search(rf"\b(?:class|object|interface|fun|val|var|typealias)\s+(?:<[^>]*>\s*)?{re.escape(outer)}\b", code)
+            if re.search(rf"\b(?:fun|val|var)\s+(?:<[^>]*>\s*)?{re.escape(outer)}(?:<[^>]*>)?\.{re.escape(inner)}\b", code):
+                continue   # an extension of outer
+            if not at:
+                return outer
+            rest = code[at.end():]
+            if not (re.search(rf"\b(?:class|object|interface|fun|val|var|typealias|const val)\s+(?:<[^>]*>\s*)?"
+                              rf"(?:[\w.<>?, ]+\.)?{re.escape(inner)}\b", rest)
+                    or re.search(rf"^\s*(?:@\w+(?:\([^)]*\))?\s*)*{re.escape(inner)}\s*(?:\(|,|;|\{{|$)", rest, re.M)):
+                return inner   # neither a member nor an enum entry of outer
+        return None
 
     secs_by_doc = {}
     for doc, anchor, line, status, body in rt.sections(root, files):
@@ -97,7 +120,11 @@ def main(argv):
                 elif sym:
                     gone = [s for s in sym.split(".") if s not in words(path)]
                     if gone:
-                        findings.append(f"{note.path}:{b.line} | code | {b.id}: {path} has no {'.'.join(gone)}")
+                        findings.append(f"{note.path}:{b.line} | code | {b.id}: {path} has no {'.'.join(gone)} "
+                                        "(outside comments and strings)")
+                    elif "." in sym and path.endswith((".kt", ".kts", ".java")) and member_missing(path, sym):
+                        findings.append(f"{note.path}:{b.line} | code | {b.id}: {path} declares no "
+                                        f"{member_missing(path, sym)} in {sym.rsplit('.', 1)[0]}")
             for t in b.fields.get("tests", []):
                 ok, cls, problem = rt.resolve(idx, t, None)
                 if not ok:
