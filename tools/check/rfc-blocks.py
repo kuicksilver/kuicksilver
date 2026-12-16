@@ -21,7 +21,8 @@ every note that has blocks (a migrated note):
             so the blocks are the complete index of what pins the section;
   region    docs/spec/rfc-compliance.md has exactly one generated region per migrated note, none for another note, and no
             hand-kept row of a migrated note outside its region;
-  stale     docs/spec/rfc-compliance.md, docs/spec/rfc-compliance.json or llms-spec.txt is not what
+  stale     docs/spec/rfc-compliance.md, docs/spec/rfc-compliance.json, llms-spec.txt or the migrated notes llms.txt names
+            are not what
             tools/docs/rfc_blocks.py --write makes of the blocks (run it).
 Usage: rfc-blocks.py [root]   (exit 1 and one line per finding as `file:line | kind | message`)
 """

@@ -28,7 +28,8 @@ Views, all generated (tools/check/rfc-blocks.py keeps them current; --write rewr
   docs/spec/rfc-compliance.md   per migrated note, the region between <!-- rfc-blocks:begin rfc/<file> --> and
                                 <!-- rfc-blocks:end -->: its counts by status and one summary row per section
   docs/spec/rfc-compliance.json the machine-readable data (SCHEMA below), also published on the site as rfc/rfc-compliance.json
-  llms-spec.txt                 the same as text for language-model readers, linked from llms.txt
+  llms-spec.txt                 the same as text for language-model readers, linked from llms.txt (whose line about it
+                                names the migrated notes, written here too)
   the site's rfc/ section       one page per migrated note and an index (tools/docs/site.py build, from the JSON)
 Usage: rfc_blocks.py [--check | --write] [root]   (the generation only; the gate is tools/check/rfc-blocks.py)
 """
@@ -43,6 +44,8 @@ RFC_DIR = "docs/spec/rfc/"
 SUMMARY = "docs/spec/rfc-compliance.md"
 JSON_OUT = "docs/spec/rfc-compliance.json"
 LLMS_OUT = "llms-spec.txt"
+LLMS_INDEX = "llms.txt"   # its llms-spec line names the migrated notes: "(RFC 6761, 7838, 9000)", written here
+LLMS_NOTES = re.compile(r"(every requirement of the notes migrated so far )\([^)]*\)")
 FENCE = "```yaml rfc-req"
 KEYS = ["clause", "level", "req", "status", "reason", "since", "code", "tests", "verify", "open"]
 REQUIRED = {"clause", "level", "req", "status", "since", "code", "tests", "open"}
@@ -438,7 +441,16 @@ def outputs(root, files, idx):
     """{path: text} of every generated file."""
     all_notes = notes(root, files)
     data = model(all_notes, idx)
-    return {SUMMARY: summary_text(root, all_notes), JSON_OUT: json_text(data), LLMS_OUT: llms_text(data)}
+    out = {SUMMARY: summary_text(root, all_notes), JSON_OUT: json_text(data), LLMS_OUT: llms_text(data)}
+    try:
+        with open(os.path.join(root, LLMS_INDEX), encoding="utf-8") as fh:
+            index = fh.read()
+    except OSError:
+        index = None
+    if index is not None and LLMS_NOTES.search(index):
+        nums = [n["rfc"].removeprefix("RFC ") for n in data["notes"]]
+        out[LLMS_INDEX] = LLMS_NOTES.sub(lambda m: m.group(1) + "(RFC " + ", ".join(nums) + ")", index, count=1)
+    return out
 
 
 # ------------------------------------------------------------------------------------------------- the site's pages
