@@ -132,4 +132,57 @@ class ConnectionInvariantControlsTest {
         cc.onMtuUpdate(1452)
         assertContains(violations.single(), "raised the congestion window")
     }
+
+    /**
+     * F6 judges the refusal of a packet, not what other packets do in the same handling: a server holds 1-RTT packets until its
+     * handshake completes (RFC 9001 section 5.7) and feeds them inside the handling of the datagram that completed it. There one
+     * held packet from a fifth address is refused (the budget of new paths is spent) and a later one, from the client's own
+     * address, carries HANDSHAKE_DONE, which a server closes on (RFC 9000 section 19.20: PROTOCOL_VIOLATION). The close is that
+     * packet's doing, so the run passes; the refusal and the close must both have happened, or the program tests nothing.
+     */
+    @Test fun negative_aRefusedHeldPacketIsJudgedApartFromTheReplayAroundIt() {
+        var refusedHeld = 0
+        var closedBy: io.kuicksilver.quic.QuicException.ConnectionLost? = null
+        var wrapped: ((io.kuicksilver.quic.recovery.SpaceId, Long) -> Unit)? = null
+        ConnectionFuzz(heldRefusalThenClose, NullCryptoProvider, tamper = { net ->
+            val s = net.serverCore ?: return@ConnectionFuzz
+            val hook = s.pathRefusedForTest
+            if (hook != null && hook !== wrapped) {
+                wrapped = { space, pn ->
+                    if (s.receiver.creditSeq != s.receiver.datagramSeq) refusedHeld++
+                    hook(space, pn)
+                }
+                s.pathRefusedForTest = wrapped
+            }
+            for (e in net.serverEvents) if (e is io.kuicksilver.quic.ConnectionEvent.Closed) closedBy = e.reason
+        }).run()
+        assertEquals(1, refusedHeld)
+        val closed = closedBy as io.kuicksilver.quic.QuicException.ConnectionLost.TransportClosed
+        assertEquals(0x0aL, closed.code) // PROTOCOL_VIOLATION
+        assertEquals(0x1eL, closed.frameType) // HANDSHAKE_DONE
+    }
 }
+
+/**
+ * The client's Finished is lost; four 1-RTT datagrams follow, each from a new address (NET rebind), the last one with HANDSHAKE_DONE
+ * from the client's own address; the server holds them all until the Finished comes again with the PTO, then the three first make
+ * paths, the fourth is refused and the fifth closes the connection ([ConnectionInvariantControlsTest.negative_aRefusedHeldPacketIsJudgedApartFromTheReplayAroundIt]).
+ */
+internal val heldRefusalThenClose: ByteArray =
+    ConnProgram
+        .Builder(ConnProgram.LIVE)
+        .steps(3)
+        .net(0, 0)
+        .app(0, 0, num(10), byteArrayOf(0))
+        .step()
+        .apply {
+            for (i in 0 until 4) {
+                net(0, 8 or 2)
+                if (i == 3) raw(0, 3, byteArrayOf(0x1e))
+                app(0, 1, byteArrayOf(0), num(10))
+                step()
+            }
+        }.step()
+        .tick(10)
+        .steps(3)
+        .build()

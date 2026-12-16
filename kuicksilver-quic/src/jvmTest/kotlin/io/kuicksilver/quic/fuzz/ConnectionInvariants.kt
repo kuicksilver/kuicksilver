@@ -781,7 +781,8 @@ internal class ConnectionInvariants(
      * live path's; F4 the server's paths for new addresses within the budget (`newPathBurst` + one per second, the preferred socket's
      * own token aside); F5 a refused packet is not recorded for acknowledgement; F6 a refusal leaves the connection open and spends no
      * glitch token, checked when it happens and again once the endpoint handled the datagram of a refused 1-RTT packet ([handled]:
-     * nothing follows a short header in its datagram, so the rest of the handling is that of the packet; timers run after); F8 every
+     * nothing follows a short header in its datagram, so the rest of the handling is that of the packet; timers run after; a held
+     * packet refused when fed again is judged at its refusal only, the handling around it being that of other packets); F8 every
      * path made by the gate had its first sight (`Path.opened`) by the end of the round; F9 no two paths hold one peer address on one
      * socket (packets find their path by both). F7 is `recoveryViolationForTest`, checked every round by the harness.
      */
@@ -825,7 +826,10 @@ internal class ConnectionInvariants(
                 if (st == ConnectionState.Closing || st == ConnectionState.Draining || st == ConnectionState.Closed) {
                     fail("server closed on refusing packet $pn")
                 }
-                if (!c.receiver.inZeroRtt) {
+                // a held packet fed again (its own datagram's seq, not the one being handled) is refused inside the handling of
+                // the datagram that brought its keys, among other packets (RFC 9001 section 5.7): the rest of that handling is
+                // theirs, and nothing of the held one runs after this hook
+                if (!c.receiver.inZeroRtt && c.receiver.creditSeq == c.receiver.datagramSeq) {
                     refusedInDatagram = true
                     glitchAtRefusal = c.glitch?.spent ?: 0L
                 }
