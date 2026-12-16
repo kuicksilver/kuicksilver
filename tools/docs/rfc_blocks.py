@@ -450,6 +450,15 @@ def llms_text(data):
     return "\n".join(out).rstrip("\n") + "\n"
 
 
+def notes_label(notes_):
+    """The migrated notes by their file stems, "RFC " once before the numbered ones: RFC 1928-1929, 6761,
+    draft-ietf-ccwg-bbr."""
+    stems = [os.path.splitext(os.path.basename(n["file"]))[0] for n in notes_]
+    nums = [x for x in stems if re.fullmatch(r"\d+(?:-\d+)*", x)]
+    rest = [x for x in stems if x not in nums]
+    return ", ".join((["RFC " + ", ".join(nums)] if nums else []) + rest)
+
+
 def outputs(root, files, idx):
     """{path: text} of every generated file."""
     all_notes = notes(root, files)
@@ -461,8 +470,7 @@ def outputs(root, files, idx):
     except OSError:
         index = None
     if index is not None and LLMS_NOTES.search(index):
-        nums = [n["rfc"].removeprefix("RFC ") for n in data["notes"]]
-        out[LLMS_INDEX] = LLMS_NOTES.sub(lambda m: m.group(1) + "(RFC " + ", ".join(nums) + ")", index, count=1)
+        out[LLMS_INDEX] = LLMS_NOTES.sub(lambda m: m.group(1) + "(" + notes_label(data["notes"]) + ")", index, count=1)
     return out
 
 

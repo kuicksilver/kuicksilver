@@ -172,6 +172,14 @@ printf -- '- [spec](llms-spec.txt): every requirement migrated so far\n' > "$r/l
 expect 1 "negative: an llms.txt whose migrated-notes line was reworded" "llms.txt | stale | has no line"
 printf -- '- [spec](llms-spec.txt): every requirement of the notes migrated so far (RFC 9000) with its clause\n' > "$r/llms.txt"
 regen; grep -q 'migrated so far (RFC 1) with' "$r/llms.txt" && echo "ok: --write names the migrated notes in llms.txt" || { echo "FAIL: llms.txt notes"; rc=1; }
+python3 -I - "$r/tools/docs/rfc_blocks.py" <<'PY' && echo "ok: llms.txt names notes by file stem, RFC before the numbered ones" || { echo "FAIL: llms.txt note names"; rc=1; }
+import importlib.util, sys
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("rb", sys.argv[1]); rb = importlib.util.module_from_spec(spec); spec.loader.exec_module(rb)
+got = rb.notes_label([{"file": f"docs/spec/rfc/{x}.md"} for x in ("1928-1929", "6761", "draft-ietf-ccwg-bbr", "spec-haproxy-proxy-protocol")])
+assert got == "RFC 1928-1929, 6761, draft-ietf-ccwg-bbr, spec-haproxy-proxy-protocol", got
+assert rb.notes_label([{"file": "docs/spec/rfc/draft-x.md"}]) == "draft-x"
+PY
 printf '# Summary\n' > "$r/docs/spec/rfc-compliance.md"; regen
 expect 1 "negative: a migrated note without its region" "rfc/1.md is migrated: it needs exactly one"
 [ "$rc" = 0 ] && echo "all passed"
