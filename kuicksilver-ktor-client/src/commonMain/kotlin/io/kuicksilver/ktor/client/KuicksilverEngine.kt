@@ -2045,7 +2045,9 @@ internal class KuicksilverEngine(
      * looked up, the origin's SVCB resolution comes first, as for a request (RFC 9460 section 3; RFC 9848 section 5.3: no
      * ClientHello before it). The records' QUIC endpoints are tried in order, the next one when a connection cannot be set
      * up (a session the server refuses is the call's answer); then the origin, unless every endpoint has `ech` (section
-     * 5.1, SVCB-reliant). A failed resolution over protected DNS abandons the session (RFC 9460 section 3.1).
+     * 5.1, SVCB-reliant). A failed resolution over protected DNS abandons the session (RFC 9460 section 3.1). The
+     * connect timeout bounds it all: the resolution and every connection share one deadline, and each connection gets
+     * what is left of it.
      */
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
     internal suspend fun webTransportSession(
@@ -2054,6 +2056,10 @@ internal class KuicksilverEngine(
         protocols: List<String>,
     ): io.kuicksilver.http3.WebTransportSession {
         val timeout = config.connectTimeout.inWholeMilliseconds
+        // one deadline for the whole setup: the records' resolution and every endpoint's connection share it
+        val deadline =
+            kotlin.time.TimeSource.Monotonic
+                .markNow() + config.connectTimeout
         val records = httpsRecords
         if (records == null || !hasHttpsRecords(url.host)) return h3.webTransport(url, request, protocols, timeout)
         val data =
@@ -2082,6 +2088,18 @@ internal class KuicksilverEngine(
             }.filter { it.quic }
         val routes = EchRoutesOfEndpoints()
         var lastFailure: Throwable? = null
+
+        // what the deadline has left for the next connection; none: the setup fails with the last endpoint's failure
+        fun left(): Long {
+            val left = (-deadline.elapsedNow()).inWholeMilliseconds
+            if (left > 0) return left
+            throw data.connectTimeoutException(
+                timeout,
+                lastFailure,
+                "Connect timeout has expired before the WebTransport session to ${url.host} was set up (the HTTPS records' " +
+                    "resolution and every endpoint share it)",
+            )
+        }
         for (e in endpoints) {
             val route = routes.of(e)
             try {
@@ -2089,7 +2107,7 @@ internal class KuicksilverEngine(
                     url,
                     request,
                     protocols,
-                    timeout,
+                    left(),
                     endpoint = H3Target(url.host, e.host, e.port, route),
                     endpointDns = dns.connectTo(e.host, e.port, route),
                     unreachable = ::EndpointUnreachable,
@@ -2106,7 +2124,7 @@ internal class KuicksilverEngine(
                 lastFailure,
             )
         }
-        return h3.webTransport(url, request, protocols, timeout, endpointDns = dns, callData = data)
+        return h3.webTransport(url, request, protocols, left(), endpointDns = dns, callData = data)
     }
 
     /** One attempt of [autoWithRecords]; a failure to connect, before the request went out, is [EndpointUnreachable]. */

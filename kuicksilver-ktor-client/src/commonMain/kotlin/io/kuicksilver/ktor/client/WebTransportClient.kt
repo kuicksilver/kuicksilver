@@ -29,11 +29,10 @@ import io.kuicksilver.http3.http3Request
  * made closes with its last session. [protocols] are offered in `WT-Available-Protocols`; [headers] go with the CONNECT
  * (an `origin`, for a server that checks it).
  *
- * The engine's `connectTimeout` bounds each connection setup ([io.ktor.client.network.sockets.ConnectTimeoutException]); then
- * the server's SETTINGS and its answer to the CONNECT are waited for up to ten seconds each. With `network { httpsRecords }`
- * the origin's HTTPS records are resolved first, within `connectTimeout` too (RFC 9848 section 5.3: no ClientHello before
- * that), and each endpoint tried, then the origin, gets its own `connectTimeout` for its connection: a session to an
- * origin with two endpoints that never answer waits up to four times `connectTimeout` before it fails. A server without
+ * The engine's `connectTimeout` bounds the setup ([io.ktor.client.network.sockets.ConnectTimeoutException]); then the
+ * server's SETTINGS and its answer to the CONNECT are waited for up to ten seconds each. With `network { httpsRecords }`
+ * the origin's HTTPS records are resolved first (RFC 9848 section 5.3: no ClientHello before that), and the resolution
+ * and every endpoint's connection share that one `connectTimeout`. A server without
  * WebTransport fails with [io.kuicksilver.http3.Http3Exception.Settings], a refusal with
  * [io.kuicksilver.http3.Http3Exception.ConnectRejected] (a 429 too: the server's own rate limit, section 5.2, is the
  * application's to handle); there is no fallback to HTTP/1.1 or HTTP/2, which carry no WebTransport here. When the

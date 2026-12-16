@@ -610,12 +610,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   name went out in clear SNI. A `networkId` that throws now fails such a request, as it fails the HTTP/3 ones: the
   cached records may belong to another network (RFC 9460 section 12).
 - Ktor client: with `network { httpsRecords }`, `Preferred`, `H3Only`, the hosts in `http3 { hints }` and WebTransport
-  sessions now resolve the origin's HTTPS records before their first ClientHello, as `Auto` does (RFC 9848 section 5.3,
-  MUST, with ECH from the records). `Preferred` and the hints try the records' endpoints and then race HTTP/3 to the
-  origin; `H3Only` and WebTransport try the endpoints with `h3` over QUIC and then the origin; an origin whose every
-  endpoint has `ech` is never reached without it (section 5.1). Before, these modes asked for no records and sent the
-  origin's name in clear SNI. So `Preferred` with records that list TCP endpoints only goes over TCP to them, and races
-  HTTP/3 to the origin only once every endpoint failed.
+  sessions now resolve the origin's HTTPS records before their first ClientHello, as `Auto` does (RFC 9848 section
+  5.3, MUST, with ECH from the records). `Preferred` and the hints try the records' endpoints and then race HTTP/3 to
+  the origin; `H3Only` and WebTransport try the endpoints with `h3` over QUIC and then the origin; an origin whose
+  every endpoint has `ech` is never reached without it (section 5.1). Before, these modes asked for no records and
+  sent the origin's name in clear SNI. So `Preferred` with records that list TCP endpoints only goes over TCP to them,
+  and races HTTP/3 to the origin only once every endpoint failed. A WebTransport session's setup has one
+  `connectTimeout`: the records' resolution and every endpoint's connection share it, and the session fails with
+  `ConnectTimeoutException` once it ran out.
 - Ktor client: a WebSocket through an HTTPS record's endpoint that it can reach over QUIC alone (`H3Only`, or a
   `no-default-alpn` `alpn=h3` record in any mode) opens that endpoint's QUIC connection and goes over HTTP/3 when its
   SETTINGS allow Extended CONNECT (RFC 9220); an endpoint whose SETTINGS do not is followed by the next one (RFC 9460
@@ -623,10 +625,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   ECH-reliant origin failed every first WebSocket without a connection attempt. When no endpoint can carry the request at
   all, the error says so instead of "could be reached".
 - Ktor client: one failure of an HTTPS record's endpoint reached over QUIC alone no longer marks it broken on its own:
-  it is marked only once another way served the same call (the next endpoint or the origin: HTTP/3 failed where another
-  path worked), and never for a TargetName that did not resolve. Before, that one failure blocked every `H3Only` request
-  to an ECH-reliant origin for 5 minutes, doubling up to 2 days, without a ClientHello. A marked endpoint is now tried last when the request has no other way (`H3Only`, or every endpoint has
-  `ech`), and a pooled connection to it is used first.
+  it is marked only once another way served the same call (the next endpoint or the origin: HTTP/3 failed where
+  another path worked), and never for a TargetName that did not resolve. Before, that one failure blocked every
+  `H3Only` request to an ECH-reliant origin for 5 minutes, doubling up to 2 days, without a ClientHello. A marked
+  endpoint is now tried last when the request has no other way (`H3Only`, or every endpoint has `ech`), and a pooled
+  connection to it is used first.
 - Ktor client: a TCP connection to an HTTPS record's endpoint that fails names the endpoint's TargetName ("alt.example
   resolved to no address"), not the origin's name, which was never looked up for it.
 - Ktor client: with `network { httpsRecords }` and HTTP/3 off (`http3 { enabled = false }` or the kill switch), an HTTPS

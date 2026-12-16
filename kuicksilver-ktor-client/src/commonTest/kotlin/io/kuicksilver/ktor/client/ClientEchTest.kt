@@ -56,6 +56,7 @@ import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -822,6 +823,25 @@ class ClientEchTest {
         }
 
     /** A WebSocket round trip on [c] to [url]: the echo of "x", and the protocol it went over. */
+
+    /** A bare QUIC server on loopback offering [alpn], with the test certificate; nothing serves its connections. */
+    private suspend fun quicServer(alpn: String): io.kuicksilver.quic.QuicEndpoint =
+        io.kuicksilver.quic.QuicEndpoint.bind(
+            InetSocketAddress("127.0.0.1", 0),
+            io.kuicksilver.quic.QuicEndpointConfig
+                .Builder()
+                .apply {
+                    server =
+                        io.kuicksilver.quic.QuicServerConfig
+                            .Builder(
+                                io.kuicksilver.tls.tlsConfig(io.kuicksilver.tls.TlsRole.Server) {
+                                    this.alpn = kotlin.collections.listOf(alpn)
+                                    identity = ClientFixtures.identity()
+                                },
+                            ).build()
+                }.build(),
+        )
+
     private suspend fun wsRoundTrip(
         c: io.ktor.client.HttpClient,
         url: String,
@@ -949,22 +969,7 @@ class ClientEchTest {
             val names = Names()
             val (server, port) = echServer(null, names, webSocket = true)
             // QUIC with h3, but no HTTP/3: the connection closes after the handshake without SETTINGS
-            val quic =
-                io.kuicksilver.quic.QuicEndpoint.bind(
-                    InetSocketAddress("127.0.0.1", 0),
-                    io.kuicksilver.quic.QuicEndpointConfig
-                        .Builder()
-                        .apply {
-                            this.server =
-                                io.kuicksilver.quic.QuicServerConfig
-                                    .Builder(
-                                        io.kuicksilver.tls.tlsConfig(io.kuicksilver.tls.TlsRole.Server) {
-                                            alpn = kotlin.collections.listOf("h3")
-                                            identity = ClientFixtures.identity()
-                                        },
-                                    ).build()
-                        }.build(),
-                )
+            val quic = quicServer("h3")
             val accepted = AtomicInt(0)
             val serving = kotlinx.coroutines.CoroutineScope(Dispatchers.Default + kotlinx.coroutines.SupervisorJob())
             serving.launch {
@@ -1298,6 +1303,47 @@ class ClientEchTest {
         }
 
     /**
+     * The engine's `connectTimeout` bounds the whole WebTransport setup: the records' resolution and every endpoint's
+     * connection share it. Two endpoints that never answer fail the session within about one connect timeout, with
+     * ConnectTimeoutException; before, each endpoint got a connect timeout of its own.
+     */
+    @Test fun negative_aWebTransportSetupHasOneConnectTimeout() =
+        h3Test {
+            val names = Names()
+            val (server, port) = echServer(EchServerKeys(listOf(keyA)), names, webTransport = true)
+            try {
+                val name = "_$port._https.server.test"
+                val records =
+                    listOf(
+                        record(name, "dead1.test", "h3", ech = listA.bytes, noDefaultAlpn = true),
+                        record(name, "dead2.test", "h3", ech = listA.bytes, noDefaultAlpn = true),
+                    )
+                testClient(Http3Discovery.Auto, engine = {
+                    // nothing answers QUIC at the endpoints' address
+                    resolverForTest =
+                        { h, p -> if (h.startsWith("dead")) listOf(TcpAddress(byteArrayOf(127, 0, 0, 2), p)) else loopback(h, p) }
+                    connectTimeout = 2.seconds
+                    network { httpsRecords = HttpsRecordsForTest { n -> if (n == name) records else emptyList() } }
+                }).use { c ->
+                    val m =
+                        kotlin.time.TimeSource.Monotonic
+                            .markNow()
+                    val e = assertFails { c.webTransport("https://server.test:$port/wt").close(0, "") }
+                    val took = m.elapsedNow()
+                    assertTrue(took < 3500.milliseconds, "the setup took $took, more than its one connect timeout")
+                    val timeout =
+                        generateSequence(
+                            e,
+                        ) { it.cause }.filterIsInstance<io.ktor.client.network.sockets.ConnectTimeoutException>().firstOrNull()
+                    assertNotNull(timeout, "$e")
+                }
+                assertTrue(names.all().isEmpty(), "the origin was not tried: ${names.all()}")
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    /**
      * A WebTransport session through the HTTPS records is one call to a listener: the resolution's DNS events and the
      * connection events of each endpoint it tries carry the same request. Before, the pool built a request of its own, and
      * a listener saw the session as two calls.
@@ -1306,6 +1352,9 @@ class ClientEchTest {
         h3Test {
             val names = Names()
             val (server, port) = echServer(null, names, webTransport = true)
+            // the endpoint's QUIC server offers no h3: its handshake fails at once (no_application_protocol), and the origin
+            // serves the session within what the connect timeout has left
+            val bad = quicServer("not-h3")
             try {
                 val name = "_$port._https.server.test"
                 val requests = kotlin.concurrent.atomics.AtomicReference(emptyList<Pair<String, io.ktor.client.request.HttpRequestData>>())
@@ -1332,18 +1381,23 @@ class ClientEchTest {
                             failure: ConnectFailure,
                         ) = seen("connectFailed", request)
                     }
+                val rec =
+                    SvcbRecord(
+                        1,
+                        "bad.test",
+                        kotlin.collections.listOf("h3"),
+                        true,
+                        bad.localAddress.port,
+                        emptyList(),
+                        emptyList(),
+                        300,
+                        name,
+                        null,
+                    )
                 testClient(Http3Discovery.Auto, engine = {
-                    // the endpoint's address answers nothing: its connection fails, and the origin serves the session
-                    resolverForTest = { h, p ->
-                        if (h == "bad.test") listOf(TcpAddress(byteArrayOf(127, 0, 0, 2), p)) else loopback(h, p)
-                    }
-                    connectTimeout = 2.seconds
-                    network {
-                        httpsRecords =
-                            HttpsRecordsForTest { n ->
-                                if (n == name) listOf(record(name, "bad.test", "h3", ech = null, noDefaultAlpn = true)) else emptyList()
-                            }
-                    }
+                    resolverForTest = loopback
+                    connectTimeout = 10.seconds
+                    network { httpsRecords = HttpsRecordsForTest { n -> if (n == name) listOf(rec) else emptyList() } }
                     observability { eventListener = listener }
                 }).use { c -> c.webTransport("https://server.test:$port/wt").close(0, "") }
                 val all = requests.load()
@@ -1352,6 +1406,7 @@ class ClientEchTest {
                 val first = all.first().second
                 assertTrue(all.all { it.second === first }, "one request: ${all.map { it.first }}")
             } finally {
+                bad.close()
                 server.stopSuspend(0, 0)
             }
         }
