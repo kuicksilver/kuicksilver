@@ -2199,6 +2199,10 @@ internal class KuicksilverEngine(
     ): HttpResponseData {
         val origin = originKey(data.url)
         val alt = "${t.host}:${t.port}"
+        // the connect timeout the handshake starts covers the SETTINGS wait of a WebSocket too
+        val deadline =
+            kotlin.time.TimeSource.Monotonic
+                .markNow() + data.connectTimeoutMillis(config).milliseconds
         val existing = h3.existing(t)
         val conn =
             existing ?: try {
@@ -2211,7 +2215,7 @@ internal class KuicksilverEngine(
                 throw EndpointUnreachable(e)
             }
         if (existing == null) altSvcLock.withLock { recordQuicWorking(network, origin, alt, conn) }
-        if (webSocket && peerAllowsExtendedConnect(conn) != true) {
+        if (webSocket && peerAllowsExtendedConnect(conn, -deadline.elapsedNow()) != true) {
             throw EndpointUnreachable(ExtendedConnectRefused(alt))
         }
         selected(
@@ -2234,9 +2238,30 @@ internal class KuicksilverEngine(
         }
     }
 
-    /** Whether the peer's SETTINGS on [conn] allow Extended CONNECT, waited for within the connect timeout; null: none came. */
-    private suspend fun peerAllowsExtendedConnect(conn: io.kuicksilver.http3.Http3Connection): Boolean? =
-        withTimeoutOrNull(config.connectTimeout) { conn.peerSettings.first { it != null } }?.enableConnectProtocol
+    /**
+     * Whether the peer's SETTINGS on [conn] allow Extended CONNECT, waited for within [left] (what the connect timeout has
+     * left) and while [conn] lives, as `H3Session.awaitPeerSettings` waits; null: none came, or the connection closed first.
+     */
+    private suspend fun peerAllowsExtendedConnect(
+        conn: io.kuicksilver.http3.Http3Connection,
+        left: kotlin.time.Duration,
+    ): Boolean? {
+        conn.peerSettings.value?.let { return it.enableConnectProtocol }
+        if (left <= kotlin.time.Duration.ZERO || conn.closed.isCompleted) return null
+        return withTimeoutOrNull(left) {
+            coroutineScope {
+                val settings = async { conn.peerSettings.first { it != null } }
+                try {
+                    select {
+                        settings.onAwait { it?.enableConnectProtocol }
+                        conn.closed.onAwait { null }
+                    }
+                } finally {
+                    settings.cancel()
+                }
+            }
+        }
+    }
 
     /**
      * The ALPN ids this request may use, for the SVCB ALPN sets (RFC 9460 section 7.1.2): a WebSocket's own TCP connection

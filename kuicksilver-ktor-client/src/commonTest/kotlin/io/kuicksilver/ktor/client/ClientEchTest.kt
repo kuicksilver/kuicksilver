@@ -940,6 +940,79 @@ class ClientEchTest {
         }
 
     /**
+     * RFC 9220 section 3: a WebSocket waits for the endpoint's SETTINGS only while its connection lives. One closed before
+     * SETTINGS came moves the WebSocket on at once (here to the origin), not after a further connect timeout; the wait
+     * stands within the connect timeout the handshake started.
+     */
+    @Test fun negative_anEndpointClosedBeforeSettingsIsLeftAtOnce() =
+        h3Test {
+            val names = Names()
+            val (server, port) = echServer(null, names, webSocket = true)
+            // QUIC with h3, but no HTTP/3: the connection closes after the handshake without SETTINGS
+            val quic =
+                io.kuicksilver.quic.QuicEndpoint.bind(
+                    InetSocketAddress("127.0.0.1", 0),
+                    io.kuicksilver.quic.QuicEndpointConfig
+                        .Builder()
+                        .apply {
+                            this.server =
+                                io.kuicksilver.quic.QuicServerConfig
+                                    .Builder(
+                                        io.kuicksilver.tls.tlsConfig(io.kuicksilver.tls.TlsRole.Server) {
+                                            alpn = kotlin.collections.listOf("h3")
+                                            identity = ClientFixtures.identity()
+                                        },
+                                    ).build()
+                        }.build(),
+                )
+            val accepted = AtomicInt(0)
+            val serving = kotlinx.coroutines.CoroutineScope(Dispatchers.Default + kotlinx.coroutines.SupervisorJob())
+            serving.launch {
+                while (true) {
+                    val conn = quic.accept()
+                    accepted.incrementAndFetch()
+                    launch {
+                        kotlinx.coroutines.delay(300.milliseconds)
+                        conn.close(0x100, "")
+                    }
+                }
+            }
+            try {
+                val name = "_$port._https.server.test"
+                val rec =
+                    SvcbRecord(
+                        1,
+                        "ep.test",
+                        kotlin.collections.listOf("h3"),
+                        true,
+                        quic.localAddress.port,
+                        emptyList(),
+                        emptyList(),
+                        300,
+                        name,
+                        null,
+                    )
+                testClient(Http3Discovery.Auto, engine = {
+                    resolverForTest = loopback
+                    connectTimeout = 8.seconds
+                    network { httpsRecords = HttpsRecordsForTest { n -> if (n == name) listOf(rec) else emptyList() } }
+                }, block = { install(io.ktor.client.plugins.websocket.WebSockets) }).use { c ->
+                    val m =
+                        kotlin.time.TimeSource.Monotonic
+                            .markNow()
+                    assertEquals(HttpProtocolVersion.HTTP_1_1, wsRoundTrip(c, "wss://server.test:$port/ws"))
+                    val took = m.elapsedNow()
+                    assertTrue(accepted.load() > 0, "the endpoint was not tried")
+                    assertTrue(took < 4.seconds, "the WebSocket waited for SETTINGS on a closed connection: $took")
+                }
+            } finally {
+                serving.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+                quic.close()
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    /**
      * BrokenAltSvc marks HTTP/3 broken only where TCP worked: an endpoint reached over QUIC alone (H3Only, or a
      * `no-default-alpn` record) that failed once, its name not resolving or its handshake failing, is tried again by the
      * next request, which goes through once it works. Before, the one failure marked it broken for 5 minutes (doubling up to
