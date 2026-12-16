@@ -25,6 +25,17 @@ class ClientConnectBudgetTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
     /**
+     * rv-plat12 m-D: an endpoint's attempt after another that spent a full ct gets ct less a few ms of overhead; that is
+     * not a capped budget (its timeout says something about the endpoint, which may be marked). Only one at least 50 ms
+     * short of ct is capped.
+     */
+    @Test fun negative_aFewMillisecondsShortOfCtIsNotCapped() {
+        assertTrue(!ConnectBudget.attempt(1.seconds, 990.milliseconds).capped, "10 ms short of ct")
+        assertTrue(!ConnectBudget.attempt(1.seconds, 1.seconds).capped, "a full ct")
+        assertTrue(ConnectBudget.attempt(1.seconds, 900.milliseconds).capped, "100 ms short of ct")
+    }
+
+    /**
      * rv-plat11 m-B: call A starts an HTTP/3 setup under a budget capped at 300 ms (an endpoint's attempt late in its
      * records phase), and call B, with its own 3 s, joins it. The handshake takes longer than 300 ms (a 200 ms round
      * trip), so A's setup times out; B then sets one up within its own budget instead of failing with A's timeout.

@@ -1796,6 +1796,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientConfigMa
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientConfigMappingTest.streamLimitsFitWebTransportOrAreKept
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientConfigMappingTest.tlsBlockReachesTheConnection
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientConnectBudgetTest.negative_aCallThatJoinsACappedSetupGetsItsOwnBudget
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientConnectBudgetTest.negative_aFewMillisecondsShortOfCtIsNotCapped
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientConnectBudgetTest.negative_aSessionThatWaitsForACappedExtraSetupGetsItsOwnBudget
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientConnectUdpProxyTest.aUrlTheProxyDoesNotApplyToGoesDirectly
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientConnectUdpProxyTest.credentialsGoToTheProxy

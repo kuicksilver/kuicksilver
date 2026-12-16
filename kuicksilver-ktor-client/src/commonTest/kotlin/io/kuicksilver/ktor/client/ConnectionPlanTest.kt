@@ -535,6 +535,8 @@ class ConnectionPlanTest {
                 Http3Discovery.Preferred,
                 listOf(Endpoint("dead.test", Ep.Dead), Endpoint("reject.test", Ep.RejectsThenDrops)),
                 listOf(Outcome.Served(null, viaRecord = false)),
+                // records 1 s late: reject.test gets the phase's last 0.5 s, a real cap (a few ms short of ct is none, m-D)
+                records = Records.Slow,
                 connectTimeout = 1500.milliseconds,
                 unmarked = listOf("reject.test"),
                 engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
@@ -551,6 +553,8 @@ class ConnectionPlanTest {
                     ),
                     // the first call without HTTP/3 (the kill switch): its TCP connection to the origin stays in the pool
                     listOf(Outcome.Served(HttpProtocolVersion.HTTP_2_0), Outcome.Served(HttpProtocolVersion.HTTP_2_0)),
+                    // records 1 s late, as r3_endpoint: a real cap
+                    records = Records.Slow,
                     connectTimeout = 1500.milliseconds,
                     before = { _, i -> if (i == 1) on.store(1) },
                     unmarked = listOf("reject.test"),

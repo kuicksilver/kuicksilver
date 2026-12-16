@@ -22,6 +22,7 @@ import io.kuicksilver.tls.tlsConfig
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.Source
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Connect timeout of a request: `HttpTimeout`'s, else the engine's; while a [ConnectBudget] runs for it
@@ -45,8 +46,9 @@ internal fun HttpRequestData.baseConnectTimeoutMillis(config: KuicksilverEngineC
  * another call joins), the SETTINGS wait and a WebTransport session's setup.
  *
  * [connectTimeout] is the call's ct. A phase with a deadline ends there; one without ([origin]) gives every wait a full
- * ct. [capped]: the budget was made shorter than ct (an endpoint's attempt late in the records phase), so a timeout
- * under it says nothing about the endpoint, which is not marked broken for it (RFC 7838 section 2.4).
+ * ct. [capped]: the budget was made shorter than ct by more than [CAP_SLACK] (an endpoint's attempt late in the records
+ * phase), so a timeout under it says nothing about the endpoint, which is not marked broken for it (a design rule of
+ * this project, after Chromium's: a mark says HTTP/3 failed where another path worked).
  */
 internal class ConnectBudget private constructor(
     val connectTimeout: kotlin.time.Duration,
@@ -66,6 +68,9 @@ internal class ConnectBudget private constructor(
     fun attempt(): ConnectBudget = attempt(connectTimeout, left())
 
     companion object {
+        /** How much shorter than ct a budget must be to be [capped]: less is the overhead between two attempts. */
+        val CAP_SLACK = 50.milliseconds
+
         /** An endpoint's attempt when [left] is what its phase has left: ct from now, or [left], [capped] when that is less. */
         fun attempt(
             connectTimeout: kotlin.time.Duration,
@@ -75,7 +80,8 @@ internal class ConnectBudget private constructor(
                 connectTimeout,
                 kotlin.time.TimeSource.Monotonic
                     .markNow() + minOf(connectTimeout, left),
-                capped = left < connectTimeout,
+                // a few ms short of ct is overhead (the previous endpoint spent its full ct), not a cap (rv-plat12 m-D)
+                capped = left < connectTimeout - CAP_SLACK,
             )
 
         /** The records phase: the resolution and every endpoint's attempt share twice the connect timeout. */
