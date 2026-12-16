@@ -559,6 +559,12 @@ grep -q '<a href="1.html">RFC 1 — Test</a>' "$rp/index.html" && grep -q 'blob/
   && grep -q '<table class="rfc-index sortable" data-filtered="rfc-index">' "$rp/index.html" && grep -q 'id="f-open"' "$rp/index.html" \
   && cmp -s "$tmp/rfc.json" "$rp/rfc-compliance.json" \
   && pass "rfc: the index lists migrated notes and links the others on GitHub; the JSON is published" || fail "rfc index"
+python3 -I -B -c 'import importlib.util, sys
+spec = importlib.util.spec_from_file_location("rb", sys.argv[1]); rb = importlib.util.module_from_spec(spec); spec.loader.exec_module(rb)
+order = ["§2", "§10.2", "§10.10", "§A", "§A.2, RFC 9000 §5", "§B.1", "threat model"]
+assert sorted(order[::-1], key=rb.clause_key) == order, sorted(order[::-1], key=rb.clause_key)
+assert rb.clause_key("§1.1") == "s001.001" and rb.clause_key("§A.2, RFC 9000 §5") == "tA.002"' tools/docs/rfc_blocks.py \
+  && pass "rfc: a clause sorts by its first section number, an appendix after the sections, by its own number" || fail "rfc clause_key"
 # level none (a statement of the RFC without a BCP 14 keyword): its row, its chip and its badge say "no keyword"
 python3 -I -B -c 'import json, sys; d = json.load(open(sys.argv[1])); r = dict(d["notes"][0]["requirements"][0], id="r-1-c", level="none", req="Users are free to.")
 d["notes"][0]["requirements"].append(r); d["notes"][0]["counts"]["done"] = 2; json.dump(d, open(sys.argv[2], "w"))' "$tmp/rfc.json" "$tmp/rfc-none.json"

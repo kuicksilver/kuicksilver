@@ -561,11 +561,15 @@ def _breakable(name):
 
 def clause_key(clause):
     """A sort key of a clause by its first section number, each part zero-padded (§2 before §10, §10.2 before §10.10);
-    an appendix or a threat model after the sections."""
-    m = re.search(r"§(\d+(?:\.\d+)*)", clause)
+    by its first § only: a clause that starts with an appendix (§A.2, RFC 9000 §5) sorts with the appendices, after the
+    sections; one with no § (a threat model) last."""
+    m = re.search(r"§\s*([A-Z](?:\.\d+)*|\d+(?:\.\d+)*)\b", clause)
     if not m:
         return "z" + clause
-    return "s" + ".".join(f"{int(x):03d}" for x in m.group(1).split("."))   # "s": compared as text, not as a number
+    head, *rest = m.group(1).split(".")
+    if head.isalpha():   # "t": after "s", before "z"
+        return "t" + head + "".join(f".{int(x):03d}" for x in rest)
+    return "s" + ".".join(f"{int(x):03d}" for x in [head] + rest)   # "s": compared as text, not as a number
 
 
 def _tools(counts_, total, levels=None, filter_name=None, expand=False):
