@@ -1,8 +1,8 @@
 diff --git a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/PacketBuilder.kt b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/PacketBuilder.kt
-index 1a49a7349..3a081c1c7 100644
+index 538363426..d9c1ace64 100644
 --- a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/PacketBuilder.kt
 +++ b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/PacketBuilder.kt
-@@ -138,7 +138,7 @@ internal class PacketBuilder(
+@@ -146,7 +146,7 @@ internal class PacketBuilder(
                  // 9.3: "it will not be able to send anything on the new path until the peer provides one"; section 8.2.2: "MUST respond"),
                  // decided before the queue is looked into
                  if (!c.cids.canRetireOneMore() || !c.cids.hasSparePeer()) {
@@ -10,18 +10,18 @@ index 1a49a7349..3a081c1c7 100644
 +                    target.responsesHeldInPoll = pollSeq
                      continue
                  }
-                 val i = c.paths.nextStrayResponseFor(target)
-@@ -149,7 +149,7 @@ internal class PacketBuilder(
-                     if (budget < 64) {
+                 var limit = minOf(out.segmentSize, target.mtu)
+@@ -156,7 +156,7 @@ internal class PacketBuilder(
                          // section 8.1: nothing more to this address before it sends more ("MUST NOT send more than three times"): the
-                         // responses wait for its next datagram (section 8.2.2: "MUST respond")
+                         // responses wait for its next datagram (section 8.2.2: "MUST respond"), also decided before the queue is
+                         // looked into
 -                        target.strayResponsesHeldInPoll = pollSeq
 +                        target.responsesHeldInPoll = pollSeq
                          continue
                      }
                      limit = minOf(limit.toLong(), budget).toInt()
-@@ -169,7 +169,7 @@ internal class PacketBuilder(
-                     }
+@@ -179,7 +179,7 @@ internal class PacketBuilder(
+                 }
                  if (pnExhausted) return exhausted(count)
                  if (n == 0) {
 -                    target.strayResponsesHeldInPoll = pollSeq // nothing could be built: the next poll tries again
@@ -30,10 +30,10 @@ index 1a49a7349..3a081c1c7 100644
                  }
                  out.setLength(count, n)
 diff --git a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/Paths.kt b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/Paths.kt
-index 1d626cd03..b955a122e 100644
+index bc7318583..5a5c223d8 100644
 --- a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/Paths.kt
 +++ b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/Paths.kt
-@@ -671,7 +671,7 @@ internal class Paths(
+@@ -673,7 +673,7 @@ internal class Paths(
      fun nextStrayPath(held: Long = -1L): Path? {
          for (k in 0 until all.size) {
              val p = all[k]

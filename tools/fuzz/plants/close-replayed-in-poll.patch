@@ -1,11 +1,12 @@
 diff --git a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/ConnectionCore.kt b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/ConnectionCore.kt
+index f2d6fa773..a7c8eddff 100644
 --- a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/ConnectionCore.kt
 +++ b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/ConnectionCore.kt
-@@ -1207,7 +1207,6 @@ public class ConnectionCore internal constructor(
+@@ -1223,7 +1223,6 @@ public class ConnectionCore internal constructor(
              // keys TLS installed just now replay the packets held for them, and one may carry the peer's CONNECTION_CLOSE:
              // "an endpoint in the draining state MUST NOT send any packets" (RFC 9000 section 10.2.2). The next poll frees the
              // keys, after the application side read the events of this one
 -            if (state == ConnectionState.Draining || state == ConnectionState.Closed) return 0
          }
-         val n = builder.poll(out, now)
+         val n = builder.poll(out, now, activeBlocked)
          settleRetired()
