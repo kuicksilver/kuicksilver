@@ -15,7 +15,9 @@ every note that has blocks (a migrated note):
             an **Open items.** paragraph that is not "None" needs a block whose open: is not none;
             a partial or open section's **Recorded status.** says its mark (🔶, ⬜), not ✅ alone;
   code      a code path is a tracked file, and its symbol (each part of `A.b`) a name in that file's code, not only in a
-            comment or a string; in Kotlin `A.b` is b declared after A (a member, an enum entry or an extension A.b);
+            comment or a string; in Kotlin `A.b` is b declared inside A's own body (a member, a constructor
+            property, an enum entry, a member of its companion, Companion for an unnamed companion object) or an
+            extension A.b, and `A.b.c` is c inside that b;
   test      a test item names an existing test or test class (resolved as tools/check/rfc-tests.py resolves a span), in
             one file: a name more than one file declares is qualified by its package (stream.StreamStateTest.*);
   mapping   every test the section's prose names (the rfc-tests mapping of that section) is listed in one of its blocks,
@@ -60,6 +62,74 @@ def strip_comments(path, raw):
     if path.endswith(HASH_COMMENTED):
         return HASH_COMMENTS.sub(" ", raw)
     return C_COMMENTS.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), raw)
+
+
+DECL = r"\b(?:class|object|interface|fun|val|var|typealias)\s+(?:<[^>]*>\s*)?"
+
+
+def decl_of(code, name, start, end):
+    """The end offsets of the declarations of name in code[start:end] (Companion: also an unnamed companion object)."""
+    pat = rf"{DECL}(?:[\w.]+\.)?{re.escape(name)}\b"
+    if name == "Companion":
+        pat += r"|\bcompanion\s+object\b(?![ \t]+[A-Za-z_])"
+    return [start + m.end() for m in re.finditer(pat, code[start:end])]
+
+
+def scope(code, at):
+    """(header, body) of the declaration ending at at: the constructor or parameter part up to its {, and the (start,
+    end) inside its braces (None without a body). The code has no comments or strings (ks.blank)."""
+    depth, j, n = 0, at, len(code)
+    while j < n:
+        c = code[j]
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+        elif depth == 0 and c == "{":
+            k, d = j + 1, 1
+            while k < n and d:
+                d += {"{": 1, "}": -1}.get(code[k], 0)
+                k += 1
+            return (at, j), (j + 1, k - 1)
+        elif depth == 0 and (c in "=;}" or (c == "\n" and not re.match(r"\s*(?:[:{,(]|where\b)", code[j + 1:])
+                                             and not re.search(r"[:,(]\s*$", code[at:j]))):
+            return (at, j), None
+        j += 1
+    return (at, n), None
+
+
+def top_level(code, body):
+    """The text of a body with what is nested in its braces and parentheses blanked (newlines kept): its own members."""
+    out, depth = [], 0
+    for c in code[body[0]:body[1]]:
+        if c in "{(":
+            depth += 1
+            out.append(c if depth == 1 else " ")
+            continue
+        if c in "})":
+            depth -= 1
+            out.append(c if depth == 0 else " ")
+            continue
+        out.append(c if depth == 0 or c == "\n" else " ")
+    return "".join(out)
+
+
+def declares(code, header, body, inner):
+    """Whether a declaration with that header and body has the member inner."""
+    if re.search(rf"\b(?:val|var)\s+{re.escape(inner)}\b", code[header[0]:header[1]]):
+        return True   # a constructor property
+    if body is None:
+        return False
+    own = top_level(code, body)
+    # a companion's member is the class's too (Outer.x for Outer.Companion.x)
+    for m in re.finditer(r"\bcompanion\s+object\b", own):
+        _, cbody = scope(code, body[0] + m.end())
+        if cbody and declares(code, (0, 0), cbody, inner):
+            return True
+    return bool(re.search(rf"{DECL}(?:[\w.<>?, ]+\.)?{re.escape(inner)}\b", own)
+                or (inner == "Companion" and re.search(r"\bcompanion\s+object\b(?![ \t]+[A-Za-z_])", own))
+                or re.search(rf"\bconst\s+val\s+{re.escape(inner)}\b", own)
+                or re.search(rf"(?:\A|[,;\n])\s*(?:@\w+(?:\([^)]*\))?\s*)*{re.escape(inner)}\s*(?:\(|,|;|\{{|$)", own, re.M))
 
 
 LABELS = {"client", "server", "and", "or", "the", "jvm", "native", "android", "ios", "linux", "macos", "windows", "also",
@@ -118,19 +188,27 @@ def main(argv):
         return set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", code_of(path)))
 
     def member_missing(path, sym):
-        """The first part of A.b.c that is not declared inside (after the declaration of) the part before it, or None."""
+        """The first part of A.b.c that is not declared inside the part before it, or None: b is a member of A's body
+        (or a property of its constructor), an enum entry of it, Companion its unnamed companion object, or an extension
+        A.b; the declaration of b is then looked for in A's body, and c in b's."""
         code, parts = code_of(path), sym.split(".")
+        regions = [(0, len(code))]   # where the declaration of the current part is looked for
         for outer, inner in zip(parts, parts[1:]):
-            at = re.search(rf"\b(?:class|object|interface|fun|val|var|typealias)\s+(?:<[^>]*>\s*)?{re.escape(outer)}\b", code)
-            if re.search(rf"\b(?:fun|val|var)\s+(?:<[^>]*>\s*)?{re.escape(outer)}(?:<[^>]*>)?\.{re.escape(inner)}\b", code):
-                continue   # an extension of outer
-            if not at:
+            if re.search(rf"\b(?:fun|val|var)\s+(?:<[^>]*>\s*)?(?:[\w.]+\.)?{re.escape(outer)}(?:<[^>]*>)?\??"
+                         rf"\.{re.escape(inner)}\b", code):
+                regions = [(0, len(code))]   # an extension of outer: its members are its type's, looked for anywhere
+                continue
+            found = []
+            for start, end in regions:
+                for at in decl_of(code, outer, start, end):
+                    header, body = scope(code, at)
+                    if declares(code, header, body, inner):
+                        found.append(body or header)   # inner's own declaration is there
+            if not found and not any(True for start, end in regions for at in decl_of(code, outer, start, end)):
                 return outer
-            rest = code[at.end():]
-            if not (re.search(rf"\b(?:class|object|interface|fun|val|var|typealias|const val)\s+(?:<[^>]*>\s*)?"
-                              rf"(?:[\w.<>?, ]+\.)?{re.escape(inner)}\b", rest)
-                    or re.search(rf"^\s*(?:@\w+(?:\([^)]*\))?\s*)*{re.escape(inner)}\s*(?:\(|,|;|\{{|$)", rest, re.M)):
-                return inner   # neither a member nor an enum entry of outer
+            if not found:
+                return inner   # neither a member nor an enum entry nor an extension of outer
+            regions = found
         return None
 
     secs_by_doc = {}

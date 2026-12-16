@@ -21,6 +21,32 @@ git -C "$r" init -q
 printf 'package x\n\nclass ATest {\n    @Test fun alpha() {}\n    @Test fun negative_beta() {}\n}\n' > "$r/$k/ATest.kt"
 printf 'package x\n\n/** Codec: see encode, which a later release adds. */\nclass Codec {\n    fun decode() { val n = "x".length }\n}\n' > "$r/$m/Codec.kt"
 printf '#define KSL_ABI_VERSION 3\n/* KSL_GONE: a later release */\nstatic const char *n = "KSL_NAME";\n' > "$r/$m/ksl.h"
+cat > "$r/$m/Shapes.kt" <<'KT'
+package x
+
+class Outer(val size: Int) {
+    companion object {
+        fun create(): Outer = Outer(1)
+        const val LIMIT = 3
+    }
+    inner class Part { fun go() {} }
+    fun run() { val local = 1 }
+}
+
+class Inner { fun leave() {} }
+
+enum class Color { RED, GREEN }
+
+enum class Level(val n: Int) { LOW(1), HIGH(2) { override fun toString() = "h" }; fun f() {} }
+
+enum class Mode {
+    FAST,
+    SLOW;
+}
+
+fun Outer.Companion.make(): Outer = create()
+val Outer.twice: Int get() = size * 2
+KT
 block() { # <status> <since> <code> <test> <open> [extra key line]
   printf '<a id="r-one"></a>\n```yaml rfc-req\nclause: §1.2\nlevel: MUST\nreq: The decoder refuses a frame it cannot read.\n'
   printf 'status: %s\n%ssince: %s\ncode:\n  - %s\ntests:\n  - %s\nopen: %s\n```\n' "$1" "${6:-}" "$2" "$3" "$4" "$5"
@@ -79,6 +105,16 @@ note ✅ "$(block done 0.3.0 "$m/Codec.kt:Codec.encode" ATest.alpha none)"; rege
 expect 1 "negative: a symbol only a comment of the file names" "Codec.kt has no encode (outside comments and strings)"
 note ✅ "$(block done 0.3.0 "$m/Codec.kt:Codec.decode.length" ATest.alpha none)"; regen
 expect 1 "negative: A.b where b is a word of the file but no member of A" "Codec.kt declares no length in Codec.decode"
+# A.b in Kotlin: a member inside A's own body (not a later class's, not a local of a member, not a nested class's)
+for sym in Outer.Companion.create Outer.create Outer.LIMIT Outer.size Outer.Part.go Color.RED Color.GREEN Mode.SLOW Level.HIGH Level.n \
+           Outer.Companion.make Outer.twice; do
+  note ✅ "$(block done 0.3.0 "$m/Shapes.kt:$sym" ATest.alpha none)"; regen
+  expect 0 "A.b: $sym is declared where it says" "0 finding(s)"
+done
+for bad in "Outer.leave:leave in Outer" "Outer.go:go in Outer" "Outer.local:local in Outer" "Color.FAST:FAST in Color"; do
+  note ✅ "$(block done 0.3.0 "$m/Shapes.kt:${bad%%:*}" ATest.alpha none)"; regen
+  expect 1 "negative: A.b: ${bad%%:*} is no member of its A" "Shapes.kt declares no ${bad#*:}"
+done
 note ✅ "$(block done 0.3.0 "$m/ksl.h:KSL_ABI_VERSION" ATest.alpha none)"; regen
 expect 0 "a C macro is a symbol of its header (# is no comment in C)" "0 finding(s)"
 note ✅ "$(block done 0.3.0 "$m/ksl.h:KSL_GONE" ATest.alpha none)"; regen
