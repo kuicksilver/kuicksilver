@@ -785,9 +785,10 @@ class MigrationBudgetTest {
     /**
      * The order of MigrationApiTest's six moves on loaded CI runners, with the default budget: about 50 ms of virtual time per move,
      * far above the budget (three paths at once while the old path carries traffic, a fourth after a quiet PTO, one per second
-     * after; RFC 9000 section 9.5: "addresses SHOULD only be changed infrequently"). The moves beyond it are refused whole while the budget is spent (section 9.3: "If the recipient permits the
-     * migration"; section 21.9): their challenges are not processed, and the move waits for the refill. Nothing closes, and with the
-     * owed PATH_RESPONSE no longer dropped, each move that gets a token validates.
+     * after; RFC 9000 section 9.5: "addresses SHOULD only be changed infrequently"). The moves beyond it are refused whole while
+     * the budget is spent (section 9.3: "If the recipient permits the migration"; section 21.9): their challenges are not
+     * processed, and the move waits for the refill. Nothing closes, and with the owed PATH_RESPONSE no longer dropped, each move
+     * that gets a token validates.
      */
     @Test fun backToBackMovesBeyondTheBudgetWaitForTheRefill() {
         val (p, c) = connected()
