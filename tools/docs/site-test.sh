@@ -11,6 +11,7 @@ py="${DOCS_PYTHON:-$HOME/.kuicksilver-tools/markdown-it/bin/python}"
 site=(env "$py" -I tools/docs/site.py)
 tmp="$(mktemp -d)"; [ -n "${SITE_TEST_KEEP:-}" ] && echo "site-test.sh: keeping $tmp" || trap 'rm -rf "$tmp"' EXIT
 fails=0
+had_cache=$([ -d tools/docs/__pycache__ ] && echo 1)   # this test writes none (python -B, dont_write_bytecode)
 pass() { echo "ok   $1"; }
 fail() { echo "FAIL $1${2:+: $2}"; fails=$((fails + 1)); }
 
@@ -522,7 +523,7 @@ cat > "$tmp/rfc.json" <<'EOF'
 EOF
 "${site[@]}" build --version 0.3.0 --ref v0.3.0 --api "$tmp/api" --guide "$repo/docs/guide" --out "$tmp/rfc" --rfc "$tmp/rfc.json" 2>/dev/null
 rp="$tmp/rfc/0.3.0/rfc"
-python3 -I -c '
+python3 -I -B -c '
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("s", sys.argv[1]); s = importlib.util.module_from_spec(spec); spec.loader.exec_module(s)
 t = s.rfc_targets(sys.argv[2]); assert t["1"] == [(["1"], "r-1-a"), (["1.1"], "r-1-b")], t
@@ -582,5 +583,6 @@ grep -q '<!--ksl:vlink:interop--><a class="vlink" href="../verify/interop.html">
 [ ! -e "$tmp/rfc-none/0.3.0/rfc" ] && grep -q 'blob/main/docs/spec/rfc-compliance.md">RFC compliance</a>' "$tmp/rfc-none/index.html" \
   && pass "negative_noRfcData: no RFC section, the landing page links the summary on GitHub" || fail "negative_noRfcData"
 
+if [ -n "$had_cache" ] || [ ! -d tools/docs/__pycache__ ]; then pass "no __pycache__ written into tools/docs"; else fail "__pycache__ in tools/docs"; fi
 [ "$fails" -eq 0 ] && { echo "site-test.sh: all passed"; exit 0; }
 echo "site-test.sh: $fails failed"; exit 1
