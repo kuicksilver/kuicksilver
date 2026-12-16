@@ -391,6 +391,29 @@ class ConnectionPlanTest {
                 within = listOf(3600.milliseconds),
             ),
             Row(
+                "P2 Preferred, a dead endpoint then a live one: the first gets one connect timeout, not the phase's two (rv-plat10 MAJOR-D)",
+                Http3Discovery.Preferred,
+                listOf(Endpoint("ep1.test", Ep.Dead), Endpoint("ep2.test", Ep.Live)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = true)),
+                connectTimeout = 1500.milliseconds,
+                // 1.5 s for the first endpoint, then the second serves; given the phase's 3 s, the first leaves none for it
+                within = listOf(2500.milliseconds),
+            ),
+            Row(
+                "T2 WebTransport, records 1 s late, two dead endpoints, a 200 ms round trip: the origin's handshake gets a full connect timeout (rv-plat10 MAJOR-D)",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep1.test", Ep.Dead), Endpoint("ep2.test", Ep.Dead)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0)),
+                call = Call.WebTransport,
+                records = Records.Slow,
+                connectTimeout = 1500.milliseconds,
+                receiveDelay = 200.milliseconds,
+                // the phase's 3 s, then the origin's handshake and CONNECT over 200 ms round trips (4.7 s seen); given
+                // what the phase left, 1 ms, the handshake fails
+                atLeast = 2800.milliseconds,
+                within = listOf(6.seconds),
+            ),
+            Row(
                 "T2 WebTransport, records 1 s late, two dead endpoints: the second gets what is left, the origin a full one (rv-plat10 MAJOR-D)",
                 Http3Discovery.Auto,
                 listOf(Endpoint("ep1.test", Ep.Dead), Endpoint("ep2.test", Ep.Dead)),
