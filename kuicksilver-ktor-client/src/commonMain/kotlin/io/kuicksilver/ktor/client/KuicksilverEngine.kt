@@ -2185,6 +2185,8 @@ internal class KuicksilverEngine(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
+                // the server's refusal of this client's credentials is the call's answer, as over TCP (openOrUnreachable)
+                if (e.isCredentialRefusal()) throw e
                 throw EndpointUnreachable(e)
             }
         if (existing == null) altSvcLock.withLock { recordQuicWorking(network, origin, alt, conn) }

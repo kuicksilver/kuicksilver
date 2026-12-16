@@ -69,6 +69,7 @@ import io.kuicksilver.ktor.client.h1.ExpectationFailedKey
 import io.kuicksilver.ktor.client.h1.ORDERLY_CLOSE_TIMEOUT
 import io.kuicksilver.ktor.client.h1.WebSocketConnecting
 import io.kuicksilver.ktor.client.h1.expectsContinue
+import io.kuicksilver.ktor.client.h1.isCredentialRefusal
 import io.kuicksilver.ktor.client.h1.toMillisOrMax
 import io.kuicksilver.ktor.client.isIdempotent
 import io.kuicksilver.ktor.client.isTransientRefusal
@@ -1165,6 +1166,9 @@ internal class H3Pool(
                     } catch (x: CancellationException) {
                         throw x
                     } catch (x: Throwable) {
+                        // the server's refusal of this client's credentials is the session's answer, as on the request path
+                        // (KuicksilverEngine.openOrUnreachable): every server of the origin would refuse it again
+                        if (x.isCredentialRefusal()) throw x
                         throw unreachable?.invoke(x) ?: x
                     }
                 val session =
