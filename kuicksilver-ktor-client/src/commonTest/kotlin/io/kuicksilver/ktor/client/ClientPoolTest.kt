@@ -274,8 +274,9 @@ class ClientPoolTest {
 
     /**
      * An [AltSvcStore] that keeps throwing while the network is recorded fails no request: `Auto` goes over TCP without
-     * Alt-Svc (none used, none learned) until the store works, with one warning; `H3Only`, which reads no Alt-Svc, goes on
-     * over HTTP/3 (before, it failed).
+     * Alt-Svc (none used, none learned) until the store works, with one warning; `H3Only`, `Preferred` and the hosts in
+     * `http3 { hints }`, which read no Alt-Svc, go on over HTTP/3 (before, H3Only failed, and Preferred and the hints went
+     * over TCP).
      */
     @Test fun negative_aStoreThatKeepsThrowingSendsAutoOverTcp() =
         clientTest {
@@ -328,15 +329,27 @@ class ClientPoolTest {
                 }
                 assertEquals(1, warned.load(), lastWarning.load())
                 assertTrue("without Alt-Svc (over TCP" in lastWarning.load(), lastWarning.load())
-                assertTrue("H3Only request and a WebTransport session go on" in lastWarning.load(), lastWarning.load())
-                testClient(Http3Discovery.H3Only, engine = {
-                    network { networkId = { "wifi" } }
-                    http3 { altSvcStore = store }
-                }).use { c ->
-                    val r = c.get(url)
-                    assertEquals("ok", r.bodyAsText())
-                    assertEquals(HttpProtocolVersion.HTTP_3_0, r.version)
-                    assertEquals(emptyList(), inner.get(AltSvcStore.originOf(io.ktor.http.Url(url))), "no Alt-Svc learned")
+                assertTrue(
+                    "H3Only, Preferred and hinted requests and a WebTransport session go on" in lastWarning.load(),
+                    lastWarning.load(),
+                )
+                val modes: List<Pair<Http3Discovery, KuicksilverEngineConfig.() -> Unit>> =
+                    listOf(
+                        Http3Discovery.H3Only to {},
+                        Http3Discovery.Preferred to {},
+                        Http3Discovery.Auto to { http3 { hints = setOf(HostPort("127.0.0.1", port)) } },
+                    )
+                for ((mode, more) in modes) {
+                    testClient(mode, engine = {
+                        network { networkId = { "wifi" } }
+                        http3 { altSvcStore = store }
+                        more()
+                    }).use { c ->
+                        val r = c.get(url)
+                        assertEquals("ok", r.bodyAsText())
+                        assertEquals(HttpProtocolVersion.HTTP_3_0, r.version, "$mode")
+                        assertEquals(emptyList(), inner.get(AltSvcStore.originOf(io.ktor.http.Url(url))), "no Alt-Svc learned")
+                    }
                 }
             } finally {
                 server.stop(100, 500)

@@ -991,9 +991,9 @@ internal class KuicksilverEngine(
      * `Auto` request through the origin's HTTPS records (over TCP alone too) go on its result (one reading of the network per
      * request, taken before the proxy lookup: a change during the rest of the request is the next request's): a throwing
      * `networkId` fails them (the records must not be the old network's, RFC 9460 section 12); a store that is behind
-     * ([AltSvcStoreBehindException]) sends an `Auto` or `Preferred` request on without Alt-Svc
-     * ([ProtocolReason.AltSvcStoreFailed]): `Auto` through the origin's HTTPS records when they are looked up, else over
-     * TCP; an `H3Only` request and a WebTransport session, which read no Alt-Svc, go on over HTTP/3. With the networks
+     * ([AltSvcStoreBehindException]) sends an `Auto` request on without Alt-Svc ([ProtocolReason.AltSvcStoreFailed]):
+     * through the origin's HTTPS records when they are looked up, else over TCP; `H3Only`, `Preferred` and hinted requests
+     * and a WebTransport session, which read no Alt-Svc, go on as usual. With the networks
      * `http3 { migration }`
      * follows, the first request waits for the first network at most [FIRST_NETWORK_WAIT] after the engine started, as
      * every HTTP/3 request does.
@@ -1009,8 +1009,8 @@ internal class KuicksilverEngine(
                     LogLevel.Warn,
                     if (e is AltSvcStoreBehindException) {
                         "the network could not be checked: the Alt-Svc store threw while it was recorded; requests go on " +
-                            "without Alt-Svc (over TCP, or to the endpoints of HTTPS records) until it works (an H3Only request " +
-                            "and a WebTransport session go on over HTTP/3); reported at most once per 5 minutes"
+                            "without Alt-Svc (over TCP, or to the endpoints of HTTPS records) until it works (H3Only, Preferred " +
+                            "and hinted requests and a WebTransport session go on over HTTP/3); reported at most once per 5 minutes"
                     } else {
                         "the network could not be checked: networkId threw; a request over TCP goes on, one over HTTP/3 or " +
                             "through HTTPS records fails; reported at most once per 5 minutes"

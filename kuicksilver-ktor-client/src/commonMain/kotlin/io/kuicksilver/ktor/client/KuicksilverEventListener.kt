@@ -254,8 +254,9 @@ public enum class ProtocolReason {
 
     /**
      * The application's `AltSvcStore` threw while the engine recorded the network: Alt-Svc is neither used nor learned until
-     * the store takes the network (RFC 7838 section 2.2), so the request goes to the origin over TCP (HTTP/1.1 or HTTP/2),
-     * or, in `Auto` with HTTPS records, to their endpoints first.
+     * the store takes the network (RFC 7838 section 2.2), so an `Auto` request goes to the origin over TCP (HTTP/1.1 or
+     * HTTP/2), or, with HTTPS records, to their endpoints first. `H3Only`, `Preferred` and hinted requests read no
+     * Alt-Svc and go on as usual.
      */
     AltSvcStoreFailed,
 }
