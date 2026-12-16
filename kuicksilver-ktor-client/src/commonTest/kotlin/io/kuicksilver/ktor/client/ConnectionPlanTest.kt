@@ -279,11 +279,11 @@ class ConnectionPlanTest {
                 "P2 Preferred, dead QUIC-only endpoint, 3 calls (rv-plat9 probe)",
                 Http3Discovery.Preferred,
                 listOf(Endpoint("ep.test", Ep.Dead)),
-                // the race to the origin (P1), on a network where QUIC was never seen working: either side may win
-                listOf(Outcome.Served(null, viaRecord = false)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = false)),
                 calls = 3,
                 within = listOf(null, 1500.milliseconds),
                 marked = mapOf("ep.test" to 0),
+                engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
             ),
             Row(
                 "P2 hints, dead QUIC-only endpoint, 3 calls (rv-plat9 probe)",
@@ -328,6 +328,8 @@ class ConnectionPlanTest {
                 listOf(Endpoint("ep.test", Ep.Refuses)),
                 listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = false)),
                 unmarked = listOf("ep.test"),
+                // QUIC is never confirmed here: without a head start the race to the origin is TCP's or HTTP/3's
+                engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
             ),
             Row(
                 "W2 H3Only WebSocket, SETTINGS without Extended CONNECT, then the next endpoint: no mark (rv-plat10 m-A)",
@@ -365,11 +367,11 @@ class ConnectionPlanTest {
                 "P2 Preferred, three dead QUIC-only endpoints: the origin after 2 x connectTimeout (rv-plat10 d)",
                 Http3Discovery.Preferred,
                 listOf(Endpoint("ep1.test", Ep.Dead), Endpoint("ep2.test", Ep.Dead), Endpoint("ep3.test", Ep.Dead)),
-                // the race to the origin (P1), on a network where QUIC was never seen working: either side may win
-                listOf(Outcome.Served(null, viaRecord = false)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = false)),
                 connectTimeout = 1500.milliseconds,
                 atLeast = 2800.milliseconds,
                 within = listOf(4200.milliseconds),
+                engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
             ),
             Row(
                 "H3 H3Only, reliant, three dead endpoints: the call fails after 2 x connectTimeout (rv-plat10 d)",
@@ -385,13 +387,13 @@ class ConnectionPlanTest {
                 "P2 Preferred, records 1 s late, two dead endpoints: the second gets what is left, then the origin (rv-plat10 d)",
                 Http3Discovery.Preferred,
                 listOf(Endpoint("ep1.test", Ep.Dead), Endpoint("ep2.test", Ep.Dead)),
-                // the race to the origin (P1), on a network where QUIC was never seen working: either side may win
-                listOf(Outcome.Served(null, viaRecord = false)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = false)),
                 records = Records.Slow,
                 connectTimeout = 1500.milliseconds,
                 // 1 s resolution, 1.5 s for the first endpoint, the 0.5 s left for the second: 3.0 s, not 4.0 s
                 atLeast = 2800.milliseconds,
                 within = listOf(3600.milliseconds),
+                engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
             ),
             Row(
                 "P2 Preferred, a dead endpoint then a live one: the first gets one connect timeout, not the phase's two (rv-plat10 MAJOR-D)",
@@ -483,12 +485,12 @@ class ConnectionPlanTest {
                 "R1 a lookup that never answers, not protected: the origin within its connect timeout",
                 Http3Discovery.Preferred,
                 emptyList(),
-                // the race to the origin (P1), on a network where QUIC was never seen working: either side may win
-                listOf(Outcome.Served(null, viaRecord = false)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = false)),
                 records = Records.Stall,
                 connectTimeout = 2.seconds,
                 // the resolution waits up to the connect timeout (ECH from the records), then the origin
                 within = listOf(4500.milliseconds),
+                engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
             ),
             Row(
                 "R2 a protected lookup that fails abandons the call",
