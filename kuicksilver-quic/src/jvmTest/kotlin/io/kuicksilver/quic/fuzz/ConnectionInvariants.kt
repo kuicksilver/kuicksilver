@@ -22,6 +22,7 @@ import io.kuicksilver.quic.VersionProfile
 import io.kuicksilver.quic.core.Path
 import io.kuicksilver.quic.core.hasDcidForTest
 import io.kuicksilver.quic.core.idleDeadline
+import io.kuicksilver.quic.recovery.SpaceId
 import io.kuicksilver.quic.wire.FrameDecoder
 import io.kuicksilver.quic.wire.PacketHeaderCodec
 import io.kuicksilver.quic.wire.PacketHeaderView
@@ -900,8 +901,8 @@ internal class ConnectionInvariants(
      * ours for a spare ID and room to retire it, and either for anti-amplification budget (section 8.1: under 64 bytes left).
      * Judged when the connection sends 1-RTT, is not closing and is not past its idle deadline, and for other paths than the active
      * one when the poll left room in its batch. The active path's own responses ride its regular datagrams: they may stay only when
-     * that poll sent a whole send quantum and took some of them, the path waits for a peer ID, or its budget is under 64 bytes; a
-     * full congestion window holds none of them.
+     * that poll sent a whole send quantum and the datagrams it built on the path were full of them (none when the quantum went to
+     * other paths), the path waits for a peer ID, or its budget is under 64 bytes; a full congestion window holds none of them.
      */
     private fun responseRules(
         side: Int,
@@ -916,9 +917,9 @@ internal class ConnectionInvariants(
         if (c.idleDeadline() <= net.now) return
         val a = c.paths.active
         // the active path's own responses go in its regular datagrams, ahead of everything else and of the window check: they may
-        // stay only past one send quantum (the one limit congestion control puts on those datagrams), and then only when that poll
-        // took some of them, as every datagram it built on the path carries what fits; never because the window is full, nor
-        // because a batch filled with datagrams that together stayed below the quantum and so had room for them
+        // stay only past one send quantum (the one limit congestion control puts on those datagrams), and then only as many as the
+        // datagrams that poll built on the path had no room for; never because the window is full, nor because a batch filled
+        // with datagrams that together stayed below the quantum and so had room for them
         if (a.ownResponses > 0 && (a.amplification.validated || a.amplification.budget() >= 64) && !a.waitsForPeerCid) {
             val bytes = net.lastPollBytes[c] ?: 0
             if (bytes < c.cc.sendQuantum) {
@@ -927,12 +928,25 @@ internal class ConnectionInvariants(
                         "below its send quantum of ${c.cc.sendQuantum} (RFC 9000 section 8.2.2)",
                 )
             }
+            // a poll whose quantum went to other paths' datagrams built none on this one, and its responses wait for the next; each
+            // regular datagram it did build there took what fitted of them: about 127 in 1200 bytes, here counted from the
+            // datagram's size less the most a header (20-byte ID, 4-byte packet number, tag), an ACK frame and a PATH_CHALLENGE
+            // take, once the connection is confirmed and no packet of another space can share the datagram
             val (path, before) = net.lastPollActiveOwed[c] ?: (null to 0)
-            if (path === a && a.ownResponses >= before) {
-                fail(
-                    "${name(side)} kept ${a.ownResponses} PATH_RESPONSEs on its active path after a poll of its whole send quantum " +
-                        "that took none of the $before owed (RFC 9000 section 8.2.2)",
-                )
+            val sizes = net.lastPollToActive[c].orEmpty()
+            if (path === a && st == ConnectionState.Confirmed && sizes.isNotEmpty()) {
+                val ack =
+                    c.loss
+                        .space(SpaceId.Application)
+                        .ack
+                        .ackOverhead(net.now, c.config.ackDelayExponent)
+                val room = sizes.sumOf { maxOf(0, (it - 1 - 20 - 4 - 16 - ack - 9) / 9) }
+                if (a.ownResponses > before - room) {
+                    fail(
+                        "${name(side)} kept ${a.ownResponses} PATH_RESPONSEs on its active path after a poll of its whole send " +
+                            "quantum whose ${sizes.size} datagrams there had room for $room of the $before owed (RFC 9000 section 8.2.2)",
+                    )
+                }
             }
         }
         if (n >= EndpointNet.BATCH) return

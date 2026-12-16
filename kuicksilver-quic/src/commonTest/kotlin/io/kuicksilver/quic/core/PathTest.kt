@@ -14,6 +14,7 @@ import io.kuicksilver.quic.ConnectionCore
 import io.kuicksilver.quic.ConnectionEvent
 import io.kuicksilver.quic.CoreFixtures
 import io.kuicksilver.quic.NewReno
+import io.kuicksilver.quic.PacketBatch
 import io.kuicksilver.quic.PathChangeReason
 import io.kuicksilver.quic.PathId
 import io.kuicksilver.quic.PathState
@@ -4297,6 +4298,64 @@ class PathTest {
             assertTrue(s.streams.hasStreamData(), "the transfer goes on")
             assertEquals(sent + 1, s.pathResponsesSentForTest, "answered at once")
             assertEquals(0, s.paths.responses)
+        }
+    }
+
+    /**
+     * Section 8.2.2's "unless constrained by congestion control": a BBR server's send quantum (max(pacing rate / 1000, 2 x MSS),
+     * 3324 bytes here) taken by the responses three other paths owe, one datagram each, leaves the main loop no room, so the
+     * response the active path owes waits for the next poll, which sends it in its first datagram (the invariants' F10 excuses
+     * such a poll only when it built no datagram on the active path). With CUBIC's 12000-byte quantum the same poll sends it.
+     */
+    @Test fun negative_aBbrSendQuantumTakenByOtherPathsLeavesTheActiveResponseForTheNextPoll() {
+        for (bbr in listOf(true, false)) {
+            val p = if (bbr) EndpointPair(serverQuic = quicConfig { congestionController = { Bbr() } }) else EndpointPair()
+            p.use { _ ->
+                val c = p.connect()
+                assertTrue(p.confirmed(c))
+                repeat(5) { p.step() }
+                val s = p.server.connections().single()
+                val a = s.paths.active
+                for (i in 0 until 3) {
+                    val q =
+                        assertNotNull(
+                            s.paths.add(
+                                a.socket,
+                                InetSocketAddress("10.0.7.${i + 1}", 47000 + i),
+                                s.config.congestionController(),
+                                s.config.newPathInitialRtt,
+                                evict = false,
+                            ),
+                        )
+                    q.local = a.local
+                    q.state = PathState.Validated
+                    q.validatedAt = s.now
+                    q.lastReceivedAt = s.now
+                    q.amplification.validated = true
+                    s.paths.queueResponse(0x7700L + i, q)
+                }
+                s.paths.queueResponse(0x7710L, a)
+                val out = PacketBatch(16)
+                try {
+                    val n = s.poll(out, s.now)
+                    val bytes = (0 until n).sumOf { out.length(it) }
+                    val toActive = (0 until n).count { out.address(it) == a.remote }
+                    if (bbr) {
+                        assertTrue(bytes >= s.cc.sendQuantum, "bbr: $bytes bytes, quantum ${s.cc.sendQuantum}")
+                        assertEquals(0, toActive, "bbr: no datagram on the active path")
+                        assertEquals(1, a.ownResponses, "bbr: the response waits")
+                        out.clear()
+                        val m = s.poll(out, s.now)
+                        assertTrue(m > 0 && out.address(0) == a.remote, "bbr: the next poll sends it first")
+                    } else {
+                        assertTrue(toActive > 0, "cubic: a datagram on the active path")
+                    }
+                    assertEquals(0, a.ownResponses, "bbr=$bbr: answered")
+                    assertEquals(0, s.paths.responses)
+                } finally {
+                    out.close()
+                }
+            }
         }
     }
 }

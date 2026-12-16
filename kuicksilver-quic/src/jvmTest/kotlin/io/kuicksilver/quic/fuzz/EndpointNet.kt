@@ -180,6 +180,9 @@ internal class EndpointNet(
     private val serverCores = ArrayList<ConnectionCore>()
     var onServerCreated: (ConnectionCore) -> Unit = {}
 
+    /** Runs before each poll of a connection of a side (0 the client, 1 the server); the invariants' controls set it. */
+    var beforePoll: (side: Int, c: ConnectionCore) -> Unit = { _, _ -> }
+
     val toServer = ArrayDeque<Flight>()
     val toClient = ArrayDeque<Flight>()
 
@@ -324,6 +327,12 @@ internal class EndpointNet(
     /** The responses owed on the active path when that poll began, and that path (F10: a poll that sent its quantum took some). */
     val lastPollActiveOwed = java.util.IdentityHashMap<ConnectionCore, Pair<io.kuicksilver.quic.core.Path, Int>>()
 
+    /**
+     * That poll's datagrams to the active path, from its own address, but for DPLPMTUD probes, the largest datagrams of the poll
+     * to the path being taken for them (F10: each regular one carries what fits of the path's own responses).
+     */
+    val lastPollToActive = java.util.IdentityHashMap<ConnectionCore, List<Int>>()
+
     /** The preferred-address socket goes down (the endpoint runtime's `dropPreferred`). */
     fun preferredDown() {
         for (c in server.connections().toList()) c.preferredSocketDown()
@@ -425,6 +434,7 @@ internal class EndpointNet(
         side: Int,
         c: ConnectionCore,
     ) {
+        beforePoll(side, c)
         var rounds = 0
         while (pollOnce(side, c) == 0 && timedThisStep[c] == c.bytesReceived && c.state != ConnectionState.Closed &&
             c.nextTimeoutOrNever() <= now
@@ -445,10 +455,18 @@ internal class EndpointNet(
         c: ConnectionCore,
     ): Int {
         batch.clear()
-        lastPollActiveOwed[c] = c.paths.active to c.paths.active.ownResponses
+        val a = c.paths.active
+        val probes = c.pmtudProbesSentForTest
+        lastPollActiveOwed[c] = a to a.ownResponses
         val n = c.poll(batch, now)
         lastPollCount[c] = n
         lastPollBytes[c] = (0 until n).sumOf { batch.length(it) }
+        lastPollToActive[c] =
+            (0 until n)
+                .filter { batch.address(it) == a.remote && batch.path(it) == a.socket && batch.localAddress(it) == a.local }
+                .map { batch.length(it) }
+                .sortedDescending()
+                .drop(c.pmtudProbesSentForTest - probes)
         if (n > 0) observer.polled(side, c)
         for (i in 0 until n) {
             val bytes = batch.buffer(i).toByteArray(batch.length(i))
@@ -532,6 +550,7 @@ internal class EndpointNet(
         lastPollCount.clear()
         lastPollBytes.clear()
         lastPollActiveOwed.clear()
+        lastPollToActive.clear()
         for (ep in arrayOf(clientEp, server)) {
             for (c in ep.connections().toList()) {
                 if (c.nextTimeoutOrNever() <= now) {
