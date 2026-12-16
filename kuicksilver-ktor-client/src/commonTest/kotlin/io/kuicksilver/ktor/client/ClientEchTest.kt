@@ -939,6 +939,64 @@ class ClientEchTest {
         }
 
     /**
+     * BrokenAltSvc marks HTTP/3 broken only where TCP worked: an endpoint reached over QUIC alone (H3Only, or a
+     * `no-default-alpn` record) that failed once, its name not resolving or its handshake failing, is tried again by the
+     * next request, which goes through once it works. Before, the one failure marked it broken for 5 minutes (doubling up to
+     * 2 days), and every request to the ECH-reliant origin failed at once with "is marked broken", no ClientHello sent.
+     */
+    @Test fun negative_oneFailureOfAQuicOnlyEndpointBlocksNoLaterRequest() =
+        h3Test {
+            val names = Names()
+            val (server, port) = echServer(EchServerKeys(listOf(keyA)), names, webTransport = true)
+            try {
+                val name = "_$port._https.server.test"
+                val rec = record(name, "ep.test", "h3", ech = listA.bytes, noDefaultAlpn = true)
+                val cases: List<Triple<String, Http3Discovery, (Int, Int) -> List<TcpAddress>>> =
+                    listOf(
+                        Triple("H3Only, no answer", Http3Discovery.H3Only, { n, p -> if (n == 1) emptyList() else loopback4(p) }),
+                        Triple("Auto, no answer", Http3Discovery.Auto, { n, p -> if (n == 1) emptyList() else loopback4(p) }),
+                        // an address no server answers QUIC on: the connection fails within the connect timeout
+                        Triple("H3Only, no handshake", Http3Discovery.H3Only, { n, p ->
+                            if (n == 1) listOf(TcpAddress(byteArrayOf(127, 0, 0, 2), p)) else loopback4(p)
+                        }),
+                    )
+                for ((case, mode, answer) in cases) {
+                    val lookups = AtomicInt(0)
+                    testClient(mode, engine = {
+                        resolverForTest = { h, p -> if (h == "ep.test") answer(lookups.incrementAndFetch(), p) else loopback(h, p) }
+                        connectTimeout = 3.seconds
+                        network { httpsRecords = HttpsRecordsForTest { n -> if (n == name) listOf(rec) else emptyList() } }
+                    }).use { c ->
+                        val e = assertFailsWith<kotlinx.io.IOException>(case) { c.get("https://server.test:$port/") }
+                        assertTrue("RFC 9848 section 5.1" in e.message.orEmpty(), "$case: ${e.message}")
+                        repeat(2) {
+                            val r = c.get("https://server.test:$port/")
+                            assertEquals("ok", r.bodyAsText(), case)
+                            assertEquals(HttpProtocolVersion.HTTP_3_0, r.version, case)
+                        }
+                    }
+                    assertEquals(listOf<String?>("server.test"), names.all().distinct(), case)
+                    names.clear()
+                }
+                // WebTransport: a session after a failed one, and a request after both
+                val lookups = AtomicInt(0)
+                testClient(Http3Discovery.H3Only, engine = {
+                    resolverForTest = { h, p -> if (h == "ep.test" && lookups.incrementAndFetch() == 1) emptyList() else loopback(h, p) }
+                    connectTimeout = 3.seconds
+                    network { httpsRecords = HttpsRecordsForTest { n -> if (n == name) listOf(rec) else emptyList() } }
+                }).use { c ->
+                    assertFailsWith<kotlinx.io.IOException> { c.webTransport("https://server.test:$port/wt") }
+                    c.webTransport("https://server.test:$port/wt").close(0, "")
+                    assertEquals(HttpProtocolVersion.HTTP_3_0, c.get("https://server.test:$port/").version)
+                }
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    private fun loopback4(port: Int) = listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), port))
+
+    /**
      * RFC 9848 sections 5.1 and 5.3 in the modes that connect to the origin at once: `Preferred`, `http3 { hints }` and
      * `H3Only` resolve the origin's HTTPS records before any ClientHello, as `Auto` does, and an SVCB-reliant request
      * (every endpoint has `ech`) never reaches the origin without ECH. Before, these modes asked for no records and sent

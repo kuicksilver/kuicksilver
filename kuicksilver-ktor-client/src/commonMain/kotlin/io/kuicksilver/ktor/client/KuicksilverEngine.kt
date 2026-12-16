@@ -1932,7 +1932,13 @@ internal class KuicksilverEngine(
         var misdirected = false
         var lastFailure: Throwable? = null
         var tried = 0
-        for (a in attempts) {
+        // with no other way to the service (QUIC alone, or SVCB-reliant: RFC 9848 section 5.1), an endpoint over QUIC alone
+        // that is marked broken is tried last rather than skipped: a mark says another path worked (BrokenAltSvc), and
+        // here there is none; with one, it is skipped as an alternative (RFC 7838 section 2.4)
+        val noOtherPath = !tcp || echReliant
+        val queue = ArrayDeque(attempts.map { it to false })
+        while (queue.isNotEmpty()) {
+            val (a, last) = queue.removeFirst()
             if (misdirected && a.altSvc) continue
             val tcpKey = if (a.tcpToOrigin) "" else a.tcp?.let { "${it.host}:${it.port}" }
             val tcpDns =
@@ -1950,6 +1956,12 @@ internal class KuicksilverEngine(
                     // to learn it (h3Alone)
                     ?.takeIf { !webSocket || tcpDns == null || h3.canConnectProtocol(it) }
             if (h3t == null && tcpDns == null) continue
+            if (h3t != null && tcpDns == null && !last && h3.existing(h3t) == null &&
+                altSvcLock.withLock { brokenAltSvc.brokenReason(originKey(url), "${h3t.host}:${h3t.port}") } != null
+            ) {
+                if (noOtherPath) queue.addLast(a to true)
+                continue
+            }
             if (h3t != null) triedQuic += "${h3t.host}:${h3t.port}"
             if (tcpDns != null) triedTcp += tcpKey!!
             tried++
@@ -2146,7 +2158,9 @@ internal class KuicksilverEngine(
      * An endpoint of the origin's HTTPS records over QUIC alone (`no-default-alpn`, RFC 9460 section 7.1.2, or a request
      * with no TCP: H3Only): HTTP/3 there, on the pooled connection first. A connection that fails, a WebSocket's endpoint
      * whose SETTINGS do not allow Extended CONNECT (RFC 9220 section 3), or a request that HTTP/3 never sent, is
-     * [EndpointUnreachable], as is a broken mark: the next endpoint is tried.
+     * [EndpointUnreachable]: the next endpoint is tried. No broken mark is set: a mark says HTTP/3 failed where TCP worked
+     * (BrokenAltSvc), and here no TCP was tried; [autoWithRecords] reads the marks (a marked endpoint is skipped, or tried
+     * last when there is no other path).
      */
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
     private suspend fun h3Alone(
@@ -2161,8 +2175,6 @@ internal class KuicksilverEngine(
     ): HttpResponseData {
         val origin = originKey(data.url)
         val alt = "${t.host}:${t.port}"
-        val broken = altSvcLock.withLock { brokenAltSvc.brokenReason(origin, alt) }
-        if (broken != null) throw EndpointUnreachable(IllegalStateException("$alt is marked broken"))
         val existing = h3.existing(t)
         val conn =
             existing ?: try {
@@ -2170,10 +2182,6 @@ internal class KuicksilverEngine(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                if (!isTransientRefusal(e) && !resumptionOnly(e)) {
-                    val reason = classifyH3Failure(e) ?: FallbackReason.Other
-                    reportMark(origin, alt, altSvcLock.withLock { markBrokenLocked(origin, alt, reason) })
-                }
                 throw EndpointUnreachable(e)
             }
         if (existing == null) altSvcLock.withLock { recordQuicWorking(network, origin, alt, conn) }
