@@ -1098,6 +1098,65 @@ class ClientEchTest {
         }
 
     /**
+     * A WebTransport session through the HTTPS records is one call to a listener: the resolution's DNS events and the
+     * connection events of each endpoint it tries carry the same request. Before, the pool built a request of its own, and
+     * a listener saw the session as two calls.
+     */
+    @Test fun negative_aWebTransportSessionIsOneCallToAListener() =
+        h3Test {
+            val names = Names()
+            val (server, port) = echServer(null, names, webTransport = true)
+            try {
+                val name = "_$port._https.server.test"
+                val requests = kotlin.concurrent.atomics.AtomicReference(emptyList<Pair<String, io.ktor.client.request.HttpRequestData>>())
+
+                fun seen(
+                    event: String,
+                    r: io.ktor.client.request.HttpRequestData,
+                ) {
+                    while (true) {
+                        val l = requests.load()
+                        if (requests.compareAndSet(l, l + (event to r))) return
+                    }
+                }
+                val listener =
+                    object : KuicksilverEventListener() {
+                        override fun dnsStart(
+                            request: io.ktor.client.request.HttpRequestData,
+                            host: String,
+                            ipv6: Boolean?,
+                        ) = seen("dnsStart $host", request)
+
+                        override fun connectFailed(
+                            request: io.ktor.client.request.HttpRequestData,
+                            failure: ConnectFailure,
+                        ) = seen("connectFailed", request)
+                    }
+                testClient(Http3Discovery.Auto, engine = {
+                    // the endpoint's address answers nothing: its connection fails, and the origin serves the session
+                    resolverForTest = { h, p ->
+                        if (h == "bad.test") listOf(TcpAddress(byteArrayOf(127, 0, 0, 2), p)) else loopback(h, p)
+                    }
+                    connectTimeout = 2.seconds
+                    network {
+                        httpsRecords =
+                            HttpsRecordsForTest { n ->
+                                if (n == name) listOf(record(name, "bad.test", "h3", ech = null, noDefaultAlpn = true)) else emptyList()
+                            }
+                    }
+                    observability { eventListener = listener }
+                }).use { c -> c.webTransport("https://server.test:$port/wt").close(0, "") }
+                val all = requests.load()
+                assertTrue(all.any { it.first == "connectFailed" }, "$all")
+                assertTrue(all.any { it.first.startsWith("dnsStart bad.test") }, "$all")
+                val first = all.first().second
+                assertTrue(all.all { it.second === first }, "one request: ${all.map { it.first }}")
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    /**
      * RFC 9848 sections 5.1 and 5.3 in the modes that connect to the origin at once: `Preferred`, `http3 { hints }` and
      * `H3Only` resolve the origin's HTTPS records before any ClientHello, as `Auto` does, and an SVCB-reliant request
      * (every endpoint has `ech`) never reaches the origin without ECH. Before, these modes asked for no records and sent

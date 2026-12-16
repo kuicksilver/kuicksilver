@@ -1131,6 +1131,8 @@ internal class H3Pool(
         endpointDns: io.kuicksilver.ktor.client.RequestDns? = null,
         // a connection that could not be set up, as the caller tells it from a refused session (the next endpoint)
         unreachable: ((Throwable) -> Throwable)? = null,
+        // the session's call as the caller's events know it (one call to a listener); null: made here
+        callData: HttpRequestData? = null,
     ): io.kuicksilver.http3.WebTransportSession {
         check(!refusingWebTransport && !closed) { "the client is closed" }
         // an explicit QUIC limit the sessions do not fit, named as the application set it (the HTTP/3 layer would name QuicConfig's)
@@ -1144,7 +1146,7 @@ internal class H3Pool(
         try {
             val t = endpoint ?: H3Target(url.host, url.host, url.port)
             val data =
-                io.ktor.client.request
+                callData ?: io.ktor.client.request
                     .HttpRequestBuilder()
                     .apply {
                         this.url.takeFrom(url)

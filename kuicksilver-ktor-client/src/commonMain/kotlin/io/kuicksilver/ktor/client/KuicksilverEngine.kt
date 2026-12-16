@@ -2073,6 +2073,7 @@ internal class KuicksilverEngine(
                     endpoint = H3Target(url.host, e.host, e.port, route),
                     endpointDns = dns.connectTo(e.host, e.port, route),
                     unreachable = ::EndpointUnreachable,
+                    callData = data,
                 )
             } catch (x: EndpointUnreachable) {
                 lastFailure = x.cause
@@ -2085,7 +2086,7 @@ internal class KuicksilverEngine(
                 lastFailure,
             )
         }
-        return h3.webTransport(url, request, protocols, timeout, endpointDns = dns)
+        return h3.webTransport(url, request, protocols, timeout, endpointDns = dns, callData = data)
     }
 
     /** One attempt of [autoWithRecords]; a failure to connect, before the request went out, is [EndpointUnreachable]. */
