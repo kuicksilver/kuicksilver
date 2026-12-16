@@ -1,0 +1,321 @@
+// Copyright 2026 The Kuicksilver Authors
+// SPDX-License-Identifier: Apache-2.0
+package io.kuicksilver.quic.core
+
+import io.ktor.network.sockets.InetSocketAddress
+import io.kuicksilver.annotations.DelicateKuicksilverApi
+import io.kuicksilver.annotations.ExperimentalKuicksilverApi
+import io.kuicksilver.native.KslLoader
+import io.kuicksilver.native.PacketBuffer
+import io.kuicksilver.native.of
+import io.kuicksilver.quic.ConnectionCore
+import io.kuicksilver.quic.ConnectionEvent
+import io.kuicksilver.quic.PacketBatch
+import io.kuicksilver.quic.PathChangeReason
+import io.kuicksilver.quic.PathFailureReason
+import io.kuicksilver.quic.PathState
+import io.kuicksilver.quic.TimeMark
+import io.kuicksilver.quic.endpoint.EndpointPair
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * The orders in which a server path's validation can start, wait and switch (docs/spec/path-validation.md): a deferred section
+ * 9.3.3 re-validation (`revalidateAt`), an application probe waiting for a peer ID (`probeWaitsUntil`), a revert's re-validation
+ * once the path can send (`revalidateOnceSending`), a waiting active path (`waitsForPeerCid`), a validation waiting for an ID
+ * (`awaitingCid`), and the switches away from and back to the path. Every row is driven in 10 ms steps, the server's timers
+ * and polls with no peer answering, and every row is held to the same invariants ([Watch]):
+ *
+ * - RFC 9000 section 9.5: no datagram to the path's address without an ID usable there;
+ * - section 8.2.1: no PATH_CHALLENGE to the path sooner than a PTO after the previous one;
+ * - section 8.2.4: a validation is abandoned by its first PATH_CHALLENGE (its start when none could leave) plus the validation
+ *   timeout, never later;
+ * - one validation at a time: at most one outcome per row;
+ * - the outcome's reason is the right one: NoSpareConnectionId only while no ID is usable, ValidationTimeout only after a
+ *   PATH_CHALLENGE left.
+ */
+@OptIn(ExperimentalKuicksilverApi::class, DelicateKuicksilverApi::class)
+class PathValidationOrderTest {
+    @BeforeTest fun load() = KslLoader.ensureLoaded()
+
+    /** The invariants of a row on the server [s]'s path [k], checked at every step [drive] makes. */
+    private class Watch(
+        val s: ConnectionCore,
+        val k: Path,
+    ) {
+        val vt: Duration = s.validationTimeout()
+        val violations = ArrayList<String>()
+        val outcomes = ArrayList<ConnectionEvent.PathFailed>()
+        val validated = ArrayList<TimeMark>()
+        var datagrams = 0
+        var challenges = 0
+        private var lastChallenge = k.lastChallengeAt
+        private var validating = k.state == PathState.Validating
+        private var awaiting = k.awaitingCid
+        private var start = if (validating) s.now else TimeMark.NEVER
+        private var firstSinceStart = TimeMark.NEVER
+
+        /** Whether a datagram to [k]'s address may leave now (section 9.5). */
+        private fun usable(): Boolean = if (k === s.paths.active) !k.waitsForPeerCid else s.dcidChoiceFor(k) != DcidChoice.None
+
+        /** A validation (re)started since the last look: from another state, or a wait for an ID that ended. */
+        private fun look() {
+            val now = k.state == PathState.Validating
+            if (now && (!validating || (awaiting && !k.awaitingCid))) {
+                start = s.now
+                firstSinceStart = TimeMark.NEVER
+            }
+            validating = now
+            awaiting = k.awaitingCid
+        }
+
+        fun drive(d: Duration) {
+            val end = s.now + d
+            while (s.now < end) {
+                look()
+                s.onTimeout(s.now + 10.milliseconds)
+                look()
+                val ok = usable()
+                val out = PacketBatch(16)
+                try {
+                    val n = s.poll(out, s.now)
+                    val toK = (0 until n).count { out.address(it) == k.remote && out.path(it) == k.socket }
+                    datagrams += toK
+                    if (toK > 0 && !ok) violations += "9.5: $toK datagram(s) to ${k.remote} at ${s.now} with no ID usable there"
+                } finally {
+                    out.close()
+                }
+                if (k.lastChallengeAt != lastChallenge) {
+                    val at = k.lastChallengeAt
+                    challenges++
+                    // the PTO the connection has now, the one an Initial would wait (it changes with the active path)
+                    val pto = s.pto()
+                    if (lastChallenge != TimeMark.NEVER && at - lastChallenge < pto) {
+                        violations += "8.2.1: a PATH_CHALLENGE ${at - lastChallenge} after the previous one, PTO $pto"
+                    }
+                    if (firstSinceStart == TimeMark.NEVER) firstSinceStart = at
+                    lastChallenge = at
+                }
+                for (e in generateSequence { s.nextEvent() }) {
+                    if (e is ConnectionEvent.PathValidated && e.path == k.id) validated += s.now
+                    if (e !is ConnectionEvent.PathFailed || e.path != k.id) continue
+                    outcomes += e
+                    val base = if (firstSinceStart != TimeMark.NEVER) firstSinceStart else start
+                    if (base != TimeMark.NEVER && s.now - base > vt + 20.milliseconds) {
+                        violations += "8.2.4: ${e.reason} ${s.now - base} after the validation's first challenge or start, VT $vt"
+                    }
+                    if (e.reason == PathFailureReason.NoSpareConnectionId && usable()) {
+                        violations += "reason: NoSpareConnectionId at ${s.now} while an ID is usable"
+                    }
+                    if (e.reason == PathFailureReason.ValidationTimeout && firstSinceStart == TimeMark.NEVER) {
+                        violations += "reason: ValidationTimeout with no PATH_CHALLENGE sent"
+                    }
+                }
+                look()
+            }
+        }
+
+        fun check(row: String) {
+            if (outcomes.size + validated.size > 1) violations += "one validation: outcomes ${outcomes.map { it.reason }} and $validated"
+            if (violations.isNotEmpty()) throw AssertionError("$row: $violations")
+        }
+    }
+
+    private class Row(
+        val name: String,
+        /** The PathFailed reasons expected for the path, in order; null leaves them to the invariants. */
+        val expect: List<PathFailureReason>?,
+        val body: PathValidationOrderTest.(ConnectionCore) -> Watch,
+    )
+
+    private fun serverOf(p: EndpointPair): ConnectionCore {
+        val c = p.connect()
+        kotlin.test.assertTrue(p.confirmed(c))
+        repeat(5) { p.step() }
+        return p.server.connections().single()
+    }
+
+    private fun addValidated(
+        s: ConnectionCore,
+        socket: io.kuicksilver.quic.PathId,
+        a: InetSocketAddress,
+    ): Path {
+        val q = s.paths.add(socket, a, s.config.congestionController(), s.config.newPathInitialRtt, evict = false)!!
+        q.state = PathState.Validated
+        q.validatedAt = s.now
+        q.lastReceivedAt = s.now
+        s.paths.lastValidated = q
+        return q
+    }
+
+    private fun leaveSpares(
+        s: ConnectionCore,
+        keep: Int,
+    ) {
+        fun spares() = s.cids.peerStateForTest().count { it.substringAfterLast(':').isEmpty() }
+        while (spares() > keep) s.cids.releasePathPeer(s.cids.takePathPeer()!!)
+    }
+
+    private fun giveId(
+        s: ConnectionCore,
+        seq: Long,
+    ) {
+        val frame =
+            PacketBuffer
+                .of(ByteArray(8) { (0x60 + seq).toByte() } + ByteArray(16) { 0x44 })
+        try {
+            s.onNewConnectionId(seq, 0, frame, 0, 8, 8)
+        } finally {
+            frame.close()
+        }
+    }
+
+    /**
+     * The server's revert onto k, which waits for an ID of the client's (section 9.5); with [revalidating], k is validated again
+     * once it can send (`revalidateOnceSending`).
+     */
+    private fun waitingK(
+        s: ConnectionCore,
+        revalidating: Boolean = false,
+    ): Path {
+        val failed = s.paths.active
+        val a = InetSocketAddress("10.0.0.8", 40008)
+        addValidated(s, io.kuicksilver.quic.PREFERRED_SOCKET, a)
+        val k = s.paths.add(failed.socket, a, s.config.congestionController(), s.config.newPathInitialRtt, evict = false)!!
+        k.local = failed.local
+        if (revalidating) s.startValidation(k) else k.state = PathState.Validated
+        k.validatedAt = s.now - 1.seconds
+        k.lastReceivedAt = s.now
+        leaveSpares(s, 0)
+        s.onPathFailed(failed)
+        check(k === s.paths.active && k.waitsForPeerCid)
+        while (s.nextEvent() != null) { /* the revert's own events */ }
+        return k
+    }
+
+    /** The client's move from k to a new address x of the same socket. */
+    private fun leave(
+        s: ConnectionCore,
+        k: Path,
+        challengeOld: Boolean,
+    ): Path {
+        val x = addValidated(s, k.socket, InetSocketAddress("10.0.0.9", 40009))
+        x.local = k.local
+        s.switchPath(x, if (challengeOld) PathChangeReason.PeerMigration else PathChangeReason.ValidationFailed, challengeOld)
+        return x
+    }
+
+    private fun back(
+        s: ConnectionCore,
+        k: Path,
+    ) = s.switchPath(k, PathChangeReason.PeerMigration, challengeOld = false)
+
+    private val timeout = PathFailureReason.ValidationTimeout
+    private val noId = PathFailureReason.NoSpareConnectionId
+
+    private val rows =
+        listOf(
+            // 1: left, its section 9.3.3 validation started at once (no challenge within a PTO); an ID for k after the move
+            Row("1 left, not deferred", listOf(timeout)) { s ->
+                val k = waitingK(s)
+                s.probePath(k.id, s.now)
+                leave(s, k, challengeOld = true)
+                giveId(s, 40)
+                Watch(s, k).apply { drive(vt + 2.seconds) }
+            },
+            // 2: left within a PTO of k's last challenge, the validation deferred to that PTO, before the probe's deadline
+            Row("2 left, deferred, revalidateAt before the probe's deadline", listOf(timeout)) { s ->
+                val k = waitingK(s)
+                s.probePath(k.id, s.now)
+                k.lastChallengeAt = s.now
+                leave(s, k, challengeOld = true)
+                giveId(s, 40)
+                Watch(s, k).apply { drive(vt + 2.seconds) }
+            },
+            // 3 (rv-bound9 rvb9_gap): as 2, the move half a PTO before the probe's deadline, which then moves to revalidateAt
+            Row("3 left, deferred, revalidateAt after the probe's deadline", listOf(timeout)) { s ->
+                val k = waitingK(s)
+                s.probePath(k.id, s.now)
+                val d = k.probeWaitsUntil
+                val pto = s.pto()
+                while (s.now < d - pto / 2) s.onTimeout(minOf(s.now + 20.milliseconds, d - pto / 2))
+                while (s.nextEvent() != null) { /* none of k's */ }
+                k.lastChallengeAt = s.now
+                leave(s, k, challengeOld = true)
+                giveId(s, 40)
+                Watch(s, k).apply { drive(vt + 2.seconds) }
+            },
+            // 7 (rv-bound9 rvb9_noId): as 1, with no ID for k: nothing goes there, the validation fails for lack of an ID
+            Row("7 left, no ID for k", listOf(noId)) { s ->
+                val k = waitingK(s)
+                s.probePath(k.id, s.now)
+                leave(s, k, challengeOld = false)
+                Watch(s, k).apply { drive(vt + 1.seconds) }
+            },
+            // 8: as 7, the ID comes while k's validation waits for it: the validation starts afresh with it
+            Row("8 waiting for an ID, then NEW_CONNECTION_ID", listOf(timeout)) { s ->
+                val k = waitingK(s)
+                s.probePath(k.id, s.now)
+                leave(s, k, challengeOld = false)
+                Watch(s, k).apply {
+                    drive(500.milliseconds)
+                    giveId(s, 40)
+                    drive(vt + 2.seconds)
+                }
+            },
+            // 12: as 7, then the active path fails and the server reverts (section 9.3.2)
+            Row("12 waiting for an ID, then the active path fails", null) { s ->
+                val k = waitingK(s)
+                s.probePath(k.id, s.now)
+                val x = leave(s, k, challengeOld = false)
+                Watch(s, k).apply {
+                    drive(500.milliseconds)
+                    s.onPathFailed(x)
+                    drive(vt + 2.seconds)
+                }
+            },
+            // 13: the probe of the waiting active path k gets no ID: only the probe gives up, k stays validated and active
+            Row("13 waiting active path, the probe gives up", listOf(noId)) { s ->
+                val k = waitingK(s)
+                s.probePath(k.id, s.now)
+                Watch(s, k).apply {
+                    drive(vt + 1.seconds)
+                    val active = k === s.paths.active
+                    if (k.state != PathState.Validated || !active) violations += "k is ${k.state}, active $active"
+                }
+            },
+            // 16: k removed while its deferred validation and the probe's deadline are set: nothing more of k's
+            Row("16 removed with revalidateAt and the probe's deadline set", emptyList()) { s ->
+                val k = waitingK(s)
+                s.probePath(k.id, s.now)
+                k.lastChallengeAt = s.now
+                leave(s, k, challengeOld = true)
+                s.paths.remove(k)
+                Watch(s, k).apply {
+                    drive(vt + 1.seconds)
+                    if (datagrams > 0) violations += "$datagrams datagram(s) to a removed path"
+                }
+            },
+        )
+
+    @Test fun everyOrderHoldsTheValidationInvariants() {
+        val failures = ArrayList<String>()
+        for (row in rows) {
+            val p = EndpointPair()
+            p.use { _ ->
+                try {
+                    val w = row.body(this, serverOf(p))
+                    w.check(row.name)
+                    if (row.expect != null) assertEquals(row.expect, w.outcomes.map { it.reason }, row.name)
+                } catch (e: AssertionError) {
+                    failures += e.message ?: row.name
+                }
+            }
+        }
+        if (failures.isNotEmpty()) throw AssertionError(failures.joinToString("\n"))
+    }
+}

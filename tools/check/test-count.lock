@@ -5926,6 +5926,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.transferSurviv
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.unansweredHandshakeTimeChallengeDoesNotCloseTheConnection
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.validationTimeoutFollowsInitialRtt
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.validationTimeoutUsesTheNewPathPto
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathValidationOrderTest.everyOrderHoldsTheValidationInvariants
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_aLaterVerdictKeepsTheNewerStateToUndo
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_aOneStepRangeIsNarrowedNotAbandoned
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_aProbeSentBeforeTheDropChangesNothing
