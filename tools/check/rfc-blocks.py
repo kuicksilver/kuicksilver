@@ -171,7 +171,7 @@ def main(argv):
         findings.append(f"{rb.SUMMARY} | region | the region of {f} names a note without requirement blocks")
     outside = rb.REGION.sub(lambda m: "\n" * m.group(0).count("\n"), text)
     for n, row in enumerate(outside.split("\n"), 1):
-        m = re.search(r"\]\((rfc/[^)#\s]+)#", row)
+        m = re.search(r"\]\((rfc/[^)#\s]+)[#)]", row)   # a row's details link, with or without an anchor
         if row.startswith("|") and m and m.group(1) in mig:
             findings.append(f"{rb.SUMMARY}:{n} | region | a hand-kept row of the migrated {m.group(1)}: its rows are "
                             "generated from the blocks (delete this one)")

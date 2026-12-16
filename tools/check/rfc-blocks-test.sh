@@ -94,6 +94,8 @@ sed -i.bak 's/refuses a frame it cannot read/refuses every frame/' "$r/docs/spec
 expect 1 "negative: a view not regenerated after an edit" "docs/spec/rfc-compliance.json | stale"
 note ✅ "$(good)"; summary '| RFC 1 | §1 — one | ✅ | 0.3.0 | Old. | [details](rfc/1.md#s1) |'; regen
 expect 1 "negative: a hand-kept row of a migrated note" "a hand-kept row of the migrated rfc/1.md"
+note ✅ "$(good)"; summary '| RFC 1 | §1 — one | ✅ | 0.3.0 | Old. | [details](rfc/1.md) |'; regen
+expect 1 "negative: a hand-kept row of a migrated note linking it without an anchor" "a hand-kept row of the migrated rfc/1.md"
 printf '# Summary\n' > "$r/docs/spec/rfc-compliance.md"; regen
 expect 1 "negative: a migrated note without its region" "rfc/1.md is migrated: it needs exactly one"
 [ "$rc" = 0 ] && echo "all passed"
