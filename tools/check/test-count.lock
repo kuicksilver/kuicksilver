@@ -5140,6 +5140,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.MigrationApiTest.closing
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.MigrationApiTest.eachPathReportsItsOwnRemoteAddress
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.MigrationApiTest.migrateMovesTrafficToNewIo
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.MigrationApiTest.migrateWhenPeerDisabledMigrationThrows
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.MigrationApiTest.negative_aServerProbeOfAnActivePathWaitingForAnIdGivesUpAfterTheValidationTimeout
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.MigrationApiTest.negative_preferredAddressThatIsTheEndpointsOwnIsRefused
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.MigrationApiTest.pathChangedIsAPathEventMember
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.MigrationApiTest.pathEventsOrdered
@@ -5753,6 +5754,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathGapsTest.negative_a
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathGapsTest.negative_aMigrationTakesTheClientIdOfTheNewestPacketFromThere
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathGapsTest.negative_aPathChallengeFromANewAddress
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathGapsTest.negative_aProbeDoesNotEvictAValidationStillHeardFrom
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathGapsTest.negative_aProbeOfARevertThatGetsNoIdGivesUpAfterTheValidationTimeout
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathGapsTest.negative_aProbeOfARevertWaitingForAnIdWaitsForTheId
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathGapsTest.negative_aProbeWithAHighPacketNumberDoesNotAbandonLiveValidations
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathGapsTest.negative_aProbingPacketDoesNotRaiseTheMigrationThreshold

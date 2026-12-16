@@ -456,6 +456,49 @@ class MigrationApiTest {
             }
         }
 
+    /**
+     * `QuicPath.probe` on a server's active path that waits for a connection ID of the client's (as after a revert whose address
+     * has no unused ID, RFC 9000 section 9.5; set directly here) can send no PATH_CHALLENGE. It waits up to the validation timeout
+     * for an ID, as a client's probe does, then returns false with [io.kuicksilver.quic.PathFailureReason.NoSpareConnectionId]:
+     * the path stays validated and active, its state never showing Validating or Failed, and the connection carries data once the
+     * path may send again.
+     */
+    @Test fun negative_aServerProbeOfAnActivePathWaitingForAnIdGivesUpAfterTheValidationTimeout() =
+        runBlocking {
+            ApiPair.open().use { p ->
+                withTimeout(20.seconds) {
+                    val (c, s) = p.connect()
+                    assertTrue(echo(c, s, 4 shl 10))
+                    val rt = s as ConnectionRuntime
+                    val path = s.paths.single()
+                    kotlinx.coroutines.withContext(rt.loopDispatcherForTest) { rt.core.paths.active.waitsForPeerCid = true }
+                    val states = ArrayList<PathState>()
+                    val watch = launch(start = CoroutineStart.UNDISPATCHED) { path.state.collect { states += it } }
+                    val events = async(start = CoroutineStart.UNDISPATCHED) { s.pathEvents.first() }
+                    // when it gives up (one validation timeout) is checked in virtual time by PathGapsTest's
+                    // negative_aProbeOfARevertThatGetsNoIdGivesUpAfterTheValidationTimeout
+                    assertFalse(path.probe(), "no ID came")
+                    val failed = assertIs<PathEvent.Failed>(events.await())
+                    assertEquals(io.kuicksilver.quic.PathFailureReason.NoSpareConnectionId, failed.reason)
+                    assertEquals(PathState.Validated, path.state.value)
+                    watch.cancel()
+                    assertTrue(states.none { it == PathState.Validating || it == PathState.Failed }, "the states shown: $states")
+                    val core =
+                        kotlinx.coroutines.withContext(rt.loopDispatcherForTest) {
+                            val a = rt.core.paths.active
+                            assertEquals(path.id, a.id)
+                            assertEquals(PathState.Validated, a.state)
+                            a.waitsForPeerCid = false
+                            rt.core
+                        }
+                    assertEquals(io.kuicksilver.quic.ConnectionState.Confirmed, core.state)
+                    assertTrue(echo(c, s, 64 shl 10), "the connection goes on")
+                    c.close()
+                    s.close()
+                }
+            }
+        }
+
     @Test fun migrateWhenPeerDisabledMigrationThrows() =
         runBlocking {
             ApiPair.open(serverQuic = quicConfig { migration { allow = false } }).use { p ->

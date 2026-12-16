@@ -67,6 +67,7 @@ import io.kuicksilver.quic.core.setMtu
 import io.kuicksilver.quic.core.settleRetired
 import io.kuicksilver.quic.core.startValidation
 import io.kuicksilver.quic.core.switchPath
+import io.kuicksilver.quic.core.validationTimeout
 import io.kuicksilver.quic.flow.RecvFlowController
 import io.kuicksilver.quic.flow.SendFlowController
 import io.kuicksilver.quic.flow.StreamLimits
@@ -1543,7 +1544,13 @@ public class ConnectionCore internal constructor(
         return p.id
     }
 
-    /** Sends a PATH_CHALLENGE on [id]; the outcome arrives as [ConnectionEvent.PathValidated] or [ConnectionEvent.PathFailed]. */
+    /**
+     * Sends a PATH_CHALLENGE on [id]; the outcome arrives as [ConnectionEvent.PathValidated] or [ConnectionEvent.PathFailed]. On a
+     * server's path that waits for a connection ID of the client's (its active path after a revert, RFC 9000 section 9.5) nothing
+     * can leave: the validation starts once the client gives one, and if none comes within the validation timeout a
+     * [ConnectionEvent.PathFailed] with [PathFailureReason.NoSpareConnectionId] reports that the probe gave up, the path keeping
+     * its state (validated, and active).
+     */
     public fun probePath(
         id: PathId,
         now: TimeMark,
@@ -1554,8 +1561,13 @@ public class ConnectionCore internal constructor(
         this.now = now
         if (p.state == PathState.Validating) return
         // a path that waits for a peer connection ID can send no PATH_CHALLENGE (RFC 9000 section 9.5): its validation period starts
-        // once it can, as a revert's re-validation does, never while nothing can leave
-        if (p.waitsForPeerCid) p.revalidateOnceSending = true else startValidation(p)
+        // once it can, as a revert's re-validation does, never while nothing can leave; the probe waits for that up to the
+        // validation timeout, as a client's probe waits for an ID (awaitPeerCid), apart from the revert's own re-validation
+        if (!p.waitsForPeerCid) {
+            startValidation(p)
+        } else if (p.probeWaitsUntil == TimeMark.NEVER) {
+            p.probeWaitsUntil = now + validationTimeout()
+        }
     }
 
     /**

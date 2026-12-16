@@ -98,6 +98,7 @@ private inline fun ConnectionCore.eachDeadline(visit: (name: String, deadline: T
             visit("path challenge", p.nextChallengeAt)
         }
         visit("path revalidation", p.revalidateAt)
+        visit("probe waiting for a peer ID", p.probeWaitsUntil)
         p.pmtud?.let { m -> visit("pmtud", m.timeout()) }
     }
     visit("retired connection ID", cids.nextRetiredExpiry())
@@ -171,6 +172,7 @@ internal fun ConnectionCore.runDueTimers(now: TimeMark) {
         p.pmtud?.onTimeout(now)
     }
     for (i in paths.all.size - 1 downTo 0) paths.all.getOrNull(i)?.let { if (it.revalidateAt <= now) onRevalidateDue(it) }
+    for (i in 0 until paths.all.size) paths.all[i].let { if (it.probeWaitsUntil <= now) onProbeWaitOver(it) }
     var pi = paths.all.size - 1
     while (pi >=
         0

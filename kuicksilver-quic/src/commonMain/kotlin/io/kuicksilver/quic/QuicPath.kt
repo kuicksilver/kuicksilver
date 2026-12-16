@@ -29,7 +29,10 @@ public interface QuicPath {
      * Sends a PATH_CHALLENGE and suspends until the path is validated (true) or gives up after the validation timeout (false).
      * A probe needs a connection ID from the peer that no other path used (RFC 9000 section 9.5): right after the handshake the peer's
      * NEW_CONNECTION_ID frames may still be on their way, so the probe first waits up to the validation timeout for one, and
-     * fails with [PathFailureReason.NoSpareConnectionId] ([PathEvent.Failed.reason]) if none comes.
+     * fails with [PathFailureReason.NoSpareConnectionId] ([PathEvent.Failed.reason]) if none comes. The same holds on a server's
+     * active path that waits for a connection ID of the client's after a failed validation: the probe returns false with that
+     * reason if none comes within the validation timeout, and the path stays validated and active ([state] shows Validated
+     * throughout, as nothing is sent until the ID comes).
      */
     public suspend fun probe(): Boolean
 

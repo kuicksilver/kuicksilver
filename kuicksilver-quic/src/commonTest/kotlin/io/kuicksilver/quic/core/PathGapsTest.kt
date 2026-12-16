@@ -524,13 +524,17 @@ class PathGapsTest {
     }
 
     /** The revert of [negative_aRevalidationOnARevertWaitingForAnIdStartsWithTheId]: the server's active path k waits for an ID. */
-    private fun waitingRevert(s: ConnectionCore): Path {
+    private fun waitingRevert(
+        s: ConnectionCore,
+        revalidating: Boolean = true,
+    ): Path {
         val failed = s.paths.active
         val a = InetSocketAddress("10.0.0.8", 40008)
         addValidated(s, io.kuicksilver.quic.PREFERRED_SOCKET, a)
         val k = s.paths.add(failed.socket, a, s.config.congestionController(), s.config.newPathInitialRtt, evict = false)!!
         k.local = failed.local
-        s.startValidation(k)
+        // revalidating: k's re-validation is under way, and the revert starts it again once k can send; else k is plainly validated
+        if (revalidating) s.startValidation(k) else k.state = PathState.Validated
         k.validatedAt = s.now - 1.seconds
         k.lastReceivedAt = s.now
         leaveSpares(s, 0)
@@ -543,19 +547,21 @@ class PathGapsTest {
     /**
      * The application probes the server's active path while it waits for a peer ID (`QuicPath.probe`): no challenge can leave, so its
      * validation period does not start (it would end in a failure of an address we never asked, then a close, RFC 9000 section
-     * 9.3.2). The probe is postponed as a revert's re-validation is, and starts once the client gives an ID.
+     * 9.3.2). The probe is postponed as a revert's re-validation is, and starts once the client gives an ID within the validation
+     * timeout.
      */
     @Test fun negative_aProbeOfARevertWaitingForAnIdWaitsForTheId() {
         val p = EndpointPair()
         p.use { _ ->
             val s = serverOf(p)
-            val k = waitingRevert(s)
+            val k = waitingRevert(s, revalidating = false)
+            assertFalse(k.revalidateOnceSending, "the revert postponed no re-validation of its own")
             while (s.nextEvent() != null) { /* the revert's own events */ }
             s.probePath(k.id, s.now)
             assertFalse(k.challengePending, "nothing can be sent")
-            assertTrue(k.revalidateOnceSending, "postponed")
+            assertEquals(PathState.Validated, k.state, "postponed")
             val start = s.now
-            while (s.now - start < 10.seconds) {
+            while (s.now - start < 2.seconds) {
                 s.onTimeout(s.now + 100.milliseconds)
                 val out = io.kuicksilver.quic.PacketBatch(16)
                 try {
@@ -580,6 +586,61 @@ class PathGapsTest {
             assertFalse(k.waitsForPeerCid)
             assertEquals(PathState.Validating, k.state, "the probe starts with the ID")
             assertTrue(k.challengePending)
+        }
+    }
+
+    /**
+     * A probe of the server's active path that waits for a peer ID gives up when none comes within the validation timeout, as a
+     * client's probe does (`awaitPeerCid`): PathFailed with NoSpareConnectionId, once, for the probe only. The path is not
+     * failed, so the connection neither reverts nor closes (RFC 9000 section 9.3.2), and a re-validation the revert itself
+     * postponed still starts when the client gives an ID; without one the ID starts nothing.
+     */
+    @Test fun negative_aProbeOfARevertThatGetsNoIdGivesUpAfterTheValidationTimeout() {
+        for (revalidating in listOf(true, false)) probeGivesUp(revalidating)
+    }
+
+    private fun probeGivesUp(revalidating: Boolean) {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = serverOf(p)
+            val k = waitingRevert(s, revalidating)
+            assertEquals(revalidating, k.revalidateOnceSending, "the revert's own re-validation waits for an ID")
+            while (s.nextEvent() != null) { /* the revert's own events */ }
+            s.probePath(k.id, s.now)
+            val start = s.now
+            val timeout = s.validationTimeout()
+            val events = ArrayList<io.kuicksilver.quic.ConnectionEvent>()
+            var gaveUpAt = TimeMark.NEVER
+            while (s.now - start < 10.seconds) {
+                s.onTimeout(s.now + 100.milliseconds)
+                generateSequence { s.nextEvent() }.forEach {
+                    if (it is io.kuicksilver.quic.ConnectionEvent.PathFailed && gaveUpAt == TimeMark.NEVER) gaveUpAt = s.now
+                    events += it
+                }
+            }
+            val failed = events.filterIsInstance<io.kuicksilver.quic.ConnectionEvent.PathFailed>()
+            assertEquals(1, failed.size, "the probe gives up once: $events")
+            assertEquals(k.id, failed.single().path)
+            assertEquals(io.kuicksilver.quic.PathFailureReason.NoSpareConnectionId, failed.single().reason)
+            assertTrue(gaveUpAt - start >= timeout && gaveUpAt - start <= timeout + 200.milliseconds, "after ${gaveUpAt - start}")
+            assertSame(k, s.paths.active)
+            assertEquals(PathState.Validated, k.state, "the path is not failed")
+            assertEquals(io.kuicksilver.quic.ConnectionState.Confirmed, s.state)
+            assertEquals(revalidating, k.revalidateOnceSending, "the revert's re-validation still waits")
+            val frame =
+                io.kuicksilver.native.PacketBuffer
+                    .of(ByteArray(8) { 0x66 } + ByteArray(16) { 0x44 })
+            try {
+                s.onNewConnectionId(40, 0, frame, 0, 8, 8)
+            } finally {
+                frame.close()
+            }
+            assertFalse(k.waitsForPeerCid)
+            if (revalidating) {
+                assertEquals(PathState.Validating, k.state, "the revert's re-validation starts with the ID")
+            } else {
+                assertEquals(PathState.Validated, k.state, "the probe that gave up starts nothing")
+            }
         }
     }
 

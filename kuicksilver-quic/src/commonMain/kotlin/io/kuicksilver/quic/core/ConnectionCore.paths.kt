@@ -875,6 +875,7 @@ private val PATH_IDLE_TIMEOUT: Duration = 5.seconds
 
 internal fun ConnectionCore.startValidation(p: Path) {
     p.revalidateAt = TimeMark.NEVER
+    p.probeWaitsUntil = TimeMark.NEVER // a probe that waited for an ID follows this validation
     p.forgetChallenges()
     p.challengePending = true
     p.state = PathState.Validating
@@ -1270,10 +1271,21 @@ private fun ConnectionCore.releasePeerCidWait(
     a.keptPeer = null
     a.waitDcidSeq = -1L
     pathWaitReleasesForTest[cause.ordinal]++
-    if (a.revalidateOnceSending) {
+    if (a.revalidateOnceSending || a.probeWaitsUntil != TimeMark.NEVER) {
         a.revalidateOnceSending = false
         startValidation(a)
     }
+}
+
+/**
+ * An application probe of [p] that waited for a peer connection ID ([Path.probeWaitsUntil]) got none within the validation
+ * timeout: only the probe gives up (`QuicPath.probe` returns false), with [PathFailureReason.NoSpareConnectionId] as a client's
+ * does. The path is not failed: a server's active path that fails reverts or closes the connection, for an address nobody
+ * found unreachable. A re-validation the revert postponed there ([Path.revalidateOnceSending]) still starts with the ID.
+ */
+internal fun ConnectionCore.onProbeWaitOver(p: Path) {
+    p.probeWaitsUntil = TimeMark.NEVER
+    events += ConnectionEvent.PathFailed(p.id, PathFailureReason.NoSpareConnectionId)
 }
 
 /**

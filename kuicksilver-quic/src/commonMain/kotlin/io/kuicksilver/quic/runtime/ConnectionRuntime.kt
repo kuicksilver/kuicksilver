@@ -579,7 +579,8 @@ internal class ConnectionRuntime(
             is ConnectionEvent.PathFailed -> {
                 loop.observer.pathValidated(this, false)
                 val p = pathRuntime(e.path)
-                p.stateFlow.value = PathState.Failed
+                // a probe that waited for a peer ID and gave up leaves the path validated (ConnectionCore.onProbeWaitOver)
+                p.stateFlow.value = if (core.pathState(e.path) == PathState.Validated) PathState.Validated else PathState.Failed
                 p.failureReason = e.reason
                 if (!p.validation.isCompleted) p.validation.complete(false)
                 pathEventFlow.tryEmit(PathEvent.Failed(p, e.reason))

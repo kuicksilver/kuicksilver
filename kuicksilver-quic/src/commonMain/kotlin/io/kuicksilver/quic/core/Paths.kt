@@ -241,6 +241,13 @@ internal class Path(
     /** Server, while [waitsForPeerCid]: the address is validated again once the path can send (a PATH_CHALLENGE cannot leave before). */
     var revalidateOnceSending: Boolean = false
 
+    /**
+     * Server: the application probed the path while it waited for a peer connection ID (`probePath`). Its validation starts once
+     * the path can send; if it still cannot at this time, one validation timeout after the probe, the probe gives up with
+     * [io.kuicksilver.quic.PathFailureReason.NoSpareConnectionId] and the path keeps its state. NEVER while no probe waits.
+     */
+    var probeWaitsUntil: TimeMark = TimeMark.NEVER
+
     /** Server: the sequence number of the ID of ours the client's latest 1-RTT packet on this path carried; -1 before one. */
     var lastRxDcidSeq: Long = -1L
 

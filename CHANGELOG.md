@@ -143,7 +143,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   (section 8.2.2: "MUST respond").
 - QUIC: `QuicPath.probe` on a server's path that waited for a connection ID of the client's started a validation whose
   PATH_CHALLENGE could not leave (RFC 9000 section 9.5), so the path failed after its validation period and the
-  connection closed. The probe now waits for the ID, as the server's own re-validation there does.
+  connection closed. The probe now waits for the ID, as the server's own re-validation there does, for up to the
+  validation timeout. If none comes it returns false with `PathFailureReason.NoSpareConnectionId`, as a client's probe
+  does. The path stays validated and active, and its `state` shows Validated throughout.
 - QUIC: when a client moved to another IP during the handshake, the server took the acknowledgement of its flight sent to
   the old IP as the first RTT sample of the estimator it had just started over for the new one; packets sent to an
   address before its RTT estimator starts over now give no sample (RFC 9000 section 9.4: packets sent on the old path

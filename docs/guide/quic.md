@@ -763,7 +763,9 @@ handshake. If the network changes before they did (a lost datagram, a peer that 
 reuse the active path's ID: it waits up to three times the larger of the PTO and a new path's PTO (about 3 s) for a `NEW_CONNECTION_ID`, probes as soon as
 one arrives, and otherwise fails with `PathFailureReason.NoSpareConnectionId` (`PathEvent.Failed.reason`,
 `PathValidationException.reason`) rather than as a silent path. Migrating right after `connect()` therefore needs no
-wait of its own. `paths` lists the live paths (the first is the one the connection started on), `activePath` is the one it sends on now,
+wait of its own. On a server, `probe()` of the active path while it waits for a connection ID of the client's (after a
+failed validation it fell back from with no unused ID left for the old address) waits the same way and then returns
+false with that reason; the path stays validated and active. `paths` lists the live paths (the first is the one the connection started on), `activePath` is the one it sends on now,
 and `pathEvents` reports `Validated`, `Failed` and `Changed`, for
 the peer's moves too, and `SocketLost` when the system took a path's socket away (see
 [Suspended apps and lost sockets](#suspended-apps-and-lost-sockets)). Migration needs a confirmed handshake and a server that did not advertise `disable_active_migration`;
