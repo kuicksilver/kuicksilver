@@ -977,7 +977,8 @@ class ClientEchTest {
                     val conn = quic.accept()
                     accepted.incrementAndFetch()
                     launch {
-                        kotlinx.coroutines.delay(300.milliseconds)
+                        // the client's first stream (its control stream) says its handshake completed
+                        conn.acceptStream()
                         conn.close(0x100, "")
                     }
                 }

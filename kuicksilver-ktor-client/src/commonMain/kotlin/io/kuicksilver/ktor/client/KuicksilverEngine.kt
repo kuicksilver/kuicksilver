@@ -2272,7 +2272,8 @@ internal class KuicksilverEngine(
                 try {
                     select {
                         settings.onAwait { it?.enableConnectProtocol }
-                        conn.closed.onAwait { null }
+                        // SETTINGS that came with the end still answer
+                        conn.closed.onAwait { conn.peerSettings.value?.enableConnectProtocol }
                     }
                 } finally {
                     settings.cancel()
