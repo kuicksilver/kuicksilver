@@ -488,7 +488,7 @@ class ConnectionPlanTest {
                 within = listOf(4500.milliseconds),
             ),
             Row(
-                "A2 Auto, a dual endpoint whose HTTP/3 rejects every request and whose TCP fallback never answers TLS: the origin serves",
+                "A2 Auto, a dual endpoint whose HTTP/3 rejects every request and whose TCP fallback never answers TLS: the endpoint's setups share one connect timeout, then the origin (rv-plat11 m-A)",
                 Http3Discovery.Auto,
                 listOf(Endpoint("ep.test", Ep.RejectsTcpHolds, listOf("h3", "h2"), quicOnly = false)),
                 listOf(Outcome.Served(null, viaRecord = false)),
@@ -497,6 +497,7 @@ class ConnectionPlanTest {
                 // 1.5 s, and the fallback's TCP connection gets the rest, then the origin (about 1.5 s); with a connect
                 // timeout of its own the fallback alone would take 1.5 s (about 2.5 s)
                 receiveDelay = 300.milliseconds,
+                within = listOf(2200.milliseconds),
             ),
             Row(
                 "R1 a lookup that never answers, not protected: the origin within its connect timeout",

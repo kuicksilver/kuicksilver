@@ -24,26 +24,80 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.Source
 
 /**
- * Connect timeout of a request: `HttpTimeout`'s, else the engine's; while an attempt at an endpoint of the HTTPS records
- * runs ([ConnectDeadlineKey]), no more than what is left of that attempt's budget.
+ * Connect timeout of a request: `HttpTimeout`'s, else the engine's; while a [ConnectBudget] runs for it
+ * ([ConnectBudgetKey]: an attempt at an endpoint of the HTTPS records), no more than what is left of that budget.
  */
 internal fun HttpRequestData.connectTimeoutMillis(config: KuicksilverEngineConfig): Long {
     val base = baseConnectTimeoutMillis(config)
-    val deadline = attributes.getOrNull(ConnectDeadlineKey) ?: return base
-    return minOf(base, (-deadline.elapsedNow()).inWholeMilliseconds.coerceAtLeast(1))
+    val budget = attributes.getOrNull(ConnectBudgetKey) ?: return base
+    return minOf(base, budget.forWait().inWholeMilliseconds.coerceAtLeast(1))
 }
 
-/** [connectTimeoutMillis] without an attempt's budget: the connect timeout the request was given. */
+/** [connectTimeoutMillis] without a budget's cap: the connect timeout the request was given (ct). */
 internal fun HttpRequestData.baseConnectTimeoutMillis(config: KuicksilverEngineConfig): Long =
     getCapabilityOrNull(HttpTimeoutCapability)?.connectTimeoutMillis?.takeIf { it != HttpTimeoutConfig.INFINITE_TIMEOUT_MS }
         ?: config.connectTimeout.inWholeMilliseconds
 
 /**
- * The end of the budget of the attempt at an endpoint of the HTTPS records that runs now (`KuicksilverEngine.autoWithRecords`):
- * its connections take no longer than that ([connectTimeoutMillis]); removed before the origin, which gets its own.
+ * The connect time of one phase of a call (docs/spec/endpoint-selection.md, Budgets): the records phase, one endpoint's
+ * attempt, or the origin's attempt. Every wait of the phase reads it, so none can outlast it: the resolution, the ECH or
+ * secure-DNS wait, each connection setup (a race's sides, the TCP fallback, the ECH retry, the pool's repeats, a setup
+ * another call joins), the SETTINGS wait and a WebTransport session's setup.
+ *
+ * [connectTimeout] is the call's ct. A phase with a deadline ends there; one without ([origin]) gives every wait a full
+ * ct. [capped]: the budget was made shorter than ct (an endpoint's attempt late in the records phase), so a timeout
+ * under it says nothing about the endpoint, which is not marked broken for it (RFC 7838 section 2.4).
  */
-internal val ConnectDeadlineKey: io.ktor.util.AttributeKey<kotlin.time.TimeSource.Monotonic.ValueTimeMark> =
-    io.ktor.util.AttributeKey("io.kuicksilver.ktor.client.ConnectDeadline")
+internal class ConnectBudget private constructor(
+    val connectTimeout: kotlin.time.Duration,
+    private val deadline: kotlin.time.TimeSource.Monotonic.ValueTimeMark?,
+    val capped: Boolean,
+) {
+    /** What is left of the phase (a full ct when it has no deadline). */
+    fun left(): kotlin.time.Duration = deadline?.let { -it.elapsedNow() } ?: connectTimeout
+
+    /** What one wait of the phase may take: ct, or what is left of the phase when that is less (never negative). */
+    fun forWait(): kotlin.time.Duration = minOf(connectTimeout, left()).coerceAtLeast(kotlin.time.Duration.ZERO)
+
+    /** Nothing is left: no further attempt of the phase starts. */
+    fun spent(): Boolean = !left().isPositive()
+
+    /** One endpoint's attempt within this phase: ct from now, or what is left of the phase, [capped] when that is less. */
+    fun attempt(): ConnectBudget {
+        val left = left()
+        return ConnectBudget(
+            connectTimeout,
+            kotlin.time.TimeSource.Monotonic
+                .markNow() + minOf(connectTimeout, left),
+            capped = left < connectTimeout,
+        )
+    }
+
+    companion object {
+        /** The records phase: the resolution and every endpoint's attempt share twice the connect timeout. */
+        fun recordsPhase(connectTimeout: kotlin.time.Duration): ConnectBudget =
+            ConnectBudget(
+                connectTimeout,
+                kotlin.time.TimeSource.Monotonic
+                    .markNow() + connectTimeout * 2,
+                capped = false,
+            )
+
+        /** The origin's attempt after the records phase (RFC 9460 section 3: never starved): a full ct for each wait. */
+        fun origin(connectTimeout: kotlin.time.Duration): ConnectBudget = ConnectBudget(connectTimeout, null, capped = false)
+    }
+}
+
+/**
+ * The [ConnectBudget] of the attempt that runs now for the request (an endpoint of its HTTPS records): its connections
+ * read it ([connectTimeoutMillis]), and its failures say whether they ran under a [ConnectBudget.capped] budget. None:
+ * the request's own connect timeout for each connection.
+ */
+internal val ConnectBudgetKey: io.ktor.util.AttributeKey<ConnectBudget> =
+    io.ktor.util.AttributeKey("io.kuicksilver.ktor.client.ConnectBudget")
+
+/** Whether the attempt that runs now for the request has a [ConnectBudget.capped] budget. */
+internal fun HttpRequestData.budgetCapped(): Boolean = attributes.getOrNull(ConnectBudgetKey)?.capped == true
 
 /**
  * Ktor's `ConnectTimeoutException` for [this] request, naming [millis], the connect timeout the engine applied

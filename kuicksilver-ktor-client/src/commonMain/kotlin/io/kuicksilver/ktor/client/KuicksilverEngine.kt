@@ -1875,12 +1875,10 @@ internal class KuicksilverEngine(
     ): HttpResponseData {
         val url = data.url
         // the records phase, the resolution and every attempt below, has twice the connect timeout, and each attempt at most
-        // one; the origin after it gets one of its own (RFC 9460 section 3: the non-SVCB connection is never starved)
-        data.attributes.remove(ConnectDeadlineKey) // one of an earlier execution of the same request data
+        // one, all its setups included; the origin after it gets one of its own (RFC 9460 section 3: the non-SVCB
+        // connection is never starved)
         val connectTimeout = data.baseConnectTimeoutMillis(config).milliseconds
-        val recordsDeadline =
-            kotlin.time.TimeSource.Monotonic
-                .markNow() + connectTimeout * 2
+        val phase = ConnectBudget.recordsPhase(connectTimeout)
         var outOfTime = false
         val dns = config.newRequestDns(events.dnsObserver(data))
         val supported = supportedAlpn(webSocket, quic = quic, tcp = tcp)
@@ -1989,8 +1987,7 @@ internal class KuicksilverEngine(
                 if (noOtherPath) queue.addLast(a to true)
                 continue
             }
-            val left = -recordsDeadline.elapsedNow()
-            if (!left.isPositive()) {
+            if (phase.spent()) {
                 // the records phase is over: the endpoints not tried yet are left out, the origin goes on with its own
                 outOfTime = true
                 if (lastFailure == null) lastFailure = data.connectTimeoutException(connectTimeout.inWholeMilliseconds, null)
@@ -1999,18 +1996,14 @@ internal class KuicksilverEngine(
             if (h3t != null) triedQuic += "${h3t.host}:${h3t.port}"
             if (tcpDns != null) triedTcp += tcpKey!!
             tried++
-            // what is left of the phase; connectTimeoutMillis caps it at the call's connect timeout
-            data.attributes.put(
-                ConnectDeadlineKey,
-                kotlin.time.TimeSource.Monotonic
-                    .markNow() + left,
-            )
+            // ct, or what is left of the phase: every setup of this endpoint reads it (connectTimeoutMillis)
+            data.attributes.put(ConnectBudgetKey, phase.attempt())
             try {
                 val r =
                     try {
                         attempt(a, h3t, tcpDns, data, callContext, network, d, dns, webSocket, altAuthority)
                     } finally {
-                        data.attributes.remove(ConnectDeadlineKey)
+                        data.attributes.remove(ConnectBudgetKey)
                     }
                 markFailedAlone()
                 if (learn) learnAltSvc(url, r, verifiedTls = true)
@@ -2091,9 +2084,7 @@ internal class KuicksilverEngine(
         val timeout = config.connectTimeout.inWholeMilliseconds
         // the records phase, the resolution and every endpoint's connection, has twice the connect timeout, and each endpoint
         // at most one; the origin after it gets one of its own (RFC 9460 section 3), as on the request path
-        val recordsDeadline =
-            kotlin.time.TimeSource.Monotonic
-                .markNow() + config.connectTimeout * 2
+        val phase = ConnectBudget.recordsPhase(config.connectTimeout)
         val records = httpsRecords
         if (records == null || !hasHttpsRecords(url.host)) return h3.webTransport(url, request, protocols, timeout)
         val data =
@@ -2125,19 +2116,15 @@ internal class KuicksilverEngine(
 
         var outOfTime = false
         for (e in endpoints) {
-            val left = (-recordsDeadline.elapsedNow()).inWholeMilliseconds
-            if (left <= 0) {
+            if (phase.spent()) {
                 outOfTime = true
                 break
             }
             val route = routes.of(e)
-            val budget = minOf(timeout, left)
-            // the pool's connection setup reads the call's connect timeout: this endpoint's budget caps it
-            data.attributes.put(
-                ConnectDeadlineKey,
-                kotlin.time.TimeSource.Monotonic
-                    .markNow() + budget.milliseconds,
-            )
+            // ct, or what is left of the phase: the pool's connection setup reads it (connectTimeoutMillis)
+            val attempt = phase.attempt()
+            val budget = attempt.forWait().inWholeMilliseconds.coerceAtLeast(1)
+            data.attributes.put(ConnectBudgetKey, attempt)
             try {
                 return h3.webTransport(
                     url,
@@ -2152,7 +2139,7 @@ internal class KuicksilverEngine(
             } catch (x: EndpointUnreachable) {
                 lastFailure = x.cause
             } finally {
-                data.attributes.remove(ConnectDeadlineKey)
+                data.attributes.remove(ConnectBudgetKey)
             }
         }
         if (echReliant && outOfTime) {
