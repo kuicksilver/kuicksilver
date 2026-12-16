@@ -148,8 +148,8 @@ class ConnectionInvariantControlsTest {
      */
     @Test fun negative_aRefusedHeldPacketIsJudgedApartFromTheReplayAroundIt() {
         var refusedHeld = 0
-        var closedBy: io.kuicksilver.quic.QuicException.ConnectionLost? = null
-        var wrapped: ((io.kuicksilver.quic.recovery.SpaceId, Long) -> Unit)? = null
+        var closedBy: QuicException.ConnectionLost? = null
+        var wrapped: ((SpaceId, Long) -> Unit)? = null
         ConnectionFuzz(heldRefusalThenClose, NullCryptoProvider, tamper = { net ->
             val s = net.serverCore ?: return@ConnectionFuzz
             val hook = s.pathRefusedForTest
@@ -160,11 +160,11 @@ class ConnectionInvariantControlsTest {
                 }
                 s.pathRefusedForTest = wrapped
             }
-            for (e in net.serverEvents) if (e is io.kuicksilver.quic.ConnectionEvent.Closed) closedBy = e.reason
+            for (e in net.serverEvents) if (e is ConnectionEvent.Closed) closedBy = e.reason
         }).run()
         assertEquals(1, refusedHeld)
-        val closed = closedBy as io.kuicksilver.quic.QuicException.ConnectionLost.TransportClosed
-        assertEquals(0x0aL, closed.code) // PROTOCOL_VIOLATION
+        val closed = closedBy as QuicException.ConnectionLost.TransportClosed
+        assertEquals(TransportError.PROTOCOL_VIOLATION, closed.code)
         assertEquals(0x1eL, closed.frameType) // HANDSHAKE_DONE
     }
 
