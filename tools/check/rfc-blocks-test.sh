@@ -89,6 +89,10 @@ expect 1 "negative: a level outside the set" "level 'MUSTN' is none of"
 mkdir -p "$r/build-logic/src/main/kotlin"; printf 'version = providers.gradleProperty("v").getOrElse("0.3.0-SNAPSHOT")\n' > "$r/build-logic/src/main/kotlin/kuicksilver.kmp.gradle.kts"
 note ✅ "$(block done 9.9.9 "$m/Codec.kt" ATest.alpha none)"; regen
 expect 1 "negative: a since after the version being built" "since 9.9.9 is after the version being built (0.3.0"
+f="$r/build-logic/src/main/kotlin/kuicksilver.kmp.gradle.kts"; cp "$f" "$tmp/plugin.kts"
+printf 'version = "0.3.0"\n' > "$f"; note ✅ "$(good)"; regen
+expect 1 "negative: a project version the gate cannot read (since would go unchecked)" "cannot read the project version"
+cp "$tmp/plugin.kts" "$f"
 note ✅ "$(good | sed 's/^req: .*/req: The decoder refuses a frame, see sec. 6.3 for details. it is done./')"; regen
 expect 1 "negative: two sentences, the second lowercase" "req is one sentence ending with a full stop"
 note ✅ "$(good | sed 's/^req: .*/req: The decoder refuses a frame as sec. 6.3 says, e.g. a short one./')"; regen
@@ -164,6 +168,9 @@ note ✅ "$(good)"; summary '| RFC 1 | §1 — one | ✅ | 0.3.0 | Old. | [detai
 expect 1 "negative: a hand-kept row of a migrated note linking it without an anchor" "a hand-kept row of the migrated rfc/1.md"
 note ✅ "$(good)"; summary; printf -- '- [spec](llms-spec.txt): every requirement of the notes migrated so far (RFC 9000) with its clause\n' > "$r/llms.txt"
 git -C "$r" add -A; expect 1 "negative: llms.txt names notes that are not the migrated ones" "llms.txt | stale"
+printf -- '- [spec](llms-spec.txt): every requirement migrated so far\n' > "$r/llms.txt"; regen
+expect 1 "negative: an llms.txt whose migrated-notes line was reworded" "llms.txt | stale | has no line"
+printf -- '- [spec](llms-spec.txt): every requirement of the notes migrated so far (RFC 9000) with its clause\n' > "$r/llms.txt"
 regen; grep -q 'migrated so far (RFC 1) with' "$r/llms.txt" && echo "ok: --write names the migrated notes in llms.txt" || { echo "FAIL: llms.txt notes"; rc=1; }
 printf '# Summary\n' > "$r/docs/spec/rfc-compliance.md"; regen
 expect 1 "negative: a migrated note without its region" "rfc/1.md is migrated: it needs exactly one"

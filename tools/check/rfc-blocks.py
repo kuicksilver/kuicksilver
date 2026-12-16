@@ -25,7 +25,8 @@ every note that has blocks (a migrated note):
             blocks are that list: one source per fact);
   region    docs/spec/rfc-compliance.md has exactly one generated region per migrated note, none for another note, and no
             hand-kept row of a migrated note outside its region;
-  stale     docs/spec/rfc-compliance.md, docs/spec/rfc-compliance.json, llms-spec.txt or the migrated notes llms.txt names
+  stale     (fail closed: a project version that cannot be read where build-logic exists, an llms.txt without its
+            migrated-notes line, are findings) docs/spec/rfc-compliance.md, docs/spec/rfc-compliance.json, llms-spec.txt or the migrated notes llms.txt names
             are not what
             tools/docs/rfc_blocks.py --write makes of the blocks (run it).
 Usage: rfc-blocks.py [root]   (exit 1 and one line per finding as `file:line | kind | message`)
@@ -302,6 +303,14 @@ def main(argv):
         if row.startswith("|") and m and m.group(1) in mig:
             findings.append(f"{rb.SUMMARY}:{n} | region | a hand-kept row of the migrated {m.group(1)}: its rows are "
                             "generated from the blocks (delete this one)")
+    # fail closed: a since bound or an llms.txt line the gate cannot find is a finding, not a check skipped
+    if os.path.isdir(os.path.join(root, "build-logic")) and rb.project_version(root) is None:
+        findings.append(f"{rb.PROJECT_VERSION} | value | cannot read the project version (getOrElse(\"X.Y.Z...\")): "
+                        "since is not checked against it (update rfc_blocks.PROJECT_VERSION or its pattern)")
+    llms = os.path.join(root, rb.LLMS_INDEX)
+    if os.path.exists(llms) and not rb.LLMS_NOTES.search(open(llms, encoding="utf-8").read()):
+        findings.append(f"{rb.LLMS_INDEX} | stale | has no line \"every requirement of the notes migrated so far (...)\": "
+                        "the list of migrated notes cannot be written (restore the phrase or update rfc_blocks.LLMS_NOTES)")
     # the views
     for path, want in rb.outputs(root, files, idx).items():
         full = os.path.join(root, path)
