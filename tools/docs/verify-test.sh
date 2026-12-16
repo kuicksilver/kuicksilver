@@ -171,7 +171,7 @@ assert f["targets"] == ["quic.frameDecode", "quic.packetHeader", "tls.clientHell
 assert f["campaign"]["targets"]["quic.frameDecode"]["execs"] == 980000 and f["campaign"]["targets"]["quic.packetHeader"]["finding"]
 assert f["regression"]["tests"] == 2
 assert d["benchmarks"]["goodput"][0]["median_kbps"] == 9200 and d["benchmarks"]["handshakes"][0]["median"] == 1745
-html = {n: open(f"{v}/verify/{n}.html", encoding="utf-8").read() for n in ("interop", "fuzzing", "conformance", "benchmarks", "platforms", "index")}
+html = {n: open(f"{v}/verify/{n}.html", encoding="utf-8").read() for n in ("interop", "fuzzing", "conformance", "benchmarks", "platforms", "index", "rfc")}
 assert '<span class="fail">h2 ✗</span>' in html["interop"] and "OkHttpToServerH2Test.post1MiB()" in html["interop"]
 # the interop matrix: a grid per role, peer × case, a cell per result with its pair, case and lane; the per-peer N/M
 rc = {(c["role"], c["peer"], c["case"]): c["result"] for c in d["runner_cells"]}
@@ -180,6 +180,7 @@ assert rc == {("client", "quic-go", "handshake"): "succeeded", ("client", "quic-
               ("server", "quic-go", "chacha20"): "unsupported"}, rc
 im = html["interop"]
 assert "<!--ksl:glink:platforms--><!--/ksl:glink-->" in html["platforms"]   # filled by site.py index
+assert "<!--ksl:slink:rfc--><!--/ksl:slink-->" in html["rfc"]
 assert '<table class="matrix sortable" data-filtered="interop-matrix">' in im and im.count('<table class="matrix') == 2, im
 assert 'title="kuicksilver → quic-go: multiplexing, failed · required · linux-native' in im and 'title="quic-go → kuicksilver: chacha20, unsupported · not required' in im, im
 # a cell's logs: a failed one links to its entry below (output kept, paths removed), the others to the job's artifact;

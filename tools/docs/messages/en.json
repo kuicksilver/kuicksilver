@@ -17,6 +17,8 @@
   "nav.groupRel": "Releases",
   "nav.groupThis": "This page",
   "nav.guidePage": "The platform list in the guide",
+  "nav.rfcIndex": "Every requirement with its code and tests: the RFC compliance pages",
+  "nav.devData": "The newest results, of the main branch (dev)",
   "nav.devOf": "main at",
   "nav.newer": "Latest release:",
   "badge.final": "final",

@@ -1358,7 +1358,7 @@ def page_rfc(m, model):
         return nodata(m, "rfc.none") + f"<p>{link}</p>"
     rows = [[esc(s)] + [num(c[k]) for k in STATUS] for s, c in r["sections"].items()]
     rows.append([f"<strong>{esc(m('rfc.total'))}</strong>"] + [f"<strong>{num(r['total'][k])}</strong>" for k in STATUS])
-    out = [f"<p>{esc(m('rfc.intro'))} {link}</p>",
+    out = [f"<p>{esc(m('rfc.intro'))} {link}</p>\n<p><!--ksl:slink:rfc--><!--/ksl:slink--></p>",
            table([esc(m("col.area"))] + [f"{k} {esc(m('rfc.status.' + str(i)))}" for i, k in enumerate(STATUS)], rows,
                  nums=(1, 2, 3, 4), sortable=False),   # its last row is the total
            f"<h2>{esc(m('rfc.open'))}</h2>"]

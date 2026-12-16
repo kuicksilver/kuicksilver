@@ -67,6 +67,9 @@ REGION = re.compile(r"<!--ksl:(versions|verify)-->.*?<!--/ksl:\1-->", re.S)
 VLINK = re.compile(r"<!--ksl:vlink:([a-z]+)-->.*?<!--/ksl:vlink-->", re.S)
 # a link of a "How we verify" page to a guide page, written by `index` when the version has that guide page
 GLINK = re.compile(r"<!--ksl:glink:([a-z0-9-]+)-->.*?<!--/ksl:glink-->", re.S)
+# a link of a generated page to another part of the site, written by `index` when that part is there: "rfc" the RFC
+# compliance index of the version, "dev" the same page of the development build (for a page without data)
+SLINK = re.compile(r"<!--ksl:slink:([a-z]+)-->.*?<!--/ksl:slink-->", re.S)
 SEARCH_INDEX = "search-index.js"
 ANCHOR_MAP = "anchors.json"   # guide/anchors.json: {page: {anchor: part}} of the pages split into parts (nav.toml [[split]])
 # the labels of the shared header and script; tools/docs/verify.py passes its translations (tools/docs/messages)
@@ -76,7 +79,9 @@ LABELS = {"nav.guide": "Guide", "nav.api": "API reference", "nav.verify": "How w
           "nav.allVersions": "All versions", "badge.final": "final", "badge.prerelease": "prerelease",
           "badge.snapshot": "snapshot", "badge.dev": "dev", "badge.latest": "latest",
           "nav.groupDev": "Development builds", "nav.groupPre": "Newest prerelease", "nav.groupRel": "Releases",
-          "nav.groupThis": "This page", "nav.guidePage": "The platform list in the guide", "nav.devOf": "main at", "nav.newer": "Latest release:"}
+          "nav.groupThis": "This page", "nav.guidePage": "The platform list in the guide",
+          "nav.rfcIndex": "Every requirement with its code and tests: the RFC compliance pages",
+          "nav.devData": "The newest results, of the main branch (dev)", "nav.devOf": "main at", "nav.newer": "Latest release:"}
 # the ids every guide page has besides its headings' (a heading's anchor never takes one: it gets a -1 suffix instead)
 FIXED_IDS = {"content", "toc-title", "ksl-search", "ksl-q", "ksl-results"}
 _LANG_LABELS = {}
@@ -1287,7 +1292,15 @@ def refresh(out, entries):
                     inner = f'<a class="glink" href="{vroot}guide/{page}.html">{html.escape(label)}</a>' if ok else ""
                     return f"<!--ksl:glink:{page}-->{inner}<!--/ksl:glink-->"
 
-                write_if_changed(path, GLINK.sub(glink, VLINK.sub(vlink, REGION.sub(region, text))))
+                def slink(m):
+                    kind, inner = m.group(1), ""
+                    if kind == "rfc" and os.path.isfile(os.path.join(base, "rfc", "index.html")):
+                        inner = f'<a class="slink" href="{vroot}rfc/index.html">{html.escape(labels.get("nav.rfcIndex", "RFC compliance"))}</a>'
+                    elif kind == "dev" and d != "dev" and os.path.isfile(os.path.join(out, "dev", rel)):
+                        inner = f'<a class="slink" href="{vroot}../dev/{rel}">{html.escape(labels.get("nav.devData", "dev"))}</a>'
+                    return f"<!--ksl:slink:{kind}-->{inner}<!--/ksl:slink-->"
+
+                write_if_changed(path, SLINK.sub(slink, GLINK.sub(glink, VLINK.sub(vlink, REGION.sub(region, text)))))
         if marked:
             write_if_changed(os.path.join(base, SEARCH_INDEX), search_index(base))
 

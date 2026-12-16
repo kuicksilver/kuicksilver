@@ -534,7 +534,10 @@ grep -q '<a href="1.html">RFC 1 — Test</a>' "$rp/index.html" && grep -q 'blob/
 grep -q '<!--ksl:vlink:interop--><!--/ksl:vlink-->' "$rp/1.html" && pass "rfc: no verify link while the version has no verify pages" \
   || fail "rfc verify link before verify"
 mkdir -p "$tmp/rfc/0.3.0/verify"; printf '<html><body>v</body></html>\n' | tee "$tmp/rfc/0.3.0/verify/index.html" > "$tmp/rfc/0.3.0/verify/interop.html"
+printf '<html lang="en"><body><p><!--ksl:slink:rfc--><!--/ksl:slink--></p></body></html>\n' > "$tmp/rfc/0.3.0/verify/rfc.html"
 "${site[@]}" index "$tmp/rfc" 2>/dev/null
+grep -q '<!--ksl:slink:rfc--><a class="slink" href="../rfc/index.html">Every requirement with its code and tests: the RFC compliance pages</a>' "$tmp/rfc/0.3.0/verify/rfc.html" \
+  && pass "rfc: the verify RFC summary links the RFC compliance pages" || fail "verify rfc summary link"
 grep -q '<!--ksl:vlink:interop--><a class="vlink" href="../verify/interop.html">interop results</a><!--/ksl:vlink-->' "$rp/1.html" \
   && "${site[@]}" check "$tmp/rfc" >/dev/null 2>&1 && grep -q 'href="latest/rfc/index.html">RFC compliance</a>' "$tmp/rfc/index.html" \
   && grep -q '"u":"rfc/1.html"' "$tmp/rfc/0.3.0/search-index.js" \

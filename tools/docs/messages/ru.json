@@ -17,6 +17,8 @@
   "nav.groupRel": "Релизы",
   "nav.groupThis": "Эта страница",
   "nav.guidePage": "Список платформ в руководстве",
+  "nav.rfcIndex": "Каждое требование с кодом и тестами: страницы соответствия RFC",
+  "nav.devData": "Самые свежие результаты, ветка main (dev)",
   "nav.devOf": "main на",
   "nav.newer": "Последний релиз:",
   "badge.final": "релиз",

@@ -17,6 +17,8 @@
   "nav.groupRel": "正式版本",
   "nav.groupThis": "本页",
   "nav.guidePage": "指南中的平台列表",
+  "nav.rfcIndex": "每条要求及其代码和测试：RFC 合规页面",
+  "nav.devData": "最新结果，main 分支（dev）",
   "nav.devOf": "main 提交",
   "nav.newer": "最新正式版本：",
   "badge.final": "正式版",
