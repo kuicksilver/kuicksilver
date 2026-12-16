@@ -1153,7 +1153,8 @@ internal class H3Pool(
             val passed = HashSet<H3Entry>()
             var refusals = 0
             var lost = 0
-            // one deadline for every connection this call sets up or waits for, however many it tries
+            // one deadline for every connection this call sets up or waits for to its target, however many it tries (a
+            // session through HTTPS records calls this once per endpoint, each with its own)
             val deadline =
                 kotlin.time.TimeSource.Monotonic
                     .markNow() + connectTimeoutMillis.milliseconds

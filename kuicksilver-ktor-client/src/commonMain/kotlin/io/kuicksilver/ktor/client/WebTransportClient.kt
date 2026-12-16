@@ -29,8 +29,11 @@ import io.kuicksilver.http3.http3Request
  * made closes with its last session. [protocols] are offered in `WT-Available-Protocols`; [headers] go with the CONNECT
  * (an `origin`, for a server that checks it).
  *
- * The engine's `connectTimeout` bounds the connection setup ([io.ktor.client.network.sockets.ConnectTimeoutException]); then
- * the server's SETTINGS and its answer to the CONNECT are waited for up to ten seconds each. A server without
+ * The engine's `connectTimeout` bounds each connection setup ([io.ktor.client.network.sockets.ConnectTimeoutException]); then
+ * the server's SETTINGS and its answer to the CONNECT are waited for up to ten seconds each. With `network { httpsRecords }`
+ * the origin's HTTPS records are resolved first, within `connectTimeout` too (RFC 9848 section 5.3: no ClientHello before
+ * that), and each endpoint tried, then the origin, gets its own `connectTimeout` for its connection: a session to an
+ * origin with two endpoints that never answer waits up to four times `connectTimeout` before it fails. A server without
  * WebTransport fails with [io.kuicksilver.http3.Http3Exception.Settings], a refusal with
  * [io.kuicksilver.http3.Http3Exception.ConnectRejected] (a 429 too: the server's own rate limit, section 5.2, is the
  * application's to handle); there is no fallback to HTTP/1.1 or HTTP/2, which carry no WebTransport here. When the
@@ -42,8 +45,12 @@ import io.kuicksilver.http3.http3Request
  * `http3 { webTransport { proxyPolicy } }` asks to connect directly. At most `http3 { webTransport { maxSessions } }`
  * (64) sessions are open at once on the client; one more fails at once with IllegalStateException.
  *
- * The connection goes straight to the URL's host and port: Alt-Svc is not consulted, and the CONNECT never goes in
- * 0-RTT. The resolved addresses are tried in order within the connect timeout. Closing the client ends the sessions
+ * The connection goes to the endpoints of the origin's HTTPS records first, when `network { httpsRecords }` looks them
+ * up (those whose ALPN set has `h3`, in priority order, the next when one cannot be connected to; TLS, `:authority` and
+ * the certificate check still name the origin, RFC 9460 section 9.1), then to the URL's host and port, unless every
+ * endpoint has `ech` (RFC 9848 section 5.1); without records straight to the URL's host and port. Alt-Svc is not
+ * consulted, and the CONNECT never goes in 0-RTT. The resolved addresses of each are tried in order within its connect
+ * timeout. Closing the client ends the sessions
  * still open with their connections, without a close capsule; `HttpClient.closeHttp3Connections()` sends each open
  * session WT_DRAIN_SESSION and its connection a GOAWAY, asking the server to wind it down. A session still being set up
  * when it runs is drained as soon as it opens, or, when its CONNECT had not gone out yet, the call fails with
