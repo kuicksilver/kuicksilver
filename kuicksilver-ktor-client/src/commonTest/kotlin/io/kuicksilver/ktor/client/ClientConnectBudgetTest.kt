@@ -13,8 +13,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeout
+import kotlin.concurrent.atomics.AtomicInt
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -82,6 +84,48 @@ class ClientConnectBudgetTest {
      * to an address whose handshake never completes. The joiner waits for that setup no longer than its own budget: it
      * fails at about 300 ms, not when the opener's 3 s run out.
      */
+    @Test fun negative_aJoinerWhoseBudgetEndsWithinTheSlackOfTheOpenersSetsUpNothing() {
+        if (!quicServerExpected) return skipTest("no QUIC server is declared for this platform (quicServerExpected)")
+        clientTest(30.seconds) {
+            val (server, port) = echServer(null, Names())
+            val ios = FaultyIos().apply { cut() }
+            try {
+                testClient(Http3Discovery.H3Only, engine = {
+                    resolverForTest = { _, p -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), p)) }
+                    connectTimeout = 3.seconds
+                    http3 { endpointIoForTest = { local -> ios.open(local) } }
+                }).use { c ->
+                    val engine = c.engine as KuicksilverEngine
+                    val t = H3Target("server.test", "server.test", port)
+
+                    fun request() = HttpRequestBuilder().apply { url("https://server.test:$port/") }.build()
+                    // B's budget starts first and ends 45 ms after its own start plus A's 600 ms: whenever A's budget
+                    // starts, it ends less than the 50 ms slack before B's, so A's timed-out setup is B's answer too
+                    val b = request()
+                    b.attributes.put(ConnectBudgetKey, ConnectBudget.attempt(3.seconds, 645.milliseconds))
+                    val a = request()
+                    a.attributes.put(ConnectBudgetKey, ConnectBudget.attempt(3.seconds, 600.milliseconds))
+                    val setups = AtomicInt(0)
+                    val started = CompletableDeferred<Unit>()
+                    engine.h3.beforeSetupForTest = {
+                        setups.addAndFetch(1)
+                        started.complete(Unit)
+                    }
+                    coroutineScope {
+                        val first = async { runCatching { engine.h3.connection(t, a) } }
+                        withTimeout(10.seconds) { started.await() }
+                        val rb = runCatching { engine.h3.connection(t, b) }
+                        assertTrue(rb.exceptionOrNull()?.isSetupTimeout() == true, "B failed as a setup timeout: $rb")
+                        first.await()
+                    }
+                    assertEquals(1, setups.load(), "B set up a connection of its own within the slack")
+                }
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+    }
+
     @Test fun negative_aCappedJoinerWaitsOnlyItsOwnBudget() {
         if (!quicServerExpected) return skipTest("no QUIC server is declared for this platform (quicServerExpected)")
         clientTest(30.seconds) {

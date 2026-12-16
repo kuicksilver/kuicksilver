@@ -18,6 +18,7 @@ import io.ktor.utils.io.copyAndClose
 import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.readBuffer
 import io.ktor.utils.io.writeFully
+import io.ktor.utils.io.writeStringUtf8
 import io.ktor.websocket.readText
 import io.kuicksilver.ktor.client.dns.SvcbRecord
 import io.kuicksilver.ktor.client.dns.SvcbTestEncoder
@@ -76,6 +77,12 @@ class ConnectionPlanTest {
 
         /** A PUT whose body is read from a channel once (ReadChannelContent): idempotent, but its body cannot be sent again. */
         StreamedPut,
+
+        /**
+         * [StreamedPut] with `Expect: 100-continue`, whose channel gives its first byte only after 5 s: under a connect timeout
+         * shorter than the 1 s wait for 100 Continue, its body has not started when the connection's preface wait ends.
+         */
+        LateStreamedPut,
     }
 
     /** What stands behind an endpoint of the records. */
@@ -156,6 +163,12 @@ class ConnectionPlanTest {
 
         /** An HTTP/2 endpoint (TCP only) that refuses every stream with REFUSED_STREAM: not processed (RFC 9113 section 8.7). */
         RefusesH2Streams,
+
+        /**
+         * A TLS endpoint (TCP only) whose HTTP/2 takes each request and resets it with HTTP_1_1_REQUIRED (RFC 9113 section
+         * 8.7: it may have processed it), and whose HTTP/1.1 answers "ok".
+         */
+        RequiresH11,
 
         /**
          * [CrashesTcpForward] whose forwarder, once [poisonForTcp] ran, drops the next request on a connection it accepted
@@ -635,6 +648,29 @@ class ConnectionPlanTest {
                 sends = 0,
             ),
             Row(
+                "PM Auto, a streamed PUT whose body has not started and a TCP endpoint that never sends its HTTP/2 preface: the body cannot go again, the call fails as the preface miss (rv-plat12 m-F pm_replay)",
+                Http3Discovery.Auto,
+                listOf(Endpoint("nopreface.test", Ep.NoH2Preface, listOf("h2"), quicOnly = false), Endpoint("ep.test", Ep.Live)),
+                listOf(Outcome.Fails(io.ktor.client.network.sockets.ConnectTimeoutException::class)),
+                call = Call.LateStreamedPut,
+                connectTimeout = 800.milliseconds,
+                sends = 0,
+            ),
+            Row(
+                "LC Auto, an HTTP/2 endpoint that resets the GET with HTTP_1_1_REQUIRED: the call's one repeat, over HTTP/1.1 (rv-plat12 MAJOR-1, m1_h2)",
+                Http3Discovery.Auto,
+                listOf(Endpoint("h11.test", Ep.RequiresH11, listOf("h2"), quicOnly = false)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_1_1)),
+                sends = 2,
+            ),
+            Row(
+                "LC Auto, a QUIC-only endpoint that takes the GET and crashes, then an HTTP/2 one that resets it with HTTP_1_1_REQUIRED: the repeat is spent, not sent a third time (rv-plat12 MAJOR-1, m1_h2)",
+                Http3Discovery.Auto,
+                listOf(Endpoint("crash.test", Ep.Crashes), Endpoint("h11.test", Ep.RequiresH11, listOf("h2"), quicOnly = false)),
+                listOf(Outcome.Fails(Http11RequiredException::class)),
+                sends = 2,
+            ),
+            Row(
                 "LC Preferred, a QUIC-only endpoint that takes the GET and never answers: the socket timeout is the call's, no repeat (rv-plat12 m-F lc_any)",
                 Http3Discovery.Preferred,
                 listOf(Endpoint("hang.test", Ep.TakesAndHangs), Endpoint("ep.test", Ep.Live)),
@@ -957,6 +993,16 @@ class ConnectionPlanTest {
                 engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
             ),
             Row(
+                "A7 Auto, no records, a cached Alt-Svc alternative that answers 421: the origin over TCP serves (rv-plat12 probe misdirectedAltWithoutRecords)",
+                Http3Discovery.Auto,
+                emptyList(),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_2_0, viaRecord = false)),
+                records = Records.Off,
+                misdirectingAltSvc = Duration.ZERO,
+                sends = 2,
+                engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+            ),
+            Row(
                 "A3 Auto, reliant, a cached Alt-Svc alternative whose 421 comes after the records phase: no endpoint is tried, and the phase's timeout is the cause (rv-plat12 o_lastfail)",
                 Http3Discovery.Auto,
                 listOf(Endpoint("ep.test", Ep.Live)),
@@ -1077,6 +1123,18 @@ class ConnectionPlanTest {
                 // the resolution within the call's 1 s, then the origin: about 1 s (1.03 s observed); with the phase's 2 s
                 // left instead of one wait's ct, about 2 s; with the engine's 6 s, 6 s
                 within = listOf(1500.milliseconds),
+            ),
+            Row(
+                "H3 H3Only, reliant, three dead endpoints, the engine's connect timeout 6 s and the call's 1 s: the call fails after 2 x the call's (rv-plat11 probe deadEndpointsUnderHttpTimeout)",
+                Http3Discovery.H3Only,
+                listOf(Endpoint("ep1.test", Ep.Dead), Endpoint("ep2.test", Ep.Dead), Endpoint("ep3.test", Ep.Dead)),
+                listOf(Outcome.Fails(kotlinx.io.IOException::class, "could be reached within twice the connect timeout", withCause = true)),
+                ech = true,
+                connectTimeout = 6.seconds,
+                callConnectTimeout = 1.seconds,
+                // 2 x 1 s (2.03 s observed by the probe); the engine's 6 s would be 12 s
+                atLeast = 1800.milliseconds,
+                within = listOf(3500.milliseconds),
             ),
             Row(
                 "R2 a protected lookup that fails abandons the call",
@@ -1606,6 +1664,26 @@ class ConnectionPlanTest {
                             listening.await()
                         }
 
+                        Ep.RequiresH11 -> {
+                            val listening = kotlinx.coroutines.CompletableDeferred<Int>()
+                            serving.launch {
+                                tlsH2WithSilentUdp(onRequest = { _, r ->
+                                    sends.incrementAndFetch()
+                                    r.reset(io.kuicksilver.http2.Http2ErrorCode.HTTP_1_1_REQUIRED)
+                                }, h1 = { _, input, output ->
+                                    while (true) {
+                                        if (readRequest(input).isEmpty()) break
+                                        sends.incrementAndFetch()
+                                        output.writeStringUtf8("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                                    }
+                                }) { p, _ ->
+                                    listening.complete(p)
+                                    kotlinx.coroutines.awaitCancellation()
+                                }
+                            }
+                            listening.await()
+                        }
+
                         Ep.NoH2Preface -> {
                             val listening = kotlinx.coroutines.CompletableDeferred<Int>()
                             serving.launch {
@@ -2002,6 +2080,35 @@ class ConnectionPlanTest {
                     val r = c.post("https://server.test:$port/") { setBody("x") }
                     assertEquals("ok", r.bodyAsText())
                     Result(r.version, r.kuicksilverDiagnostics?.reason, null, m.elapsedNow())
+                }
+
+                Call.LateStreamedPut -> {
+                    kotlinx.coroutines.coroutineScope {
+                        val late =
+                            io.ktor.utils.io
+                                .ByteChannel()
+                        val w =
+                            launch {
+                                kotlinx.coroutines.delay(5.seconds)
+                                late.writeStringUtf8("x")
+                                late.flushAndClose()
+                            }
+                        try {
+                            val r =
+                                c.put("https://server.test:$port/") {
+                                    headers.append(io.ktor.http.HttpHeaders.Expect, "100-continue")
+                                    setBody(
+                                        object : io.ktor.http.content.OutgoingContent.ReadChannelContent() {
+                                            override fun readFrom(): io.ktor.utils.io.ByteReadChannel = late
+                                        },
+                                    )
+                                }
+                            assertEquals("ok", r.bodyAsText())
+                            Result(r.version, r.kuicksilverDiagnostics?.reason, null, m.elapsedNow())
+                        } finally {
+                            w.cancel()
+                        }
+                    }
                 }
 
                 Call.StreamedPut -> {
