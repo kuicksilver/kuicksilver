@@ -47,7 +47,18 @@ def load(name, path):
 
 rb = load("ksl_rfc_blocks", os.path.join(HERE, "..", "docs", "rfc_blocks.py"))
 rt = load("ksl_rfc_tests", os.path.join(HERE, "rfc-tests.py"))
-C_COMMENTS = re.compile(r"/\*.*?\*/|//[^\n]*|#[^\n]*", re.S)   # C, shell and Python comments of a code path that is no Kotlin
+# the comments (and, in C, Objective-C and Swift, the string and character literals) of a code path that is no Kotlin or
+# Java: `#` starts a comment only in a shell, Python or TOML file (in C `#define`, in Swift `#if` are code)
+HASH_COMMENTED = (".sh", ".bash", ".py", ".toml")
+HASH_COMMENTS = re.compile(r"#[^\n]*")
+C_COMMENTS = re.compile(r"/\*.*?\*/|//[^\n]*|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'", re.S)
+
+
+def strip_comments(path, raw):
+    """raw without its comments (and C-family literals), newlines kept: what a code symbol must be a word of."""
+    if path.endswith(HASH_COMMENTED):
+        return HASH_COMMENTS.sub(" ", raw)
+    return C_COMMENTS.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), raw)
 
 
 LABELS = {"client", "server", "and", "or", "the", "jvm", "native", "android", "ios", "linux", "macos", "windows", "also",
@@ -99,7 +110,7 @@ def main(argv):
         """The file's code without comments and string contents (a name only a KDoc mentions is no symbol of it)."""
         if path not in texts:
             raw = ks.read(root, path)
-            texts[path] = ks.blank(raw) if path.endswith((".kt", ".kts", ".java")) else C_COMMENTS.sub(" ", raw)
+            texts[path] = ks.blank(raw) if path.endswith((".kt", ".kts", ".java")) else strip_comments(path, raw)
         return texts[path]
 
     def words(path):

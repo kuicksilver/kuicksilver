@@ -5,7 +5,7 @@
 # Status line and generated views agree passes; each planted break fails with its kind: an unknown key, keys out of
 # order, a value YAML would read otherwise, a block without its anchor, a level or status outside the set, a done
 # requirement with an open item, an n-a one without a reason, a code file that is not tracked, a symbol the file does not
-# have, a test that does not exist, a test class two modules declare named without its package, a test the prose names that no block lists, a Status line its blocks contradict, a
+# have (a C macro is one: # is a comment only in shell, Python and TOML), a test that does not exist, a test class two modules declare named without its package, a test the prose names that no block lists, a Status line its blocks contradict, a
 # section of a migrated note without a block, a stale JSON, a hand-kept row of a migrated note and a missing region.
 # Usage: rfc-blocks-test.sh
 # shellcheck disable=SC2016   # the Markdown written below has backticks, not command substitutions
@@ -20,6 +20,7 @@ cp "$here/../docs/rfc_blocks.py" "$r/tools/docs/"
 git -C "$r" init -q
 printf 'package x\n\nclass ATest {\n    @Test fun alpha() {}\n    @Test fun negative_beta() {}\n}\n' > "$r/$k/ATest.kt"
 printf 'package x\n\n/** Codec: see encode, which a later release adds. */\nclass Codec {\n    fun decode() { val n = "x".length }\n}\n' > "$r/$m/Codec.kt"
+printf '#define KSL_ABI_VERSION 3\n/* KSL_GONE: a later release */\nstatic const char *n = "KSL_NAME";\n' > "$r/$m/ksl.h"
 block() { # <status> <since> <code> <test> <open> [extra key line]
   printf '<a id="r-one"></a>\n```yaml rfc-req\nclause: §1.2\nlevel: MUST\nreq: The decoder refuses a frame it cannot read.\n'
   printf 'status: %s\n%ssince: %s\ncode:\n  - %s\ntests:\n  - %s\nopen: %s\n```\n' "$1" "${6:-}" "$2" "$3" "$4" "$5"
@@ -78,6 +79,12 @@ note ✅ "$(block done 0.3.0 "$m/Codec.kt:Codec.encode" ATest.alpha none)"; rege
 expect 1 "negative: a symbol only a comment of the file names" "Codec.kt has no encode (outside comments and strings)"
 note ✅ "$(block done 0.3.0 "$m/Codec.kt:Codec.decode.length" ATest.alpha none)"; regen
 expect 1 "negative: A.b where b is a word of the file but no member of A" "Codec.kt declares no length in Codec.decode"
+note ✅ "$(block done 0.3.0 "$m/ksl.h:KSL_ABI_VERSION" ATest.alpha none)"; regen
+expect 0 "a C macro is a symbol of its header (# is no comment in C)" "0 finding(s)"
+note ✅ "$(block done 0.3.0 "$m/ksl.h:KSL_GONE" ATest.alpha none)"; regen
+expect 1 "negative: a name only a C comment has" "ksl.h has no KSL_GONE (outside comments and strings)"
+note ✅ "$(block done 0.3.0 "$m/ksl.h:KSL_NAME" ATest.alpha none)"; regen
+expect 1 "negative: a name only a C string has" "ksl.h has no KSL_NAME (outside comments and strings)"
 note ✅ "$(block done 0.3.0 "$m/Codec.kt" ATest.gamma none)"; regen
 expect 1 "negative: a test that does not exist" "| test | r-one: ATest has no test gamma"
 mkdir -p "$r/kuicksilver-y/src/commonTest/kotlin/y"
