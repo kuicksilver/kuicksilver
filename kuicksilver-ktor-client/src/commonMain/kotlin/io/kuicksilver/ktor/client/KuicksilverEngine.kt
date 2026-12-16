@@ -235,12 +235,14 @@ internal class KuicksilverEngine(
     internal val followedNetworkUpdates = kotlinx.coroutines.flow.MutableStateFlow(0)
 
     /**
-     * The HTTPS record lookups (`http3.httpsRecords`, RFC 9460), null when off; a lookup lives at most the connect timeout
-     * (30 s when that is longer), so a resolver that never answers holds nothing for long. Internal for tests.
+     * The HTTPS record lookups (`http3.httpsRecords`, RFC 9460), null when off. A lookup is shared by the calls that wait
+     * for it, each at most its own connect timeout (its records phase's wait, `HttpTimeout`'s or the engine's), so it lives
+     * [MAX_HTTPS_RECORD_QUERY], not the engine's connect timeout (rv-plat12 m-A): an answer within a call's wait is that
+     * call's answer, and a resolver that never answers holds nothing past 30 s. Internal for tests.
      */
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
     internal val httpsRecordsForTest: HttpsRecords? =
-        minOf(config.connectTimeout, MAX_HTTPS_RECORD_QUERY).let { timeout ->
+        MAX_HTTPS_RECORD_QUERY.let { timeout ->
             config.network.httpsRecords
                 .lookup(timeout)
                 // RFC 9460 section 12: answers are cached only where a network change can be seen (networkId, or the
@@ -2737,7 +2739,7 @@ internal val MAX_STALL_SILENCE = 60.seconds
 /** The longest `http3 { stall { abandonAfter } }` allowed. */
 internal val MAX_STALL_ABANDON = 10.minutes
 
-/** The longest an HTTPS record lookup runs, whatever the connect timeout. */
+/** How long an HTTPS record lookup runs, whatever the connect timeout: the calls waiting for it stop at their own. */
 internal val MAX_HTTPS_RECORD_QUERY = 30.seconds
 
 /**

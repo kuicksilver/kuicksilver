@@ -233,8 +233,9 @@ class ClientHttpsRecordTest {
      */
     @Test fun negative_echClientSendsNoClientHelloBeforeTheRecordsResolved() =
         clientTest {
-            val lookupEnded = CompletableDeferred<Unit>()
-            val helloBeforeLookupEnded = CompletableDeferred<Boolean>()
+            // the call's wait for the lookup ends with its connect timeout (the lookup itself runs on, 30 s at most)
+            var waitEnded: kotlin.time.TimeSource.Monotonic.ValueTimeMark? = null
+            val helloAfter = CompletableDeferred<kotlin.time.Duration>()
             val server =
                 io.ktor.server.engine.embeddedServer(io.kuicksilver.ktor.server.Kuicksilver, configure = {
                     tlsConnector {
@@ -243,7 +244,7 @@ class ClientHttpsRecordTest {
                         port = 0
                         tls {
                             sniSelector = {
-                                helloBeforeLookupEnded.complete(!lookupEnded.isCompleted)
+                                helloAfter.complete(waitEnded!!.elapsedNow())
                                 io.kuicksilver.tls.ServerTlsOverride(ClientFixtures.identity())
                             }
                         }
@@ -259,16 +260,16 @@ class ClientHttpsRecordTest {
                         .port
                 val source =
                     HttpsRecordsForTest {
-                        try {
-                            awaitCancellation()
-                        } finally {
-                            lookupEnded.complete(Unit)
-                        }
+                        awaitCancellation()
                     }
                 client(source, more = { connectTimeout = 2.seconds }).use { c ->
+                    waitEnded =
+                        kotlin.time.TimeSource.Monotonic
+                            .markNow() + 2.seconds
                     assertEquals("ok", c.get("https://server.test:$port/").bodyAsText())
                 }
-                assertEquals(false, helloBeforeLookupEnded.await(), "a ClientHello went out while the HTTPS lookup was running")
+                val after = helloAfter.await()
+                assertTrue(!after.isNegative(), "a ClientHello went out ${-after} before the call's wait for the HTTPS lookup ended")
             } finally {
                 server.stopSuspend(0, 0)
             }

@@ -807,6 +807,15 @@ class ConnectionPlanTest {
                 // with a full ct took 2.76 s
                 within = listOf(2100.milliseconds),
             ),
+            Row(
+                "R1 Preferred, the engine's connect timeout 800 ms, the call's 3 s, records 1 s late: the lookup lives past the engine's timeout and the record serves (rv-plat12 m-A)",
+                Http3Discovery.Preferred,
+                listOf(Endpoint("ep.test", Ep.Live)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = true)),
+                records = Records.Slow,
+                connectTimeout = 800.milliseconds,
+                callConnectTimeout = 3.seconds,
+            ),
             // a 421 from an Alt-Svc alternative whose TCP side is the origin's: the request goes to the origin (RFC 7838
             // section 6), with records looked up as without (rv-plat12 MAJOR-3)
             Row(

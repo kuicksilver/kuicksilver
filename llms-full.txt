@@ -1371,8 +1371,8 @@ for an `Alt-Svc` header, as browsers do. Off by default. The rules:
   when the network changes (`network { networkId }`, or the networks `http3 { migration }` follows); without either the engine
   cannot see a network change and keeps no answers
   of its own (RFC 9460 section 12: a forged record must not follow the device to the next network), so every request
-  asks the source (the system resolver keeps its own cache); a failed lookup is not cached, and one lookup per name runs at a time, for at
-  most the connect timeout (30 s at most); closing the client cancels the lookups still running.
+  asks the source (the system resolver keeps its own cache); a failed lookup is not cached, and one lookup per name runs at a time, for
+  30 s at most (each request waits for it at most its own connect timeout); closing the client cancels the lookups still running.
 
 `HttpsRecordSource.System` asks the operating system's resolver, so lookups follow the system's DNS settings:
 `res_nquery` on Linux (JVM and Kotlin/Native), `DNSServiceQueryRecord` on macOS and iOS, `DnsQuery_W` on Windows, and
