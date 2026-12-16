@@ -1941,8 +1941,8 @@ internal class KuicksilverEngine(
         // origin), it is skipped as an alternative (RFC 7838 section 2.4)
         val noOtherPath = echReliant || (toOrigin == null && !tcp)
         // the endpoints over QUIC alone that failed in this call, marked broken once another way served it (BrokenAltSvc:
-        // HTTP/3 failed where another path worked), so the next calls do not wait on them again; not a transient refusal,
-        // a resumption-only failure, a TargetName that did not resolve, or SETTINGS without Extended CONNECT
+        // HTTP/3 failed where another path worked), so the next calls do not wait on them again: only for a failure that
+        // says the endpoint does not work (EndpointUnreachable.marks), not for a TargetName that did not resolve
         val failedAlone = ArrayList<Pair<String, Throwable>>()
 
         suspend fun markFailedAlone() {
@@ -1999,10 +1999,12 @@ internal class KuicksilverEngine(
             } catch (e: EndpointUnreachable) {
                 lastFailure = e.cause
                 val cause = e.cause
-                if (h3t != null && tcpDns == null && cause != null && !isTransientRefusal(cause) && !resumptionOnly(cause) &&
-                    cause !is ExtendedConnectRefused && dns.resolvedSome(h3t.host)
+                // what h3Alone judged a failure of the endpoint itself (marksAlternativeBroken), never on the origin's own
+                // key, which the origin's own connections are judged under, and not for a name that did not resolve
+                if (h3t != null && tcpDns == null && cause != null && e.marks && altKey(h3t.host, h3t.port) != altKey(url.host, url.port) &&
+                    dns.resolvedSome(h3t.host)
                 ) {
-                    failedAlone += "${h3t.host}:${h3t.port}" to cause
+                    failedAlone += altKey(h3t.host, h3t.port) to cause
                 }
             }
         }
@@ -2200,8 +2202,9 @@ internal class KuicksilverEngine(
     /**
      * An endpoint of the origin's HTTPS records over QUIC alone (`no-default-alpn`, RFC 9460 section 7.1.2, or a request
      * with no TCP: H3Only): HTTP/3 there, on the pooled connection first. A connection that fails, a WebSocket's endpoint
-     * whose SETTINGS do not allow Extended CONNECT (RFC 9220 section 3), or a request that HTTP/3 never sent, is
-     * [EndpointUnreachable]: the next endpoint is tried. No broken mark is set here: [autoWithRecords] marks the endpoint
+     * whose SETTINGS do not allow Extended CONNECT (RFC 9220 section 3), a request that HTTP/3 never sent, or an idempotent
+     * one that failed before its response (as [h3WithFallback] repeats it), is [EndpointUnreachable]: the next endpoint is
+     * tried. No broken mark is set here: [autoWithRecords] marks the endpoint
      * once another way served the call (BrokenAltSvc: HTTP/3 failed where another path worked), and reads the marks (a
      * marked endpoint is skipped, or tried last when there is no other path).
      */
@@ -2231,7 +2234,8 @@ internal class KuicksilverEngine(
             } catch (e: Throwable) {
                 // the server's refusal of this client's credentials is the call's answer, as over TCP (openOrUnreachable)
                 if (e.isCredentialRefusal()) throw e
-                throw EndpointUnreachable(e)
+                // a connection that could not be set up, as a race's HTTP/3 side that never sent its request
+                throw EndpointUnreachable(e, marks = marksAlternativeBroken(H3NotSent(e)) && !resumptionOnly(e))
             }
         if (existing == null) altSvcLock.withLock { recordQuicWorking(network, origin, alt, conn) }
         if (webSocket && peerAllowsExtendedConnect(conn, -deadline.elapsedNow()) != true) {
@@ -2252,10 +2256,34 @@ internal class KuicksilverEngine(
         overQuic(d)
         return try {
             h3.execute(t, data, callContext, extraHeaders, dns, conn)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: H3NotSent) {
-            throw EndpointUnreachable(e.cause ?: e)
+            val cause = e.cause ?: e
+            throw EndpointUnreachable(cause, marks = marksEndpoint(e, cause, data))
+        } catch (e: Throwable) {
+            // RFC 9110 section 9.2.2, as h3WithFallback: a request that went out goes on to the next endpoint only when it
+            // is idempotent and its body can be sent again, and only before any response
+            if (data.method.isIdempotent() && (e is QuicException || e is Http3Exception) && data.body.isReplayable()) {
+                throw EndpointUnreachable(e, marks = marksEndpoint(e, e, data))
+            }
+            throw e
         }
     }
+
+    /**
+     * Whether [failure] of a request on an endpoint says the endpoint does not work, as [fallbackToH1] judges an alternative
+     * (RFC 7838 section 2.4): not a refused or unprocessed request, one stream's error or a transient refusal
+     * ([marksAlternativeBroken]), not a stall (marked as one), a resumption-only failure, or a close after GOAWAY (RFC 9114
+     * section 5.2).
+     */
+    private fun marksEndpoint(
+        failure: Throwable,
+        cause: Throwable,
+        data: HttpRequestData,
+    ): Boolean =
+        marksAlternativeBroken(failure) && cause !is QuicStalledException && !resumptionOnly(cause) &&
+            !data.attributes.contains(H3ClosedAfterGoAwayKey)
 
     /**
      * Whether the peer's SETTINGS on [conn] allow Extended CONNECT, waited for within [left] (what the connect timeout has
@@ -2568,8 +2596,6 @@ internal fun parsedEch(bytes: ByteArray): io.kuicksilver.tls.EchConfigList? =
         null
     }
 
-/** No connection to an endpoint of the HTTPS records could be set up, before the request went out: try the next one. */
-
 /** An endpoint whose SETTINGS do not allow Extended CONNECT (RFC 9220 section 3): no WebSocket there, though HTTP/3 works. */
 internal class ExtendedConnectRefused(
     alt: String,
@@ -2577,8 +2603,15 @@ internal class ExtendedConnectRefused(
         "$alt does not allow Extended CONNECT (SETTINGS_ENABLE_CONNECT_PROTOCOL, RFC 9220 section 3): no WebSocket over it",
     )
 
+/**
+ * An endpoint of the HTTPS records (or an alternative tried with them) could not carry the request: no connection could
+ * be set up, the request never went out, or it failed where it may go again (an idempotent request with a body that can
+ * be sent again, RFC 9110 section 9.2.2). The next one is tried.
+ */
 internal class EndpointUnreachable(
     cause: Throwable,
+    /** The failure says the endpoint does not work (RFC 7838 section 2.4): it is marked once another way served the call. */
+    val marks: Boolean = false,
 ) : Exception(cause.message, cause)
 
 /** The shortest `network { httpsRecordWait }` allowed (RFC 9460 section 5.1). */

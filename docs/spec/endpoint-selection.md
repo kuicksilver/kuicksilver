@@ -28,8 +28,9 @@ the table below, one table row per test row or more, and asserts the order, the 
 
 ## Failure kinds
 
-Each kind is what an attempt at one endpoint or alternative can end with before its request went out. A failure after
-the request went out is the call's own failure, as without records.
+Each kind is what an attempt at one endpoint or alternative can end with. A request that already went out goes on to
+the next endpoint only when it is idempotent and its body can be sent again, before any response (RFC 9110 section
+9.2.2, as the race's fallback to TCP does); otherwise its failure is the call's.
 
 | Kind | Examples | Next step | Marks |
 |---|---|---|---|

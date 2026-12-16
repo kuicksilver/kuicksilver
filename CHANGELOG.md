@@ -626,10 +626,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   all, the error says so instead of "could be reached".
 - Ktor client: one failure of an HTTPS record's endpoint reached over QUIC alone no longer marks it broken on its own:
   it is marked only once another way served the same call (the next endpoint or the origin: HTTP/3 failed where
-  another path worked), and never for a TargetName that did not resolve. Before, that one failure blocked every
-  `H3Only` request to an ECH-reliant origin for 5 minutes, doubling up to 2 days, without a ClientHello. A marked
-  endpoint is now tried last when the request has no other way (every endpoint has `ech`; the origin over HTTP/3 is
-  one in `H3Only`), and a pooled connection to it is used first.
+  another path worked), and never for a TargetName that did not resolve, a refused or unprocessed request, one
+  stream's error, a close after GOAWAY or a key that is the origin's own (RFC 7838 section 2.4; RFC 9114 sections
+  4.1.1 and 5.2). Before, that one failure blocked every `H3Only` request to an ECH-reliant origin for 5 minutes,
+  doubling up to 2 days, without a ClientHello. A marked endpoint is now tried last when the request has no other way
+  (every endpoint has `ech`; the origin over HTTP/3 is one in `H3Only`), and a pooled connection to it is used first.
 - Ktor client: a TCP connection to an HTTPS record's endpoint that fails names the endpoint's TargetName ("alt.example
   resolved to no address"), not the origin's name, which was never looked up for it.
 - Ktor client: with `network { httpsRecords }` and HTTP/3 off (`http3 { enabled = false }` or the kill switch), an HTTPS

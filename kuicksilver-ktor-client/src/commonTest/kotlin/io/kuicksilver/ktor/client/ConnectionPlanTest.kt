@@ -72,6 +72,12 @@ class ConnectionPlanTest {
 
         /** A Kuicksilver server whose SETTINGS do not allow Extended CONNECT (RFC 9220 section 3). */
         NoExtendedConnect,
+
+        /** An address nothing answers on for the name's first lookup, the origin's server after that. */
+        DeadOnce,
+
+        /** An HTTP/3 server that answers each request with GOAWAY and then closes with H3_NO_ERROR (RFC 9114 section 5.2). */
+        GoAwayClose,
     }
 
     /** An endpoint: a ServiceMode record for [name] with [alpn] (`no-default-alpn` when [quicOnly]). */
@@ -321,6 +327,28 @@ class ConnectionPlanTest {
                 call = Call.WebSocket,
                 unmarked = listOf("noconnect.test"),
             ),
+            // MAJOR-C: only a failure that says the endpoint does not work marks it, and never on the origin's own key
+            Row(
+                "P2 Preferred, an endpoint that rejects every request: no mark (rv-plat10 MAJOR-C)",
+                Http3Discovery.Preferred,
+                listOf(Endpoint("ep.test", Ep.Rejects)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = false)),
+                unmarked = listOf("ep.test"),
+            ),
+            Row(
+                "P2 Preferred, GOAWAY and a close with H3_NO_ERROR: no mark (rv-plat10 MAJOR-C)",
+                Http3Discovery.Preferred,
+                listOf(Endpoint("ep.test", Ep.GoAwayClose)),
+                listOf(Outcome.Served(null, viaRecord = false)),
+                unmarked = listOf("ep.test"),
+            ),
+            Row(
+                "H2 H3Only, the origin's own name as endpoint fails once: no mark on the origin's key (rv-plat10 MAJOR-C)",
+                Http3Discovery.H3Only,
+                listOf(Endpoint("server.test", Ep.DeadOnce)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = false)),
+                unmarked = listOf("server.test"),
+            ),
             Row(
                 "R1 a lookup that never answers, not protected: the origin within its connect timeout",
                 Http3Discovery.Preferred,
@@ -370,7 +398,7 @@ class ConnectionPlanTest {
             for (e in row.endpoints) {
                 ports[e.name] =
                     when (e.ep) {
-                        Ep.Live, Ep.Dead, Ep.UnresolvedOnce -> {
+                        Ep.Live, Ep.Dead, Ep.UnresolvedOnce, Ep.DeadOnce -> {
                             port
                         }
 
@@ -389,6 +417,13 @@ class ConnectionPlanTest {
                                 )
                             extras += { q.close() }
                             q.localAddress.port
+                        }
+
+                        Ep.GoAwayClose -> {
+                            val h = goAwayServer()
+                            serving.launch { goAwayAndClose(h) }
+                            extras += { h.close() }
+                            h.localAddress.port
                         }
 
                         Ep.NoExtendedConnect -> {
@@ -425,6 +460,7 @@ class ConnectionPlanTest {
                         h == "server.test" && row.originDead -> emptyList()
                         kinds[h] == Ep.Dead -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 2), p))
                         kinds[h] == Ep.UnresolvedOnce && n == 1 -> emptyList()
+                        kinds[h] == Ep.DeadOnce && n == 1 -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 2), p))
                         else -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), p))
                     }
                 }
@@ -558,6 +594,40 @@ class ConnectionPlanTest {
         row.within[minOf(i, row.within.lastIndex)]?.let { assertTrue(r.took < it, "$at took ${r.took}, more than $it") }
         if (i == 0) row.atLeast?.let { assertTrue(r.took >= it, "$at took ${r.took}, less than $it") }
     }
+
+    /** An HTTP/3 server on loopback, with the test certificate. */
+    private suspend fun goAwayServer(): io.kuicksilver.http3.Http3Endpoint =
+        io.kuicksilver.http3.Http3Endpoint.bind(
+            io.ktor.network.sockets
+                .InetSocketAddress("127.0.0.1", 0),
+            io.kuicksilver.quic.QuicEndpointConfig
+                .Builder()
+                .apply {
+                    server =
+                        io.kuicksilver.quic.QuicServerConfig
+                            .Builder(
+                                io.kuicksilver.tls.tlsConfig(io.kuicksilver.tls.TlsRole.Server) {
+                                    alpn = listOf(io.kuicksilver.http3.Http3Endpoint.H3)
+                                    identity = ClientFixtures.identity()
+                                },
+                            ).build()
+                }.build(),
+        )
+
+    /** Answers each request on [h]'s connections with GOAWAY, then closes the connection with H3_NO_ERROR. */
+    private suspend fun goAwayAndClose(h: io.kuicksilver.http3.Http3Endpoint) =
+        coroutineScope {
+            while (true) {
+                val conn = h.accept()
+                launch {
+                    runCatching {
+                        conn.acceptRequest()
+                        conn.goAway()
+                        conn.close(io.kuicksilver.http3.Http3ErrorCode.NO_ERROR, "")
+                    }
+                }
+            }
+        }
 
     /** Resets every request stream on [q]'s connections with H3_REQUEST_REJECTED: nothing was processed. */
     private suspend fun rejectEveryRequest(q: QuicEndpoint) =
