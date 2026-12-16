@@ -77,7 +77,7 @@
   "interop.runner": "QUIC Interop Runner",
   "interop.runnerNone": "Not run for this commit: the QUIC Interop Runner matrix runs weekly and on request, not on every commit.",
   "interop.matrix": "Interop matrix",
-  "interop.matrixIntro": "Every cell of the QUIC Interop Runner run of this commit: Kuicksilver as client against each peer's server and as server against each peer's client, one column per test case (✓ passed, ✗ failed, – unsupported by the peer, · not run). A cell links to the CI run whose verify record holds it.",
+  "interop.matrixIntro": "Every cell of the QUIC Interop Runner run: Kuicksilver as client against each peer's server and as server against each peer's client, one column per test case (✓ passed, ✗ failed, – unsupported by the peer, · not run). A cell links to its logs in the job's interop artifact (kept 14 days, else the CI run); a failed one to the end of its output below.",
   "interop.allRows": "all rows",
   "interop.redRows": "rows with a failure",
   "interop.passedOf": "passed",

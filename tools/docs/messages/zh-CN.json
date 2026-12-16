@@ -77,7 +77,7 @@
   "interop.runner": "QUIC Interop Runner",
   "interop.runnerNone": "该提交未运行：QUIC Interop Runner 矩阵每周运行一次或按需运行，并非每次提交都运行。",
   "interop.matrix": "互操作矩阵",
-  "interop.matrixIntro": "该提交的 QUIC Interop Runner 运行的每个单元格：Kuicksilver 作为客户端对每个对端的服务器、作为服务器对每个对端的客户端，每个测试用例一列（✓ 通过，✗ 失败，– 对端不支持，· 未运行）。单元格链接到保存其 verify 记录的 CI 运行。",
+  "interop.matrixIntro": "QUIC Interop Runner 运行的每个单元格：Kuicksilver 作为客户端对每个对端的服务器、作为服务器对每个对端的客户端，每个测试用例一列（✓ 通过，✗ 失败，– 对端不支持，· 未运行）。单元格链接到作业互操作工件中的日志（保留 14 天，否则链接到 CI 运行）；失败的单元格链接到下面其输出的末尾。",
   "interop.allRows": "所有行",
   "interop.redRows": "有失败的行",
   "interop.passedOf": "通过",
