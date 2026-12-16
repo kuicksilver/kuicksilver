@@ -148,11 +148,19 @@ internal class Path(
         challenge = 0
         sentChallengeCount = 0
         firstChallengeAt = TimeMark.NEVER
+        firstValidationTimeout = Duration.ZERO
     }
 
     /**
+     * The validation timeout when [firstChallengeAt] was set: the deadline follows a larger PTO, but never past the first challenge
+     * plus 3 x this (RFC 9000 section 8.2.4: "SHOULD abandon path validation based on a timer").
+     */
+    var firstValidationTimeout: Duration = Duration.ZERO
+
+    /**
      * When this validation's first PATH_CHALLENGE left ([TimeMark.NEVER] before it): RFC 9000 section 8.2.4's timeout runs from it,
-     * three times the larger of the current PTO and a new path's, so the deadline follows a PTO that grows (`newChallengeData`).
+     * three times the larger of the current PTO and a new path's, so the deadline follows a PTO that grows, up to the cap of
+     * [firstValidationTimeout] (`extendForCurrentPto`).
      */
     var firstChallengeAt: TimeMark = TimeMark.NEVER
 
@@ -352,6 +360,9 @@ internal class Path(
         val firstAt = firstChallengeAt
         firstChallengeAt = other.firstChallengeAt
         other.firstChallengeAt = firstAt
+        val firstVt = firstValidationTimeout
+        firstValidationTimeout = other.firstValidationTimeout
+        other.firstValidationTimeout = firstVt
         val revalidate = revalidateAt
         revalidateAt = other.revalidateAt
         other.revalidateAt = revalidate

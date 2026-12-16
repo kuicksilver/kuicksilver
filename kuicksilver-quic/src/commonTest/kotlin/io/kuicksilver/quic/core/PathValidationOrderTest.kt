@@ -21,6 +21,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -70,6 +71,7 @@ class PathValidationOrderTest {
         private var vtAtStart = vt
         private var firstSinceStart = TimeMark.NEVER
         private var vtAtFirst = vt
+        private var vtFirstOnly = vt
 
         /** Whether a datagram to [k]'s address may leave now (section 9.5). */
         private fun usable(): Boolean = if (k === s.paths.active) !k.waitsForPeerCid else s.dcidChoiceFor(k) != DcidChoice.None
@@ -101,12 +103,19 @@ class PathValidationOrderTest {
             look()
         }
 
-        fun drive(d: Duration) {
+        fun drive(
+            d: Duration,
+            step: Duration = 10.milliseconds,
+        ) {
             val end = s.now + d
             while (s.now < end) {
                 look()
-                s.onTimeout(s.now + 10.milliseconds)
+                s.onTimeout(s.now + step)
                 look()
+                // the deadline follows a larger PTO at a repeat the timer defers too, never past 3 x the first challenge's VT
+                if (firstSinceStart != TimeMark.NEVER && validating && s.validationTimeout() > vtAtFirst) {
+                    vtAtFirst = minOf(s.validationTimeout(), vtFirstOnly * 3)
+                }
                 val ok = usable()
                 val out = PacketBatch(16)
                 try {
@@ -132,8 +141,10 @@ class PathValidationOrderTest {
                     if (firstSinceStart == TimeMark.NEVER) {
                         firstSinceStart = at
                         vtAtFirst = s.validationTimeout()
+                        vtFirstOnly = vtAtFirst
                     } else if (s.validationTimeout() > vtAtFirst) {
-                        vtAtFirst = s.validationTimeout() // section 8.2.4: "the larger of the current PTO", at every challenge
+                        // section 8.2.4: "the larger of the current PTO", capped at 3 x the first challenge's VT
+                        vtAtFirst = minOf(s.validationTimeout(), vtFirstOnly * 3)
                     }
                     lastChallenge = at
                 }
@@ -283,6 +294,36 @@ class PathValidationOrderTest {
 
     /** A path of the client's on a new socket to the server's address, not probed yet. */
     private fun clientPath(c: ConnectionCore): Path = c.paths.byId(c.addPath(c.paths.active.remote, c.now))!!
+
+    /**
+     * The peer of [Watch.k]'s validation stops acknowledging at its first PATH_CHALLENGE and, shortly before each repeat timer,
+     * acknowledges in order a packet it withheld: an RTT sample of the time since the first challenge plus [lead], which raises the
+     * PTO before every repeat is due. It keeps the connection alive meanwhile (RFC 9000 section 10.1). The validation must still
+     * end within 3 x the validation timeout at its first challenge (section 8.2.4: "SHOULD abandon path validation based on a
+     * timer"); that cap is returned.
+     */
+    private fun Watch.inflatePtoBeforeTimers(
+        lead: Duration,
+        step: Duration,
+        maxAckDelay: Duration = 25.milliseconds,
+    ): Duration {
+        drive(20.milliseconds)
+        if (challenges != 1) violations += "setup: $challenges challenges before the PTO grew"
+        val first = k.lastChallengeAt
+        val cap = s.validationTimeout() * 3
+        val end = s.now + 10.minutes
+        while (s.now < end && k.state == PathState.Validating) {
+            s.timers.lastActivity = s.now
+            if (k.nextChallengeAt <= s.now + step) {
+                val active = s.paths.active
+                active.rtt.onSample(s.now - first + lead, Duration.ZERO, true, maxAckDelay)
+            }
+            drive(step)
+        }
+        if (k.state == PathState.Validating) violations += "still validating ${s.now - first} after the first challenge, cap $cap"
+        if (s.now - first > cap + step + 20.milliseconds) violations += "8.2.4: ended ${s.now - first} after the first challenge, cap $cap"
+        return cap
+    }
 
     private val timeout = PathFailureReason.ValidationTimeout
     private val noId = PathFailureReason.NoSpareConnectionId
@@ -596,6 +637,37 @@ class PathValidationOrderTest {
                     active.rtt.onSample(2500.milliseconds, Duration.ZERO, true, 25.milliseconds) // a PTO near 2.9 s
                     drive(vt * 4)
                     if (challenges < 3) violations += "$challenges PATH_CHALLENGEs, not 3"
+                }
+            },
+            // 6d: the peer inflates the PTO just before every repeat timer (it acknowledges, in order, packets it withheld since the
+            // first challenge): the repeats wait, but the validation still ends within 3 x the first challenge's VT (section 8.2.4:
+            // "SHOULD abandon path validation based on a timer")
+            Row("6d the PTO grows before every repeat timer", listOf(timeout)) { s ->
+                val k = newAddress(s)
+                s.startValidation(k)
+                Watch(s, k).apply { inflatePtoBeforeTimers(lead = 1.seconds, step = 10.milliseconds) }
+            },
+            // 6e (rv-bound13 f7): as 6d in 50 ms steps, the peer keeping the connection alive
+            Row("6e as 6d, 50 ms steps", listOf(timeout)) { s ->
+                val k = newAddress(s)
+                s.startValidation(k)
+                Watch(s, k).apply { inflatePtoBeforeTimers(lead = 1.seconds, step = 50.milliseconds) }
+            },
+            // 6f (rv-bound13 f8): as 6e, each sample only 30 ms beyond the time since the first challenge
+            Row("6f as 6e, a lead of 30 ms", listOf(timeout)) { s ->
+                val k = newAddress(s)
+                s.startValidation(k)
+                Watch(s, k).apply { inflatePtoBeforeTimers(lead = 30.milliseconds, step = 50.milliseconds) }
+            },
+            // 6g: as 6e with the largest max_ack_delay a peer may send (16383 ms): a fresh path's PTO of 16.4 s, a VT of 52 s, and
+            // the cap of 3 x that VT, about 156 s, still holds
+            Row("6g as 6e, max_ack_delay 16383 ms", listOf(timeout)) { s ->
+                s.loss.peerMaxAckDelay = 16383.milliseconds
+                val k = newAddress(s)
+                s.startValidation(k)
+                Watch(s, k).apply {
+                    val cap = inflatePtoBeforeTimers(lead = 1.seconds, step = 50.milliseconds, maxAckDelay = 16383.milliseconds)
+                    if (cap < 150.seconds || cap > 160.seconds) violations += "setup: the cap is $cap, not about 156 s"
                 }
             },
             // C1: the client probes a path within a PTO of the path's last challenge: the first PATH_CHALLENGE waits for L + PTO

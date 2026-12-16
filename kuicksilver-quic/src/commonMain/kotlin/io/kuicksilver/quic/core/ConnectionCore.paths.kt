@@ -1162,6 +1162,7 @@ internal fun ConnectionCore.newChallengeData(p: Path): Long {
         p.challengeDeadline = maxOf(p.challengeDeadline, now + validationTimeout())
         p.challengeRetries = 0
         p.firstChallengeAt = now
+        p.firstValidationTimeout = validationTimeout()
         p.onChallengeSent(d)
         p.lastChallengeAt = now
         p.nextChallengeAt = now + nextChallengeDelay(p)
@@ -1182,11 +1183,16 @@ internal fun ConnectionCore.newChallengeData(p: Path): Long {
  * PATH_CHALLENGE. When the PTO grew since that challenge (the active path changed, or its RTT did), the deadline moves to the
  * first challenge plus the timeout of now, so the repeats spaced by the larger PTO (section 8.2.1) still fit: "This timeout allows
  * for multiple PTOs to expire prior to failing path validation". Called at every repeat sent and whenever the gap defers one; it
- * never brings the deadline closer, and the deadline stays within the first challenge plus 3 x the largest PTO seen.
+ * never brings the deadline closer. The PTO is the peer's to raise (its RTT samples and max_ack_delay), so the deadline is capped:
+ * never past the first challenge plus 3 x the validation timeout at that challenge ([Path.firstValidationTimeout], 9 x the larger
+ * of that PTO and a new path's: 9.2 s by default, 156 s with the largest max_ack_delay), or a peer that raised the PTO before
+ * every repeat could hold the validation without end with one challenge sent ("SHOULD abandon path validation based on a timer").
  */
 internal fun ConnectionCore.extendForCurrentPto(p: Path) {
     val first = p.firstChallengeAt
-    if (first != TimeMark.NEVER) p.challengeDeadline = maxOf(p.challengeDeadline, first + validationTimeout())
+    if (first == TimeMark.NEVER) return
+    val vt = minOf(validationTimeout(), p.firstValidationTimeout * 3)
+    p.challengeDeadline = maxOf(p.challengeDeadline, first + vt)
 }
 
 /** A path that stopped probing gives its peer ID back (retired: it was used, RFC 9000 section 9.5). */
