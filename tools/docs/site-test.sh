@@ -345,6 +345,23 @@ navneg() { # <name> <expected message> <nav.toml content or - for none> [extra p
 both='[[group]]
 title = "All"
 pages = ["quic", "tls", "notes"]'
+# a generated guide page: "platforms" from the Platforms section of docs/stability.md, when nav.toml lists it
+gp="$tmp/genpage"; mkdir -p "$gp/docs/guide"; cp "$repo/docs/guide/"*.md "$gp/docs/guide/"
+printf '%s\n' '[[group]]' 'title = "All"' 'pages = ["quic", "tls", "notes", "platforms"]' > "$gp/docs/guide/nav.toml"
+printf '# Stability\n\n## Platforms\n\nTargets: `jvm`, see [the iOS checklist](guide/ios.md#x) and [limits](#limits-per-platform).\n\n### Limits per platform\n\nNone.\n\n## Kotlin version\n\n2.4.\n' > "$gp/docs/stability.md"
+printf '\nSee [platforms](../stability.md#platforms), [limits](../stability.md#limits-per-platform) and [Kotlin](../stability.md#kotlin-version).\n' >> "$gp/docs/guide/tls.md"
+"${site[@]}" build --version 0.3.0 --ref v0.3.0 --api "$tmp/api" --guide "$gp/docs/guide" --out "$tmp/genout" 2>/dev/null
+g="$tmp/genout/0.3.0/guide"
+grep -q '<h1 id="platforms">Platforms</h1>' "$g/platforms.html" && grep -q '<h2 id="limits-per-platform">Limits per platform' "$g/platforms.html" \
+  && ! grep -q 'Kotlin version' "$g/platforms.html" && grep -q 'blob/v0.3.0/docs/guide/ios.md#x\|href="ios.md' "$g/platforms.html" \
+  && grep -q 'href="platforms.html">platforms</a>' "$g/tls.html" && grep -q 'href="platforms.html#limits-per-platform">limits</a>' "$g/tls.html" \
+  && grep -q 'blob/v0.3.0/docs/stability.md#kotlin-version' "$g/tls.html" && grep -q '<a href="platforms.html"' "$g/index.html" \
+  && pass "generated page: platforms from docs/stability.md (its section only), links into that section go to it, others to GitHub" \
+  || fail "generated platforms page"
+rm "$gp/docs/stability.md"
+"${site[@]}" build --version 0.3.0 --ref v0.3.0 --api "$tmp/api" --guide "$gp/docs/guide" --out "$tmp/genout2" 2>/dev/null \
+  && [ ! -e "$tmp/genout2/0.3.0/guide/platforms.html" ] && ! grep -q 'platforms.html' "$tmp/genout2/0.3.0/guide/index.html" \
+  && pass "generated page: a tree without its source (an older tag with this nav.toml) builds without it" || fail "generated page without source"
 navneg missingPage "extra.md is in no group" "$both" extra
 navneg unknownPage "'gone' (group 'All') is not a page of the guide" "${both/\"notes\"]/\"notes\", \"gone\"]}"
 navneg twice "'tls' is in two groups" "$both

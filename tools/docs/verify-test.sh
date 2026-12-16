@@ -179,6 +179,7 @@ assert rc == {("client", "quic-go", "handshake"): "succeeded", ("client", "quic-
               ("server", "quic-go", "handshake"): "succeeded", ("server", "quic-go", "transfer"): "succeeded",
               ("server", "quic-go", "chacha20"): "unsupported"}, rc
 im = html["interop"]
+assert "<!--ksl:glink:platforms--><!--/ksl:glink-->" in html["platforms"]   # filled by site.py index
 assert '<table class="matrix sortable" data-filtered="interop-matrix">' in im and im.count('<table class="matrix') == 2, im
 assert 'title="kuicksilver → quic-go: multiplexing, failed · required · linux-native' in im and 'title="quic-go → kuicksilver: chacha20, unsupported · not required' in im, im
 # a cell's logs: a failed one links to its entry below (output kept, paths removed), the others to the job's artifact;

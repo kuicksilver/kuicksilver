@@ -3,7 +3,8 @@
 # The guide's sidebar on the documentation site (tools/docs/site.py): its groups in reading order, each page by its file
 # name without .md. It is also the order of the guide's index page and of the previous / next links at the bottom of
 # every page. Every page of docs/guide must be in exactly one group and every name here must be a page, or the site
-# build fails (tools/docs/site-test.sh checks both).
+# build fails (tools/docs/site-test.sh checks both). "platforms" is made from the "Platforms" section of docs/stability.md
+# (tools/docs/site.py GENERATED), which stays its one source.
 
 [[group]]
 title = "Getting started"
@@ -23,7 +24,7 @@ pages = ["realtime", "quic", "http3", "tls", "engine-tls", "zero-rtt"]
 
 [[group]]
 title = "Operations and platforms"
-pages = ["observability", "troubleshooting", "android", "ios", "app-store", "building"]
+pages = ["observability", "troubleshooting", "platforms", "android", "ios", "app-store", "building"]
 
 [[group]]
 title = "Reference"

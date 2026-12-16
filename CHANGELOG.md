@@ -21,6 +21,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Documentation site: the version menu lists the development build of `main` (with its commit), the newest prerelease while it is newer than the latest release, and the releases, in labelled groups (older prereleases stay on the landing page); every page's header says what its version is (final, latest, prerelease, or `main` at a commit) and, on any but the latest release, links the same page of the latest release.
 - Documentation site: the landing page's feature links open the latest release's guide pages on the site, no longer the Markdown on GitHub's main branch.
 - Documentation site: the search also finds the inline code of every section (exception names such as `ConnectionLost.Timeout`, error messages such as "Handshake timeout after 10s", option and property names) and leads to that section.
+- Documentation site: a Platforms page in the guide ("Operations and platforms"), made from the Platforms section of `docs/stability.md` and linked both ways with the "How we verify" platform matrix; the guide's links to that section open it.
 - Documentation site: every API reference page links back to its version's guide and to all versions, in Dokka's header bar.
 - Troubleshooting: "Find your symptom" now reaches every entry; new entries for `TlsException.Protocol` and
   `AlertReceived` and for musl (Alpine) Linux; an "Exception types" table names every public exception type.

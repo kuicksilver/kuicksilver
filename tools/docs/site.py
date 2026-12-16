@@ -65,6 +65,8 @@ GUIDE_MARKER = re.compile(r"^[ \t]*//[ \t]*guide:[a-z0-9-]+:[A-Za-z0-9_-]+(?:[ \
 REGION = re.compile(r"<!--ksl:(versions|verify)-->.*?<!--/ksl:\1-->", re.S)
 # a link of an RFC page to a "How we verify" page, written by `index` when the version has that page
 VLINK = re.compile(r"<!--ksl:vlink:([a-z]+)-->.*?<!--/ksl:vlink-->", re.S)
+# a link of a "How we verify" page to a guide page, written by `index` when the version has that guide page
+GLINK = re.compile(r"<!--ksl:glink:([a-z0-9-]+)-->.*?<!--/ksl:glink-->", re.S)
 SEARCH_INDEX = "search-index.js"
 ANCHOR_MAP = "anchors.json"   # guide/anchors.json: {page: {anchor: part}} of the pages split into parts (nav.toml [[split]])
 # the labels of the shared header and script; tools/docs/verify.py passes its translations (tools/docs/messages)
@@ -74,7 +76,7 @@ LABELS = {"nav.guide": "Guide", "nav.api": "API reference", "nav.verify": "How w
           "nav.allVersions": "All versions", "badge.final": "final", "badge.prerelease": "prerelease",
           "badge.snapshot": "snapshot", "badge.dev": "dev", "badge.latest": "latest",
           "nav.groupDev": "Development builds", "nav.groupPre": "Newest prerelease", "nav.groupRel": "Releases",
-          "nav.groupThis": "This page", "nav.devOf": "main at", "nav.newer": "Latest release:"}
+          "nav.groupThis": "This page", "nav.guidePage": "The platform list in the guide", "nav.devOf": "main at", "nav.newer": "Latest release:"}
 # the ids every guide page has besides its headings' (a heading's anchor never takes one: it gets a -1 suffix instead)
 FIXED_IDS = {"content", "toc-title", "ksl-search", "ksl-q", "ksl-results"}
 _LANG_LABELS = {}
@@ -652,6 +654,52 @@ def inline_text(tok):
 HEADING = re.compile(r'<(h[2-4]) id="([^"]+)">(.*?)</\1>', re.S)
 
 
+# guide pages made from another document (the one source stays there): name -> (file under docs/, its "## " section)
+GENERATED = {"platforms": ("stability.md", "Platforms")}
+GENERATED_ANCHORS = {}   # name -> the heading ids of its section (a link to one goes to the generated page)
+
+
+def _nav_listed(src):
+    """Every page name nav.toml lists (nothing when it does not read; load_nav reports that)."""
+    try:
+        import tomllib
+        with open(os.path.join(src, NAV), "rb") as f:
+            return {p for g in tomllib.load(f).get("group", []) if isinstance(g, dict) for p in g.get("pages", []) or []
+                    if isinstance(p, str)}
+    except (ImportError, OSError, ValueError):
+        return set()
+
+
+def generated_pages(src, names):
+    """The generated guide pages whose name nav.toml lists (a tag whose nav.toml does not, has none): the section of
+    their document as a page, its "## " heading the title, its links made relative to docs/guide. {name: Markdown}"""
+    out = {}
+    listed = _nav_listed(src)
+    for name, (doc, heading) in GENERATED.items():
+        if name not in listed or name in names:
+            continue
+        try:
+            text = open(os.path.join(src, "..", doc), encoding="utf-8").read()
+        except OSError:
+            continue
+        m = re.search(rf"^## {re.escape(heading)}\n(.*?)(?=^## |\Z)", text, re.S | re.M)
+        if not m:
+            continue
+        body = re.sub(r"^(#{3,6}) ", lambda h: h.group(1)[1:] + " ", m.group(1), flags=re.M)   # ### -> ##
+        GENERATED_ANCHORS[name] = {slug(h) for h in re.findall(r"^#{2,5} (.+)$", body, re.M)}
+
+        def relink(lm):
+            url = lm.group(2)
+            if SCHEME.match(url) or url.startswith("#"):
+                return lm.group(0)
+            return f"]({posixpath.relpath(posixpath.normpath(posixpath.join('docs', url.split('#')[0])), 'docs/guide')}" \
+                   + (("#" + url.split("#", 1)[1]) if "#" in url else "") + ")"
+        body = re.sub(r"\]\(()([^)\s]+)\)", relink, body)
+        out[name] = (f"# {heading}\n\n*From [docs/{doc}](../{doc}), which also lists the stability levels and the "
+                     f"toolchain pins.* <!--ksl:vlink:platforms--><!--/ksl:vlink-->\n\n{body}")
+    return out
+
+
 def render_guide(src, dst, version, ref, banner=""):
     from markdown_it import MarkdownIt
 
@@ -659,11 +707,17 @@ def render_guide(src, dst, version, ref, banner=""):
     names = sorted(f[:-3] for f in os.listdir(src) if f.endswith(".md"))
     if "index" in names:
         sys.exit("site.py: index.md would replace the guide's own index page: rename it")
-    groups = load_nav(src, names)
+    generated = generated_pages(src, names)
+    names = names + sorted(generated)
+    # a generated page nav.toml lists but this tree cannot make (an older tag with the workflow's nav.toml) is left out
+    listed = _nav_listed(src)
+    groups = [(t, [p for p in ps if p not in GENERATED or p in generated])
+              for t, ps in load_nav(src, sorted(set(names) | {g for g in GENERATED if g in listed}))]
+    groups = [(t, ps) for t, ps in groups if ps]
     order = [p for _, ps in groups for p in ps]
     pages = {}
     for name in order:
-        text = open(os.path.join(src, name + ".md"), encoding="utf-8").read()
+        text = generated[name] if name in generated else open(os.path.join(src, name + ".md"), encoding="utf-8").read()
         text = re.sub(r"\A<!--.*?-->\s*", "", text, flags=re.S)   # the licence header comment
         text = GUIDE_MARKER.sub("", text)   # the `// guide:<page>:<name>` lines that tie a code block to its test
         tokens = md.parse(text)
@@ -810,6 +864,10 @@ def rewrite(url, src, names, ref, raw=False):
     target = posixpath.normpath(posixpath.join("docs/guide", path))
     if target.startswith("docs/guide/") and target.endswith(".md") and target[len("docs/guide/"):-3] in names:
         return target[len("docs/guide/"):-3] + ".html" + frag
+    for name, (doc, heading) in GENERATED.items():   # a link into the section a generated page shows: that page
+        if name in names and target == f"docs/{doc}" and (frag == f"#{slug(heading)}"
+                                                          or frag[1:] in GENERATED_ANCHORS.get(name, ())):
+            return f"{name}.html" + ("" if frag == f"#{slug(heading)}" else frag)
     repo_root = os.path.normpath(os.path.join(src, "..", ".."))
     kind = "tree" if os.path.isdir(os.path.join(repo_root, target)) else "blob"
     return f"{REPO}/{kind}/{ref}/{target}{'?raw=true' if raw else ''}{frag}"
@@ -1102,7 +1160,14 @@ def refresh(out, entries):
                     inner = f'<a class="vlink" href="{vroot}verify/{page}.html">{html.escape(page)} results</a>' if ok else ""
                     return f"<!--ksl:vlink:{page}-->{inner}<!--/ksl:vlink-->"
 
-                write_if_changed(path, VLINK.sub(vlink, REGION.sub(region, text)))
+                def glink(m):
+                    page = m.group(1)
+                    ok = os.path.isfile(os.path.join(base, "guide", page + ".html"))
+                    label = labels.get("nav.guidePage", "In the guide")
+                    inner = f'<a class="glink" href="{vroot}guide/{page}.html">{html.escape(label)}</a>' if ok else ""
+                    return f"<!--ksl:glink:{page}-->{inner}<!--/ksl:glink-->"
+
+                write_if_changed(path, GLINK.sub(glink, VLINK.sub(vlink, REGION.sub(region, text))))
         if marked:
             write_if_changed(os.path.join(base, SEARCH_INDEX), search_index(base))
 

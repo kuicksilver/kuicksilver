@@ -937,7 +937,7 @@ def page_platforms(m, model):
             rows.append([f"<code>{esc(p['target'])}</code>", "", "", "", "", "", "", mark(m, "none")])
     head = [m("col.target"), m("col.where"), m("col.modules"), m("col.tests"), m("col.passed"), m("col.failed"),
             m("col.skipped"), m("col.status")]
-    return (f"<p>{esc(m('platforms.intro'))}</p>\n" + table([esc(h) for h in head], rows, nums=(2, 3, 4, 5, 6)) +
+    return (f"<p>{esc(m('platforms.intro'))} <!--ksl:glink:platforms--><!--/ksl:glink--></p>\n" + table([esc(h) for h in head], rows, nums=(2, 3, 4, 5, 6)) +
             f'\n<p class="note">{esc(m("platforms.note"))}</p>')
 
 
