@@ -288,6 +288,15 @@ class ConnectionPlanTest {
                 parallel = true,
                 marked = mapOf("ep.test" to 0),
             ),
+            Row(
+                "H2 H3Only, not reliant, dead QUIC-only endpoint, 3 calls: the origin is another path (rv-plat10 MAJOR-B)",
+                Http3Discovery.H3Only,
+                listOf(Endpoint("ep.test", Ep.Dead)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = false)),
+                calls = 3,
+                within = listOf(null, 1500.milliseconds),
+                marked = mapOf("ep.test" to 0),
+            ),
             // m-A: the mark waits for another way to serve the call, and the failures that say nothing against the endpoint
             Row(
                 "P2 Preferred, dead endpoint and dead origin: no mark (rv-plat10 m-A)",

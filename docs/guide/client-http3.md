@@ -153,8 +153,8 @@ for an `Alt-Svc` header, as browsers do. Off by default. The rules:
   marked broken like an alternative (`httpsRecordUsed` and `altSvcMarkedBroken` report both). An endpoint reached over
   QUIC alone (`no-default-alpn`, or `H3Only`) that fails is marked only once another way served the same call (the next
   endpoint or the origin), and not for a TargetName that did not resolve, a transient refusal or SETTINGS without
-  Extended CONNECT; a marked one is skipped, or tried last when the request has no other way (`H3Only`, or every
-  endpoint has `ech`), and a pooled connection to it is used first. The address hints are not used; the `ech` parameter is
+  Extended CONNECT; a marked one is skipped, or tried last when the request has no other way (every endpoint has `ech`;
+  in `H3Only` too, the origin over HTTP/3 is another way), and a pooled connection to it is used first. The address hints are not used; the `ech` parameter is
   offered with `tls { ech { fromHttpsRecords } }` (on by default; without it a record that requires `ech` is skipped,
   [Encrypted Client Hello](engine-tls.md#encrypted-client-hello-experimental)), and a malformed record makes the whole answer unusable (section 2.2);
 - `Preferred` and the hosts in `http3 { hints }` try the records' endpoints as `Auto` does and, when none can be

@@ -1935,10 +1935,11 @@ internal class KuicksilverEngine(
         var misdirected = false
         var lastFailure: Throwable? = null
         var tried = 0
-        // with no other way to the service (QUIC alone, or SVCB-reliant: RFC 9848 section 5.1), an endpoint over QUIC alone
-        // that is marked broken is tried last rather than skipped: a mark says another path worked (BrokenAltSvc), and
-        // here there is none; with one, it is skipped as an alternative (RFC 7838 section 2.4)
-        val noOtherPath = !tcp || echReliant
+        // with no other way to the service (SVCB-reliant: RFC 9848 section 5.1, or neither TCP nor a non-SVCB connection
+        // of the mode's own), an endpoint over QUIC alone that is marked broken is tried last rather than skipped: a mark
+        // says another path worked (BrokenAltSvc), and here there is none; with one (TCP, or H3Only's HTTP/3 to the
+        // origin), it is skipped as an alternative (RFC 7838 section 2.4)
+        val noOtherPath = echReliant || (toOrigin == null && !tcp)
         // the endpoints over QUIC alone that failed in this call, marked broken once another way served it (BrokenAltSvc:
         // HTTP/3 failed where another path worked), so the next calls do not wait on them again; not a transient refusal,
         // a resumption-only failure, a TargetName that did not resolve, or SETTINGS without Extended CONNECT

@@ -628,8 +628,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   it is marked only once another way served the same call (the next endpoint or the origin: HTTP/3 failed where
   another path worked), and never for a TargetName that did not resolve. Before, that one failure blocked every
   `H3Only` request to an ECH-reliant origin for 5 minutes, doubling up to 2 days, without a ClientHello. A marked
-  endpoint is now tried last when the request has no other way (`H3Only`, or every endpoint has `ech`), and a pooled
-  connection to it is used first.
+  endpoint is now tried last when the request has no other way (every endpoint has `ech`; the origin over HTTP/3 is
+  one in `H3Only`), and a pooled connection to it is used first.
 - Ktor client: a TCP connection to an HTTPS record's endpoint that fails names the endpoint's TargetName ("alt.example
   resolved to no address"), not the origin's name, which was never looked up for it.
 - Ktor client: with `network { httpsRecords }` and HTTP/3 off (`http3 { enabled = false }` or the kill switch), an HTTPS
