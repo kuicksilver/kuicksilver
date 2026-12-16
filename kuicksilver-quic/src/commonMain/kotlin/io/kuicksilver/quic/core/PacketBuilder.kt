@@ -203,7 +203,9 @@ internal class PacketBuilder(
                     val budget = target.amplification.budget()
                     if (budget < 64) {
                         // section 8.1: our own challenge waits for its retry timer, the responses owed there for the address's next
-                        // datagram (section 8.2.2: "MUST respond")
+                        // datagram (section 8.2.2: "MUST respond"). A first challenge held back is no repeat: it spends no step of
+                        // the backoff and is tried again a PTO later, so a budget late in the period still gets its three challenges
+                        if (target.challengePending && target.sentChallengeCount == 0) target.challengeRetries = 0
                         target.challengePending = false
                         target.responsesHeldInPoll = pollSeq
                         continue

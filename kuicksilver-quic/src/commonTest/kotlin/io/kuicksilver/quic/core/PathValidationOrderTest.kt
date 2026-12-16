@@ -573,6 +573,17 @@ class PathValidationOrderTest {
                     if (challenges < 3) violations += "$challenges PATH_CHALLENGEs once the budget came, not 3"
                 }
             },
+            // Z3: as Z2, the budget comes after the backoff's last timer before VT (a path with a small PTO)
+            Row("Z3 the anti-amplification budget late in the period", listOf(timeout)) { s ->
+                val k = newAddress(s, budget = 0)
+                s.startValidation(k)
+                Watch(s, k).apply {
+                    drive(2300.milliseconds)
+                    k.amplification.onReceived(1200)
+                    drive(vt + 2.seconds)
+                    if (challenges < 3) violations += "$challenges PATH_CHALLENGEs once the budget came, not 3"
+                }
+            },
             // C1: the client probes a path within a PTO of the path's last challenge: the first PATH_CHALLENGE waits for L + PTO
             Row("C1 client: a probe within a PTO of the path's last challenge", listOf(timeout), client = true) { c ->
                 val k = clientPath(c)
