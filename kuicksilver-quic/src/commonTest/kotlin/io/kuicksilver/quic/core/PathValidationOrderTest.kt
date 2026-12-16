@@ -326,6 +326,9 @@ class PathValidationOrderTest {
     }
 
     private val timeout = PathFailureReason.ValidationTimeout
+
+    /** Row Z4's bound on repeat timer firings in one validation timeout: the backoff's doubling, capped at 64 PTO. */
+    private val maxHeldWakeups = 30
     private val noId = PathFailureReason.NoSpareConnectionId
 
     private val rows =
@@ -614,15 +617,38 @@ class PathValidationOrderTest {
                     if (challenges < 3) violations += "$challenges PATH_CHALLENGEs once the budget came, not 3"
                 }
             },
-            // Z3: as Z2, the budget comes after the backoff's last timer before VT (a path with a small PTO)
+            // Z3: as Z2, the budget comes in a datagram after the backoff's last timer before VT (a path with a small PTO): the
+            // held first challenge leaves with it
             Row("Z3 the anti-amplification budget late in the period", listOf(timeout)) { s ->
                 val k = newAddress(s, budget = 0)
                 s.startValidation(k)
                 Watch(s, k).apply {
                     drive(2300.milliseconds)
-                    k.amplification.onReceived(1200)
+                    s.receiver.countOnly(1200, k.remote, k.socket) // a datagram from the address
                     drive(vt + 2.seconds)
                     if (challenges < 3) violations += "$challenges PATH_CHALLENGEs once the budget came, not 3"
+                }
+            },
+            // Z4 (rv-bound13 f5): as Z1 on a path with a tiny PTO (max_ack_delay 0, a 1 ms RTT): the first challenge the budget
+            // holds wakes the repeat timer with its backoff, not every PTO for the whole validation timeout
+            Row("Z4 a first challenge the budget holds, a tiny PTO", listOf(PathFailureReason.AntiAmplificationLimit)) { s ->
+                s.loss.peerMaxAckDelay = Duration.ZERO
+                val active = s.paths.active
+                repeat(30) { active.rtt.onSample(1.milliseconds, Duration.ZERO, true, Duration.ZERO) }
+                val k = newAddress(s, budget = 20)
+                s.startValidation(k)
+                Watch(s, k).apply {
+                    var wakeups = 0
+                    var next = k.nextChallengeAt
+                    val end = s.now + vt + 1.seconds
+                    while (s.now < end) {
+                        drive(1.milliseconds, step = 1.milliseconds)
+                        if (k.nextChallengeAt != next) {
+                            wakeups++
+                            next = k.nextChallengeAt
+                        }
+                    }
+                    if (wakeups > maxHeldWakeups) violations += "$wakeups repeat timer firings for a first challenge the budget holds"
                 }
             },
             // 6c: the active path's PTO grows right after the first PATH_CHALLENGE left: the validation timeout follows it (section

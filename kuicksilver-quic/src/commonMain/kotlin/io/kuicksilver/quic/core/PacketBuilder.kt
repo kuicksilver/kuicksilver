@@ -152,7 +152,7 @@ internal class PacketBuilder(
                 var limit = minOf(out.segmentSize, target.mtu)
                 if (!target.amplification.validated) {
                     val budget = target.amplification.budget()
-                    if (budget < 64) {
+                    if (budget < MIN_PROBE_BUDGET) {
                         // section 8.1: nothing more to this address before it sends more ("MUST NOT send more than three times"): the
                         // responses wait for its next datagram (section 8.2.2: "MUST respond"), also decided before the queue is
                         // looked into
@@ -201,11 +201,10 @@ internal class PacketBuilder(
                 var limit = minOf(out.segmentSize, target.mtu)
                 if (!target.amplification.validated) {
                     val budget = target.amplification.budget()
-                    if (budget < 64) {
+                    if (budget < MIN_PROBE_BUDGET) {
                         // section 8.1: our own challenge waits for its retry timer, the responses owed there for the address's next
-                        // datagram (section 8.2.2: "MUST respond"). A first challenge held back is no repeat: it spends no step of
-                        // the backoff and is tried again a PTO later, so a budget late in the period still gets its three challenges
-                        if (target.challengePending && target.sentChallengeCount == 0) target.challengeRetries = 0
+                        // datagram (section 8.2.2: "MUST respond"); a first challenge held back leaves with the datagram that
+                        // raises the budget (onPathCredited)
                         target.challengePending = false
                         target.responsesHeldInPoll = pollSeq
                         continue
