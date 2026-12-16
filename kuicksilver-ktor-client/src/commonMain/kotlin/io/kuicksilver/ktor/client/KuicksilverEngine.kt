@@ -1597,6 +1597,9 @@ internal class KuicksilverEngine(
         rememberSrtt(origin, conn.quic.stats.smoothedRtt)
     }
 
+    /** Runs once a records endpoint's new QUIC connection over QUIC alone completed its handshake ([h3Alone]; tests). */
+    internal var h3AloneHandshakeDoneForTest: (() -> Unit)? = null
+
     /** Gets the extra header fields of each h3/TCP race (`Alt-Used`) as it starts (tests). */
     internal var racedHeadersForTest: ((List<Pair<String, String>>) -> Unit)? = null
 
@@ -2269,6 +2272,7 @@ internal class KuicksilverEngine(
                 // a connection that could not be set up, as a race's HTTP/3 side that never sent its request
                 throw EndpointUnreachable(e, marks = marksAlternativeBroken(H3NotSent(e)) && !resumptionOnly(e))
             }
+        if (existing == null) h3AloneHandshakeDoneForTest?.invoke()
         if (existing == null) altSvcLock.withLock { recordQuicWorking(network, origin, alt, conn) }
         if (webSocket && peerAllowsExtendedConnect(conn, -deadline.elapsedNow()) != true) {
             throw EndpointUnreachable(ExtendedConnectRefused(alt))
@@ -2292,8 +2296,12 @@ internal class KuicksilverEngine(
             throw e
         } catch (e: H3NotSent) {
             val cause = e.cause ?: e
+            // a refusal of this client's credentials after its handshake completed (certificate_required one round trip
+            // later, H3FailureFacts.refusedUnconfirmed) is the call's answer too, as in the handshake above
+            if (cause.isCredentialRefusal()) throw cause
             throw EndpointUnreachable(cause, marks = marksEndpoint(e, cause, data))
         } catch (e: Throwable) {
+            if (e.isCredentialRefusal()) throw e
             // RFC 9110 section 9.2.2, as h3WithFallback: a request that went out goes on to the next endpoint only when it
             // is idempotent and its body can be sent again, and only before any response
             if (data.method.isIdempotent() && (e is QuicException || e is Http3Exception) && data.body.isReplayable()) {
