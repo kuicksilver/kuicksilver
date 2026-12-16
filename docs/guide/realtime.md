@@ -343,8 +343,9 @@ every session on it ends with its reason. The engine's `tls { }` and `http3 { qu
 receive limits of `http3 { settings { webTransport { initialMaxStreamsBidi, initialMaxStreamsUni, initialMaxData } } }`
 are the client's to set (`enabled` and `maxSessions` there are derived from `http3 { webTransport { } }`), with WebTransport,
 Extended CONNECT and `reset_stream_at` turned on for a WebTransport-capable connection;
-`connectTimeout` bounds the setup, then the server's SETTINGS and its answer to the CONNECT get ten seconds each
-(with `network { httpsRecords }` the records' resolution and every endpoint's connection share that one `connectTimeout`).
+`connectTimeout` bounds the connection's setup, then the server's SETTINGS and its answer to the CONNECT get ten seconds
+each (with `network { httpsRecords }` the records' resolution and the endpoints' connections share twice `connectTimeout`,
+each endpoint at most one, and the origin, tried after them, gets one of its own: at most about three in all).
 There is no fallback: a server without WebTransport fails with `Http3Exception.Settings`. Refused with
 `UnsupportedOperationException`: `http3 { enabled = false }`, and a proxy that applies to the URL — WebTransport runs
 over UDP, which an HTTP proxy does not carry — unless the host is exempt from the proxy or

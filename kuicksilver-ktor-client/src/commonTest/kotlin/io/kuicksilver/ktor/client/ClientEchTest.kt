@@ -1203,11 +1203,13 @@ class ClientEchTest {
         }
 
     /**
-     * The engine's `connectTimeout` bounds the whole WebTransport setup: the records' resolution and every endpoint's
-     * connection share it. Two endpoints that never answer fail the session within about one connect timeout, with
-     * ConnectTimeoutException; before, each endpoint got a connect timeout of its own.
+     * A WebTransport session's records phase, the resolution and every endpoint's connection, has twice the engine's
+     * `connectTimeout`, each endpoint at most one. Three endpoints that never answer fail an SVCB-reliant session after
+     * about two connect timeouts, the third not tried, with ConnectTimeoutException and the last endpoint's failure as its
+     * cause; before round 10 each endpoint got a connect timeout of its own (three here), and round 10's single one gave
+     * the next endpoint, and an SVCB-optional session's origin, nothing after one stalled.
      */
-    @Test fun negative_aWebTransportSetupHasOneConnectTimeout() =
+    @Test fun negative_aWebTransportRecordsPhaseHasTwiceTheConnectTimeout() =
         h3Test {
             val names = Names()
             val (server, port) = echServer(EchServerKeys(listOf(keyA)), names, webTransport = true)
@@ -1217,12 +1219,13 @@ class ClientEchTest {
                     listOf(
                         record(name, "dead1.test", "h3", ech = listA.bytes, noDefaultAlpn = true),
                         record(name, "dead2.test", "h3", ech = listA.bytes, noDefaultAlpn = true),
+                        record(name, "dead3.test", "h3", ech = listA.bytes, noDefaultAlpn = true),
                     )
                 testClient(Http3Discovery.Auto, engine = {
                     // nothing answers QUIC at the endpoints' address
                     resolverForTest =
                         { h, p -> if (h.startsWith("dead")) listOf(TcpAddress(byteArrayOf(127, 0, 0, 2), p)) else loopback(h, p) }
-                    connectTimeout = 2.seconds
+                    connectTimeout = 1500.milliseconds
                     network { httpsRecords = HttpsRecordsForTest { n -> if (n == name) records else emptyList() } }
                 }).use { c ->
                     val m =
@@ -1230,12 +1233,14 @@ class ClientEchTest {
                             .markNow()
                     val e = assertFails { c.webTransport("https://server.test:$port/wt").close(0, "") }
                     val took = m.elapsedNow()
-                    assertTrue(took < 3500.milliseconds, "the setup took $took, more than its one connect timeout")
+                    assertTrue(took >= 2800.milliseconds, "the setup took $took, less than two connect timeouts")
+                    assertTrue(took < 4200.milliseconds, "the setup took $took: the third endpoint was tried")
                     val timeout =
                         generateSequence(
                             e,
                         ) { it.cause }.filterIsInstance<io.ktor.client.network.sockets.ConnectTimeoutException>().firstOrNull()
                     assertNotNull(timeout, "$e")
+                    assertNotNull(timeout.cause, "the last endpoint's failure")
                 }
                 assertTrue(names.all().isEmpty(), "the origin was not tried: ${names.all()}")
             } finally {

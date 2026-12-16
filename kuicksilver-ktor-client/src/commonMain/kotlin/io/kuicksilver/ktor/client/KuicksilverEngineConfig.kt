@@ -850,11 +850,12 @@ public class ClientObservability {
 public class KuicksilverEngineConfig : HttpClientEngineConfig() {
     /**
      * Connect timeout when `HttpTimeout` sets none (TCP + TLS, or the QUIC handshake; the name resolution and the wait for
-     * a pool slot share it), per connection: a request that tries several (an HTTP/3 race and its fallback, the endpoints
-     * of `network { httpsRecords }`, at most 32, then the origin) gives each its own, and `HttpTimeout`'s
-     * `requestTimeoutMillis` bounds the whole call; a WebTransport session's setup shares one. A WebSocket over HTTP/1.1 is connecting until the server answers its opening handshake (RFC
-     * 6455 section 4.1): that answer must arrive within the same timeout, else the WebSocket fails with
-     * `ConnectTimeoutException`.
+     * a pool slot share it), per connection: an HTTP/3 race and its fallback each get it. With `network { httpsRecords }`
+     * the records' resolution and their endpoints share twice this, each endpoint at most this, and the origin after them
+     * gets it again: at most about three times in all, for a request and a WebTransport session alike, and
+     * `HttpTimeout`'s `requestTimeoutMillis` bounds the whole call. A WebSocket over HTTP/1.1 is connecting until the
+     * server answers its opening handshake (RFC 6455 section 4.1): that answer must arrive within the same timeout, else
+     * the WebSocket fails with `ConnectTimeoutException`.
      */
     public var connectTimeout: Duration = 10.seconds
 

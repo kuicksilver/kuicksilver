@@ -1871,6 +1871,14 @@ internal class KuicksilverEngine(
         toOrigin: (suspend () -> HttpResponseData)? = null,
     ): HttpResponseData {
         val url = data.url
+        // the records phase, the resolution and every attempt below, has twice the connect timeout, and each attempt at most
+        // one; the origin after it gets one of its own (RFC 9460 section 3: the non-SVCB connection is never starved)
+        data.attributes.remove(ConnectDeadlineKey) // one of an earlier execution of the same request data
+        val connectTimeout = data.baseConnectTimeoutMillis(config).milliseconds
+        val recordsDeadline =
+            kotlin.time.TimeSource.Monotonic
+                .markNow() + connectTimeout * 2
+        var outOfTime = false
         val dns = config.newRequestDns(events.dnsObserver(data))
         val supported = supportedAlpn(webSocket, quic = quic, tcp = tcp)
         val secure = config.network.httpsRecords.isSecure()
@@ -1978,11 +1986,28 @@ internal class KuicksilverEngine(
                 if (noOtherPath) queue.addLast(a to true)
                 continue
             }
+            val left = -recordsDeadline.elapsedNow()
+            if (!left.isPositive()) {
+                // the records phase is over: the endpoints not tried yet are left out, the origin goes on with its own
+                outOfTime = true
+                if (lastFailure == null) lastFailure = data.connectTimeoutException(connectTimeout.inWholeMilliseconds, null)
+                break
+            }
             if (h3t != null) triedQuic += "${h3t.host}:${h3t.port}"
             if (tcpDns != null) triedTcp += tcpKey!!
             tried++
+            data.attributes.put(
+                ConnectDeadlineKey,
+                kotlin.time.TimeSource.Monotonic
+                    .markNow() + minOf(connectTimeout, left),
+            )
             try {
-                val r = attempt(a, h3t, tcpDns, data, callContext, network, d, dns, webSocket, altAuthority)
+                val r =
+                    try {
+                        attempt(a, h3t, tcpDns, data, callContext, network, d, dns, webSocket, altAuthority)
+                    } finally {
+                        data.attributes.remove(ConnectDeadlineKey)
+                    }
                 markFailedAlone()
                 if (learn) learnAltSvc(url, r, verifiedTls = true)
                 // a 421 from an Alt-Svc alternative removes it (RFC 7838 section 6); the request goes on without it
@@ -2014,7 +2039,9 @@ internal class KuicksilverEngine(
         if (echReliant) {
             throw kotlinx.io.IOException(
                 (
-                    if (tried > 0) {
+                    if (outOfTime) {
+                        "no endpoint of the HTTPS records of ${url.host} could be reached within twice the connect timeout"
+                    } else if (tried > 0) {
                         "no endpoint of the HTTPS records of ${url.host} could be reached"
                     } else {
                         "no endpoint of the HTTPS records of ${url.host} can carry this request"
@@ -2049,8 +2076,7 @@ internal class KuicksilverEngine(
      * ClientHello before it). The records' QUIC endpoints are tried in order, the next one when a connection cannot be set
      * up (a session the server refuses is the call's answer); then the origin, unless every endpoint has `ech` (section
      * 5.1, SVCB-reliant). A failed resolution over protected DNS abandons the session (RFC 9460 section 3.1). The
-     * connect timeout bounds it all: the resolution and every connection share one deadline, and each connection gets
-     * what is left of it.
+     * resolution and the endpoints share twice the connect timeout, each endpoint at most one; the origin gets its own.
      */
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
     internal suspend fun webTransportSession(
@@ -2059,10 +2085,11 @@ internal class KuicksilverEngine(
         protocols: List<String>,
     ): io.kuicksilver.http3.WebTransportSession {
         val timeout = config.connectTimeout.inWholeMilliseconds
-        // one deadline for the whole setup: the records' resolution and every endpoint's connection share it
-        val deadline =
+        // the records phase, the resolution and every endpoint's connection, has twice the connect timeout, and each endpoint
+        // at most one; the origin after it gets one of its own (RFC 9460 section 3), as on the request path
+        val recordsDeadline =
             kotlin.time.TimeSource.Monotonic
-                .markNow() + config.connectTimeout
+                .markNow() + config.connectTimeout * 2
         val records = httpsRecords
         if (records == null || !hasHttpsRecords(url.host)) return h3.webTransport(url, request, protocols, timeout)
         val data =
@@ -2092,25 +2119,20 @@ internal class KuicksilverEngine(
         val routes = EchRoutesOfEndpoints()
         var lastFailure: Throwable? = null
 
-        // what the deadline has left for the next connection; none: the setup fails with the last endpoint's failure
-        fun left(): Long {
-            val left = (-deadline.elapsedNow()).inWholeMilliseconds
-            if (left > 0) return left
-            throw data.connectTimeoutException(
-                timeout,
-                lastFailure,
-                "Connect timeout has expired before the WebTransport session to ${url.host} was set up (the HTTPS records' " +
-                    "resolution and every endpoint share it)",
-            )
-        }
+        var outOfTime = false
         for (e in endpoints) {
+            val left = (-recordsDeadline.elapsedNow()).inWholeMilliseconds
+            if (left <= 0) {
+                outOfTime = true
+                break
+            }
             val route = routes.of(e)
             try {
                 return h3.webTransport(
                     url,
                     request,
                     protocols,
-                    left(),
+                    minOf(timeout, left),
                     endpoint = H3Target(url.host, e.host, e.port, route),
                     endpointDns = dns.connectTo(e.host, e.port, route),
                     unreachable = ::EndpointUnreachable,
@@ -2120,6 +2142,15 @@ internal class KuicksilverEngine(
                 lastFailure = x.cause
             }
         }
+        if (echReliant && outOfTime) {
+            throw data.connectTimeoutException(
+                timeout,
+                lastFailure,
+                "Connect timeout has expired twice over before an endpoint of the HTTPS records of ${url.host} set up the " +
+                    "WebTransport session, and all of them have an ech parameter: no fallback to a connection without ECH " +
+                    "(RFC 9848 section 5.1)",
+            )
+        }
         if (echReliant) {
             throw kotlinx.io.IOException(
                 "no endpoint of the HTTPS records of ${url.host} could be reached, and all of them have an ech parameter: the " +
@@ -2127,7 +2158,8 @@ internal class KuicksilverEngine(
                 lastFailure,
             )
         }
-        return h3.webTransport(url, request, protocols, left(), endpointDns = dns, callData = data)
+        // the non-SVCB connection, with a connect timeout of its own whatever the records phase took
+        return h3.webTransport(url, request, protocols, timeout, endpointDns = dns, callData = data)
     }
 
     /** One attempt of [autoWithRecords]; a failure to connect, before the request went out, is [EndpointUnreachable]. */

@@ -23,10 +23,27 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.Source
 
-/** Connect timeout of a request: `HttpTimeout`'s, else the engine's. */
-internal fun HttpRequestData.connectTimeoutMillis(config: KuicksilverEngineConfig): Long =
+/**
+ * Connect timeout of a request: `HttpTimeout`'s, else the engine's; while an attempt at an endpoint of the HTTPS records
+ * runs ([ConnectDeadlineKey]), no more than what is left of that attempt's budget.
+ */
+internal fun HttpRequestData.connectTimeoutMillis(config: KuicksilverEngineConfig): Long {
+    val base = baseConnectTimeoutMillis(config)
+    val deadline = attributes.getOrNull(ConnectDeadlineKey) ?: return base
+    return minOf(base, (-deadline.elapsedNow()).inWholeMilliseconds.coerceAtLeast(1))
+}
+
+/** [connectTimeoutMillis] without an attempt's budget: the connect timeout the request was given. */
+internal fun HttpRequestData.baseConnectTimeoutMillis(config: KuicksilverEngineConfig): Long =
     getCapabilityOrNull(HttpTimeoutCapability)?.connectTimeoutMillis?.takeIf { it != HttpTimeoutConfig.INFINITE_TIMEOUT_MS }
         ?: config.connectTimeout.inWholeMilliseconds
+
+/**
+ * The end of the budget of the attempt at an endpoint of the HTTPS records that runs now (`KuicksilverEngine.autoWithRecords`):
+ * its connections take no longer than that ([connectTimeoutMillis]); removed before the origin, which gets its own.
+ */
+internal val ConnectDeadlineKey: io.ktor.util.AttributeKey<kotlin.time.TimeSource.Monotonic.ValueTimeMark> =
+    io.ktor.util.AttributeKey("io.kuicksilver.ktor.client.ConnectDeadline")
 
 /**
  * Ktor's `ConnectTimeoutException` for [this] request, naming [millis], the connect timeout the engine applied

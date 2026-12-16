@@ -107,10 +107,11 @@ class ConnectionPlanTest {
             val viaRecord: Boolean? = null,
         ) : Outcome()
 
-        /** Failed with a [T] somewhere in its causes, whose text has [text]. */
+        /** Failed with a [type] somewhere in its causes, whose text has [text] and, with [withCause], a cause of its own. */
         data class Fails(
             val type: kotlin.reflect.KClass<out Throwable>,
             val text: String? = null,
+            val withCause: Boolean = false,
         ) : Outcome()
     }
 
@@ -349,6 +350,59 @@ class ConnectionPlanTest {
                 listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = false)),
                 unmarked = listOf("server.test"),
             ),
+            // MAJOR-D: the records phase (resolution and endpoints) has 2 x connectTimeout, each endpoint at most one; the
+            // origin always gets one of its own
+            Row(
+                "P2 Preferred, three dead QUIC-only endpoints: the origin after 2 x connectTimeout (rv-plat10 d)",
+                Http3Discovery.Preferred,
+                listOf(Endpoint("ep1.test", Ep.Dead), Endpoint("ep2.test", Ep.Dead), Endpoint("ep3.test", Ep.Dead)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = false)),
+                connectTimeout = 1500.milliseconds,
+                atLeast = 2800.milliseconds,
+                within = listOf(4200.milliseconds),
+            ),
+            Row(
+                "H3 H3Only, reliant, three dead endpoints: the call fails after 2 x connectTimeout (rv-plat10 d)",
+                Http3Discovery.H3Only,
+                listOf(Endpoint("ep1.test", Ep.Dead), Endpoint("ep2.test", Ep.Dead), Endpoint("ep3.test", Ep.Dead)),
+                listOf(Outcome.Fails(kotlinx.io.IOException::class, "RFC 9848 section 5.1", withCause = true)),
+                ech = true,
+                connectTimeout = 1500.milliseconds,
+                atLeast = 2800.milliseconds,
+                within = listOf(4200.milliseconds),
+            ),
+            Row(
+                "T2 WebTransport, a lookup that never answers, not protected: the origin (rv-plat10 MAJOR-D)",
+                Http3Discovery.Auto,
+                emptyList(),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0)),
+                call = Call.WebTransport,
+                calls = 2,
+                records = Records.Stall,
+                connectTimeout = 2.seconds,
+                within = listOf(4500.milliseconds),
+            ),
+            Row(
+                "T2 WebTransport, three dead endpoints, not reliant: the origin after 2 x connectTimeout (rv-plat10 MAJOR-D)",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep1.test", Ep.Dead), Endpoint("ep2.test", Ep.Dead), Endpoint("ep3.test", Ep.Dead)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0)),
+                call = Call.WebTransport,
+                connectTimeout = 1500.milliseconds,
+                atLeast = 2800.milliseconds,
+                within = listOf(4200.milliseconds),
+            ),
+            Row(
+                "T2 WebTransport, reliant, three dead endpoints: ConnectTimeoutException after 2 x connectTimeout (rv-plat9 m3)",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep1.test", Ep.Dead), Endpoint("ep2.test", Ep.Dead), Endpoint("ep3.test", Ep.Dead)),
+                listOf(Outcome.Fails(io.ktor.client.network.sockets.ConnectTimeoutException::class, withCause = true)),
+                call = Call.WebTransport,
+                ech = true,
+                connectTimeout = 1500.milliseconds,
+                atLeast = 2800.milliseconds,
+                within = listOf(4200.milliseconds),
+            ),
             Row(
                 "R1 a lookup that never answers, not protected: the origin within its connect timeout",
                 Http3Discovery.Preferred,
@@ -586,7 +640,8 @@ class ConnectionPlanTest {
                 val match =
                     generateSequence(e) { it.cause }.firstOrNull {
                         want.type.isInstance(it) &&
-                            (want.text == null || want.text in "${it.message}")
+                            (want.text == null || want.text in "${it.message}") &&
+                            (!want.withCause || it.cause != null)
                     }
                 assertTrue(match != null, "$at: $e, expected ${want.type.simpleName} ${want.text ?: ""}")
             }
