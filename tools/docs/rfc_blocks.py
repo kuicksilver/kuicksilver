@@ -427,7 +427,9 @@ def llms_text(data):
            "> " + GENERATED + " The same data as JSON: docs/spec/rfc-compliance.json "
            f"(schema {SCHEMA}: notes[].requirements[] with id, clause, level, req, status, since, code[].path/symbol, "
            "tests[].name/files, verify, open). Status: done, partial (a subset or an accepted deviation: open says what), "
-           "open (planned), n-a (does not apply: reason says why). Code is <path>:<symbol>, tests are Class.test names.",
+           "open (planned), n-a (does not apply: reason says why). Level: MUST, MUST NOT, SHOULD, SHOULD NOT or MAY, the "
+           "BCP 14 keyword of the RFC's sentence, or none: a statement without a BCP 14 keyword (a lowercase \"may\" "
+           "is one). Code is <path>:<symbol>, tests are Class.test names.",
            "", "Notes not migrated yet (prose only, docs/spec/rfc-compliance.md has their rows):",
            ", ".join(u["file"].removeprefix(RFC_DIR) for u in data["unmigrated"]), ""]
     for n in data["notes"]:

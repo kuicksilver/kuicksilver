@@ -559,6 +559,16 @@ grep -q '<a href="1.html">RFC 1 — Test</a>' "$rp/index.html" && grep -q 'blob/
   && grep -q '<table class="rfc-index sortable" data-filtered="rfc-index">' "$rp/index.html" && grep -q 'id="f-open"' "$rp/index.html" \
   && cmp -s "$tmp/rfc.json" "$rp/rfc-compliance.json" \
   && pass "rfc: the index lists migrated notes and links the others on GitHub; the JSON is published" || fail "rfc index"
+# level none (a statement of the RFC without a BCP 14 keyword): its row, its chip and its badge say "no keyword"
+python3 -I -B -c 'import json, sys; d = json.load(open(sys.argv[1])); r = dict(d["notes"][0]["requirements"][0], id="r-1-c", level="none", req="Users are free to.")
+d["notes"][0]["requirements"].append(r); d["notes"][0]["counts"]["done"] = 2; json.dump(d, open(sys.argv[2], "w"))' "$tmp/rfc.json" "$tmp/rfc-none.json"
+"${site[@]}" build --version 0.3.0 --ref v0.3.0 --api "$tmp/api" --guide "$repo/docs/guide" --out "$tmp/rfcnone" --rfc "$tmp/rfc-none.json" 2>/dev/null
+grep -q '<tr class="s-done l-none" id="r-1-c">' "$tmp/rfcnone/0.3.0/rfc/1.html" \
+  && grep -q '<input type="radio" name="rfc-l" id="l-none"><label class="chip" for="l-none">no keyword (1)</label>' "$tmp/rfcnone/0.3.0/rfc/1.html" \
+  && grep -q '<span class="badge-lv">no keyword</span>' "$tmp/rfcnone/0.3.0/rfc/1.html" \
+  && grep -q '#l-none:checked ~ table tbody tr:not(.l-none)' "$tmp/rfcnone/0.3.0/rfc/1.html" \
+  && pass "rfc: level none shows as no keyword in its row, chip and badge, and filters like the others" || fail "rfc level none"
+rm -rf "$tmp/rfcnone"
 grep -q '<!--ksl:vlink:interop--><!--/ksl:vlink-->' "$rp/1.html" && pass "rfc: no verify link while the version has no verify pages" \
   || fail "rfc verify link before verify"
 mkdir -p "$tmp/rfc/0.3.0/verify"; printf '<html><body>v</body></html>\n' | tee "$tmp/rfc/0.3.0/verify/index.html" > "$tmp/rfc/0.3.0/verify/interop.html"
