@@ -21,6 +21,7 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpProtocolVersion
 import io.ktor.http.content.OutgoingContent
 import io.ktor.http.isSecure
+import io.ktor.http.takeFrom
 import io.ktor.util.date.getTimeMillis
 import io.ktor.utils.io.InternalAPI
 import io.kuicksilver.http3.Http3Exception
@@ -862,12 +863,10 @@ internal class KuicksilverEngine(
             // no Alt-Svc is used or learned through a proxy; switched off, Auto keeps learning it, so switching back needs no
             // warm-up (not while the store is behind: learnAltSvc)
             val learn = disabled && proxy == null && config.http3.discovery == Http3Discovery.Auto
-            // Auto resolves the origin's HTTPS records over TCP alone too (RFC 9460 section 3: their TCP endpoints; RFC 9848
-            // section 5.3, MUST: no ClientHello before the resolution, and section 5.1: an SVCB-reliant request keeps ECH);
-            // never through a proxy (section 3.2)
-            if (proxy == null && url.protocol.isSecure() && config.http3.discovery == Http3Discovery.Auto && records != null &&
-                hasHttpsRecords(url.host)
-            ) {
+            // every mode resolves the origin's HTTPS records over TCP alone too (RFC 9460 section 3: their TCP endpoints; RFC
+            // 9848 section 5.3, MUST: no ClientHello before the resolution, and section 5.1: an SVCB-reliant request keeps
+            // ECH); never through a proxy (section 3.2)
+            if (proxy == null && url.protocol.isSecure() && records != null && hasHttpsRecords(url.host)) {
                 return autoWithRecords(
                     data,
                     callContext,
@@ -890,12 +889,16 @@ internal class KuicksilverEngine(
         if (proxy != null) throw UnsupportedOperationException("HTTP/3 through the proxy $proxy is not supported")
         val target = H3Target(url.host, url.host, url.port)
         val webSocket = data.attributes.contains(WEBSOCKETS_KEY)
+        // the origin's HTTPS records, when they are looked up, in every mode: SVCB resolution decides where to connect (RFC
+        // 9460 section 3), and with ECH from the records no ClientHello goes out before it (RFC 9848 section 5.3, MUST)
+        val withRecords = records != null && hasHttpsRecords(url.host)
+        val preferred = config.http3.discovery == Http3Discovery.Preferred || HostPort(url.host, url.port) in config.http3.hints
         // an Alt-Svc store that did not take the network change: Alt-Svc is neither used nor learned until it does (RFC
-        // 7838 section 2.2 needs the store's entries partitioned by network), so the request goes on without it: Auto
-        // through the origin's HTTPS records when they are looked up (RFC 9848 section 5.3: no ClientHello before them),
-        // else over TCP; H3Only, which reads no Alt-Svc, goes on over HTTP/3 below
-        if (seen.exceptionOrNull() is AltSvcStoreBehindException && config.http3.discovery != Http3Discovery.H3Only) {
-            if (config.http3.discovery == Http3Discovery.Auto && records != null && hasHttpsRecords(url.host)) {
+        // 7838 section 2.2 needs the store's entries partitioned by network), so an Auto request goes on without it:
+        // through the origin's HTTPS records when they are looked up, else over TCP. H3Only, Preferred and the hints read
+        // no Alt-Svc: they go on as usual below
+        if (seen.exceptionOrNull() is AltSvcStoreBehindException && config.http3.discovery == Http3Discovery.Auto && !preferred) {
+            if (withRecords) {
                 return autoWithRecords(
                     data,
                     callContext,
@@ -917,33 +920,61 @@ internal class KuicksilverEngine(
                     upgradeDns ?: config.newRequestDns(events.dnsObserver(data)),
             )
         }
-        val network = seen.networkOrThrow() // a store that is behind: only H3Only comes here, and it uses no Alt-Svc
+        // a store that is behind: only the modes that read no Alt-Svc come here (H3Only, Preferred, the hints)
+        val network = seen.networkOrThrow()
         return when {
             config.http3.discovery == Http3Discovery.H3Only -> {
-                d.alternative(target.host, target.port, AlternativeSource.H3Only)
-                selected(data, HttpProtocolVersion.HTTP_3_0, ProtocolReason.Configuration, d)
-                overQuic(d)
-                try {
-                    h3.execute(target, data, callContext)
-                } catch (e: H3NotSent) {
-                    throw e.cause
-                        ?: e
+                // to the origin itself: without records, or when theirs could not be reached (an SVCB-optional request)
+                val toOrigin: suspend () -> HttpResponseData = {
+                    d.alternative(target.host, target.port, AlternativeSource.H3Only)
+                    selected(data, HttpProtocolVersion.HTTP_3_0, ProtocolReason.Configuration, d)
+                    overQuic(d)
+                    try {
+                        h3.execute(target, data, callContext)
+                    } catch (e: H3NotSent) {
+                        throw e.cause
+                            ?: e
+                    }
+                }
+                if (!withRecords) {
+                    toOrigin()
+                } else {
+                    // H3Only promises HTTP/3: the records' endpoints over QUIC alone
+                    autoWithRecords(
+                        data,
+                        callContext,
+                        webSocket,
+                        network,
+                        d,
+                        records,
+                        alt = null,
+                        tcp = false,
+                        learn = false,
+                        toOrigin = toOrigin,
+                    )
                 }
             }
 
-            config.http3.discovery == Http3Discovery.Preferred || HostPort(url.host, url.port) in config.http3.hints -> {
-                d.alternative(
-                    target.host,
-                    target.port,
-                    if (config.http3.discovery == Http3Discovery.Preferred) AlternativeSource.Preferred else AlternativeSource.QuicHint,
-                )
-                // WebSockets take HTTP/3 only on a connection that already allows Extended CONNECT (RFC 9220; else h1.1 Upgrade first)
-                if (webSocket &&
-                    !h3.canConnectProtocol(target)
-                ) {
-                    tcp(data, callContext, ProtocolReason.WebSocket, d)
+            preferred -> {
+                val toOrigin: suspend () -> HttpResponseData = {
+                    d.alternative(
+                        target.host,
+                        target.port,
+                        if (config.http3.discovery == Http3Discovery.Preferred) AlternativeSource.Preferred else AlternativeSource.QuicHint,
+                    )
+                    // WebSockets take HTTP/3 only on a connection that already allows Extended CONNECT (RFC 9220; else h1.1 Upgrade first)
+                    if (webSocket &&
+                        !h3.canConnectProtocol(target)
+                    ) {
+                        tcp(data, callContext, ProtocolReason.WebSocket, d)
+                    } else {
+                        raced(target, data, callContext, network, emptyList(), d)
+                    }
+                }
+                if (!withRecords) {
+                    toOrigin()
                 } else {
-                    raced(target, data, callContext, network, emptyList(), d)
+                    autoWithRecords(data, callContext, webSocket, network, d, records, alt = null, learn = false, toOrigin = toOrigin)
                 }
             }
 
@@ -1820,10 +1851,14 @@ internal class KuicksilverEngine(
         learn: Boolean = true,
         // the reason of the non-SVCB connection to the origin; null: NoAlternative (WebSocket after an alternative)
         reason: ProtocolReason? = null,
+        // false: QUIC alone (H3Only), the records' TCP-only endpoints skipped
+        tcp: Boolean = true,
+        // the non-SVCB connection to the origin of a mode that has its own (Preferred, the hints, H3Only); null: over TCP
+        toOrigin: (suspend () -> HttpResponseData)? = null,
     ): HttpResponseData {
         val url = data.url
         val dns = config.newRequestDns(events.dnsObserver(data))
-        val supported = supportedAlpn(webSocket)
+        val supported = supportedAlpn(webSocket, tcp = tcp)
         val secure = config.network.httpsRecords.isSecure()
         val altAuthority = alt?.let { (it.host ?: url.host) to it.port }
         val (origin, altResolution) = awaitResolutions(records, url, dns, supported, secure, altAuthority, echFromRecords)
@@ -1872,7 +1907,7 @@ internal class KuicksilverEngine(
             }
         }
         for (e in originEndpoints) {
-            attempts += Attempt(e.takeIf { quic && it.quic }, e.takeIf { it.tcp }, false, altSvc = false, fromRecords = true)
+            attempts += Attempt(e.takeIf { quic && it.quic }, e.takeIf { tcp && it.tcp }, false, altSvc = false, fromRecords = true)
         }
         val triedQuic = HashSet<String>()
         val triedTcp = HashSet<String>()
@@ -1927,6 +1962,7 @@ internal class KuicksilverEngine(
                 lastFailure,
             )
         }
+        if (toOrigin != null) return toOrigin()
         val r =
             tcp(
                 data,
@@ -1941,6 +1977,74 @@ internal class KuicksilverEngine(
             ) { if (misdirected && d.fallback != FallbackReason.H2Refused) d.fallback = FallbackReason.MisdirectedRequest }
         if (learn) learnAltSvc(url, r, verifiedTls = true)
         return r
+    }
+
+    /**
+     * A WebTransport session to [url] (HTTP/3 only, RFC 9220 and the WebTransport over HTTP/3 draft): with HTTPS records
+     * looked up, the origin's SVCB resolution comes first, as for a request (RFC 9460 section 3; RFC 9848 section 5.3: no
+     * ClientHello before it). The records' QUIC endpoints are tried in order, the next one when a connection cannot be set
+     * up (a session the server refuses is the call's answer); then the origin, unless every endpoint has `ech` (section
+     * 5.1, SVCB-reliant). A failed resolution over protected DNS abandons the session (RFC 9460 section 3.1).
+     */
+    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+    internal suspend fun webTransportSession(
+        url: io.ktor.http.Url,
+        request: io.kuicksilver.http3.Http3Request,
+        protocols: List<String>,
+    ): io.kuicksilver.http3.WebTransportSession {
+        val timeout = config.connectTimeout.inWholeMilliseconds
+        val records = httpsRecords
+        if (records == null || !hasHttpsRecords(url.host)) return h3.webTransport(url, request, protocols, timeout)
+        val data =
+            io.ktor.client.request
+                .HttpRequestBuilder()
+                .apply {
+                    this.url.takeFrom(url)
+                    method = io.ktor.http.HttpMethod("CONNECT")
+                }.build()
+        val dns = config.newRequestDns(events.dnsObserver(data))
+        val secure = config.network.httpsRecords.isSecure()
+        val (origin, _) = awaitResolutions(records, url, dns, supportedAlpn(webSocket = false, tcp = false), secure, null, echFromRecords)
+        (origin as? HttpsResolution.Endpoints)?.addresses?.forEach { (h, a) -> dns.seed(h, a) }
+        if (origin is HttpsResolution.Failed && secure) {
+            throw kotlinx.io.IOException(
+                "the HTTPS records of ${url.host} could not be resolved over the secure DNS source (an error answer, a transport " +
+                    "error or a timeout): the WebTransport session is abandoned (RFC 9460 section 3.1)",
+            )
+        }
+        val echReliant = origin is HttpsResolution.Endpoints && origin.echReliant
+        val endpoints =
+            when (origin) {
+                is HttpsResolution.Endpoints -> if (echReliant) origin.endpoints.filter { !it.appended } else origin.endpoints
+                is HttpsResolution.Failed -> listOfNotNull(origin.aliasEndpoint)
+                HttpsResolution.None -> emptyList()
+            }.filter { it.quic }
+        val routes = EchRoutesOfEndpoints()
+        var lastFailure: Throwable? = null
+        for (e in endpoints) {
+            val route = routes.of(e)
+            try {
+                return h3.webTransport(
+                    url,
+                    request,
+                    protocols,
+                    timeout,
+                    endpoint = H3Target(url.host, e.host, e.port, route),
+                    endpointDns = dns.connectTo(e.host, e.port, route),
+                    unreachable = ::EndpointUnreachable,
+                )
+            } catch (x: EndpointUnreachable) {
+                lastFailure = x.cause
+            }
+        }
+        if (echReliant) {
+            throw kotlinx.io.IOException(
+                "no endpoint of the HTTPS records of ${url.host} could be reached, and all of them have an ech parameter: the " +
+                    "WebTransport session does not fall back to a connection without ECH (RFC 9848 section 5.1)",
+                lastFailure,
+            )
+        }
+        return h3.webTransport(url, request, protocols, timeout, endpointDns = dns)
     }
 
     /** One attempt of [autoWithRecords]; a failure to connect, before the request went out, is [EndpointUnreachable]. */
@@ -2070,11 +2174,17 @@ internal class KuicksilverEngine(
      * is HTTP/1.1 (it takes HTTP/2 only on a connection that is there already, RFC 8441).
      */
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-    private fun supportedAlpn(webSocket: Boolean): Set<String> =
+    private fun supportedAlpn(
+        webSocket: Boolean,
+        // false: QUIC alone (H3Only, WebTransport): only h3, so the RFC 9460 section 8 rule ignores the records it cannot use
+        tcp: Boolean = true,
+    ): Set<String> =
         buildSet {
             add("h3")
-            add(HTTPS_DEFAULT_ALPN)
-            if (config.http2.enabled && !webSocket) add("h2")
+            if (tcp) {
+                add(HTTPS_DEFAULT_ALPN)
+                if (config.http2.enabled && !webSocket) add("h2")
+            }
         }
 
     /**

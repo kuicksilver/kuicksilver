@@ -56,7 +56,7 @@ public class EchClientConfig {
 
     /**
      * Use the `ech` parameter of the origin's HTTPS records (RFC 9848; [ClientNetworkConfig.httpsRecords] must look them
-     * up, which happens in [Http3Discovery.Auto]); default true. Then, as RFC 9848 requires of a client that supports ECH:
+     * up, which happens in every discovery mode and for WebTransport sessions); default true. Then, as RFC 9848 requires of a client that supports ECH:
      * no ClientHello goes out before the origin's SVCB resolution completed (section 5.3, MUST; within the connect timeout,
      * a resolution that fails counting as no records), and when every endpoint of the records has an `ech` parameter the
      * request never falls back to a connection without them (section 5.1, SVCB-reliant), so a failure is reported instead.

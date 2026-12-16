@@ -127,11 +127,11 @@ HttpClient(Kuicksilver) {
 ## HTTPS records (experimental)
 
 `network { httpsRecords = HttpsRecordSource.System }` (or `HttpsRecordSource.Exchange { query -> ... }` for your own
-DNS-over-HTTPS client) makes the engine an HTTPS-record client (RFC 9460) in `Auto` mode: the origin's records say where
-to connect, so the first request to an origin that publishes one with `alpn=h3` races HTTP/3 at once instead of waiting
+DNS-over-HTTPS client) makes the engine an HTTPS-record client (RFC 9460) in every discovery mode: the origin's records
+say where to connect, so the first request to an origin that publishes one with `alpn=h3` races HTTP/3 at once instead of waiting
 for an `Alt-Svc` header, as browsers do. Off by default. The rules:
 
-- for an `https://` request to a host name; never for `Preferred`, `H3Only`, `http3 { hints }`, IP addresses, requests
+- for an `https://` request to a host name and for a WebTransport session; never for IP addresses, requests
   through a proxy, or while `http3 { allowed }` says no; `localhost` and the names under it are answered "no records"
   without a query to the system's resolver or the exchange (RFC 6761 section 6.3);
 - the name asked is the host for port 443, `_<port>._https.<host>` otherwise (section 9.1); AliasMode records are
@@ -149,6 +149,11 @@ for an `Alt-Svc` header, as browsers do. Off by default. The rules:
   alternative (`httpsRecordUsed` and `altSvcMarkedBroken` report both). The address hints are not used; the `ech` parameter is
   offered with `tls { ech { fromHttpsRecords } }` (on by default; without it a record that requires `ech` is skipped,
   [Encrypted Client Hello](engine-tls.md#encrypted-client-hello-experimental)), and a malformed record makes the whole answer unusable (section 2.2);
+- `Preferred` and the hosts in `http3 { hints }` try the records' endpoints as `Auto` does and, when none can be
+  reached, race HTTP/3 to the origin as without records; `H3Only` and WebTransport sessions try only the endpoints whose
+  ALPN set has `h3`, over QUIC, then the origin over HTTP/3. In every mode, with `ech` from the records, no ClientHello
+  goes out before the resolution completed (RFC 9848 section 5.3), and when every endpoint has `ech` the request or
+  session never goes to the origin without it (section 5.1);
 - a cached `Alt-Svc` alternative is tried first, its TCP side going to the origin's first TCP endpoint; the
   alternative's own HTTPS records are looked up too (RFC 9460 section 9.3), and when it has some, HTTP/3 goes to their
   targets and ports that offer `h3`, and not to the alternative at all when none does (`Alt-Used` still names the

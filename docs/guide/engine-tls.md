@@ -464,7 +464,7 @@ the network names only the configuration's `public_name`, and the origin's name 
 configuration comes from, for each connection:
 
 1. the `ech` parameter of the HTTPS record whose endpoint the connection goes to (RFC 9848), when `network { httpsRecords }`
-   looks records up (`Http3Discovery.Auto`) and `tls { ech { fromHttpsRecords } }` is on (the default; it does nothing
+   looks records up (in every discovery mode, and for WebTransport sessions) and `tls { ech { fromHttpsRecords } }` is on (the default; it does nothing
    while `httpsRecords` is `Off`, the default);
 2. else `tls { ech { configLists } }` for the request's host, given out of band (keys compared as host names: case, a trailing dot
    and IPv6 brackets do not matter, and two keys for one host fail the engine's creation);

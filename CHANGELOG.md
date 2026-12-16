@@ -605,6 +605,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   endpoints, as RFC 9460 section 3 has it; with ECH from the records no ClientHello goes out before that resolution (RFC
   9848 section 5.3, MUST), and an origin whose every endpoint has `ech` is never reached without it (section 5.1). Before,
   these requests went to the origin's addresses without asking for the records, so its name went out in clear SNI.
+- Ktor client: with `network { httpsRecords }`, `Preferred`, `H3Only`, the hosts in `http3 { hints }` and WebTransport
+  sessions now resolve the origin's HTTPS records before their first ClientHello, as `Auto` does (RFC 9848 section 5.3,
+  MUST, with ECH from the records). `Preferred` and the hints try the records' endpoints and then race HTTP/3 to the
+  origin; `H3Only` and WebTransport try the endpoints with `h3` over QUIC and then the origin; an origin whose every
+  endpoint has `ech` is never reached without it (section 5.1). Before, these modes asked for no records and sent the
+  origin's name in clear SNI.
 
 ## [0.3.0-rc1] - 2026-12-08
 

@@ -1124,6 +1124,12 @@ internal class H3Pool(
         request: io.kuicksilver.http3.Http3Request,
         protocols: List<String>,
         connectTimeoutMillis: Long,
+        // an endpoint of the origin's HTTPS records (RFC 9460 section 3) with its ECH, and the request's resolution that
+        // connects to it (RequestDns.connectTo); null: the origin itself, resolved here
+        endpoint: H3Target? = null,
+        endpointDns: io.kuicksilver.ktor.client.RequestDns? = null,
+        // a connection that could not be set up, as the caller tells it from a refused session (the next endpoint)
+        unreachable: ((Throwable) -> Throwable)? = null,
     ): io.kuicksilver.http3.WebTransportSession {
         check(!refusingWebTransport && !closed) { "the client is closed" }
         // an explicit QUIC limit the sessions do not fit, named as the application set it (the HTTP/3 layer would name QuicConfig's)
@@ -1135,7 +1141,7 @@ internal class H3Pool(
         }
         var handedOut = false
         try {
-            val t = H3Target(url.host, url.host, url.port)
+            val t = endpoint ?: H3Target(url.host, url.host, url.port)
             val data =
                 io.ktor.client.request
                     .HttpRequestBuilder()
@@ -1143,7 +1149,7 @@ internal class H3Pool(
                         this.url.takeFrom(url)
                         method = HttpMethod("CONNECT")
                     }.build()
-            val dns = config.newRequestDns(events.dnsObserver(data))
+            val dns = endpointDns ?: config.newRequestDns(events.dnsObserver(data))
             val passed = HashSet<H3Entry>()
             var refusals = 0
             var lost = 0
@@ -1152,7 +1158,14 @@ internal class H3Pool(
                 kotlin.time.TimeSource.Monotonic
                     .markNow() + connectTimeoutMillis.milliseconds
             while (true) {
-                val (e, c) = sessionConnection(t, data, dns, passed, connectTimeoutMillis, deadline)
+                val (e, c) =
+                    try {
+                        sessionConnection(t, data, dns, passed, connectTimeoutMillis, deadline)
+                    } catch (x: CancellationException) {
+                        throw x
+                    } catch (x: Throwable) {
+                        throw unreachable?.invoke(x) ?: x
+                    }
                 val session =
                     try {
                         webTransportStepForTest?.invoke("connection")

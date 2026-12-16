@@ -678,12 +678,14 @@ public class ClientNetworkConfig {
     public var dns: Dns = Dns.System
 
     /**
-     * Where [Http3Discovery.Auto] looks up HTTPS resource records (RFC 9460; docs/guide/client-http3.md, "HTTPS records"):
+     * Where the engine looks up HTTPS resource records (RFC 9460; docs/guide/client-http3.md, "HTTPS records"):
      * [HttpsRecordSource.Off] (the default), the system resolver ([HttpsRecordSource.System]) or your DNS-over-HTTPS exchange
      * ([HttpsRecordSource.Exchange]). An `https://` request to a host name asks for the origin's records, follows AliasMode
      * records, and connects to their endpoints in priority order over the transports each allows, then to the origin as
-     * without records; the certificate is checked against the origin's name whatever the target. No lookup is made for
-     * [Http3Discovery.Preferred], [Http3Discovery.H3Only], `http3 { hints }`, IP addresses, requests through a proxy, or while
+     * without records; the certificate is checked against the origin's name whatever the target. Every discovery mode does
+     * so: [Http3Discovery.Preferred] and `http3 { hints }` then race HTTP/3 to the origin, and [Http3Discovery.H3Only] and
+     * WebTransport sessions take only the endpoints with `h3`, over QUIC; with ECH from the records no ClientHello goes out
+     * before the resolution (RFC 9848 section 5.3). No lookup is made for IP addresses, requests through a proxy, or while
      * `http3 { allowed }` says no. An `http://` request first asks for the records of its `https` URL and, when the origin
      * has any usable one, gets a `307` to that URL from the engine instead (RFC 9460 section 9.5). Answers are cached for their
      * TTL until the network changes, and only when the engine sees the network ([networkId] is set, or `http3 { migration }`

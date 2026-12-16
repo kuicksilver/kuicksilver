@@ -30,6 +30,7 @@ import io.kuicksilver.ktor.client.h3.resendsAfterEarlyEchRejection
 import io.kuicksilver.ktor.network.TcpAddress
 import io.kuicksilver.ktor.network.bindTcp
 import io.kuicksilver.ktor.network.connectTcp
+import io.kuicksilver.ktor.server.webTransport
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.tls.EchConfigList
 import io.kuicksilver.tls.EchKey
@@ -91,6 +92,8 @@ class ClientEchTest {
         suspend fun add(name: String?) = lock.withLock { seen += name }
 
         suspend fun all(): List<String?> = lock.withLock { seen.toList() }
+
+        suspend fun clear() = lock.withLock { seen.clear() }
     }
 
     /** A Kuicksilver server (TLS and HTTP/3 on one port) with [keys], answering "ok" and counting the requests in [hits]. */
@@ -100,10 +103,14 @@ class ClientEchTest {
         hits: AtomicInt = AtomicInt(0),
         onHello: suspend (String?) -> Unit = {},
         earlyData: Boolean = false,
+        webTransport: Boolean = false,
     ): Pair<TestServer, Int> {
         val server =
             embeddedServer(KuicksilverServer, configure = {
-                http3 { earlyData { enabled = earlyData } }
+                http3 {
+                    earlyData { enabled = earlyData }
+                    if (webTransport) this.webTransport { enabled = true }
+                }
                 tlsConnector {
                     tls { identity = ClientFixtures.identity() }
                     host = "127.0.0.1"
@@ -123,6 +130,9 @@ class ClientEchTest {
                     get("/") {
                         hits.incrementAndFetch()
                         call.respondText("ok")
+                    }
+                    if (webTransport) {
+                        webTransport("/wt") { session -> session.closed.await() }
                     }
                 }
             }
@@ -678,6 +688,79 @@ class ClientEchTest {
                     assertTrue(asked.load() >= 1, "$path: the records were not asked for")
                 }
                 assertEquals(emptyList(), names.all(), "a TCP-only path reached the origin without ECH")
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    /**
+     * RFC 9848 sections 5.1 and 5.3 in the modes that connect to the origin at once: `Preferred`, `http3 { hints }` and
+     * `H3Only` resolve the origin's HTTPS records before any ClientHello, as `Auto` does, and an SVCB-reliant request
+     * (every endpoint has `ech`) never reaches the origin without ECH. Before, these modes asked for no records and sent
+     * the origin's name in a ClientHello without ECH.
+     */
+    @Test fun negative_everyDiscoveryModeResolvesTheRecordsBeforeAClientHello() =
+        h3Test {
+            val names = Names()
+            val (server, port) = echServer(null, names)
+            try {
+                val name = "_$port._https.server.test"
+                val resolver: suspend (String, Int) -> List<TcpAddress> = { h, p -> if (h == "gone.test") emptyList() else loopback(h, p) }
+                val modes: List<Triple<String, Http3Discovery, KuicksilverEngineConfig.() -> Unit>> =
+                    listOf(
+                        Triple("Preferred", Http3Discovery.Preferred, {}),
+                        Triple("Preferred, switched off", Http3Discovery.Preferred, { http3 { allowed = { false } } }),
+                        Triple("hints", Http3Discovery.Auto, { http3 { hints = setOf(HostPort("server.test", port)) } }),
+                        Triple("H3Only", Http3Discovery.H3Only, {}),
+                    )
+                for ((mode, discovery, more) in modes) {
+                    val asked = AtomicInt(0)
+                    val source =
+                        HttpsRecordsForTest { n ->
+                            asked.incrementAndFetch()
+                            if (n == name) listOf(record(name, "gone.test", "h3", "http/1.1", ech = listA.bytes)) else emptyList()
+                        }
+                    testClient(discovery, engine = {
+                        resolverForTest = resolver
+                        connectTimeout = 20.seconds
+                        network { httpsRecords = source }
+                        more()
+                    }).use { c ->
+                        assertFailsWith<Throwable>(mode) { c.get("https://server.test:$port/") }
+                    }
+                    assertTrue(asked.load() >= 1, "$mode: the records were not asked for")
+                }
+                assertEquals(emptyList(), names.all(), "a mode reached the origin without ECH")
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    /**
+     * RFC 9848 section 5.3 for a WebTransport session: the origin's HTTPS records are resolved before its QUIC ClientHello,
+     * and an SVCB-reliant origin is never reached without ECH. Before, the session connected to the origin at once.
+     */
+    @Test fun negative_aWebTransportSessionResolvesTheRecordsBeforeAClientHello() =
+        h3Test {
+            val names = Names()
+            val (server, port) = echServer(null, names, webTransport = true)
+            try {
+                val name = "_$port._https.server.test"
+                val asked = AtomicInt(0)
+                val source =
+                    HttpsRecordsForTest { n ->
+                        asked.incrementAndFetch()
+                        if (n == name) listOf(record(name, "gone.test", "h3", ech = listA.bytes, noDefaultAlpn = true)) else emptyList()
+                    }
+                testClient(Http3Discovery.Auto, engine = {
+                    resolverForTest = { h, p -> if (h == "gone.test") emptyList() else loopback(h, p) }
+                    connectTimeout = 20.seconds
+                    network { httpsRecords = source }
+                }).use { c ->
+                    assertFailsWith<Throwable> { c.webTransport("https://server.test:$port/wt") }
+                }
+                assertTrue(asked.load() >= 1, "the records were not asked for")
+                assertEquals(emptyList(), names.all(), "the session reached the origin without ECH")
             } finally {
                 server.stopSuspend(0, 0)
             }

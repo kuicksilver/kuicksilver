@@ -97,7 +97,8 @@ public suspend fun HttpClient.webTransport(
     }
     val authority = url.wireAuthority() // an IPv6 literal in brackets, without its zone (wireHost)
     val request = http3Request("CONNECT", authority, url.fullPath.ifEmpty { "/" }) { this.headers = headers }
-    return engine.h3.webTransport(url, request, protocols, engine.config.connectTimeout.inWholeMilliseconds)
+    // through the origin's HTTPS records when they are looked up, as a request (RFC 9848 section 5.3)
+    return engine.webTransportSession(url, request, protocols)
 }
 
 /**
