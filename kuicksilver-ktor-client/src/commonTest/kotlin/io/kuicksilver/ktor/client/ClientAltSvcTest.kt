@@ -723,6 +723,40 @@ class ClientAltSvcTest {
         }
 
     /**
+     * RFC 7838 section 5 and RFC 4007 section 6: `Alt-Used` names the alternative as uri-host [":" port], never with the
+     * origin's IPv6 zone, which means something on this node only. A cached alternative on the origin's own zoned address
+     * goes in the race with `[fe80::1]:<port>`, and the `altSvcUsed` event says the same.
+     */
+    @Test fun negative_altUsedOfAZonedOriginCarriesNoZone() =
+        clientTest {
+            val port = 9
+            val url = "https://[fe80::1%25en0]:$port/"
+            val store = InMemoryAltSvcStore()
+            store.put(AltSvcStore.originOf(io.ktor.http.Url(url)), listOf(AltSvcEntry("h3", null, port, Long.MAX_VALUE, false)))
+            val headers = kotlin.concurrent.atomics.AtomicReference<List<Pair<String, String>>?>(null)
+            val used = kotlin.concurrent.atomics.AtomicReference<String?>(null)
+            val listener =
+                object : KuicksilverEventListener() {
+                    override fun altSvcUsed(
+                        request: io.ktor.client.request.HttpRequestData,
+                        alternative: String,
+                    ) = used.store(alternative)
+                }
+            val c =
+                testClient(Http3Discovery.Auto, engine = {
+                    connectTimeout = 2.seconds
+                    http3 { altSvcStore = store }
+                    observability { eventListener = listener }
+                })
+            c.use {
+                (c.engine as KuicksilverEngine).racedHeadersForTest = { headers.store(it) }
+                runCatching { c.get(url) }
+            }
+            assertEquals(listOf("alt-used" to "[fe80::1]:$port"), headers.load(), "the Alt-Used of the race")
+            assertEquals("[fe80::1]:$port", used.load(), "the altSvcUsed event")
+        }
+
+    /**
      * RFC 7838 section 2.2: while the store has not taken the network (its `networkId` setter throws), nothing is learned
      * into it, neither from a response's `Alt-Svc` while the `http3 { allowed }` kill switch is off (which otherwise keeps
      * learning) nor from an ALTSVC frame. Before, both were stored, under the old network's partition.

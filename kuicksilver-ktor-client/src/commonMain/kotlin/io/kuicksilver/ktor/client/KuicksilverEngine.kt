@@ -1402,6 +1402,7 @@ internal class KuicksilverEngine(
         // a failure to set up any connection is EndpointUnreachable: the next endpoint of the records is tried
         setupFailures: Boolean = false,
     ): HttpResponseData {
+        racedHeadersForTest?.invoke(extraHeaders)
         val origin = originKey(data.url)
         val alt = "${t.host}:${t.port}"
         val (broken, confirmed, rtt) =
@@ -1594,6 +1595,9 @@ internal class KuicksilverEngine(
         brokenAltSvc.markWorking(origin, alt)
         rememberSrtt(origin, conn.quic.stats.smoothedRtt)
     }
+
+    /** Gets the extra header fields of each h3/TCP race (`Alt-Used`) as it starts (tests). */
+    internal var racedHeadersForTest: ((List<Pair<String, String>>) -> Unit)? = null
 
     /** Runs after a stall's backoff was walked down for one origin and alternative (tests). */
     internal var stallDecayedForTest: (() -> Unit)? = null
