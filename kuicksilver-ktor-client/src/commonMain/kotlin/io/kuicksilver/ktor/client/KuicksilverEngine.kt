@@ -598,6 +598,7 @@ internal class KuicksilverEngine(
         data.attributes.remove(NeverIndexedReceivedKey) // a redirect or a retry copies the previous response's
         data.attributes.remove(SentRepeatKey) // the same: this call has repeated no request yet
         data.attributes.remove(H2PrefaceMissedKey) // nor missed a preface
+        data.attributes.remove(H2NotProcessedKey) // nor had one refused
         data.attributes.remove(NoCoalescingKey) // a 421 of the previous call's coalesced attempt is not this call's
         data.attributes.remove(AbandonResponseKey) // nor the previous call's response (a redirect or a retry copies them)
         data.attributes.remove(io.kuicksilver.ktor.client.h3.KeptRequestBodyKey) // nor the channel it kept (released at its end)
@@ -2016,6 +2017,14 @@ internal class KuicksilverEngine(
                         attempt(a, h3t, tcpDns, data, callContext, network, d, dns, webSocket, altAuthority)
                     } catch (e: io.ktor.client.network.sockets.ConnectTimeoutException) {
                         throw prefaceMissed(data, d, e) ?: e
+                    } catch (e: io.kuicksilver.http2.runtime.Http2Exception) {
+                        // RR over HTTP/2: the server did not process the request (RFC 9113 section 8.7), so the next
+                        // endpoint (RFC 9460 section 3), whatever the method, as over HTTP/3 (rv-plat12 m-E)
+                        if (data.attributes.contains(H2NotProcessedKey)) {
+                            data.attributes.remove(H2NotProcessedKey)
+                            throw EndpointUnreachable(e)
+                        }
+                        throw e
                     } finally {
                         data.attributes.remove(ConnectBudgetKey)
                     }

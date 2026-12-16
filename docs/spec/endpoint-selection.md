@@ -36,7 +36,7 @@ the next endpoint only when it is idempotent and its body can be sent again, bef
 | Kind | Examples | Next step | Marks |
 |---|---|---|---|
 | TR, transient refusal | CONNECTION_CLOSE with CONNECTION_REFUSED (RFC 9000 section 5.2.2); an ECH rejection (RFC 9849 section 6.1.6) | next endpoint, then the origin unless SVCB-reliant; an ECH rejection with retry configurations first tries the same endpoint once more with them (section 6.1.6, row E1), and that second failure is the endpoint's | never |
-| RR, request not processed | H3_REQUEST_REJECTED, or a stream refused before processing, after the pool's repeats (RFC 9114 section 4.1.1) | next | never |
+| RR, request not processed | H3_REQUEST_REJECTED, or a stream refused before processing (RFC 9114 section 4.1.1); over HTTP/2, REFUSED_STREAM or a GOAWAY above the request's stream (RFC 9113 section 8.7); after the pool's repeats | next, whatever the method (nothing was processed); not the call's one repeat | never |
 | GA, graceful close | GOAWAY, then H3_NO_ERROR, while the request waits (RFC 9114 section 5.2) | next | never |
 | SR, stream-level error | one stream's reset, a malformed message (`Http3Exception.Protocol` with a stream id) | next | never |
 | HS, connection failure | a handshake that fails or times out, a transport or connection-level HTTP/3 error, a stall | next | yes, see the table; never for a timeout under a capped budget (the endpoint got what was left of the records phase, less than ct: the timeout is the budget's, RFC 7838 section 2.4) |

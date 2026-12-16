@@ -136,6 +136,13 @@ internal fun io.ktor.client.request.HttpRequestData.claimSentRepeat(replayable: 
  */
 internal val H2PrefaceMissedKey: io.ktor.util.AttributeKey<Unit> = io.ktor.util.AttributeKey("io.kuicksilver.ktor.client.H2PrefaceMissed")
 
+/**
+ * Set by the HTTP/1.1 pool when the server did not process an HTTP/2 request (REFUSED_STREAM, GOAWAY above its stream:
+ * RFC 9113 section 8.7) after the pool's repeats: an endpoint of the HTTPS records is left for the next one, as RR over
+ * HTTP/3, at no cost to the call's one repeat of a request that went out. Read once, then removed.
+ */
+internal val H2NotProcessedKey: io.ktor.util.AttributeKey<Unit> = io.ktor.util.AttributeKey("io.kuicksilver.ktor.client.H2NotProcessed")
+
 /** Whether the attempt that runs now for the request has a [ConnectBudget.capped] budget. */
 internal fun HttpRequestData.budgetCapped(): Boolean = attributes.getOrNull(ConnectBudgetKey)?.capped == true
 

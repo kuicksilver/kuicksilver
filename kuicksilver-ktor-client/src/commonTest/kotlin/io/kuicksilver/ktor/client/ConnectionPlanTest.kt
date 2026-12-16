@@ -151,6 +151,9 @@ class ConnectionPlanTest {
         /** A TLS server over TCP that negotiates h2 and then never sends its HTTP/2 preface (RFC 9113 section 3.4). */
         NoH2Preface,
 
+        /** An HTTP/2 endpoint (TCP only) that refuses every stream with REFUSED_STREAM: not processed (RFC 9113 section 8.7). */
+        RefusesH2Streams,
+
         /**
          * [CrashesTcpForward] whose forwarder, once [poisonForTcp] ran, drops the next request on a connection it accepted
          * before (counted as a send) and closes it: a pooled HTTP/1.1 connection the server closed under a request.
@@ -820,6 +823,22 @@ class ConnectionPlanTest {
                 connectTimeout = 800.milliseconds,
                 callConnectTimeout = 3.seconds,
             ),
+            Row(
+                "RR Auto, an HTTP/2 endpoint that refuses every stream: after the pool's repeats, the next endpoint, as over HTTP/3 (rv-plat12 m-E)",
+                Http3Discovery.Auto,
+                listOf(Endpoint("refuse.test", Ep.RefusesH2Streams, listOf("h2"), quicOnly = false), Endpoint("ep.test", Ep.Live)),
+                listOf(Outcome.Served(null, viaRecord = true)),
+                // three refused streams at refuse.test (the request and the pool's two repeats), then ep.test
+                sends = 4,
+            ),
+            Row(
+                "RR Auto, a POST and an HTTP/2 endpoint that refuses every stream: not processed, so the next endpoint too (rv-plat12 m-E)",
+                Http3Discovery.Auto,
+                listOf(Endpoint("refuse.test", Ep.RefusesH2Streams, listOf("h2"), quicOnly = false), Endpoint("ep.test", Ep.Live)),
+                listOf(Outcome.Served(null, viaRecord = true)),
+                call = Call.Post,
+                sends = 4,
+            ),
             // a 421 from an Alt-Svc alternative whose TCP side is the origin's: the request goes to the origin (RFC 7838
             // section 6), with records looked up as without (rv-plat12 MAJOR-3)
             Row(
@@ -1402,6 +1421,20 @@ class ConnectionPlanTest {
                             serving.launch { serveThenGoAway(h, sends) }
                             extras += { h.close() }
                             h.localAddress.port
+                        }
+
+                        Ep.RefusesH2Streams -> {
+                            val listening = kotlinx.coroutines.CompletableDeferred<Int>()
+                            serving.launch {
+                                tlsH2WithSilentUdp(alpn = listOf("h2"), onRequest = { _, r ->
+                                    sends.incrementAndFetch()
+                                    r.reset(io.kuicksilver.http2.Http2ErrorCode.REFUSED_STREAM)
+                                }) { p, _ ->
+                                    listening.complete(p)
+                                    kotlinx.coroutines.awaitCancellation()
+                                }
+                            }
+                            listening.await()
                         }
 
                         Ep.NoH2Preface -> {

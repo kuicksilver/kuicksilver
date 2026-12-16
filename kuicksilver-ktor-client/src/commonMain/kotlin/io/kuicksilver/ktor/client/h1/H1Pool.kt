@@ -1759,6 +1759,8 @@ internal class H1Pool(
                     if (++h2Repeats > 2 || (!h2c.client.serverSettingsReceived && e.cause.isHandshakeRefusal())) {
                         @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
                         diagnostics?.connectionWide(h2c.client.closeCause)
+                        // still not processed: an endpoint of the records is left for the next (rv-plat12 m-E)
+                        if (h2Repeats > 2) data.attributes.put(io.kuicksilver.ktor.client.H2NotProcessedKey, Unit)
                         throw e.cause
                     }
                     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
