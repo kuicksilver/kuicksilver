@@ -7,7 +7,8 @@
   "MUST NOT",
   "SHOULD",
   "SHOULD NOT",
-  "MAY"
+  "MAY",
+  "none"
  ],
  "statuses": [
   "done",
@@ -24,7 +25,7 @@
     "done": 4,
     "partial": 0,
     "open": 1,
-    "n-a": 3
+    "n-a": 6
    },
    "sections": [
     {
@@ -60,7 +61,7 @@
      "heading": "§6.3 — users, DNS servers and registries",
      "status": "❌",
      "since": "—",
-     "summary": "The parts of section 6.3 that address users, caching and authoritative DNS servers and registries do not apply to a library."
+     "summary": "The parts of section 6.3 that address users, caching and authoritative DNS servers, their operators and registries do not apply to a library."
     }
    ],
    "requirements": [
@@ -69,7 +70,7 @@
      "section": "s6-3-address-lookups",
      "clause": "§6.3",
      "level": "SHOULD",
-     "req": "A name resolution library recognises localhost names and returns the IP loopback address for their address queries.",
+     "req": "Name resolution APIs and libraries recognise localhost names as special and always return the IP loopback address for their address queries.",
      "status": "done",
      "since": "0.3.0",
      "code": [
@@ -114,7 +115,7 @@
      "section": "s6-3-address-lookups",
      "clause": "§6.3",
      "level": "SHOULD NOT",
-     "req": "The engine's own lookups send no query for a localhost name to the configured DNS servers.",
+     "req": "Name resolution APIs do not send queries for localhost names to their configured caching DNS servers, as the engine's own lookups do not.",
      "status": "done",
      "since": "0.3.0",
      "code": [
@@ -153,7 +154,7 @@
      "section": "s6-3-other-query-types",
      "clause": "§6.3",
      "level": "SHOULD",
-     "req": "A query of any other type for a localhost name gets a negative answer without a query to a DNS server.",
+     "req": "Name resolution APIs and libraries always return negative responses for every other query type of a localhost name.",
      "status": "done",
      "since": "0.3.0",
      "code": [
@@ -178,7 +179,7 @@
      "section": "s6-3-proxy-decision",
      "clause": "§6.3",
      "level": "MAY",
-     "req": "Application software may treat localhost names as special, and the client's proxy decision sends them direct.",
+     "req": "Application software recognises localhost names as special, or passes them to name resolution APIs as other names, and the client's proxy decision recognises them.",
      "status": "done",
      "since": "0.3.0",
      "code": [
@@ -220,25 +221,67 @@
      "id": "r-6-3-users",
      "section": "s6-3-not-applicable",
      "clause": "§6.3",
-     "level": "MAY",
-     "req": "Users may use localhost names and assume their address queries resolve to the loopback address.",
+     "level": "none",
+     "req": "Users are free to use localhost names as any other domain names and may assume their IPv4 and IPv6 address queries resolve to the respective IP loopback address.",
      "status": "n-a",
      "since": "—",
-     "reason": "it addresses users, and the engine's own answers (above) are what lets them assume it.",
+     "reason": "item 1 addresses users and has no BCP 14 keyword (its \"may\" is lowercase); the engine's own answers (above) are what lets them assume it.",
      "code": [],
      "tests": [],
      "verify": [],
      "open": "none"
     },
     {
-     "id": "r-6-3-dns-servers",
+     "id": "r-6-3-caching-servers",
      "section": "s6-3-not-applicable",
      "clause": "§6.3",
      "level": "SHOULD",
-     "req": "Caching and authoritative DNS servers answer localhost names themselves and never query for them.",
+     "req": "Caching DNS servers recognise localhost names as special and answer their address queries with an immediate positive response giving the IP loopback address and every other query type with an immediate negative response.",
      "status": "n-a",
      "since": "—",
      "reason": "Kuicksilver contains no DNS server; its DNS-over-HTTPS exchange is a client of one.",
+     "code": [],
+     "tests": [],
+     "verify": [],
+     "open": "none"
+    },
+    {
+     "id": "r-6-3-caching-no-lookup",
+     "section": "s6-3-not-applicable",
+     "clause": "§6.3",
+     "level": "SHOULD NOT",
+     "req": "Caching DNS servers do not look up NS records for localhost names or otherwise query authoritative DNS servers to resolve them.",
+     "status": "n-a",
+     "since": "—",
+     "reason": "Kuicksilver contains no caching DNS server.",
+     "code": [],
+     "tests": [],
+     "verify": [],
+     "open": "none"
+    },
+    {
+     "id": "r-6-3-authoritative-servers",
+     "section": "s6-3-not-applicable",
+     "clause": "§6.3",
+     "level": "SHOULD",
+     "req": "Authoritative DNS servers recognise localhost names as special and handle them as caching DNS servers do.",
+     "status": "n-a",
+     "since": "—",
+     "reason": "Kuicksilver contains no authoritative DNS server.",
+     "code": [],
+     "tests": [],
+     "verify": [],
+     "open": "none"
+    },
+    {
+     "id": "r-6-3-dns-operators",
+     "section": "s6-3-not-applicable",
+     "clause": "§6.3",
+     "level": "SHOULD",
+     "req": "DNS server operators are aware that the effective RDATA for localhost names is defined by protocol specification and cannot be modified by local configuration.",
+     "status": "n-a",
+     "since": "—",
+     "reason": "item 6 addresses the operators of DNS servers; Kuicksilver operates none, and nothing in it lets a localhost answer be configured.",
      "code": [],
      "tests": [],
      "verify": [],
@@ -249,10 +292,10 @@
      "section": "s6-3-not-applicable",
      "clause": "§6.3",
      "level": "MUST NOT",
-     "req": "DNS registries and registrars do not grant localhost names.",
+     "req": "DNS registries and registrars do not grant requests to register localhost names in the normal way to any person or entity.",
      "status": "n-a",
      "since": "—",
-     "reason": "Kuicksilver is no registry.",
+     "reason": "Kuicksilver is no registry or registrar.",
      "code": [],
      "tests": [],
      "verify": [],

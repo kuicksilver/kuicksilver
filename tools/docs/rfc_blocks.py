@@ -47,7 +47,9 @@ FENCE = "```yaml rfc-req"
 KEYS = ["clause", "level", "req", "status", "reason", "since", "code", "tests", "verify", "open"]
 REQUIRED = {"clause", "level", "req", "status", "since", "code", "tests", "open"}
 LISTS = {"code", "tests", "verify"}
-LEVELS = ["MUST", "MUST NOT", "SHOULD", "SHOULD NOT", "MAY"]
+# none: a statement of the RFC without a BCP 14 keyword (a lowercase "may" is none), which a section still holds
+LEVELS = ["MUST", "MUST NOT", "SHOULD", "SHOULD NOT", "MAY", "none"]
+LEVEL_LABEL = {"none": "no keyword"}
 STATUSES = ["done", "partial", "open", "n-a"]
 EMOJI = {"done": "✅", "partial": "🔶", "open": "⬜", "n-a": "❌"}   # the summary table's marks (n-a: not for us, ❌)
 VERIFY_PAGES = ["platforms", "interop", "conformance", "fuzzing", "sizes", "benchmarks"]   # tools/docs/verify.py PAGES
@@ -465,7 +467,7 @@ STYLE = """
 #f-open:checked ~ table tbody tr:not(.s-open), #f-n-a:checked ~ table tbody tr:not(.s-n-a),
 #l-must:checked ~ table tbody tr:not(.l-must), #l-must-not:checked ~ table tbody tr:not(.l-must-not),
 #l-should:checked ~ table tbody tr:not(.l-should), #l-should-not:checked ~ table tbody tr:not(.l-should-not),
-#l-may:checked ~ table tbody tr:not(.l-may) { display: none; }
+#l-may:checked ~ table tbody tr:not(.l-may), #l-none:checked ~ table tbody tr:not(.l-none) { display: none; }
 .badge-st, .badge-lv { display: inline-block; border-radius: 999px; padding: 0 8px; font-size: 12px; font-weight: 600;
   white-space: nowrap; line-height: 1.6; }
 .badge-lv { background: var(--lv-bg); border: 1px solid var(--line); font-weight: 500; letter-spacing: .02em; }
@@ -535,7 +537,7 @@ def _tools(counts_, total, levels=None, filter_name=None, expand=False):
         out.append('<span class="sep"></span><span class="group-label">Level</span>'
                    '<input type="radio" name="rfc-l" id="l-all" checked><label class="chip" for="l-all">any</label>')
         out += [f'<input type="radio" name="rfc-l" id="l-{LEVEL_ID[lv]}"><label class="chip" for="l-{LEVEL_ID[lv]}">'
-                f'{esc(lv)} ({levels[lv]})</label>' for lv in LEVELS if levels.get(lv)]
+                f'{esc(LEVEL_LABEL.get(lv, lv))} ({levels[lv]})</label>' for lv in LEVELS if levels.get(lv)]
     out.append('<span class="sep"></span>')
     if filter_name:
         out.append(f'<p class="filter"><label>Text <input type="search" data-filter="{filter_name}" autocomplete="off" '
@@ -627,7 +629,7 @@ def page_note(note, repo, ref, guide_links=()):
             f'<tr class="s-{r["status"]} l-{LEVEL_ID.get(r["level"], "x")}" id="{esc(r["id"])}">'
             f'<td class="clause"><a href="#{esc(r["id"])}">{esc(r["clause"])}</a></td>'
             f'<td class="level" data-sort="{LEVELS.index(r["level"]) if r["level"] in LEVELS else 9}">'
-            f'<span class="badge-lv">{esc(r["level"])}</span></td>'
+            f'<span class="badge-lv">{esc(LEVEL_LABEL.get(r["level"], r["level"]))}</span></td>'
             f'<td class="req"><details><summary><span class="line">{_inline(r["req"])}</span></summary>'
             f'<div class="more">{"".join(more)}</div></details></td>'
             f'<td class="st" data-sort="{STATUSES.index(r["status"])}"><span class="badge-st st-{r["status"]}">'

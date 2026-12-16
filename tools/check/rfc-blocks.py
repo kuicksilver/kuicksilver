@@ -5,7 +5,8 @@
 every note that has blocks (a migrated note):
   format    a block that does not parse: an unknown, repeated or misordered key, a line that is no `key: value` or
             `  - item`, a value YAML would not read as text, a block without its `<a id="r-...">` anchor line;
-  value     a field outside its set: clause, level (MUST, MUST NOT, SHOULD, SHOULD NOT, MAY), status (done, partial, open,
+  value     a field outside its set: clause, level (MUST, MUST NOT, SHOULD, SHOULD NOT, MAY, or none for a statement without
+            a BCP 14 keyword), status (done, partial, open,
             n-a), since (a version, not after the one being built; — only for open and n-a), reason (n-a only, and required there), open (none for done,
             the open item for partial and open), req (one sentence, no test name), verify (a "How we verify" page);
             a done requirement names code and tests, a partial one code; a duplicate id;

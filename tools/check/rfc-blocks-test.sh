@@ -54,6 +54,9 @@ note ✅ "$(good | sed 's/^req: .*/req: The decoder: refuses a frame./')"; regen
 expect 1 "negative: a value YAML would not read as text" "': ' or ' #' in a value"
 note ✅ "$(good | sed '1d')"; regen
 expect 1 "negative: a block without its anchor line" "needs its anchor line"
+note ✅ "$(good | sed 's/^level: MUST$/level: none/')"; regen
+expect 0 "level none: a statement of the RFC without a BCP 14 keyword" "0 finding(s)"
+grep -q '"level": "none"' "$r/docs/spec/rfc-compliance.json" && echo "ok: level none in the JSON" || { echo "FAIL: level none in the JSON"; rc=1; }
 note ✅ "$(good | sed 's/^level: MUST$/level: MUSTN/')"; regen
 expect 1 "negative: a level outside the set" "level 'MUSTN' is none of"
 mkdir -p "$r/build-logic/src/main/kotlin"; printf 'version = providers.gradleProperty("v").getOrElse("0.3.0-SNAPSHOT")\n' > "$r/build-logic/src/main/kotlin/kuicksilver.kmp.gradle.kts"
