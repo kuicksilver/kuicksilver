@@ -647,14 +647,17 @@ class PathGapsTest {
     /**
      * Nothing goes to an address that waits for a peer ID, a PATH_CHALLENGE pending there included: it would carry the ID kept from
      * the path the connection left, linking the two (RFC 9000 section 9.5). The poll passes over the waiting active path in its probe
-     * loop as everywhere else.
+     * loop as everywhere else. No code starts a validation there today (probePath and the revert postpone it until an ID comes), so
+     * the guard (`skipActive` of `Paths.nextProbe`) is defensive: the validation started here is what a probePath that regressed
+     * to starting one at once would leave.
      */
     @Test fun negative_aChallengePendingOnAWaitingActivePathStaysIn() {
         val p = EndpointPair()
         p.use { _ ->
             val s = serverOf(p)
             val k = waitingRevert(s)
-            k.challengePending = true // however it came
+            s.startValidation(k)
+            assertTrue(k.waitsForPeerCid)
             val out = io.kuicksilver.quic.PacketBatch(16)
             try {
                 val n = s.poll(out, s.now)
