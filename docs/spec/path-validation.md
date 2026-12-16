@@ -49,7 +49,7 @@ commonTest, package `io.kuicksilver.quic.core`) drives one row per order and hol
 | 14 | W, O, D | Away and back | One validation | §8.2, §8.2.1 | 14 |
 | 15 | D moved to R, the path Failed or Unknown at R | — | Unreachable: a path leaves Validated only through a validation, which clears R | — | — |
 | 16 | R and D set | The path is removed | Nothing more of the path's: neither timer visits it | — | 16 |
-| P | Left, R set, not W | The application probes the path | The validation starts at once; its first PATH_CHALLENGE waits for L + PTO, which is R | §8.2.1 | open (NIT 3) |
+| P | Left, R set, not W | The application probes the path | The validation starts at once; its first PATH_CHALLENGE waits for L + PTO, which is R | §8.2.1 | P |
 
 Every validation's first PATH_CHALLENGE waits for L + PTO (`spaceFirstChallenge`, called by `startValidation`), whatever
 starts it: a switch, a probe, a wait for an ID that ended, or the server validating an address once more after a validation

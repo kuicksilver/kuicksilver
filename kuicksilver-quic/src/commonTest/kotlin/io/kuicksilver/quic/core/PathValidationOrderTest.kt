@@ -413,6 +413,22 @@ class PathValidationOrderTest {
                     drive(vt + 2.seconds)
                 }
             },
+            // P (rv-bound10 NIT 3): the application probes a path the client left while its section 9.3.3 validation is deferred:
+            // the probe's validation keeps the deferral's gap, its first PATH_CHALLENGE no sooner than revalidateAt
+            Row("P a probe while the 9.3.3 validation is deferred", listOf(timeout)) { s ->
+                val k = waitingK(s)
+                k.lastChallengeAt = s.now
+                leave(s, k, challengeOld = true)
+                giveId(s, 40)
+                val due = k.revalidateAt
+                Watch(s, k).apply {
+                    if (due == TimeMark.NEVER) violations += "setup: the 9.3.3 validation is not deferred"
+                    drive(100.milliseconds)
+                    s.probePath(k.id, s.now)
+                    drive(vt + 2.seconds)
+                    if (challenges == 0) violations += "no PATH_CHALLENGE for the probe"
+                }
+            },
             // 16: k removed while its deferred validation and the probe's deadline are set: nothing more of k's
             Row("16 removed with revalidateAt and the probe's deadline set", emptyList()) { s ->
                 val k = waitingK(s)

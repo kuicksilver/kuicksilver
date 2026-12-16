@@ -1549,7 +1549,9 @@ public class ConnectionCore internal constructor(
      * server's path that waits for a connection ID of the client's (its active path after a revert, RFC 9000 section 9.5) nothing
      * can leave: the validation starts once the client gives one, and if none comes within the validation timeout a
      * [ConnectionEvent.PathFailed] with [PathFailureReason.NoSpareConnectionId] reports that the probe gave up, the path keeping
-     * its state (validated, and active).
+     * its state (validated, and active). The PATH_CHALLENGE leaves no sooner than a PTO after the path's latest one (section
+     * 8.2.1, `spaceFirstChallenge`): a probe of a path whose section 9.3.3 validation is deferred honours that deferral, its
+     * challenge going at the time the deferred one would have.
      */
     public fun probePath(
         id: PathId,
