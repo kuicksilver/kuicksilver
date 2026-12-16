@@ -135,6 +135,23 @@ internal class RequestDns private constructor(
         }
     }
 
+    /** Whether a lookup of [host] in this request gave an address of either family (a name that resolved, not one that failed). */
+    suspend fun resolvedSome(host: String): Boolean {
+        if (endpoint != null) return root().resolvedSome(endpoint.first)
+        val name = socketHost(host)
+        if (':' in name || parseIpv4Literal(name) != null) return true
+        return lock.withLock {
+            listOf(true, false).any { v6 ->
+                answers[name to v6]
+                    ?.takeIf { it.isCompleted }
+                    ?.getCompleted()
+                    ?.getOrNull()
+                    ?.isNotEmpty() ==
+                    true
+            }
+        }
+    }
+
     /**
      * The resolution of [host] for [port] for a race ([io.kuicksilver.ktor.network.raceAddresses]): a literal answers its
      * own family at once; a name one family at a time through this request's answers. On an IPv6-only network ([Nat64])

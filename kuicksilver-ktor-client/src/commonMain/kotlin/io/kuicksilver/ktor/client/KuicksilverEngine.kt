@@ -1939,6 +1939,18 @@ internal class KuicksilverEngine(
         // that is marked broken is tried last rather than skipped: a mark says another path worked (BrokenAltSvc), and
         // here there is none; with one, it is skipped as an alternative (RFC 7838 section 2.4)
         val noOtherPath = !tcp || echReliant
+        // the endpoints over QUIC alone that failed in this call, marked broken once another way served it (BrokenAltSvc:
+        // HTTP/3 failed where another path worked), so the next calls do not wait on them again; not a transient refusal,
+        // a resumption-only failure, a TargetName that did not resolve, or SETTINGS without Extended CONNECT
+        val failedAlone = ArrayList<Pair<String, Throwable>>()
+
+        suspend fun markFailedAlone() {
+            for ((key, e) in failedAlone) {
+                val reason = classifyH3Failure(e) ?: FallbackReason.Other
+                reportMark(originKey(url), key, altSvcLock.withLock { markBrokenLocked(originKey(url), key, reason) })
+            }
+            failedAlone.clear()
+        }
         val queue = ArrayDeque(attempts.map { it to false })
         while (queue.isNotEmpty()) {
             val (a, last) = queue.removeFirst()
@@ -1970,6 +1982,7 @@ internal class KuicksilverEngine(
             tried++
             try {
                 val r = attempt(a, h3t, tcpDns, data, callContext, network, d, dns, webSocket, altAuthority)
+                markFailedAlone()
                 if (learn) learnAltSvc(url, r, verifiedTls = true)
                 // a 421 from an Alt-Svc alternative removes it (RFC 7838 section 6); the request goes on without it
                 if (!a.altSvc || alt == null || r.statusCode.value != 421 || r.version != HttpProtocolVersion.HTTP_3_0) return r
@@ -1984,6 +1997,12 @@ internal class KuicksilverEngine(
                 misdirected = true
             } catch (e: EndpointUnreachable) {
                 lastFailure = e.cause
+                val cause = e.cause
+                if (h3t != null && tcpDns == null && cause != null && !isTransientRefusal(cause) && !resumptionOnly(cause) &&
+                    cause !is ExtendedConnectRefused && dns.resolvedSome(h3t.host)
+                ) {
+                    failedAlone += "${h3t.host}:${h3t.port}" to cause
+                }
             }
         }
         // the non-SVCB connection: the origin over TCP, unless an attempt above already was exactly that; never for an
@@ -2003,7 +2022,7 @@ internal class KuicksilverEngine(
                 lastFailure,
             )
         }
-        if (toOrigin != null) return toOrigin()
+        if (toOrigin != null) return toOrigin().also { markFailedAlone() }
         val r =
             tcp(
                 data,
@@ -2016,6 +2035,7 @@ internal class KuicksilverEngine(
                 d,
                 dns = dns,
             ) { if (misdirected && d.fallback != FallbackReason.H2Refused) d.fallback = FallbackReason.MisdirectedRequest }
+        markFailedAlone()
         if (learn) learnAltSvc(url, r, verifiedTls = true)
         return r
     }
@@ -2162,9 +2182,9 @@ internal class KuicksilverEngine(
      * An endpoint of the origin's HTTPS records over QUIC alone (`no-default-alpn`, RFC 9460 section 7.1.2, or a request
      * with no TCP: H3Only): HTTP/3 there, on the pooled connection first. A connection that fails, a WebSocket's endpoint
      * whose SETTINGS do not allow Extended CONNECT (RFC 9220 section 3), or a request that HTTP/3 never sent, is
-     * [EndpointUnreachable]: the next endpoint is tried. No broken mark is set: a mark says HTTP/3 failed where TCP worked
-     * (BrokenAltSvc), and here no TCP was tried; [autoWithRecords] reads the marks (a marked endpoint is skipped, or tried
-     * last when there is no other path).
+     * [EndpointUnreachable]: the next endpoint is tried. No broken mark is set here: [autoWithRecords] marks the endpoint
+     * once another way served the call (BrokenAltSvc: HTTP/3 failed where another path worked), and reads the marks (a
+     * marked endpoint is skipped, or tried last when there is no other path).
      */
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
     private suspend fun h3Alone(
@@ -2192,11 +2212,7 @@ internal class KuicksilverEngine(
             }
         if (existing == null) altSvcLock.withLock { recordQuicWorking(network, origin, alt, conn) }
         if (webSocket && peerAllowsExtendedConnect(conn) != true) {
-            throw EndpointUnreachable(
-                kotlinx.io.IOException(
-                    "$alt does not allow Extended CONNECT (SETTINGS_ENABLE_CONNECT_PROTOCOL, RFC 9220 section 3): no WebSocket over it",
-                ),
-            )
+            throw EndpointUnreachable(ExtendedConnectRefused(alt))
         }
         selected(
             data,
@@ -2508,6 +2524,14 @@ internal fun parsedEch(bytes: ByteArray): io.kuicksilver.tls.EchConfigList? =
     }
 
 /** No connection to an endpoint of the HTTPS records could be set up, before the request went out: try the next one. */
+
+/** An endpoint whose SETTINGS do not allow Extended CONNECT (RFC 9220 section 3): no WebSocket there, though HTTP/3 works. */
+internal class ExtendedConnectRefused(
+    alt: String,
+) : kotlinx.io.IOException(
+        "$alt does not allow Extended CONNECT (SETTINGS_ENABLE_CONNECT_PROTOCOL, RFC 9220 section 3): no WebSocket over it",
+    )
+
 internal class EndpointUnreachable(
     cause: Throwable,
 ) : Exception(cause.message, cause)

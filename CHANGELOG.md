@@ -622,10 +622,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   section 3). Before, such an endpoint was skipped unless a pooled connection already allowed Extended CONNECT, so an
   ECH-reliant origin failed every first WebSocket without a connection attempt. When no endpoint can carry the request at
   all, the error says so instead of "could be reached".
-- Ktor client: one failure of an HTTPS record's endpoint reached over QUIC alone (its name not resolving, a handshake
-  that fails) no longer marks it broken: a mark says HTTP/3 failed where TCP worked, and no TCP was tried there. Before,
-  that one failure blocked every `H3Only` request to an ECH-reliant origin for 5 minutes, doubling up to 2 days, without
-  a ClientHello. A marked endpoint is now tried last when the request has no other way (`H3Only`, or every endpoint has
+- Ktor client: one failure of an HTTPS record's endpoint reached over QUIC alone no longer marks it broken on its own:
+  it is marked only once another way served the same call (the next endpoint or the origin: HTTP/3 failed where another
+  path worked), and never for a TargetName that did not resolve. Before, that one failure blocked every `H3Only` request
+  to an ECH-reliant origin for 5 minutes, doubling up to 2 days, without a ClientHello. A marked endpoint is now tried last when the request has no other way (`H3Only`, or every endpoint has
   `ech`), and a pooled connection to it is used first.
 - Ktor client: a TCP connection to an HTTPS record's endpoint that fails names the endpoint's TargetName ("alt.example
   resolved to no address"), not the origin's name, which was never looked up for it.

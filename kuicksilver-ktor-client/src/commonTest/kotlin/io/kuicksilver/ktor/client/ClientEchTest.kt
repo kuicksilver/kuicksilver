@@ -61,6 +61,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import io.ktor.server.websocket.webSocket as serverWebSocket
 import io.kuicksilver.ktor.server.Kuicksilver as KuicksilverServer
@@ -988,6 +989,77 @@ class ClientEchTest {
                     assertFailsWith<kotlinx.io.IOException> { c.webTransport("https://server.test:$port/wt") }
                     c.webTransport("https://server.test:$port/wt").close(0, "")
                     assertEquals(HttpProtocolVersion.HTTP_3_0, c.get("https://server.test:$port/").version)
+                }
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    /**
+     * BrokenAltSvc's own condition within one call: a record's QUIC-only endpoint that fails while the request then goes
+     * through another way (the origin, here) is marked broken, so the next requests do not wait the connect timeout on it
+     * again. Before, no QUIC-only endpoint was ever marked, and `Preferred` paid the whole connect timeout on every request.
+     */
+    @Test fun negative_aDeadQuicOnlyEndpointIsMarkedWhenTheOriginServes() =
+        h3Test {
+            val names = Names()
+            val (server, port) = echServer(null, names)
+            try {
+                val name = "_$port._https.server.test"
+                val rec = record(name, "ep.test", "h3", ech = null, noDefaultAlpn = true)
+                val modes: List<Pair<Http3Discovery, KuicksilverEngineConfig.() -> Unit>> =
+                    listOf(
+                        Http3Discovery.Preferred to {},
+                        Http3Discovery.Auto to { http3 { hints = setOf(HostPort("server.test", port)) } },
+                    )
+                for ((mode, more) in modes) {
+                    testClient(mode, engine = {
+                        // nothing answers QUIC at the endpoint's address
+                        resolverForTest =
+                            { h, p -> if (h == "ep.test") listOf(TcpAddress(byteArrayOf(127, 0, 0, 2), p)) else loopback(h, p) }
+                        connectTimeout = 3.seconds
+                        more()
+                        network { httpsRecords = HttpsRecordsForTest { n -> if (n == name) listOf(rec) else emptyList() } }
+                    }).use { c ->
+                        assertEquals("ok", c.get("https://server.test:$port/").bodyAsText(), "$mode")
+                        repeat(2) { i ->
+                            val m =
+                                kotlin.time.TimeSource.Monotonic
+                                    .markNow()
+                            assertEquals("ok", c.get("https://server.test:$port/").bodyAsText(), "$mode")
+                            val took = m.elapsedNow()
+                            assertTrue(took < 1500.milliseconds, "$mode request ${i + 2} waited for the dead endpoint again: $took")
+                        }
+                    }
+                }
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    /**
+     * A TargetName that did not resolve says nothing of HTTP/3 there: the endpoint is not marked, and the next request,
+     * once the name resolves, goes to it.
+     */
+    @Test fun negative_aTargetNameThatDidNotResolveIsNotMarked() =
+        h3Test {
+            val names = Names()
+            val (server, port) = echServer(null, names)
+            try {
+                val name = "_$port._https.server.test"
+                val rec = record(name, "ep.test", "h3", ech = null, noDefaultAlpn = true)
+                val lookups = AtomicInt(0)
+                testClient(Http3Discovery.Preferred, engine = {
+                    resolverForTest = { h, p -> if (h == "ep.test" && lookups.incrementAndFetch() == 1) emptyList() else loopback(h, p) }
+                    connectTimeout = 3.seconds
+                    network { httpsRecords = HttpsRecordsForTest { n -> if (n == name) listOf(rec) else emptyList() } }
+                }).use { c ->
+                    val first = c.get("https://server.test:$port/")
+                    assertEquals("ok", first.bodyAsText())
+                    assertTrue(first.kuicksilverDiagnostics?.reason != ProtocolReason.HttpsRecord, "the origin served the first")
+                    val second = c.get("https://server.test:$port/")
+                    assertEquals("ok", second.bodyAsText())
+                    assertEquals(ProtocolReason.HttpsRecord, second.kuicksilverDiagnostics?.reason, "the endpoint served the second")
                 }
             } finally {
                 server.stopSuspend(0, 0)
