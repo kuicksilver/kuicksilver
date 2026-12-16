@@ -132,6 +132,8 @@ class PathValidationOrderTest {
                     if (firstSinceStart == TimeMark.NEVER) {
                         firstSinceStart = at
                         vtAtFirst = s.validationTimeout()
+                    } else if (s.validationTimeout() > vtAtFirst) {
+                        vtAtFirst = s.validationTimeout() // section 8.2.4: "the larger of the current PTO", at every challenge
                     }
                     lastChallenge = at
                 }
