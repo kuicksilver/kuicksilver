@@ -294,8 +294,9 @@ private fun ConnectionCore.resumeCidWaiters() {
 }
 
 /**
- * Client: [p] has no peer connection ID of its own and the peer gave us none spare (typically right after the handshake, before its
- * NEW_CONNECTION_ID frames arrived). Reusing the active path's ID would let an observer link the paths (RFC 9000 section 9.5), so
+ * [p], not the active path, has no peer connection ID of its own and the peer gave us none spare (on a client typically right
+ * after the handshake, before its NEW_CONNECTION_ID frames arrived; on a server a path the client left while the server waited
+ * for an ID, [Path.waitsForPeerCid]). Reusing the active path's ID would let an observer link the paths (RFC 9000 section 9.5), so
  * no PATH_CHALLENGE goes out: the path waits up to the validation timeout for a NEW_CONNECTION_ID ([resumeCidWaiters]) and then
  * fails with [PathFailureReason.NoSpareConnectionId]. quic-go keeps such a path queued for probing until an ID arrives
  * (path_manager_outgoing.go NextPathToProbe); ngtcp2 and quiche refuse at once (NGTCP2_ERR_CONN_ID_BLOCKED, OutOfIdentifiers).
@@ -885,7 +886,7 @@ internal fun ConnectionCore.startValidation(p: Path) {
     p.challengeDeadline = now + validationTimeout()
     p.nextChallengeAt = now + nextChallengeDelay(p)
     // a client probe reserves its peer ID now; without a spare one it waits for a NEW_CONNECTION_ID instead of spending its
-    // validation period on challenges that cannot be sent
+    // validation period on challenges that cannot be sent (a server's path waits so at its first poll, [PacketBuilder])
     if (role == TlsRole.Client && p !== paths.active && dcidFor(p) == null) awaitPeerCid(p)
 }
 
@@ -1007,6 +1008,9 @@ internal fun ConnectionCore.switchPath(
         p.revalidateOnceSending = false
         startValidation(p)
     }
+    // a validation of [p] that waited for an ID of its own (awaitPeerCid) starts afresh: as the active path it sends with the
+    // current one, and its challenge never left
+    if (p.awaitingCid && p.state == PathState.Validating && !p.waitsForPeerCid) startValidation(p)
     // a probe [p] waits with (left while it waited, back before its deferred validation was due) goes out now that it can send
     if (p.probeWaitsUntil != TimeMark.NEVER && !p.waitsForPeerCid && p.state != PathState.Validating) startValidation(p)
     qlog?.metricsUpdated(stats, now)

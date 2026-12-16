@@ -657,6 +657,61 @@ class PathGapsTest {
             s.switchPath(x, io.kuicksilver.quic.PathChangeReason.ValidationFailed, challengeOld = false)
             assertEquals(PathState.Validating, k.state, "the probe's validation started with the move")
             assertEquals(TimeMark.NEVER, k.probeWaitsUntil)
+            giveId(s, 40) // an ID of k's own: its challenge can leave
+            val first = firstDatagramTo(s, k, s.now + 100.milliseconds, ArrayList())
+            assertTrue(first != TimeMark.NEVER, "the probe's challenge reaches k's address")
+        }
+    }
+
+    /**
+     * As above, with no ID for k: its probe's validation cannot send a PATH_CHALLENGE (RFC 9000 section 9.5, no ID reuse
+     * across addresses), so nothing goes to k's address, and the validation fails with NoSpareConnectionId, not with a
+     * ValidationTimeout for a challenge that never left (section 8.2.4), as a client's probe does (awaitPeerCid).
+     */
+    @Test fun negative_aServerValidationWithNoIdToSendWithFailsForLackOfAnId() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = serverOf(p)
+            val k = waitingRevert(s, revalidating = false)
+            while (s.nextEvent() != null) { /* the revert's own events */ }
+            s.probePath(k.id, s.now)
+            val x = addValidated(s, k.socket, InetSocketAddress("10.0.0.9", 40009))
+            x.local = k.local
+            s.switchPath(x, io.kuicksilver.quic.PathChangeReason.ValidationFailed, challengeOld = false)
+            assertEquals(PathState.Validating, k.state)
+            assertNull(s.dcidFor(k), "no ID of k's own")
+            val events = ArrayList<io.kuicksilver.quic.ConnectionEvent>()
+            val first = firstDatagramTo(s, k, s.now + s.validationTimeout() + 1.seconds, events)
+            assertEquals(TimeMark.NEVER, first, "nothing to k's address")
+            val failed = events.filterIsInstance<io.kuicksilver.quic.ConnectionEvent.PathFailed>().filter { it.path == k.id }
+            assertEquals(listOf(io.kuicksilver.quic.PathFailureReason.NoSpareConnectionId), failed.map { it.reason }, "events: $events")
+            assertEquals(PathState.Failed, k.state)
+        }
+    }
+
+    /**
+     * As above, and the client then moves back to k while k's validation waits for an ID, with no spare one: k sends with the
+     * current ID as the active path, so its validation starts afresh and its challenge leaves, instead of waiting out the period for an ID it no longer
+     * needs and failing the active path.
+     */
+    @Test fun negative_aServerValidationWaitingForAnIdStartsAfreshWhenItsPathBecomesActive() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = serverOf(p)
+            val k = waitingRevert(s, revalidating = false)
+            while (s.nextEvent() != null) { /* the revert's own events */ }
+            s.probePath(k.id, s.now)
+            val x = addValidated(s, k.socket, InetSocketAddress("10.0.0.9", 40009))
+            x.local = k.local
+            s.switchPath(x, io.kuicksilver.quic.PathChangeReason.ValidationFailed, challengeOld = false)
+            val events = ArrayList<io.kuicksilver.quic.ConnectionEvent>()
+            assertEquals(TimeMark.NEVER, firstDatagramTo(s, k, s.now + 500.milliseconds, events))
+            assertTrue(k.awaitingCid, "k's validation waits for an ID")
+            s.switchPath(k, io.kuicksilver.quic.PathChangeReason.PeerMigration, challengeOld = false)
+            assertFalse(k.awaitingCid)
+            assertEquals(PathState.Validating, k.state)
+            assertTrue(firstDatagramTo(s, k, s.now + 100.milliseconds, events) != TimeMark.NEVER, "k's challenge leaves")
+            assertTrue(events.none { it is io.kuicksilver.quic.ConnectionEvent.PathFailed }, "events: $events")
         }
     }
 

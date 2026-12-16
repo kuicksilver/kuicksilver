@@ -212,9 +212,12 @@ internal class PacketBuilder(
                     target.challengePending = false
                     // no unused peer ID for this path: sending would link it to the active one (RFC 9000 section 9.5). The PATH_RESPONSEs
                     // owed there wait for one, tried again at every poll (section 9.3: "it will not be able to send anything on the new
-                    // path until the peer provides one"; section 8.2.2: "MUST respond"); a client probe waits for a NEW_CONNECTION_ID
+                    // path until the peer provides one"; section 8.2.2: "MUST respond"); a validation of a path other than the
+                    // active one waits for a NEW_CONNECTION_ID (awaitPeerCid), on either end: a server's waiting active path has
+                    // its own wait (waitsForPeerCid)
                     target.responsesHeldInPoll = pollSeq
-                    if (c.role == TlsRole.Client && target.state == PathState.Validating) c.awaitPeerCid(target)
+                    val other = c.role == TlsRole.Client || target !== c.paths.active
+                    if (target.state == PathState.Validating && other) c.awaitPeerCid(target)
                     continue
                 }
                 probeTarget = target
