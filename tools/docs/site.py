@@ -66,6 +66,7 @@ REGION = re.compile(r"<!--ksl:(versions|verify)-->.*?<!--/ksl:\1-->", re.S)
 # a link of an RFC page to a "How we verify" page, written by `index` when the version has that page
 VLINK = re.compile(r"<!--ksl:vlink:([a-z]+)-->.*?<!--/ksl:vlink-->", re.S)
 SEARCH_INDEX = "search-index.js"
+ANCHOR_MAP = "anchors.json"   # guide/anchors.json: {page: {anchor: part}} of the pages split into parts (nav.toml [[split]])
 # the labels of the shared header and script; tools/docs/verify.py passes its translations (tools/docs/messages)
 LABELS = {"nav.guide": "Guide", "nav.api": "API reference", "nav.verify": "How we verify", "nav.skip": "Skip to content",
           "nav.search": "Search the guide", "ui.copy": "Copy", "ui.copied": "Copied", "ui.noresults": "No results",
@@ -1080,8 +1081,9 @@ LLMS_FILES = ("llms.txt", "llms-small.txt", "llms-full.txt")
 CODE_BLOCK = re.compile(r'<pre><code class="language-(\w+)">(.*?)</code></pre>', re.S)
 
 
-def _inline(md):
-    """The Markdown of a README table cell as HTML: `code`, *emphasis* and [links] (relative ones to GitHub)."""
+def _inline(md, guide=None):
+    """The Markdown of a README table cell as HTML: `code`, *emphasis* and [links] (relative ones to GitHub, except a
+    guide page that guide(name, fragment) maps to its page on the site)."""
     out, pos = [], 0
     for m in re.finditer(r"`([^`]+)`|\*([^*]+)\*|\[([^\]]+)\]\(([^)\s]+)\)", md):
         out.append(html.escape(md[pos:m.start()]))
@@ -1094,16 +1096,44 @@ def _inline(md):
             if url.startswith("#"):
                 url = REPO + url
             elif not re.match(r"^[a-z][a-z0-9+.-]*:", url, re.I):
-                url = f"{REPO}/blob/main/{url}"
-            out.append(f'<a href="{html.escape(url)}">{_inline(m.group(3))}</a>')
+                path, _, frag = url.partition("#")
+                g = re.fullmatch(r"(?:\./)?docs/guide/([a-z0-9-]+)\.md", path)
+                site_url = guide(g.group(1), frag) if g and guide else None
+                url = site_url or f"{REPO}/blob/main/{url}"
+            out.append(f'<a href="{html.escape(url)}">{_inline(m.group(3), guide)}</a>')
         pos = m.end()
     return "".join(out) + html.escape(md[pos:])
 
 
-def features(root=SOURCE_ROOT, rfc_href=None):
+def guide_href(out, version_dir, prefix):
+    """guide(name, fragment) for links into a version's guide: its page (or, for an anchor that moved to a part of a
+    split page, that part, by the page's anchors.json) as prefix + file, None where the version has no such page."""
+    base = os.path.join(out, version_dir, "guide")
+
+    def guide(name, frag):
+        if not os.path.isfile(os.path.join(base, name + ".html")):
+            return None
+        page = name
+        try:
+            with open(os.path.join(base, ANCHOR_MAP), encoding="utf-8") as f:
+                page = json.load(f).get(name, {}).get(frag, name) if frag else name
+        except (OSError, ValueError):
+            pass
+        if frag:   # an anchor the page does not have (renamed since): the page itself
+            try:
+                text = open(os.path.join(base, page + ".html"), encoding="utf-8", errors="replace").read()
+            except OSError:
+                text = ""
+            if f'id="{frag}"' not in text:
+                frag = ""
+        return f"{prefix}{page}.html" + (f"#{frag}" if frag else "")
+    return guide
+
+
+def features(root=SOURCE_ROOT, rfc_href=None, guide=None):
     """The landing page's feature table: the rows of the README's "Features" table (one source for both), or "" when
     the README has none. rfc_href: the site's RFC compliance index, when the version has one (else the summary on
-    GitHub)."""
+    GitHub). guide(name, fragment): the site's page of a guide link, None where it has none (the link stays on GitHub)."""
     try:
         with open(os.path.join(root, "README.md"), encoding="utf-8") as f:
             text = f.read()
@@ -1114,7 +1144,8 @@ def features(root=SOURCE_ROOT, rfc_href=None):
             if line.startswith("| ") and not line.startswith("| Area ")]
     if not rows:
         return ""
-    body = "".join(f'<tr><th scope="row">{_inline(a.strip())}</th><td>{_inline(b.strip())}</td></tr>' for a, b in rows)
+    body = "".join(f'<tr><th scope="row">{_inline(a.strip(), guide)}</th><td>{_inline(b.strip(), guide)}</td></tr>'
+                   for a, b in rows)
     return ('<h2 id="features">Features</h2>\n<p><em>exp.</em>: experimental API. What is not supported, or only in part: '
             f'<a href="{REPO}#features">the README</a>; every requirement with its tests: '
             f'<a href="{rfc_href or REPO + "/blob/main/docs/spec/rfc-compliance.md"}">RFC compliance</a>.</p>\n'
@@ -1215,7 +1246,7 @@ def landing(out):
         '<p class="pitch">QUIC, HTTP/3 and TLS 1.3 for Kotlin Multiplatform, with drop-in Ktor client and server engines.</p>\n'
         f'<div class="buttons">{buttons}</div>\n'
         f'<h2 id="install">Install</h2>\n{install}'
-        f"{features(rfc_href='latest/rfc/index.html' if has(latest, 'rfc/index.html') else None)}"
+        f"{features(rfc_href='latest/rfc/index.html' if has(latest, 'rfc/index.html') else None, guide=guide_href(out, latest, 'latest/guide/'))}"
         '<h2 id="versions">Versions</h2>\n'
         "<p><code>latest/</code> is the newest final release; until there is one, the newest prerelease, and until there is "
         "one, the development snapshot (dev) of <code>main</code>.</p>\n"

@@ -161,7 +161,8 @@ grep -q 'kuicksilver-bom:0.3.0&quot;\|kuicksilver-bom:0.3.0"' "$l" && grep -q '<
   && grep -q '<a href="0.4.0-rc1/index.html">0.4.0-rc1</a></th><td><span class="badge prerelease">prerelease</span></td>' "$l" \
   && grep -q '<a href="0.5.0-SNAPSHOT/index.html">0.5.0-SNAPSHOT</a></th><td><span class="badge snapshot">snapshot</span></td>' "$l" \
   && grep -q 'A newer prerelease, <a href="0.4.0-rc1/index.html">0.4.0-rc1</a>' "$l" \
-  && pass "landing: BOM of the newest final release, buttons, labelled version table with badges and dates, the newer rc named" \
+  && grep -q 'href="latest/guide/quic.html"' "$l" && ! grep -q 'href="https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/quic.md' "$l" \
+  && pass "landing: BOM of the newest final release, buttons, labelled version table with badges and dates, the newer rc named, feature links to the site's guide" \
   || fail "landing page content"
 # the version switcher: every version, the same page where it has one, else its index; the current one marked
 sw="$(sed -n 's/.*<!--ksl:versions-->\(.*\)<!--\/ksl:versions-->.*/\1/p' "$q")"
