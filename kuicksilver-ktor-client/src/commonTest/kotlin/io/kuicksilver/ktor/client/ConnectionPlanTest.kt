@@ -81,6 +81,12 @@ class ConnectionPlanTest {
 
         /** An HTTP/3 server that answers each request with GOAWAY and then closes with H3_NO_ERROR (RFC 9114 section 5.2). */
         GoAwayClose,
+
+        /**
+         * [Rejects] over QUIC, and on the same port over TCP a listener that closes its first connection at once (the race's
+         * TCP side fails) and holds every later one without answering the TLS handshake (the fallback's connection).
+         */
+        RejectsTcpHolds,
     }
 
     /** An endpoint: a ServiceMode record for [name] with [alpn] (`no-default-alpn` when [quicOnly]). */
@@ -482,6 +488,17 @@ class ConnectionPlanTest {
                 within = listOf(4500.milliseconds),
             ),
             Row(
+                "A2 Auto, a dual endpoint whose HTTP/3 rejects every request and whose TCP fallback never answers TLS: the origin serves",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep.test", Ep.RejectsTcpHolds, listOf("h3", "h2"), quicOnly = false)),
+                listOf(Outcome.Served(null, viaRecord = false)),
+                connectTimeout = 1500.milliseconds,
+                // a longer round trip over QUIC: the handshake and the rejected requests take about 1 s of the endpoint's
+                // 1.5 s, and the fallback's TCP connection gets the rest, then the origin (about 1.5 s); with a connect
+                // timeout of its own the fallback alone would take 1.5 s (about 2.5 s)
+                receiveDelay = 300.milliseconds,
+            ),
+            Row(
                 "R1 a lookup that never answers, not protected: the origin within its connect timeout",
                 Http3Discovery.Preferred,
                 emptyList(),
@@ -539,6 +556,30 @@ class ConnectionPlanTest {
                             val q = quicServer("h3")
                             serving.launch { rejectEveryRequest(q) }
                             extras += { q.close() }
+                            q.localAddress.port
+                        }
+
+                        Ep.RejectsTcpHolds -> {
+                            val q = quicServer("h3")
+                            serving.launch { rejectEveryRequest(q) }
+                            val selector =
+                                io.ktor.network.selector
+                                    .SelectorManager(Dispatchers.Default)
+                            val tcp =
+                                io.ktor.network.sockets
+                                    .aSocket(selector)
+                                    .tcp()
+                                    .bind("127.0.0.1", q.localAddress.port)
+                            serving.launch {
+                                tcp.accept().close()
+                                val held = ArrayList<io.ktor.network.sockets.Socket>()
+                                while (true) held += tcp.accept()
+                            }
+                            extras += {
+                                tcp.close()
+                                selector.close()
+                                q.close()
+                            }
                             q.localAddress.port
                         }
 

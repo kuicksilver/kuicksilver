@@ -1418,7 +1418,7 @@ internal class KuicksilverEngine(
         // an established HTTP/3 connection is used as is: the race is about setting one up
         if (h3.existing(t) != null) {
             selected(data, HttpProtocolVersion.HTTP_3_0, ProtocolReason.ExistingConnection, d)
-            return h3WithFallback(t, data, callContext, d, extraHeaders, dns, tcpDns = tcpDns)
+            return h3WithFallback(t, data, callContext, d, extraHeaders, dns, tcpDns = tcpDns, setupFailures = setupFailures)
         }
         // the HTTP/3 attempt outlives a lost race: it fills the pool for the next request, or marks the alternative broken.
         // A 0-RTT connection is usable before its handshake, but on a network where QUIC was never seen working it must
@@ -1486,7 +1486,7 @@ internal class KuicksilverEngine(
                         }
                     }
                 }
-                h3WithFallback(t, data, callContext, d, extraHeaders, dns, prefer = conn, tcpDns = tcpDns)
+                h3WithFallback(t, data, callContext, d, extraHeaders, dns, prefer = conn, tcpDns = tcpDns, setupFailures = setupFailures)
             }
 
             Protocol.H1 -> {
@@ -2495,6 +2495,8 @@ internal class KuicksilverEngine(
         dns: RequestDns = config.newRequestDns(events.dnsObserver(data)),
         prefer: io.kuicksilver.http3.Http3Connection? = null, // the race's connection, used even if since retired
         tcpDns: RequestDns = dns, // where the fallback over TCP connects
+        // an endpoint of the HTTPS records: a fallback whose TCP connection cannot be set up is EndpointUnreachable
+        setupFailures: Boolean = false,
     ): HttpResponseData =
         try {
             overQuic(d)
@@ -2507,7 +2509,7 @@ internal class KuicksilverEngine(
             e: H3NotSent,
         ) {
             (e.cause as? QuicStalledException)?.let { markStalled(target, data, it, d) }
-            fallbackToH1(target, data, callContext, e, tcpDns, d)
+            fallbackToH1(target, data, callContext, e, tcpDns, d, setupFailures)
         } catch (
             e: Throwable,
         ) {
@@ -2518,7 +2520,7 @@ internal class KuicksilverEngine(
             if (data.method.isIdempotent() && (e is QuicException || e is Http3Exception || e is QuicStalledException) &&
                 data.body.isReplayable()
             ) {
-                fallbackToH1(target, data, callContext, e, tcpDns, d)
+                fallbackToH1(target, data, callContext, e, tcpDns, d, setupFailures)
             } else {
                 throw e
             }
@@ -2556,6 +2558,9 @@ internal class KuicksilverEngine(
         h3Failure: Throwable,
         dns: RequestDns,
         d: ProtocolDiagnostics,
+        // an endpoint of the HTTPS records (RFC 9460 section 3): a TCP connection that cannot be set up is EndpointUnreachable,
+        // and the next endpoint is tried, as when the race's two setups failed
+        setupFailures: Boolean = false,
     ): HttpResponseData {
         val cause = if (h3Failure is H3NotSent) h3Failure.cause ?: h3Failure else h3Failure
         // a resumed handshake that met a server SCID change: the backoff starts before the fallback (the pool's request path
@@ -2568,7 +2573,8 @@ internal class KuicksilverEngine(
         d.h3Failure = cause
         val reason = classifyH3Failure(cause) ?: FallbackReason.Other
         d.fallback = reason
-        val r = tcp(data, callContext, ProtocolReason.Fallback, d, dns = dns)
+        val opened = if (setupFailures) openOrUnreachable(data, dns) else null
+        val r = tcp(data, callContext, ProtocolReason.Fallback, d, opened, dns)
         // a connection the server closed with H3_NO_ERROR after its GOAWAY ended in order (RFC 9114 section 5.2): the alternative works;
         // a stall marked it already (markStalled)
         if (marksAlternativeBroken(h3Failure) && cause !is QuicStalledException && !resumptionOnly(cause) &&
