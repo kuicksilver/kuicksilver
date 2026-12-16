@@ -36,7 +36,10 @@ public interface QuicPath {
      * fails with [PathFailureReason.NoSpareConnectionId] ([PathEvent.Failed.reason]) if none comes. The same holds on a server's
      * active path that waits for a connection ID of the client's after a failed validation: the probe returns false with that
      * reason if none comes within the validation timeout, and the path stays validated and active ([state] shows Validated
-     * throughout, as nothing is sent until the ID comes).
+     * throughout, as nothing is sent until the ID comes). If the connection moves off that path meanwhile, the probe goes out
+     * from there with the path's own ID, once the path can send and no sooner than its re-validation would: [state] then goes
+     * to Validating, and the probe ends as any other does, with a [PathFailureReason.NoSpareConnectionId] if the path has no ID
+     * of its own either.
      */
     public suspend fun probe(): Boolean
 

@@ -145,7 +145,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   PATH_CHALLENGE could not leave (RFC 9000 section 9.5), so the path failed after its validation period and the
   connection closed. The probe now waits for the ID, as the server's own re-validation there does, for up to the
   validation timeout. If none comes it returns false with `PathFailureReason.NoSpareConnectionId`, as a client's probe
-  does. The path stays validated and active, and its `state` shows Validated throughout.
+  does. The path stays validated and active, and its `state` shows Validated throughout while the connection stays on it.
+- QUIC: a probe of a server's path that waited for an ID could still give up with `NoSpareConnectionId` after the
+  connection had left that path, which by then could send with an ID of its own. The probe now goes out from there: at
+  once, with the section 9.3.3 re-validation of the path when one is under way or deferred (no sooner than a PTO after
+  the path's last PATH_CHALLENGE, section 8.2.1), or as soon as the connection returns to the path. The path's `state`
+  shows Validating meanwhile. A server's validation of a path with no ID to send with now fails with
+  `NoSpareConnectionId` after the validation timeout, as a client's does, not with `ValidationTimeout` for a challenge
+  that never left.
 - QUIC: `QuicPath.state` of the path a connection opened on read `Unknown` for the whole connection, on the client and
   on the server, although the completed handshake validated it (RFC 9000 section 8.1): the state changed only with a
   path event, and the core settles that path, and some others, without one: the deferred re-validation of the path a

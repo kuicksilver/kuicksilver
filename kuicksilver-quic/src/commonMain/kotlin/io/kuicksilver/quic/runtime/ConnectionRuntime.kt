@@ -1018,10 +1018,10 @@ internal class ConnectionRuntime(
     /**
      * Each path's [QuicPath.state] as the core holds it now. The core settles some states without a path event: the handshake
      * validates the path a connection opens on (RFC 9000 section 8.1, on both ends), a deferred section 9.3.3 re-validation of
-     * the path a peer left starts on a timer, a postponed probe leaves the path validated, and a path may be dropped to make
-     * room for another (its runtime is closed as [prunePaths] closes one). A switch of the active path, a revert included,
-     * comes with its PathChanged event, whose handler sets the state. By index: the loop runs this for every drain. Loop
-     * dispatcher only.
+     * the path a peer left starts on a timer, a postponed probe leaves the path validated, a probe of a path the connection left
+     * meanwhile starts its validation on a timer (onProbeWaitOver), and a path may be dropped to make room for another (its
+     * runtime is closed as [prunePaths] closes one). A switch of the active path, a revert included, comes with its PathChanged
+     * event, whose handler sets the state. By index: the loop runs this for every drain. Loop dispatcher only.
      */
     private fun syncPathStates() {
         var dropped = false
