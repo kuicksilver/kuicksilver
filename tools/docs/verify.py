@@ -971,6 +971,7 @@ def page_interop(m, model):
         if model["unmapped"]:
             out.append(f'<p class="warn">{esc(m("interop.unmapped", n=len(model["unmapped"])))}</p>')
     out.append(f"<h2>{esc(m('interop.runner'))}</h2>")
+    out.append(runner_source_note(m, model))   # the summary below is of that run too, not of the provenance line's
     if model["runner"]:
         rows = [[esc(r["image"]), esc(r["peer"]), esc(m("role." + r["role"])), num(r["succeeded"]), num(r["failed"]),
                  num(r["unsupported"]), (mark(m, "fail") + " <small>" + esc(", ".join(r["failures"])) + "</small>") if r["failed"] else mark(m, "pass")]
