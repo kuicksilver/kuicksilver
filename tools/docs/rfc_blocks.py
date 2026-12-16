@@ -214,7 +214,19 @@ def aggregate(blocks):
     return mark, since
 
 
-def validate(note):
+PROJECT_VERSION = "build-logic/src/main/kotlin/kuicksilver.kmp.gradle.kts"   # its getOrElse("X.Y.Z-SNAPSHOT") default
+
+
+def project_version(root):
+    """(X, Y, Z) of the version the build makes (the convention plugin's default), None where it cannot be read."""
+    try:
+        m = re.search(r'getOrElse\("(\d+)\.(\d+)\.(\d+)', open(os.path.join(root, PROJECT_VERSION), encoding="utf-8").read())
+    except OSError:
+        return None
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def validate(note, current=None):
     """Problems of the values of every block and of each section's Status and Summary against its blocks."""
     out = []
     seen = {}
@@ -235,8 +247,10 @@ def validate(note):
         req = f.get("req", "")
         if req:
             plain = re.sub(r"`[^`]*`", "x", req)
-            plain = re.sub(r"\b(e\.g|i\.e|cf|vs|approx)\.", "x", plain)
-            if not req.endswith(".") or len(re.findall(r"[.!?](?=\s+[A-Z(`\"]|$)", plain)) != 1:
+            plain = re.sub(r"\b(e\.g|i\.e|cf|vs|approx|sec|resp|etc)\.", "x", plain, flags=re.I)
+            plain = re.sub(r"\d\.\d", "x", plain)   # 6.3, 1.2.4
+            # a sentence end before any letter (a lowercase one too: "... for details. it is n-a.")
+            if not req.endswith(".") or len(re.findall(r"[.!?](?=\s+[A-Za-z(`\"]|$)", plain)) != 1:
                 out.append((b.line, f"{b.id}: req is one sentence ending with a full stop"))
             if TEST_NAME.search(req):
                 out.append((b.line, f"{b.id}: req names a test (tests go under tests:)"))
@@ -245,6 +259,10 @@ def validate(note):
         since = f.get("since")
         if since is not None and not VERSION.match(since) and not (since == "—" and st in ("open", "n-a")):
             out.append((b.line, f"{b.id}: since {since!r} is no version (— only for open and n-a)"))
+        elif since and VERSION.match(since) and current and \
+                tuple(int(x) if x != "x" else 0 for x in since.split(".")) > current:
+            out.append((b.line, f"{b.id}: since {since} is after the version being built "
+                                f"({'.'.join(map(str, current))}, {PROJECT_VERSION})"))
         if st == "n-a" and not f.get("reason"):
             out.append((b.line, f"{b.id}: an n-a requirement says why under reason:"))
         if st != "n-a" and "reason" in f:

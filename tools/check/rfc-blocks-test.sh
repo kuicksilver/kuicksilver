@@ -56,6 +56,13 @@ note ✅ "$(good | sed '1d')"; regen
 expect 1 "negative: a block without its anchor line" "needs its anchor line"
 note ✅ "$(good | sed 's/^level: MUST$/level: MUSTN/')"; regen
 expect 1 "negative: a level outside the set" "level 'MUSTN' is none of"
+mkdir -p "$r/build-logic/src/main/kotlin"; printf 'version = providers.gradleProperty("v").getOrElse("0.3.0-SNAPSHOT")\n' > "$r/build-logic/src/main/kotlin/kuicksilver.kmp.gradle.kts"
+note ✅ "$(block done 9.9.9 "$m/Codec.kt" ATest.alpha none)"; regen
+expect 1 "negative: a since after the version being built" "since 9.9.9 is after the version being built (0.3.0"
+note ✅ "$(good | sed 's/^req: .*/req: The decoder refuses a frame, see sec. 6.3 for details. it is done./')"; regen
+expect 1 "negative: two sentences, the second lowercase" "req is one sentence ending with a full stop"
+note ✅ "$(good | sed 's/^req: .*/req: The decoder refuses a frame as sec. 6.3 says, e.g. a short one./')"; regen
+expect 0 "a req with sec. 6.3 and e.g. is one sentence" "0 finding(s)"
 note ✅ "$(block finished 0.3.0 "$m/Codec.kt" ATest.alpha none)"; regen
 expect 1 "negative: a status outside the set" "status 'finished' is none of"
 note ✅ "$(block done 0.3.0 "$m/Codec.kt" ATest.alpha 'the 15 s timer')"; regen
