@@ -1552,7 +1552,10 @@ public class ConnectionCore internal constructor(
             paths.byId(id) ?: throw IllegalStateException("unknown path $id")
         check(p.state != PathState.Closed) { "path $id is closed" }
         this.now = now
-        if (p.state != PathState.Validating) startValidation(p)
+        if (p.state == PathState.Validating) return
+        // a path that waits for a peer connection ID can send no PATH_CHALLENGE (RFC 9000 section 9.5): its validation period starts
+        // once it can, as a revert's re-validation does, never while nothing can leave
+        if (p.waitsForPeerCid) p.revalidateOnceSending = true else startValidation(p)
     }
 
     /**

@@ -541,6 +541,49 @@ class PathGapsTest {
     }
 
     /**
+     * The application probes the server's active path while it waits for a peer ID (`QuicPath.probe`): no challenge can leave, so its
+     * validation period does not start (it would end in a failure of an address we never asked, then a close, RFC 9000 section
+     * 9.3.2). The probe is postponed as a revert's re-validation is, and starts once the client gives an ID.
+     */
+    @Test fun negative_aProbeOfARevertWaitingForAnIdWaitsForTheId() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = serverOf(p)
+            val k = waitingRevert(s)
+            while (s.nextEvent() != null) { /* the revert's own events */ }
+            s.probePath(k.id, s.now)
+            assertFalse(k.challengePending, "nothing can be sent")
+            assertTrue(k.revalidateOnceSending, "postponed")
+            val start = s.now
+            while (s.now - start < 10.seconds) {
+                s.onTimeout(s.now + 100.milliseconds)
+                val out = io.kuicksilver.quic.PacketBatch(16)
+                try {
+                    val n = s.poll(out, s.now)
+                    assertEquals(0, (0 until n).count { out.address(it) == k.remote }, "nothing to the address that waits")
+                } finally {
+                    out.close()
+                }
+            }
+            assertSame(k, s.paths.active)
+            val events = generateSequence { s.nextEvent() }.toList()
+            assertTrue(events.none { it is io.kuicksilver.quic.ConnectionEvent.PathFailed }, "no path failed: $events")
+            assertEquals(io.kuicksilver.quic.ConnectionState.Confirmed, s.state, "the connection waits, it does not close")
+            val frame =
+                io.kuicksilver.native.PacketBuffer
+                    .of(ByteArray(8) { 0x66 } + ByteArray(16) { 0x44 })
+            try {
+                s.onNewConnectionId(40, 0, frame, 0, 8, 8)
+            } finally {
+                frame.close()
+            }
+            assertFalse(k.waitsForPeerCid)
+            assertEquals(PathState.Validating, k.state, "the probe starts with the ID")
+            assertTrue(k.challengePending)
+        }
+    }
+
+    /**
      * Nothing goes to an address that waits for a peer ID, a PATH_CHALLENGE pending there included: it would carry the ID kept from
      * the path the connection left, linking the two (RFC 9000 section 9.5). The poll passes over the waiting active path in its probe
      * loop as everywhere else.
