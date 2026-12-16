@@ -547,7 +547,7 @@ grep -q 'href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0/kuicksilve
   && grep -q 'x/BTest.kt"><code>BTest</code></a> (1)<ul class="names"><li><code>bare<wbr>One</code></li>' "$rp/1.html" \
   && grep -q '<a href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0/kuicksilver-x/src/commonMain/kotlin/x/Codec.kt" title="[^"]*"><code>Codec.kt</code></a>: <code title="Codec.decode">decode</code>' "$rp/1.html" \
   && grep -q '<strong>Open:</strong> the 15 s timer' "$rp/1.html" \
-  && grep -q '<td class="req"><details><summary><span class="line">' "$rp/1.html" && grep -q '<td class="n" data-sort="0003001">1 code · 3 tests</td>' "$rp/1.html" \
+  && grep -q '<td class="clause" data-sort="s001.001"><a href="#r-1-b">§1.1</a></td>' "$rp/1.html" && grep -q '<td class="req"><details><summary><span class="line">' "$rp/1.html" && grep -q '<td class="n" data-sort="0003001">1 code · 3 tests</td>' "$rp/1.html" \
   && grep -q '<p class="expand" hidden><button type="button" data-details="open">Expand all</button>' "$rp/1.html" && grep -q 'p.expand' "$rp/1.html" \
   && pass "rfc: one line per requirement with a counts chip; details on demand: code by file, tests by class (a bare name under its file's class), names that break at humps; expand all" \
   || fail "rfc links and details"

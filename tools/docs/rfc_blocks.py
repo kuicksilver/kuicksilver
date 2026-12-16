@@ -524,6 +524,15 @@ def _breakable(name):
     return re.sub(r"([_.])", r"\1<wbr>", out)
 
 
+def clause_key(clause):
+    """A sort key of a clause by its first section number, each part zero-padded (§2 before §10, §10.2 before §10.10);
+    an appendix or a threat model after the sections."""
+    m = re.search(r"§(\d+(?:\.\d+)*)", clause)
+    if not m:
+        return "z" + clause
+    return "s" + ".".join(f"{int(x):03d}" for x in m.group(1).split("."))   # "s": compared as text, not as a number
+
+
 def _tools(counts_, total, levels=None, filter_name=None, expand=False):
     """The toolbar above a table: status chips (and level chips), a text filter and expand / collapse all; the chips
     are radio buttons of style only, so the table it opens (closed after the table) is their sibling."""
@@ -627,7 +636,7 @@ def page_note(note, repo, ref, guide_links=()):
         chip = " · ".join(x for x in (f"{nc} code" if nc else "", f"{nt} test{'s' if nt != 1 else ''}" if nt else "") if x) or "—"
         rows.append(
             f'<tr class="s-{r["status"]} l-{LEVEL_ID.get(r["level"], "x")}" id="{esc(r["id"])}">'
-            f'<td class="clause"><a href="#{esc(r["id"])}">{esc(r["clause"])}</a></td>'
+            f'<td class="clause" data-sort="{clause_key(r["clause"])}"><a href="#{esc(r["id"])}">{esc(r["clause"])}</a></td>'
             f'<td class="level" data-sort="{LEVELS.index(r["level"]) if r["level"] in LEVELS else 9}">'
             f'<span class="badge-lv">{esc(LEVEL_LABEL.get(r["level"], r["level"]))}</span></td>'
             f'<td class="req"><details><summary><span class="line">{_inline(r["req"])}</span></summary>'
