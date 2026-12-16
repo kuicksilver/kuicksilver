@@ -388,6 +388,54 @@ class PathGapsTest {
     }
 
     /**
+     * While the path a revert went back to waits for a peer ID, nothing may go out on it (RFC 9000 section 9.5), but another path
+     * holding an ID of its own may send: a PATH_RESPONSE owed there leaves (section 8.2.2: "MUST respond", "MUST NOT delay"), with
+     * that path's ID and never the kept one. Here a client address under validation reserved its ID with its first packet; the
+     * revert passed it over (it is Validating), so a client that moves there to recover gets its challenge answered.
+     */
+    @Test fun negative_aResponseOnAPathWithItsOwnIdLeavesWhileTheRevertWaits() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = serverOf(p)
+            val failed = s.paths.active
+            val b = InetSocketAddress("10.0.0.9", 40009)
+            val q = s.paths.add(failed.socket, b, s.config.congestionController(), s.config.newPathInitialRtt, evict = false)!!
+            q.local = failed.local
+            q.state = PathState.Validating
+            q.lastReceivedAt = s.now
+            q.amplification.restore(1200, 0, false)
+            val qCid = assertNotNull(s.dcidFor(q), "q reserves a peer ID of its own")
+            val a = InetSocketAddress("10.0.0.8", 40008)
+            addValidated(s, io.kuicksilver.quic.PREFERRED_SOCKET, a)
+            val k = s.paths.add(failed.socket, a, s.config.congestionController(), s.config.newPathInitialRtt, evict = false)!!
+            k.local = failed.local
+            s.startValidation(k)
+            k.validatedAt = s.now - 1.seconds
+            k.lastReceivedAt = s.now
+            leaveSpares(s, 0)
+            s.onPathFailed(failed)
+            assertSame(k, s.paths.active)
+            assertTrue(k.waitsForPeerCid)
+            val kept = assertNotNull(k.keptPeer).cid
+            s.paths.queueResponse(0x1234L, q)
+            val out = io.kuicksilver.quic.PacketBatch(16)
+            try {
+                val n = s.poll(out, s.now)
+                val toQ = (0 until n).filter { out.address(it) == b }
+                assertEquals(1, toQ.size, "the response owed on q leaves")
+                assertTrue((0 until n).all { out.address(it) == b }, "nothing goes to the address that waits")
+                val d = out.buffer(toQ[0]).toByteArray(out.length(toQ[0]))
+                assertEquals(qCid.toByteArray().toList(), d.copyOfRange(1, 1 + qCid.length).toList(), "with q's own ID")
+                assertTrue(kept != qCid)
+                assertEquals(0, q.ownResponses)
+                assertTrue(k.waitsForPeerCid, "the revert still waits")
+            } finally {
+                out.close()
+            }
+        }
+    }
+
+    /**
      * A re-validation under way on the path a revert goes back to, which has no ID it may send with: it cannot run while nothing can
      * leave, so it is postponed and starts once the client gives a new ID (RFC 9000 sections 9.3.3 and 9.5).
      */

@@ -1214,9 +1214,10 @@ public class ConnectionCore internal constructor(
         if (idleDeadline() <= now) return 0
         this.now = now
         settleRetired()
-        // a reverted path with no connection ID of the peer it may use: nothing can go out (RFC 9000 sections 9.3, 9.5)
-        if (paths.active.waitsForPeerCid) return 0
-        if (tlsDirty) {
+        // a reverted path with no connection ID of the peer it may use: nothing can go out on it (RFC 9000 sections 9.3, 9.5), but
+        // the PATH_RESPONSEs owed on other paths that hold an ID of their own still leave (section 8.2.2: "MUST respond")
+        val activeBlocked = paths.active.waitsForPeerCid
+        if (tlsDirty && !activeBlocked) {
             tlsDirty = false
             driveTls(now)
             // keys TLS installed just now replay the packets held for them, and one may carry the peer's CONNECTION_CLOSE:
@@ -1224,7 +1225,7 @@ public class ConnectionCore internal constructor(
             // keys, after the application side read the events of this one
             if (state == ConnectionState.Draining || state == ConnectionState.Closed) return 0
         }
-        val n = builder.poll(out, now)
+        val n = builder.poll(out, now, activeBlocked)
         settleRetired()
         armBlockedRepeat(now)
         if (discardInitialPending) {

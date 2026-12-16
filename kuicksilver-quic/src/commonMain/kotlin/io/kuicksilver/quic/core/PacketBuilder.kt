@@ -117,9 +117,14 @@ internal class PacketBuilder(
     /** Polls so far: a path whose PATH_RESPONSEs wait for a peer connection ID is passed over for the rest of the poll ([Path.responsesHeldInPoll]). */
     private var pollSeq = 0L
 
+    /**
+     * Fills [out] with the datagrams due now. With [activeBlocked] (the active path waits for a peer connection ID it may use, RFC
+     * 9000 section 9.5) only other paths' probes and PATH_RESPONSEs go out, each with an ID of its own.
+     */
     fun poll(
         out: PacketBatch,
         now: TimeMark,
+        activeBlocked: Boolean = false,
     ): Int {
         pollSeq++
         if (inDatagramCount > 0) datagramSeq++ // a datagram an earlier poll gave up on: its packets keep their own number
@@ -184,7 +189,7 @@ internal class PacketBuilder(
                 target.amplification.onSent(n)
             }
             while (count < out.capacity) {
-                val target = c.paths.nextProbe(pollSeq) ?: break
+                val target = c.paths.nextProbe(pollSeq, skipActive = activeBlocked) ?: break
                 var limit = minOf(out.segmentSize, target.mtu)
                 if (!target.amplification.validated) {
                     val budget = target.amplification.budget()
@@ -235,6 +240,8 @@ internal class PacketBuilder(
                 target.amplification.onSent(n)
             }
         }
+        // nothing else goes out while the active path has no peer ID: the PMTU probe, its datagrams and the mirrored flight use it
+        if (activeBlocked) return count
         // a DPLPMTUD probe when one is due: PING + PADDING to exactly the probe size on the active path (RFC 8899 section 4.1)
         if (count < out.capacity && c.writeKeys[3] != null && c.closeFrame == null && c.state == ConnectionState.Confirmed &&
             c.path.state != PathState.Validating

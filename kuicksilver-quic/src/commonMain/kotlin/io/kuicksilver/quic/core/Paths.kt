@@ -690,10 +690,14 @@ internal class Paths(
     /**
      * The next path owed a probe datagram of its own; the active path comes first when its PATH_CHALLENGE is pending, so the first
      * datagram on a rebound path is the probe and not a coalesced flight or a PMTU probe (RFC 9000 section 9.1). A path whose responses
-     * wait for a peer connection ID in poll [held] ([Path.responsesHeldInPoll]) is owed nothing more in that poll.
+     * wait for a peer connection ID in poll [held] ([Path.responsesHeldInPoll]) is owed nothing more in that poll. With [skipActive]
+     * (the active path waits for a peer ID) the active path is owed nothing.
      */
-    fun nextProbe(held: Long = -1L): Path? {
-        if (active.challengePending) return active
+    fun nextProbe(
+        held: Long = -1L,
+        skipActive: Boolean = false,
+    ): Path? {
+        if (active.challengePending && !skipActive) return active
         for (i in 0 until all.size) {
             val p = all[i]
             if (p !== active &&
