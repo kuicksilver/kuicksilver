@@ -8566,7 +8566,8 @@ server's validation of a client address that sent too little for even one `PATH_
 more than three times what it received) reports `Failed` with `PathFailureReason.AntiAmplificationLimit` after the
 validation timeout; a challenge that leaves later, once the address sent more (at any time within that timeout), starts
 the validation's period. The period is three times the larger of the current PTO and a new path's, so it grows with a
-PTO that grows during the validation. `paths` lists the live paths (the first is the one the connection started on), `activePath` is the one it sends on now,
+PTO that grows during the validation, up to a cap of three times the period at the first challenge (9.2 s by default,
+about 156 s with the largest `max_ack_delay` a peer may send). `paths` lists the live paths (the first is the one the connection started on), `activePath` is the one it sends on now,
 and `pathEvents` reports `Validated`, `Failed` and `Changed`, for
 the peer's moves too, and `SocketLost` when the system took a path's socket away (see
 [Suspended apps and lost sockets](#suspended-apps-and-lost-sockets)). Migration needs a confirmed handshake and a server that did not advertise `disable_active_migration`;

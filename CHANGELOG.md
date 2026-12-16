@@ -164,9 +164,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   timeout "allows for multiple PTOs to expire prior to failing path validation"). A validation whose first challenge
   left later than its start (the PTO gap after the path's last challenge, or the anti-amplification limit) failed after
   two challenges, about two PTOs after the first. It now sends three, at 0, 1 and 2 PTOs from the first, before it
-  fails: a first challenge held by the anti-amplification limit spends no step of the repeat backoff, so it leaves as
-  soon as the address sent enough, however late in the period, and a PTO that grows after the first challenge moves
-  the deadline with it, to the first challenge plus three times the larger PTO (section 8.2.4: "the current PTO").
+  fails, while the PTO allows: a first challenge held by the anti-amplification limit leaves with the datagram that
+  raises the address's budget, however late in the period, and a PTO that grows after the first challenge moves the
+  deadline with it, to the first challenge plus three times the larger PTO (section 8.2.4: "the current PTO"). The
+  deadline is capped at the first challenge plus three times the validation timeout at that challenge (9.2 s by
+  default, about 156 s with the largest max_ack_delay), so a peer that keeps raising the PTO cannot hold a validation
+  open.
   A server's validation of a client address that sent too little for even one challenge (section 8.1) failed
   with `ValidationTimeout` for a challenge that never left. It now fails with the new
   `PathFailureReason.AntiAmplificationLimit`, still after the validation timeout.
