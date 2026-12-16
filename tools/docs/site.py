@@ -154,6 +154,9 @@ nav.pages { flex: 0 0 250px; padding: 16px; border-right: 1px solid var(--line);
 nav.pages summary { display: none; }
 nav.pages details:not([open]) > summary { display: list-item; cursor: pointer; font-weight: 600; }
 nav.pages ul { list-style: none; padding: 0; margin: 0; }
+nav.pages ul.sub { margin-left: 12px; border-left: 1px solid var(--line); font-size: 0.95em; }
+.part-of { color: var(--muted); font-size: 0.9em; margin-bottom: -8px; }
+ul.parts > li { margin-bottom: 8px; } ul.parts > li > a { font-weight: 600; } ul.parts ul { margin-top: 2px; }
 nav.pages li { margin: 2px 0; }
 nav.pages a { display: block; padding: 2px 8px; border-radius: 4px; text-decoration: none; overflow-wrap: anywhere; }
 nav.pages a[aria-current], nav.pages .current a { background: var(--hi); color: var(--fg); font-weight: 600; }
@@ -222,6 +225,12 @@ SCRIPT = r"""
   "use strict";
   var d = document, b = d.body, each = function (s, f) { Array.prototype.forEach.call(d.querySelectorAll(s), f); };
   var say = function (k, f) { return b.getAttribute("data-" + k) || f; };
+  // a split page's overview: a link to a section that moved goes on to its part (the overview keeps the id, so
+  // without the script the reader lands on that part's entry)
+  var moved = d.querySelector("ul.parts[data-anchors]"), hash = decodeURIComponent(location.hash.slice(1));
+  if (moved && hash) {
+    try { var to = JSON.parse(moved.getAttribute("data-anchors"))[hash]; if (to) location.replace(to + "#" + encodeURIComponent(hash)); } catch (e) {}
+  }
   if (navigator.clipboard) each("main pre", function (pre) {
     var wrap = d.createElement("div"), btn = d.createElement("button");
     wrap.className = "codeblock"; pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
@@ -579,6 +588,41 @@ def page(title, version, body, nav="", depth=2, banner="", toc="", section="guid
 
 
 # ------------------------------------------------------------------------------------------------------------- guide
+def load_splits(src, names):
+    """The [[split]] tables of DIR/nav.toml: {page: [(part, title, first heading id), ...]}, a long page shown on the site
+    as an overview and parts (its Markdown stays one file: links into it, llms-full.txt and the KDoc keep naming it).
+    Exits naming every problem but an anchor the page lacks (render_guide skips that part with a warning)."""
+    import tomllib
+    with open(os.path.join(src, NAV), "rb") as f:
+        raw = tomllib.load(f).get("split", [])
+    problems, out, taken = [], {}, set(names)
+    if not isinstance(raw, list):
+        sys.exit(f"site.py: {NAV}: split must be [[split]] tables")
+    for i, t in enumerate(raw, 1):
+        page, parts = (t.get("page"), t.get("parts")) if isinstance(t, dict) else (None, None)
+        if not isinstance(t, dict) or set(t) - {"page", "parts"}:
+            problems.append(f"split {i}: a table of page and parts only")
+            continue
+        if page not in names or page in out:
+            problems.append(f"split {i}: {page!r} is no page of the guide, or split twice")
+            continue
+        if not isinstance(parts, list) or not parts:
+            problems.append(f"split '{page}' has no parts")
+            continue
+        out[page] = []
+        for j, part in enumerate(parts, 1):
+            ok = isinstance(part, dict) and set(part) == {"name", "title", "from"} and all(
+                isinstance(part[k], str) and part[k].strip() for k in part)
+            if not ok or not re.fullmatch(r"[a-z0-9-]+", part["name"]) or part["name"] in taken:
+                problems.append(f"split '{page}' part {j}: name (a new page name), title and from (a heading id) needed")
+                continue
+            taken.add(part["name"])
+            out[page].append((part["name"], part["title"], part["from"]))
+    if problems:
+        sys.exit(f"site.py: {NAV}: " + "; ".join(problems))
+    return out
+
+
 def load_nav(src, names):
     """The groups of DIR/nav.toml as [(title, [page, ...])]; exits naming every problem: a page in no group or in two, a
     name that is no page, a group without a title or pages, an unknown key."""
@@ -595,8 +639,8 @@ def load_nav(src, names):
     except tomllib.TOMLDecodeError as e:
         sys.exit(f"site.py: {NAV}: {e}")
     problems, seen, groups = [], {}, []
-    if set(data) - {"group"}:
-        problems.append(f"unknown keys {sorted(set(data) - {'group'})} (only [[group]] tables)")
+    if set(data) - {"group", "split"}:
+        problems.append(f"unknown keys {sorted(set(data) - {'group', 'split'})} (only [[group]] and [[split]] tables)")
     raw = data.get("group")
     if not isinstance(raw, list) or not raw:
         problems.append("no [[group]]")
@@ -715,13 +759,14 @@ def render_guide(src, dst, version, ref, banner=""):
               for t, ps in load_nav(src, sorted(set(names) | {g for g in GENERATED if g in listed}))]
     groups = [(t, ps) for t, ps in groups if ps]
     order = [p for _, ps in groups for p in ps]
-    pages = {}
+    splits = load_splits(src, names)
+    parsed = {}
     for name in order:
         text = generated[name] if name in generated else open(os.path.join(src, name + ".md"), encoding="utf-8").read()
         text = re.sub(r"\A<!--.*?-->\s*", "", text, flags=re.S)   # the licence header comment
         text = GUIDE_MARKER.sub("", text)   # the `// guide:<page>:<name>` lines that tie a code block to its test
         tokens = md.parse(text)
-        title, outline = None, []
+        title, outline = None, []   # outline: (tag, id, text, token index)
         seen = {i: 1 for i in FIXED_IDS | {f"navgroup-{n}" for n in range(1, len(groups) + 1)}}
         for i, tok in enumerate(tokens):
             if tok.type == "heading_open":
@@ -734,23 +779,93 @@ def render_guide(src, dst, version, ref, banner=""):
                 if tok.tag == "h1" and title is None:
                     title = inline_text(inline)
                 if tok.tag in ("h2", "h3"):
-                    outline.append((tok.tag, hid, inline_text(inline)))
+                    outline.append((tok.tag, hid, inline_text(inline), i))
+        parsed[name] = (title or name, tokens, outline)
+    # the split pages: [(part, title, first token, end token)] by where their heading is; anchors: {page: {id: part}}
+    cuts, anchors, part_of = {}, {}, {}
+    for page_name, parts in splits.items():
+        if page_name not in parsed:
+            continue
+        _, tokens, _ = parsed[page_name]
+        h2 = {t.attrGet("id"): i for i, t in enumerate(tokens) if t.type == "heading_open" and t.tag == "h2"}
+        found = []
+        for part, ptitle, first in parts:
+            if first not in h2:
+                print(f"site.py: {NAV}: '{page_name}' has no section #{first}: part {part} left out", file=sys.stderr)
+                continue
+            found.append((h2[first], part, ptitle))
+        found.sort()
+        cuts[page_name] = [(part, ptitle, at, found[k + 1][0] if k + 1 < len(found) else len(tokens))
+                           for k, (at, part, ptitle) in enumerate(found)]
+        for part, _, a, b in cuts[page_name]:
+            part_of[part] = page_name
+            for t in tokens[a:b]:
+                if t.type == "heading_open" or t.type == "html_block" or t.type == "inline":
+                    for hid in ([t.attrGet("id")] if t.type == "heading_open" else
+                                re.findall(r'\bid="([^"]+)"', t.content or "")):
+                        anchors.setdefault(page_name, {})[hid] = part
+    def relocate(url, here):
+        """A link after rewrite, sent to the part that now holds its anchor; here: the part or page it is on."""
+        target, _, frag = (url or "").partition("#")
+        if not frag or SCHEME.match(url):
+            return url
+        page_name = target[:-5] if target.endswith(".html") and "/" not in target else None
+        if not target:
+            page_name = part_of.get(here, here)
+        owner = anchors.get(page_name, {}).get(frag, page_name) if page_name else None
+        if owner is None or (not target and owner == here):
+            return url
+        return f"{owner}.html#{frag}"
+
+    pages = {}
+    for name in order:
+        title, tokens, outline = parsed[name]
+        bounds = [(name, title, 0, cuts[name][0][2] if cuts.get(name) else len(tokens))] + \
+                 [(part, ptitle, a, b) for part, ptitle, a, b in cuts.get(name, [])]
+        for here, ptitle, a, b in bounds:
+            for tok in tokens[a:b]:
+                if tok.type == "inline":
+                    for child in tok.children or []:
+                        if child.type == "link_open":
+                            child.attrSet("href", relocate(rewrite(child.attrGet("href"), src, names, ref), here))
+        for i, tok in enumerate(tokens):
             if tok.type == "inline":
                 if i >= 2 and tokens[i - 1].type == "paragraph_open" and tokens[i - 2].type == "list_item_open":
                     task(tokens[i - 2], tok)
                 for child in tok.children or []:
-                    if child.type == "link_open":
-                        child.attrSet("href", rewrite(child.attrGet("href"), src, names, ref))
-                    elif child.type == "image":
+                    if child.type == "image":
                         child.attrSet("src", rewrite(child.attrGet("src"), src, names, ref, raw=True))
-        body = md.renderer.render(tokens, md.options, {})
-        # a "#" link after every h2-h4, shown on hover or focus
-        body = HEADING.sub(lambda m: f'<{m[1]} id="{m[2]}">{m[3]} <a class="anchor" href="#{m[2]}" '
-                                     f'aria-label="Link to this section">#</a></{m[1]}>', body)
-        pages[name] = (title or name, body, outline)
+
+        def render(a, b):
+            body = md.renderer.render(tokens[a:b], md.options, {})
+            # a "#" link after every h2-h4, shown on hover or focus
+            return HEADING.sub(lambda m: f'<{m[1]} id="{m[2]}">{m[3]} <a class="anchor" href="#{m[2]}" '
+                                         f'aria-label="Link to this section">#</a></{m[1]}>', body)
+        if not cuts.get(name):
+            pages[name] = (title, render(0, len(tokens)), [o[:3] for o in outline])
+            continue
+        # the overview keeps every id that moved (as an entry of its list of parts) and the page script sends a
+        # link to one on to its part
+        intro_end = bounds[0][3]
+        items = []
+        for part, ptitle, a, b in cuts[name]:
+            h2s = [(hid, text) for tag, hid, text, i in outline if a <= i < b and tag == "h2"]
+            spans = "".join(f'<span id="{hid}"></span>' for hid in sorted(k for k, v in anchors[name].items()
+                                                                       if v == part and k not in dict(h2s)))
+            secs = "".join(f'<li id="{hid}"><a href="{part}.html#{hid}">{html.escape(text)}</a></li>' for hid, text in h2s)
+            items.append(f'<li><a href="{part}.html">{html.escape(ptitle)}</a>{spans}<ul>{secs}</ul></li>')
+            pages[part] = (ptitle, f'<div class="part-of">Part of <a href="{name}.html">{html.escape(title)}</a></div>\n'
+                                   f"<h1>{html.escape(ptitle)}</h1>\n" + render(a, b),
+                           [o[:3] for o in outline if a <= o[3] < b])
+        amap = html.escape(json.dumps({k: f"{v}.html" for k, v in sorted(anchors[name].items())}, separators=(",", ":")))
+        pages[name] = (title, render(0, intro_end) + '<h2 id="parts-of-this-page">The parts of this page</h2>\n'
+                       f'<ul class="parts" data-anchors="{amap}">' + "".join(items) + "</ul>\n",
+                       [o[:3] for o in outline if o[3] < intro_end] + [("h2", "parts-of-this-page", "The parts of this page")])
     os.makedirs(dst, exist_ok=True)
+    write(os.path.join(dst, ANCHOR_MAP), json.dumps(anchors, indent=1, sort_keys=True) + "\n")
     titles = {"index": "Overview", **{n: t for n, (t, _, _) in pages.items()}}
-    sequence = ["index"] + order
+    family = {n: [c[0] for c in cuts.get(n, [])] for n in order}
+    sequence = ["index"] + [p for n in order for p in [n] + family[n]]
 
     def nav(current):
         def link(n):
@@ -759,8 +874,11 @@ def render_guide(src, dst, version, ref, banner=""):
 
         parts = [f'<ul><li>{link("index")}</li></ul>']
         for gi, (gtitle, ps) in enumerate(groups, 1):
+            def item(p):
+                sub = "".join(f"<li>{link(c)}</li>" for c in family[p])
+                return f"<li>{link(p)}" + (f'<ul class="sub">{sub}</ul>' if sub else "") + "</li>"
             parts.append(f'<span class="group" id="navgroup-{gi}">{html.escape(gtitle)}</span>'
-                         f'<ul aria-labelledby="navgroup-{gi}">' + "".join(f"<li>{link(p)}</li>" for p in ps) + "</ul>")
+                         f'<ul aria-labelledby="navgroup-{gi}">' + "".join(item(p) for p in ps) + "</ul>")
         return (f'<nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary>'
                 + "".join(parts) + "</details></nav>")
 
@@ -789,7 +907,9 @@ def render_guide(src, dst, version, ref, banner=""):
     for gi, (gtitle, ps) in enumerate(groups, 1):
         gid = slug(gtitle) or "section"
         outline.append(("h2", gid, gtitle))
-        rows = "".join(f'<li><a href="{n}.html">{html.escape(titles[n])}</a></li>' for n in ps)
+        rows = "".join(f'<li><a href="{n}.html">{html.escape(titles[n])}</a>' + (
+            '<ul>' + "".join(f'<li><a href="{c}.html">{html.escape(titles[c])}</a></li>' for c in family[n]) + "</ul>"
+            if family[n] else "") + "</li>" for n in ps)
         sections.append(f'<h2 id="{gid}">{html.escape(gtitle)}</h2>\n<ul>{rows}</ul>\n')
     body = (f"<h1>Kuicksilver {html.escape(version)} guide</h1>\n"
             f'<p>New here? Start with the <a href="{order[0]}.html">{html.escape(titles[order[0]])}</a>. '

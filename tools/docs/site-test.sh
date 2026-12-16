@@ -362,6 +362,29 @@ rm "$gp/docs/stability.md"
 "${site[@]}" build --version 0.3.0 --ref v0.3.0 --api "$tmp/api" --guide "$gp/docs/guide" --out "$tmp/genout2" 2>/dev/null \
   && [ ! -e "$tmp/genout2/0.3.0/guide/platforms.html" ] && ! grep -q 'platforms.html' "$tmp/genout2/0.3.0/guide/index.html" \
   && pass "generated page: a tree without its source (an older tag with this nav.toml) builds without it" || fail "generated page without source"
+# a split page: an overview and parts on the site, one Markdown file; every old anchor still lands
+sp="$tmp/split"; mkdir -p "$sp/docs/guide"; cp "$repo/docs/guide/"*.md "$sp/docs/guide/"
+printf '%s\n' '[[group]]' 'title = "All"' 'pages = ["quic", "tls", "notes"]' '[[split]]' 'page = "quic"' \
+  'parts = [{ name = "quic-more", title = "More QUIC", from = "markup-in-a-heading--more" }, { name = "quic-gone", title = "Gone", from = "nope" }]' \
+  > "$sp/docs/guide/nav.toml"
+printf '\nSee [the third level](quic.md#a-third-level).\n' >> "$sp/docs/guide/tls.md"
+printf '\nBack to [limits](#limits-and-pipes), on to [the third](#a-third-level).\n' >> "$sp/docs/guide/quic.md"
+spmsg="$("${site[@]}" build --version 0.3.0 --ref v0.3.0 --api "$tmp/api" --guide "$sp/docs/guide" --out "$tmp/splitout" 2>&1)"
+g="$tmp/splitout/0.3.0/guide"
+if [ -f "$g/quic-more.html" ] && [ ! -e "$g/quic-gone.html" ] && grep -q "has no section #nope: part quic-gone left out" <<<"$spmsg" \
+  && grep -q '<h1>More QUIC</h1>' "$g/quic-more.html" && grep -q '<div class="part-of">Part of <a href="quic.html">' "$g/quic-more.html" \
+  && grep -q 'id="a-third-level"' "$g/quic-more.html" && ! grep -q 'id="limits-and-pipes"' "$g/quic-more.html" \
+  && grep -q '<li id="markup-in-a-heading--more"><a href="quic-more.html#markup-in-a-heading--more">' "$g/quic.html" \
+  && grep -q '<span id="a-third-level"></span>' "$g/quic.html" && grep -q 'data-anchors="{&quot;a-third-level&quot;:&quot;quic-more.html&quot;' "$g/quic.html" \
+  && grep -q 'href="quic-more.html#a-third-level">the third level' "$g/tls.html" \
+  && grep -q 'href="quic.html#limits-and-pipes">limits' "$g/quic-more.html" && grep -q 'href="#a-third-level">the third' "$g/quic-more.html" \
+  && grep -q '<ul class="sub"><li><a href="quic-more.html"' "$g/tls.html" && grep -q 'rel="next" href="quic-more.html"' "$g/quic.html" && grep -qF 'querySelector("ul.parts[data-anchors]")' "$g/quic.html" \
+  && python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1])); assert m=={"quic":{"markup-in-a-heading--more":"quic-more","a-third-level":"quic-more"}}, m' "$g/anchors.json" \
+  && "${site[@]}" check "$tmp/splitout" >/dev/null 2>&1; then
+  pass "split page: overview keeps every moved id and maps it, parts with their sections, links across parts and pages, sidebar and pager, an unknown anchor skipped with a warning"
+else fail "split page" "$spmsg"; fi
+navneg badSplit "split 'quic' part 1: name (a new page name), title and from (a heading id) needed" \
+  "$both"$'\n[[split]]\npage = "quic"\nparts = [{ name = "tls", title = "T", from = "content" }]'
 navneg missingPage "extra.md is in no group" "$both" extra
 navneg unknownPage "'gone' (group 'All') is not a page of the guide" "${both/\"notes\"]/\"notes\", \"gone\"]}"
 navneg twice "'tls' is in two groups" "$both
