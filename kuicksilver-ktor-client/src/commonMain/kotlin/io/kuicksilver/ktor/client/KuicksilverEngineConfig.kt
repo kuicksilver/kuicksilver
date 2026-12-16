@@ -850,7 +850,7 @@ public class ClientObservability {
 public class KuicksilverEngineConfig : HttpClientEngineConfig() {
     /**
      * Connect timeout when `HttpTimeout` sets none (TCP + TLS, or the QUIC handshake; the name resolution and the wait
-     * for a pool slot share it), per connection: an HTTP/3 race and its fallback each get it. With
+     * for a pool slot share it), per connection: without HTTPS records, an HTTP/3 race and its fallback each get it. With
      * `network { httpsRecords }` the records' resolution and their endpoints share twice this, each endpoint at most
      * this, or what is left when that is less, and the origin after them gets it again for each setup: at most twice
      * this plus the origin's setups, twice for `Auto` and `Preferred` (a repeat on a new connection; HTTP/3, then TCP),
