@@ -1436,7 +1436,8 @@ def render(model, langs, out, base_url, history_summary=None):
             banner = ""
             if model.get("snapshot"):
                 sn = model["snapshot"]
-                banner = (f'<div class="snapshot" role="note">{esc(m("dev.banner", sha=sn["sha"], date=sn["date"]))} '
+                banner = (f'<div class="snapshot" role="note" title="{esc(sn["sha"])}">'   # the short hash fits a phone line
+                          f'{esc(m("dev.banner", sha=sn["sha"][:12], date=sn["date"]))} '
                           f'<a href="{root}../index.html">{esc(m("dev.releases"))}</a></div>\n')
             site.write(path, i18n.shell(m, rel, title, body, langs, base_url, STYLE, nav, banner, frame=lay))
             written.append(path)

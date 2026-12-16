@@ -533,7 +533,11 @@ def snapshot_banner(sha, date, landing="../../index.html"):
     their own, translated, from tools/docs/verify.py)."""
     if not sha:
         return ""
-    return (f'<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>{html.escape(sha)}</code> '
+    # the short hash (a full one overflows a phone line), the full one in the title and on GitHub's commit page
+    short = html.escape(sha[:12])
+    code = (f'<a href="{REPO}/commit/{html.escape(sha)}" title="{html.escape(sha)}"><code>{short}</code></a>'
+            if re.fullmatch(r"[0-9a-f]{40}", sha) else f'<code title="{html.escape(sha)}">{short}</code>')
+    return (f'<div class="snapshot" role="note"><strong>Development snapshot</strong> of {code} '
             f"({html.escape(date)}), not a release."
             + (f' Releases: <a href="{landing}">all versions</a>.' if landing else "") + "</div>\n")
 

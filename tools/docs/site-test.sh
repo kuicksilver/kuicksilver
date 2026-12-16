@@ -247,8 +247,8 @@ diff -r "$tmp/det1" "$tmp/det2" > /dev/null && pass "deterministic output" || fa
 SHA=0123456789abcdef0123456789abcdef01234567
 "${site[@]}" build --version 0.4.0-SNAPSHOT --ref "$SHA" --api "$tmp/api" --guide "$repo/docs/guide" --out "$out" \
   --dir dev --snapshot "$SHA" --snapshot-date 2026-11-18T09:00:00Z 2>/dev/null
-grep -q "Development snapshot</strong> of <code>$SHA</code> (2026-11-18T09:00:00Z), not a release" "$out/dev/guide/quic.html" \
-  && grep -q "of <code>$SHA</code>" "$out/dev/api/mod/index.html" && grep -q "/blob/$SHA/README.md" "$out/dev/guide/quic.html" \
+grep -q "Development snapshot</strong> of <a href=\"https://github.com/kuicksilver/kuicksilver/commit/$SHA\" title=\"$SHA\"><code>${SHA:0:12}</code></a> (2026-11-18T09:00:00Z), not a release" "$out/dev/guide/quic.html" \
+  && grep -q "title=\"$SHA\"><code>${SHA:0:12}</code>" "$out/dev/api/mod/index.html" && grep -q "/blob/$SHA/README.md" "$out/dev/guide/quic.html" \
   && ! grep -q 'class="snapshot"' "$out/0.3.0/guide/quic.html" && [ -f "$out/dev/snapshot.json" ] \
   && grep -q 'href="dev/guide/index.html"' "$out/index.html" && grep -q '<span class="badge dev">dev</span></td><td>2026-11-18</td>' "$out/index.html" \
   && grep -q 'Kuicksilver 0.3.0 guide' "$out/latest/guide/index.html" && "${site[@]}" check "$out" >/dev/null 2>&1 \
@@ -274,7 +274,7 @@ mkdir -p "$tmp/devonly"
 if "${site[@]}" build --version 0.4.0-SNAPSHOT --ref "$SHA" --api "$tmp/api" --guide "$repo/docs/guide" --out "$tmp/devonly" \
      --dir dev --snapshot "$SHA" 2>/dev/null && grep -q 'No release has its pages here yet' "$tmp/devonly/index.html" \
      && grep -q 'kuicksilver-bom:0.4.0-SNAPSHOT' "$tmp/devonly/index.html" \
-     && grep -q 'href="dev/api/index.html"' "$tmp/devonly/index.html" && grep -q "of <code>$SHA</code>" "$tmp/devonly/latest/guide/quic.html" \
+     && grep -q 'href="dev/api/index.html"' "$tmp/devonly/index.html" && grep -q "title=\"$SHA\"><code>${SHA:0:12}</code>" "$tmp/devonly/latest/guide/quic.html" \
      && grep -q 'its artifacts are not on Maven Central' "$tmp/devonly/dev/guide/index.html" && ! grep -q 'kuicksilver-bom:' "$tmp/devonly/dev/guide/index.html" \
      && grep -q '<meta name="robots" content="noindex">' "$tmp/devonly/latest/index.html" "$tmp/devonly/dev/index.html"; then
   pass "dev: a site with only the snapshot: latest/ is dev (noindex), the landing says to build from source"; else fail "dev: a site with only the snapshot"; fi

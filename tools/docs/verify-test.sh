@@ -396,9 +396,9 @@ else fail "negative: h2spec.sh without its image leaves a fresh manifest and no 
 dv="$tmp/devsite"; mkdir -p "$dv/dev/guide" "$dv/dev/api"; echo '<html></html>' | tee "$dv/index.html" "$dv/dev/guide/index.html" > "$dv/dev/api/index.html"
 if "${py[@]}" build --sha "$SHA" --version 0.3.0-SNAPSHOT --ref "$SHA" --src "$src" --out "$dv/dev" --dir dev --snapshot-date 2026-11-18T09:00:00Z \
      --meta "$fx/meta.json" --data "$data" 2> /dev/null \
-  && has "$dv/dev/verify/sizes.html" "Development snapshot of $SHA (2026-11-18T09:00:00Z), not a release." \
-  && has "$dv/dev/ru/verify/rfc.html" "Снимок разработки (development snapshot) коммита $SHA" \
-  && has "$dv/dev/zh/verify/how.html" "提交 ${SHA}（2026-11-18T09:00:00Z）的开发快照" \
+  && has "$dv/dev/verify/sizes.html" "Development snapshot of ${SHA:0:12} (2026-11-18T09:00:00Z), not a release." && has "$dv/dev/verify/sizes.html" "role=\"note\" title=\"$SHA\"" \
+  && has "$dv/dev/ru/verify/rfc.html" "Снимок разработки (development snapshot) коммита ${SHA:0:12}" \
+  && has "$dv/dev/zh/verify/how.html" "提交 ${SHA:0:12}（2026-11-18T09:00:00Z）的开发快照" \
   && has "$dv/dev/verify/index.html" 'href="https://kuicksilver.github.io/kuicksilver/dev/zh/verify/index.html"' \
   && has "$dv/dev/verify/index.html" 'href="../../index.html">All releases' \
   && ! has "$out/0.3.0/verify/index.html" 'class="snapshot"' && ! grep -rq 'name="robots"' "$out/0.3.0" \
