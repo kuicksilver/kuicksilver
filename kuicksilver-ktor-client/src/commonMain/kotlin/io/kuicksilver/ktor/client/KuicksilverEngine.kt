@@ -2081,13 +2081,12 @@ internal class KuicksilverEngine(
                     } catch (e: io.kuicksilver.http2.runtime.Http2Exception) {
                         // RR over HTTP/2: the server did not process the request (RFC 9113 section 8.7), so the next
                         // endpoint (RFC 9460 section 3), whatever the method, as over HTTP/3 (rv-plat12 m-E)
-                        if (data.attributes.contains(H2NotProcessedKey)) {
-                            data.attributes.remove(H2NotProcessedKey)
-                            throw EndpointUnreachable(e)
-                        }
+                        if (data.attributes.contains(H2NotProcessedKey)) throw EndpointUnreachable(e)
                         throw e
                     } finally {
                         data.attributes.remove(ConnectBudgetKey)
+                        // the attempt's own mark: a refusal on this endpoint says nothing of the next one or the origin
+                        data.attributes.remove(H2NotProcessedKey)
                     }
                 markFailedAlone()
                 if (learn) learnAltSvc(url, r, verifiedTls = true)
