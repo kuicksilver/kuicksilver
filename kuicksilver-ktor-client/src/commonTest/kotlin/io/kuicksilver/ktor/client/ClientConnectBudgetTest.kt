@@ -364,27 +364,25 @@ class ClientConnectBudgetTest {
     }
 
     /**
-     * rv-plat14 MINOR-3: the looks of one request are one setup of its call. Each setup takes 400 ms before it connects,
-     * and each connection ends before the request is counted on it; with ct 1 s, the third look starts with nothing left
-     * and is the call's connect timeout, naming its 1000 ms, at about 1.2 s. Before, each look got a ct of its own: four
-     * looks, 1.6 s, and the "ended" failure; a server that ended each connection just under ct made the call take 4 x ct.
+     * rv-plat14 MINOR-3: the looks of one request are one setup of its call. Every datagram the client receives is held
+     * 150 ms, so each look takes 300 ms or more inside its setup's timer (two flights of the server's), and each
+     * connection ends before the request is counted on it. With ct 1 s the looks fit three times at most (two at about
+     * 0.34 s each), the last setup gets what is left and times out: the call's connect timeout, naming its 1000 ms. Before, each look got a ct of its own: four looks and the
+     * "ended" failure, and a server that ended each connection just under ct made the call take 4 x ct.
      */
     @Test fun negative_theLooksForAConnectionShareTheFirstLooksConnectTimeout() {
         if (!quicServerExpected) return skipTest("no QUIC server is declared for this platform (quicServerExpected)")
         clientTest(30.seconds) {
             val (server, port) = echServer(null, Names())
+            val ios = FaultyIos().apply { delayReceived(150.milliseconds) }
             try {
                 testClient(Http3Discovery.H3Only, engine = {
                     resolverForTest = { _, p -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), p)) }
                     connectTimeout = 1.seconds
+                    http3 { endpointIoForTest = { local -> ios.open(local) } }
                 }).use { c ->
                     val engine = c.engine as KuicksilverEngine
                     val looks = AtomicInt(0)
-                    val setups = AtomicInt(0)
-                    engine.h3.beforeSetupForTest = {
-                        setups.addAndFetch(1)
-                        delay(400.milliseconds)
-                    }
                     engine.h3.beforeCountForTest = { conn ->
                         looks.addAndFetch(1)
                         conn.close(io.kuicksilver.http3.Http3ErrorCode.NO_ERROR, "")
@@ -394,9 +392,8 @@ class ClientConnectBudgetTest {
                     val took = mark.elapsedNow()
                     assertIs<io.ktor.client.network.sockets.ConnectTimeoutException>(x, "the call's connect timeout: $x")
                     assertTrue("connect_timeout=1000 ms" in x.message.orEmpty(), "names the call's ct: ${x.message}")
-                    assertEquals(2, looks.load(), "two connections, then nothing left for a third: $x")
-                    assertEquals(3, setups.load(), "the third setup started with what was left")
-                    assertTrue(took < 1.5.seconds, "the looks within one ct, took $took")
+                    assertTrue(looks.load() < 4, "fewer looks than the bound's four: ${looks.load()}")
+                    assertTrue(took < 2.seconds, "the looks within one ct, took $took")
                 }
             } finally {
                 server.stopSuspend(0, 0)

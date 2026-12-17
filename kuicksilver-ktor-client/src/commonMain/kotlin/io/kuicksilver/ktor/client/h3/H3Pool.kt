@@ -3046,10 +3046,12 @@ internal class H3Pool(
             // the alternative just stalled: this request was not sent, so it goes over TCP whatever its method
             if (counted == null) throw checkNotNull(stalledBy).exception(null)
             if (counted) return e to c
-            if (++looks >= MAX_ACQUIRE_LOOKS) {
-                throw kotlinx.io.IOException(
-                    "the HTTP/3 connection to ${t.host}:${t.port} ended before the request could use it, $looks times in a row",
-                )
+            val ended = "the HTTP/3 connection to ${t.host}:${t.port} ended before the request could use it"
+            if (++looks >= MAX_ACQUIRE_LOOKS) throw kotlinx.io.IOException("$ended, $looks times in a row")
+            // nothing left of the first look's connect timeout: no further look starts (ConnectBudget.spent's rule), the
+            // call's connect timeout instead; a setup started with nothing left could still connect as its timer fires late
+            if (!(-within.elapsedNow()).isPositive()) {
+                throw data.connectTimeoutException(config, kotlinx.io.IOException("$ended, $looks times"))
             }
         }
     }
