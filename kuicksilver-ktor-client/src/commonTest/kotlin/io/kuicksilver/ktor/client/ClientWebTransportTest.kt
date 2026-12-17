@@ -23,6 +23,7 @@ import io.ktor.utils.io.writeFully
 import io.kuicksilver.http3.Http3Endpoint
 import io.kuicksilver.http3.Http3Exception
 import io.kuicksilver.http3.WebTransportCloseInfo
+import io.kuicksilver.http3.acceptWebTransport
 import io.kuicksilver.http3.http3Settings
 import io.kuicksilver.ktor.network.TcpAddress
 import io.kuicksilver.ktor.server.webTransport
@@ -47,6 +48,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
@@ -394,6 +396,148 @@ class ClientWebTransportTest {
                 }
             } finally {
                 server.stopSuspend(100, 1000)
+            }
+        }
+
+    /** A WebTransport server of its own: every connection kept in [conns], every CONNECT accepted and held open. */
+    private suspend fun wtServer(
+        conns: kotlinx.coroutines.flow.MutableStateFlow<List<io.kuicksilver.http3.Http3Connection>>,
+    ): Pair<Http3Endpoint, kotlinx.coroutines.CoroutineScope> {
+        val ep =
+            Http3Endpoint.bind(
+                InetSocketAddress("127.0.0.1", 0),
+                QuicEndpointConfig
+                    .Builder()
+                    .apply {
+                        this.server =
+                            QuicServerConfig
+                                .Builder(
+                                    tlsConfig(TlsRole.Server) {
+                                        alpn = listOf(Http3Endpoint.H3)
+                                        identity = TlsIdentity.fromDer(listOf(TestCerts.server), TestCerts.serverKey.copyOf())
+                                    },
+                                ).build()
+                    }.build(),
+                http3Settings {
+                    enableConnectProtocol = true
+                    webTransport { enabled = true }
+                },
+            )
+        val serving = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default + kotlinx.coroutines.SupervisorJob())
+        serving.launch {
+            while (true) {
+                val c = ep.accept()
+                conns.value += c
+                launch {
+                    runCatching {
+                        while (true) {
+                            val r = c.acceptRequest()
+                            launch { runCatching { r.acceptWebTransport().closed.await() } }
+                        }
+                    }
+                }
+            }
+        }
+        return ep to serving
+    }
+
+    /**
+     * The refusals bound at its limits (rv-plat14 MINOR-4, n-6): a connection whose server sent GOAWAY before the
+     * session's CONNECT went out refuses it unsent (RequestNotProcessed.neverSent), and counts as a refusal. Two such
+     * connections are passed over and the third carries the session; a third refusal is the session's failure, with no
+     * fourth connection.
+     */
+    @Test fun negative_twoRefusalsArePassedOverAndAThirdIsTheFailure() =
+        h3Test {
+            for (refused in listOf(2, 3)) {
+                val conns = kotlinx.coroutines.flow.MutableStateFlow(emptyList<io.kuicksilver.http3.Http3Connection>())
+                val (ep, serving) = wtServer(conns)
+                try {
+                    testClient(Http3Discovery.H3Only).use { client ->
+                        val engine = client.engine as KuicksilverEngine
+                        var made: io.kuicksilver.http3.Http3Connection? = null
+                        engine.h3.attemptConnectedForTest = { made = it }
+                        var goAways = 0
+                        engine.h3.webTransportStepForTest = { step ->
+                            if (step == "connection" && goAways < refused) {
+                                goAways++
+                                // the server's GOAWAY on the connection the session got, seen by the client before its CONNECT
+                                val ours = withTimeout(10.seconds) { conns.first { it.size == goAways } }.last()
+                                ours.goAway()
+                                val c = checkNotNull(made)
+                                withTimeout(10.seconds) {
+                                    while (c.goAwayReceived.value == null &&
+                                        !c.closed.isCompleted
+                                    ) {
+                                        kotlinx.coroutines.yield()
+                                    }
+                                }
+                            }
+                        }
+                        val r = runCatching { client.webTransport("https://127.0.0.1:${ep.localAddress.port}/wt") }
+                        r.getOrNull()?.close(0, "")
+                        if (refused == 2) {
+                            assertTrue(r.isSuccess, "two refusals passed over: $r")
+                        } else {
+                            assertIs<Http3Exception.RequestNotProcessed>(r.exceptionOrNull(), "a third refusal is the failure: $r")
+                        }
+                        assertEquals(3, conns.value.size, "connections for $refused refusals")
+                    }
+                } finally {
+                    serving.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+                    ep.close()
+                }
+            }
+        }
+
+    /**
+     * The ended-connections bound at its limits (rv-plat14 MINOR-4): a server that never sends its SETTINGS and ends
+     * each connection 300 ms in ends it while the session's CONNECT waits for them, before it went out. Two such
+     * connections are passed over; the third is the session's failure, with no fourth connection.
+     */
+    @Test fun negative_aThirdConnectionEndedBeforeTheServersSettingsIsTheFailure() =
+        h3Test {
+            val ep =
+                QuicEndpoint.bind(
+                    InetSocketAddress("127.0.0.1", 0),
+                    QuicEndpointConfig
+                        .Builder()
+                        .apply {
+                            this.server =
+                                QuicServerConfig
+                                    .Builder(
+                                        tlsConfig(TlsRole.Server) {
+                                            alpn = listOf(Http3Endpoint.H3)
+                                            identity = TlsIdentity.fromDer(listOf(TestCerts.server), TestCerts.serverKey.copyOf())
+                                        },
+                                    ).build()
+                        }.build(),
+                )
+            val accepted = kotlinx.coroutines.flow.MutableStateFlow(0)
+            val serving = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default + kotlinx.coroutines.SupervisorJob())
+            serving.launch {
+                while (true) {
+                    val c = ep.accept()
+                    accepted.value++
+                    // no control stream, so no SETTINGS: the CONNECT waits, and the connection ends under it
+                    launch {
+                        runCatching {
+                            kotlinx.coroutines.delay(300)
+                            c.close(0x100, "")
+                        }
+                    }
+                }
+            }
+            try {
+                testClient(Http3Discovery.H3Only).use { client ->
+                    val r = runCatching { client.webTransport("https://127.0.0.1:${ep.localAddress.port}/wt") }
+                    r.getOrNull()?.close(0, "")
+                    assertTrue(r.isFailure, "three ended connections: $r")
+                    assertEquals(3, accepted.value, "two passed over, the third the failure: ${r.exceptionOrNull()}")
+                }
+            } finally {
+                serving.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+                ep.close()
             }
         }
 

@@ -1164,6 +1164,13 @@ internal class H3Pool(
                     .apply {
                         this.url.takeFrom(url)
                         method = HttpMethod("CONNECT")
+                        // the session's ct is the request's own, so that its timeouts name it (namedConnectTimeoutMillis):
+                        // one source for the deadline and the name (rv-plat14 n-3)
+                        setCapability(
+                            io.ktor.client.plugins.HttpTimeoutCapability,
+                            io.ktor.client.plugins
+                                .HttpTimeoutConfig(connectTimeoutMillis = connectTimeoutMillis),
+                        )
                     }.build()
             val dns = endpointDns ?: config.newRequestDns(events.dnsObserver(data))
             val passed = HashSet<H3Entry>()

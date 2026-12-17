@@ -511,6 +511,111 @@ class ClientConnectBudgetTest {
      * session tries a new main connection, whose handshake never completes (every datagram dropped). It gets what the
      * deadline left, so the session fails at about 1.5 s, not at the first part plus another 1.5 s.
      */
+
+    /**
+     * rv-plat14 MINOR-4 (p6): a WebTransport session that waits for the extra connection another session is setting up,
+     * when that session is cancelled, sets up one of its own within its own deadline. The pooled connection is full; A
+     * (ct 3 s) starts an extra connection that never answers, B (ct 1 s) waits for it, and A is cancelled 400 ms later. B
+     * starts its own extra connection (two in all) and fails at its 1 s deadline, naming its own 1000 ms (rv-plat14 n-3:
+     * the ct a pool-level session is given is the one its timeouts name).
+     */
+    @Test fun negative_aSessionWaitingForAnAbandonedExtraSetupSetsUpItsOwnWithinItsDeadline() {
+        if (!quicServerExpected) return skipTest("no QUIC server is declared for this platform (quicServerExpected)")
+        clientTest(60.seconds) {
+            val (server, port) = echServer(null, Names(), webTransport = true)
+            try {
+                testClient(Http3Discovery.H3Only, engine = {
+                    resolverForTest = { _, p -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), p)) }
+                    connectTimeout = 3.seconds
+                    http3 { webTransport { maxSessionsPerConnection = 2 } }
+                }).use { c ->
+                    val engine = c.engine as KuicksilverEngine
+                    val held = listOf(c.webTransport("https://server.test:$port/wt"), c.webTransport("https://server.test:$port/wt"))
+                    val url = Url("https://server.test:$port/wt")
+
+                    fun request() = http3Request("CONNECT", "server.test:$port", "/wt")
+                    val extras = AtomicInt(0)
+                    val started = CompletableDeferred<Unit>()
+                    // every extra setup stalls: A's is cancelled with A, B's own must end by B's deadline
+                    engine.h3.extraConnectForTest = {
+                        extras.addAndFetch(1)
+                        started.complete(Unit)
+                        awaitCancellation()
+                    }
+                    coroutineScope {
+                        val first = async { runCatching { engine.h3.webTransport(url, request(), emptyList(), 3_000) } }
+                        withTimeout(10.seconds) { started.await() }
+                        val joined = TimeSource.Monotonic.markNow()
+                        val second = async { runCatching { engine.h3.webTransport(url, request(), emptyList(), 1_000) } }
+                        delay(400.milliseconds)
+                        first.cancel()
+                        val rb = withTimeout(10.seconds) { second.await() }
+                        val took = joined.elapsedNow()
+                        rb.getOrNull()?.close(0, "")
+                        val x = rb.exceptionOrNull()
+                        assertTrue(x?.isSetupTimeout() == true, "B's own setup timed out: $rb")
+                        assertTrue("connect_timeout=1000 ms" in x.message.orEmpty(), "B names its own ct: ${x.message}")
+                        assertTrue(took < 1500.milliseconds, "B's own setup within its 1 s deadline, took $took")
+                    }
+                    assertEquals(2, extras.load(), "A's extra connection, then B's own")
+                    held.forEach { it.close(0, "") }
+                }
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+    }
+
+    /**
+     * rv-plat14 MINOR-4 (p7): a WebTransport session that joins another session's extra connection waits no longer than
+     * its own deadline. A (ct 3 s) starts an extra connection that never answers; B (ct 300 ms), 300 ms later, waits for
+     * it and fails at about 300 ms, naming its 300 ms, without a setup of its own.
+     */
+    @Test fun negative_aSessionJoiningAnExtraSetupWaitsOnlyItsOwnDeadline() {
+        if (!quicServerExpected) return skipTest("no QUIC server is declared for this platform (quicServerExpected)")
+        clientTest(60.seconds) {
+            val (server, port) = echServer(null, Names(), webTransport = true)
+            try {
+                testClient(Http3Discovery.H3Only, engine = {
+                    resolverForTest = { _, p -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), p)) }
+                    connectTimeout = 3.seconds
+                    http3 { webTransport { maxSessionsPerConnection = 2 } }
+                }).use { c ->
+                    val engine = c.engine as KuicksilverEngine
+                    val held = listOf(c.webTransport("https://server.test:$port/wt"), c.webTransport("https://server.test:$port/wt"))
+                    val url = Url("https://server.test:$port/wt")
+
+                    fun request() = http3Request("CONNECT", "server.test:$port", "/wt")
+                    val extras = AtomicInt(0)
+                    val started = CompletableDeferred<Unit>()
+                    engine.h3.extraConnectForTest = {
+                        extras.addAndFetch(1)
+                        started.complete(Unit)
+                        awaitCancellation()
+                    }
+                    coroutineScope {
+                        val first = async { runCatching { engine.h3.webTransport(url, request(), emptyList(), 3_000) } }
+                        withTimeout(10.seconds) { started.await() }
+                        delay(300.milliseconds)
+                        val joined = TimeSource.Monotonic.markNow()
+                        val rb = runCatching { engine.h3.webTransport(url, request(), emptyList(), 300) }
+                        val took = joined.elapsedNow()
+                        rb.getOrNull()?.close(0, "")
+                        val x = rb.exceptionOrNull()
+                        assertTrue(x?.isSetupTimeout() == true, "B's wait ended as a setup timeout: $rb")
+                        assertTrue("connect_timeout=300 ms" in x.message.orEmpty(), "B names its own ct: ${x.message}")
+                        assertTrue(took < 1500.milliseconds, "B waited $took for A's extra setup, past its 300 ms")
+                        first.cancel()
+                    }
+                    assertEquals(1, extras.load(), "B set up no extra connection of its own")
+                    held.forEach { it.close(0, "") }
+                }
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+    }
+
     @Test fun negative_aSessionsNewMainConnectionGetsWhatItsDeadlineLeft() {
         if (!quicServerExpected) return skipTest("no QUIC server is declared for this platform (quicServerExpected)")
         clientTest(60.seconds) {
