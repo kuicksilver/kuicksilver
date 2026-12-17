@@ -185,6 +185,11 @@ class ConnectionPlanTest {
         val quicOnly: Boolean = true,
         /** The record's `mandatory` names a key this client does not support (RFC 9460 section 8): over the wire. */
         val unknownMandatory: Boolean = false,
+        /**
+         * The record's `port`, another than the origin's server's: only through [Row.proxy], whose tunnel goes to the
+         * origin's server whatever its CONNECT names (null: the port of the endpoint's server).
+         */
+        val recordPort: Int? = null,
     )
 
     enum class Records {
@@ -286,8 +291,10 @@ class ConnectionPlanTest {
         val secureRecords: Boolean = false,
         /** The records come from a private source (as `Exchange(private = true)`'s): SVCB through a proxy (RFC 9460 section 3.2). */
         val privateRecords: Boolean = false,
-        /** Through [proxy]: the host its CONNECT names (the origin's server's port), checked when set. */
+        /** Through [proxy]: the host its CONNECT names (with [connectPort], else the origin's server's port), checked when set. */
         val connectTo: String? = null,
+        /** Through [proxy]: the port its CONNECT names, with [connectTo] (null: the origin's server's). */
+        val connectPort: Int? = null,
         /** The address lookups the client made itself, of any name, checked when set. */
         val ownLookups: Int? = null,
         /** The origin's SETTINGS allow Extended CONNECT for a WebSocket over HTTP/3 (RFC 9220). */
@@ -1345,6 +1352,18 @@ class ConnectionPlanTest {
                 ownLookups = 0,
             ),
             Row(
+                "X1 the same with an endpoint whose TargetName and port differ from the origin's: the final TargetName and port to the proxy (RFC 9460 section 3.2, MUST) (rv-plat14 MINOR-4)",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep.test", Ep.Live, alpn = listOf("h2"), quicOnly = false, recordPort = 8443)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_2_0, viaRecord = true)),
+                proxy = true,
+                privateRecords = true,
+                queries = 1,
+                connectTo = "ep.test",
+                connectPort = 8443,
+                ownLookups = 0,
+            ),
+            Row(
                 "X1 the same with a private resolver that is not secure (privacy alone decides), the lowest SvcPriority compatible with the client and the proxy: an h3-only endpoint is passed over, the next one goes to the proxy (RFC 9460 section 3.2) (rv-plat13 X1)",
                 Http3Discovery.Auto,
                 listOf(Endpoint("q.test", Ep.Live), Endpoint("ep2.test", Ep.Live, alpn = listOf("h2"), quicOnly = false)),
@@ -1813,7 +1832,7 @@ class ConnectionPlanTest {
                         e.name,
                         e.alpn,
                         e.quicOnly,
-                        ports.getValue(e.name).takeIf { it != port },
+                        e.recordPort ?: ports.getValue(e.name).takeIf { it != port },
                         emptyList(),
                         emptyList(),
                         300,
@@ -1841,7 +1860,13 @@ class ConnectionPlanTest {
                 if (row.proxy) {
                     ClientProxyTest().tunnelProxy(port) { p, head ->
                         block(p)
-                        row.connectTo?.let { assertEquals("CONNECT $it:$port HTTP/1.1", head().firstOrNull(), "the proxy's CONNECT") }
+                        row.connectTo?.let {
+                            assertEquals(
+                                "CONNECT $it:${row.connectPort ?: port} HTTP/1.1",
+                                head().firstOrNull(),
+                                "the proxy's CONNECT",
+                            )
+                        }
                     }
                 } else {
                     block(null)

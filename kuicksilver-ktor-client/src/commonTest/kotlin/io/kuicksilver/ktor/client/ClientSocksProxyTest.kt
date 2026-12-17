@@ -33,6 +33,7 @@ import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writeStringUtf8
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
+import io.kuicksilver.ktor.client.dns.SvcbRecord
 import io.kuicksilver.ktor.network.bindTcp
 import io.kuicksilver.ktor.network.connectTcp
 import io.kuicksilver.native.KslLoader
@@ -92,6 +93,7 @@ class ClientSocksProxyTest {
         val credentials = CompletableDeferred<Pair<String, String>?>()
         val atyp = CompletableDeferred<Int>()
         val destination = CompletableDeferred<ByteArray>()
+        val port = CompletableDeferred<Int>()
     }
 
     /**
@@ -139,7 +141,8 @@ class ClientSocksProxyTest {
                                     else -> ByteArray(input.readByte().toInt() and 0xff)
                                 }.also { input.readFully(it) }
                             seen.destination.complete(dest)
-                            input.readFully(ByteArray(2))
+                            val p = ByteArray(2).also { input.readFully(it) }
+                            seen.port.complete(((p[0].toInt() and 0xff) shl 8) or (p[1].toInt() and 0xff))
                             if (reply != 0) {
                                 output.writeFully(byteArrayOf(5, reply.toByte(), 0, 1, 0, 0, 0, 0, 0, 0))
                                 return@launch
@@ -222,6 +225,55 @@ class ClientSocksProxyTest {
                             assertEquals(setOf("proxy.test", "server.test"), lock.withLock { asked.toSet() })
                             assertEquals(1, seen.atyp.await())
                             assertContentEquals(byteArrayOf(127, 0, 0, 1), seen.destination.await())
+                        }
+                    }
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /**
+     * RFC 9460 section 3.2 through SOCKS (rv-plat14 MINOR-4). A `socks5h` proxy takes names (named destinations): with
+     * records from a private resolver it gets the final TargetName and port, an endpoint `ep.test:8443` whose name and
+     * port differ from the origin's, as ATYP 3 (the proxy here relays to the origin's server whatever it is given). A
+     * `socks5` proxy gets addresses this engine resolved, so SVCB is disabled: no records asked for, and the origin's
+     * address and port.
+     */
+    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+    @Test
+    fun negative_socks5hGetsTheEndpointsNameAndPortAndSocks5AsksForNoRecords() =
+        clientTest {
+            val (server, port) = testServer { routing { get("/") { call.respondText("through") } } }
+            try {
+                for (remoteDns in listOf(true, false)) {
+                    socksProxy(port) { proxyPort, seen ->
+                        val queries = kotlin.concurrent.atomics.AtomicInt(0)
+                        testClient(engine = {
+                            network {
+                                dns = Dns { listOf(IpAddress.parse("127.0.0.1")) }
+                                httpsRecords =
+                                    HttpsRecordsForTest(private = true) { name ->
+                                        queries.addAndFetch(1)
+                                        listOf(
+                                            SvcbRecord(1, "ep.test", listOf("h2"), false, 8443, emptyList(), emptyList(), 300, name, null),
+                                        )
+                                    }
+                            }
+                            proxies { resolver = ProxyResolver { ResolvedProxy.socks5("proxy.test", proxyPort, remoteDns = remoteDns) } }
+                        }).use { c ->
+                            assertEquals("through", c.get("https://server.test:$port/").bodyAsText())
+                        }
+                        if (remoteDns) {
+                            assertTrue(queries.load() > 0, "socks5h: the records are asked for")
+                            assertEquals(3, seen.atyp.await())
+                            assertEquals("ep.test", seen.destination.await().decodeToString(), "the final TargetName")
+                            assertEquals(8443, seen.port.await(), "the final port, the endpoint's")
+                        } else {
+                            assertEquals(0, queries.load(), "socks5: SVCB disabled, no records asked for")
+                            assertEquals(1, seen.atyp.await())
+                            assertContentEquals(byteArrayOf(127, 0, 0, 1), seen.destination.await())
+                            assertEquals(port, seen.port.await(), "the origin's port")
                         }
                     }
                 }
