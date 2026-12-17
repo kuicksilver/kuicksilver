@@ -901,7 +901,7 @@ class ConnectionPlanTest {
                 records = Records.Slow,
                 connectTimeout = 1500.milliseconds,
                 receiveDelay = 600.milliseconds,
-                // ep2 gets the 0.5 s left, less than its handshake: a timeout under the cap (RFC 7838 section 2.4)
+                // ep2 gets the 0.5 s left, less than its handshake: a timeout under the cap (the engine's mark rule, docs/spec/endpoint-selection.md)
                 unmarked = listOf("ep2.test"),
                 marked = mapOf("ep1.test" to 0),
             ),
@@ -913,7 +913,7 @@ class ConnectionPlanTest {
                 records = Records.Slow,
                 connectTimeout = 1500.milliseconds,
                 receiveDelay = 600.milliseconds,
-                // ep2 gets the 0.5 s left, less than its handshake: a timeout under the cap (RFC 7838 section 2.4)
+                // ep2 gets the 0.5 s left, less than its handshake: a timeout under the cap (the engine's mark rule, docs/spec/endpoint-selection.md)
                 unmarked = listOf("ep2.test"),
                 marked = mapOf("ep1.test" to 0),
             ),
@@ -925,7 +925,7 @@ class ConnectionPlanTest {
                 records = Records.Slow,
                 connectTimeout = 1500.milliseconds,
                 receiveDelay = 600.milliseconds,
-                // ep2 gets the 0.5 s left, less than its handshake: a timeout under the cap (RFC 7838 section 2.4); TCP wins
+                // ep2 gets the 0.5 s left, less than its handshake: a timeout under the cap (the engine's mark rule, docs/spec/endpoint-selection.md); TCP wins
                 // the race, and the lost QUIC side settles after the call
                 settleRaceLoser = true,
                 unmarked = listOf("ep2.test"),

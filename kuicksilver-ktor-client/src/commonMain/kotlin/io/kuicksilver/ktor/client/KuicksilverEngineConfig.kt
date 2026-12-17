@@ -338,7 +338,7 @@ public class ClientEarlyDataConfig {
  * a request runs on such a connection (`Auto`, `Preferred`, [Http3ClientConfig.hints]; not [Http3Discovery.H3Only], which
  * has no TCP to go to, nor WebSockets and WebTransport sessions), a path that stopped carrying packets — [probeTimeouts]
  * probe timeouts in a row unanswered (RFC 9002 section 6.2) and no packet from the server for [minSilence] — drains the
- * connection, marks the alternative broken (RFC 7838 section 2.4) and sends the request over TCP when it may be repeated
+ * connection, marks the alternative broken (the engine's mark rule, docs/spec/endpoint-selection.md) and sends the request over TCP when it may be repeated
  * (an idempotent method, a body that can be sent again, no response yet: `FallbackReason.QuicStalled`); other work waits
  * up to [abandonAfter] for the path to come back, then fails with [QuicStalledException] instead of at the idle timeout.
  * Experimental.

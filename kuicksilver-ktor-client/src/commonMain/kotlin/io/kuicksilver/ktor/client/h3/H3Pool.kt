@@ -484,7 +484,7 @@ internal class H3NotSent(
 
 /**
  * Set on a request whose HTTP/3 connection the server closed with H3_NO_ERROR after it had sent GOAWAY ([H3Pool.execute]): the engine's
- * fallback for it does not mark the alternative broken (RFC 9114 section 5.2, RFC 7838 section 2.4).
+ * fallback for it does not mark the alternative broken (RFC 9114 section 5.2; the engine's mark rule, docs/spec/endpoint-selection.md).
  */
 internal val H3ClosedAfterGoAwayKey: AttributeKey<Unit> = AttributeKey("io.kuicksilver.ktor.client.H3ClosedAfterGoAway")
 
@@ -4015,7 +4015,7 @@ internal class H3Pool(
 /**
  * The failure a QUIC address race reports when every attempt failed, deterministic in the attempts' order: a refusal (the
  * server's CONNECTION_REFUSED, which marks no alternative broken) only when every attempt was refused, else the last
- * failure of another kind, which does (RFC 7838 section 2.4).
+ * failure of another kind, which does (the engine's mark rule, docs/spec/endpoint-selection.md).
  */
 internal fun quicRaceFailure(attempts: List<Throwable>): Throwable =
     if (attempts.all(::isTransientRefusal)) attempts.last() else attempts.last { !isTransientRefusal(it) }

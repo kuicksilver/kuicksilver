@@ -566,7 +566,7 @@ class ClientFallbackTest {
 
     /**
      * Regression for [connectionRefusedFallsBackWithoutMarkingBroken]: a setup the server closes with any other code
-     * (PROTOCOL_VIOLATION here) is a real setup failure, and still marks the alternative broken (RFC 7838 section 2.4).
+     * (PROTOCOL_VIOLATION here) is a real setup failure, and still marks the alternative broken (the engine's mark rule, docs/spec/endpoint-selection.md).
      */
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class, kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
     @Test
@@ -672,7 +672,7 @@ class ClientFallbackTest {
         }
 
     /**
-     * HTTP/3 failed at connection level while HTTP/1.1 served the request: the alternative is marked broken (RFC 7838 section 2.4).
+     * HTTP/3 failed at connection level while HTTP/1.1 served the request: the alternative is marked broken (the engine's mark rule, docs/spec/endpoint-selection.md).
      * Which setup wins the first race is up to the host: when HTTP/3 wins, that first request fails on it and HTTP/1.1
      * serves it, so the alternative is broken and no HTTP/3 connection is left to wait for (1 of 40 runs on the Windows VM).
      */

@@ -1745,7 +1745,7 @@ internal class KuicksilverEngine(
     ): HttpResponseData {
         val url = data.url
         val originKey = originKey(url)
-        // a broken alternative is passed over for the next fresh one (RFC 7838 section 2.4)
+        // a broken alternative is passed over for the next fresh one (the engine's mark rule, docs/spec/endpoint-selection.md)
         val alt = altSvcUpdate { altSvc.h3For(url) { brokenAltSvc.brokenReason(originKey, altKey(it.host ?: url.host, it.port)) == null } }
         // the origin's HTTPS records (RFC 9460), when looked up: SVCB resolution decides where to connect (section 3)
         val records = httpsRecords
@@ -2019,7 +2019,7 @@ internal class KuicksilverEngine(
         var tried = 0
         // with no other way to the service (SVCB-reliant: RFC 9848 section 5.1), an endpoint over QUIC alone that is marked
         // broken is tried last rather than skipped: a mark says another path worked (BrokenAltSvc), and here there is none;
-        // with one (TCP, or H3Only's HTTP/3 to the origin), it is skipped as an alternative (RFC 7838 section 2.4). Every
+        // with one (TCP, or H3Only's HTTP/3 to the origin), it is skipped as an alternative (the engine's mark rule, docs/spec/endpoint-selection.md). Every
         // caller without TCP (H3Only) passes a toOrigin, so a request that is not SVCB-reliant always has the origin
         val noOtherPath = echReliant
         // the endpoints over QUIC alone that failed in this call, marked broken once another way served it (BrokenAltSvc:
@@ -2448,7 +2448,7 @@ internal class KuicksilverEngine(
 
     /**
      * Whether [failure] of a request on an endpoint says the endpoint does not work, as [fallbackToH1] judges an alternative
-     * (RFC 7838 section 2.4): not a refused or unprocessed request, one stream's error or a transient refusal
+     * (the engine's mark rule, docs/spec/endpoint-selection.md): not a refused or unprocessed request, one stream's error or a transient refusal
      * ([marksAlternativeBroken]), not a stall (marked as one), a resumption-only failure, or a close after GOAWAY (RFC 9114
      * section 5.2).
      */
@@ -2620,7 +2620,7 @@ internal class KuicksilverEngine(
     /**
      * HTTP/3, falling back to HTTP/1.1 when it fails before the response headers: always if the request cannot have been
      * sent, otherwise for idempotent methods only (as Chromium's `retry_without_alt_svc_on_quic_errors`). A fallback that
-     * succeeds after a connection-level HTTP/3 failure marks the alternative broken (RFC 7838 section 2.4, [marksAlternativeBroken]).
+     * succeeds after a connection-level HTTP/3 failure marks the alternative broken (the engine's mark rule, docs/spec/endpoint-selection.md, [marksAlternativeBroken]).
      */
     private suspend fun h3WithFallback(
         target: H3Target,
@@ -2649,7 +2649,7 @@ internal class KuicksilverEngine(
         } catch (
             e: Throwable,
         ) {
-            // a stall marks the alternative broken whether or not the request may go again (RFC 7838 section 2.4)
+            // a stall marks the alternative broken whether or not the request may go again (the engine's mark rule, docs/spec/endpoint-selection.md)
             if (e is QuicStalledException) markStalled(target, data, e, d)
             // RFC 9110 section 9.2.2: only an idempotent request is repeated, and only before any response (execute returns
             // with the response head: a failure after it is the body's, which the call reads, never here)
@@ -2665,7 +2665,7 @@ internal class KuicksilverEngine(
 
     /**
      * The connection under [data] stalled ([QuicStalledException]): the alternative is marked broken, once per stalled connection and
-     * (origin, alternative) however many requests the stall failed, so its backoff doubles once (RFC 7838 section 2.4).
+     * (origin, alternative) however many requests the stall failed, so its backoff doubles once (the engine's mark rule, docs/spec/endpoint-selection.md).
      */
     private suspend fun markStalled(
         target: H3Target,
@@ -2739,7 +2739,7 @@ internal class KuicksilverEngine(
 }
 
 /**
- * Whether an HTTP/3 failure says the alternative itself does not work (RFC 7838 section 2.4): the connection could not be
+ * Whether an HTTP/3 failure says the alternative itself does not work (the engine's mark rule, docs/spec/endpoint-selection.md): the connection could not be
  * set up (handshake, transport) or failed as a whole. A single stream's reset, a malformed message, a refused request
  * and a field section refused locally are about one exchange and leave the alternative usable, and so does a server's
  * CONNECTION_REFUSED ([isTransientRefusal]).
@@ -2810,7 +2810,7 @@ internal class ExtendedConnectRefused(
  */
 internal class EndpointUnreachable(
     cause: Throwable,
-    /** The failure says the endpoint does not work (RFC 7838 section 2.4): it is marked once another way served the call. */
+    /** The failure says the endpoint does not work (the engine's mark rule, docs/spec/endpoint-selection.md): it is marked once another way served the call. */
     val marks: Boolean = false,
 ) : Exception(cause.message, cause)
 

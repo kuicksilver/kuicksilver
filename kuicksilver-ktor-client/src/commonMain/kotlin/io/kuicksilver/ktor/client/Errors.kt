@@ -194,7 +194,8 @@ internal fun HttpRequestData.budgetCapped(): Boolean = attributes.getOrNull(Conn
 /**
  * Whether [this] failure says only that a setup ran out of time: the connect timeout ([io.ktor.client.network.sockets.ConnectTimeoutException]),
  * or QUIC's handshake timeout, anywhere in its causes. Under a [ConnectBudget.capped] budget such a failure is the
- * budget's, not the endpoint's, and marks nothing (RFC 7838 section 2.4).
+ * budget's, not the endpoint's, and marks nothing (the engine's mark rule, docs/spec/endpoint-selection.md, "Mark": a
+ * mark says HTTP/3 failed where another path worked; RFC 7838 defines no marks).
  */
 internal fun Throwable.isSetupTimeout(): Boolean =
     generateSequence(this) { it.cause }.any {
@@ -512,7 +513,7 @@ public open class H3BodyConsumed internal constructor(
  * } }`): the path stopped carrying packets — [probeTimeouts] probe timeouts in a row went unanswered (RFC 9002 section
  * 6.2) and nothing came back from the server for [silence], or, while the request waited on a 0-RTT connection, nothing
  * came back at all — as on a network that cuts UDP flows. The engine drained the connection and marked the HTTP/3
- * alternative broken (RFC 7838 section 2.4). A request that may be repeated (an idempotent method, RFC 9110 section
+ * alternative broken (the engine's mark rule, docs/spec/endpoint-selection.md; RFC 7838 defines no marks). A request that may be repeated (an idempotent method, RFC 9110 section
  * 9.2.2, a body that can be sent again, no response yet) goes over TCP instead and never shows this exception, only
  * `FallbackReason.QuicStalled`; one that may not, and the read of a response body that was under way, wait up to
  * `stall { abandonAfter }` for the path to come back and then fail with it, instead of at the connection's idle timeout (RFC

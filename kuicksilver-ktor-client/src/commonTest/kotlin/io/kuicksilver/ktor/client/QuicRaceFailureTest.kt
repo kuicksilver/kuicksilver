@@ -12,7 +12,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertSame
 
 /**
- * What a QUIC address race reports when every attempt failed: a refusal (no broken mark, RFC 7838 section 2.4) only when
+ * What a QUIC address race reports when every attempt failed: a refusal (no broken mark: the engine's mark rule, docs/spec/endpoint-selection.md) only when
  * every address refused, the attempts' failures kept with a timeout.
  */
 class QuicRaceFailureTest {
