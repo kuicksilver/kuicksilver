@@ -725,6 +725,9 @@ internal class H1Pool(
      */
     internal var webSocketEndForTest: ((WebSocketTransportEnd, String) -> Unit)? = null
 
+    /** Runs before each ECH retry connection over TCP (tests: changes the server's keys between the connections). */
+    internal var echRetryForTest: (suspend () -> Unit)? = null
+
     /** Runs after a request got a pool permit and before it may become its route's dialer (tests: widens that gap). */
     internal var beforeDialForTest: (suspend () -> Unit)? = null
 
@@ -2307,10 +2310,13 @@ internal class H1Pool(
         if (!secure) return connectOnce(data, url, false, proxy, key, dns, h2Ok, connectStarted, progress, null)
         // the origin's ECH (RFC 9849), also inside a proxy's tunnel; the TLS hop to an https proxy never offers it
         // (proxyTlsConfigFor), and a rejection there is the proxy's (echRejectionIn stops at a ProxyTlsException).
-        // A rejection is retried once on a new connection with the server's retry configurations, or without ECH when it
-        // sent none (section 6.1.6), within the same connect timeout
+        // A rejection is retried on a new connection with the server's retry configurations, or without ECH when it sent
+        // none (section 6.1.6), and a retry securely disabled once more without ECH, within the same connect timeout
         val route = dns.echRoute(url.host) { config.tls.ech.listFor(it) }
-        return withEchRetry(route) { offer -> connectOnce(data, url, true, proxy, key, dns, h2Ok, connectStarted, progress, offer) }
+        return withEchRetry(route) { offer ->
+            if (offer.retry) echRetryForTest?.invoke()
+            connectOnce(data, url, true, proxy, key, dns, h2Ok, connectStarted, progress, offer)
+        }
     }
 
     /** [connect] with the ECH [ech] offers (null for plain http). */

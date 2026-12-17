@@ -656,6 +656,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor client: with `network { httpsRecords }` and no HTTPS endpoint, a 421 from a cached Alt-Svc alternative now sends
   the request to the origin over TCP (RFC 7838 section 6); it failed with "no endpoint of the HTTPS records could be
   reached".
+- Ktor client: a connection that retried with a server's ECH retry configurations and was rejected again without any
+  (ECH securely disabled) now gets its retry with ECH off, as RFC 9849 section 6.1.6 asks; before, the request failed.
+  Retry configurations given to such a retry are still never taken.
 - Ktor client: a WebTransport session no longer sends its CONNECT again on another connection once it may have gone
   out (a connection that ended after its HEADERS, such as a server that crashed on it): CONNECT is not idempotent (RFC
   9110 section 9.2.2). It still moves to another connection when the one it joined ended before the CONNECT went out;

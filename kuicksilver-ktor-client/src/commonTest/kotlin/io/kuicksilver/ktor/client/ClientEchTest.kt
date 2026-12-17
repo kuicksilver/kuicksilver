@@ -241,6 +241,58 @@ class ClientEchTest {
         }
 
     /**
+     * rv-plat13 m-2: RFC 9849 section 6.1.6 says a securely disabled answer gets a retry with ECH off, and a retry
+     * that is rejected without retry configurations is one: the connection that answers it goes once more, with ECH off.
+     */
+    @Test fun negative_aRetrySecurelyDisabledGoesOnceMoreWithEchOff() =
+        clientTest {
+            val names = Names()
+            // the first connection reaches a server with B's key, which rejects A and sends B's configuration; the retry
+            // with it, and what follows, reach a server without ECH, which rejects it with nothing offered
+            val (withEch, withEchPort) = echServer(EchServerKeys(listOf(keyB)), names)
+            val (withoutEch, withoutEchPort) = echServer(null, names)
+            val backend = AtomicInt(withEchPort)
+            val retries = AtomicInt(0)
+            val selector = SelectorManager(Dispatchers.IO)
+            val listener = bindTcp(selector, "127.0.0.1", 0)
+            val relayScope = kotlinx.coroutines.CoroutineScope(Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
+            val relaying =
+                relayScope.launch {
+                    while (true) {
+                        val s = listener.accept()
+                        launch {
+                            s.use {
+                                connectTcp(selector, InetSocketAddress("127.0.0.1", backend.load())).use { o ->
+                                    coroutineScope {
+                                        launch { runCatching { s.openReadChannel().copyAndClose(o.openWriteChannel(autoFlush = true)) } }
+                                        runCatching { o.openReadChannel().copyAndClose(s.openWriteChannel(autoFlush = true)) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            try {
+                val port = (listener.localAddress as InetSocketAddress).port
+                client(more = { tls { ech { configLists = mapOf("server.test" to listA) } } }).use { c ->
+                    (c.engine as KuicksilverEngine).h1.echRetryForTest = {
+                        if (retries.incrementAndFetch() == 1) backend.store(withoutEchPort)
+                    }
+                    assertEquals("ok", c.get("https://server.test:$port/").bodyAsText())
+                }
+                // the first offer rejected, the retry rejected without retry configurations, then ECH off under the origin's name
+                assertEquals(listOf<String?>(EchTestKeys.PUBLIC_NAME, EchTestKeys.PUBLIC_NAME, "server.test"), names.all())
+                assertEquals(2, retries.load(), "a retry with the retry configurations, then one with ECH off")
+            } finally {
+                relaying.cancel()
+                listener.close()
+                selector.close()
+                withEch.stopSuspend(0, 0)
+                withoutEch.stopSuspend(0, 0)
+            }
+        }
+
+    /**
      * RFC 9849 section 6.1.6: "Clients SHOULD NOT accept "retry_config" in response to a connection initiated in response to
      * a "retry_config"": the server rotates its keys between the two connections, so the retry is rejected as well, and the
      * request fails with the rejection instead of a third connection ("If a client does not retry, it MUST report an error").
@@ -1428,6 +1480,13 @@ class ClientEchTest {
         // securely disabled: no usable retry configurations, the retry offers none
         val disabled = assertNotNull(EchRoute(listA).let { it.rejected(it.offer, TlsException.EchRejected(null)) })
         assertNull(disabled.list)
+        // rv-plat13 m-2: a retry securely disabled (no retry configurations) still gets its retry with ECH off
+        val offRetry = assertNotNull(route.rejected(retry, TlsException.EchRejected(null)))
+        assertNull(offRetry.list)
+        assertTrue(offRetry.retry)
+        // ECH off: nothing more to retry
+        assertNull(route.rejected(offRetry, TlsException.EchRejected(retryConfigs)))
+        assertNull(route.rejected(offRetry, TlsException.EchRejected(null)))
     }
 
     /**

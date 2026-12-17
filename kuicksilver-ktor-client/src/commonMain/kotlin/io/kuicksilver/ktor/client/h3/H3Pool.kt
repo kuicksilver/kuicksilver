@@ -2399,7 +2399,7 @@ internal class H3Pool(
             if (closed) throw IllegalStateException("the client is closed") // after bound(): closeAndJoin sees it or this does
             val tunnelled = quic.toBuilder().apply { migration { followPreferredAddress = false } }.build()
             // ECH (RFC 9849) as on a direct connection: the proxy relays the inner connection's ClientHello, so it is the
-            // origin's configuration that hides the name from it; a rejection is retried once through the same tunnel
+            // origin's configuration that hides the name from it; a rejection is retried through the same tunnel (withEchRetry)
             val c =
                 proxyStep(QuicAttemptProgress(at, viaProxy = true), data, started) { a ->
                     connectNoting(a) {
@@ -2627,9 +2627,9 @@ internal class H3Pool(
     ): Http3Connection =
         connectFrom(checkNotNull(a.destination) { "a direct attempt has its address" }) { ep, remote ->
             connectNoting(a) {
-                // ECH (RFC 9849): the endpoint's configuration (RFC 9848) or the origin's; a rejection is retried once on a
-                // new connection to the same address with the retry configurations, or without ECH when the server sent
-                // none (section 6.1.6)
+                // ECH (RFC 9849): the endpoint's configuration (RFC 9848) or the origin's; a rejection is retried on a new
+                // connection to the same address with the retry configurations, or without ECH when the server sent none
+                // (section 6.1.6), and a retry securely disabled once more without ECH
                 withEchRetry(route) { offer -> connectAttempt(t, ep, remote, data, wt, route, offer) }
             }
         }

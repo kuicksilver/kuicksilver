@@ -90,16 +90,21 @@ internal class EchRoute(
     val offer: Offer get() = state.load()
 
     /**
-     * A connection that offered [used] ended with [rejected]: the offer of the retry, or null when no retry follows (that
-     * connection was a retry already). A sibling connection rejected first has set the retry's offer: it is taken as is,
-     * so the request makes one retry per connection, never a chain.
+     * A connection that offered [used] ended with [rejected]: the offer of the retry, or null when no retry follows. A
+     * connection that was a retry already does not take the retry configurations it is given (section 6.1.6, "SHOULD NOT
+     * accept"), but when it gets none ECH is securely disabled for it, and that answer still gets its retry with ECH off
+     * (the same section's SHOULD; rv-plat13 m-2). A connection that offered no configuration, ECH off already, gets no
+     * retry. A sibling connection rejected first has set the retry's offer: it is taken as is, so the request makes at most
+     * one retry with retry configurations and one with ECH off, never a chain.
      */
     fun rejected(
         used: Offer,
         rejected: TlsException.EchRejected,
     ): Offer? {
-        if (used.retry) return null
-        val next = Offer(rejected.retryConfigs?.takeIf { it.isUsable }, retry = true)
+        if (used.list == null) return null
+        val offered = rejected.retryConfigs?.takeIf { it.isUsable }
+        if (used.retry && offered != null) return null
+        val next = Offer(if (used.retry) null else offered, retry = true)
         if (state.compareAndSet(used, next)) return next
         return state.load().takeIf { it !== used }
     }
@@ -141,22 +146,25 @@ internal fun echRejectionIn(e: Throwable?): TlsException.EchRejected? {
  * [connect] with [route]'s offer, and once more with the retry's offer when the server rejected ECH (RFC 9849 section
  * 6.1.6), to the addresses of the request's resolution, which the section allows ("clients can reuse the same server IP
  * address"), never to one a new lookup returned: over HTTP/3 [connect] goes to the address the rejected connection went
- * to, over TCP it races those addresses again. A second rejection, or one without a retry, is the failure.
+ * to, over TCP it races those addresses again. A rejection [EchRoute.rejected] gives no retry for is the failure: at most
+ * a retry with the retry configurations and, when that one is securely disabled, one with ECH off (three connections).
  */
 @OptIn(ExperimentalKuicksilverApi::class)
 internal suspend fun <T> withEchRetry(
     route: EchRoute,
     connect: suspend (EchRoute.Offer) -> T,
 ): T {
-    val first = route.offer
-    try {
-        return connect(first)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Throwable) {
-        val rejected = echRejectionIn(e) ?: throw e
-        val retry = route.rejected(first, rejected) ?: throw e
-        return connect(retry)
+    var offer = route.offer
+    while (true) {
+        try {
+            return connect(offer)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            val rejected = echRejectionIn(e) ?: throw e
+            // bounded by rejected: an offer of retry configurations comes from a first offer only, and ECH off ends it
+            offer = route.rejected(offer, rejected) ?: throw e
+        }
     }
 }
 
