@@ -1770,7 +1770,7 @@ internal class KuicksilverEngine(
                         "421 Misdirected Request from the alternative, and the request body was already consumed",
                     )
                 }
-                d.attempts++ // the alternative's 421 was one; the origin over HTTP/1.1 is the next
+                data.countRepeat(d.attempts + 1) // the alternative's 421 was one; the origin over HTTP/1.1 is the next
                 misdirected = true
             }
         }
@@ -2100,7 +2100,7 @@ internal class KuicksilverEngine(
                         "421 Misdirected Request from the alternative, and the request body was already consumed",
                     )
                 }
-                d.attempts++
+                data.countRepeat(d.attempts + 1)
                 misdirected = true
                 // the alternative's TCP side was the origin's, but the request went over its HTTP/3: the origin is still to
                 // be tried (RFC 7838 section 6, "MAY retry the request ... at the origin"), as after a failed alternative
@@ -2707,7 +2707,9 @@ internal class KuicksilverEngine(
         events.emit("fallback") { fallback(data, cause) }
         // HTTP/1.1 is one more attempt only when HTTP/3 tried the request (H3NotSent: it never reached a stream, except
         // after the repeats the server did not process, which were attempts)
-        if (h3Failure !is H3NotSent || h3Failure.tried || h3Failure.cause is Http3Exception.RequestNotProcessed) d.attempts++
+        if (h3Failure !is H3NotSent || h3Failure.tried || h3Failure.cause is Http3Exception.RequestNotProcessed) {
+            data.countRepeat(d.attempts + 1)
+        }
         d.h3Failure = cause
         val reason = classifyH3Failure(cause) ?: FallbackReason.Other
         d.fallback = reason
