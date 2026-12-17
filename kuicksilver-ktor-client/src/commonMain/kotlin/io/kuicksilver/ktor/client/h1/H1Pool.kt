@@ -891,9 +891,11 @@ internal class H1Pool(
     suspend fun open(
         data: HttpRequestData,
         dns: RequestDns = config.newRequestDns(events.dnsObserver(data)),
+        // a proxy that takes names, to an HTTPS record endpoint (dns: RequestDns.tunnelTo)
+        proxy: ResolvedProxy? = null,
     ): Opened =
         try {
-            obtain(data, keyOf(data, null), dns, null, webSocketKeys = null).let {
+            obtain(data, keyOf(data, proxy), dns, proxy, webSocketKeys = null).let {
                 Opened(it.connection, it.reused, it.h2, it.coalesced)
             }
         } catch (e: H2LostBeforeStream) {
@@ -2338,8 +2340,15 @@ internal class H1Pool(
         progress?.stage = io.kuicksilver.ktor.client.ConnectStage.NameLookup // until an address is tried
         // through socks5:// (names resolved here) each address of the origin in turn while the proxy answers "network
         // unreachable" or "host unreachable" (RFC 1928 section 6, REP 3 and 4), each on a new connection to the proxy
+        // the destination the proxy is given: the origin's, or an HTTPS record endpoint's TargetName and port through a
+        // proxy that takes names (RFC 9460 section 3.2, RequestDns.tunnelTo)
+        val tunnelTarget = dns.tunnelTarget?.takeIf { proxy?.namedDestinations == true }
         val socksTargets =
-            if (proxy?.kind == ResolvedProxy.Kind.Socks5) socks5Targets(url.host, proxy.remoteDns, dns) else listOf(null)
+            if (proxy?.kind == ResolvedProxy.Kind.Socks5) {
+                socks5Targets(tunnelTarget?.first ?: url.host, proxy.remoteDns, dns)
+            } else {
+                listOf(null)
+            }
         for ((attempt, socksTarget) in socksTargets.withIndex()) {
             // every address of the host as its two families arrive, sorted by RFC 6724 and alternating (RFC 8305); this
             // module's connects on Kotlin/Native, not ktor-network's (Ktor issue KTOR-10017, security, under coordinated
@@ -2429,7 +2438,7 @@ internal class H1Pool(
 
                         socksTarget != null -> {
                             try {
-                                socks5Connect(rawIn, rawOut, socksTarget, url.port, proxy.credentials, "$proxy")
+                                socks5Connect(rawIn, rawOut, socksTarget, tunnelTarget?.second ?: url.port, proxy.credentials, "$proxy")
                             } catch (e: io.kuicksilver.ktor.client.ProxyException) {
                                 if ((e.replyCode != 3 && e.replyCode != 4) || attempt == socksTargets.lastIndex) throw e
                                 // the next target goes on a new connection to the proxy: this refusal is a failed setup too
@@ -2456,6 +2465,7 @@ internal class H1Pool(
                                 data.headers[HttpHeaders.ProxyAuthorization] ?: proxy.basicAuthorization,
                                 rawOut,
                                 rawIn,
+                                tunnelTarget,
                             )
                         }
                     }

@@ -84,6 +84,8 @@ public sealed interface HttpsRecordSource {
 /** Tests: lookups answered by [fn] (null for a failed lookup, empty for none). */
 @OptIn(ExperimentalKuicksilverApi::class)
 internal class HttpsRecordsForTest(
+    /** Its answers count as cryptographically protected, as `Exchange(secure = true)`'s. */
+    val secure: Boolean = false,
     val fn: suspend (name: String) -> List<SvcbRecord>?,
 ) : HttpsRecordSource
 
@@ -101,6 +103,10 @@ internal expect suspend fun platformHttpsQuery(
 internal fun HttpsRecordSource.isSecure(): Boolean =
     when (this) {
         is HttpsRecordSource.Exchange -> {
+            secure
+        }
+
+        is HttpsRecordsForTest -> {
             secure
         }
 

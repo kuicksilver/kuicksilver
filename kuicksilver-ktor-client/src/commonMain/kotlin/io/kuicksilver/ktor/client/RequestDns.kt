@@ -56,6 +56,11 @@ internal class RequestDns private constructor(
     private val familyEvents: DnsObserver?,
     /** The ECH offer of connections made through this view: an HTTPS record endpoint's ([connectTo]); null: the origin's. */
     private val echOfEndpoint: EchRoute?,
+    /**
+     * The destination a proxy that takes names is given instead of the origin's: an HTTPS record endpoint's TargetName and
+     * port ([tunnelTo]); null: the origin's. Lookups are not redirected: through such a proxy only its own name is looked up.
+     */
+    val tunnelTarget: Pair<String, Int>?,
     /** The ECH routes of the request's origins (by host), shared by every view. */
     private val echRoutes: kotlin.concurrent.atomics.AtomicReference<Map<String, EchRoute>>,
 ) {
@@ -72,6 +77,7 @@ internal class RequestDns private constructor(
         HashMap(),
         null,
         familyEvents,
+        null,
         null,
         kotlin.concurrent.atomics.AtomicReference(emptyMap()),
     )
@@ -92,7 +98,19 @@ internal class RequestDns private constructor(
         port: Int,
         // the endpoint's ECH (RFC 9848), shared with the QUIC side of the same endpoint; null: the origin's
         ech: EchRoute? = null,
-    ): RequestDns = RequestDns(resolveFamily, nat64, newSort, lock, answers, host to port, familyEvents, ech, echRoutes)
+    ): RequestDns = RequestDns(resolveFamily, nat64, newSort, lock, answers, host to port, familyEvents, ech, null, echRoutes)
+
+    /**
+     * A view of this resolution for a connection through a proxy that takes names (HTTP CONNECT, `socks5h`) to an endpoint
+     * of the origin's HTTPS records: the proxy is given [host] and [port], the final TargetName and port (RFC 9460 section
+     * 3.2, MUST), and performs the A and AAAA lookups; this view looks up nothing but the proxy's own name. TLS and the
+     * request still name the origin.
+     */
+    fun tunnelTo(
+        host: String,
+        port: Int,
+        ech: EchRoute? = null,
+    ): RequestDns = RequestDns(resolveFamily, nat64, newSort, lock, answers, null, familyEvents, ech, host to port, echRoutes)
 
     /**
      * The ECH route of a connection through this view for [originHost]: the endpoint's ([connectTo]), else the one of the
@@ -336,7 +354,7 @@ internal class RequestDns private constructor(
         return literal
     }
 
-    private fun root(): RequestDns = RequestDns(resolveFamily, nat64, newSort, lock, answers, null, familyEvents, null, echRoutes)
+    private fun root(): RequestDns = RequestDns(resolveFamily, nat64, newSort, lock, answers, null, familyEvents, null, null, echRoutes)
 
     /**
      * One family of [name] (port 0) from this request's answers, looked up by the first caller that needs it. A host with

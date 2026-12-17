@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.first
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.incrementAndFetch
+import kotlin.concurrent.atomics.update
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -118,6 +119,84 @@ class ClientConnectUdpProxyTest {
                 kotlinx.coroutines.withTimeout(10.seconds) { proxy.activeTunnels.first { it == 0 } }
                 assertEquals(1, proxy.stats.tunnelsOpened)
                 assertTrue(proxy.stats.toTargets > 0 && proxy.stats.fromTargets > 0, "${proxy.stats}")
+            }
+        }
+
+    /**
+     * rv-plat13 X1, RFC 9460 section 3.2: the proxy takes names (RFC 9298 target_host), so with records from a protected
+     * resolver the application configured the origin's HTTPS records are used, and the endpoint's TargetName and port go
+     * to the proxy, which looks them up; the client looks up nothing of the origin's. Without protection no records are
+     * asked for, and the origin's name goes to the proxy.
+     */
+    @Test fun aProtectedResolversRecordsSendTheTargetNameToTheProxy() =
+        h3Test {
+            for (secure in listOf(true, false)) {
+                val asked = kotlin.concurrent.atomics.AtomicReference(emptyList<String>())
+                val proxy =
+                    UdpProxy(
+                        UdpProxyConfig(
+                            targetFilter = UdpTargetFilter.addresses("127.0.0.1"),
+                            resolver = { host ->
+                                asked.update { it + host }
+                                listOf(byteArrayOf(127, 0, 0, 1))
+                            },
+                            refuseOwnAddresses = false,
+                            packetTooBig = false,
+                            socketFactory = { DatagramIo.open(InetSocketAddress("127.0.0.1", 0)) },
+                        ),
+                    )
+                val (target, targetPort) = echServer(null, Names())
+                val (proxyServer, proxyPort) =
+                    testServer(configure = { http3 { connectUdp = true } }) { routing { route("/") { connectUdp(proxy) } } }
+                val lookups = AtomicInt(0)
+                val records = AtomicInt(0)
+                val owner = "_$targetPort._https.server.test"
+                try {
+                    val udp = ConnectUdpProxy(UdpProxyTemplate.wellKnown("127.0.0.1:$proxyPort"))
+                    testClient(Http3Discovery.Auto, engine = {
+                        proxies { connectUdp = udp }
+                        resolverForTest = { _, p ->
+                            lookups.incrementAndFetch()
+                            listOf(
+                                io.kuicksilver.ktor.network
+                                    .TcpAddress(byteArrayOf(127, 0, 0, 1), p),
+                            )
+                        }
+                        network {
+                            httpsRecords =
+                                HttpsRecordsForTest(secure) { n ->
+                                    records.incrementAndFetch()
+                                    if (n == owner) {
+                                        listOf(
+                                            io.kuicksilver.ktor.client.dns.SvcbRecord(
+                                                1,
+                                                "ep.test",
+                                                listOf("h3"),
+                                                false,
+                                                null,
+                                                emptyList(),
+                                                emptyList(),
+                                                300,
+                                                owner,
+                                            ),
+                                        )
+                                    } else {
+                                        emptyList()
+                                    }
+                                }
+                        }
+                    }).use { c ->
+                        val r = c.get("https://server.test:$targetPort/")
+                        assertEquals(HttpProtocolVersion.HTTP_3_0, r.version)
+                        assertEquals("ok", r.bodyAsText())
+                    }
+                    assertEquals(if (secure) listOf("ep.test") else listOf("server.test"), asked.load(), "the names the proxy got")
+                    assertEquals(if (secure) 1 else 0, records.load(), "the HTTPS record lookups")
+                    assertEquals(0, lookups.load(), "an address lookup of our own")
+                } finally {
+                    proxyServer.stop(100, 500)
+                    target.stopSuspend(0, 0)
+                }
             }
         }
 

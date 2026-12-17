@@ -816,10 +816,13 @@ internal suspend fun startTunnel(
     proxyAuthorization: String?,
     output: ByteWriteChannel,
     input: ByteReadChannel,
+    // an HTTPS record endpoint's TargetName and port (RFC 9460 section 3.2); null: the URL's host and port
+    target: Pair<String, Int>? = null,
 ) {
     val builder = RequestResponseBuilder()
     try {
-        val hostWithPort = url.wireHostWithPort() // without an IPv6 zone, this host's own (wireHost)
+        // without an IPv6 zone, this host's own (wireHost)
+        val hostWithPort = target?.let { (h, p) -> "${io.kuicksilver.ktor.client.wireHost(h)}:$p" } ?: url.wireHostWithPort()
         builder.requestLine(HttpMethod("CONNECT"), hostWithPort, HttpProtocolVersion.HTTP_1_1.toString())
         builder.headerLine(HttpHeaders.Host, hostWithPort)
         userAgent?.let { builder.headerLine(HttpHeaders.UserAgent, it) }

@@ -121,6 +121,13 @@ public class ResolvedProxy private constructor(
      * host and port are two routes), or another [ProxyCredentials] instance is another route. The instance's opaque id
      * stands for the credentials, so nothing derived from the password is kept or compared there.
      */
+
+    /**
+     * Whether the proxy is given the origin's name rather than its addresses (named destinations, RFC 9460 section 3.2):
+     * HTTP CONNECT (plain or over TLS) and `socks5h`; `socks5` gets addresses this engine resolved.
+     */
+    internal val namedDestinations: Boolean get() = remoteDns
+
     internal val routeKey: String get() = "${scheme()}://${uriHost(host)}:$port#${credentials?.id ?: 0}"
 
     /** `Basic` credentials for `Proxy-Authorization`, when there are credentials. */

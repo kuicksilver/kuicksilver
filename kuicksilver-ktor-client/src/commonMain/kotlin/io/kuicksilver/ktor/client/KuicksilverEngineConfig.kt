@@ -691,8 +691,10 @@ public class ClientNetworkConfig {
      * so: [Http3Discovery.Preferred] and `http3 { hints }` then race HTTP/3 to the origin, and [Http3Discovery.H3Only] and
      * WebTransport sessions take only the endpoints with `h3`, over QUIC; with ECH from the records no ClientHello goes out
      * before the resolution (RFC 9848 section 5.3). With `http3 { enabled = false }` or while `http3 { allowed }` says no,
-     * the records' TCP endpoints are used, and a record that needs QUIC is ignored. No lookup is made for IP addresses or
-     * requests through a proxy. An `http://` request first asks for the records of its `https` URL and, when the origin
+     * the records' TCP endpoints are used, and a record that needs QUIC is ignored. No lookup is made for IP addresses, nor
+     * through a proxy unless it takes names (HTTP CONNECT, `socks5h`, CONNECT-UDP) and this source is protected
+     * ([HttpsRecordSource.Exchange] with `secure`, [HttpsRecordSource.ProtectedSystem] while it says so): then the proxy is
+     * given the endpoint's TargetName and port and no address is looked up here (RFC 9460 section 3.2). An `http://` request first asks for the records of its `https` URL and, when the origin
      * has any usable one, gets a `307` to that URL from the engine instead (RFC 9460 section 9.5). Answers are cached for their
      * TTL until the network changes, and only when the engine sees the network ([networkId] is set, or `http3 { migration }`
      * follows one; RFC 9460 section 12).

@@ -282,6 +282,12 @@ class ConnectionPlanTest {
         val anyQueries: Int? = null,
         /** The client goes through an HTTP CONNECT proxy, which tunnels one connection to the origin's server. */
         val proxy: Boolean = false,
+        /** The records come from a protected source (as `Exchange(secure = true)`'s): SVCB through a proxy (RFC 9460 section 3.2). */
+        val secureRecords: Boolean = false,
+        /** Through [proxy]: the host its CONNECT names (the origin's server's port), checked when set. */
+        val connectTo: String? = null,
+        /** The address lookups the client made itself, of any name, checked when set. */
+        val ownLookups: Int? = null,
         /** The origin's SETTINGS allow Extended CONNECT for a WebSocket over HTTP/3 (RFC 9220). */
         val originExtendedConnect: Boolean = true,
         /** The records carry an ECH configuration the servers no longer have (key B): they reject it, with retry configs. */
@@ -1325,6 +1331,38 @@ class ConnectionPlanTest {
                 queries = 0,
             ),
             Row(
+                "X1 Auto through a TCP proxy that takes names, records from a protected resolver: SVCB resolution, the endpoint's TargetName and port to the proxy, no A or AAAA lookups of our own (RFC 9460 section 3.2) (rv-plat13 X1)",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep.test", Ep.Live, alpn = listOf("h2"), quicOnly = false)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_2_0, viaRecord = true)),
+                proxy = true,
+                secureRecords = true,
+                queries = 1,
+                connectTo = "ep.test",
+                ownLookups = 0,
+            ),
+            Row(
+                "X1 the same, the lowest SvcPriority compatible with the client and the proxy: an h3-only endpoint is passed over, the next one goes to the proxy (RFC 9460 section 3.2) (rv-plat13 X1)",
+                Http3Discovery.Auto,
+                listOf(Endpoint("q.test", Ep.Live), Endpoint("ep2.test", Ep.Live, alpn = listOf("h2"), quicOnly = false)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_2_0, viaRecord = true)),
+                proxy = true,
+                secureRecords = true,
+                queries = 1,
+                connectTo = "ep2.test",
+                ownLookups = 0,
+            ),
+            Row(
+                "X1 Auto through a TCP proxy, records from the system resolver (not protected): no records asked for, the origin's name to the proxy (RFC 9460 section 3.2, MUST disable) (rv-plat13 X1)",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep.test", Ep.Live, alpn = listOf("h2"), quicOnly = false)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_2_0, viaRecord = false)),
+                proxy = true,
+                queries = 0,
+                connectTo = "server.test",
+                ownLookups = 0,
+            ),
+            Row(
                 "X1 WebTransport through a TCP proxy: UnsupportedOperationException (rv-plat11 gap 1)",
                 Http3Discovery.Auto,
                 emptyList(),
@@ -1780,15 +1818,24 @@ class ConnectionPlanTest {
             val kinds = row.endpoints.associate { it.name to it.ep }
             val queries = AtomicInt(0)
             val anyQueries = AtomicInt(0)
+            val allLookups = AtomicInt(0)
             val retries = AtomicInt(0)
             val retryNumbers = kotlin.concurrent.atomics.AtomicReference(emptyList<Int>())
             val held = ArrayList<io.kuicksilver.http3.WebTransportSession>()
 
             suspend fun withProxy(block: suspend (proxyPort: Int?) -> Unit) =
-                if (row.proxy) ClientProxyTest().tunnelProxy(port) { p, _ -> block(p) } else block(null)
+                if (row.proxy) {
+                    ClientProxyTest().tunnelProxy(port) { p, head ->
+                        block(p)
+                        row.connectTo?.let { assertEquals("CONNECT $it:$port HTTP/1.1", head().firstOrNull(), "the proxy's CONNECT") }
+                    }
+                } else {
+                    block(null)
+                }
             withProxy { proxyPort ->
                 testClient(row.mode, engine = {
                     resolverForTest = { h, p ->
+                        allLookups.incrementAndFetch()
                         val n = lookups[h]?.incrementAndFetch() ?: 0
                         when {
                             h == "server.test" && row.originDead -> emptyList()
@@ -1839,7 +1886,7 @@ class ConnectionPlanTest {
                                             )
                                         }
                                     } else {
-                                        HttpsRecordsForTest { n ->
+                                        HttpsRecordsForTest(secure = row.secureRecords) { n ->
                                             if (n == owner) queries.incrementAndFetch()
                                             anyQueries.incrementAndFetch()
                                             when {
@@ -2002,6 +2049,7 @@ class ConnectionPlanTest {
                     row.sends?.let { assertEquals(it, sends.load(), "the times a server took the request") }
                     row.queries?.let { assertEquals(it, queries.load(), "the lookups of the origin's HTTPS records") }
                     row.anyQueries?.let { assertEquals(it, anyQueries.load(), "the HTTPS record lookups of any name") }
+                    row.ownLookups?.let { assertEquals(it, allLookups.load(), "the client's own address lookups") }
                     row.quicConnections?.let {
                         @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
                         assertEquals(it, engine.h3.connectionsForTest().size, "the pooled HTTP/3 connections")

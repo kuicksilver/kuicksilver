@@ -43,18 +43,24 @@ class ClientHttpsUpgradeTest {
     ) = SvcbRecord(priority, target, alpn.toList(), noDefaultAlpn, null, emptyList(), emptyList(), 300, owner)
 
     private val asked = ArrayList<String>()
+    private var lookups = 0
     private val lock = Mutex()
 
     private fun client(
         answers: Map<String, List<SvcbRecord>>,
         follow: Boolean = true,
         source: HttpsRecordSource? = null,
+        // the test source's answers count as protected (as Exchange(secure = true)'s)
+        secure: Boolean = false,
         more: KuicksilverEngineConfig.() -> Unit = {},
     ) = testClient(Http3Discovery.Auto, engine = {
-        resolverForTest = { _, p -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), p)) }
+        resolverForTest = { h, p ->
+            lock.withLock { lookups++ }
+            listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), p))
+        }
         connectTimeout = 30.seconds
         network {
-            httpsRecords = source ?: HttpsRecordsForTest { n ->
+            httpsRecords = source ?: HttpsRecordsForTest(secure) { n ->
                 lock.withLock { asked += n }
                 answers[n] ?: emptyList()
             }
@@ -221,6 +227,25 @@ class ClientHttpsUpgradeTest {
             } finally {
                 plain.stopSuspend(0, 0)
             }
+        }
+
+    /**
+     * rv-plat13 X1, section 3.2: through a proxy that takes names, the records of a protected resolver the application
+     * configured are used: the http request is upgraded (the 307 is made without any connection), and no address of the
+     * origin is looked up here (the proxy does that).
+     */
+    @Test fun proxiedRequestsOverAProtectedResolverAreUpgraded() =
+        clientTest {
+            client(mapOf("server.test" to listOf(rec("server.test", 1, ".", "h2"))), follow = false, secure = true, more = {
+                // nothing listens there: the upgrade connects to nothing
+                proxy = ProxyBuilder.http(Url("http://127.0.0.1:9"))
+            }).use { c ->
+                val r = c.get("http://server.test/a")
+                assertEquals(307, r.status.value)
+                assertEquals("https://server.test/a", r.headers[HttpHeaders.Location])
+            }
+            assertEquals(listOf("server.test"), asked)
+            assertEquals(0, lock.withLock { lookups }, "an address lookup of our own through the proxy")
         }
 
     @Test fun negative_failedSecureLookupAbandonsTheHttpRequest() =

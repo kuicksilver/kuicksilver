@@ -656,6 +656,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor client: with `network { httpsRecords }` and no HTTPS endpoint, a 421 from a cached Alt-Svc alternative now sends
   the request to the origin over TCP (RFC 7838 section 6); it failed with "no endpoint of the HTTPS records could be
   reached".
+- Ktor client: HTTPS records through a proxy (RFC 9460 section 3.2). Through a proxy that takes names (HTTP CONNECT,
+  plain or over TLS, `socks5h`, CONNECT-UDP) and with a protected `network { httpsRecords }` (`Exchange(secure = true)`,
+  or `ProtectedSystem` while it says protected), the origin's records are now used: the lowest SvcPriority compatible
+  with the client and the proxy, the endpoint's TargetName and port given to the proxy (the CONNECT, the SOCKS5
+  destination, the CONNECT-UDP target), no A or AAAA lookups of the engine's own, the origin after the endpoints, and an
+  `http` request upgraded to `https` (section 9.5). With the system resolver, or through `socks5`, no records are looked
+  up through a proxy, as before.
 - Ktor client: every connect timeout of a call names the value the call was given, its connect timeout or the budget an
   HTTPS record endpoint's attempt was cut to, through one formatter: a name lookup, an HTTP/2 preface wait, a health
   check, a WebTransport extra connection and a WebSocket's connect no longer name what was left as the timeout fired

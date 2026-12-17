@@ -788,16 +788,28 @@ internal class KuicksilverEngine(
         // HTTP_1_1_REQUIRED routes, the proxy answers, the kept name lookups, the NAT64 prefixes) must not outlive it on a
         // TCP-only or proxied request either
         val seen = checkNetworkOrWarn() // the request's one reading of the network, which its HTTP/3 paths go on
-        // RFC 9460 section 9.5: an http request first asks for the HTTPS records of its https URL (not through a proxy:
-        // section 3.2, the engine does no SVCB resolution there)
+        // RFC 9460 section 9.5: an http request first asks for the HTTPS records of its https URL. Through a proxy only
+        // when it takes names and the records come from a protected resolver the application configured (section 3.2: "a
+        // separate SVCB resolution procedure with appropriate privacy properties"); otherwise no SVCB resolution there
+        // ("SVCB-optional clients MUST disable SVCB resolution entirely")
         val records = httpsRecords
         var upgradeDns: RequestDns? = null // the origin's addresses, looked up while the records were
-        if (records != null && url.protocol == io.ktor.http.URLProtocol.HTTP && hasHttpsRecords(url.host) && proxyFor(url) == null) {
-            // a new network first (section 12, MUST): the decision must not rest on the old network's records; a check
-            // that failed fails the upgrade, as before, unless only the Alt-Svc store is behind (the records were cleared)
-            seen.networkOrThrow()
-            upgradeDns = config.newRequestDns(events.dnsObserver(data))
-            httpsUpgrade(records, data, callContext, upgradeDns)?.let { return it }
+        if (records != null && url.protocol == io.ktor.http.URLProtocol.HTTP && hasHttpsRecords(url.host)) {
+            val httpProxy = proxyFor(url)
+            val protectedRecords = httpProxy != null && httpProxy.namedDestinations && config.network.httpsRecords.isSecure()
+            if (httpProxy == null || protectedRecords) {
+                // a new network first (section 12, MUST): the decision must not rest on the old network's records; a check
+                // that failed fails the upgrade, as before, unless only the Alt-Svc store is behind (the records were cleared)
+                seen.networkOrThrow()
+                if (httpProxy == null) {
+                    upgradeDns = config.newRequestDns(events.dnsObserver(data))
+                    httpsUpgrade(records, data, callContext, upgradeDns)?.let { return it }
+                } else {
+                    // through the proxy: no A or AAAA lookups of our own (section 3.2), and HTTP/3 is no compatible ALPN
+                    // over a TCP proxy (section 8)
+                    httpsUpgrade(records, data, callContext, null, secure = true)?.let { return it }
+                }
+            }
         }
         // H3Only promises HTTP/3 or a failure, never TCP: through a proxy there is no HTTP/3 (UDP would need CONNECT-UDP,
         // RFC 9298, or SOCKS5 UDP ASSOCIATE, neither supported), so the request fails instead of going over HTTP/1.1
@@ -828,11 +840,34 @@ internal class KuicksilverEngine(
             selected(data, HttpProtocolVersion.HTTP_3_0, ProtocolReason.Proxy, d)
             // the call's transport, as on the direct HTTP/3 path: a failed proxied call says Quic too
             overQuic(d)
-            return try {
-                h3.execute(H3Target(url.host, url.host, url.port, udpProxy = udp), data, callContext)
-            } catch (e: H3NotSent) {
-                throw e.cause ?: e
+
+            suspend fun toOrigin(): HttpResponseData =
+                try {
+                    h3.execute(H3Target(url.host, url.host, url.port, udpProxy = udp), data, callContext)
+                } catch (e: H3NotSent) {
+                    throw e.cause ?: e
+                }
+            // RFC 9460 section 3.2: the proxy takes names (RFC 9298 target_host), so the origin's HTTPS records are used
+            // only from a protected resolver the application configured, their endpoints given to the proxy as their
+            // TargetName and port; otherwise no SVCB resolution ("MUST disable SVCB resolution entirely")
+            if (records != null && hasHttpsRecords(url.host) && config.network.httpsRecords.isSecure()) {
+                return autoWithRecords(
+                    data,
+                    callContext,
+                    data.attributes.contains(WEBSOCKETS_KEY),
+                    seen.networkOrThrow(),
+                    d,
+                    records,
+                    alt = null,
+                    learn = false,
+                    reason = ProtocolReason.Proxy,
+                    tcp = false,
+                    toOrigin = ::toOrigin,
+                    udpProxy = udp,
+                    secure = true,
+                )
             }
+            return toOrigin()
         }
         val proxy = proxyFor(url) // explicit, else the resolver's: a proxy the engine cannot use fails here, never bypassed
         // an IPv6 zone has meaning on this node only (RFC 4007 section 6): a proxy would take the address on its own link, so
@@ -869,8 +904,11 @@ internal class KuicksilverEngine(
             val learn = disabled && proxy == null && config.http3.discovery == Http3Discovery.Auto
             // every mode resolves the origin's HTTPS records over TCP alone too (RFC 9460 section 3: their TCP endpoints; RFC
             // 9848 section 5.3, MUST: no ClientHello before the resolution, and section 5.1: an SVCB-reliant request keeps
-            // ECH); never through a proxy (section 3.2)
-            if (proxy == null && url.protocol.isSecure() && records != null && hasHttpsRecords(url.host)) {
+            // ECH). Through a proxy only when it takes names and the records come from a protected resolver the
+            // application configured (section 3.2: "a separate SVCB resolution procedure with appropriate privacy
+            // properties"); the endpoints then go to the proxy as their TargetName and port, and nothing is looked up here
+            val protectedRecords = proxy != null && proxy.namedDestinations && records != null && config.network.httpsRecords.isSecure()
+            if ((proxy == null || protectedRecords) && url.protocol.isSecure() && records != null && hasHttpsRecords(url.host)) {
                 return autoWithRecords(
                     data,
                     callContext,
@@ -882,6 +920,8 @@ internal class KuicksilverEngine(
                     quic = false,
                     learn = learn,
                     reason = reason,
+                    proxy = proxy,
+                    secure = if (proxy != null) true else config.network.httpsRecords.isSecure(),
                 )
             }
             val r = tcp(data, callContext, reason, d, dns = upgradeDns ?: config.newRequestDns(events.dnsObserver(data)), proxy = proxy)
@@ -1763,7 +1803,11 @@ internal class KuicksilverEngine(
         records: HttpsRecords,
         data: HttpRequestData,
         callContext: CoroutineContext,
-        dns: RequestDns,
+        // the request's resolution, whose origin addresses are looked up meanwhile; null: through a proxy that takes
+        // names, which looks them up itself (RFC 9460 section 3.2): none here, and no HTTP/3 (a TCP proxy)
+        dns: RequestDns?,
+        // the source's protection, read once by the caller for a proxied request
+        secure: Boolean = config.network.httpsRecords.isSecure(),
     ): HttpResponseData? {
         val url = data.url
         val https =
@@ -1773,7 +1817,6 @@ internal class KuicksilverEngine(
                     protocol = io.ktor.http.URLProtocol.HTTPS
                     port = if (url.specifiedPort == 0 || url.specifiedPort == 80) io.ktor.http.DEFAULT_PORT else url.specifiedPort
                 }.build()
-        val secure = config.network.httpsRecords.isSecure()
         // waited for as before an https request: while the origin's addresses resolve and the extra wait after them
         // (section 5.1), all of it for a secure source (section 3.1); an answer that comes later is cached for the next
         // set inside the scope, as it is made: a decision made as the connect timeout fires is the decision (the timeout
@@ -1782,7 +1825,7 @@ internal class KuicksilverEngine(
         var decided: List<Boolean?>? = null
         // section 8: an h3 record is compatible only while HTTP/3 can be used, with HTTP/3 on and the kill switch read (once:
         // the https request after the redirect reads it again, as every https request does)
-        val quic = config.http3.enabled && http3Allowed()
+        val quic = dns != null && config.http3.enabled && http3Allowed()
         // the call's own connect timeout (HttpTimeout's, else the engine's), as for the https request's resolution
         val connectTimeout = data.baseConnectTimeoutMillis(config).milliseconds
         withTimeoutOrNull(connectTimeout) {
@@ -1796,7 +1839,13 @@ internal class KuicksilverEngine(
                             echFromRecords,
                         )
                     }
-                val addresses = records.background { lookupQuietly(dns, url.host, url.port, connectTimeout) }
+                // none through a proxy that takes names (a Job that never ends: the records alone decide)
+                val addresses: kotlinx.coroutines.Job =
+                    if (dns != null) {
+                        records.background { lookupQuietly(dns, url.host, url.port, connectTimeout) }
+                    } else {
+                        kotlinx.coroutines.Job()
+                    }
                 select {
                     query.onJoin {}
                     addresses.onJoin {}
@@ -1885,7 +1934,15 @@ internal class KuicksilverEngine(
         tcp: Boolean = true,
         // the non-SVCB connection to the origin of a mode that has its own (Preferred, the hints, H3Only); null: over TCP
         toOrigin: (suspend () -> HttpResponseData)? = null,
+        // a TCP proxy that takes names (RFC 9460 section 3.2): every TCP connection goes through it, to the endpoint's
+        // TargetName and port (RequestDns.tunnelTo), and no A or AAAA lookup is made here
+        proxy: ResolvedProxy? = null,
+        // a CONNECT-UDP proxy: every QUIC connection goes through it, to the endpoint's TargetName and port
+        udpProxy: ConnectUdpProxy? = null,
+        // the source's protection, read once per request (a proxied request only gets here when it is protected)
+        secure: Boolean = config.network.httpsRecords.isSecure(),
     ): HttpResponseData {
+        val viaProxy = proxy != null || udpProxy != null
         val url = data.url
         // the records phase, the resolution and every attempt below, has twice the connect timeout, and each attempt at most
         // one, all its setups included; the origin after it gets one of its own (RFC 9460 section 3: the non-SVCB
@@ -1895,11 +1952,14 @@ internal class KuicksilverEngine(
         var outOfTime = false
         val dns = config.newRequestDns(events.dnsObserver(data))
         val supported = supportedAlpn(webSocket, quic = quic, tcp = tcp)
-        val secure = config.network.httpsRecords.isSecure()
         val altAuthority = alt?.let { (it.host ?: url.host) to it.port }
-        val (origin, altResolution) = awaitResolutions(records, url, dns, supported, secure, altAuthority, phase, echFromRecords)
-        // the addresses the answers carried for endpoint names: no follow-up query for them (section 5)
-        for (r in listOf(origin, altResolution)) (r as? HttpsResolution.Endpoints)?.addresses?.forEach { (h, a) -> dns.seed(h, a) }
+        val (origin, altResolution) =
+            awaitResolutions(records, url, dns, supported, secure, altAuthority, phase, echFromRecords, ownLookups = !viaProxy)
+        // the addresses the answers carried for endpoint names: no follow-up query for them (section 5); through a proxy
+        // none is used, the proxy looks the TargetName up (section 3.2)
+        if (!viaProxy) {
+            for (r in listOf(origin, altResolution)) (r as? HttpsResolution.Endpoints)?.addresses?.forEach { (h, a) -> dns.seed(h, a) }
+        }
         if (origin is HttpsResolution.Failed && secure) {
             // section 3.1: "the client SHOULD abandon its attempt to reach the service, even if the client is SVCB-optional"
             throw kotlinx.io.IOException(
@@ -1983,12 +2043,13 @@ internal class KuicksilverEngine(
                 when {
                     tcpKey == null || tcpKey in triedTcp || !tcp -> null
                     a.tcpToOrigin -> dns
+                    proxy != null -> dns.tunnelTo(a.tcp!!.host, a.tcp.port, echOf(a.tcp))
                     else -> dns.connectTo(a.tcp!!.host, a.tcp.port, echOf(a.tcp))
                 }
             val h3t =
                 a.h3
                     ?.takeIf { altKey(it.host, it.port) !in triedQuic }
-                    ?.let { H3Target(url.host, it.host, it.port, echOf(it)) }
+                    ?.let { H3Target(url.host, it.host, it.port, echOf(it), udpProxy = udpProxy) }
                     // a WebSocket takes HTTP/3 only where SETTINGS allow Extended CONNECT (RFC 9220): with a TCP side it
                     // goes there unless a pooled connection allows it already; with none, the QUIC connection is opened
                     // to learn it (h3Alone)
@@ -2014,7 +2075,7 @@ internal class KuicksilverEngine(
             try {
                 val r =
                     try {
-                        attempt(a, h3t, tcpDns, data, callContext, network, d, dns, webSocket, altAuthority)
+                        attempt(a, h3t, tcpDns, data, callContext, network, d, dns, webSocket, altAuthority, proxy)
                     } catch (e: io.ktor.client.network.sockets.ConnectTimeoutException) {
                         throw prefaceMissed(data, d, e) ?: e
                     } catch (e: io.kuicksilver.http2.runtime.Http2Exception) {
@@ -2091,6 +2152,7 @@ internal class KuicksilverEngine(
                 },
                 d,
                 dns = dns,
+                proxy = proxy,
             ) { if (misdirected && d.fallback != FallbackReason.H2Refused) d.fallback = FallbackReason.MisdirectedRequest }
         markFailedAlone()
         if (learn) learnAltSvc(url, r, verifiedTls = true)
@@ -2215,6 +2277,8 @@ internal class KuicksilverEngine(
         dns: RequestDns,
         webSocket: Boolean,
         altAuthority: Pair<String, Int>?,
+        // a TCP proxy that takes names: the TCP side goes through it (tcpDns: RequestDns.tunnelTo)
+        proxy: ResolvedProxy? = null,
     ): HttpResponseData {
         // Alt-Used names the alt-authority of the Alt-Svc entry (RFC 7838 section 5), not an HTTPS record's TargetName
         val extra =
@@ -2243,8 +2307,16 @@ internal class KuicksilverEngine(
             }
 
             else -> {
-                val opened = openOrUnreachable(data, tcpDns!!)
-                tcp(data, callContext, if (webSocket) ProtocolReason.WebSocket else ProtocolReason.HttpsRecord, d, opened, tcpDns)
+                val opened = openOrUnreachable(data, tcpDns!!, proxy)
+                tcp(
+                    data,
+                    callContext,
+                    if (webSocket) ProtocolReason.WebSocket else ProtocolReason.HttpsRecord,
+                    d,
+                    opened,
+                    tcpDns,
+                    proxy = proxy,
+                )
             }
         }
     }
@@ -2261,9 +2333,10 @@ internal class KuicksilverEngine(
     private suspend fun openOrUnreachable(
         data: HttpRequestData,
         dns: RequestDns,
+        proxy: ResolvedProxy? = null,
     ): H1Pool.Opened =
         try {
-            h1.open(data, dns)
+            h1.open(data, dns, proxy)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -2460,12 +2533,19 @@ internal class KuicksilverEngine(
         // the client offers ECH from the records (RFC 9848): their `ech` is kept, and no ClientHello goes out before the
         // resolution completed (section 5.3, MUST), within the connect timeout
         ech: Boolean = false,
+        // false through a proxy that takes names: no A or AAAA lookup of the origin or a TargetName here (RFC 9460
+        // section 3.2: the proxy "will perform any required A and AAAA lookups")
+        ownLookups: Boolean = true,
     ): Pair<HttpsResolution, HttpsResolution> {
         // section 5: "clients SHOULD issue speculative A and/or AAAA queries in parallel with each SVCB query, based on a
         // predicted value of TargetName": an alias target, looked up into the request's resolution
-        val prefetch: (String) -> Unit = { name -> records.background { lookupQuietly(dns, name, url.port, phase.forWait()) } }
-        // the origin's addresses, for the TCP side: in the background, so records that are in do not wait for them
-        val addresses = records.background { lookupQuietly(dns, url.host, url.port, phase.forWait()) }
+        val prefetch: (String) -> Unit = { name ->
+            if (ownLookups) records.background { lookupQuietly(dns, name, url.port, phase.forWait()) }
+        }
+        // the origin's addresses, for the TCP side: in the background, so records that are in do not wait for them; none
+        // through a proxy (a Job that never ends: the records alone decide)
+        val addresses: kotlinx.coroutines.Job =
+            if (ownLookups) records.background { lookupQuietly(dns, url.host, url.port, phase.forWait()) } else kotlinx.coroutines.Job()
         val originProgress = AliasProgress()
         val altProgress = AliasProgress()
 

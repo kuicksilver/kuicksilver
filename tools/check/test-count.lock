@@ -1802,6 +1802,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientConnectB
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientConnectBudgetTest.negative_aLateJoinerWithTheSameCtSetsUpNothing
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientConnectBudgetTest.negative_aSessionThatWaitsForACappedExtraSetupGetsItsFailure
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientConnectBudgetTest.negative_aSessionsNewMainConnectionGetsWhatItsDeadlineLeft
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientConnectUdpProxyTest.aProtectedResolversRecordsSendTheTargetNameToTheProxy
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientConnectUdpProxyTest.aUrlTheProxyDoesNotApplyToGoesDirectly
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientConnectUdpProxyTest.credentialsGoToTheProxy
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientConnectUdpProxyTest.http3ThroughTheProxy
@@ -2332,6 +2333,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsUpg
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsUpgradeTest.noRecordsKeepsHttp
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsUpgradeTest.postSeesThe307WithKtorsDefaultRedirectRules
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsUpgradeTest.proxiedRequestsAreNotLookedUp
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsUpgradeTest.proxiedRequestsOverAProtectedResolverAreUpgraded
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsUpgradeTest.withoutFollowingRedirectsTheCallerSeesThe307
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientKillSwitchTest.closeDuringSetupKeepsTheConnectionForItsRequest
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientKillSwitchTest.closeHttp3ConnectionsDrainsWebTransportSessions
