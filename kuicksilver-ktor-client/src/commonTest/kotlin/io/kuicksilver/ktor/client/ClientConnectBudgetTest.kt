@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.kuicksilver.ktor.client
 
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.timeout
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.get
 import io.ktor.client.request.url
@@ -305,6 +307,65 @@ class ClientConnectBudgetTest {
                         assertTrue(x?.isSetupTimeout() == true, "the second call's own dial timed out: $x")
                         assertTrue(took < 1300.milliseconds, "the second call took $took, past its own 1 s")
                         assertEquals(2, accepts.load(), "the abandoned dial, then the second call's own")
+                    }
+                }
+            }
+        }
+
+    /**
+     * rv-plat15 MAJOR-1: the dialer's own call ends from outside the pool, while a second call waits for its dial: by the
+     * application's withTimeout (whose TimeoutCancellationException reaches the dialer as it is), by HttpTimeout's request
+     * timeout, or by cancel(). Each abandons the dial: the second call dials its own and fails at its own connect timeout,
+     * about 1 s after it started, not as the dial's failure 200 ms in.
+     */
+    @Test fun negative_aCallWaitingForAnHttp2DialItsCallerAbandonedDialsItsOwn() =
+        clientTest(60.seconds) {
+            for (variant in listOf("withTimeout", "requestTimeout", "cancel")) {
+                silentTlsServer { port, accepts ->
+                    testClient(null, engine = {
+                        resolverForTest = { _, p -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), p)) }
+                        connectTimeout = 1.seconds
+                    }) { install(HttpTimeout) }.use { c ->
+                        coroutineScope {
+                            val url = "https://server.test:$port/"
+                            val first =
+                                async {
+                                    runCatching {
+                                        when (variant) {
+                                            "withTimeout" -> {
+                                                withTimeout(300.milliseconds) { c.get(url).bodyAsText() }
+                                            }
+
+                                            "requestTimeout" -> {
+                                                c
+                                                    .get(url) {
+                                                        timeout { requestTimeoutMillis = 300 }
+                                                    }.bodyAsText()
+                                            }
+
+                                            else -> {
+                                                c.get(url).bodyAsText()
+                                            }
+                                        }
+                                    }
+                                }
+                            if (variant == "cancel") {
+                                launch {
+                                    delay(300.milliseconds)
+                                    first.cancel()
+                                }
+                            }
+                            delay(100.milliseconds)
+                            val joined = TimeSource.Monotonic.markNow()
+                            val x = runCatching { c.get(url).bodyAsText() }.exceptionOrNull()
+                            val took = joined.elapsedNow()
+                            first.join()
+                            assertTrue(x?.isSetupTimeout() == true, "[$variant] the second call's own dial timed out: $x")
+                            assertTrue("connect_timeout=1000 ms" in x.message.orEmpty(), "[$variant] its own ct: ${x.message}")
+                            assertTrue(took > 700.milliseconds, "[$variant] not the abandoned dial's failure: $took")
+                            assertTrue(took < 1500.milliseconds, "[$variant] within its own 1 s: $took")
+                            assertEquals(2, accepts.load(), "[$variant] the abandoned dial, then the second call's own")
+                        }
                     }
                 }
             }

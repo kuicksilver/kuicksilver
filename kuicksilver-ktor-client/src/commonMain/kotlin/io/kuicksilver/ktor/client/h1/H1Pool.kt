@@ -1224,6 +1224,9 @@ internal class H1Pool(
         try {
             val budget = (data.connectTimeoutMillis(config) - resolvedMillis).coerceAtLeast(1)
             obtainBudgetForTest?.invoke(budget)
+            // the request's own job, outside its budget's timer: a TimeoutCancellationException that leaves it active is
+            // that budget's, one of an enclosing withTimeout (the application's) cancelled the request too
+            val caller = currentCoroutineContext()[Job]
             withTimeout(budget) {
                 run attempt@{
                     // RFC 8441: a WebSocket on an HTTP/2 connection there already, when its server allows Extended CONNECT
@@ -1338,15 +1341,17 @@ internal class H1Pool(
                                     }
                                 } catch (e: Throwable) {
                                     pool.releasePermit(key)
-                                    // the dial's own timeout (this request's budget) is a failure the waiting requests take; a
-                                    // cancellation of this request abandons the dial, and the next one dials
+                                    // the dial's own timeout (this request's budget, which leaves the request active) is a
+                                    // failure the waiting requests take; a cancellation of this request, an enclosing
+                                    // withTimeout's included, abandons the dial, and the next one dials (as H3Pool's
+                                    // SetupAbandoned)
                                     if (dialer) {
                                         h2.endDial(
                                             key,
                                             null,
                                             e.takeIf {
                                                 it !is CancellationException ||
-                                                    it is TimeoutCancellationException
+                                                    (it is TimeoutCancellationException && caller?.isActive != false)
                                             },
                                         )
                                     }
