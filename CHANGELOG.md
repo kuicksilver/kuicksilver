@@ -656,6 +656,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor client: with `network { httpsRecords }` and no HTTPS endpoint, a 421 from a cached Alt-Svc alternative now sends
   the request to the origin over TCP (RFC 7838 section 6); it failed with "no endpoint of the HTTPS records could be
   reached".
+- Ktor client: a WebTransport session no longer sends its CONNECT again on another connection once it may have gone
+  out (a connection that ended after its HEADERS, such as a server that crashed on it): CONNECT is not idempotent (RFC
+  9110 section 9.2.2). It still moves to another connection when the one it joined ended before the CONNECT went out;
+  HTTP/3's `webTransport` then throws `RequestNotProcessed` with `neverSent`.
 - Ktor client: a call that finds another call's HTTP/3 setup under way (the pool's connection, or a WebTransport
   session's extra connection) never starts a second setup while that one is alive. It waits for the setup's result no
   longer than its own connect budget and then fails as its own connect timeout, naming the ct it was given; the setup's

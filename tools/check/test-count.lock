@@ -2643,6 +2643,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebTrans
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebTransportTest.closingTheSessionReturnsTheConnectionToThePool
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebTransportTest.connectionLossEndsEverySession
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebTransportTest.echoAgainstKuicksilverServer
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebTransportTest.negative_aConnectThatMayHaveGoneOutIsNotSentAgain
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebTransportTest.negative_aConnectionClosingAsASessionJoinsIsPassedOver
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebTransportTest.negative_aRefusalWithoutOurSessionsOpensNoFurtherConnection
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebTransportTest.negative_aStoreThatIsBehindFailsNoSession

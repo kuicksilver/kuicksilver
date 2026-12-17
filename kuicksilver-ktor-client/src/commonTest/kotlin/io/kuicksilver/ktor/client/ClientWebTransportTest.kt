@@ -419,6 +419,58 @@ class ClientWebTransportTest {
             }
         }
 
+    /**
+     * rv-plat13 MAJOR-3: a server that takes the CONNECT and then ends the connection (H3_INTERNAL_ERROR) may have acted
+     * on the session. CONNECT is not idempotent (RFC 9110 section 9.2.2): it is not sent again on another connection,
+     * and the session fails.
+     */
+    @Test fun negative_aConnectThatMayHaveGoneOutIsNotSentAgain() =
+        h3Test {
+            val ep =
+                Http3Endpoint.bind(
+                    InetSocketAddress("127.0.0.1", 0),
+                    QuicEndpointConfig
+                        .Builder()
+                        .apply {
+                            this.server =
+                                QuicServerConfig
+                                    .Builder(
+                                        tlsConfig(TlsRole.Server) {
+                                            alpn = listOf(Http3Endpoint.H3)
+                                            identity = TlsIdentity.fromDer(listOf(TestCerts.server), TestCerts.serverKey.copyOf())
+                                        },
+                                    ).build()
+                        }.build(),
+                    http3Settings {
+                        enableConnectProtocol = true
+                        webTransport { enabled = true }
+                    },
+                )
+            val connects = kotlinx.coroutines.flow.MutableStateFlow(0)
+            val serving = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default + kotlinx.coroutines.SupervisorJob())
+            serving.launch {
+                while (true) {
+                    val c = ep.accept()
+                    launch {
+                        runCatching {
+                            c.acceptRequest()
+                            connects.value++
+                            c.close(io.kuicksilver.http3.Http3ErrorCode.INTERNAL_ERROR, "crash")
+                        }
+                    }
+                }
+            }
+            try {
+                testClient(Http3Discovery.H3Only).use { client ->
+                    assertTrue(runCatching { client.webTransport("https://127.0.0.1:${ep.localAddress.port}/wt") }.isFailure)
+                    assertEquals(1, connects.value, "the CONNECT went out once")
+                }
+            } finally {
+                serving.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+                ep.close()
+            }
+        }
+
     /** Section 5.1: without flow control on the server a connection carries one session; the second gets its own. */
     @Test fun negative_withoutFlowControlEachSessionGetsAConnection() =
         h3Test {

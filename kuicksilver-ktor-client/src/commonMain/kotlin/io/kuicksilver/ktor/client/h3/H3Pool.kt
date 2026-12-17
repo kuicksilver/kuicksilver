@@ -1197,6 +1197,12 @@ internal class H3Pool(
                                 )
                             }
 
+                            // it had ended when the CONNECT was due (below)
+                            c.ended() && x is Http3Exception.RequestNotProcessed && x.neverSent && ++lost <= 2 -> {
+                                passed += e
+                                continue
+                            }
+
                             x is Http3Exception.RequestNotProcessed -> {
                                 // the server refused it unprocessed (its session limit) or sent GOAWAY: another connection.
                                 // A refusal while none of our sessions is on the connection is no session limit (its rate,
@@ -1208,8 +1214,13 @@ internal class H3Pool(
                                 continue
                             }
 
-                            // the connection ended as the session joined it (its last user had just left it): another one
-                            (c.ended() || x is io.kuicksilver.quic.QuicException.ConnectionLost) && ++lost <= 2 -> {
+                            // the connection ended as the session joined it (its last user had just left it), before the
+                            // CONNECT went out: it had ended when the CONNECT was due (RequestNotProcessed.neverSent), or
+                            // before the server's SETTINGS came, which the CONNECT waits for. Another one. Once its HEADERS
+                            // may have gone out it is never sent again: CONNECT is not idempotent and the server may have
+                            // acted on the session (RFC 9110 section 9.2.2; rv-plat13 MAJOR-3)
+                            (c.ended() || x is io.kuicksilver.quic.QuicException.ConnectionLost) &&
+                                c.peerSettings.value == null && ++lost <= 2 -> {
                                 passed += e
                                 continue
                             }
