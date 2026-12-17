@@ -61,6 +61,7 @@ import io.kuicksilver.ktor.client.WebSocketLifetime
 import io.kuicksilver.ktor.client.WebSocketLifetimeKey
 import io.kuicksilver.ktor.client.baseConnectTimeoutMillis
 import io.kuicksilver.ktor.client.bodySocketTimeoutMillis
+import io.kuicksilver.ktor.client.budgetCapped
 import io.kuicksilver.ktor.client.checkCoalescing
 import io.kuicksilver.ktor.client.coalescingRetired
 import io.kuicksilver.ktor.client.connectTimeoutException
@@ -2104,9 +2105,6 @@ internal class H3Pool(
     /** Test hook: runs once a setup's race made its connection, still inside the connect timeout. */
     internal var setupMadeForTest: (suspend () -> Unit)? = null
 
-    /** A setup whose race made no connection within the connect timeout. */
-    private class SetupTimedOut : Exception("no QUIC connection within the connect timeout")
-
     /** Test hook: requests sent in 0-RTT on a connection whose ECH was rejected, and sent again ([execute]). */
     @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
     internal val echEarlyRetriesForTest = kotlin.concurrent.atomics.AtomicInt(0)
@@ -2195,7 +2193,9 @@ internal class H3Pool(
                         }
                     setupMadeForTest?.invoke()
                 }
-                val c = made ?: throw SetupTimedOut()
+                val c =
+                    made ?: throw io.kuicksilver.ktor.client
+                        .SetupTimedOut(data.budgetCapped())
                 e.connectedTo = addressOfWinner(c, attempts.load())
                 e.idleSince.store(clock())
                 // RFC 9114 section 3.3: a setup of the same origin to the same address that finished meanwhile (both ran
@@ -2224,7 +2224,7 @@ internal class H3Pool(
                     followPreferredAddress(e, c)
                 }
             } catch (
-                x: SetupTimedOut,
+                x: io.kuicksilver.ktor.client.SetupTimedOut,
             ) {
                 val timeout = setupTimeout(t, data, x, failures)
                 // the attempts the timeout cancelled, with how far each got (none started: one report without an address)
@@ -2285,10 +2285,15 @@ internal class H3Pool(
     ): C =
         try {
             withTimeoutOrNull((-deadline.elapsedNow()).coerceAtLeast(kotlin.time.Duration.ZERO)) { d.await() }
-                ?: throw data.connectTimeoutException(config, null)
         } catch (x: SetupAbandoned) {
             throw JoinAbandoned(x, deadline)
-        }
+        } catch (x: CancellationException) {
+            throw x
+        } catch (x: Throwable) {
+            // the setup's failure is the joiner's; its timeout as the joiner's own, naming the joiner's value (never another
+            // call's, namedConnectTimeoutMillis), the opener's in its cause with its cap (ranUnderCap: no broken mark)
+            throw if (x.isSetupTimeout()) data.connectTimeoutException(config, x) else x
+        } ?: throw data.connectTimeoutException(config, null)
 
     /** The setup a call joined was abandoned by its opener: the call sets up its own by [deadline] ([joinSetup]). */
     private class JoinAbandoned(
@@ -2746,7 +2751,7 @@ internal class H3Pool(
     private fun setupTimeout(
         t: H3Target,
         data: HttpRequestData,
-        x: SetupTimedOut,
+        x: io.kuicksilver.ktor.client.SetupTimedOut,
         failures: SetupFailures,
     ): Throwable {
         val named = data.namedConnectTimeoutMillis(config)

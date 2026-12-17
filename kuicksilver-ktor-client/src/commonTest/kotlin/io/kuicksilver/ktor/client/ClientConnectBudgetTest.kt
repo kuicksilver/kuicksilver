@@ -95,7 +95,9 @@ class ClientConnectBudgetTest {
     /**
      * The joiner rule: call A opens a setup under a budget capped at 300 ms (an endpoint's attempt late in its records
      * phase), and call B, with its own 3 s, joins it. The handshake takes longer than 300 ms (a 200 ms round trip), so
-     * A's setup times out. That failure is B's too: B does not set up one of its own.
+     * A's setup times out. That failure is B's too: B does not set up one of its own. It is B's as B's own timeout
+     * (rv-plat14 MINOR-1): it names B's 3 s, never A's 300 ms, with A's in its cause, and it still ran under A's cap, so
+     * it marks nothing broken (timedOutUnderCap, which h3Alone and the race's settlement read).
      */
     @Test fun negative_aCallThatJoinsACappedSetupGetsItsFailure() {
         if (!quicServerExpected) return skipTest("no QUIC server is declared for this platform (quicServerExpected)")
@@ -123,11 +125,23 @@ class ClientConnectBudgetTest {
                     coroutineScope {
                         val first = async { runCatching { engine.h3.connection(t, a) } }
                         withTimeout(10.seconds) { started.await() }
-                        val second = async { runCatching { engine.h3.connection(t, request()) } }
+                        val b = request()
+                        val second = async { runCatching { engine.h3.connection(t, b) } }
                         val ra = first.await()
                         val rb = second.await()
                         assertTrue(ra.exceptionOrNull()?.isSetupTimeout() == true, "A's capped setup timed out: $ra")
-                        assertTrue(rb.exceptionOrNull()?.isSetupTimeout() == true, "B got A's failure: $rb")
+                        val xb = rb.exceptionOrNull()
+                        assertTrue(xb?.isSetupTimeout() == true, "B got A's failure: $rb")
+                        assertTrue("connect_timeout=3000 ms" in xb.message.orEmpty(), "B's timeout names B's ct: ${xb.message}")
+                        assertTrue(xb.cause === ra.exceptionOrNull(), "A's timeout is in B's cause")
+                        assertTrue(b.timedOutUnderCap(xb), "B's timeout ran under A's cap: no broken mark")
+                        assertTrue(
+                            !request().timedOutUnderCap(
+                                io.ktor.client.network.sockets
+                                    .ConnectTimeoutException("x", null),
+                            ),
+                            "an uncapped timeout",
+                        )
                     }
                     assertEquals(1, setups.load(), "B set up a connection of its own")
                 }

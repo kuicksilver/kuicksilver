@@ -1618,7 +1618,7 @@ internal class KuicksilverEngine(
                             )
                             null
                         } else if (outcome !is CancellationException && !isTransientRefusal(outcome) && !resumptionOnly(outcome) &&
-                            !(capped && outcome.isSetupTimeout())
+                            !timeoutUnderCap(outcome, capped)
                         ) {
                             // a refusal (CONNECTION_REFUSED) is no failure of the alternative: the next call tries it again
                             val reason = classifyH3Failure(outcome) ?: FallbackReason.Other

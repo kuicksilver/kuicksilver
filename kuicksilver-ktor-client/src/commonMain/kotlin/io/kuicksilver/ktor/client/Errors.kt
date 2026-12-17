@@ -203,8 +203,30 @@ internal fun Throwable.isSetupTimeout(): Boolean =
             (it is io.kuicksilver.quic.QuicException.ConnectionLost.Timeout && it.kind == io.kuicksilver.quic.TimeoutKind.Handshake)
     }
 
-/** Whether [failure] ran under a capped budget ([budgetCapped]) and is only its timeout ([isSetupTimeout]): no broken mark. */
-internal fun HttpRequestData.timedOutUnderCap(failure: Throwable): Boolean = budgetCapped() && failure.isSetupTimeout()
+/**
+ * A setup whose race made no connection within its budget; [capped]: that budget was capped ([ConnectBudget.capped]). It
+ * is the cause of the setup's connect timeout, so the cap goes with the failure to every call that takes it (a joiner
+ * of the setup, rv-plat14 MINOR-1): [ranUnderCap].
+ */
+internal class SetupTimedOut(
+    val capped: Boolean,
+) : Exception("no QUIC connection within the connect timeout")
+
+/** Whether this failure is a setup timeout that ran under a capped budget, its own call's or another's it joined. */
+internal fun Throwable.ranUnderCap(): Boolean = generateSequence(this) { it.cause }.take(16).any { it is SetupTimedOut && it.capped }
+
+/**
+ * Whether [failure] is only a timeout ([isSetupTimeout]) under a capped budget, [capped] (the call's own) or the one of a
+ * setup it joined ([ranUnderCap]): it says nothing about the endpoint, which is not marked broken for it. The one rule of
+ * h3Alone's and the race's marks.
+ */
+internal fun timeoutUnderCap(
+    failure: Throwable,
+    capped: Boolean,
+): Boolean = failure.isSetupTimeout() && (capped || failure.ranUnderCap())
+
+/** Whether [failure] ran under a capped budget ([budgetCapped], or a joined setup's) and is only its timeout: no broken mark. */
+internal fun HttpRequestData.timedOutUnderCap(failure: Throwable): Boolean = timeoutUnderCap(failure, budgetCapped())
 
 /**
  * Ktor's `ConnectTimeoutException` for [this] request, naming [millis], the connect timeout the engine applied

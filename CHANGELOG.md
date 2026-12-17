@@ -688,6 +688,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   up one of its own, within what its own budget has left. Before, a joiner of a timed-out setup started a second setup
   with a full connect timeout (a call to a dead origin took up to about 2 x ct, and the dead address got two setups),
   a joiner of an abandoned one started it with a full ct, and a capped joiner waited until the opener's setup ended.
+- Ktor client: a call that takes the timeout of a setup it joined now gets it as its own connect timeout, naming its own
+  ct (the setup's in the cause), and a setup whose budget was capped (an HTTPS record endpoint's attempt late in its
+  phase) passes the cap on with its failure: the joiner marks the alternative broken no more than the opener would.
+  Before, the joiner's message named the other call's budget, and an uncapped joiner marked the endpoint broken.
 - Ktor client: the same rule over TCP: a request waiting for another request's HTTP/2 dial to the route (one at a time,
   RFC 9113 section 9.1) takes that dial's failure, a timeout as its own connect timeout naming its own ct, and dials
   itself only when the dialer was cancelled, within what its own budget has left. Before, each waiting request dialled
