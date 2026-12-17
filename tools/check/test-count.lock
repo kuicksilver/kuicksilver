@@ -7805,6 +7805,8 @@ kuicksilver-tls/src/commonTest	io.kuicksilver.tls.RevocationTest.verifiersIssuer
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.RfcVectorsTest.rfc9001AppendixA
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.RfcVectorsTest.rfc9369AppendixA
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.RfcVectorsTest.unknownVersionRejected
+kuicksilver-tls/src/commonTest	io.kuicksilver.tls.SessionCacheTest.aParkedSetNeverRestoredIsReleasedWithItsCache
+kuicksilver-tls/src/commonTest	io.kuicksilver.tls.SessionCacheTest.aRestoredSetKeepsEachKindsCount
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.SessionCacheTest.cachesAreIndependent
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.SessionCacheTest.capEvictsOldestAndFreesNative
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.SessionCacheTest.clientTicketIsSingleUse

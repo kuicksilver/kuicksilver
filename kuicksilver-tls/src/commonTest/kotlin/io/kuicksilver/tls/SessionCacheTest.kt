@@ -61,6 +61,42 @@ class SessionCacheTest {
             a.clear()
         }
 
+    /**
+     * rv-plat15 n-2: restoreForTest puts each parked ticket back under the count its kind keeps, six a TCP origin and
+     * quicTicketsKeptForTest a QUIC one, and restores a set once. Before, every ticket went back under the QUIC count, so a
+     * TCP origin's six became one.
+     */
+    @Test fun aRestoredSetKeepsEachKindsCount(): Unit =
+        runBlocking {
+            val cache = SessionCache()
+            val tcp = (0 until SessionCache.TICKETS_PER_ORIGIN).map { SessionCache.Entry(0L, emptyList(), emptyList()) }
+            tcp.forEach { cache.put("tcp-origin", it) }
+            cache.put("quic|h3|server.test|x", SessionCache.Entry(0L, emptyList(), emptyList()), keep = 1)
+            val parked = cache.parkForTest()
+            assertEquals(0, cache.size())
+            cache.restoreForTest(parked)
+            assertEquals(SessionCache.TICKETS_PER_ORIGIN + 1, cache.size(), "the TCP origin's six and the QUIC origin's one")
+            assertTrue(tcp.none { it.closed }, "no TCP ticket was dropped")
+            cache.restoreForTest(parked)
+            assertEquals(SessionCache.TICKETS_PER_ORIGIN + 1, cache.size(), "a set is restored once")
+            assertTrue(tcp.none { it.closed }, "a second restore puts nothing back, nor frees what the first one did")
+            cache.close()
+        }
+
+    /** rv-plat15 n-2: a parked set that is never restored is released when its cache closes, its native sessions freed. */
+    @Test fun aParkedSetNeverRestoredIsReleasedWithItsCache(): Unit =
+        runBlocking {
+            val cache = SessionCache()
+            val e = SessionCache.Entry(0L, emptyList(), emptyList())
+            cache.put("quic|h3|server.test|x", e, keep = 1)
+            val parked = cache.parkForTest()
+            assertTrue(!e.closed, "parked, not released")
+            cache.close()
+            assertTrue(e.closed, "released with the cache")
+            cache.restoreForTest(parked)
+            assertEquals(0, cache.size(), "nothing comes back into a closed cache")
+        }
+
     @Test fun expiredEntriesPurgedOnPut(): Unit =
         runBlocking {
             val old = nowSeconds() - 8L * 24 * 3600

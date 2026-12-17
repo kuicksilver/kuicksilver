@@ -776,6 +776,8 @@ io.kuicksilver.tls.SessionCache.parkForTest | java.util.Iterator.hasNext | 2
 io.kuicksilver.tls.SessionCache.parkForTest | java.util.Iterator.next | 2
 io.kuicksilver.tls.SessionCache.parkForTest | java.util.Map$Entry.getKey | 1
 io.kuicksilver.tls.SessionCache.parkForTest | java.util.Map$Entry.getValue | 1
+io.kuicksilver.tls.SessionCache.restoreForTest | java.util.Iterator.hasNext | 1
+io.kuicksilver.tls.SessionCache.restoreForTest | java.util.Iterator.next | 1
 io.kuicksilver.tls.TlsConnection.drainToTransport | io.ktor.utils.io.ByteWriteChannel.getWriteBuffer | 1
 io.kuicksilver.tls.TlsConnection.drainToTransport | kotlinx.coroutines.sync.Mutex.lock | 1
 io.kuicksilver.tls.TlsConnection.drainToTransport | kotlinx.coroutines.sync.Mutex.unlock | 1
