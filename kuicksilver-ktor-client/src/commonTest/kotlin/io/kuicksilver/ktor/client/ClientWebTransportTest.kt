@@ -367,6 +367,37 @@ class ClientWebTransportTest {
         }
 
     /**
+     * Connections that end before the session's CONNECT goes out (RequestNotProcessed.neverSent) have a bound of their own,
+     * two, past which they count with the server's refusals (three): three of them in a row still leave the session a fourth
+     * connection, as no server refused anything (rv-plat13 MAJOR-3).
+     */
+    @Test fun negative_connectionsEndedBeforeTheConnectDoNotSpendTheRefusalBudget() =
+        h3Test {
+            val (server, port) =
+                testServer(
+                    configure = { http3 { webTransport { enabled = true } } },
+                ) { routing { webTransport("/wt") { echo(it) } } }
+            try {
+                testClient(Http3Discovery.Auto).use { client ->
+                    val engine = client.engine as KuicksilverEngine
+                    var ended = 0
+                    engine.h3.webTransportStepForTest = { step ->
+                        if (step == "connection" && ended < 3) {
+                            ended++
+                            for (c in engine.h3.connectionsForTest()) c.close()
+                        }
+                    }
+                    val s = client.webTransport("https://127.0.0.1:$port/wt")
+                    assertEquals("ok", roundTrip(s, "ok"))
+                    assertEquals(3, ended)
+                    s.close()
+                }
+            } finally {
+                server.stopSuspend(100, 1000)
+            }
+        }
+
+    /**
      * A refusal on a connection that carries none of our sessions is no session limit (a server's rate, section 5.2):
      * the caller gets it, and no further connection is opened to get round it.
      */

@@ -2655,6 +2655,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebTrans
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebTransportTest.negative_aStoreThatIsBehindFailsNoSession
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebTransportTest.negative_aWebTransportSessionTakesTheHostAndTheNetworkAsARequestDoes
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebTransportTest.negative_afterCloseFails
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebTransportTest.negative_connectionsEndedBeforeTheConnectDoNotSpendTheRefusalBudget
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebTransportTest.negative_h1OnlyRefused
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebTransportTest.negative_nonKuicksilverEngineFails
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebTransportTest.negative_plainHttpRefused
