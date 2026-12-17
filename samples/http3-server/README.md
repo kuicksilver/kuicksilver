@@ -51,7 +51,16 @@ curl --cacert $CA --http3-only https://localhost:8443/        # HTTP/3 or nothin
 curl --cacert $CA --http1.1 https://localhost:8443/           # an old client: HTTP/1.1 on the same port
 ```
 
-`Hello over HTTP/3 from ::1` (or `127.0.0.1`) is the answer to look for. A browser goes the same way, HTTP/2 first and
+`Hello over HTTP/3 from ::1` (or `127.0.0.1`) is the answer to look for. The curl that ships with macOS has no HTTP/3;
+[`kq`](../kq-cli/README.md) (the curl-like sample on the Kuicksilver client, built with `./gradlew -p samples/kq-cli linkReleaseExecutableMacosArm64`) does it instead:
+
+```sh
+samples/kq-cli/build/bin/macosArm64/releaseExecutable/kq.kexe get -v --http3-only --cacert $CA https://localhost:8443/
+samples/kq-cli/build/bin/macosArm64/releaseExecutable/kq.kexe get -v --repeat 3 --cacert $CA https://localhost:8443/   # HTTP/2, then HTTP/3 after Alt-Svc
+```
+
+If something else holds port 8443, `PORT=9443 ./gradlew -p samples/http3-server run` moves both TCP and UDP (and
+`Alt-Svc`) to that port. A browser goes the same way, HTTP/2 first and
 HTTP/3 from a later request, once it trusts the certificate (with the development CA: import `ca.pem`, or start it
 with a flag that accepts it; do not do either with a CA you did not make yourself).
 

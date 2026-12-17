@@ -40,6 +40,21 @@ Run it by hand (two terminals):
 ./gradlew -p samples/realtime-telemetry jvmRun --args="client 127.0.0.1 4433 probe-1"
 ```
 
+The client plays one session: `HELLO`, 50 readings as datagrams, 1 MiB of media on a unidirectional stream, a switch to
+a second socket, one more reading, `BYE`. It prints
+
+```
+WELCOME probe-1
+moved from /0.0.0.0:<port> to /0.0.0.0:<other port> (ActiveMigration)
+BYE
+```
+
+and the server prints a `ServerReport` line as the session goes on, the last ones like
+`ServerReport(clients=[probe-1], latestReadings={temperature=25.0}, readings=4, mediaBytes=1048576, pathChanges=1)`:
+`readings` counts the datagrams that arrived, fewer than were sent because `LatestWins` replaces a reading still queued
+with the next one (how many depends on timing), and `pathChanges=1` is the switch, on the same connection. Stop the
+server with Ctrl-C.
+
 ## Limits worth knowing
 
 - A QUIC server on Kotlin/Native (macOS, iOS, Linux, Windows) runs on the accelerated `ksl` socket, which

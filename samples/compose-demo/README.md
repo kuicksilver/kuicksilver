@@ -39,6 +39,10 @@ The demo server, on your computer (from the repository root):
 ./gradlew -p samples/compose-demo :server:run --args="--no-alt-svc" # the same without Alt-Svc (see "Darwin" below)
 ```
 
+`--args="--help"` lists the options. `--https-port` and `--http-port` move the two ports, but the app asks for 8443 and
+8080 and takes only the host, so keep those for the app. Opening `/` in a browser or with `curl --cacert <the demo CA> https://127.0.0.1:8443/` prints
+the endpoints and the HTTP version of the request.
+
 `/bytes/{n}?rate=<bytes per second>` sends `n` bytes of a fixed pattern, at that rate when given (the Migration screen
 asks for 2 or 4 MiB/s, so that there is time to switch the network by hand; the server paces at 64 KiB/s at least);
 `Range: bytes=<first>-`, `bytes=<first>-<last>` or `bytes=-<suffix>` gets a 206, a range past the end a 416, and anything
@@ -47,7 +51,9 @@ against the pattern, so a download resumed with `Range` is proven whole.
 
 The Android app: `./gradlew -p samples/compose-demo :androidApp:installDebug` (or `:androidApp:installRelease`, a minified
 R8 build signed with the debug key: the app adds no keep rule for the library, the AARs' consumer rules do it), or open `samples/compose-demo` in Android
-Studio. On an emulator the server is at 10.0.2.2, the default host. On a phone, enter the server's address (see
+Studio. The Android tasks need the SDK: `ANDROID_HOME`, or `sdk.dir` in `samples/compose-demo/local.properties` (Android
+Studio writes it when it opens the directory); the server does not. `:androidApp:assembleDebug` builds the APK
+without a device, into `androidApp/build/outputs/apk/debug/androidApp-debug.apk`, for `adb install`. On an emulator the server is at 10.0.2.2, the default host. On a phone, enter the server's address (see
 [On a phone](#on-a-phone-the-manual-check) for where to run it).
 
 The iOS app (iOS 18.5 or later: Compose Multiplatform 1.12.2 links objects built for it): open
