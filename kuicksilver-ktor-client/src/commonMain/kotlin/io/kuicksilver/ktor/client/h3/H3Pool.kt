@@ -1197,14 +1197,9 @@ internal class H3Pool(
                                 )
                             }
 
-                            // it had ended when the CONNECT was due (below)
-                            c.ended() && x is Http3Exception.RequestNotProcessed && x.neverSent && ++lost <= 2 -> {
-                                passed += e
-                                continue
-                            }
-
                             x is Http3Exception.RequestNotProcessed -> {
-                                // the server refused it unprocessed (its session limit) or sent GOAWAY: another connection.
+                                // the server refused it unprocessed (its session limit) or sent GOAWAY, or the connection had
+                                // ended when the CONNECT was due (neverSent, below): another connection.
                                 // A refusal while none of our sessions is on the connection is no session limit (its rate,
                                 // section 5.2, or its own reasons): another connection would only start a fresh budget there
                                 if (!x.neverSent && e.wtSessions.load() == 0) throw x

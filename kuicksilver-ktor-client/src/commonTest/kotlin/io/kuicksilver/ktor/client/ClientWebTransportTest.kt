@@ -367,11 +367,11 @@ class ClientWebTransportTest {
         }
 
     /**
-     * Connections that end before the session's CONNECT goes out (RequestNotProcessed.neverSent) have a bound of their own,
-     * two, past which they count with the server's refusals (three): three of them in a row still leave the session a fourth
-     * connection, as no server refused anything (rv-plat13 MAJOR-3).
+     * Two connections in a row that end before the session's CONNECT goes out (RequestNotProcessed.neverSent, or before
+     * the server's SETTINGS came, whichever the timing gives) are passed over: the session opens on the third (rv-plat13
+     * MAJOR-3, the side of a CONNECT that was never sent).
      */
-    @Test fun negative_connectionsEndedBeforeTheConnectDoNotSpendTheRefusalBudget() =
+    @Test fun negative_twoConnectionsEndedBeforeTheConnectAreBothPassedOver() =
         h3Test {
             val (server, port) =
                 testServer(
@@ -382,14 +382,14 @@ class ClientWebTransportTest {
                     val engine = client.engine as KuicksilverEngine
                     var ended = 0
                     engine.h3.webTransportStepForTest = { step ->
-                        if (step == "connection" && ended < 3) {
+                        if (step == "connection" && ended < 2) {
                             ended++
                             for (c in engine.h3.connectionsForTest()) c.close()
                         }
                     }
                     val s = client.webTransport("https://127.0.0.1:$port/wt")
                     assertEquals("ok", roundTrip(s, "ok"))
-                    assertEquals(3, ended)
+                    assertEquals(2, ended)
                     s.close()
                 }
             } finally {

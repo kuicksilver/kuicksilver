@@ -2657,7 +2657,6 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebTrans
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebTransportTest.negative_aStoreThatIsBehindFailsNoSession
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebTransportTest.negative_aWebTransportSessionTakesTheHostAndTheNetworkAsARequestDoes
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebTransportTest.negative_afterCloseFails
-kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebTransportTest.negative_connectionsEndedBeforeTheConnectDoNotSpendTheRefusalBudget
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebTransportTest.negative_h1OnlyRefused
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebTransportTest.negative_nonKuicksilverEngineFails
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebTransportTest.negative_plainHttpRefused
@@ -2665,6 +2664,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebTrans
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebTransportTest.negative_racingSessionsShareTheExtraConnections
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebTransportTest.negative_sessionCapExceeded
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebTransportTest.negative_sessionsWaitingForAFailedSetupFailWithinOneTimeout
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebTransportTest.negative_twoConnectionsEndedBeforeTheConnectAreBothPassedOver
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebTransportTest.negative_withoutFlowControlEachSessionGetsAConnection
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebTransportTest.nextAddressAfterAFailedHandshake
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebTransportTest.proxyIgnoredWhenAsked
