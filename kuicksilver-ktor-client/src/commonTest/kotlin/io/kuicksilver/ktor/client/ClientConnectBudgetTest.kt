@@ -180,10 +180,46 @@ class ClientConnectBudgetTest {
     }
 
     /**
-     * The joiner rule: a call whose attempt is capped at 300 ms joins a setup another call opened with its full 3 s, to an
-     * address whose handshake never completes. The joiner waits for that setup no longer than its own budget: it fails at
-     * about 300 ms, names the 300 ms it was given, and sets up nothing of its own.
+     * The same abandoned setup, with B under a capped attempt (700 ms left of its records phase): its own setup gets what
+     * that budget has left, and its timeout names the 700 ms the call was given, not ct (ConnectBudget.remainder carries
+     * the name over, rv-plat13 m-3).
      */
+    @Test fun negative_aCappedJoinerOfAnAbandonedSetupNamesTheBudgetItWasGiven() {
+        if (!quicServerExpected) return skipTest("no QUIC server is declared for this platform (quicServerExpected)")
+        clientTest(30.seconds) {
+            val (server, port) = echServer(null, Names())
+            val ios = FaultyIos().apply { cut() }
+            try {
+                testClient(Http3Discovery.H3Only, engine = {
+                    resolverForTest = { _, p -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), p)) }
+                    connectTimeout = 1.seconds
+                    http3 { endpointIoForTest = { local -> ios.open(local) } }
+                }).use { c ->
+                    val engine = c.engine as KuicksilverEngine
+                    val t = H3Target("server.test", "server.test", port)
+
+                    fun request() = HttpRequestBuilder().apply { url("https://server.test:$port/") }.build()
+                    val setups = AtomicInt(0)
+                    engine.h3.beforeSetupForTest = { setups.addAndFetch(1) }
+                    coroutineScope {
+                        val first = launch { runCatching { engine.h3.connection(t, request()) } }
+                        delay(300.milliseconds)
+                        val bRequest = request()
+                        bRequest.attributes.put(ConnectBudgetKey, ConnectBudget.attempt(1.seconds, 700.milliseconds))
+                        val second = async { runCatching { engine.h3.connection(t, bRequest) } }
+                        delay(400.milliseconds)
+                        first.cancel()
+                        val x = second.await().exceptionOrNull()
+                        assertTrue(x?.isSetupTimeout() == true, "B's own setup timed out: $x")
+                        assertTrue("connect_timeout=700 ms" in x.message.orEmpty(), "B's failure names its budget: ${x.message}")
+                    }
+                    assertEquals(2, setups.load(), "A's abandoned setup, then B's own")
+                }
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+    }
 
     /**
      * rv-plat13 n-4: a connection that keeps ending before the request is counted on it (here each one closes right after
@@ -218,6 +254,11 @@ class ClientConnectBudgetTest {
         }
     }
 
+    /**
+     * The joiner rule: a call whose attempt is capped at 300 ms joins a setup another call opened with its full 3 s, to an
+     * address whose handshake never completes. The joiner waits for that setup no longer than its own budget: it fails at
+     * about 300 ms, names the 300 ms it was given, and sets up nothing of its own.
+     */
     @Test fun negative_aCappedJoinerWaitsOnlyItsOwnBudget() {
         if (!quicServerExpected) return skipTest("no QUIC server is declared for this platform (quicServerExpected)")
         clientTest(30.seconds) {
