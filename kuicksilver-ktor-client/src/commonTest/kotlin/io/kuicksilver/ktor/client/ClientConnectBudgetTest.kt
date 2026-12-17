@@ -3,6 +3,7 @@
 package io.kuicksilver.ktor.client
 
 import io.ktor.client.request.HttpRequestBuilder
+import io.ktor.client.request.get
 import io.ktor.client.request.url
 import io.ktor.http.Url
 import io.kuicksilver.http3.http3Request
@@ -183,6 +184,40 @@ class ClientConnectBudgetTest {
      * address whose handshake never completes. The joiner waits for that setup no longer than its own budget: it fails at
      * about 300 ms, names the 300 ms it was given, and sets up nothing of its own.
      */
+
+    /**
+     * rv-plat13 n-4: a connection that keeps ending before the request is counted on it (here each one closes right after
+     * its setup) is looked up again a bounded number of times, then the request fails, unsent, instead of setting up
+     * connections without end.
+     */
+    @Test fun negative_aConnectionThatKeepsEndingBeforeTheRequestIsLookedUpABoundedNumberOfTimes() {
+        if (!quicServerExpected) return skipTest("no QUIC server is declared for this platform (quicServerExpected)")
+        clientTest(30.seconds) {
+            val (server, port) = echServer(null, Names())
+            try {
+                testClient(Http3Discovery.H3Only, engine = {
+                    resolverForTest = { _, p -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), p)) }
+                }).use { c ->
+                    val engine = c.engine as KuicksilverEngine
+                    val looks = AtomicInt(0)
+                    engine.h3.beforeCountForTest = { conn ->
+                        looks.addAndFetch(1)
+                        conn.close(io.kuicksilver.http3.Http3ErrorCode.NO_ERROR, "")
+                    }
+                    val x = withTimeout(20.seconds) { runCatching { c.get("https://server.test:$port/") }.exceptionOrNull() }
+                    assertTrue("ended before the request could use it" in x?.message.orEmpty(), "$x")
+                    assertEquals(
+                        io.kuicksilver.ktor.client.h3.H3Pool.MAX_ACQUIRE_LOOKS,
+                        looks.load(),
+                        "the looks before the request gave up",
+                    )
+                }
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+    }
+
     @Test fun negative_aCappedJoinerWaitsOnlyItsOwnBudget() {
         if (!quicServerExpected) return skipTest("no QUIC server is declared for this platform (quicServerExpected)")
         clientTest(30.seconds) {

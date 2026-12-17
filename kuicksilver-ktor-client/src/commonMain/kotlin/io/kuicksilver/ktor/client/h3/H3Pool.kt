@@ -2975,6 +2975,10 @@ internal class H3Pool(
                 }
             if (e != null) return e to prefer
         }
+        // a connection that ended (or was replaced) before the request was counted on it is looked up again, a bounded
+        // number of times: each look may set up a new connection, and one that keeps ending is the request's failure
+        // (rv-plat13 n-4); the request was not sent
+        var looks = 0
         while (true) {
             val (e, c) = connectionEntry(t, data, dns, wt)
             beforeCountForTest?.invoke(c)
@@ -3003,6 +3007,11 @@ internal class H3Pool(
             // the alternative just stalled: this request was not sent, so it goes over TCP whatever its method
             if (counted == null) throw checkNotNull(stalledBy).exception(null)
             if (counted) return e to c
+            if (++looks >= MAX_ACQUIRE_LOOKS) {
+                throw kotlinx.io.IOException(
+                    "the HTTP/3 connection to ${t.host}:${t.port} ended before the request could use it, $looks times in a row",
+                )
+            }
         }
     }
 
@@ -3869,6 +3878,9 @@ internal class H3Pool(
     internal companion object {
         /** Rounds of [shareSameAddress] a filing of another origin made meanwhile may cost a request. */
         const val MAX_SHARE_ROUNDS = 3
+
+        /** Looks [acquire] makes for a connection that ends before the request is counted on it (rv-plat13 n-4). */
+        const val MAX_ACQUIRE_LOOKS = 4
 
         /** How far down a failure's causes [endpointIsLost] looks. */
         const val MAX_CAUSE_DEPTH = 16
