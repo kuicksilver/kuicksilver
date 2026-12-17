@@ -226,7 +226,7 @@ tests as `tools/check/test-count.lock` lists for its source sets. A step that pa
 The record holds each test step's counts (`step.<n>.tests=tests=... skipped=... failed=...`), and its skipped tests,
 with the `SKIPPED` and `KSL-SKIP` lines of its log, are listed in `build/ci/<n>.skips`.
 
-After a fix, some steps can be run again without the whole gate: `--only 25,47-49,52` runs the listed steps (numbers
+After a fix, some steps can be run again without the whole gate: `--only 25,48-50,53` runs the listed steps (numbers
 and ranges), `--from 44` runs step 44 and every later one. The numbers are those of a full run with the same
 `--skip-*` and `--with-*` options, as `--dry-run` with those options lists them and as a failure line (`[25] ...`,
 `build/ci/25.log`) shows them; the steps left out print nothing. Such a run is never a gate: it does not write or change
