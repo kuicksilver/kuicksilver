@@ -132,20 +132,22 @@ internal class H2Pool(
      * connection, or connect in parallel when it turned out HTTP/1.1. A route known to speak HTTP/1.1 never waits. [seen] is
      * the route's [version] from before the caller last looked for a stream ([reserve]): a change since (a connection
      * registered, a stream freed, new SETTINGS) refuses too, so the caller looks again, and so does a connection of the route
-     * that still waits for the server's SETTINGS (its one stream is taken until they come) or has room by now. True means
-     * the caller is now the route's dialer and must call [endDial].
+     * that still waits for the server's SETTINGS (its one stream is taken until they come) or has room by now.
+     * [DialStart.Dialer] means the caller is now the route's dialer and must call [endDial]; a refusal because of the dial
+     * in flight hands out that dial's outcome ([DialStart.Join]) in the same lock section as the decision, so a dial that
+     * ends right after it is still the one the caller waits for (rv-plat15 MINOR-1).
      */
     fun tryStartDial(
         route: String,
         seen: Long,
-    ): Boolean {
+    ): DialStart {
         val now = clock()
         return lock.withLock {
-            if (route in speaksH1) return@withLock true
+            if (route in speaksH1) return@withLock DialStart.Dialer
             val r = routes.getOrPut(route) { Route() }
             when {
                 r.dialing -> {
-                    false
+                    r.dial?.let { DialStart.Join(it) } ?: DialStart.LookAgain
                 }
 
                 // a connection of the route still waits for the server's SETTINGS (it carries its first request only, RFC
@@ -156,36 +158,47 @@ internal class H2Pool(
                     c.client.isUsable && !pastLifetime(c, now) &&
                         (!c.client.serverSettingsReceived || c.client.reservedStreams < c.client.peerMaxConcurrentStreams)
                 } -> {
-                    false
+                    DialStart.LookAgain
                 }
 
                 // the route changed since the caller found no stream (a connection registered, a stream freed, new
                 // SETTINGS): it looks again before anything is dialled; checked under the lock that register and endDial
                 // bump under, so no change slips between the look and this decision
                 r.version != seen -> {
-                    false
+                    DialStart.LookAgain
                 }
 
                 else -> {
                     r.dialing = true
                     r.dial = kotlinx.coroutines.CompletableDeferred()
-                    true
+                    DialStart.Dialer
                 }
             }
         }
     }
 
-    /**
-     * The dial of [route] in flight, for a request [tryStartDial] refused because of it: the joiner rule
-     * (docs/spec/endpoint-selection.md, T3, as H3Pool's joinSetup). Its outcome is the dial's failure, which the waiting
-     * request takes as its own, or null (a connection, or a dialer that was cancelled: the request looks again, and dials
-     * itself within what its own budget has left). Null when no dial is in flight.
-     */
-    fun dialInFlight(route: String): kotlinx.coroutines.Deferred<Throwable?>? = lock.withLock { routes[route]?.takeIf { it.dialing }?.dial }
+    /** What [tryStartDial] decided. */
+    sealed interface DialStart {
+        /** The caller is the route's dialer and must call [endDial]. */
+        data object Dialer : DialStart
+
+        /** Refused: the route changed, or a connection of it has or will have room; the caller waits for a change. */
+        data object LookAgain : DialStart
+
+        /**
+         * Refused because of the dial in flight: the joiner rule (docs/spec/endpoint-selection.md, T3, as H3Pool's
+         * joinSetup). [dial]'s outcome is the dial's failure, which the waiting request takes as its own, or null (a
+         * connection, or a dialer that was cancelled: the request looks again, and dials itself within what its own budget
+         * has left).
+         */
+        class Join(
+            val dial: kotlinx.coroutines.Deferred<Throwable?>,
+        ) : DialStart
+    }
 
     /**
      * The connect of [tryStartDial] ended: [h2] true or false when it negotiated a protocol, null when it failed; [failure]
-     * the failure the waiting requests take ([dialInFlight]), null when the dialer was cancelled (abandoned).
+     * the failure the waiting requests take ([DialStart.Join]), null when the dialer was cancelled (abandoned).
      */
     fun endDial(
         route: String,

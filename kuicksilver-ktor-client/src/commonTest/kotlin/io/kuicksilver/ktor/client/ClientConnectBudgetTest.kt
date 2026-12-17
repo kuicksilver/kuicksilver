@@ -371,6 +371,48 @@ class ClientConnectBudgetTest {
             }
         }
 
+    /**
+     * rv-plat15 MINOR-1: a call refused as its route's dialer because of the dial in flight waits for that dial, even when
+     * the dial fails between the refusal and the wait. The hook holds the second call there until the first call's dial
+     * (its own ct 300 ms) has failed and the call ended; the second then takes that failure as its own connect timeout,
+     * naming its own 3 s, and never dials the dead address itself. Before, the wait read the dial in flight in a later
+     * lock section, found none, and the call dialled again.
+     */
+    @Test fun negative_aDialThatFailsBetweenTheRefusalAndTheWaitIsStillTheWaitersFailure() =
+        clientTest(30.seconds) {
+            silentTlsServer { port, accepts ->
+                testClient(null, engine = {
+                    resolverForTest = { _, p -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), p)) }
+                    connectTimeout = 3.seconds
+                }) { install(HttpTimeout) }.use { c ->
+                    val url = "https://server.test:$port/"
+                    val firstDone = CompletableDeferred<Unit>()
+                    val refusals = AtomicInt(0)
+                    (c.engine as KuicksilverEngine).h1.afterDialRefusedForTest = {
+                        if (refusals.addAndFetch(1) == 1) firstDone.await()
+                    }
+                    coroutineScope {
+                        val first =
+                            async {
+                                try {
+                                    runCatching { c.get(url) { timeout { connectTimeoutMillis = 300 } } }.exceptionOrNull()
+                                } finally {
+                                    firstDone.complete(Unit)
+                                }
+                            }
+                        delay(100.milliseconds)
+                        val x = runCatching { c.get(url).bodyAsText() }.exceptionOrNull()
+                        val y = first.await()
+                        assertTrue(y?.isSetupTimeout() == true, "the first call's dial timed out: $y")
+                        assertEquals(1, refusals.load(), "the second call was refused once, for the first call's dial")
+                        assertTrue(x?.isSetupTimeout() == true, "the second call took the dial's failure: $x")
+                        assertTrue("connect_timeout=3000 ms" in x.message.orEmpty(), "naming its own ct: ${x.message}")
+                        assertEquals(1, accepts.load(), "the second call dialled nothing of its own")
+                    }
+                }
+            }
+        }
+
     /** A TLS server that takes every TCP connection and never answers; [block] gets its port and its accept count. */
     private suspend fun silentTlsServer(block: suspend (port: Int, accepts: AtomicInt) -> Unit) {
         val selector = SelectorManager(Dispatchers.IO)

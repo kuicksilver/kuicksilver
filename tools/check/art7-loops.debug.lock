@@ -366,7 +366,7 @@ io.kuicksilver.ktor.client.h1.H1ExchangeKt.writeHeaders | java.util.Iterator.nex
 io.kuicksilver.ktor.client.h1.H1Pool$obtain$2.invokeSuspend | io.ktor.util.Attributes.getOrNull | 1
 io.kuicksilver.ktor.client.h1.H1Pool$obtain$2.invokeSuspend | io.ktor.util.AttributesJvmBase.getMap | 1
 io.kuicksilver.ktor.client.h1.H1Pool$obtain$2.invokeSuspend | java.util.Map.get | 1
-io.kuicksilver.ktor.client.h1.H1Pool$obtain$2.invokeSuspend | kotlin.jvm.functions.Function1.invoke | 1
+io.kuicksilver.ktor.client.h1.H1Pool$obtain$2.invokeSuspend | kotlin.jvm.functions.Function1.invoke | 2
 io.kuicksilver.ktor.client.h1.H1Pool$obtain$2.invokeSuspend | kotlinx.coroutines.CompletableDeferred.await | 1
 io.kuicksilver.ktor.client.h1.H1Pool$obtain$2.invokeSuspend | kotlinx.coroutines.Deferred.await | 1
 io.kuicksilver.ktor.client.h1.H1Pool.coalescedStream | java.util.Iterator.hasNext | 1

@@ -19,7 +19,7 @@ kuicksilver-http3/src/jvmTest/kotlin/io/kuicksilver/http3/webtransport/WebTransp
 kuicksilver-interop/src/jvmTest/kotlin/io/kuicksilver/interop/HqInteropTest.kt	1
 kuicksilver-ktor-client/src/androidDeviceTest/kotlin/io/kuicksilver/ktor/client/ClientMigrationAndroidTest.kt	3
 kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ClientAltSvcTest.kt	3
-kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ClientConnectBudgetTest.kt	12
+kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ClientConnectBudgetTest.kt	13
 kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ClientEventListenerTest.kt	4
 kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ClientFallbackTest.kt	1
 kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ClientH1Test.kt	5

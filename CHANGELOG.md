@@ -702,10 +702,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   phase) passes the cap on with its failure: the joiner marks the alternative broken no more than the opener would.
   Before, the joiner's message named the other call's budget, and an uncapped joiner marked the endpoint broken.
 - Ktor client: the same rule over TCP: a request waiting for another request's HTTP/2 dial to the route (one at a time,
-  RFC 9113 section 9.1) takes that dial's failure, a timeout as its own connect timeout naming its own ct, and dials
-  itself only when the dialer was cancelled (`cancel()`, its request timeout, or the application's own `withTimeout`
-  around the call), within what its own budget has left. Before, each waiting request dialled in turn after a failed
-  dial, so a dead address got a chain of connections.
+  RFC 9113 section 9.1) takes that dial's failure, one that ends right as the request is refused included, a timeout as
+  its own connect timeout naming its own ct, and dials itself only when the dialer was cancelled (`cancel()`, its
+  request timeout, or the application's own `withTimeout` around the call), within what its own budget has left.
+  Before, each waiting request dialled in turn after a failed dial, so a dead address got a chain of connections.
 - Ktor client: at most one automatic repeat of a request that went out, per call, now holds in the pools too (RFC 9110
   section 9.2.2): the HTTP/1.1 retry on a pooled connection the server closed, and an HTTP/2 HTTP_1_1_REQUIRED after the
   request may have been processed, no longer send it a third time after HTTP/3's fallback or an endpoint's repeat.

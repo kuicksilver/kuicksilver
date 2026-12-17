@@ -730,7 +730,7 @@ internal class H1Pool(
     internal var echRetryForTest: (suspend () -> Unit)? = null
 
     /**
-     * The failure of the HTTP/2 dial [data] waited for ([H2Pool.dialInFlight]), as [data]'s own: a timeout (the dialer's
+     * The failure of the HTTP/2 dial [data] waited for ([H2Pool.DialStart.Join]), as [data]'s own: a timeout (the dialer's
      * budget ran out, or its connect timed out) is [data]'s connect timeout, naming its own value (namedConnectTimeoutMillis:
      * never another call's), the dialer's in its cause; any other failure as it is.
      */
@@ -752,6 +752,12 @@ internal class H1Pool(
 
     /** Runs after a request got a pool permit and before it may become its route's dialer (tests: widens that gap). */
     internal var beforeDialForTest: (suspend () -> Unit)? = null
+
+    /**
+     * Runs once a request was refused as its route's dialer, before it waits (tests: lets the dial in flight end first, as
+     * it can between the decision and the wait).
+     */
+    internal var afterDialRefusedForTest: (suspend () -> Unit)? = null
 
     /**
      * Runs once an HTTP/2 connection has started, before it is handed out, with its TCP socket (tests: lets the server end
@@ -1311,19 +1317,22 @@ internal class H1Pool(
                             // that failed is the waiting request's failure, a timeout as its own; only a dialer that was
                             // cancelled leaves the next one to dial, within what its own budget has left (owner 2026-12-17)
                             beforeDialForTest?.invoke()
-                            if (offerH2 && signal != null && !h2.tryStartDial(key, seen!!)) {
+                            // the dial in flight is taken with the decision, under one lock (rv-plat15 MINOR-1): read after
+                            // it, a dial that failed between would be missed, and the request would dial the dead address
+                            val start = if (offerH2 && signal != null) h2.tryStartDial(key, seen!!) else null
+                            if (start != null && start !== H2Pool.DialStart.Dialer) {
                                 pool.releasePermit(key)
                                 waitingFor = io.kuicksilver.ktor.client.ConnectStage.H2DialWait
-                                val dial = h2.dialInFlight(key)
-                                if (dial != null) {
-                                    dial.await()?.let { throw joinedDialFailure(data, it) }
+                                afterDialRefusedForTest?.invoke()
+                                if (start is H2Pool.DialStart.Join) {
+                                    start.dial.await()?.let { throw joinedDialFailure(data, it) }
                                 } else {
-                                    signal.first { it > seen }
+                                    signal!!.first { it > seen!! }
                                 }
                                 waitingFor = null
                                 continue
                             }
-                            val dialer = offerH2 && signal != null
+                            val dialer = start != null
                             val opened =
                                 try {
                                     connect(
