@@ -231,8 +231,8 @@ jobs:
         # paths, the Plugin Portal's included), so their files are in the cache saved below too; then the root build and those
         # samples list what they resolve, offline from that cache (an eager ksResolveAll under a --dry-run of
         # --write-verification-metadata), and pin-metadata.py --check checks each listed .pom and .module without a pin against
-        # its .asc and the keyring and fails on it: pin it as CONTRIBUTING.md says. compose-demo and ios are built on macOS
-        # (tools/ci/local-matrix.sh, the apple jobs) and are not resolved here.
+        # its .asc and the keyring and fails on it: pin it as CONTRIBUTING.md says. compose-demo (its Android side in the
+        # android job, its iOS side in apple-native) and ios (apple-native) resolve in their own jobs, not here.
         run: |
           samples="http3-server kq-cli realtime-telemetry webtransport-chat"
           init="$PWD/tools/check/resolve-all.init.gradle.kts"
@@ -741,7 +741,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: ./.github/actions/setup
-        with: { gradle-deps: restore, ndk: 'true', xcode: 'true', konan: 'linux_x64 linux_arm64 mingw_x64', openssl-cache: apple }
+        # platforms;android-35: the library's compileSdk, for its Android compilations here (not on every runner image)
+        with: { gradle-deps: restore, ndk: 'true', xcode: 'true', konan: 'linux_x64 linux_arm64 mingw_x64', openssl-cache: apple, sdk-packages: 'platforms;android-35' }
       - name: 'env: nothing that changes a native build is set'
         # the libraries built here are those a release reuses (tools/clean-build-env.sh, ksl_build_env_guard: the values the
         # setup action sets on purpose, the pinned NDK's LLVM tools, pass)
@@ -912,6 +913,21 @@ jobs:
       - name: 'sample: webtransport-chat (iosSimulatorArm64 compile)'
         # the chat client and server in common code, as an iOS app takes them (the apple job compiles them for macOS)
         run: (cd samples/webtransport-chat && KSL_GRADLEW=../../gradlew bash ../../tools/ci/gradlew-retry.sh --stacktrace compileKotlinIosSimulatorArm64)
+      - name: 'sample: compose-demo (iOS: tests on the simulator, the framework, the Xcode app)'
+        # the iOS side of the demo's own Gradle build (the android job builds its Android side): the screen models' tests on
+        # the simulator, the framework, then the Xcode project built for any simulator without signing, its Run Script
+        # building the framework with this job's Gradle command
+        run: |
+          $G -p samples/compose-demo :composeApp:iosSimulatorArm64Test :composeApp:linkDebugFrameworkIosSimulatorArm64
+          KUICKSILVER_GRADLE="$G" xcodebuild -quiet -project samples/compose-demo/iosApp/ComposeDemo.xcodeproj -scheme ComposeDemo \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath samples/compose-demo/build/xcode CODE_SIGNING_ALLOWED=NO build
+      - name: 'sample: ios (shared tests on the simulator, the app and its XCTest bundle)'
+        # the Kotlin facade's operations over loopback on the simulator; then the SwiftUI app and its XCTest bundle built for
+        # any simulator without signing (tools/check/ios-sample-smoke.sh, which launches them, runs before a release)
+        run: |
+          $G -p samples/ios :shared:iosSimulatorArm64Test
+          KUICKSILVER_GRADLE="$G" xcodebuild -quiet -project samples/ios/KuicksilverSample.xcodeproj -scheme KuicksilverSample \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath samples/ios/build/xcode CODE_SIGNING_ALLOWED=NO build build-for-testing
       - name: 'native: compile iosArm64 (device)'
         id: ios-device
         run: |
@@ -974,8 +990,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: ./.github/actions/setup
-        # android.jar of the compileSdk and the dexdump of AGP 9.3's default build tools: tools/check/art7-loops.sh pins both
-        with: { gradle-deps: restore, ndk: 'true', openssl-cache: android, sdk-packages: 'platforms;android-35 build-tools;36.0.0' }
+        # android.jar of the compileSdk and the dexdump of AGP 9.3's default build tools: tools/check/art7-loops.sh pins both;
+        # android-37.0: samples/compose-demo's compileSdk (its step below)
+        with: { gradle-deps: restore, ndk: 'true', openssl-cache: android, sdk-packages: 'platforms;android-35 platforms;android-37.0 build-tools;36.0.0' }
       - name: 'android: AAR'
         run: $G :kuicksilver-native:bundleAndroidMainAar
       - name: 'android: every compiled host and device test method can run'
@@ -1015,6 +1032,18 @@ jobs:
           $G :kuicksilver-ktor-server:bundleAndroidMainAar :kuicksilver-quic:bundleAndroidMainAar
           bash tools/check/art7-loops.sh kuicksilver-ktor-client/build/outputs/aar/kuicksilver-ktor-client.aar kuicksilver-ktor-server/build/outputs/aar/kuicksilver-ktor-server.aar kuicksilver-quic/build/outputs/aar/kuicksilver-quic.aar
         env: { KSL_R8_REQUIRED: '1' }
+      - name: 'sample: compose-demo (Android app, server, tests)'
+        # the Android side of the demo's own Gradle build (apple-native builds its iOS side), on the JNI libraries this job
+        # built above from its OpenSSL cache: the screen models' tests on the host, the debug APK, the instrumented test
+        # compiled (it needs the demo server on the host and a network switch, so the local gate's emulator runs it), the
+        # server's tests; their test classes are read for test methods no runner calls. One API level: the APK is the same
+        if: ${{ matrix.api == 35 }}
+        run: |
+          $G -p samples/compose-demo :composeApp:testAndroidHostTest :composeApp:assembleAndroidMain :androidApp:assembleDebug \
+            :androidApp:compileDebugAndroidTestKotlin :server:test
+          python3 -I tools/check/test-bytecode.py samples/compose-demo/composeApp/build/classes/kotlin/android/hostTest \
+            samples/compose-demo/server/build/classes/kotlin/test \
+            samples/compose-demo/androidApp/build/intermediates/built_in_kotlinc/debugAndroidTest/compileDebugAndroidTestKotlin/classes
       - name: 'android: free disk for the emulator'
         # Run 38287900994: both emulators exited before adb saw them and the action only reported a boot timeout. The
         # OpenSSL work tree, three Android ABIs and the AAR fill the runner before the AVD's userdata partition is
@@ -1347,7 +1376,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: ./.github/actions/setup
-        with: { gradle-deps: restore, ndk: 'true', xcode: 'true', konan: 'linux_x64 linux_arm64 mingw_x64', openssl-cache: apple }
+        # platforms;android-35: the library's compileSdk, for its Android compilations here (not on every runner image)
+        with: { gradle-deps: restore, ndk: 'true', xcode: 'true', konan: 'linux_x64 linux_arm64 mingw_x64', openssl-cache: apple, sdk-packages: 'platforms;android-35' }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: openssl-mingw-x64, path: build/openssl/mingw-x64 }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

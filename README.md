@@ -32,6 +32,35 @@ drop-in Ktor client and server engines.
 > the release in preparation. Its release candidate, **0.3.0-rc1**, is on Maven Central: to try it now, use
 > `0.3.0-rc1` as the BOM version below ([Install](docs/install.md#versions)). Try it, and tell us what breaks.
 
+## See it work
+
+Each sample is a Gradle build of its own that takes the library by coordinates, the way your project would; the commands
+run from the repository root. CI builds every one of them.
+
+**[compose-demo](samples/compose-demo/README.md)**, Android and iOS: a download over Kuicksilver's HTTP/3 keeps going when
+the phone moves from Wi-Fi to the mobile network, while the same download over TCP next to it (OkHttp on Android) breaks.
+The release gate checks it on an Android emulator (`MigrationDemoAndroidTest`): the default network goes off at 30 % of a
+20 MiB download, and the HTTP/3 download must complete after a `connectionMigrated` event while the OkHttp one must fail.
+On a phone it is the manual check in the sample's README; the iOS app has the same screen, but the simulator has no
+mobile network, so the switch has not been shown on iOS. The app also compares the two under packet loss and shows why
+a request did not use HTTP/3. Guide: [connection
+migration](docs/guide/client-http3.md#connection-migration).
+
+<!-- GIF: the compose-demo Migration screen, recorded on an Android emulator with the Wi-Fi to mobile-data switch simulated
+(adb shell svc wifi disable). Put it at docs/assets/compose-demo-migration.gif and replace this comment with a centred
+image of it (width 320; alt text: "compose-demo: the HTTP/3 download survives a switch from Wi-Fi to mobile data, the TCP
+one fails") captioned "Recorded on an Android emulator; the network switch is simulated with adb shell svc wifi disable."
+Then drop the entry for that file from tools/check/doc-refs.allow. -->
+
+| Sample | What you see | Run it | Guide |
+|---|---|---|---|
+| [compose-demo](samples/compose-demo/README.md) | HTTP/3 surviving a network switch next to TCP failing; HTTP/3 against TCP under netem loss; why a request was not HTTP/3 | `./gradlew -p samples/compose-demo :server:run`, then `:androidApp:installDebug` | [connection migration](docs/guide/client-http3.md#connection-migration) |
+| [`kq`](samples/kq-cli/README.md) | a curl-like native command line: `kq get -v` prints which protocol served each request and why, the QUIC handshake, RTT and 0-RTT | `./gradlew -p samples/kq-cli linkReleaseExecutableMacosArm64`, then its README's two terminals | [observability](docs/guide/observability.md) |
+| [http3-server](samples/http3-server/README.md) | a Ktor server from `EngineMain` and `application.conf`: HTTP/3, HTTP/2 and HTTP/1.1 on one port, `Alt-Svc`, PEM files reloaded, the PROXY protocol | `samples/http3-server/certs/gen.sh && ./gradlew -p samples/http3-server run` | [configuration file](docs/guide/server-config-file.md), [deployment](docs/guide/deployment.md) |
+| [webtransport-chat](samples/webtransport-chat/README.md) | a chat room over WebTransport: messages on a stream, typing indicators as datagrams, a graceful stop every member sees | `./gradlew -p samples/webtransport-chat jvmRun --args="server 4433"`, then a client per member | [WebTransport](docs/guide/realtime.md#webtransport-over-http3-experimental) |
+| [realtime-telemetry](samples/realtime-telemetry/README.md) | raw QUIC: a control stream, readings as datagrams where only the latest counts, media on its own streams, a switch to a new socket on the same connection | `./gradlew -p samples/realtime-telemetry jvmRun --args="server 4433"`, then the client | [QUIC](docs/guide/quic.md#a-complete-example-custom-alpn-streams-and-datagrams) |
+| [iOS app](samples/ios/README.md) | SwiftUI over a Kotlin facade: HTTP/3 GETs through one `HttpClient(Kuicksilver)`, a QUIC echo that moves to a new socket, a QUIC server in the app | open `samples/ios/KuicksilverSample.xcodeproj` in Xcode, Run | [iOS](docs/guide/ios.md) |
+
 ## Features
 
 What you get, with the standards behind it; every row of [RFC compliance](docs/spec/rfc-compliance.md) names its tests.
@@ -106,12 +135,7 @@ Retrofit](docs/guide/migrating-from-okhttp.md). Discovery modes, trust and pins,
 [Ktor engine pages](docs/guide/ktor.md#the-engine-pages). Open both `8443/tcp` and `8443/udp`: [deploying the HTTP/3
 server](docs/guide/deployment.md).
 
-Samples: [`kq`](samples/kq-cli/README.md), a curl-like command line on the client engine (macOS, Linux, Windows);
-[http3-server](samples/http3-server/README.md) (an HTTP/3 Ktor server from EngineMain and application.conf);
-[webtransport-chat](samples/webtransport-chat/README.md) (WebTransport streams and datagrams, a common-code client);
-[realtime-telemetry](samples/realtime-telemetry/README.md) (QUIC streams and datagrams);
-[compose-demo](samples/compose-demo/README.md) (HTTP/3 surviving a network switch on Android and iOS);
-[iOS app](samples/ios/README.md) (SwiftUI over a Kotlin facade).
+Working apps: [See it work](#see-it-work).
 
 ## Platforms
 

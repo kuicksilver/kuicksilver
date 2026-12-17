@@ -133,8 +133,10 @@ private suspend fun run(
                 engine {
                     trust?.let { tls { this.trust = it } }
                     o.connectTimeout?.let { connectTimeout = it }
-                    offered = listOf(VersionProfile.V1) // the engine's QUIC versions: the default
+                    // the QUIC versions in preference order: v1 alone is the engine's default; --quic-v2 offers v2 first
+                    offered = if (o.quicV2) listOf(VersionProfile.V2, VersionProfile.V1) else listOf(VersionProfile.V1)
                     http3 {
+                        if (o.quicV2) quic { versions = offered }
                         when (o.mode) {
                             Mode.Auto -> discovery = Http3Discovery.Auto
                             Mode.Http3 -> discovery = Http3Discovery.Preferred

@@ -39,6 +39,12 @@ bash tools/check/ios-size.sh                                             # size 
 ```
 
 Or open `KuicksilverSample.xcodeproj` in Xcode and run on a simulator; the Run Script builds the Kotlin framework.
+To build the app and its test bundle without a simulator or a signing team (what CI does):
+
+```sh
+xcodebuild -project samples/ios/KuicksilverSample.xcodeproj -scheme KuicksilverSample \
+  -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build build-for-testing
+```
 
 ## On an iPhone
 

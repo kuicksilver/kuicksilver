@@ -76,15 +76,18 @@ cd samples/kq-cli
 build/bin/macosArm64/releaseExecutable/kq.kexe get -v --cacert build/dev-ca.pem --alt-svc build/alt-svc.txt https://127.0.0.1:4433/
 ```
 
-The first run goes over HTTP/2 and learns `h3=":4433"`; run it again and the request races HTTP/3 against TCP from the
-start.
+The first run goes over HTTP/2 and learns `h3=":4433"` (`* Alt-Svc received: h3=":4433"; ma=86400`); run it again and
+the request races HTTP/3 against TCP from the start (`* chosen because: Race (HTTP/3 alternative 127.0.0.1:4433 from
+AltSvc)`). TCP can still win that race (`not HTTP/3: H3NotReady`); with `--repeat 3` the later
+requests go over the HTTP/3 connection the race opened (`chosen because: ExistingConnection`). `--http3-only --0rtt
+--repeat 2` gives the output at the top of this page; `--qlog <dir>` leaves one `.sqlog` file per QUIC connection.
 
 ## Limits worth knowing
 
-- The QUIC version shown is the one kq offers (`http3 { quic { versions } }`, QUIC v1 by default): the version a
-  connection negotiated is `QuicConnectionSnapshot.version` (experimental), which kq does not print yet. With more than
-  one offered, kq says so instead of guessing.
-- In `Auto` mode a request right after the one that learned `Alt-Svc` usually still goes over the open HTTP/2
+- The QUIC version shown is the one the connection speaks (`QuicConnectionSnapshot.version`, experimental). kq offers
+  QUIC v1 alone (the engine's default) unless `--quic-v2` offers v2 first (`http3 { quic { versions = listOf(V2, V1) }
+  }`); against a server that takes only v1 the connection then still speaks v1.
+- In `Auto` mode a request right after the one that learned `Alt-Svc` often still goes over the open HTTP/2
   connection (`not HTTP/3: H3NotReady`): the QUIC setup races in the background and serves later requests once it is up
   ([Racing and fallback](../../docs/guide/client-http3.md#racing-and-fallback)).
 - Session tickets live as long as the client: 0-RTT works between repeats of one run, never across runs.

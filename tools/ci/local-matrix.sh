@@ -16,7 +16,7 @@
 #   $KSL_WIN_JVM_TEST (default ~/.kuicksilver-tools/win-jvm-test, Parallels; outside the repository).
 # --with-browser also runs ChromeWebTransportTest against the installed Chrome (headless; skipped by the test itself
 #   when no Chrome or Chromium is installed).
-# --only <steps> runs only the listed steps, a comma list of numbers and ranges (--only 25,47-49,52); --from <n> runs step
+# --only <steps> runs only the listed steps, a comma list of numbers and ranges (--only 25,48-50,53); --from <n> runs step
 #   n and every later one (--from 44). The numbers are those of a full run with the same --skip-*/--with-* options (what --dry-run
 #   with those options prints, the [n] of the output and build/ci/<n>.log), so a failure line maps onto --only n; the
 #   steps left out print nothing. A step that reads what an earlier step produced (the AAR, the linked test executables,
@@ -42,7 +42,7 @@ while [ $# -gt 0 ]; do
   case "$a" in --dry-run) dry=1 ;; --skip-android) skip_android=1 ;; --skip-docker) skip_docker=1 ;; --with-interop) with_interop=1 ;; --with-windows) with_windows=1 ;; --with-browser) with_browser=1 ;;
     --only|--from)
       [ $# -gt 0 ] && [ "${1#--}" = "$1" ] || refuse_args "$a needs a value: --only <steps> (e.g. 25,48-49,52) or --from <n>"
-      [ -z "$selection" ] || [ "--${selection%%=*}" != "$a" ] || refuse_args "$a given twice (one list per run: --only 25,47-49)"
+      [ -z "$selection" ] || [ "--${selection%%=*}" != "$a" ] || refuse_args "$a given twice (one list per run: --only 25,48-50)"
       [ -z "$selection" ] || refuse_args "--only and --from together (one selection per run; --only n-<last> is --from n)"
       if [ "$a" = --only ]; then only="$1"; selection="only=$1"; else from="$1"; selection="from=$1"; fi; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -299,8 +299,14 @@ step --tests "sample: webtransport-chat"        bash -c 'cd samples/webtransport
 step --tests "sample: http3-server"             bash -c 'cd samples/http3-server && rm -rf build/test-results && ../../gradlew --max-workers=${KSL_GATE_WORKERS:-2} -q -Pkotlin.incremental=false --no-build-cache test'   # EngineMain with its application.conf, the Kuicksilver client against it
 # the kq command line: its tests on the JVM and macOS, its executable for every native target (linux and mingw linked only)
 step --tests "sample: kq-cli (tests, the kq executables)" bash -c 'cd samples/kq-cli && rm -rf build/test-results && ../../gradlew --max-workers=${KSL_GATE_WORKERS:-2} -q -Pkotlin.incremental=false --no-build-cache jvmTest macosArm64Test linkReleaseExecutableMacosArm64 linkReleaseExecutableLinuxX64 linkReleaseExecutableLinuxArm64 linkReleaseExecutableMingwX64'
-# the samples' test classes are read by tools/check/test-bytecode.py too (the instrumented test of the demo app compiled here)
-step --tests "sample: compose-demo (build, tests)" bash -c "rm -rf samples/compose-demo/*/build/test-results && $G --no-build-cache -p samples/compose-demo :composeApp:allTests :composeApp:assembleAndroidMain :androidApp:assembleDebug :androidApp:compileDebugAndroidTestKotlin :composeApp:linkDebugFrameworkIosSimulatorArm64 :server:test && python3 -I tools/check/test-bytecode.py --targets samples"   # its own build, verified against gradle/verification-metadata.xml
+# the samples' test classes are read by tools/check/test-bytecode.py too (the instrumented test of the demo app compiled
+# here). The Compose demo's Android side and server here, its iOS side in the next step, as CI splits them (android, apple-native)
+step --tests "sample: compose-demo (build, tests)" bash -c "rm -rf samples/compose-demo/*/build/test-results && $G --no-build-cache -p samples/compose-demo :composeApp:testAndroidHostTest :composeApp:assembleAndroidMain :androidApp:assembleDebug :androidApp:compileDebugAndroidTestKotlin :server:test && python3 -I tools/check/test-bytecode.py --targets samples"   # its own build, verified against gradle/verification-metadata.xml
+# the iOS apps: the Compose demo's screen models on the simulator, its framework and Xcode project; the iOS sample's Kotlin
+# operations over loopback on the simulator, its SwiftUI app and XCTest bundle; both projects built for any simulator
+# without signing (their Run Scripts build the frameworks; tools/check/ios-sample-smoke.sh launches the iOS sample before a
+# release, ios.md "Checks")
+step --tests "sample: iOS apps (samples/ios, the Compose demo's iOS app)" bash -c "rm -rf samples/compose-demo/composeApp/build/test-results samples/ios/shared/build/test-results && $G --no-build-cache -p samples/compose-demo :composeApp:iosSimulatorArm64Test :composeApp:linkDebugFrameworkIosSimulatorArm64 && KUICKSILVER_GRADLE='$G' xcodebuild -quiet -project samples/compose-demo/iosApp/ComposeDemo.xcodeproj -scheme ComposeDemo -destination 'generic/platform=iOS Simulator' -derivedDataPath samples/compose-demo/build/xcode CODE_SIGNING_ALLOWED=NO build && $G --no-build-cache -p samples/ios :shared:iosSimulatorArm64Test && KUICKSILVER_GRADLE='$G' xcodebuild -quiet -project samples/ios/KuicksilverSample.xcodeproj -scheme KuicksilverSample -destination 'generic/platform=iOS Simulator' -derivedDataPath samples/ios/build/xcode CODE_SIGNING_ALLOWED=NO build build-for-testing"
 step --tests "fuzz: regression corpus"          $G "${KSL_FUZZ_ARGS[@]}"
 step --tests "sim: Monte-Carlo (KSL_SIM_RUNS=200)" $G "${KSL_SIM_ARGS[@]}"
 step --tests "bench: allocation gate"           $G :kuicksilver-bench:jvmTest

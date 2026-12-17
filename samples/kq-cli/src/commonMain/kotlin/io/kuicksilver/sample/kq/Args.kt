@@ -42,6 +42,7 @@ data class Options(
     val repeat: Int = 1,
     val zeroRtt: Boolean = false,
     val connectTimeout: Duration? = null,
+    val quicV2: Boolean = false,
 )
 
 /** What the command line asks for: a run, the help text, or a usage error (exit 2). */
@@ -66,7 +67,7 @@ const val USAGE: String = """usage: kq [options] <get|head> [options] [--] <url>
   --http2          TCP only: HTTP/2 when the server offers it, else HTTP/1.1
   --http1.1        TCP only, HTTP/1.1
                    (none of these: HTTP/2 or HTTP/1.1 first, HTTP/3 once the server announces it with Alt-Svc)
-  -v, --verbose    print to stderr how each request went: protocol, ALPN, the QUIC version offered, handshake
+  -v, --verbose    print to stderr how each request went: protocol, ALPN, the QUIC version, handshake
                    time, RTT, 0-RTT, the HTTP/3 alternative and where it came from, the Alt-Svc received,
                    fallback reasons, qlog records lost
   -i, --include    print the status line and the response headers before the body
@@ -80,6 +81,8 @@ const val USAGE: String = """usage: kq [options] <get|head> [options] [--] <url>
   --0rtt           allow 0-RTT (early data) for GET and HEAD over HTTP/3 (https only; not with --http2 or
                    --http1.1); with --repeat each repeat opens a new HTTP/3 connection, which resumes the session
                    and sends the request in 0-RTT if the server agrees
+  --quic-v2        offer QUIC v2 first and v1 after it (RFC 9369, RFC 9368); -v prints the version the connection
+                   speaks (HTTP/3 only; without it kq offers v1 alone, the engine's default)
   --qlog <dir>     write a qlog trace of each QUIC connection into <dir>
   --cacert <file>  trust the CA certificates of this PEM file instead of the system's
   --alt-svc <file> keep the Alt-Svc cache in <file> across runs (as curl --alt-svc)
@@ -129,6 +132,7 @@ fun parseArgs(args: List<String>): Parsed {
     var repeat = 1
     var zeroRtt = false
     var connectTimeout: Duration? = null
+    var quicV2 = false
     var url: String? = null
     var help = false
     var version = false
@@ -189,6 +193,8 @@ fun parseArgs(args: List<String>): Parsed {
 
             "--0rtt" -> zeroRtt = true
 
+            "--quic-v2" -> quicV2 = true
+
             "--connect-timeout" -> {
                 val s = value()?.toDoubleOrNull() ?: return Parsed.Error("--connect-timeout needs seconds")
                 if (!(s > 0 && s <= 3600)) return Parsed.Error("--connect-timeout must be in (0, 3600] seconds")
@@ -220,8 +226,9 @@ fun parseArgs(args: List<String>): Parsed {
     }
     if (zeroRtt && (mode == Mode.Http2 || mode == Mode.Http11)) return Parsed.Error("--0rtt is HTTP/3 only, not with ${mode.flag}")
     if (zeroRtt && parsed.protocol == URLProtocol.HTTP) return Parsed.Error("--0rtt needs an https:// URL (it is HTTP/3 only)")
+    if (quicV2 && (mode == Mode.Http2 || mode == Mode.Http11)) return Parsed.Error("--quic-v2 is HTTP/3 only, not with ${mode.flag}")
     return Parsed.Run(
-        Options(method, parsed, mode, verbose, include, headers, output, qlog, caCert, altSvc, repeat, zeroRtt, connectTimeout),
+        Options(method, parsed, mode, verbose, include, headers, output, qlog, caCert, altSvc, repeat, zeroRtt, connectTimeout, quicV2),
     )
 }
 

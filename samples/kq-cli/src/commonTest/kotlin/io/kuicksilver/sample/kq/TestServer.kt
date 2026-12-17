@@ -15,6 +15,7 @@ import io.ktor.server.routing.head
 import io.ktor.server.routing.routing
 import io.kuicksilver.ktor.server.Kuicksilver
 import io.kuicksilver.ktor.server.KuicksilverApplicationEngine
+import io.kuicksilver.quic.VersionProfile
 import io.kuicksilver.tls.TlsIdentity
 import kotlinx.io.buffered
 import kotlinx.io.files.Path
@@ -27,7 +28,8 @@ typealias KqServer = EmbeddedServer<KuicksilverApplicationEngine, KuicksilverApp
 
 /**
  * A Kuicksilver server with the sample's test certificate on 127.0.0.1: HTTP/1.1 and HTTP/2 over TLS on TCP and HTTP/3 on
- * UDP, one port ([port], 0: a free one); responses over TCP carry `Alt-Svc: h3=":<port>"`. It accepts 0-RTT for GET.
+ * UDP, one port ([port], 0: a free one); responses over TCP carry `Alt-Svc: h3=":<port>"`. It accepts 0-RTT for GET, and
+ * QUIC v2 as well as v1 (a client offering v1 alone still gets v1).
  * Returns the started server and its port.
  */
 suspend fun startServer(
@@ -41,7 +43,10 @@ suspend fun startServer(
                 this.host = host
                 this.port = port
             }
-            http3 { earlyData { enabled = true } } // session tickets for QUIC, GET runs in 0-RTT
+            http3 {
+                earlyData { enabled = true } // session tickets for QUIC, GET runs in 0-RTT
+                quic { versions = listOf(VersionProfile.V2, VersionProfile.V1) }
+            }
         }, module = Application::kqTestModule)
     server.startSuspend(false)
     return server to server.engine.resolvedConnectors().first().port

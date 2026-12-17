@@ -17,12 +17,13 @@ class ArgsTest {
         val o =
             run(
                 "get", "-v", "-i", "--http3", "-H", "Accept: text/plain", "-o", "out.bin", "--qlog", "q", "--cacert", "ca.pem",
-                "--alt-svc", "alt.txt", "--repeat", "3", "--0rtt", "--connect-timeout", "1.5", "https://example.com/x?y=1",
+                "--alt-svc", "alt.txt", "--repeat", "3", "--0rtt", "--connect-timeout", "1.5", "--quic-v2",
+                "https://example.com/x?y=1",
             )
         assertEquals("GET", o.method)
         assertEquals("https://example.com/x?y=1", o.url.toString())
         assertEquals(Mode.Http3, o.mode)
-        assertTrue(o.verbose && o.includeHeaders && o.zeroRtt)
+        assertTrue(o.verbose && o.includeHeaders && o.zeroRtt && o.quicV2)
         assertEquals(listOf("Accept" to "text/plain"), o.headers)
         assertEquals(listOf("out.bin", "q", "ca.pem", "alt.txt"), listOf(o.output, o.qlogDir, o.caCert, o.altSvcFile))
         assertEquals(3, o.repeat)
@@ -85,6 +86,7 @@ class ArgsTest {
         assertTrue("HTTP/3 only" in error("get", "--0rtt", "--http2", "https://a.test/"))
         assertTrue("HTTP/3 only" in error("get", "--0rtt", "--http1.1", "https://a.test/"))
         assertTrue("HTTP/3 only" in error("get", "--0rtt", "http://a.test/"))
+        assertTrue("HTTP/3 only" in error("get", "--quic-v2", "--http2", "https://a.test/"))
     }
 
     @Test fun negative_invalidHeaders() {

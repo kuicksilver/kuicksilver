@@ -126,6 +126,20 @@ class KqTest {
         }
     }
 
+    @Test fun quicV2OfferedFirstIsWhatTheConnectionSpeaks() {
+        // kq prints the snapshot's negotiated version, not what it offered: [v2, v1] against a server that takes both is v2
+        val (code, c) = kq("get", "-v", "--http3-only", "--quic-v2", "https://127.0.0.1:$port/")
+        assertEquals(0, code, c.errText())
+        assertEquals("hello over HTTP/3\n", c.body.toString())
+        val err = c.errText()
+        assertTrue("HTTP/3 over QUIC v2, ALPN h3, new connection to 127.0.0.1:$port" in err, err)
+        assertFalse("one of" in err, err)
+        // v1 alone against the same server stays v1
+        val (code1, c1) = kq("get", "-v", "--http3-only", "https://127.0.0.1:$port/")
+        assertEquals(0, code1, c1.errText())
+        assertTrue("HTTP/3 over QUIC v1, ALPN h3, new connection to 127.0.0.1:$port" in c1.errText(), c1.errText())
+    }
+
     @Test fun http3OnlyWithQlog() {
         val dir = tempPath("qlog")
         try {

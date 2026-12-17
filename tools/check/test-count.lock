@@ -8145,6 +8145,7 @@ samples/kq-cli/src/commonTest	io.kuicksilver.sample.kq.KqTest.negative_outputFil
 samples/kq-cli/src/commonTest	io.kuicksilver.sample.kq.KqTest.negative_stdoutWriteFailureExitsOne
 samples/kq-cli/src/commonTest	io.kuicksilver.sample.kq.KqTest.negative_untrustedServerFails
 samples/kq-cli/src/commonTest	io.kuicksilver.sample.kq.KqTest.negative_usageErrorExitsTwo
+samples/kq-cli/src/commonTest	io.kuicksilver.sample.kq.KqTest.quicV2OfferedFirstIsWhatTheConnectionSpeaks
 samples/kq-cli/src/commonTest	io.kuicksilver.sample.kq.KqTest.userinfoIsNeverPrinted
 samples/kq-cli/src/commonTest	io.kuicksilver.sample.kq.KqTest.userinfoIsNeverPrintedOnAFailure
 samples/kq-cli/src/commonTest	io.kuicksilver.sample.kq.KqTest.zeroRttWithQlogOnEveryConnection
