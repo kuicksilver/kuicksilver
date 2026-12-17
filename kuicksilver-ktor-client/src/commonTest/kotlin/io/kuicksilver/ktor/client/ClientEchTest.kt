@@ -660,6 +660,93 @@ class ClientEchTest {
             }
         }
 
+    /**
+     * rv-plat15 n-1: the retry connection's ECH offer is on its entry before its setup releases the requests waiting for
+     * it. R1's early request on C1 (offer A) is rejected with B's configuration and goes again on C2, which offers B; R2
+     * comes while C2 is set up. R1's setup is then held, after it released the waiters, until R2 has settled: R2 sends
+     * early on C2, the server (rotated to A) rejects it with A's configuration, and R2 must take none of it (RFC 9849
+     * section 6.1.6), though R1's setup has gone no further. Before, the offer was stored only after that point: R2 read
+     * none, took A's configuration, and went again on a third connection, which the server accepted.
+     */
+    @Test fun negative_aRequestReleasedByARetrySetupSeesItsOffer() =
+        h3Test {
+            val names = Names()
+            val hits = AtomicInt(0)
+            val keys = EchServerKeys(listOf(keyA))
+            val armed = AtomicInt(0)
+            val publics = AtomicInt(0)
+            val acquired = AtomicInt(0)
+            val setups = AtomicInt(0)
+            val done = AtomicInt(0)
+            val c1Held = CompletableDeferred<Unit>()
+            val c2Held = CompletableDeferred<Unit>()
+            val c2Started = CompletableDeferred<Unit>()
+            val r2Done = CompletableDeferred<Unit>()
+            val (server, port) =
+                echServer(keys, names, hits, earlyData = true, onHello = { name ->
+                    // the server's answer to each rejected connection waits until a request is on it
+                    if (armed.load() == 1 && name == EchTestKeys.PUBLIC_NAME) {
+                        when (publics.addAndFetch(1)) {
+                            1 -> withTimeout(10.seconds) { c1Held.await() }
+                            2 -> withTimeout(10.seconds) { c2Held.await() }
+                        }
+                    }
+                })
+            try {
+                client(Http3Discovery.H3Only, more = {
+                    http3 { earlyData { enabled = true } }
+                    tls { ech { configLists = mapOf("server.test" to listA) } }
+                }).use { c ->
+                    val engine = c.engine as KuicksilverEngine
+                    engine.h3.directTicketsForTest.quicTicketsKeptForTest = 2
+                    // two full handshakes, a ticket each: the first one's is parked while the second is made
+                    val cache = engine.h3.directTicketsForTest
+                    assertEquals("ok", c.get("https://server.test:$port/").bodyAsText())
+                    withTimeout(30.seconds) { while (engine.h3.ticketsForTest() == 0) yield() }
+                    val first = cache.parkForTest()
+                    engine.h3.dropConnectionsForTest().forEach { it.close() }
+                    assertEquals("ok", c.get("https://server.test:$port/").bodyAsText())
+                    withTimeout(30.seconds) { while (engine.h3.ticketsForTest() == 0) yield() }
+                    cache.restoreForTest(first)
+                    assertEquals(2, engine.h3.ticketsForTest(), "two tickets, one for each resumed connection")
+                    engine.h3.dropConnectionsForTest().forEach { it.close() }
+                    keys.rotate(listOf(keyB))
+                    armed.store(1)
+                    // C2's setup: the server holds A only from then on, and R2 may come
+                    engine.h3.beforeSetupForTest = {
+                        if (setups.addAndFetch(1) == 2) {
+                            keys.rotate(listOf(keyA))
+                            c2Started.complete(Unit)
+                        }
+                    }
+                    // C2's setup, its waiters released, goes no further until R2 has settled
+                    engine.h3.setupDoneForTest = { if (done.addAndFetch(1) == 2) withTimeout(15.seconds) { r2Done.await() } }
+                    // R1 on C1 lets the server answer C1; R2 on C2 lets it answer C2
+                    engine.h3.afterAcquireForTest = {
+                        when (acquired.addAndFetch(1)) {
+                            1 -> c1Held.complete(Unit)
+                            2 -> c2Held.complete(Unit)
+                        }
+                    }
+                    coroutineScope {
+                        val r1 = async { runCatching { c.get("https://server.test:$port/r1").bodyAsText() } }
+                        val r2 =
+                            async {
+                                withTimeout(15.seconds) { c2Started.await() }
+                                runCatching { c.get("https://server.test:$port/r2").bodyAsText() }.also { r2Done.complete(Unit) }
+                            }
+                        val b = withTimeout(40.seconds) { r2.await() }
+                        assertNotNull(echRejectionIn(b.exceptionOrNull()), "R2 fails with C2's rejection, takes no retry configuration: $b")
+                        val a = withTimeout(40.seconds) { r1.await() }
+                        assertTrue(a.isFailure, "R1, on a retry, takes no retry configuration either: $a")
+                    }
+                }
+                assertEquals(2, hits.load(), "only the warm-up requests were processed")
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
     private fun record(
         owner: String,
         target: String,

@@ -547,7 +547,8 @@ internal class H3Entry(
     /**
      * The connection this entry's setup made offered a retry's ECH configuration (RFC 9849 section 6.1.6): a rejection of
      * it, reaching a 0-RTT request on it, takes no retry configuration it gets, for every request on it (rv-plat14
-     * MINOR-2). Set once, as the setup ends, before any request uses the connection.
+     * MINOR-2). Set once, as the setup ends, before the setup releases the requests waiting for it; for a connection the
+     * setup kept instead of its own (RFC 9114 section 3.3), that connection's entry's (rv-plat15 n-1).
      */
     @kotlin.concurrent.Volatile
     var echOfferedRetry: Boolean = false
@@ -2120,6 +2121,9 @@ internal class H3Pool(
     /** Test hook: runs once a setup's race made its connection, still inside the connect timeout. */
     internal var setupMadeForTest: (suspend () -> Unit)? = null
 
+    /** Test hook: runs in the caller that set up a connection, once the requests waiting for it were released. */
+    internal var setupDoneForTest: (suspend () -> Unit)? = null
+
     /** Test hook: requests sent in 0-RTT on a connection whose ECH was rejected, and sent again ([execute]). */
     @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
     internal val echEarlyRetriesForTest = kotlin.concurrent.atomics.AtomicInt(0)
@@ -2213,29 +2217,34 @@ internal class H3Pool(
                         .SetupTimedOut(data.budgetCapped())
                 e.connectedTo = addressOfWinner(c, attempts.load())
                 e.idleSince.store(clock())
+                // the connection's ECH offer: connectEarly returned before any packet of the server's, so no rejection can
+                // have ended the connection yet
+                val offeredRetry = takeRetryOffered(c)
                 // RFC 9114 section 3.3: a setup of the same origin to the same address that finished meanwhile (both ran
                 // past each other's wait) keeps that one; this connection is closed before any request used it. The check
                 // and the completion are one step under the lock: a setup finishing right after this one sees it complete
                 val kept =
                     lock.withLock {
                         sameAddressAs(t, e, c).also { k ->
+                            // the ECH offer onto the entry before d releases the requests that wait for it (rv-plat15 n-1);
+                            // a kept connection's is its own entry's, which sameAddressAs filed under the key
                             if (k != null) {
+                                e.echOfferedRetry = connections[t.key]?.echOfferedRetry == true
                                 d.complete(k)
                             } else {
+                                e.echOfferedRetry = offeredRetry
                                 // a new connection: the first call on it is not on a reused one (diagnostics and events)
                                 e.newConnection.store(1)
                                 d.complete(c)
                             }
                         }
                     }
+                setupDoneForTest?.invoke()
                 if (kept != null) {
                     sharedForTest.addAndFetch(1)
                     withContext(NonCancellable) { runCatching { c.close() } }
                     return e to kept
                 }
-                // the connection's ECH offer, onto its entry before any request uses it: connectEarly returned before any
-                // packet of the server's, so no rejection can have ended the connection yet
-                e.echOfferedRetry = takeRetryOffered(c)
                 // a tunnel has one target and no network of its own: no preferred address to follow, no migration
                 if (t.udpProxy == null) {
                     followNetwork(c, data)
