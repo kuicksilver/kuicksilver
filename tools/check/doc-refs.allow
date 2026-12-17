@@ -8,6 +8,7 @@ CONTRIBUTING.md | path-ignored | kuicksilver-soak/build/soak # the soak report's
 samples/http3-server/README.md | path-ignored | samples/http3-server/build/dev-certs/ # the development CA and key, written by the sample's certs/gen.sh
 samples/http3-server/README.md | path-ignored | samples/kq-cli/build/bin/macosArm64/releaseExecutable/kq.kexe # the kq executable, written by the kq-cli sample's linkReleaseExecutableMacosArm64
 samples/compose-demo/README.md | path-ignored | samples/compose-demo/local.properties # the SDK location Android Studio writes, never committed
+README.md | path-missing | docs/assets/compose-demo-migration.gif # the GIF of "See it work", recorded later: drop this entry when it lands
 CONTRIBUTING.md | path-missing | gradle/verification-metadata.dryrun.xml (missing # the dry-run files --write-verification-metadata --dry-run writes, read by pin-metadata.py and removed after
 docs/benchmarks.md | path-missing | tables.md (missing # a file run-table.sh writes into its --out directory
 
