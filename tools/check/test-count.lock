@@ -2035,6 +2035,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1Test.h
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1Test.informationalResponsesAreSkipped
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1Test.keepAliveReusesConnection
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1Test.negative_aDifferingHostFieldIsNotSentAndWarnedOnce
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1Test.negative_aFreshConnectionsLossSpendsNoRepeat
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1Test.negative_aNonAsciiHostIsRefusedBeforeThePolicyIsAsked
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1Test.negative_aRuleForAnIpv4AddressHoldsForItsMappedLiteral
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1Test.negative_aRuleForAnIpv6AddressHoldsForEverySpellingOfIt
@@ -2081,6 +2082,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.n
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.negative_aBodyOfAnotherLengthThatFailsBeforeItsHeadersAreWrittenSendsNothing
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.negative_aCappedCallLeavesTheConnectionItsWholePrefaceWait
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.negative_aCappedCallPingsWithTheConnectionsBound
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.negative_aNotProcessedHttp11RequiredSpendsNoRepeat
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.negative_aPrefaceMissUnderACappedBudgetNamesTheBudgetItWasGiven
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.negative_aProtocolUpgradeBodyFailsBeforeAnyConnection
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.negative_aRequestCancelledDuringTheHealthCheckGivesItsStreamBack

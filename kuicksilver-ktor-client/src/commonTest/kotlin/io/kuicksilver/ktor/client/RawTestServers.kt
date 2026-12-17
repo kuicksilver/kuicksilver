@@ -1048,3 +1048,16 @@ internal fun wrappedBody(body: io.ktor.http.content.OutgoingContent): io.ktor.ht
         override fun copy(delegate: io.ktor.http.content.OutgoingContent): io.ktor.http.content.OutgoingContent.ContentWrapper =
             wrappedBody(delegate) as io.ktor.http.content.OutgoingContent.ContentWrapper
     }
+
+/** The attributes of the last request an engine got ([seeing]: the [io.ktor.client.request.HttpRequestData] itself). */
+internal class SeenAttributes {
+    @kotlin.concurrent.Volatile var attributes: io.ktor.util.Attributes? = null
+}
+
+/** An engine event listener that keeps each call's request attributes in [seen], to read what the engine left on them. */
+internal fun seeing(seen: SeenAttributes) =
+    object : KuicksilverEventListener() {
+        override fun callStart(request: io.ktor.client.request.HttpRequestData) {
+            seen.attributes = request.attributes
+        }
+    }

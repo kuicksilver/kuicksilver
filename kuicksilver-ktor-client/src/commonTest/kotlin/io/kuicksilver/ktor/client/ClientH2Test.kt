@@ -1064,6 +1064,46 @@ class ClientH2Test {
             }
         }
 
+    /**
+     * rv-plat13 m-4: an HTTP_1_1_REQUIRED the server did not process (its GOAWAY's last stream is below the request's,
+     * RFC 9113 section 8.7) sends the request again over HTTP/1.1 without spending the call's one repeat of a request that
+     * went out (claimSentRepeat).
+     */
+    @Test fun negative_aNotProcessedHttp11RequiredSpendsNoRepeat() =
+        clientTest {
+            tlsWithSilentUdp(listOf("h2", "http/1.1"), silentUdp = false, handler = { _, negotiated, input, output ->
+                if (negotiated == "h2") {
+                    output.writeFully(byteArrayOf(0, 0, 0, 4, 0, 0, 0, 0, 0)) // SETTINGS
+                    output.flush()
+                    input.readByteArray(24) // the client's preface
+                    // its frames up to the request's HEADERS (type 1): the request is on its stream
+                    while (true) {
+                        val head = input.readByteArray(9)
+                        val length = ((head[0].toInt() and 0xff) shl 16) or ((head[1].toInt() and 0xff) shl 8) or (head[2].toInt() and 0xff)
+                        input.readByteArray(length)
+                        if (head[3].toInt() == 1) break
+                    }
+                    // GOAWAY, last stream 0, HTTP_1_1_REQUIRED (0xd): stream 1 was not processed
+                    output.writeFully(byteArrayOf(0, 0, 8, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x0d))
+                    output.flush()
+                    runCatching { input.readBuffer() }
+                } else {
+                    while (true) {
+                        if (readRequest(input).isEmpty()) break
+                        output.writeStringUtf8("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nh1")
+                    }
+                }
+            }) { port ->
+                val seen = SeenAttributes()
+                testClient(engine = { observability { eventListener = seeing(seen) } }).use { c ->
+                    val r = c.get("https://127.0.0.1:$port/")
+                    assertEquals(HttpProtocolVersion.HTTP_1_1, r.version)
+                    assertEquals("h1", r.bodyAsText())
+                }
+                assertFalse(checkNotNull(seen.attributes).contains(SentRepeatKey), "the not-processed request spent the call's repeat")
+            }
+        }
+
     /** A GOAWAY with HTTP_1_1_REQUIRED before any request: the connection is unusable at once, and HTTP/1.1 serves the call. */
     @Test fun http11RequiredBeforeTheFirstRequest() =
         clientTest {

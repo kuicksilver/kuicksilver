@@ -154,10 +154,16 @@ class ClientConnectBudgetTest {
                         val first = launch { runCatching { engine.h3.connection(t, request()) } }
                         delay(300.milliseconds)
                         val joined = TimeSource.Monotonic.markNow()
-                        val second = async { runCatching { engine.h3.connection(t, request()) } }
+                        // B runs under an attempt's budget (its full ct): its own setup after the abandoned one puts that
+                        // budget back when it ends (byDeadline, rv-plat13 m-4)
+                        val bRequest = request()
+                        val bBudget = ConnectBudget.attempt(1.seconds, 1.seconds)
+                        bRequest.attributes.put(ConnectBudgetKey, bBudget)
+                        val second = async { runCatching { engine.h3.connection(t, bRequest) } }
                         delay(500.milliseconds)
                         first.cancel()
                         val rb = second.await()
+                        assertTrue(bRequest.attributes.getOrNull(ConnectBudgetKey) === bBudget, "B's attempt budget was not put back")
                         val took = joined.elapsedNow()
                         val x = rb.exceptionOrNull()
                         assertTrue(x?.isSetupTimeout() == true, "B's own setup timed out: $rb")
