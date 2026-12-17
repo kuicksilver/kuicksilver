@@ -65,6 +65,28 @@ class ConnectTimeoutMessageTest {
             }
         }
 
+    /**
+     * rv-plat13 m-3: a call under a budget (an endpoint's attempt) names the value it was given, its ct or the budget it
+     * was cut to, never what was left as the timeout fired.
+     */
+    @Test fun aTimeoutUnderABudgetNamesTheValueTheCallWasGiven() =
+        clientTest {
+            testClient(engine = {
+                connectTimeout = 30.seconds
+                network { dns = Dns { awaitCancellation() } }
+            }, block = { install(HttpTimeout) { connectTimeoutMillis = 400 } }).use { c ->
+                for ((left, named) in listOf(400L to 400L, 300L to 300L)) {
+                    val e =
+                        assertFailsWith<ConnectTimeoutException> {
+                            c.get("https://never.test/") {
+                                attributes.put(ConnectBudgetKey, ConnectBudget.attempt(400.milliseconds, left.milliseconds))
+                            }
+                        }
+                    assertNames(named, e)
+                }
+            }
+        }
+
     /** A WebTransport session's connect timeout names the session's URL, as every other call's does. */
     @Test fun aWebTransportConnectTimeoutNamesTheUrl() =
         clientTest {

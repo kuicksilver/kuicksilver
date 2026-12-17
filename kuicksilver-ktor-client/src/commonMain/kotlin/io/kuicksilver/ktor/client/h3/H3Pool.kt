@@ -1382,7 +1382,7 @@ internal class H3Pool(
         deadline: kotlin.time.TimeMark,
     ): Http3Connection {
         val left = -deadline.elapsedNow().inWholeMilliseconds
-        if (left <= 0) throw data.connectTimeoutException(connectTimeoutMillis, null)
+        if (left <= 0) throw data.connectTimeoutException(config, null)
         ensureOpen()
         val route = dns.echRoute(originHost) { config.tls.ech.listFor(it) }
         val q = quicWithin(connectTimeoutMillis)
@@ -1411,13 +1411,13 @@ internal class H3Pool(
             }
         } catch (e: TimeoutCancellationException) {
             if (made == null) {
-                throw data.connectTimeoutException(connectTimeoutMillis, e).withAttempts(failures)
+                throw data.connectTimeoutException(config, e).withAttempts(failures)
             }
         } catch (e: Throwable) {
             made?.let { withContext(NonCancellable) { runCatching { it.close(io.kuicksilver.http3.Http3ErrorCode.NO_ERROR, "") } } }
             throw e
         }
-        return made ?: throw data.connectTimeoutException(connectTimeoutMillis, null)
+        return made ?: throw data.connectTimeoutException(config, null)
     }
 
     /**
@@ -2287,15 +2287,13 @@ internal class H3Pool(
         d: kotlinx.coroutines.Deferred<C>,
         data: HttpRequestData,
         deadline: kotlin.time.TimeMark,
-    ): C {
-        val named = data.namedConnectTimeoutMillis(config)
-        return try {
+    ): C =
+        try {
             withTimeoutOrNull((-deadline.elapsedNow()).coerceAtLeast(kotlin.time.Duration.ZERO)) { d.await() }
-                ?: throw data.connectTimeoutException(named, null)
+                ?: throw data.connectTimeoutException(config, null)
         } catch (x: SetupAbandoned) {
             throw JoinAbandoned(x, deadline)
         }
-    }
 
     /** The setup a call joined was abandoned by its opener: the call sets up its own by [deadline] ([joinSetup]). */
     private class JoinAbandoned(
@@ -3710,7 +3708,7 @@ internal class H3Pool(
                         webSocketConnectedForTest?.invoke()
                     }
                 }
-                kept ?: throw data.connectTimeoutException(millis, null, WEBSOCKET_NOT_CONNECTED)
+                kept ?: throw data.connectTimeoutException(config, null, WEBSOCKET_NOT_CONNECTED)
             } catch (e: CancellationException) {
                 // the call itself was cancelled: a stream kept meanwhile is ended here, as connect would have
                 kept?.let {

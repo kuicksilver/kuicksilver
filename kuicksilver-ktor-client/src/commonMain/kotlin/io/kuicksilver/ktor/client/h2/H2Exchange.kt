@@ -414,7 +414,7 @@ internal suspend fun h2Exchange(
         // RFC 9113 section 3.4: the call's own wait for the preface ended (prefaceWatch) before the connection's
         if (prefaceCut.load() && !bodyStarted) {
             data.attributes.put(io.kuicksilver.ktor.client.H2PrefaceMissedKey, Unit)
-            throw data.connectTimeoutException(data.baseConnectTimeoutMillis(config), e)
+            throw data.connectTimeoutException(config, e)
         }
         if (e !is Http2Exception) throw e
         // RFC 9113 section 3.4: the request's HEADERS went out before the server's preface, which never came within the
@@ -423,9 +423,9 @@ internal suspend fun h2Exchange(
         // took nothing more than its head); one whose content had started fails with the connection's end itself, so that
         // nothing takes it for a request that never left
         if (conn.client.serverPrefaceMissed && stream.openedBeforeServerSettings && !bodyStarted) {
-            // the call's own connect timeout: the wait was the opener's (a budget may have capped it), the timeout is this call's
+            // the value this call was given (its ct, or the budget it was cut to: namedConnectTimeoutMillis), whoever opened the connection
             data.attributes.put(io.kuicksilver.ktor.client.H2PrefaceMissedKey, Unit)
-            throw data.connectTimeoutException(data.baseConnectTimeoutMillis(config), e)
+            throw data.connectTimeoutException(config, e)
         }
         val consumed = bodyStarted && !body.isReplayable()
         // on the stream, or for the whole connection: a GOAWAY with HTTP_1_1_REQUIRED reports the streams above its last

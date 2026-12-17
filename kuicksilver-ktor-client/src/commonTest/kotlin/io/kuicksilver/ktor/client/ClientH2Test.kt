@@ -1186,11 +1186,11 @@ class ClientH2Test {
         }
 
     /**
-     * rv-plat11 n4: a connection set up under a capped budget (an endpoint's attempt late in its records phase,
-     * [ConnectBudget]) waits for the server's preface only that long, but the call's failure names the call's own connect
-     * timeout, not the cap: 500 ms here, not the 300 ms the budget left.
+     * A connection set up under a capped budget (an endpoint's attempt late in its records phase, [ConnectBudget]) waits
+     * for the server's preface only that long, and the call's failure names the budget it was cut to (rv-plat13 m-3: the
+     * value the call was given): 300 ms here, not the 500 ms ct.
      */
-    @Test fun negative_aPrefaceMissUnderACappedBudgetNamesTheCallsConnectTimeout() =
+    @Test fun negative_aPrefaceMissUnderACappedBudgetNamesTheBudgetItWasGiven() =
         clientTest {
             tlsWithSilentUdp(listOf("h2"), silentUdp = false, handler = { _, _, input, _ ->
                 runCatching { input.readBuffer() }
@@ -1202,7 +1202,7 @@ class ClientH2Test {
                                 attributes.put(ConnectBudgetKey, ConnectBudget.attempt(500.milliseconds, 300.milliseconds))
                             }
                         }
-                    assertTrue("connect_timeout=500 ms" in e.message.orEmpty(), "${e.message}")
+                    assertTrue("connect_timeout=300 ms" in e.message.orEmpty(), "${e.message}")
                 }
             }
         }

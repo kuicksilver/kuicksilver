@@ -656,6 +656,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor client: with `network { httpsRecords }` and no HTTPS endpoint, a 421 from a cached Alt-Svc alternative now sends
   the request to the origin over TCP (RFC 7838 section 6); it failed with "no endpoint of the HTTPS records could be
   reached".
+- Ktor client: every connect timeout of a call names the value the call was given, its connect timeout or the budget an
+  HTTPS record endpoint's attempt was cut to, through one formatter: a name lookup, an HTTP/2 preface wait, a health
+  check, a WebTransport extra connection and a WebSocket's connect no longer name what was left as the timeout fired
+  (`connect_timeout=1 ms`), and an HTTP/2 preface miss under a cut budget names that budget.
 - Ktor client: a connection that retried with a server's ECH retry configurations and was rejected again without any
   (ECH securely disabled) now gets its retry with ECH off, as RFC 9849 section 6.1.6 asks; before, the request failed.
   Retry configurations given to such a retry are still never taken.

@@ -221,6 +221,16 @@ internal fun HttpRequestData.connectTimeoutException(
         .ConnectTimeoutException("$what [url=$url, connect_timeout=${millis ?: "unknown"} ms]", cause)
 
 /**
+ * [connectTimeoutException] naming [namedConnectTimeoutMillis], the one formatter of a call's connect timeout (rv-plat13
+ * m-3): every timeout of a call names the value it was given, its ct or the budget it was cut to.
+ */
+internal fun HttpRequestData.connectTimeoutException(
+    config: KuicksilverEngineConfig,
+    cause: Throwable?,
+    what: String = "Connect timeout has expired",
+): io.ktor.client.network.sockets.ConnectTimeoutException = connectTimeoutException(namedConnectTimeoutMillis(config), cause, what)
+
+/**
  * [HttpRequestData.connectTimeoutException]'s `what` for a connect timeout spent waiting before any address was tried
  * ([stage]): a full pool or a lookup that never answered is not taken for a dead network. Ktor's text for any other.
  */

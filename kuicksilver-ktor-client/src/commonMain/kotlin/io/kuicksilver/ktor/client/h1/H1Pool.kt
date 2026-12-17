@@ -1394,7 +1394,7 @@ internal class H1Pool(
                 if (e is TimeoutCancellationException) {
                     val wait = waitingFor
                     val spentOn = wait ?: progress?.stage?.takeIf { it == io.kuicksilver.ktor.client.ConnectStage.NameLookup }
-                    val timeout = data.connectTimeoutException(data.connectTimeoutMillis(config), e, connectTimeoutWhat(spentOn))
+                    val timeout = data.connectTimeoutException(config, e, connectTimeoutWhat(spentOn))
                     val failures =
                         if (wait != null) {
                             listOf(
@@ -1478,7 +1478,7 @@ internal class H1Pool(
             // catch below gives the reservation back
             val own = data.connectTimeoutMillis(config)
             if (own >= bound) return c.client.checkHealth(bound)
-            return withTimeoutOrNull(own) { c.client.checkHealth(bound) } ?: throw data.connectTimeoutException(own, null)
+            return withTimeoutOrNull(own) { c.client.checkHealth(bound) } ?: throw data.connectTimeoutException(config, null)
         } catch (e: Throwable) {
             c.client.unreserve()
             throw e
@@ -1586,7 +1586,7 @@ internal class H1Pool(
         withTimeoutOrNull(data.connectTimeoutMillis(config)) {
             dns.answered(url.host, url.port, onAnswered = { addresses = it }, afterForTest = remoteHostsForTest)
         }
-        val answered = addresses ?: throw data.connectTimeoutException(data.connectTimeoutMillis(config), null)
+        val answered = addresses ?: throw data.connectTimeoutException(config, null)
         return listOf(WebSocketConnecting.nameKey(url.host)) + answered.map { WebSocketConnecting.addressKey(it) }
     }
 
@@ -2218,7 +2218,7 @@ internal class H1Pool(
         // an Activity nobody ticks: a plain deadline
         return Activity().within(
             millis,
-            timeout = { data.connectTimeoutException(millis, it, WEBSOCKET_NOT_CONNECTED) },
+            timeout = { data.connectTimeoutException(config, it, WEBSOCKET_NOT_CONNECTED) },
             onExpiry = onExpiry,
             block = block,
         )
