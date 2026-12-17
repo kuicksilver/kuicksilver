@@ -635,8 +635,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   got a connect timeout of its own before. The resolution waits within the phase and at most the call's connect
   timeout (`HttpTimeout`'s `connectTimeoutMillis`), not the engine's: a call with 1 s and an engine with 6 s waited
   6 s for a lookup that never answered. An endpoint whose setup timed out with less than ct left is no longer marked
-  broken: the timeout is the budget's (RFC 7838 section 2.4). A call that joins another call's setup under way gets
-  its own budget instead of failing with what the other's cap left (a `connect_timeout=1 ms` failure).
+  broken: the timeout is the budget's.
 - Ktor client: with `network { httpsRecords }` and a cached Alt-Svc alternative whose TCP side is TCP to the origin
   (the records have no TCP endpoint), a failed alternative no longer leaves the call without the origin: TCP to the
   origin is tried after the records phase with a connect timeout of its own (RFC 9460 section 3). Before, an HTTP/3
@@ -657,12 +656,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor client: with `network { httpsRecords }` and no HTTPS endpoint, a 421 from a cached Alt-Svc alternative now sends
   the request to the origin over TCP (RFC 7838 section 6); it failed with "no endpoint of the HTTPS records could be
   reached".
-- Ktor client: a call that joins another call's HTTP/3 setup waits for it no longer than its own connect budget (a
-  capped endpoint attempt's is shorter than the opener's); it waited until the opener's setup ended.
-- Ktor client: a call that joins another call's HTTP/3 setup sets up one of its own only when that setup's budget ended
-  well before its own (a capped endpoint attempt, a shorter `HttpTimeout`), and then only with what its own budget has
-  left. Before, every joiner of a timed-out setup started a second setup with a full connect timeout: a call to a dead
-  origin took up to about 2 x ct, and the dead address got two setups.
+- Ktor client: a call that finds another call's HTTP/3 setup under way (the pool's connection, or a WebTransport
+  session's extra connection) never starts a second setup while that one is alive. It waits for the setup's result no
+  longer than its own connect budget and then fails as its own connect timeout, naming the ct it was given; the setup's
+  failure is its failure, not tried again. Only when the opener abandoned the setup (it was cancelled) does the call set
+  up one of its own, within what its own budget has left. Before, a joiner of a timed-out setup started a second setup
+  with a full connect timeout (a call to a dead origin took up to about 2 x ct, and the dead address got two setups),
+  a joiner of an abandoned one started it with a full ct, and a capped joiner waited until the opener's setup ended.
 - Ktor client: at most one automatic repeat of a request that went out, per call, now holds in the pools too (RFC 9110
   section 9.2.2): the HTTP/1.1 retry on a pooled connection the server closed, and an HTTP/2 HTTP_1_1_REQUIRED after the
   request may have been processed, no longer send it a third time after HTTP/3's fallback or an endpoint's repeat.

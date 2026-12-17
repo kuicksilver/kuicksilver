@@ -34,6 +34,18 @@ internal fun HttpRequestData.connectTimeoutMillis(config: KuicksilverEngineConfi
     return minOf(base, budget.forWait().inWholeMilliseconds.coerceAtLeast(1))
 }
 
+/**
+ * The connect timeout a timeout of this call names, the one owner of that rule (rv-plat13 m-3): the ct the call was
+ * given, or the budget it was cut to ([ConnectBudget.named]: an endpoint's attempt capped late in its records phase).
+ * Never what is left at the moment the timeout fires, nor another call's ct.
+ */
+internal fun HttpRequestData.namedConnectTimeoutMillis(config: KuicksilverEngineConfig): Long =
+    attributes
+        .getOrNull(ConnectBudgetKey)
+        ?.named
+        ?.inWholeMilliseconds
+        ?.coerceAtLeast(1) ?: baseConnectTimeoutMillis(config)
+
 /** [connectTimeoutMillis] without a budget's cap: the connect timeout the request was given (ct). */
 internal fun HttpRequestData.baseConnectTimeoutMillis(config: KuicksilverEngineConfig): Long =
     getCapabilityOrNull(HttpTimeoutCapability)?.connectTimeoutMillis?.takeIf { it != HttpTimeoutConfig.INFINITE_TIMEOUT_MS }
@@ -54,6 +66,8 @@ internal class ConnectBudget private constructor(
     val connectTimeout: kotlin.time.Duration,
     private val deadline: kotlin.time.TimeSource.Monotonic.ValueTimeMark?,
     val capped: Boolean,
+    /** What a timeout under this budget names ([namedConnectTimeoutMillis]): ct, or the cut budget of a capped attempt. */
+    val named: kotlin.time.Duration = connectTimeout,
 ) {
     /** What is left of the phase (a full ct when it has no deadline). */
     fun left(): kotlin.time.Duration = deadline?.let { -it.elapsedNow() } ?: connectTimeout
@@ -82,6 +96,25 @@ internal class ConnectBudget private constructor(
                     .markNow() + minOf(connectTimeout, left),
                 // a few ms short of ct is overhead (the previous endpoint spent its full ct), not a cap (rv-plat12 m-D)
                 capped = left < connectTimeout - CAP_SLACK,
+                named = if (left < connectTimeout - CAP_SLACK) left.coerceAtLeast(kotlin.time.Duration.ZERO) else connectTimeout,
+            )
+
+        /**
+         * The rest of a budget the call already has ([named] carried over): a setup of its own by its own deadline, after
+         * the setup it joined was abandoned, or a WebTransport session's new main connection. [capped] as [attempt]'s (a
+         * short remainder says nothing about the endpoint), but a timeout under it names what the call was given.
+         */
+        fun remainder(
+            connectTimeout: kotlin.time.Duration,
+            left: kotlin.time.Duration,
+            named: kotlin.time.Duration,
+        ): ConnectBudget =
+            ConnectBudget(
+                connectTimeout,
+                kotlin.time.TimeSource.Monotonic
+                    .markNow() + minOf(connectTimeout, left),
+                capped = left < connectTimeout - CAP_SLACK,
+                named = named,
             )
 
         /** The records phase: the resolution and every endpoint's attempt share twice the connect timeout. */

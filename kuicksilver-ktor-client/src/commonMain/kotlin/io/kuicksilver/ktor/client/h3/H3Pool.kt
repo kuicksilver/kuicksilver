@@ -78,6 +78,7 @@ import io.kuicksilver.ktor.client.isSetupTimeout
 import io.kuicksilver.ktor.client.isTransientRefusal
 import io.kuicksilver.ktor.client.mayCoalesce
 import io.kuicksilver.ktor.client.mergeRequestFields
+import io.kuicksilver.ktor.client.namedConnectTimeoutMillis
 import io.kuicksilver.ktor.client.newRequestDns
 import io.kuicksilver.ktor.client.originKeyOf
 import io.kuicksilver.ktor.client.priority
@@ -541,9 +542,6 @@ internal class H3Entry(
 
     /** Requests and WebTransport sessions using the connection. */
     val active = kotlin.concurrent.atomics.AtomicInt(0)
-
-    /** When the setup of this entry's connection gives up: its opener's budget (a call that joins it compares its own). */
-    @kotlin.concurrent.Volatile var setupDeadline: kotlin.time.TimeSource.Monotonic.ValueTimeMark? = null
 
     /** 1 while the connection this entry's setup made has not served a call yet; 0 for one it took over (RFC 9114 section 3.3). */
     val newConnection = kotlin.concurrent.atomics.AtomicInt(0)
@@ -1284,8 +1282,8 @@ internal class H3Pool(
                 c.closed.invokeOnCompletion { launchUnderLock { wtExtras[t.key]?.remove(e) } }
                 e.deferred.complete(c)
             } catch (x: Throwable) {
-                // the sessions waiting for it try another connection; our own cancellation is not theirs
-                e.deferred.completeExceptionally(if (x is CancellationException) SetupGivenUp(x) else x)
+                // our own cancellation is not the others': the sessions waiting for it set up another (joinSetup)
+                e.deferred.completeExceptionally(if (x is CancellationException) SetupAbandoned(x) else x)
                 withContext(NonCancellable) { lock.withLock { wtExtras[t.key]?.remove(e) } }
                 e.release(clock())
                 throw x
@@ -1293,24 +1291,20 @@ internal class H3Pool(
         }
         if (!made) {
             try {
-                e.deferred.await()
-            } catch (x: Throwable) {
+                // the joiner rule, as for the pool's connection: the setup's failure is this session's too
+                return e to joinSetup(e.deferred, data, deadline)
+            } catch (x: JoinAbandoned) {
                 e.release(clock())
                 currentCoroutineContext().ensureActive()
-                // the setup another session started failed: its failure is this one's too (trying again would make each
-                // waiter spend a timeout of its own); only a setup its caller gave up, or one that ran out of a shorter
-                // budget than this session's (its deadline still ahead), is tried again, within the deadline
-                if (x !is SetupGivenUp && !(x.isSetupTimeout() && !deadline.hasPassedNow())) throw x
+                // its opener was cancelled: one of its own, within the session's deadline (connectWebTransport)
                 return sessionConnection(t, data, dns, passed + e, connectTimeoutMillis, deadline)
+            } catch (x: Throwable) {
+                e.release(clock())
+                throw x
             }
         }
         return e to e.deferred.getCompletedOrNull()!!
     }
-
-    /** A setup of an extra connection its caller gave up: the sessions waiting for it try again. */
-    private class SetupGivenUp(
-        cause: Throwable,
-    ) : IllegalStateException("the connection's setup was given up", cause)
 
     /** Test hook: runs inside the setup of an extra WebTransport connection, within its timeout. */
     internal var extraConnectForTest: (suspend () -> Unit)? = null
@@ -2056,11 +2050,9 @@ internal class H3Pool(
                 val by = within ?: return connectionEntryOnce(t, data, dns, wt)
                 // the setup of its own gets only what the call's budget has left
                 return byDeadline(data, by) { connectionEntryOnce(t, data, dns, wt) }
-            } catch (_: SetupAbandoned) {
+            } catch (j: JoinAbandoned) {
                 // the caller that was setting the connection up was cancelled: not a failure of the origin, so this caller
-                // starts (or joins) a new setup instead of failing or falling back
-            } catch (j: JoinedSetupTimedOut) {
-                // the setup this caller joined ran out of a shorter budget than its own: it sets up its own, by its own end
+                // starts (or joins) a new setup, by its own budget's end (joinSetup)
                 within = j.deadline
             }
         }
@@ -2068,8 +2060,8 @@ internal class H3Pool(
 
     /**
      * Runs [block], a setup for [data], with no more than what [deadline] has left ([io.kuicksilver.ktor.client.ConnectBudget],
-     * the one owner of "every setup of a call within its ct"): a joiner's own setup after a shorter budget ran out, a
-     * WebTransport session's new main connection. The request's budget before it is put back after.
+     * the one owner of "every setup of a call within its ct"): a joiner's own setup after the setup it joined was abandoned,
+     * a WebTransport session's new main connection. The request's budget before it is put back after.
      */
     private suspend fun <T> byDeadline(
         data: HttpRequestData,
@@ -2077,10 +2069,11 @@ internal class H3Pool(
         block: suspend () -> T,
     ): T {
         val before = data.attributes.getOrNull(io.kuicksilver.ktor.client.ConnectBudgetKey)
+        val named = data.namedConnectTimeoutMillis(config).milliseconds
         data.attributes.put(
             io.kuicksilver.ktor.client.ConnectBudgetKey,
             io.kuicksilver.ktor.client.ConnectBudget
-                .attempt(data.baseConnectTimeoutMillis(config).milliseconds, -deadline.elapsedNow()),
+                .remainder(data.baseConnectTimeoutMillis(config).milliseconds, -deadline.elapsedNow(), named),
         )
         try {
             return block()
@@ -2164,24 +2157,11 @@ internal class H3Pool(
             val attempts = kotlin.concurrent.atomics.AtomicReference(emptyList<Pair<Http3Connection, Destination>>())
             // every attempt the race started, for the report of a connect timeout (those it cancelled)
             val started = kotlin.concurrent.atomics.AtomicReference(emptyList<QuicAttemptProgress>())
-            var named = data.baseConnectTimeoutMillis(config)
             try {
                 beforeSetupForTest?.invoke()
                 // a connection the race made as the connect timeout fires is the connection: made is set as the race
                 // returns, though withTimeoutOrNull drops the block's end when its timeout lands after it
                 val budget = data.connectTimeoutMillis(config)
-                // the timeout this setup names: the call's ct, or what a capped budget left it (read now, not at its end)
-                named =
-                    if (data.attributes.getOrNull(io.kuicksilver.ktor.client.ConnectBudgetKey)?.capped ==
-                        true
-                    ) {
-                        budget
-                    } else {
-                        data.baseConnectTimeoutMillis(config)
-                    }
-                e.setupDeadline =
-                    kotlin.time.TimeSource.Monotonic
-                        .markNow() + budget.milliseconds
                 withTimeoutOrNull(budget) {
                     // every address of the request's resolution, raced (RFC 8305), each as a literal the endpoint does not
                     // look up again
@@ -2240,7 +2220,7 @@ internal class H3Pool(
             } catch (
                 x: SetupTimedOut,
             ) {
-                val timeout = setupTimeout(t, data, x, failures, named)
+                val timeout = setupTimeout(t, data, x, failures)
                 // the attempts the timeout cancelled, with how far each got (none started: one report without an address)
                 val cut = started.load().filter { it.cancelled }
                 if (cut.isEmpty()) {
@@ -2273,56 +2253,44 @@ internal class H3Pool(
             }
         } else {
             setupWaitersForTest.addAndFetch(1)
-            return e to joinSetup(e, d, data)
+            return e to
+                joinSetup(
+                    d,
+                    data,
+                    kotlin.time.TimeSource.Monotonic
+                        .markNow() + data.connectTimeoutMillis(config).milliseconds,
+                )
         }
         return e to d.await()
     }
 
     /**
-     * A setup another call started ([e]'s), joined by the call of [data]: its connection, or its failure. Only a setup
-     * whose opener's budget ended well before this call's own would ([H3Entry.setupDeadline]: an endpoint's attempt capped
-     * late in its records phase, a shorter `HttpTimeout`) is no answer for this call: [JoinedSetupTimedOut], and the caller
-     * sets up one of its own with what its own budget has left. A setup that timed out under a budget like this call's is
-     * this call's answer: the address got its one setup for the window, and no setup outlasts ct (rv-plat12 MAJOR-2).
+     * The joiner rule, the one owner for every setup a call joins (owner decision 2026-12-17; the pool's connection and a
+     * WebTransport session's extra connection): a call that finds a setup under way never starts a second one while that
+     * setup is alive. It waits for the setup's result no longer than its own budget, [deadline]; when that comes first, it
+     * fails as its own connect timeout ([namedConnectTimeoutMillis]: the ct it was given, or its cut budget). The setup's
+     * failure is the call's failure, not tried again. Only a setup its opener abandoned (cancelled, [SetupAbandoned]) is
+     * no answer: [JoinAbandoned], and the caller sets up one of its own within what [deadline] has left.
      */
-    private suspend fun joinSetup(
-        e: H3Entry,
-        d: kotlinx.coroutines.Deferred<Http3Connection>,
+    private suspend fun <C> joinSetup(
+        d: kotlinx.coroutines.Deferred<C>,
         data: HttpRequestData,
-    ): Http3Connection {
-        val wait = data.connectTimeoutMillis(config)
-        val own =
-            kotlin.time.TimeSource.Monotonic
-                .markNow() + wait.milliseconds
-        try {
-            // no longer than this call's own budget (a capped attempt's is shorter than the opener's): the setup goes on
-            // for the others, and this call's wait ends as its connect timeout (rv-plat12 m-F join_own)
-            return withTimeoutOrNull(wait) { d.await() } ?: throw data.connectTimeoutException(wait, null)
-        } catch (x: CancellationException) {
-            throw x
-        } catch (x: Throwable) {
-            val opener = e.setupDeadline
-            if (x.isSetupTimeout() && opener != null && opener < own - joinSlack && own.hasNotPassedNow()) {
-                throw JoinedSetupTimedOut(x, own)
-            }
-            throw x
+        deadline: kotlin.time.TimeMark,
+    ): C {
+        val named = data.namedConnectTimeoutMillis(config)
+        return try {
+            withTimeoutOrNull((-deadline.elapsedNow()).coerceAtLeast(kotlin.time.Duration.ZERO)) { d.await() }
+                ?: throw data.connectTimeoutException(named, null)
+        } catch (x: SetupAbandoned) {
+            throw JoinAbandoned(x, deadline)
         }
     }
 
-    /**
-     * How much earlier a joined setup's budget must end than the joiner's for the joiner to set up its own: a setup's
-     * deadline and a joiner's, taken a few ms apart for the same ct, are the same budget.
-     */
-    private val joinSlack = 50.milliseconds
-
-    /**
-     * The setup a call joined timed out under its opener's shorter budget: the call sets up its own ([joinSetup]) by
-     * [deadline], its own budget's end.
-     */
-    private class JoinedSetupTimedOut(
+    /** The setup a call joined was abandoned by its opener: the call sets up its own by [deadline] ([joinSetup]). */
+    private class JoinAbandoned(
         cause: Throwable,
-        val deadline: kotlin.time.TimeSource.Monotonic.ValueTimeMark,
-    ) : Exception("the joined connection setup ran out of its opener's budget first", cause)
+        val deadline: kotlin.time.TimeMark,
+    ) : Exception("the joined connection setup was abandoned", cause)
 
     /**
      * An HTTP/3 connection to [t]'s origin through its CONNECT-UDP proxy (RFC 9298): a connection to the proxy (raced over
@@ -2776,8 +2744,9 @@ internal class H3Pool(
         data: HttpRequestData,
         x: SetupTimedOut,
         failures: SetupFailures,
-        named: Long,
     ): Throwable {
+        val named = data.namedConnectTimeoutMillis(config)
+
         @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
         val proxyTls =
             failures
@@ -2968,7 +2937,7 @@ internal class H3Pool(
         runCatching { if (events.logger.isEnabled(level)) events.logger.log(level, message, cause) }
     }
 
-    /** The caller setting up a shared connection was cancelled; the callers waiting for it try again. */
+    /** The caller setting up a shared connection was cancelled; the callers waiting for it set up again ([joinSetup]). */
     private class SetupAbandoned(
         cause: CancellationException,
     ) : Exception("the connection setup was abandoned by the cancelled caller that started it", cause)
