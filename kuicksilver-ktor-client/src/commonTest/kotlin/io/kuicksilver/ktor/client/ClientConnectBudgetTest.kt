@@ -413,8 +413,46 @@ class ClientConnectBudgetTest {
             }
         }
 
-    /** A TLS server that takes every TCP connection and never answers; [block] gets its port and its accept count. */
-    private suspend fun silentTlsServer(block: suspend (port: Int, accepts: AtomicInt) -> Unit) {
+    /**
+     * rv-plat16 NIT-1: a dial that fails with no timeout (the server ends the TCP connection mid-handshake) is a failure
+     * the waiting call takes, not an abandoned dial: the second call, refused as its route's dialer, gets that failure
+     * and dials nothing of its own. The server ends the first connection only once the second call has been refused.
+     */
+    @Test fun negative_aCallWaitingForAnHttp2DialThatFailsWithoutATimeoutTakesItsFailure() =
+        clientTest(30.seconds) {
+            val accepted = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            silentTlsServer(hold = {
+                accepted.complete(Unit)
+                release.await()
+            }) { port, accepts ->
+                testClient(null, engine = {
+                    resolverForTest = { _, p -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), p)) }
+                    connectTimeout = 3.seconds
+                }).use { c ->
+                    val url = "https://server.test:$port/"
+                    (c.engine as KuicksilverEngine).h1.afterDialRefusedForTest = { release.complete(Unit) }
+                    coroutineScope {
+                        val first = async { runCatching { c.get(url).bodyAsText() }.exceptionOrNull() }
+                        accepted.await()
+                        val x = runCatching { c.get(url).bodyAsText() }.exceptionOrNull()
+                        val y = first.await()
+                        assertTrue(y != null && !y.isSetupTimeout(), "the first call's dial failed, not timed out: $y")
+                        assertTrue(x != null && !x.isSetupTimeout(), "the second call took the dial's failure: $x")
+                        assertEquals(1, accepts.load(), "the second call dialled nothing of its own")
+                    }
+                }
+            }
+        }
+
+    /**
+     * A TLS server that takes every TCP connection and never answers; [block] gets its port and its accept count. Each
+     * connection is held for as long as [hold] runs (by default until the server stops), then closed.
+     */
+    private suspend fun silentTlsServer(
+        hold: suspend () -> Unit = { awaitCancellation() },
+        block: suspend (port: Int, accepts: AtomicInt) -> Unit,
+    ) {
         val selector = SelectorManager(Dispatchers.IO)
         val listener = bindTcp(selector, "127.0.0.1", 0)
         val accepts = AtomicInt(0)
@@ -423,7 +461,7 @@ class ClientConnectBudgetTest {
             while (true) {
                 val s = listener.accept()
                 accepts.addAndFetch(1)
-                launch { runCatching { awaitCancellation() }.also { s.close() } }
+                launch { runCatching { hold() }.also { s.close() } }
             }
         }
         try {
