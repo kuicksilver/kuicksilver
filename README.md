@@ -135,7 +135,7 @@ Retrofit](docs/guide/migrating-from-okhttp.md). Discovery modes, trust and pins,
 [Ktor engine pages](docs/guide/ktor.md#the-engine-pages). Open both `8443/tcp` and `8443/udp`: [deploying the HTTP/3
 server](docs/guide/deployment.md).
 
-Working apps on both engines: [See it work](#see-it-work).
+Working apps: [See it work](#see-it-work).
 
 ## Platforms
 

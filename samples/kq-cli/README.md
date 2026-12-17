@@ -86,7 +86,7 @@ requests go over the HTTP/3 connection the race opened (`chosen because: Existin
 
 - The QUIC version shown is the one the connection speaks (`QuicConnectionSnapshot.version`, experimental). kq offers
   QUIC v1 only (the engine's default, `http3 { quic { versions } }`), so it is v1 unless you change that in `Kq.kt`.
-- In `Auto` mode a request right after the one that learned `Alt-Svc` usually still goes over the open HTTP/2
+- In `Auto` mode a request right after the one that learned `Alt-Svc` often still goes over the open HTTP/2
   connection (`not HTTP/3: H3NotReady`): the QUIC setup races in the background and serves later requests once it is up
   ([Racing and fallback](../../docs/guide/client-http3.md#racing-and-fallback)).
 - Session tickets live as long as the client: 0-RTT works between repeats of one run, never across runs.
