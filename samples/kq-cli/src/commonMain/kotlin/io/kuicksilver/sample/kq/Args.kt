@@ -66,7 +66,7 @@ const val USAGE: String = """usage: kq [options] <get|head> [options] [--] <url>
   --http2          TCP only: HTTP/2 when the server offers it, else HTTP/1.1
   --http1.1        TCP only, HTTP/1.1
                    (none of these: HTTP/2 or HTTP/1.1 first, HTTP/3 once the server announces it with Alt-Svc)
-  -v, --verbose    print to stderr how each request went: protocol, ALPN, the QUIC version offered, handshake
+  -v, --verbose    print to stderr how each request went: protocol, ALPN, the QUIC version, handshake
                    time, RTT, 0-RTT, the HTTP/3 alternative and where it came from, the Alt-Svc received,
                    fallback reasons, qlog records lost
   -i, --include    print the status line and the response headers before the body

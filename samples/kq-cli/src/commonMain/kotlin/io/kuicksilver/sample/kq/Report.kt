@@ -28,8 +28,9 @@ data class Timing(
 
 /**
  * The verbose lines (`-v`) of one response, from public API only: the engine's [ProtocolDiagnostics] of the response, the
- * [QuicObserver]'s facts about its QUIC connection (joined by `QuicConnectionSnapshot.connectionId`) and the QUIC versions
- * the engine offers ([offered], `KuicksilverEngineConfig.quic.versions`).
+ * [QuicObserver]'s facts about its QUIC connection (joined by `QuicConnectionSnapshot.connectionId`), the QUIC version the
+ * connection speaks (`QuicConnectionSnapshot.version`) and, when the snapshot has none, the versions the engine offers
+ * ([offered], `KuicksilverEngineConfig.quic.versions`).
  */
 fun report(
     req: Request,
@@ -47,7 +48,8 @@ fun report(
         when (val c = d.connection) {
             is QuicConnectionSnapshot -> {
                 val facts = c.connectionId?.let { observer[it] }
-                lines += "* ${protocolName(d.protocol)} over QUIC ${versionText(offered)}, ALPN ${facts?.alpn ?: "?"}, " +
+                val version = c.version?.let(::versionName) ?: versionText(offered)
+                lines += "* ${protocolName(d.protocol)} over QUIC $version, ALPN ${facts?.alpn ?: "?"}, " +
                     (if (c.reused) "reused connection" else "new connection") + (c.remoteAddress?.let { " to ${addr(it)}" } ?: "")
                 val hs = facts?.handshake?.let { "QUIC handshake ${ms(it)}" + if (c.reused) " (when the connection opened)" else "" }
                 val zero =
@@ -112,7 +114,7 @@ fun failureLines(d: ProtocolDiagnostics?): List<String> {
     return lines
 }
 
-/** `v1` when the engine offers one version (the default), else the list: which one the server chose is not reported. */
+/** What the engine offers, for a snapshot without the negotiated version: `v1` for one version (the default), else the list. */
 fun versionText(offered: List<VersionProfile>): String =
     when (offered.size) {
         0 -> "(version unknown)"
