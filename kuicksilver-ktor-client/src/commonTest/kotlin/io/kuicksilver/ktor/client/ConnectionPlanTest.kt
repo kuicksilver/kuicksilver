@@ -282,8 +282,10 @@ class ConnectionPlanTest {
         val anyQueries: Int? = null,
         /** The client goes through an HTTP CONNECT proxy, which tunnels one connection to the origin's server. */
         val proxy: Boolean = false,
-        /** The records come from a protected source (as `Exchange(secure = true)`'s): SVCB through a proxy (RFC 9460 section 3.2). */
+        /** The records come from a protected source (as `Exchange(secure = true)`'s, RFC 9460 section 3.1). */
         val secureRecords: Boolean = false,
+        /** The records come from a private source (as `Exchange(private = true)`'s): SVCB through a proxy (RFC 9460 section 3.2). */
+        val privateRecords: Boolean = false,
         /** Through [proxy]: the host its CONNECT names (the origin's server's port), checked when set. */
         val connectTo: String? = null,
         /** The address lookups the client made itself, of any name, checked when set. */
@@ -1331,29 +1333,41 @@ class ConnectionPlanTest {
                 queries = 0,
             ),
             Row(
-                "X1 Auto through a TCP proxy that takes names, records from a protected resolver: SVCB resolution, the endpoint's TargetName and port to the proxy, no A or AAAA lookups of our own (RFC 9460 section 3.2) (rv-plat13 X1)",
+                "X1 Auto through a TCP proxy that takes names, records from a private resolver: SVCB resolution, the endpoint's TargetName and port to the proxy, no A or AAAA lookups of our own (RFC 9460 section 3.2) (rv-plat13 X1)",
                 Http3Discovery.Auto,
                 listOf(Endpoint("ep.test", Ep.Live, alpn = listOf("h2"), quicOnly = false)),
                 listOf(Outcome.Served(HttpProtocolVersion.HTTP_2_0, viaRecord = true)),
                 proxy = true,
                 secureRecords = true,
+                privateRecords = true,
                 queries = 1,
                 connectTo = "ep.test",
                 ownLookups = 0,
             ),
             Row(
-                "X1 the same, the lowest SvcPriority compatible with the client and the proxy: an h3-only endpoint is passed over, the next one goes to the proxy (RFC 9460 section 3.2) (rv-plat13 X1)",
+                "X1 the same with a private resolver that is not secure (privacy alone decides), the lowest SvcPriority compatible with the client and the proxy: an h3-only endpoint is passed over, the next one goes to the proxy (RFC 9460 section 3.2) (rv-plat13 X1)",
                 Http3Discovery.Auto,
                 listOf(Endpoint("q.test", Ep.Live), Endpoint("ep2.test", Ep.Live, alpn = listOf("h2"), quicOnly = false)),
                 listOf(Outcome.Served(HttpProtocolVersion.HTTP_2_0, viaRecord = true)),
                 proxy = true,
-                secureRecords = true,
+                privateRecords = true,
                 queries = 1,
                 connectTo = "ep2.test",
                 ownLookups = 0,
             ),
             Row(
-                "X1 Auto through a TCP proxy, records from the system resolver (not protected): no records asked for, the origin's name to the proxy (RFC 9460 section 3.2, MUST disable) (rv-plat13 X1)",
+                "X1 Auto through a TCP proxy, records from a secure resolver that is not private (DNSSEC over plain UDP, say): no records asked for, the origin's name to the proxy (RFC 9460 section 3.2, MUST disable; integrity is no privacy) (rv-plat14 MAJOR-1)",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep.test", Ep.Live, alpn = listOf("h2"), quicOnly = false)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_2_0, viaRecord = false)),
+                proxy = true,
+                secureRecords = true,
+                queries = 0,
+                connectTo = "server.test",
+                ownLookups = 0,
+            ),
+            Row(
+                "X1 Auto through a TCP proxy, records from the system resolver (not private): no records asked for, the origin's name to the proxy (RFC 9460 section 3.2, MUST disable) (rv-plat13 X1)",
                 Http3Discovery.Auto,
                 listOf(Endpoint("ep.test", Ep.Live, alpn = listOf("h2"), quicOnly = false)),
                 listOf(Outcome.Served(HttpProtocolVersion.HTTP_2_0, viaRecord = false)),
@@ -1886,7 +1900,7 @@ class ConnectionPlanTest {
                                             )
                                         }
                                     } else {
-                                        HttpsRecordsForTest(secure = row.secureRecords) { n ->
+                                        HttpsRecordsForTest(secure = row.secureRecords, private = row.privateRecords) { n ->
                                             if (n == owner) queries.incrementAndFetch()
                                             anyQueries.incrementAndFetch()
                                             when {

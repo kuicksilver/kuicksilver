@@ -660,12 +660,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   after a first-contact probe the server closed (Auto up to 6 × ct, Preferred up to 12 × ct) and the ECH-off retry after
   a securely disabled retry (H3Only up to 6 × ct).
 - Ktor client: HTTPS records through a proxy (RFC 9460 section 3.2). Through a proxy that takes names (HTTP CONNECT,
-  plain or over TLS, `socks5h`, CONNECT-UDP) and with a protected `network { httpsRecords }` (`Exchange(secure = true)`,
-  or `ProtectedSystem` while it says protected), the origin's records are now used: the lowest SvcPriority compatible
+  plain or over TLS, `socks5h`, CONNECT-UDP) and with a `network { httpsRecords }` exchange marked private (the new `Exchange(private = true)`:
+  DNS over HTTPS or TLS to a resolver the application trusts), the origin's records are now used: the lowest SvcPriority compatible
   with the client and the proxy, the endpoint's TargetName and port given to the proxy (the CONNECT, the SOCKS5
   destination, the CONNECT-UDP target), no A or AAAA lookups of the engine's own, the origin after the endpoints, and an
-  `http` request upgraded to `https` (section 9.5). With the system resolver, or through `socks5`, no records are looked
-  up through a proxy, as before.
+  `http` request upgraded to `https` (section 9.5). With any other source (the system resolver, `ProtectedSystem`, an exchange
+  that is only `secure`: DNSSEC is integrity, not privacy), or through `socks5`, no records are looked up through a
+  proxy, as before.
 - Ktor client: every connect timeout of a call names the value the call was given, its connect timeout or the budget an
   HTTPS record endpoint's attempt was cut to, through one formatter: a name lookup, an HTTP/2 preface wait, a health
   check, a WebTransport extra connection and a WebSocket's connect no longer name what was left as the timeout fired

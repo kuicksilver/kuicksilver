@@ -507,7 +507,7 @@ val client =
   certificate is sent on a rejected connection.
 - **Proxies.** Through an HTTP CONNECT or SOCKS5 proxy the TLS session inside the tunnel is the origin's, with
   `tls { ech { configLists } }`, the `ech` of the HTTPS records where they are looked up through it (a proxy that takes
-  names with a protected resolver, RFC 9460 section 3.2), or GREASE; the same holds
+  names with a private resolver, `Exchange(private = true)`, RFC 9460 section 3.2), or GREASE; the same holds
   for the HTTP/3 connection inside a CONNECT-UDP tunnel, whose retry after a rejection goes through the same tunnel. The
   proxy learns the origin's name from the CONNECT line or the CONNECT-UDP target. The hop to an `http://` proxy is plain
   TCP; the TLS (or QUIC) hop to an `https://` or CONNECT-UDP proxy has a ClientHello of its own, which never offers the

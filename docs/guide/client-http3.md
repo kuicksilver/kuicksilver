@@ -134,9 +134,9 @@ for an `Alt-Svc` header, as browsers do. Off by default. The rules:
 - for an `https://` request to a host name and for a WebTransport session, also with `http3 { enabled = false }` or
   while `http3 { allowed }` says no (then only the records' TCP endpoints are used, and a record that needs QUIC is
   ignored, RFC 9460 section 8); never for IP addresses; through a proxy only when it takes names (HTTP CONNECT, `socks5h`,
-  CONNECT-UDP) and `httpsRecords` is a protected resolver (`Exchange(secure = true)`, or `ProtectedSystem` while it says
-  so): the proxy is then given the endpoint's TargetName and port and looks it up, the engine looks up no address of its
-  own (RFC 9460 section 3.2); with the system resolver nothing is looked up through a proxy; `localhost` and the names under it are answered "no records"
+  CONNECT-UDP) and `httpsRecords` is an exchange marked private (`Exchange(private = true)`: DNS over HTTPS or TLS to a
+  resolver the application trusts; `secure` alone, DNSSEC's integrity, is not privacy): the proxy is then given the endpoint's TargetName and port and looks it up, the engine looks up no address of its
+  own (RFC 9460 section 3.2); with any other source nothing is looked up through a proxy; `localhost` and the names under it are answered "no records"
   without a query to the system's resolver or the exchange (RFC 6761 section 6.3);
 - the name asked is the host for port 443, `_<port>._https.<host>` otherwise (section 9.1); AliasMode records are
   followed (one at random among several; at most 8 steps; a loop or a longer chain is treated as no record; an AliasMode

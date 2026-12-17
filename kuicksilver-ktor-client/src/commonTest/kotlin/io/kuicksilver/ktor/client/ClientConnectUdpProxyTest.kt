@@ -123,14 +123,14 @@ class ClientConnectUdpProxyTest {
         }
 
     /**
-     * rv-plat13 X1, RFC 9460 section 3.2: the proxy takes names (RFC 9298 target_host), so with records from a protected
-     * resolver the application configured the origin's HTTPS records are used, and the endpoint's TargetName and port go
-     * to the proxy, which looks them up; the client looks up nothing of the origin's. Without protection no records are
-     * asked for, and the origin's name goes to the proxy.
+     * rv-plat13 X1, RFC 9460 section 3.2: the proxy takes names (RFC 9298 target_host), so with records from a resolver
+     * the application marked private the origin's HTTPS records are used, and the endpoint's TargetName and port go to the
+     * proxy, which looks them up; the client looks up nothing of the origin's. Without privacy (a secure resolver alone,
+     * rv-plat14 MAJOR-1, or none) no records are asked for, and the origin's name goes to the proxy.
      */
-    @Test fun aProtectedResolversRecordsSendTheTargetNameToTheProxy() =
+    @Test fun aPrivateResolversRecordsSendTheTargetNameToTheProxy() =
         h3Test {
-            for (secure in listOf(true, false)) {
+            for ((secure, private) in listOf(true to true, true to false, false to false)) {
                 val asked = kotlin.concurrent.atomics.AtomicReference(emptyList<String>())
                 val proxy =
                     UdpProxy(
@@ -164,7 +164,7 @@ class ClientConnectUdpProxyTest {
                         }
                         network {
                             httpsRecords =
-                                HttpsRecordsForTest(secure) { n ->
+                                HttpsRecordsForTest(secure, private) { n ->
                                     records.incrementAndFetch()
                                     if (n == owner) {
                                         listOf(
@@ -190,8 +190,12 @@ class ClientConnectUdpProxyTest {
                         assertEquals(HttpProtocolVersion.HTTP_3_0, r.version)
                         assertEquals("ok", r.bodyAsText())
                     }
-                    assertEquals(if (secure) listOf("ep.test") else listOf("server.test"), asked.load(), "the names the proxy got")
-                    assertEquals(if (secure) 1 else 0, records.load(), "the HTTPS record lookups")
+                    assertEquals(
+                        if (private) listOf("ep.test") else listOf("server.test"),
+                        asked.load(),
+                        "the names the proxy got ($secure)",
+                    )
+                    assertEquals(if (private) 1 else 0, records.load(), "the HTTPS record lookups ($secure)")
                     assertEquals(0, lookups.load(), "an address lookup of our own")
                 } finally {
                     proxyServer.stop(100, 500)

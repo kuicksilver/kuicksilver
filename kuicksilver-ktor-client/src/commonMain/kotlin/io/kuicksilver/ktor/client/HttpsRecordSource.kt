@@ -66,13 +66,22 @@ public sealed interface HttpsRecordSource {
      */
     public class Exchange(
         /**
-         * Whether the exchange's answers are cryptographically protected (DNS over HTTPS or TLS, or DNSSEC-validated). Then
-         * a resolution that fails (an error answer such as SERVFAIL, a transport error, a timeout) abandons the request
+         * Whether the exchange's answers are cryptographically protected (DNS over HTTPS or TLS, or DNSSEC-validated): their
+         * integrity, RFC 9460 section 3.1, not who sees the queries ([private]). Then a resolution that fails (an error answer such as SERVFAIL, a transport error, a timeout) abandons the request
          * instead of going on without records, as RFC 9460 section 3.1 asks, so an active attacker who drops the answers
          * cannot downgrade the connection; the request also waits for the answer (up to the connect timeout, 30 s at most)
          * instead of `network { httpsRecordWait }`. False (the default) treats failures as "no records".
          */
         public val secure: Boolean = false,
+        /**
+         * Whether the queries are private: they reach a resolver the application trusts with the names it connects to
+         * without crossing the local network in clear (DNS over HTTPS or TLS to such a resolver). Only such an exchange is
+         * asked for HTTPS records while a proxy is in use (RFC 9460 section 3.2: a separate SVCB resolution "with
+         * appropriate privacy properties", or none at all, MUST); the endpoints then go to the proxy by their TargetName and
+         * port. DNSSEC over plain UDP or TCP is never private, however validated ([secure]). False (the default): no
+         * HTTPS records through a proxy.
+         */
+        public val private: Boolean = false,
         /** Sends one DNS query and returns its response. */
         public val exchange: suspend (query: ByteArray) -> ByteArray,
     ) : HttpsRecordSource
@@ -86,6 +95,8 @@ public sealed interface HttpsRecordSource {
 internal class HttpsRecordsForTest(
     /** Its answers count as cryptographically protected, as `Exchange(secure = true)`'s. */
     val secure: Boolean = false,
+    /** Its queries count as private, as `Exchange(private = true)`'s: asked through a proxy too. */
+    val private: Boolean = false,
     val fn: suspend (name: String) -> List<SvcbRecord>?,
 ) : HttpsRecordSource
 
@@ -97,6 +108,19 @@ internal expect suspend fun platformHttpsQuery(
     name: String,
     timeout: Duration,
 ): DnsAnswer?
+
+/**
+ * Whether this source's queries are private (RFC 9460 section 3.2, "appropriate privacy properties"): only then are HTTPS
+ * records asked for while a proxy is in use. Only an [HttpsRecordSource.Exchange] that says so: the system resolver, even
+ * [HttpsRecordSource.ProtectedSystem]'s encrypted one, gets the names outside the proxy.
+ */
+@OptIn(ExperimentalKuicksilverApi::class)
+internal fun HttpsRecordSource.isPrivate(): Boolean =
+    when (this) {
+        is HttpsRecordSource.Exchange -> private
+        is HttpsRecordsForTest -> private
+        else -> false
+    }
 
 /** Whether this source's answers are cryptographically protected now (RFC 9460 section 3.1); read once per request. */
 @OptIn(ExperimentalKuicksilverApi::class)

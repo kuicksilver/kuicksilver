@@ -789,15 +789,15 @@ internal class KuicksilverEngine(
         // TCP-only or proxied request either
         val seen = checkNetworkOrWarn() // the request's one reading of the network, which its HTTP/3 paths go on
         // RFC 9460 section 9.5: an http request first asks for the HTTPS records of its https URL. Through a proxy only
-        // when it takes names and the records come from a protected resolver the application configured (section 3.2: "a
+        // when it takes names and the records come from an exchange the application marked private (section 3.2: "a
         // separate SVCB resolution procedure with appropriate privacy properties"); otherwise no SVCB resolution there
         // ("SVCB-optional clients MUST disable SVCB resolution entirely")
         val records = httpsRecords
         var upgradeDns: RequestDns? = null // the origin's addresses, looked up while the records were
         if (records != null && url.protocol == io.ktor.http.URLProtocol.HTTP && hasHttpsRecords(url.host)) {
             val httpProxy = proxyFor(url)
-            val protectedRecords = httpProxy != null && httpProxy.namedDestinations && config.network.httpsRecords.isSecure()
-            if (httpProxy == null || protectedRecords) {
+            val privateRecords = httpProxy != null && httpProxy.namedDestinations && config.network.httpsRecords.isPrivate()
+            if (httpProxy == null || privateRecords) {
                 // a new network first (section 12, MUST): the decision must not rest on the old network's records; a check
                 // that failed fails the upgrade, as before, unless only the Alt-Svc store is behind (the records were cleared)
                 seen.networkOrThrow()
@@ -807,7 +807,7 @@ internal class KuicksilverEngine(
                 } else {
                     // through the proxy: no A or AAAA lookups of our own (section 3.2), and HTTP/3 is no compatible ALPN
                     // over a TCP proxy (section 8)
-                    httpsUpgrade(records, data, callContext, null, secure = true)?.let { return it }
+                    httpsUpgrade(records, data, callContext, null)?.let { return it }
                 }
             }
         }
@@ -848,9 +848,9 @@ internal class KuicksilverEngine(
                     throw e.cause ?: e
                 }
             // RFC 9460 section 3.2: the proxy takes names (RFC 9298 target_host), so the origin's HTTPS records are used
-            // only from a protected resolver the application configured, their endpoints given to the proxy as their
+            // only from an exchange the application marked private, their endpoints given to the proxy as their
             // TargetName and port; otherwise no SVCB resolution ("MUST disable SVCB resolution entirely")
-            if (records != null && hasHttpsRecords(url.host) && config.network.httpsRecords.isSecure()) {
+            if (records != null && hasHttpsRecords(url.host) && config.network.httpsRecords.isPrivate()) {
                 return autoWithRecords(
                     data,
                     callContext,
@@ -864,7 +864,6 @@ internal class KuicksilverEngine(
                     tcp = false,
                     toOrigin = ::toOrigin,
                     udpProxy = udp,
-                    secure = true,
                 )
             }
             return toOrigin()
@@ -904,11 +903,11 @@ internal class KuicksilverEngine(
             val learn = disabled && proxy == null && config.http3.discovery == Http3Discovery.Auto
             // every mode resolves the origin's HTTPS records over TCP alone too (RFC 9460 section 3: their TCP endpoints; RFC
             // 9848 section 5.3, MUST: no ClientHello before the resolution, and section 5.1: an SVCB-reliant request keeps
-            // ECH). Through a proxy only when it takes names and the records come from a protected resolver the
-            // application configured (section 3.2: "a separate SVCB resolution procedure with appropriate privacy
-            // properties"); the endpoints then go to the proxy as their TargetName and port, and nothing is looked up here
-            val protectedRecords = proxy != null && proxy.namedDestinations && records != null && config.network.httpsRecords.isSecure()
-            if ((proxy == null || protectedRecords) && url.protocol.isSecure() && records != null && hasHttpsRecords(url.host)) {
+            // ECH). Through a proxy only when it takes names and the records come from an exchange the application marked
+            // private (section 3.2: "a separate SVCB resolution procedure with appropriate privacy properties"); the
+            // endpoints then go to the proxy as their TargetName and port, and nothing is looked up here
+            val privateRecords = proxy != null && proxy.namedDestinations && records != null && config.network.httpsRecords.isPrivate()
+            if ((proxy == null || privateRecords) && url.protocol.isSecure() && records != null && hasHttpsRecords(url.host)) {
                 return autoWithRecords(
                     data,
                     callContext,
@@ -921,7 +920,6 @@ internal class KuicksilverEngine(
                     learn = learn,
                     reason = reason,
                     proxy = proxy,
-                    secure = if (proxy != null) true else config.network.httpsRecords.isSecure(),
                 )
             }
             val r = tcp(data, callContext, reason, d, dns = upgradeDns ?: config.newRequestDns(events.dnsObserver(data)), proxy = proxy)
@@ -1939,7 +1937,8 @@ internal class KuicksilverEngine(
         proxy: ResolvedProxy? = null,
         // a CONNECT-UDP proxy: every QUIC connection goes through it, to the endpoint's TargetName and port
         udpProxy: ConnectUdpProxy? = null,
-        // the source's protection, read once per request (a proxied request only gets here when it is protected)
+        // the source's protection (RFC 9460 section 3.1), read once per request; a proxied request gets here only when the
+        // source is private (section 3.2)
         secure: Boolean = config.network.httpsRecords.isSecure(),
     ): HttpResponseData {
         val viaProxy = proxy != null || udpProxy != null
