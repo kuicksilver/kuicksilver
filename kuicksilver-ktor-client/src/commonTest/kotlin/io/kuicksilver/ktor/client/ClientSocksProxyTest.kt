@@ -283,6 +283,43 @@ class ClientSocksProxyTest {
         }
 
     /**
+     * RFC 9460 section 3.2 (rv-plat15 MINOR-3): the system resolver is never private, even when [HttpsRecordSource.ProtectedSystem]
+     * says its answers are protected; through a `socks5h` proxy SVCB stays disabled. The check of protection, read once
+     * per records phase, is never read (it throws an Error, which no lookup is made after), and the proxy gets the
+     * origin's name and port.
+     */
+    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class, io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+    @Test
+    fun negative_aProtectedSystemResolverIsNotPrivateThroughSocks5h() =
+        clientTest {
+            val (server, port) = testServer { routing { get("/") { call.respondText("through") } } }
+            try {
+                socksProxy(port) { proxyPort, seen ->
+                    val reads = kotlin.concurrent.atomics.AtomicInt(0)
+                    testClient(engine = {
+                        network {
+                            dns = Dns { listOf(IpAddress.parse("127.0.0.1")) }
+                            httpsRecords =
+                                HttpsRecordSource.ProtectedSystem {
+                                    reads.addAndFetch(1)
+                                    throw AssertionError("the records phase ran through the proxy")
+                                }
+                        }
+                        proxies { resolver = ProxyResolver { ResolvedProxy.socks5("proxy.test", proxyPort, remoteDns = true) } }
+                    }).use { c ->
+                        assertEquals("through", c.get("https://server.test:$port/").bodyAsText())
+                    }
+                    assertEquals(0, reads.load(), "no records phase through the proxy")
+                    assertEquals(3, seen.atyp.await())
+                    assertEquals("server.test", seen.destination.await().decodeToString(), "the origin's name")
+                    assertEquals(port, seen.port.await(), "the origin's port")
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /**
      * The SOCKS target takes the connect path's IP literals: a host that is none of them (`+1.2.3.4`, whose `+1` a
      * number parser would take) goes to a `socks5h` proxy as the name it is (ATYP 3), as any other name does. Before, the
      * target read `+1` as 1 and resolved the host here instead. A numeric host that platforms read differently (`010`,

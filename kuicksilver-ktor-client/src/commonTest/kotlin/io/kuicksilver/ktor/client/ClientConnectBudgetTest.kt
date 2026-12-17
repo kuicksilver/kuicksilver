@@ -505,6 +505,45 @@ class ClientConnectBudgetTest {
     }
 
     /**
+     * rv-plat15 MINOR-3: no look starts once the looks' shared connect timeout is spent. The first look's connection is
+     * set up at once, then held before the request is counted on it until past the call's 1 s ct, and closed: with
+     * nothing left, the request fails as its connect timeout, naming its 1000 ms, and no second setup starts (setups 1),
+     * whatever the machine's load. Before, a second look started a setup with nothing left, whose late timer could let it
+     * connect.
+     */
+    @Test fun negative_noLookStartsOnceTheLooksConnectTimeoutIsSpent() {
+        if (!quicServerExpected) return skipTest("no QUIC server is declared for this platform (quicServerExpected)")
+        clientTest(30.seconds) {
+            val (server, port) = echServer(null, Names())
+            try {
+                testClient(Http3Discovery.H3Only, engine = {
+                    resolverForTest = { _, p -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), p)) }
+                    connectTimeout = 1.seconds
+                }).use { c ->
+                    val engine = c.engine as KuicksilverEngine
+                    val setups = AtomicInt(0)
+                    val looks = AtomicInt(0)
+                    val mark = TimeSource.Monotonic.markNow()
+                    engine.h3.beforeSetupForTest = { setups.addAndFetch(1) }
+                    engine.h3.beforeCountForTest = { conn ->
+                        looks.addAndFetch(1)
+                        // past the call's ct, measured from before the call started: the looks' deadline has passed
+                        delay(1100.milliseconds - mark.elapsedNow())
+                        conn.close(io.kuicksilver.http3.Http3ErrorCode.NO_ERROR, "")
+                    }
+                    val x = withTimeout(20.seconds) { runCatching { c.get("https://server.test:$port/") }.exceptionOrNull() }
+                    assertIs<io.ktor.client.network.sockets.ConnectTimeoutException>(x, "the call's connect timeout: $x")
+                    assertTrue("connect_timeout=1000 ms" in x.message.orEmpty(), "names the call's ct: ${x.message}")
+                    assertEquals(1, looks.load(), "one look")
+                    assertEquals(1, setups.load(), "no setup started with nothing left")
+                }
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+    }
+
+    /**
      * The joiner rule: a call whose attempt is capped at 300 ms joins a setup another call opened with its full 3 s, to an
      * address whose handshake never completes. The joiner waits for that setup no longer than its own budget: it fails at
      * about 300 ms, names the 300 ms it was given, and sets up nothing of its own.
