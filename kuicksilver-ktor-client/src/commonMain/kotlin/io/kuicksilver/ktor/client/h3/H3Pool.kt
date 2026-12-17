@@ -2849,10 +2849,29 @@ internal class H3Pool(
         offer: EchRoute.Offer,
     ) {
         if (offer.list == null) return
-        if (offer.retry) retryOffered.update { it + c }
+        if (offer.retry) {
+            retryOffered.update { s ->
+                val more = s + c
+                if (more.size <= MAX_RETRY_OFFERED) more else more.drop(more.size - MAX_RETRY_OFFERED).toCollection(LinkedHashSet())
+            }
+        }
         c.closed.invokeOnCompletion { failure ->
-            if (failure == null) echRejectionIn(c.closed.getCompleted())?.let { route.rejected(offer, it) }
-            retryOffered.update { it - c }
+            val rejection = if (failure == null) echRejectionIn(c.closed.getCompleted()) else null
+            rejection?.let { route.rejected(offer, it) }
+            // a rejected one keeps its mark for the request on it, which takes it (takeRetryOffered): this end can come
+            // first, and the request would take the connection for one of the first offer. One no request asks about
+            // stays until MAX_RETRY_OFFERED newer ones push it out
+            if (rejection == null) retryOffered.update { it - c }
+        }
+    }
+
+    /** Whether [c] offered a retry's configuration ([noteLateEchRejection]); the mark is taken (removed) with the answer. */
+    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+    private fun takeRetryOffered(c: Http3Connection): Boolean {
+        while (true) {
+            val now = retryOffered.load()
+            if (c !in now) return false
+            if (retryOffered.compareAndSet(now, LinkedHashSet(now).apply { remove(c) })) return true
         }
     }
 
@@ -3127,6 +3146,7 @@ internal class H3Pool(
         var attempts = 0 // repeats of a request the server did not process (at most 2)
         var repeats = 0 // every repeat on a new connection, for the retry event's number and the diagnostics' attempts
         var echRetried = false
+        var echOffResent = false // once more with ECH off after a rejected retry (EchRoute.earlyRejected)
         data.attributes.remove(H3ClosedAfterGoAwayKey) // a mark of an earlier execution of the same request data
         // the request's attributes are read here, before the retry loop, and written in it through h3RequestMark only
         // (H3FailureFacts says why): the engine sets both before the request reaches the pool and changes neither during it
@@ -3305,13 +3325,13 @@ internal class H3Pool(
                 // 1-RTT data, so the request was not processed. It goes once more, on a new connection that offers the
                 // retry configurations (or none when the server sent none, section 6.1.6); a second rejection is the failure
                 val echRejected = facts.echRejected
+                val offeredRetry = echRejected != null && takeRetryOffered(conn)
                 if (echRejected != null &&
-                    resendsAfterEarlyEchRejection(echRetried, conn.quic.isHandshakeComplete, conn in retryOffered.load())
+                    resendsAfterEarlyEchRejection(echRetried, conn.quic.isHandshakeComplete, offeredRetry, echOffResent) &&
+                    (t.ech ?: dns.echRoute(t.originHost) { config.tls.ech.listFor(it) }).earlyRejected(offeredRetry, echRejected) != null
                 ) {
-                    echRetried = true
+                    if (offeredRetry) echOffResent = true else echRetried = true
                     echEarlyRetriesForTest.addAndFetch(1)
-                    val route = t.ech ?: dns.echRoute(t.originHost) { config.tls.ech.listFor(it) }
-                    route.offer.takeIf { !it.retry }?.let { route.rejected(it, echRejected) }
                     lock.withLock { connections[t.key]?.let { if (it === entry) connections.remove(t.key) } }
                     // a repeat on a new connection, counted as the RequestNotProcessed one below is
                     repeats++
@@ -3882,6 +3902,9 @@ internal class H3Pool(
         /** Looks [acquire] makes for a connection that ends before the request is counted on it (rv-plat13 n-4). */
         const val MAX_ACQUIRE_LOOKS = 4
 
+        /** The 0-RTT connections of a retry's offer kept for a request to ask about ([H3Pool.takeRetryOffered]). */
+        const val MAX_RETRY_OFFERED = 64
+
         /** How far down a failure's causes [endpointIsLost] looks. */
         const val MAX_CAUSE_DEPTH = 16
 
@@ -4122,12 +4145,15 @@ internal fun <C : Any, A> addressOfWinner(
 ): A? = reached.firstOrNull { it.first === winner }?.second
 
 /**
- * Whether a request on a 0-RTT connection whose ECH the server rejected goes once more (the server ignored its early data,
- * RFC 9849 section 6.1, rule 7): only before the handshake completed, only once per request, and never when that
- * connection already offered a retry's configuration (section 6.1.6: one retry; a third connection would offer it again).
+ * Whether a request on a 0-RTT connection whose ECH the server rejected may go once more (the server ignored its early
+ * data, RFC 9849 section 6.1, rule 7): only before the handshake completed; for a connection of the first offer once per
+ * request, with the retry's offer; for one that offered a retry's configuration once, with ECH off, when
+ * [EchRoute.earlyRejected] gives that (section 6.1.6: a securely disabled retry SHOULD be retried with ECH off, and a
+ * retry's configuration is never offered a third time).
  */
 internal fun resendsAfterEarlyEchRejection(
     alreadyResent: Boolean,
     handshakeComplete: Boolean,
     offeredRetry: Boolean,
-): Boolean = !alreadyResent && !handshakeComplete && !offeredRetry
+    echOffResent: Boolean,
+): Boolean = !handshakeComplete && if (offeredRetry) !echOffResent else !alreadyResent

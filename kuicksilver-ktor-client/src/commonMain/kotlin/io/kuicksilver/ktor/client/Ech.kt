@@ -108,6 +108,27 @@ internal class EchRoute(
         if (state.compareAndSet(used, next)) return next
         return state.load().takeIf { it !== used }
     }
+
+    /**
+     * A 0-RTT connection's rejection reached the request on it (the server ignored the early data, RFC 9849 section 6.1,
+     * rule 7): the offer the request goes once more with, or null for none. A connection of the first offer goes on with the
+     * retry's ([rejected], or a sibling's already set). One that offered a retry's configuration ([offeredRetry]) goes on
+     * only with ECH off, when its rejection securely disabled ECH (section 6.1.6, as [rejected]; the connection's end may
+     * have moved the route there first), never with a third offer of a configuration.
+     */
+    fun earlyRejected(
+        offeredRetry: Boolean,
+        rejected: TlsException.EchRejected,
+    ): Offer? {
+        val current = offer
+        if (!offeredRetry) {
+            if (!current.retry) rejected(current, rejected)
+            return offer
+        }
+        if (!current.retry) return null
+        if (current.list == null) return current
+        return rejected(current, rejected)?.takeIf { it.list == null }
+    }
 }
 
 /**

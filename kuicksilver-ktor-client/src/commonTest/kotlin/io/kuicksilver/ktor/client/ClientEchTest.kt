@@ -1524,10 +1524,53 @@ class ClientEchTest {
      * when that connection already was the retry (RFC 9849 section 6.1.6: one retry), which would make a third connection.
      */
     @Test fun negative_anEarlyRequestOnARejectedRetryIsNotSentAThirdTime() {
-        assertTrue(resendsAfterEarlyEchRejection(alreadyResent = false, handshakeComplete = false, offeredRetry = false))
-        assertFalse(resendsAfterEarlyEchRejection(alreadyResent = false, handshakeComplete = false, offeredRetry = true))
-        assertFalse(resendsAfterEarlyEchRejection(alreadyResent = true, handshakeComplete = false, offeredRetry = false))
-        assertFalse(resendsAfterEarlyEchRejection(alreadyResent = false, handshakeComplete = true, offeredRetry = false))
+        fun resends(
+            alreadyResent: Boolean = false,
+            handshakeComplete: Boolean = false,
+            offeredRetry: Boolean = false,
+            echOffResent: Boolean = false,
+        ) = resendsAfterEarlyEchRejection(alreadyResent, handshakeComplete, offeredRetry, echOffResent)
+        assertTrue(resends())
+        assertFalse(resends(alreadyResent = true))
+        assertFalse(resends(handshakeComplete = true))
+        // a connection that offered a retry's configuration: once more with ECH off at most (the route says whether)
+        assertTrue(resends(offeredRetry = true))
+        assertTrue(resends(offeredRetry = true, alreadyResent = true))
+        assertFalse(resends(offeredRetry = true, echOffResent = true))
+        assertFalse(resends(offeredRetry = true, handshakeComplete = true))
+        // the route's answer for the connection that offered the retry: a third offer of the same configuration never
+        val route = EchRoute(listA)
+        val retry = assertNotNull(route.earlyRejected(offeredRetry = false, TlsException.EchRejected(listOf(EchTestKeys.B))))
+        assertEquals(listOf(EchTestKeys.B), retry.list)
+        assertNull(route.earlyRejected(offeredRetry = true, TlsException.EchRejected(listOf(EchTestKeys.B))))
+    }
+
+    /**
+     * Blind spot of rv-plat13 m-2: a 0-RTT connection that offered the retry's configuration and whose rejection securely
+     * disabled ECH (no retry configurations) sends the early request once more with ECH off (RFC 9849 section 6.1.6, SHOULD),
+     * also when the connection's own end already moved the route to ECH off; the first rejection of an early connection
+     * goes on with the retry's offer, set there or by a sibling.
+     */
+    @Test fun negative_anEarlyRetrySecurelyDisabledGoesOnceMoreWithEchOff() {
+        val b = listOf(EchTestKeys.B)
+        // the request's own answer to the retry's rejection
+        val route = EchRoute(listA)
+        assertNotNull(route.rejected(route.offer, TlsException.EchRejected(b)))
+        val off = assertNotNull(route.earlyRejected(offeredRetry = true, TlsException.EchRejected(null)))
+        assertNull(off.list)
+        assertTrue(off.retry)
+        // the connection's end took the rejection first (noteLateEchRejection): the request finds ECH off and takes it
+        val handled = EchRoute(listA)
+        val r = assertNotNull(handled.rejected(handled.offer, TlsException.EchRejected(b)))
+        assertNotNull(handled.rejected(r, TlsException.EchRejected(null)))
+        val taken = assertNotNull(handled.earlyRejected(offeredRetry = true, TlsException.EchRejected(null)))
+        assertNull(taken.list)
+        // ECH off and rejected again cannot happen (nothing offered), and nothing follows it either
+        assertNull(EchRoute(null).earlyRejected(offeredRetry = true, TlsException.EchRejected(null)))
+        // a first rejection whose retry a sibling set already: the request goes on with it
+        val sib = EchRoute(listA)
+        val set = assertNotNull(sib.rejected(sib.offer, TlsException.EchRejected(b)))
+        assertTrue(sib.earlyRejected(offeredRetry = false, TlsException.EchRejected(b)) === set)
     }
 
     // ---- wire helpers ----
