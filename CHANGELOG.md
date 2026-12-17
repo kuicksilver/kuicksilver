@@ -671,6 +671,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   HTTPS record endpoint's attempt was cut to, through one formatter: a name lookup, an HTTP/2 preface wait, a health
   check, a WebTransport extra connection and a WebSocket's connect no longer name what was left as the timeout fired
   (`connect_timeout=1 ms`), and an HTTP/2 preface miss under a cut budget names that budget.
+- Ktor client, HTTP/3: the looks of a request for a connection, when the one it found ended before the request was
+  counted on it, are one setup of the call: those after the first get what the first one's connect timeout has left.
+  Before, each look got a connect timeout of its own, and a server that ended each connection just under it made the
+  call take up to four times its connect timeout.
 - Ktor client: a connection that retried with a server's ECH retry configurations and was rejected again without any
   (ECH securely disabled) now gets its retry with ECH off, as RFC 9849 section 6.1.6 asks; before, the request failed.
   Retry configurations given to such a retry are still never taken.

@@ -438,8 +438,6 @@ io.kuicksilver.ktor.client.h3.H3Pool$monitorFor$2$1.invokeSuspend | java.util.It
 io.kuicksilver.ktor.client.h3.H3Pool$monitorFor$2$1.invokeSuspend | java.util.Iterator.next | 1
 io.kuicksilver.ktor.client.h3.H3Pool.acquire | io.kuicksilver.quic.QuicConnection.getClosed | 1
 io.kuicksilver.ktor.client.h3.H3Pool.acquire | java.util.HashMap.get | 1
-io.kuicksilver.ktor.client.h3.H3Pool.acquire | java.util.Iterator.hasNext | 1
-io.kuicksilver.ktor.client.h3.H3Pool.acquire | java.util.Iterator.next | 1
 io.kuicksilver.ktor.client.h3.H3Pool.acquire | java.util.Map.get | 1
 io.kuicksilver.ktor.client.h3.H3Pool.acquire | java.util.concurrent.atomic.AtomicReferenceFieldUpdater.get | 1
 io.kuicksilver.ktor.client.h3.H3Pool.acquire | kotlin.jvm.functions.Function2.invoke | 1

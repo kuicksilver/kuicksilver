@@ -3001,10 +3001,18 @@ internal class H3Pool(
         }
         // a connection that ended (or was replaced) before the request was counted on it is looked up again, a bounded
         // number of times: each look may set up a new connection, and one that keeps ending is the request's failure
-        // (rv-plat13 n-4); the request was not sent
+        // (rv-plat13 n-4); the request was not sent. The looks are one setup of the call: those after the first get what
+        // the first one's connect timeout has left, not a ct each (rv-plat14 MINOR-3; endpoint-selection.md, Budgets)
         var looks = 0
+        val within =
+            kotlin.time.TimeSource.Monotonic
+                .markNow() + data.connectTimeoutMillis(config).milliseconds
         while (true) {
-            val (e, c) = connectionEntry(t, data, dns, wt)
+            val (e, c) =
+                when (looks) {
+                    0 -> connectionEntry(t, data, dns, wt)
+                    else -> byDeadline(data, within) { connectionEntry(t, data, dns, wt) }
+                }
             beforeCountForTest?.invoke(c)
             var stalledBy: Stall? = null
             val counted =
