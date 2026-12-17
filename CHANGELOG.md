@@ -656,6 +656,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor client: with `network { httpsRecords }` and no HTTPS endpoint, a 421 from a cached Alt-Svc alternative now sends
   the request to the origin over TCP (RFC 7838 section 6); it failed with "no endpoint of the HTTPS records could be
   reached".
+- Docs: the worst case of a call's connection setup (docs/spec/endpoint-selection.md, Budgets) counts the new connection
+  after a first-contact probe the server closed (Auto up to 6 × ct, Preferred up to 12 × ct) and the ECH-off retry after
+  a securely disabled retry (H3Only up to 6 × ct).
 - Ktor client: HTTPS records through a proxy (RFC 9460 section 3.2). Through a proxy that takes names (HTTP CONNECT,
   plain or over TLS, `socks5h`, CONNECT-UDP) and with a protected `network { httpsRecords }` (`Exchange(secure = true)`,
   or `ProtectedSystem` while it says protected), the origin's records are now used: the lowest SvcPriority compatible
