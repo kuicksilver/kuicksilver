@@ -895,8 +895,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: ./.github/actions/setup
-        # ndk: the pinned NDK's llvm-ar archives the Apple OpenSSL and libksl.a (tools/openssl/build.sh)
-        with: { gradle-deps: restore, ndk: 'true', xcode: 'true', openssl-cache: apple-native }
+        # ndk: the pinned NDK's llvm-ar archives the Apple OpenSSL and libksl.a (tools/openssl/build.sh); the SDK packages:
+        # samples/compose-demo's compileSdk 37 and the build tools of AGP 9.3
+        with: { gradle-deps: restore, ndk: 'true', xcode: 'true', openssl-cache: apple-native, sdk-packages: 'platforms;android-37.0 build-tools;36.0.0' }
       - name: 'native: macosArm64 tests'
         run: |
           . tools/ci/matrix.sh
@@ -912,6 +913,27 @@ jobs:
       - name: 'sample: webtransport-chat (iosSimulatorArm64 compile)'
         # the chat client and server in common code, as an iOS app takes them (the apple job compiles them for macOS)
         run: (cd samples/webtransport-chat && KSL_GRADLEW=../../gradlew bash ../../tools/ci/gradlew-retry.sh --stacktrace compileKotlinIosSimulatorArm64)
+      - name: 'sample: compose-demo (Android app, iOS framework and Xcode app, tests)'
+        # its own Gradle build, as tools/ci/local-matrix.sh builds it: the screen models' tests on the Android host and the
+        # iOS simulator, the debug APK, the instrumented test compiled (it needs the demo server on the host and a network
+        # switch, so the local gate's emulator runs it, not this job), the server's tests; their test classes are read for
+        # test methods no runner calls. Then the Xcode project built for any simulator without signing: its Run Script
+        # builds the framework with this job's Gradle command.
+        run: |
+          $G -p samples/compose-demo :composeApp:allTests :composeApp:assembleAndroidMain :androidApp:assembleDebug \
+            :androidApp:compileDebugAndroidTestKotlin :composeApp:linkDebugFrameworkIosSimulatorArm64 :server:test
+          python3 -I tools/check/test-bytecode.py samples/compose-demo/composeApp/build/classes/kotlin/android/hostTest \
+            samples/compose-demo/server/build/classes/kotlin/test \
+            samples/compose-demo/androidApp/build/intermediates/built_in_kotlinc/debugAndroidTest/compileDebugAndroidTestKotlin/classes
+          KUICKSILVER_GRADLE="$G" xcodebuild -quiet -project samples/compose-demo/iosApp/ComposeDemo.xcodeproj -scheme ComposeDemo \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath samples/compose-demo/build/xcode CODE_SIGNING_ALLOWED=NO build
+      - name: 'sample: ios (shared tests on the simulator, the app and its XCTest bundle)'
+        # the Kotlin facade's operations over loopback on the simulator; then the SwiftUI app and its XCTest bundle built for
+        # any simulator without signing (tools/check/ios-sample-smoke.sh, which launches them, runs before a release)
+        run: |
+          $G -p samples/ios :shared:iosSimulatorArm64Test
+          KUICKSILVER_GRADLE="$G" xcodebuild -quiet -project samples/ios/KuicksilverSample.xcodeproj -scheme KuicksilverSample \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath samples/ios/build/xcode CODE_SIGNING_ALLOWED=NO build build-for-testing
       - name: 'native: compile iosArm64 (device)'
         id: ios-device
         run: |
