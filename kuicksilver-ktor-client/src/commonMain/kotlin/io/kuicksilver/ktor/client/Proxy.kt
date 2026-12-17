@@ -127,7 +127,6 @@ public class ResolvedProxy private constructor(
      * host and port are two routes), or another [ProxyCredentials] instance is another route. The instance's opaque id
      * stands for the credentials, so nothing derived from the password is kept or compared there.
      */
-
     internal val routeKey: String get() = "${scheme()}://${uriHost(host)}:$port#${credentials?.id ?: 0}"
 
     /** `Basic` credentials for `Proxy-Authorization`, when there are credentials. */
