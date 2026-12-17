@@ -2063,7 +2063,7 @@ internal class KuicksilverEngine(
             if (phase.spent()) {
                 // the records phase is over: the endpoints not tried yet are left out, the origin goes on with its own
                 outOfTime = true
-                if (lastFailure == null) lastFailure = data.connectTimeoutException(connectTimeout.inWholeMilliseconds, null)
+                if (lastFailure == null) lastFailure = data.connectTimeoutException(config, null)
                 break
             }
             if (h3t != null) triedQuic += "${h3t.host}:${h3t.port}"
@@ -2244,7 +2244,7 @@ internal class KuicksilverEngine(
         }
         if (echReliant && outOfTime) {
             throw data.connectTimeoutException(
-                timeout,
+                config,
                 lastFailure,
                 "Connect timeout has expired twice over before an endpoint of the HTTPS records of ${url.host} set up the " +
                     "WebTransport session, and all of them have an ech parameter: no fallback to a connection without ECH " +
