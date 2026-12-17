@@ -544,6 +544,14 @@ internal class H3Entry(
     /** Requests and WebTransport sessions using the connection. */
     val active = kotlin.concurrent.atomics.AtomicInt(0)
 
+    /**
+     * The connection this entry's setup made offered a retry's ECH configuration (RFC 9849 section 6.1.6): a rejection of
+     * it, reaching a 0-RTT request on it, takes no retry configuration it gets, for every request on it (rv-plat14
+     * MINOR-2). Set once, as the setup ends, before any request uses the connection.
+     */
+    @kotlin.concurrent.Volatile
+    var echOfferedRetry: Boolean = false
+
     /** 1 while the connection this entry's setup made has not served a call yet; 0 for one it took over (RFC 9114 section 3.3). */
     val newConnection = kotlin.concurrent.atomics.AtomicInt(0)
 
@@ -2218,6 +2226,9 @@ internal class H3Pool(
                     withContext(NonCancellable) { runCatching { c.close() } }
                     return e to kept
                 }
+                // the connection's ECH offer, onto its entry before any request uses it: connectEarly returned before any
+                // packet of the server's, so no rejection can have ended the connection yet
+                e.echOfferedRetry = takeRetryOffered(c)
                 // a tunnel has one target and no network of its own: no preferred address to follow, no migration
                 if (t.udpProxy == null) {
                     followNetwork(c, data)
@@ -2849,23 +2860,17 @@ internal class H3Pool(
         offer: EchRoute.Offer,
     ) {
         if (offer.list == null) return
-        if (offer.retry) {
-            retryOffered.update { s ->
-                val more = s + c
-                if (more.size <= MAX_RETRY_OFFERED) more else more.drop(more.size - MAX_RETRY_OFFERED).toCollection(LinkedHashSet())
-            }
-        }
+        if (offer.retry) retryOffered.update { it + c }
         c.closed.invokeOnCompletion { failure ->
-            val rejection = if (failure == null) echRejectionIn(c.closed.getCompleted()) else null
-            rejection?.let { route.rejected(offer, it) }
-            // a rejected one keeps its mark for the request on it, which takes it (takeRetryOffered): this end can come
-            // first, and the request would take the connection for one of the first offer. One no request asks about
-            // stays until MAX_RETRY_OFFERED newer ones push it out
-            if (rejection == null) retryOffered.update { it - c }
+            if (failure == null) echRejectionIn(c.closed.getCompleted())?.let { route.rejected(offer, it) }
+            retryOffered.update { it - c }
         }
     }
 
-    /** Whether [c] offered a retry's configuration ([noteLateEchRejection]); the mark is taken (removed) with the answer. */
+    /**
+     * Whether [c] offered a retry's configuration ([noteLateEchRejection]), for its setup, which keeps the answer on the
+     * entry ([H3Entry.echOfferedRetry]): the mark is taken, so the set holds only connections still being set up.
+     */
     @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
     private fun takeRetryOffered(c: Http3Connection): Boolean {
         while (true) {
@@ -2875,10 +2880,10 @@ internal class H3Pool(
         }
     }
 
-    /** The 0-RTT connections whose ECH offer was a retry's (RFC 9849 section 6.1.6): a rejection there sends nothing again. */
+    /** The 0-RTT connections being set up whose ECH offer was a retry's (RFC 9849 section 6.1.6), until their setup ends. */
     @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
-    // a LinkedHashSet from the start, as `+` and `-` make: H3Pool.execute's retry loop asks it with `in`, and a set of one class
-    // there keeps ART 7.x from deoptimizing that loop (H3FailureFacts says how)
+    // a LinkedHashSet from the start, as `+` and `-` make: one class of set wherever it is asked (H3FailureFacts says why ART
+    // 7.x cares)
     private val retryOffered = kotlin.concurrent.atomics.AtomicReference<Set<Http3Connection>>(LinkedHashSet())
 
     /**
@@ -3325,7 +3330,7 @@ internal class H3Pool(
                 // 1-RTT data, so the request was not processed. It goes once more, on a new connection that offers the
                 // retry configurations (or none when the server sent none, section 6.1.6); a second rejection is the failure
                 val echRejected = facts.echRejected
-                val offeredRetry = echRejected != null && takeRetryOffered(conn)
+                val offeredRetry = echRejected != null && entry.echOfferedRetry
                 if (echRejected != null &&
                     resendsAfterEarlyEchRejection(echRetried, conn.quic.isHandshakeComplete, offeredRetry, echOffResent) &&
                     (t.ech ?: dns.echRoute(t.originHost) { config.tls.ech.listFor(it) }).earlyRejected(offeredRetry, echRejected) != null
@@ -3901,9 +3906,6 @@ internal class H3Pool(
 
         /** Looks [acquire] makes for a connection that ends before the request is counted on it (rv-plat13 n-4). */
         const val MAX_ACQUIRE_LOOKS = 4
-
-        /** The 0-RTT connections of a retry's offer kept for a request to ask about ([H3Pool.takeRetryOffered]). */
-        const val MAX_RETRY_OFFERED = 64
 
         /** How far down a failure's causes [endpointIsLost] looks. */
         const val MAX_CAUSE_DEPTH = 16

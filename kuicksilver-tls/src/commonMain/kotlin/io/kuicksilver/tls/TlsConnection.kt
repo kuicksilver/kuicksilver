@@ -1829,6 +1829,33 @@ public class SessionCache(
             n
         }
 
+    /**
+     * Tests: the tickets a QUIC origin keeps, 1 outside tests. A test that needs two resumed connections in a row (a retry
+     * connection that also sends 0-RTT) keeps two with 2, gathered from two full handshakes with [parkForTest] and
+     * [restoreForTest]: a QUIC client keeps one ticket per connection (KslQuicCrypto takes the session after a drive, and
+     * a server's two tickets come in one).
+     */
+    public var quicTicketsKeptForTest: Int = 1
+
+    /** Tests: what [parkForTest] took out, for [restoreForTest]. */
+    public class ParkedForTest internal constructor(
+        internal val entries: List<Pair<String, Entry>>,
+    )
+
+    /** Tests: takes every ticket out, so that the next connection makes a full handshake; [restoreForTest] puts them back. */
+    public suspend fun parkForTest(): ParkedForTest =
+        mutex.withLock {
+            val all = entries.flatMap { (k, l) -> l.map { k to it } }
+            entries.clear()
+            count = 0
+            ParkedForTest(all)
+        }
+
+    /** Tests: puts back what [parkForTest] took, under [quicTicketsKeptForTest] tickets an origin. */
+    public suspend fun restoreForTest(parked: ParkedForTest) {
+        parked.entries.forEach { (k, e) -> put(k, e, keep = quicTicketsKeptForTest) }
+    }
+
     /** QUIC: stores [ticket] for [config], replacing the previous one of that origin. */
     @ExperimentalKuicksilverApi
     public suspend fun putQuic(
@@ -1836,7 +1863,7 @@ public class SessionCache(
         ticket: QuicSessionTicket,
     ) {
         if (ticket.closed) return
-        put(quicKey(config), ticket.entry, keep = 1)
+        put(quicKey(config), ticket.entry, keep = quicTicketsKeptForTest)
     }
 
     private fun quicKey(config: TlsConfig): String =

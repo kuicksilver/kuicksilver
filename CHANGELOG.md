@@ -677,6 +677,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor client: the same holds for a 0-RTT request whose ECH rejection reached it on a connection that offered the retry
   configurations: it goes once more with ECH off when ECH was securely disabled, and never on a third connection that
   offers the same configurations. Before, it failed, or (when the connection's end was seen first) went again with them.
+  That holds for every request on such a connection: the connection's entry keeps what it offered (RFC 9849 section
+  6.1.6, "SHOULD NOT accept retry_config in response to a connection initiated in response to a retry_config"). Before,
+  the first request to ask took the mark away, and a second 0-RTT request on the connection took the new retry
+  configurations onto a third connection; the pool kept the marks of up to 64 ended connections, now only those of
+  connections being set up.
 - Ktor client: a WebTransport session no longer sends its CONNECT again on another connection once it may have gone
   out (a connection that ended after its HEADERS, such as a server that crashed on it): CONNECT is not idempotent (RFC
   9110 section 9.2.2). It still moves to another connection when the one it joined ended before the CONNECT went out;

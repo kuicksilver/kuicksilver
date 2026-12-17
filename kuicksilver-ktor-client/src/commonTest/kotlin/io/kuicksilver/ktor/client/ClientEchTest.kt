@@ -43,6 +43,7 @@ import io.kuicksilver.tls.TlsVersions
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -558,6 +559,102 @@ class ClientEchTest {
                 }
                 assertEquals(listOf<String?>("server.test", EchTestKeys.PUBLIC_NAME, "server.test"), names.all())
                 assertEquals(2, hits.load(), "the early request was processed once, on the retry")
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    /**
+     * rv-plat14 MINOR-2, RFC 9849 section 6.1.6: "Clients SHOULD NOT accept "retry_config" in response to a connection
+     * initiated in response to a "retry_config"", for every request on such a connection. R1's early request on C1 (offer
+     * A) is rejected with B's configuration and goes again on C2, which offers B; R2, another call, joins C2 and sends early
+     * too; the server rotated to A meanwhile and rejects C2 with A's configuration. Neither request takes it: both fail,
+     * and no third connection is made. The client keeps two tickets, from two full handshakes (SessionCache's test
+     * hooks), so that C2 is resumed in 0-RTT as C1 is.
+     */
+    @Test fun negative_aSecondEarlyRequestOnARejectedRetryTakesNoRetryConfiguration() =
+        h3Test {
+            val names = Names()
+            val hits = AtomicInt(0)
+            val keys = EchServerKeys(listOf(keyA))
+            val armed = AtomicInt(0)
+            val publics = AtomicInt(0)
+            val acquired = AtomicInt(0)
+            val setups = AtomicInt(0)
+            val c1Held = CompletableDeferred<Unit>()
+            val c2Held = CompletableDeferred<Unit>()
+            val r1OnC2 = CompletableDeferred<Unit>()
+            val r1Done = CompletableDeferred<Unit>()
+            val (server, port) =
+                echServer(keys, names, hits, earlyData = true, onHello = { name ->
+                    // the server's answer to each rejected connection waits until the requests are on it
+                    if (armed.load() == 1 && name == EchTestKeys.PUBLIC_NAME) {
+                        when (publics.addAndFetch(1)) {
+                            1 -> withTimeout(10.seconds) { c1Held.await() }
+                            2 -> withTimeout(10.seconds) { c2Held.await() }
+                        }
+                    }
+                })
+            try {
+                client(Http3Discovery.H3Only, more = {
+                    http3 { earlyData { enabled = true } }
+                    tls { ech { configLists = mapOf("server.test" to listA) } }
+                }).use { c ->
+                    val engine = c.engine as KuicksilverEngine
+                    engine.h3.directTicketsForTest.quicTicketsKeptForTest = 2
+                    // two full handshakes, a ticket each: the first one's is parked while the second is made
+                    val cache = engine.h3.directTicketsForTest
+                    assertEquals("ok", c.get("https://server.test:$port/").bodyAsText())
+                    withTimeout(30.seconds) { while (engine.h3.ticketsForTest() == 0) yield() }
+                    val first = cache.parkForTest()
+                    engine.h3.dropConnectionsForTest().forEach { it.close() }
+                    assertEquals("ok", c.get("https://server.test:$port/").bodyAsText())
+                    withTimeout(30.seconds) { while (engine.h3.ticketsForTest() == 0) yield() }
+                    cache.restoreForTest(first)
+                    assertEquals(2, engine.h3.ticketsForTest(), "two tickets, one for each resumed connection")
+                    engine.h3.dropConnectionsForTest().forEach { it.close() }
+                    keys.rotate(listOf(keyB))
+                    armed.store(1)
+                    // C2's setup (the third after the first request's and C1's): the server holds A only from then on
+                    engine.h3.beforeSetupForTest = { if (setups.addAndFetch(1) == 2) keys.rotate(listOf(keyA)) }
+                    // R2, on C2, lets the server answer C2 and goes on only once R1 has settled: an offer R1 took away from
+                    // C2 would leave R2 resending (on a third connection, offering A, which the server accepts)
+                    engine.h3.afterAcquireForTest = {
+                        when (acquired.addAndFetch(1)) {
+                            1 -> {
+                                c1Held.complete(Unit)
+                            }
+
+                            2 -> {
+                                r1OnC2.complete(Unit)
+                            }
+
+                            3 -> {
+                                c2Held.complete(Unit)
+                                withTimeout(15.seconds) { r1Done.await() }
+                            }
+                        }
+                    }
+                    coroutineScope {
+                        val r1 = async { runCatching { c.get("https://server.test:$port/r1").bodyAsText() }.also { r1Done.complete(Unit) } }
+                        val r2 =
+                            async {
+                                withTimeout(15.seconds) { r1OnC2.await() }
+                                runCatching { c.get("https://server.test:$port/r2").bodyAsText() }
+                            }
+                        val a = withTimeout(40.seconds) { r1.await() }
+                        val b = withTimeout(40.seconds) { r2.await() }
+                        assertNotNull(echRejectionIn(a.exceptionOrNull()), "R1 fails with C2's rejection: $a")
+                        assertNotNull(echRejectionIn(b.exceptionOrNull()), "R2 fails with C2's rejection, takes no retry configuration: $b")
+                    }
+                    assertEquals(3, acquired.load(), "R1 on C1 and C2, R2 on C2")
+                }
+                assertEquals(
+                    listOf<String?>("server.test", "server.test", EchTestKeys.PUBLIC_NAME, EchTestKeys.PUBLIC_NAME),
+                    names.all(),
+                    "no third ECH connection",
+                )
+                assertEquals(2, hits.load(), "only the warm-up requests were processed")
             } finally {
                 server.stopSuspend(0, 0)
             }
