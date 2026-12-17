@@ -110,6 +110,9 @@ internal class H2Pool(
 
         /** [version] for waiters, published outside the lock; it only grows, and may lag the counter for a moment. */
         val signal = MutableStateFlow(0L)
+
+        /** The dial in flight ([tryStartDial]): its failure when it ends, null when it got a connection or was abandoned. */
+        var dial: kotlinx.coroutines.CompletableDeferred<Throwable?>? = null
         var watchers = 0
 
         /** A request that may use HTTP/2 is connecting to this route: the others wait for it (RFC 9113 section 9.1). */
@@ -165,18 +168,32 @@ internal class H2Pool(
 
                 else -> {
                     r.dialing = true
+                    r.dial = kotlinx.coroutines.CompletableDeferred()
                     true
                 }
             }
         }
     }
 
-    /** The connect of [tryStartDial] ended: [h2] true or false when it negotiated a protocol, null when it failed. */
+    /**
+     * The dial of [route] in flight, for a request [tryStartDial] refused because of it: the joiner rule
+     * (docs/spec/endpoint-selection.md, T3, as H3Pool's joinSetup). Its outcome is the dial's failure, which the waiting
+     * request takes as its own, or null (a connection, or a dialer that was cancelled: the request looks again, and dials
+     * itself within what its own budget has left). Null when no dial is in flight.
+     */
+    fun dialInFlight(route: String): kotlinx.coroutines.Deferred<Throwable?>? = lock.withLock { routes[route]?.takeIf { it.dialing }?.dial }
+
+    /**
+     * The connect of [tryStartDial] ended: [h2] true or false when it negotiated a protocol, null when it failed; [failure]
+     * the failure the waiting requests take ([dialInFlight]), null when the dialer was cancelled (abandoned).
+     */
     fun endDial(
         route: String,
         h2: Boolean?,
+        failure: Throwable? = null,
     ) {
         var changed: Pair<MutableStateFlow<Long>, Long>? = null
+        var dial: kotlinx.coroutines.CompletableDeferred<Throwable?>? = null
         lock.withLock {
             when (h2) {
                 true -> {
@@ -193,11 +210,15 @@ internal class H2Pool(
             }
             routes[route]?.let {
                 it.dialing = false
+                dial = it.dial
+                it.dial = null
                 it.version++ // in the same section as the end of the dial: a decision sees both or neither
                 changed = it.signal to it.version
                 prune(route, it)
             }
         }
+        // outside the lock, as the signal (a waiter on Dispatchers.Unconfined resumes inline and takes the lock again)
+        dial?.complete(failure)
         changed?.let { publish(it.first, it.second) }
     }
 

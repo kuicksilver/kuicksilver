@@ -57,6 +57,7 @@ import io.kuicksilver.ktor.client.h2.H2Pool
 import io.kuicksilver.ktor.client.h2.H2RefusedRoutes
 import io.kuicksilver.ktor.client.h2.h2Exchange
 import io.kuicksilver.ktor.client.h2.h2WebSocket
+import io.kuicksilver.ktor.client.isSetupTimeout
 import io.kuicksilver.ktor.client.mayCoalesce
 import io.kuicksilver.ktor.client.newRequestDns
 import io.kuicksilver.ktor.client.newWebSocketKey
@@ -728,6 +729,27 @@ internal class H1Pool(
     /** Runs before each ECH retry connection over TCP (tests: changes the server's keys between the connections). */
     internal var echRetryForTest: (suspend () -> Unit)? = null
 
+    /**
+     * The failure of the HTTP/2 dial [data] waited for ([H2Pool.dialInFlight]), as [data]'s own: a timeout (the dialer's
+     * budget ran out, or its connect timed out) is [data]'s connect timeout, naming its own value (namedConnectTimeoutMillis:
+     * never another call's), the dialer's in its cause; any other failure as it is.
+     */
+    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+    private fun joinedDialFailure(
+        data: HttpRequestData,
+        failure: Throwable,
+    ): Throwable =
+        if (failure is TimeoutCancellationException || failure.isSetupTimeout()) {
+            data.connectTimeoutException(
+                config,
+                failure,
+                io.kuicksilver.ktor.client
+                    .connectTimeoutWhat(io.kuicksilver.ktor.client.ConnectStage.H2DialWait),
+            )
+        } else {
+            failure
+        }
+
     /** Runs after a request got a pool permit and before it may become its route's dialer (tests: widens that gap). */
     internal var beforeDialForTest: (suspend () -> Unit)? = null
 
@@ -1282,12 +1304,19 @@ internal class H1Pool(
                             // a route marked meanwhile (HTTP_1_1_REQUIRED on a connection of this loop) offers http/1.1 only
                             val offerH2 = h2Ok && !h2Refused.isRefused(key)
                             // one HTTP/2 connect at a time per route (RFC 9113 section 9.1): the others wait for its outcome
-                            // without a permit, within the connect timeout
+                            // without a permit, within their own connect timeout. The joiner rule (T3, as over HTTP/3): a dial
+                            // that failed is the waiting request's failure, a timeout as its own; only a dialer that was
+                            // cancelled leaves the next one to dial, within what its own budget has left (owner 2026-12-17)
                             beforeDialForTest?.invoke()
                             if (offerH2 && signal != null && !h2.tryStartDial(key, seen!!)) {
                                 pool.releasePermit(key)
                                 waitingFor = io.kuicksilver.ktor.client.ConnectStage.H2DialWait
-                                signal.first { it > seen }
+                                val dial = h2.dialInFlight(key)
+                                if (dial != null) {
+                                    dial.await()?.let { throw joinedDialFailure(data, it) }
+                                } else {
+                                    signal.first { it > seen }
+                                }
                                 waitingFor = null
                                 continue
                             }
@@ -1309,7 +1338,18 @@ internal class H1Pool(
                                     }
                                 } catch (e: Throwable) {
                                     pool.releasePermit(key)
-                                    if (dialer) h2.endDial(key, null)
+                                    // the dial's own timeout (this request's budget) is a failure the waiting requests take; a
+                                    // cancellation of this request abandons the dial, and the next one dials
+                                    if (dialer) {
+                                        h2.endDial(
+                                            key,
+                                            null,
+                                            e.takeIf {
+                                                it !is CancellationException ||
+                                                    it is TimeoutCancellationException
+                                            },
+                                        )
+                                    }
                                     throw e
                                 }
                             if (opened is H1Connection) {

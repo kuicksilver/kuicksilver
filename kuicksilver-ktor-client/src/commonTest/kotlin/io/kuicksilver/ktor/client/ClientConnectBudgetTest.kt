@@ -5,13 +5,22 @@ package io.kuicksilver.ktor.client
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.get
 import io.ktor.client.request.url
+import io.ktor.client.statement.bodyAsText
 import io.ktor.http.Url
+import io.ktor.network.selector.SelectorManager
 import io.kuicksilver.http3.http3Request
 import io.kuicksilver.ktor.client.h3.H3Target
 import io.kuicksilver.ktor.network.TcpAddress
+import io.kuicksilver.ktor.network.bindTcp
 import io.kuicksilver.native.KslLoader
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -218,6 +227,93 @@ class ClientConnectBudgetTest {
             } finally {
                 server.stopSuspend(0, 0)
             }
+        }
+    }
+
+    /**
+     * A server that takes TCP and never answers TLS, with HTTP/2 to offer: one dial per route (RFC 9113 section 9.1), and
+     * the joiner rule over TCP as over HTTP/3 (owner decision 2026-12-17, rv-plat14 MAJOR-2). The calls at 0.3 and 0.6 s
+     * wait for the first call's dial and get its failure when it times out, as their own timeout; none dials again: one
+     * connection in all.
+     */
+    @Test fun negative_callsWaitingForAFailedHttp2DialTakeItsFailure() =
+        clientTest(30.seconds) {
+            silentTlsServer { port, accepts ->
+                testClient(null, engine = {
+                    resolverForTest = { _, p -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), p)) }
+                    connectTimeout = 1.seconds
+                }).use { c ->
+                    val t0 = TimeSource.Monotonic.markNow()
+                    val outcomes =
+                        coroutineScope {
+                            (0 until 3)
+                                .map { i ->
+                                    async {
+                                        delay((300 * i).milliseconds)
+                                        runCatching { c.get("https://server.test:$port/").bodyAsText() }.exceptionOrNull()
+                                    }
+                                }.map { it.await() }
+                        }
+                    val took = t0.elapsedNow()
+                    assertEquals(1, accepts.load(), "connections the server took: $outcomes")
+                    for (x in outcomes) {
+                        assertTrue(x?.isSetupTimeout() == true, "every call fails as a connect timeout: $x")
+                        assertTrue("connect_timeout=1000 ms" in x.message.orEmpty(), "each names its own ct: ${x.message}")
+                    }
+                    // the joiners get the failure when it comes, not at their own later deadline (decision 1)
+                    assertTrue(took < 1500.milliseconds, "the calls took $took")
+                }
+            }
+        }
+
+    /**
+     * The other side of the TCP joiner rule: the first call, the dialer, is cancelled while a second one waits for its
+     * dial. The second then dials its own, within what its own budget has left (it ends about 1 s after it started, not
+     * 1 s after it dialled).
+     */
+    @Test fun negative_aCallWaitingForAnAbandonedHttp2DialDialsWithinItsOwnBudget() =
+        clientTest(30.seconds) {
+            silentTlsServer { port, accepts ->
+                testClient(null, engine = {
+                    resolverForTest = { _, p -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), p)) }
+                    connectTimeout = 1.seconds
+                }).use { c ->
+                    coroutineScope {
+                        val first = launch { runCatching { c.get("https://server.test:$port/") } }
+                        delay(300.milliseconds)
+                        val joined = TimeSource.Monotonic.markNow()
+                        val second = async { runCatching { c.get("https://server.test:$port/").bodyAsText() }.exceptionOrNull() }
+                        delay(300.milliseconds)
+                        first.cancel()
+                        val x = second.await()
+                        val took = joined.elapsedNow()
+                        assertTrue(x?.isSetupTimeout() == true, "the second call's own dial timed out: $x")
+                        assertTrue(took < 1300.milliseconds, "the second call took $took, past its own 1 s")
+                        assertEquals(2, accepts.load(), "the abandoned dial, then the second call's own")
+                    }
+                }
+            }
+        }
+
+    /** A TLS server that takes every TCP connection and never answers; [block] gets its port and its accept count. */
+    private suspend fun silentTlsServer(block: suspend (port: Int, accepts: AtomicInt) -> Unit) {
+        val selector = SelectorManager(Dispatchers.IO)
+        val listener = bindTcp(selector, "127.0.0.1", 0)
+        val accepts = AtomicInt(0)
+        val serving = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        serving.launch {
+            while (true) {
+                val s = listener.accept()
+                accepts.addAndFetch(1)
+                launch { runCatching { awaitCancellation() }.also { s.close() } }
+            }
+        }
+        try {
+            block((listener.localAddress as io.ktor.network.sockets.InetSocketAddress).port, accepts)
+        } finally {
+            serving.coroutineContext[Job]?.cancel()
+            listener.close()
+            selector.close()
         }
     }
 
