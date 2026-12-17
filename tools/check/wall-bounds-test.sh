@@ -14,6 +14,9 @@
 # plain number of milliseconds, a constant of the file), also in a file that reads no clock itself; one of 2 s or more, one
 # that only makes a timeout (`awaitCancellation()`), one on virtual time (a function that calls runTest, a function of
 # TestScope) and `withTimeoutOrNull` pass; a timeout in a runTest function that names a real dispatcher is a site.
+# Table rows (`Row("<id>", within = listOf(...), atLeast = ...)`) in a file that reads a real clock: an unjudged upper and
+# lower bound fail, one side of a row's two-sided window judged separated fails, a judged row passes, and a row in a file
+# that reads no clock passes.
 # Usage: wall-bounds-test.sh
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -121,5 +124,15 @@ allow "$W | f | <1s | 1 | justified | good 10ms, bad 30s | the wake is local and
 case_ 0 "a justified timeout passes" "1 bound(s), 0 finding(s)" "$W" "$(wt 'withTimeout(1.seconds) { job.join() }')"
 allow "$W | f | <1.5s | 1 | separated | good 100ms, bad 30s | far apart, but below 2 s"
 case_ 1 "a timeout below 2 s judged separated" "an upper bound below 2 s is justified" "$W" "$(wt 'withTimeout(1_500.milliseconds) { job.join() }')"
+R="$t/RTest.kt"
+rt() { printf 'package x\nclass RTest {\n    private val m = kotlin.time.TimeSource.Monotonic.markNow()\n    val plan = listOf(\n        %s\n    )\n}\n' "$1"; }
+case_ 1 "a table row's upper bound" "$R:5 | row a1 <3s | a wall-clock bound without numbers" "$R" "$(rt 'Row("a1", within = listOf(null, 3.seconds)),')"
+case_ 1 "a table row's lower bound" "| row a2 >=2.8s |" "$R" "$(rt 'Row("a2", atLeast = 2800.milliseconds),')"
+allow "$R | row a3 | <4.2s | 1 | separated | good 3s, bad 9s | far apart on either side" "$R | row a3 | >=2.8s | 1 | justified | good 3s, bad 1.5s | the lower side of the window, a budget the path waits out on purpose"
+case_ 1 "one side of a table row's window judged separated" "one side of a two-sided window is justified" "$R" "$(rt 'Row("a3", atLeast = 2800.milliseconds, within = listOf(4200.milliseconds)),')"
+allow "$R | row a4 | <3s | 1 | justified | good 1s, bad 6s | the row serves well inside its bound on a loaded host too"
+case_ 0 "a judged table row passes" "1 bound(s), 0 finding(s)" "$R" "$(rt 'Row("a4", within = listOf(3.seconds)),')"
+allow
+case_ 0 "a row in a file that reads no clock" "0 bound(s), 0 finding(s)" "$R" "$(printf 'package x\nval plan = listOf(Row("a5", within = listOf(3.seconds)))\n')"
 [ "$rc" = 0 ] && echo "wall-bounds-test: all passed" || echo "wall-bounds-test: FAILED" >&2
 exit $rc

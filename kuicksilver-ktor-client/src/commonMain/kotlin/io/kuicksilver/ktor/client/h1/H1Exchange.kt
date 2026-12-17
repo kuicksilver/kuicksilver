@@ -27,7 +27,6 @@ import io.ktor.http.cio.parseResponse
 import io.ktor.http.content.OutgoingContent
 import io.ktor.http.encodedPath
 import io.ktor.http.fullPath
-import io.ktor.http.hostWithPort
 import io.ktor.http.isSecure
 import io.ktor.http.supportsRequestBody
 import io.ktor.util.AttributeKey
@@ -54,6 +53,8 @@ import io.kuicksilver.ktor.client.h3.KeptRequestBodyKey
 import io.kuicksilver.ktor.client.mergeRequestFields
 import io.kuicksilver.ktor.client.priority
 import io.kuicksilver.ktor.client.webSocketAfterHandshake
+import io.kuicksilver.ktor.client.wireAuthority
+import io.kuicksilver.ktor.client.wireHostWithPort
 import io.kuicksilver.ktor.client.withSocketTimeout
 import io.kuicksilver.ktor.network.DEFAULT_WEBSOCKET_MAX_MESSAGE_SIZE
 import io.kuicksilver.ktor.network.WebSocketPongs
@@ -108,7 +109,8 @@ internal suspend fun writeHeaders(
         val normalizedUrl = if (url.rawSegments.isEmpty()) URLBuilder(url).apply { encodedPath = "/" }.build() else url
         // The authority without userinfo (RFC 9110 section 4.2.4: a sender MUST NOT generate it in a target URI), the
         // port only when not the scheme's default (RFC 9112 section 3.2); the same value for Host and the absolute-form.
-        val authority = if (url.protocol.defaultPort == url.port) url.host else url.hostWithPort
+        // an IPv6 zone is this host's own and is never sent (wireHost)
+        val authority = url.wireAuthority()
         // Absolute-form (RFC 9112 section 3.2.2) is scheme "://" authority path-abempty ["?" query], never Url.toString(),
         // which carries the userinfo and the fragment (no fragment in a request-target, RFC 9110 section 7.1).
         val urlString = if (overProxy) "${url.protocol.name}://$authority${normalizedUrl.fullPath}" else normalizedUrl.fullPath
@@ -814,10 +816,13 @@ internal suspend fun startTunnel(
     proxyAuthorization: String?,
     output: ByteWriteChannel,
     input: ByteReadChannel,
+    // an HTTPS record endpoint's TargetName and port (RFC 9460 section 3.2); null: the URL's host and port
+    target: Pair<String, Int>? = null,
 ) {
     val builder = RequestResponseBuilder()
     try {
-        val hostWithPort = url.hostWithPort
+        // without an IPv6 zone, this host's own (wireHost)
+        val hostWithPort = target?.let { (h, p) -> "${io.kuicksilver.ktor.client.wireHost(h)}:$p" } ?: url.wireHostWithPort()
         builder.requestLine(HttpMethod("CONNECT"), hostWithPort, HttpProtocolVersion.HTTP_1_1.toString())
         builder.headerLine(HttpHeaders.Host, hostWithPort)
         userAgent?.let { builder.headerLine(HttpHeaders.UserAgent, it) }

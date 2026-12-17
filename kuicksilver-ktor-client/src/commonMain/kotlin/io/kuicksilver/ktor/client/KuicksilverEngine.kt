@@ -21,6 +21,7 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpProtocolVersion
 import io.ktor.http.content.OutgoingContent
 import io.ktor.http.isSecure
+import io.ktor.http.takeFrom
 import io.ktor.util.date.getTimeMillis
 import io.ktor.utils.io.InternalAPI
 import io.kuicksilver.http3.Http3Exception
@@ -57,6 +58,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
@@ -233,17 +235,19 @@ internal class KuicksilverEngine(
     internal val followedNetworkUpdates = kotlinx.coroutines.flow.MutableStateFlow(0)
 
     /**
-     * The HTTPS record lookups (`http3.httpsRecords`, RFC 9460), null when off; a lookup lives at most the connect timeout
-     * (30 s when that is longer), so a resolver that never answers holds nothing for long. Internal for tests.
+     * The HTTPS record lookups (`http3.httpsRecords`, RFC 9460), null when off. A lookup is shared by the calls that wait
+     * for it, each at most its own connect timeout (its records phase's wait, `HttpTimeout`'s or the engine's), so it lives
+     * [MAX_HTTPS_RECORD_QUERY], not the engine's connect timeout (rv-plat12 m-A): an answer within a call's wait is that
+     * call's answer, and a resolver that never answers holds nothing past 30 s. Internal for tests.
      */
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
     internal val httpsRecordsForTest: HttpsRecords? =
-        minOf(config.connectTimeout, MAX_HTTPS_RECORD_QUERY).let { timeout ->
+        MAX_HTTPS_RECORD_QUERY.let { timeout ->
             config.network.httpsRecords
                 .lookup(timeout)
                 // RFC 9460 section 12: answers are cached only where a network change can be seen (networkId, or the
-                // networks http3 { migration } follows). TTLs run on an ExpiryClock: neither a wall clock stepped back nor a
-                // device that slept keeps a record past its TTL
+                // networks http3 { migration } follows). TTLs run on an ExpiryClock, the boot clock: no wall clock step
+                // moves one, and a device that slept keeps no record past its TTL
                 ?.let {
                     HttpsRecords(
                         it,
@@ -307,7 +311,7 @@ internal class KuicksilverEngine(
     internal val altSvcWriteLock = Mutex()
 
     /** Broken alternatives and networks where QUIC worked; internal for tests. */
-    internal val brokenAltSvc = BrokenAltSvc(monotonicMillis(), ::getTimeMillis) // ends on either: wall steps, deep sleep
+    internal val brokenAltSvc = BrokenAltSvc(::bootTimeMillis) // never stepped, sleep counted
 
     /**
      * One Warn line when the first alternative is marked broken on a network (ADR-0026): the per-call line of the protocol
@@ -370,63 +374,88 @@ internal class KuicksilverEngine(
     private var lastNetwork: String? = null
     private var networkSeen = false
 
+    /**
+     * The [AltSvcStore] has not yet taken the last network [checkNetwork] saw (its `clearNonPersistent` or `networkId`
+     * threw): the next check tries again. [storeCompares]: it still is to be compared with the store's network (the first one
+     * seen, from `networkId`), not cleared outright.
+     */
+    private var storeBehind = false
+    private var storeCompares = false
+
     /** The cleanup that runs once every request finished after [close]; internal so a test can wait for it. */
     internal val cleanup: Job
 
     /** Closes expired idle connections of both pools and prunes their bookkeeping; cancelled by [close]. */
     private val reaper: Job = engineScope.launch(CoroutineName("kuicksilver-pool-reaper")) { reapIdleConnections(h1, h3, config) }
 
+    /**
+     * Serializes [checkNetwork]'s update of the network and its clears; declared before the network follower, which
+     * starts in the constructor and may run on another thread before a later initializer.
+     */
+    private val networkCheckLock = Mutex()
+
+    /** Test hook: runs when a network change starts its clears, inside [checkNetwork]'s lock and not cancellable. */
+    internal var networkClearsForTest: (suspend () -> Unit)? = null
+
+    /** Test hook: runs before a followed network update of an unchanged value flushes the HTTPS records, under the lock. */
+    internal var recordsFlushForTest: (suspend () -> Unit)? = null
+
+    /** The coroutine that follows `http3 { migration }`'s networks; the cleanup waits for it ([checkNetwork]'s clears). */
+    private var networkFollower: Job? = null
+
     init {
-        followedNetworks?.let { networks ->
-            migrationScope.launch(CoroutineName("kuicksilver-network-follower")) {
-                var failure: Exception? = null
-                try {
-                    networks.collect { n ->
-                        followedNetwork = n?.toString()
-                        followedNetworkKnown = true
-                        try {
-                            checkNetwork()
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            // the store failed (an application's own AltSvcStore): this change is lost, the next is followed
-                            runCatching {
-                                if (events.logger.isEnabled(LogLevel.Warn)) {
-                                    events.logger.log(LogLevel.Warn, "a network change could not be applied to the Alt-Svc store", e)
+        networkFollower =
+            followedNetworks?.let { networks ->
+                migrationScope.launch(CoroutineName("kuicksilver-network-follower")) {
+                    var failure: Exception? = null
+                    try {
+                        networks.collect { n ->
+                            followedNetwork = n?.toString()
+                            followedNetworkKnown = true
+                            try {
+                                // RFC 9460 section 12: "Clients MUST ensure that their DNS cache is partitioned for each local
+                                // network, or flushed on network changes": every update the source reports flushes it, also one
+                                // whose value equals the last (an update of the network that the value does not tell apart),
+                                // under the check's lock as a change's clears; the Alt-Svc rule (RFC 7838 section 2.2) looks at
+                                // changed values only
+                                checkNetwork(flushRecords = true)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                // the store failed (an application's own AltSvcStore): the engine's own state took the change, the
+                                // store is brought up to date at the next check
+                                runCatching {
+                                    if (events.logger.isEnabled(LogLevel.Warn)) {
+                                        events.logger.log(LogLevel.Warn, "a network change could not be applied to the Alt-Svc store", e)
+                                    }
                                 }
                             }
+                            firstFollowedNetwork.complete(Unit)
+                            followedNetworkUpdates.value++
                         }
-                        // RFC 9460 section 12: "Clients MUST ensure that their DNS cache is partitioned for each local network,
-                        // or flushed on network changes": every update the source reports flushes it, also one whose value
-                        // equals the last (an update of the network that the value does not tell apart); the Alt-Svc rule
-                        // above (RFC 7838 section 2.2) looks at changed values only
-                        httpsRecords?.onNetworkChanged()
-                        firstFollowedNetwork.complete(Unit)
-                        followedNetworkUpdates.value++
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        failure = e
                     }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    failure = e
-                }
-                // the source failed (on Android, no more network callbacks) or ended: the engine no longer sees network
-                // changes, so it keeps no HTTPS records of its own any more (RFC 9460 section 12)
-                followedNetworkKnown = false
-                firstFollowedNetwork.complete(Unit)
-                httpsRecords?.stopCaching()
-                runCatching {
-                    if (events.logger.isEnabled(LogLevel.Info)) {
-                        events.logger.log(
-                            LogLevel.Info,
-                            "the network source of http3 { migration } ${if (failure != null) "failed" else "ended"}; " +
-                                "network changes are no longer seen",
-                            failure,
-                        )
+                    // the source failed (on Android, no more network callbacks) or ended: the engine no longer sees network
+                    // changes, so it keeps no HTTPS records of its own any more (RFC 9460 section 12)
+                    followedNetworkKnown = false
+                    firstFollowedNetwork.complete(Unit)
+                    httpsRecords?.stopCaching()
+                    runCatching {
+                        if (events.logger.isEnabled(LogLevel.Info)) {
+                            events.logger.log(
+                                LogLevel.Info,
+                                "the network source of http3 { migration } ${if (failure != null) "failed" else "ended"}; " +
+                                    "network changes are no longer seen",
+                                failure,
+                            )
+                        }
                     }
+                    followedNetworkUpdates.value++
                 }
-                followedNetworkUpdates.value++
             }
-        }
         // a child of the engine's job, which so completes only after it: `engine.coroutineContext.job.join()` returns once
         // the endpoints are closed (their connections' qlog traces with them); the job never completes before close()
         cleanup =
@@ -447,6 +476,9 @@ internal class KuicksilverEngine(
                         }
                         step { altSvcUpdate {} } // a snapshot no request took (an expiry dropped on lookup)
                         step { migrationJob.cancel() } // the migrators end before their connections
+                        // the network follower's clears are not cancellable and touch the HTTP/3 sessions: they end first,
+                        // waited for a bounded time (a source that ignores cancellation, a blocking emitter, holds no close)
+                        step { joinNetworkFollower() }
                         // at the same time (the waits do not add up): what the HTTP/3 connections sent last (a failed call's
                         // reset) reaches the server before their close, within 1 s; a failure of that wait is its own (the
                         // endpoints below close whatever happened)
@@ -465,6 +497,24 @@ internal class KuicksilverEngine(
         // the leak sentinel's record of this engine (off in production: one read): it ends once the cleanup after close() ran
         val leak = LeakRegistry.open("client.engine")
         if (leak != 0L) cleanup.invokeOnCompletion { LeakRegistry.close(leak) }
+    }
+
+    /**
+     * Waits at most [FOLLOWER_JOIN_WAIT] for the cancelled network follower; one that does not end (its `networks` Flow
+     * ignores cancellation) is warned about and left: what it may still clear is mutex-guarded and finds the pools closed.
+     */
+    private suspend fun joinNetworkFollower() {
+        val follower = networkFollower ?: return
+        if (withTimeoutOrNull(FOLLOWER_JOIN_WAIT) { follower.join() } != null) return
+        runCatching {
+            if (events.logger.isEnabled(LogLevel.Warn)) {
+                events.logger.log(
+                    LogLevel.Warn,
+                    "the network source of http3 { migration } did not end within $FOLLOWER_JOIN_WAIT of close() (its Flow does " +
+                        "not take cancellation); the client closes without waiting for it",
+                )
+            }
+        }
     }
 
     /** Set by [close]: new calls fail at once, the ones already made finish before the cleanup runs. */
@@ -505,7 +555,7 @@ internal class KuicksilverEngine(
         val logger = events.logger
         try {
             if (!logger.isEnabled(LogLevel.Warn)) return
-            val authority = data.url.requestAuthority()
+            val authority = data.url.wireAuthority()
             logger.log(
                 LogLevel.Warn,
                 "the request's Host field \"$given\" names another authority than its URL's (\"$authority\") and is not sent: " +
@@ -546,6 +596,9 @@ internal class KuicksilverEngine(
         val diagnostics = ProtocolDiagnostics()
         data.attributes.put(KuicksilverDiagnosticsKey, diagnostics)
         data.attributes.remove(NeverIndexedReceivedKey) // a redirect or a retry copies the previous response's
+        data.attributes.remove(SentRepeatKey) // the same: this call has repeated no request yet
+        data.attributes.remove(H2PrefaceMissedKey) // nor missed a preface
+        data.attributes.remove(H2NotProcessedKey) // nor had one refused
         data.attributes.remove(NoCoalescingKey) // a 421 of the previous call's coalesced attempt is not this call's
         data.attributes.remove(AbandonResponseKey) // nor the previous call's response (a redirect or a retry copies them)
         data.attributes.remove(io.kuicksilver.ktor.client.h3.KeptRequestBodyKey) // nor the channel it kept (released at its end)
@@ -643,31 +696,7 @@ internal class KuicksilverEngine(
         d: ProtocolDiagnostics,
     ) {
         d.reason = reason
-        d.fallback =
-            if (protocol == HttpProtocolVersion.HTTP_3_0) {
-                null
-            } else {
-                when (reason) {
-                    ProtocolReason.NotSecure -> FallbackReason.NotSecure
-
-                    ProtocolReason.Proxy -> FallbackReason.Proxy
-
-                    ProtocolReason.Configuration -> FallbackReason.Configuration
-
-                    ProtocolReason.NoAlternative -> FallbackReason.NoAlternative
-
-                    ProtocolReason.BrokenAlternative -> FallbackReason.BrokenAlternative
-
-                    ProtocolReason.WebSocket -> FallbackReason.WebSocket
-
-                    ProtocolReason.Http3Disabled -> FallbackReason.Http3Disabled
-
-                    // set by the caller from the HTTP/3 failure, if any
-                    ProtocolReason.Race, ProtocolReason.Fallback, ProtocolReason.ExistingConnection,
-                    ProtocolReason.HttpsRecord,
-                    -> d.fallback
-                }
-            }
+        d.fallback = if (protocol == HttpProtocolVersion.HTTP_3_0) null else fallbackOf(reason) ?: d.fallback
         if (protocol == HttpProtocolVersion.HTTP_1_1 && d.h2Refused && d.fallback != FallbackReason.H2Refused) {
             // HTTP/1.1 because the server refused HTTP/2: that is what the call needs to say; the HTTP/3 reason stays in the log
             d.h3Fallback = d.fallback
@@ -675,6 +704,31 @@ internal class KuicksilverEngine(
         }
         events.emit("protocolSelected") { protocolSelected(data, protocol, reason) }
     }
+
+    /** The fallback reason a TCP connection for [reason] reports; null: the caller's, from the HTTP/3 failure if any. */
+    private fun fallbackOf(reason: ProtocolReason): FallbackReason? =
+        when (reason) {
+            ProtocolReason.NotSecure -> FallbackReason.NotSecure
+
+            ProtocolReason.Proxy -> FallbackReason.Proxy
+
+            ProtocolReason.Configuration -> FallbackReason.Configuration
+
+            ProtocolReason.NoAlternative -> FallbackReason.NoAlternative
+
+            ProtocolReason.BrokenAlternative -> FallbackReason.BrokenAlternative
+
+            ProtocolReason.WebSocket -> FallbackReason.WebSocket
+
+            ProtocolReason.Http3Disabled -> FallbackReason.Http3Disabled
+
+            // the application's store, so its configuration: HttpResponse.http3Fallback says Configuration
+            ProtocolReason.AltSvcStoreFailed -> FallbackReason.Configuration
+
+            ProtocolReason.Race, ProtocolReason.Fallback, ProtocolReason.ExistingConnection,
+            ProtocolReason.HttpsRecord,
+            -> null
+        }
 
     /**
      * The TCP path (HTTP/1.1, or HTTP/2 when the server picks it): `protocolSelected` goes out with the protocol of the
@@ -727,15 +781,35 @@ internal class KuicksilverEngine(
         // connection (which could drop our TLS Finished still queued in front of the socket)
         if (takesOverTheConnection(data.body)) throw UnsupportedContentTypeException(data.body)
         val url = data.url
-        // RFC 9460 section 9.5: an http request first asks for the HTTPS records of its https URL (not through a proxy:
-        // section 3.2, the engine does no SVCB resolution there)
+        // a host that platforms read differently goes nowhere, directly or through a proxy: no rule (no_proxy, loopback)
+        // may judge one address while a proxy reaches another
+        requireOneReading(url.host)
+        // a new network first, on every path and before the proxy answer is read: what the engine keeps per network (the
+        // HTTP_1_1_REQUIRED routes, the proxy answers, the kept name lookups, the NAT64 prefixes) must not outlive it on a
+        // TCP-only or proxied request either
+        val seen = checkNetworkOrWarn() // the request's one reading of the network, which its HTTP/3 paths go on
+        // RFC 9460 section 9.5: an http request first asks for the HTTPS records of its https URL. Through a proxy only
+        // when it takes names and the records come from an exchange the application marked private (section 3.2: "a
+        // separate SVCB resolution procedure with appropriate privacy properties"); otherwise no SVCB resolution there
+        // ("SVCB-optional clients MUST disable SVCB resolution entirely")
         val records = httpsRecords
         var upgradeDns: RequestDns? = null // the origin's addresses, looked up while the records were
-        if (records != null && url.protocol == io.ktor.http.URLProtocol.HTTP && !isIpLiteral(url.host) && proxyFor(url) == null) {
-            // a new network first (section 12, MUST): the decision must not rest on the old network's records
-            checkNetwork()
-            upgradeDns = config.newRequestDns(events.dnsObserver(data))
-            httpsUpgrade(records, data, callContext, upgradeDns)?.let { return it }
+        if (records != null && url.protocol == io.ktor.http.URLProtocol.HTTP && hasHttpsRecords(url.host)) {
+            val httpProxy = proxyFor(url)
+            val privateRecords = httpProxy != null && httpProxy.namedDestinations && config.network.httpsRecords.isPrivate()
+            if (httpProxy == null || privateRecords) {
+                // a new network first (section 12, MUST): the decision must not rest on the old network's records; a check
+                // that failed fails the upgrade, as before, unless only the Alt-Svc store is behind (the records were cleared)
+                seen.networkOrThrow()
+                if (httpProxy == null) {
+                    upgradeDns = config.newRequestDns(events.dnsObserver(data))
+                    httpsUpgrade(records, data, callContext, upgradeDns)?.let { return it }
+                } else {
+                    // through the proxy: no A or AAAA lookups of our own (section 3.2), and HTTP/3 is no compatible ALPN
+                    // over a TCP proxy (section 8)
+                    httpsUpgrade(records, data, callContext, null)?.let { return it }
+                }
+            }
         }
         // H3Only promises HTTP/3 or a failure, never TCP: through a proxy there is no HTTP/3 (UDP would need CONNECT-UDP,
         // RFC 9298, or SOCKS5 UDP ASSOCIATE, neither supported), so the request fails instead of going over HTTP/1.1
@@ -766,13 +840,43 @@ internal class KuicksilverEngine(
             selected(data, HttpProtocolVersion.HTTP_3_0, ProtocolReason.Proxy, d)
             // the call's transport, as on the direct HTTP/3 path: a failed proxied call says Quic too
             overQuic(d)
-            return try {
-                h3.execute(H3Target(url.host, url.host, url.port, udpProxy = udp), data, callContext)
-            } catch (e: H3NotSent) {
-                throw e.cause ?: e
+
+            suspend fun toOrigin(): HttpResponseData =
+                try {
+                    h3.execute(H3Target(url.host, url.host, url.port, udpProxy = udp), data, callContext)
+                } catch (e: H3NotSent) {
+                    throw e.cause ?: e
+                }
+            // RFC 9460 section 3.2: the proxy takes names (RFC 9298 target_host), so the origin's HTTPS records are used
+            // only from an exchange the application marked private, their endpoints given to the proxy as their
+            // TargetName and port; otherwise no SVCB resolution ("MUST disable SVCB resolution entirely")
+            if (records != null && hasHttpsRecords(url.host) && config.network.httpsRecords.isPrivate()) {
+                return autoWithRecords(
+                    data,
+                    callContext,
+                    data.attributes.contains(WEBSOCKETS_KEY),
+                    seen.networkOrThrow(),
+                    d,
+                    records,
+                    alt = null,
+                    learn = false,
+                    reason = ProtocolReason.Proxy,
+                    tcp = false,
+                    toOrigin = ::toOrigin,
+                    udpProxy = udp,
+                )
             }
+            return toOrigin()
         }
         val proxy = proxyFor(url) // explicit, else the resolver's: a proxy the engine cannot use fails here, never bypassed
+        // an IPv6 zone has meaning on this node only (RFC 4007 section 6): a proxy would take the address on its own link, so
+        // another node; a zoned literal goes through no proxy, as CONNECT-UDP refuses it (RFC 9298 section 3)
+        if (proxy != null && hasZone(url.host)) {
+            throw kotlinx.io.IOException(
+                "${url.host} has an IPv6 zone, which means something on this host only (RFC 4007 section 6): it is not sent " +
+                    "through the proxy $proxy; exempt it from the proxy",
+            )
+        }
         // a proxy that cannot carry HTTP/3 (today every one: ResolvedProxy.carriesHttp3, the seam for CONNECT-UDP) keeps
         // the request on TCP through it, an https:// proxy included
         val tcpOnlyProxy = proxy != null && !proxy.carriesHttp3
@@ -794,12 +898,32 @@ internal class KuicksilverEngine(
                     else -> ProtocolReason.NotSecure
                 }
             // the kill switch turns HTTP/3 off, not HTTP/2: the TCP path still offers h2
-            // no Alt-Svc is used or learned through a proxy
-            val r = tcp(data, callContext, reason, d, dns = upgradeDns ?: config.newRequestDns(events.dnsObserver(data)), proxy = proxy)
-            // switched off, Auto keeps learning Alt-Svc, so switching back needs no warm-up
-            if (disabled && proxy == null && config.http3.discovery == Http3Discovery.Auto) {
-                learnAltSvc(url, r, verifiedTls = true)
+            // no Alt-Svc is used or learned through a proxy; switched off, Auto keeps learning it, so switching back needs no
+            // warm-up (not while the store is behind: learnAltSvc)
+            val learn = disabled && proxy == null && config.http3.discovery == Http3Discovery.Auto
+            // every mode resolves the origin's HTTPS records over TCP alone too (RFC 9460 section 3: their TCP endpoints; RFC
+            // 9848 section 5.3, MUST: no ClientHello before the resolution, and section 5.1: an SVCB-reliant request keeps
+            // ECH). Through a proxy only when it takes names and the records come from an exchange the application marked
+            // private (section 3.2: "a separate SVCB resolution procedure with appropriate privacy properties"); the
+            // endpoints then go to the proxy as their TargetName and port, and nothing is looked up here
+            val privateRecords = proxy != null && proxy.namedDestinations && records != null && config.network.httpsRecords.isPrivate()
+            if ((proxy == null || privateRecords) && url.protocol.isSecure() && records != null && hasHttpsRecords(url.host)) {
+                return autoWithRecords(
+                    data,
+                    callContext,
+                    data.attributes.contains(WEBSOCKETS_KEY),
+                    seen.networkOrThrow(),
+                    d,
+                    records,
+                    alt = null,
+                    quic = false,
+                    learn = learn,
+                    reason = reason,
+                    proxy = proxy,
+                )
             }
+            val r = tcp(data, callContext, reason, d, dns = upgradeDns ?: config.newRequestDns(events.dnsObserver(data)), proxy = proxy)
+            if (learn) learnAltSvc(url, r, verifiedTls = true)
             return r
         }
         // the HTTP/3 paths below connect directly: a proxy that carries HTTP/3 (CONNECT-UDP) needs a path through it first,
@@ -807,33 +931,92 @@ internal class KuicksilverEngine(
         if (proxy != null) throw UnsupportedOperationException("HTTP/3 through the proxy $proxy is not supported")
         val target = H3Target(url.host, url.host, url.port)
         val webSocket = data.attributes.contains(WEBSOCKETS_KEY)
-        val network = checkNetwork()
+        // the origin's HTTPS records, when they are looked up, in every mode: SVCB resolution decides where to connect (RFC
+        // 9460 section 3), and with ECH from the records no ClientHello goes out before it (RFC 9848 section 5.3, MUST)
+        val withRecords = records != null && hasHttpsRecords(url.host)
+        val preferred = config.http3.discovery == Http3Discovery.Preferred || HostPort(url.host, url.port) in config.http3.hints
+        // an Alt-Svc store that did not take the network change: Alt-Svc is neither used nor learned until it does (RFC
+        // 7838 section 2.2 needs the store's entries partitioned by network), so an Auto request goes on without it:
+        // through the origin's HTTPS records when they are looked up, else over TCP. H3Only, Preferred and the hints read
+        // no Alt-Svc: they go on as usual below
+        if (seen.exceptionOrNull() is AltSvcStoreBehindException && config.http3.discovery == Http3Discovery.Auto && !preferred) {
+            if (withRecords) {
+                return autoWithRecords(
+                    data,
+                    callContext,
+                    webSocket,
+                    seen.networkOrThrow(),
+                    d,
+                    records,
+                    alt = null,
+                    learn = false,
+                    reason = ProtocolReason.AltSvcStoreFailed,
+                )
+            }
+            return tcp(
+                data,
+                callContext,
+                ProtocolReason.AltSvcStoreFailed,
+                d,
+                dns =
+                    upgradeDns ?: config.newRequestDns(events.dnsObserver(data)),
+            )
+        }
+        // a store that is behind: only the modes that read no Alt-Svc come here (H3Only, Preferred, the hints)
+        val network = seen.networkOrThrow()
         return when {
             config.http3.discovery == Http3Discovery.H3Only -> {
-                d.alternative(target.host, target.port, AlternativeSource.H3Only)
-                selected(data, HttpProtocolVersion.HTTP_3_0, ProtocolReason.Configuration, d)
-                overQuic(d)
-                try {
-                    h3.execute(target, data, callContext)
-                } catch (e: H3NotSent) {
-                    throw e.cause
-                        ?: e
+                // to the origin itself: without records, or when theirs could not be reached (an SVCB-optional request)
+                val toOrigin: suspend () -> HttpResponseData = {
+                    d.alternative(target.host, target.port, AlternativeSource.H3Only)
+                    selected(data, HttpProtocolVersion.HTTP_3_0, ProtocolReason.Configuration, d)
+                    overQuic(d)
+                    try {
+                        h3.execute(target, data, callContext)
+                    } catch (e: H3NotSent) {
+                        throw e.cause
+                            ?: e
+                    }
+                }
+                if (!withRecords) {
+                    toOrigin()
+                } else {
+                    // H3Only promises HTTP/3: the records' endpoints over QUIC alone
+                    autoWithRecords(
+                        data,
+                        callContext,
+                        webSocket,
+                        network,
+                        d,
+                        records,
+                        alt = null,
+                        tcp = false,
+                        learn = false,
+                        toOrigin = toOrigin,
+                    )
                 }
             }
 
-            config.http3.discovery == Http3Discovery.Preferred || HostPort(url.host, url.port) in config.http3.hints -> {
-                d.alternative(
-                    target.host,
-                    target.port,
-                    if (config.http3.discovery == Http3Discovery.Preferred) AlternativeSource.Preferred else AlternativeSource.QuicHint,
-                )
-                // WebSockets take HTTP/3 only on a connection that already allows Extended CONNECT (RFC 9220; else h1.1 Upgrade first)
-                if (webSocket &&
-                    !h3.canConnectProtocol(target)
-                ) {
-                    tcp(data, callContext, ProtocolReason.WebSocket, d)
+            preferred -> {
+                val toOrigin: suspend () -> HttpResponseData = {
+                    d.alternative(
+                        target.host,
+                        target.port,
+                        if (config.http3.discovery == Http3Discovery.Preferred) AlternativeSource.Preferred else AlternativeSource.QuicHint,
+                    )
+                    // WebSockets take HTTP/3 only on a connection that already allows Extended CONNECT (RFC 9220; else h1.1 Upgrade first)
+                    if (webSocket &&
+                        !h3.canConnectProtocol(target)
+                    ) {
+                        tcp(data, callContext, ProtocolReason.WebSocket, d)
+                    } else {
+                        raced(target, data, callContext, network, emptyList(), d)
+                    }
+                }
+                if (!withRecords) {
+                    toOrigin()
                 } else {
-                    raced(target, data, callContext, network, emptyList(), d)
+                    autoWithRecords(data, callContext, webSocket, network, d, records, alt = null, learn = false, toOrigin = toOrigin)
                 }
             }
 
@@ -842,6 +1025,53 @@ internal class KuicksilverEngine(
             }
         }
     }
+
+    /**
+     * [checkNetwork] at the start of every request (before 0.3.0 final only the HTTP/3 paths and the HTTPS record upgrade
+     * looked at the network; a TCP-only or proxied request, CONNECT-UDP included, did not): a throwing `networkId` or
+     * [AltSvcStore] fails no request here; it is logged (Warn, at most once per 5 minutes). A throwing `networkId` leaves what
+     * the engine keeps per network as it was (no network was read); a throwing store still lets a change clear what the engine
+     * keeps itself, and the store is brought up to date at the next check. The HTTP/3 paths, the HTTPS record upgrade and an
+     * `Auto` request through the origin's HTTPS records (over TCP alone too) go on its result (one reading of the network per
+     * request, taken before the proxy lookup: a change during the rest of the request is the next request's): a throwing
+     * `networkId` fails them (the records must not be the old network's, RFC 9460 section 12); a store that is behind
+     * ([AltSvcStoreBehindException]) sends an `Auto` request on without Alt-Svc ([ProtocolReason.AltSvcStoreFailed]):
+     * through the origin's HTTPS records when they are looked up, else over TCP; `H3Only`, `Preferred` and hinted requests
+     * and a WebTransport session, which read no Alt-Svc, go on as usual. With the networks
+     * `http3 { migration }`
+     * follows, the first request waits for the first network at most [FIRST_NETWORK_WAIT] after the engine started, as
+     * every HTTP/3 request does.
+     */
+    private suspend fun checkNetworkOrWarn(): Result<String?> =
+        try {
+            Result.success(checkNetwork())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (networkCheckWarning.tryAcquire() && events.logger.isEnabled(LogLevel.Warn)) {
+                events.logger.log(
+                    LogLevel.Warn,
+                    if (e is AltSvcStoreBehindException) {
+                        "the network could not be checked: the Alt-Svc store threw while it was recorded; requests go on " +
+                            "without Alt-Svc (over TCP, or to the endpoints of HTTPS records) until it works (H3Only, Preferred " +
+                            "and hinted requests and a WebTransport session go on over HTTP/3); reported at most once per 5 minutes"
+                    } else {
+                        "the network could not be checked: networkId threw; a request over TCP goes on, one over HTTP/3 or " +
+                            "through HTTPS records fails; reported at most once per 5 minutes"
+                    },
+                    e,
+                )
+            }
+            Result.failure(e)
+        }
+
+    /** Warns about a failing network check of [checkNetworkOrWarn] at most once per 5 minutes. */
+    private val networkCheckWarning =
+        RateLimitedWarning(
+            5.minutes,
+            io.kuicksilver.ktor.client.h1
+                .monotonicMillis(),
+        )
 
     /** Warns about a throwing `http3 { allowed }` at most once per 5 minutes; internal for tests (its clock). */
     internal val http3SwitchWarning =
@@ -907,7 +1137,7 @@ internal class KuicksilverEngine(
 
     /**
      * A new network (`networkId`, else the networks `http3 { migration }` follows) forgets broken marks, QUIC confirmation,
-     * the HTTPS records, the NAT64 prefixes ([Nat64]), the kept name lookups and, if asked, non-persistent alternatives (RFC
+     * the resumption backoff, the HTTP_1_1_REQUIRED routes, the HTTPS records, the NAT64 prefixes ([Nat64]), the kept name lookups and, if asked, non-persistent alternatives (RFC
      * 7838 section 2.2). The first network the engine sees
      * is compared with the one the store's entries were learned on ([AltSvcStore.networkId], kept across restarts by
      * [FileAltSvcStore]) when it comes from `networkId`. A network of the followed source has no identity that is stable
@@ -916,7 +1146,7 @@ internal class KuicksilverEngine(
      * value came (requests wait for it until [firstNetworkDeadline], one deadline for all). Without either source the engine knows no network: null,
      * and nothing is compared.
      */
-    private suspend fun checkNetwork(): String? {
+    internal suspend fun checkNetwork(flushRecords: Boolean = false): String? {
         val networkId = config.network.networkId
         if (networkId == null) {
             if (followedNetworks == null) return null
@@ -930,39 +1160,84 @@ internal class KuicksilverEngine(
             }
             if (!followedNetworkKnown) return null
         }
+        // one check at a time: a request that comes while another applies a change waits until the old network's state is
+        // gone (RFC 9460 section 12), so none goes on with it once the new network was recorded
+        return networkCheckLock.withLock { applyNetworkCheck(networkId, flushRecords) }
+    }
+
+    /** [checkNetwork] under its lock; [flushRecords]: the HTTPS records are flushed also without a change. */
+    private suspend fun applyNetworkCheck(
+        networkId: (() -> String?)?,
+        flushRecords: Boolean,
+    ): String? {
         var changed = false
+        var storeFailure: Exception? = null
         val network =
-            altSvcUpdate {
-                val fromNetworkId = networkId != null
-                val id = if (networkId != null) networkId() else followedNetwork
-                if (networkSeen) {
-                    if (id != lastNetwork) {
-                        brokenAltSvc.onNetworkChanged()
-                        altSvc.onNetworkChanged(config.http3.expert.clearAltSvcOnNetworkChange)
-                        changed = true
+            try {
+                altSvcUpdate {
+                    val fromNetworkId = networkId != null
+                    val id = if (networkId != null) networkId() else followedNetwork
+                    // what the engine keeps itself is settled first: an app's store that throws below loses no change
+                    if (networkSeen) {
+                        if (id != lastNetwork) {
+                            brokenAltSvc.onNetworkChanged()
+                            changed = true
+                            storeBehind = true
+                            storeCompares = false
+                        }
+                    } else {
+                        // learned on another network, on one nobody recorded, or before the followed source said which one
+                        // (RFC 7838 section 3.1: "cached alternative services will be cleared when the client detects a network
+                        // change"); the HTTPS records kept meanwhile go too
+                        changed = !fromNetworkId
+                        storeBehind = true
+                        storeCompares = fromNetworkId
                     }
-                } else if (!fromNetworkId || id != altSvc.network) {
-                    // learned on another network, on one nobody recorded, or before the followed source said which one
-                    // (RFC 7838 section 3.1: "cached alternative services will be cleared when the client detects a network
-                    // change"); the HTTPS records kept meanwhile go too
-                    altSvc.onNetworkChanged(config.http3.expert.clearAltSvcOnNetworkChange)
-                    changed = !fromNetworkId
+                    networkSeen = true
+                    lastNetwork = id
+                    if (storeBehind) {
+                        // the application's store may throw: the engine's own state above is settled, the store is tried again
+                        // at the next check, and the caller learns it is behind (AltSvcStoreBehindException)
+                        try {
+                            if (!storeCompares || id != altSvc.network) {
+                                altSvc.onNetworkChanged(config.http3.expert.clearAltSvcOnNetworkChange)
+                            }
+                            if (fromNetworkId) altSvc.network = id
+                            storeBehind = false
+                        } catch (e: Exception) {
+                            storeFailure = e
+                        }
+                    }
+                    id
                 }
-                networkSeen = true
-                lastNetwork = id
-                if (fromNetworkId) altSvc.network = id
-                id
+            } finally {
+                // not cancellable: the clears wait for locks, and a request cancelled meanwhile must not leave them half done
+                // (the change, recorded, is not seen again)
+                if (changed) {
+                    withContext(NonCancellable) {
+                        networkClearsForTest?.invoke()
+                        h3.clearResumptionBackoff(null) // the backoff and the tickets stored during it
+                        h1.h2Refused.onNetworkChanged()
+                        proxies.onNetworkChanged() // the answers (a PAC script's included) and a WPAD detection that found nothing
+                        httpsRecords?.onNetworkChanged()
+                        Nat64.system.reset() // RFC 7050 section 3: the new network's Pref64::/n is discovered when needed
+                        @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+                        io.kuicksilver.ktor.network
+                            .clearLookupCache() // the old network's resolver answered those
+                    }
+                } else if (flushRecords) {
+                    withContext(NonCancellable) {
+                        recordsFlushForTest?.invoke()
+                        httpsRecords?.onNetworkChanged()
+                    }
+                }
             }
-        if (changed) {
-            h3.clearResumptionBackoff(null) // the backoff and the tickets stored during it
-            httpsRecords?.onNetworkChanged()
-            Nat64.system.reset() // RFC 7050 section 3: the new network's Pref64::/n is discovered when needed
-            @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
-            io.kuicksilver.ktor.network
-                .clearLookupCache() // the old network's resolver answered those
-        }
+        storeFailure?.let { throw AltSvcStoreBehindException(network, it) }
         return network
     }
+
+    /** The network a check that threw [AltSvcStoreBehindException] read; another failure is thrown. */
+    private fun Result<String?>.networkOrThrow(): String? = getOrElse { e -> if (e is AltSvcStoreBehindException) e.network else throw e }
 
     /** One received ALTSVC frame waiting to be learned: [seq] orders it among all frames of this engine. */
     private class PendingAltSvcFrame(
@@ -998,7 +1273,8 @@ internal class KuicksilverEngine(
 
     /**
      * An ALTSVC frame (RFC 7838 section 4) from an HTTP/2 connection to the origin of [url]: learned as an `Alt-Svc` header
-     * of a response is, in [Http3Discovery.Auto] (the mode that learns), and never through a proxy (the pool passes none).
+     * of a response is, in [Http3Discovery.Auto] (the mode that learns), and never through a proxy (the pool passes none);
+     * dropped while the store is behind (RFC 7838 section 2.2, [learnAltSvcFrameBatch]).
      * Called on the connection's reader without blocking: the frame waits in [pendingAltSvcFrames], replacing an older one
      * of its origin, and one coroutine learns the waiting frames in order, so the last frame an origin sent is the one that
      * holds (an `h3` then a `clear` ends cleared) and a flood costs no more than one value per origin. Internal for tests.
@@ -1090,6 +1366,8 @@ internal class KuicksilverEngine(
         frames: Array<PendingAltSvcFrame>,
         failures: ArrayList<Exception>,
     ) {
+        // a store that is behind learns nothing until it took the network (RFC 7838 section 2.2): the frames are dropped
+        if (storeBehind) return
         for (f in frames) {
             // a store that throws (an application's own) loses this frame, not the ones after it
             try {
@@ -1126,6 +1404,8 @@ internal class KuicksilverEngine(
         r: HttpResponseData,
         verifiedTls: Boolean,
     ) = altSvcUpdate {
+        // a store that is behind learns nothing until it took the network (RFC 7838 section 2.2)
+        if (storeBehind) return@altSvcUpdate
         altSvc.onResponse(
             url,
             r.statusCode.value,
@@ -1166,6 +1446,9 @@ internal class KuicksilverEngine(
         // a failure to set up any connection is EndpointUnreachable: the next endpoint of the records is tried
         setupFailures: Boolean = false,
     ): HttpResponseData {
+        racedHeadersForTest?.invoke(extraHeaders)
+        // read now: the lost setup's settlement runs after this attempt's budget left the request
+        val capped = data.budgetCapped()
         val origin = originKey(data.url)
         val alt = "${t.host}:${t.port}"
         val (broken, confirmed, rtt) =
@@ -1180,7 +1463,7 @@ internal class KuicksilverEngine(
         // an established HTTP/3 connection is used as is: the race is about setting one up
         if (h3.existing(t) != null) {
             selected(data, HttpProtocolVersion.HTTP_3_0, ProtocolReason.ExistingConnection, d)
-            return h3WithFallback(t, data, callContext, d, extraHeaders, dns, tcpDns = tcpDns)
+            return h3WithFallback(t, data, callContext, d, extraHeaders, dns, tcpDns = tcpDns, setupFailures = setupFailures)
         }
         // the HTTP/3 attempt outlives a lost race: it fills the pool for the next request, or marks the alternative broken.
         // A 0-RTT connection is usable before its handshake, but on a network where QUIC was never seen working it must
@@ -1199,7 +1482,7 @@ internal class KuicksilverEngine(
             } catch (e: CancellationException) {
                 // the call was cancelled while its setups ran: the QUIC one goes on without it, so its outcome still has
                 // an owner (it confirms QUIC or marks the alternative, as after a lost race) and close() can end it
-                settleLostQuic(h3Attempt, network, origin, alt)
+                settleLostQuic(h3Attempt, network, origin, alt, capped)
                 throw e
             } catch (e: Throwable) {
                 // both setups failed: the TCP failure is the call's, HTTP/3's is in it (suppressed) and in the diagnostics
@@ -1211,7 +1494,7 @@ internal class KuicksilverEngine(
                     d.fallback = classifyH3Failure(h3Failure)
                 }
                 if (!setupFailures) throw e
-                settleLostQuic(h3Attempt, network, origin, alt) // both failed: QUIC's failure still marks the endpoint broken
+                settleLostQuic(h3Attempt, network, origin, alt, capped) // both failed: QUIC's failure still marks the endpoint broken
                 throw EndpointUnreachable(e)
             }
         // the TCP side is HTTP/2 when the server picked h2 in ALPN
@@ -1248,11 +1531,11 @@ internal class KuicksilverEngine(
                         }
                     }
                 }
-                h3WithFallback(t, data, callContext, d, extraHeaders, dns, prefer = conn, tcpDns = tcpDns)
+                h3WithFallback(t, data, callContext, d, extraHeaders, dns, prefer = conn, tcpDns = tcpDns, setupFailures = setupFailures)
             }
 
             Protocol.H1 -> {
-                settleLostQuic(h3Attempt, network, origin, alt)
+                settleLostQuic(h3Attempt, network, origin, alt, capped)
                 val lost = result.value as? H1Pool.LostBeforeRequest
                 if (lost != null) {
                     // the TCP setup completed and won; its new HTTP/2 connection was refused before it took the request
@@ -1306,6 +1589,8 @@ internal class KuicksilverEngine(
         network: String?,
         origin: String,
         alt: String,
+        // the setup ran under a capped budget (ConnectBudget.capped): its timeout marks nothing
+        capped: Boolean,
     ) {
         keepLostSetup(h3Attempt)
         // started now, while the call is still in flight (the scope takes it), not when the setup ends: by then the engine
@@ -1332,7 +1617,9 @@ internal class KuicksilverEngine(
                                     .quic.stats.smoothedRtt,
                             )
                             null
-                        } else if (outcome !is CancellationException && !isTransientRefusal(outcome) && !resumptionOnly(outcome)) {
+                        } else if (outcome !is CancellationException && !isTransientRefusal(outcome) && !resumptionOnly(outcome) &&
+                            !timeoutUnderCap(outcome, capped)
+                        ) {
                             // a refusal (CONNECTION_REFUSED) is no failure of the alternative: the next call tries it again
                             val reason = classifyH3Failure(outcome) ?: FallbackReason.Other
                             markBrokenLocked(origin, alt, reason)
@@ -1358,6 +1645,12 @@ internal class KuicksilverEngine(
         brokenAltSvc.markWorking(origin, alt)
         rememberSrtt(origin, conn.quic.stats.smoothedRtt)
     }
+
+    /** Runs once a records endpoint's new QUIC connection over QUIC alone completed its handshake ([h3Alone]; tests). */
+    internal var h3AloneHandshakeDoneForTest: (() -> Unit)? = null
+
+    /** Gets the extra header fields of each h3/TCP race (`Alt-Used`) as it starts (tests). */
+    internal var racedHeadersForTest: ((List<Pair<String, String>>) -> Unit)? = null
 
     /** Runs after a stall's backoff was walked down for one origin and alternative (tests). */
     internal var stallDecayedForTest: (() -> Unit)? = null
@@ -1450,19 +1743,19 @@ internal class KuicksilverEngine(
     ): HttpResponseData {
         val url = data.url
         val originKey = originKey(url)
-        // a broken alternative is passed over for the next fresh one (RFC 7838 section 2.4)
+        // a broken alternative is passed over for the next fresh one (the engine's mark rule, docs/spec/endpoint-selection.md)
         val alt = altSvcUpdate { altSvc.h3For(url) { brokenAltSvc.brokenReason(originKey, altKey(it.host ?: url.host, it.port)) == null } }
         // the origin's HTTPS records (RFC 9460), when looked up: SVCB resolution decides where to connect (section 3)
         val records = httpsRecords
-        if (records != null && !isIpLiteral(url.host)) return autoWithRecords(data, callContext, webSocket, network, d, records, alt)
+        if (records != null && hasHttpsRecords(url.host)) return autoWithRecords(data, callContext, webSocket, network, d, records, alt)
         var misdirected = false
         if (alt != null) {
             val altHost = alt.host ?: url.host
             val t = H3Target(url.host, altHost, alt.port)
             d.alternative(altHost, alt.port, AlternativeSource.AltSvc)
             if (!webSocket || h3.canConnectProtocol(t)) {
-                events.emit("altSvcUsed") { altSvcUsed(data, "${uriHost(altHost)}:${alt.port}") }
-                val r = raced(t, data, callContext, network, listOf("alt-used" to "${uriHost(altHost)}:${alt.port}"), d)
+                events.emit("altSvcUsed") { altSvcUsed(data, altUsedValue(altHost, alt.port)) }
+                val r = raced(t, data, callContext, network, listOf("alt-used" to altUsedValue(altHost, alt.port)), d)
                 // the origin's Alt-Svc on any answer, over HTTP/3 as over HTTP/1.1 (broken alternative, lost race, fallback): a
                 // new list or `clear` replaces the cached one (RFC 7838 section 3); a 421 is not authoritative and changes
                 // nothing (RFC 9110 section 15.5.20), except that one from the alternative removes it (below, RFC 7838 section 6)
@@ -1475,7 +1768,7 @@ internal class KuicksilverEngine(
                         "421 Misdirected Request from the alternative, and the request body was already consumed",
                     )
                 }
-                d.attempts++ // the alternative's 421 was one; the origin over HTTP/1.1 is the next
+                data.countRepeat(d.attempts + 1) // the alternative's 421 was one; the origin over HTTP/1.1 is the next
                 misdirected = true
             }
         }
@@ -1508,7 +1801,11 @@ internal class KuicksilverEngine(
         records: HttpsRecords,
         data: HttpRequestData,
         callContext: CoroutineContext,
-        dns: RequestDns,
+        // the request's resolution, whose origin addresses are looked up meanwhile; null: through a proxy that takes
+        // names, which looks them up itself (RFC 9460 section 3.2): none here, and no HTTP/3 (a TCP proxy)
+        dns: RequestDns?,
+        // the source's protection, read once by the caller for a proxied request
+        secure: Boolean = config.network.httpsRecords.isSecure(),
     ): HttpResponseData? {
         val url = data.url
         val https =
@@ -1518,17 +1815,35 @@ internal class KuicksilverEngine(
                     protocol = io.ktor.http.URLProtocol.HTTPS
                     port = if (url.specifiedPort == 0 || url.specifiedPort == 80) io.ktor.http.DEFAULT_PORT else url.specifiedPort
                 }.build()
-        val secure = config.network.httpsRecords.isSecure()
         // waited for as before an https request: while the origin's addresses resolve and the extra wait after them
         // (section 5.1), all of it for a secure source (section 3.1); an answer that comes later is cached for the next
         // set inside the scope, as it is made: a decision made as the connect timeout fires is the decision (the timeout
         // dropped it, also when it landed while the scope completed, and a secure source's request failed); boxed, as the
         // decision itself may be null
         var decided: List<Boolean?>? = null
-        withTimeoutOrNull(config.connectTimeout) {
+        // section 8: an h3 record is compatible only while HTTP/3 can be used, with HTTP/3 on and the kill switch read (once:
+        // the https request after the redirect reads it again, as every https request does)
+        val quic = dns != null && config.http3.enabled && http3Allowed()
+        // the call's own connect timeout (HttpTimeout's, else the engine's), as for the https request's resolution
+        val connectTimeout = data.baseConnectTimeoutMillis(config).milliseconds
+        withTimeoutOrNull(connectTimeout) {
             coroutineScope {
-                val query = async { records.upgradesToHttps(https.host, https.port, supportedAlpn(webSocket = false), echFromRecords) }
-                val addresses = records.background { lookupQuietly(dns, url.host, url.port) }
+                val query =
+                    async {
+                        records.upgradesToHttps(
+                            https.host,
+                            https.port,
+                            supportedAlpn(webSocket = false, quic = quic),
+                            echFromRecords,
+                        )
+                    }
+                // none through a proxy that takes names (a Job that never ends: the records alone decide)
+                val addresses: kotlinx.coroutines.Job =
+                    if (dns != null) {
+                        records.background { lookupQuietly(dns, url.host, url.port, connectTimeout) }
+                    } else {
+                        kotlinx.coroutines.Job()
+                    }
                 select {
                     query.onJoin {}
                     addresses.onJoin {}
@@ -1607,15 +1922,43 @@ internal class KuicksilverEngine(
         d: ProtocolDiagnostics,
         records: HttpsRecords,
         alt: AltSvcEntry?,
+        // false: TCP alone (HTTP/3 off or switched off), the records' QUIC-only endpoints skipped
+        quic: Boolean = true,
+        // false: the responses' Alt-Svc is not learned
+        learn: Boolean = true,
+        // the reason of the non-SVCB connection to the origin; null: NoAlternative (WebSocket after an alternative)
+        reason: ProtocolReason? = null,
+        // false: QUIC alone (H3Only), the records' TCP-only endpoints skipped
+        tcp: Boolean = true,
+        // the non-SVCB connection to the origin of a mode that has its own (Preferred, the hints, H3Only); null: over TCP
+        toOrigin: (suspend () -> HttpResponseData)? = null,
+        // a TCP proxy that takes names (RFC 9460 section 3.2): every TCP connection goes through it, to the endpoint's
+        // TargetName and port (RequestDns.tunnelTo), and no A or AAAA lookup is made here
+        proxy: ResolvedProxy? = null,
+        // a CONNECT-UDP proxy: every QUIC connection goes through it, to the endpoint's TargetName and port
+        udpProxy: ConnectUdpProxy? = null,
+        // the source's protection (RFC 9460 section 3.1), read once per request; a proxied request gets here only when the
+        // source is private (section 3.2)
+        secure: Boolean = config.network.httpsRecords.isSecure(),
     ): HttpResponseData {
+        val viaProxy = proxy != null || udpProxy != null
         val url = data.url
+        // the records phase, the resolution and every attempt below, has twice the connect timeout, and each attempt at most
+        // one, all its setups included; the origin after it gets one of its own (RFC 9460 section 3: the non-SVCB
+        // connection is never starved)
+        val connectTimeout = data.baseConnectTimeoutMillis(config).milliseconds
+        val phase = ConnectBudget.recordsPhase(connectTimeout)
+        var outOfTime = false
         val dns = config.newRequestDns(events.dnsObserver(data))
-        val supported = supportedAlpn(webSocket)
-        val secure = config.network.httpsRecords.isSecure()
+        val supported = supportedAlpn(webSocket, quic = quic, tcp = tcp)
         val altAuthority = alt?.let { (it.host ?: url.host) to it.port }
-        val (origin, altResolution) = awaitResolutions(records, url, dns, supported, secure, altAuthority, echFromRecords)
-        // the addresses the answers carried for endpoint names: no follow-up query for them (section 5)
-        for (r in listOf(origin, altResolution)) (r as? HttpsResolution.Endpoints)?.addresses?.forEach { (h, a) -> dns.seed(h, a) }
+        val (origin, altResolution) =
+            awaitResolutions(records, url, dns, supported, secure, altAuthority, phase, echFromRecords, ownLookups = !viaProxy)
+        // the addresses the answers carried for endpoint names: no follow-up query for them (section 5); through a proxy
+        // none is used, the proxy looks the TargetName up (section 3.2)
+        if (!viaProxy) {
+            for (r in listOf(origin, altResolution)) (r as? HttpsResolution.Endpoints)?.addresses?.forEach { (h, a) -> dns.seed(h, a) }
+        }
         if (origin is HttpsResolution.Failed && secure) {
             // section 3.1: "the client SHOULD abandon its attempt to reach the service, even if the client is SVCB-optional"
             throw kotlinx.io.IOException(
@@ -1658,7 +2001,12 @@ internal class KuicksilverEngine(
                 attempts += Attempt(e, firstTcp.takeIf { i == 0 }, toOrigin, altSvc = true, fromRecords = false)
             }
         }
-        for (e in originEndpoints) attempts += Attempt(e.takeIf { it.quic }, e.takeIf { it.tcp }, false, altSvc = false, fromRecords = true)
+        for (e in originEndpoints) {
+            attempts += Attempt(e.takeIf { quic && it.quic }, e.takeIf { tcp && it.tcp }, false, altSvc = false, fromRecords = true)
+        }
+        // why this request is on TCP alone, or without Alt-Svc (HTTP/3 off or switched off, a store that is behind): a
+        // record's TCP endpoint that serves it says so too, as the origin would (an HTTP/3 one clears it, selected)
+        reason?.let(::fallbackOf)?.let { d.fallback = it }
         val triedQuic = HashSet<String>()
         val triedTcp = HashSet<String>()
         // one ECH route per endpoint with `ech` (RFC 9848), shared by its QUIC and TCP sides: one retry for both
@@ -1667,26 +2015,80 @@ internal class KuicksilverEngine(
         fun echOf(e: HttpsEndpoint?): EchRoute? = echRoutes.of(e)
         var misdirected = false
         var lastFailure: Throwable? = null
-        for (a in attempts) {
+        var tried = 0
+        // with no other way to the service (SVCB-reliant: RFC 9848 section 5.1), an endpoint over QUIC alone that is marked
+        // broken is tried last rather than skipped: a mark says another path worked (BrokenAltSvc), and here there is none;
+        // with one (TCP, or H3Only's HTTP/3 to the origin), it is skipped as an alternative (the engine's mark rule, docs/spec/endpoint-selection.md). Every
+        // caller without TCP (H3Only) passes a toOrigin, so a request that is not SVCB-reliant always has the origin
+        val noOtherPath = echReliant
+        // the endpoints over QUIC alone that failed in this call, marked broken once another way served it (BrokenAltSvc:
+        // HTTP/3 failed where another path worked), so the next calls do not wait on them again: only for a failure that
+        // says the endpoint does not work (EndpointUnreachable.marks), not for a TargetName that did not resolve
+        val failedAlone = ArrayList<Pair<String, Throwable>>()
+
+        suspend fun markFailedAlone() {
+            for ((key, e) in failedAlone) {
+                val reason = classifyH3Failure(e) ?: FallbackReason.Other
+                reportMark(originKey(url), key, altSvcLock.withLock { markBrokenLocked(originKey(url), key, reason) })
+            }
+            failedAlone.clear()
+        }
+        val queue = ArrayDeque(attempts.map { it to false })
+        while (queue.isNotEmpty()) {
+            val (a, last) = queue.removeFirst()
             if (misdirected && a.altSvc) continue
-            val h3t =
-                a.h3
-                    ?.takeIf { altKey(it.host, it.port) !in triedQuic }
-                    ?.let { H3Target(url.host, it.host, it.port, echOf(it)) }
-                    ?.takeIf { !webSocket || h3.canConnectProtocol(it) }
             val tcpKey = if (a.tcpToOrigin) "" else a.tcp?.let { "${it.host}:${it.port}" }
             val tcpDns =
                 when {
-                    tcpKey == null || tcpKey in triedTcp -> null
+                    tcpKey == null || tcpKey in triedTcp || !tcp -> null
                     a.tcpToOrigin -> dns
+                    proxy != null -> dns.tunnelTo(a.tcp!!.host, a.tcp.port, echOf(a.tcp))
                     else -> dns.connectTo(a.tcp!!.host, a.tcp.port, echOf(a.tcp))
                 }
+            val h3t =
+                a.h3
+                    ?.takeIf { altKey(it.host, it.port) !in triedQuic }
+                    ?.let { H3Target(url.host, it.host, it.port, echOf(it), udpProxy = udpProxy) }
+                    // a WebSocket takes HTTP/3 only where SETTINGS allow Extended CONNECT (RFC 9220): with a TCP side it
+                    // goes there unless a pooled connection allows it already; with none, the QUIC connection is opened
+                    // to learn it (h3Alone)
+                    ?.takeIf { !webSocket || tcpDns == null || h3.canConnectProtocol(it) }
             if (h3t == null && tcpDns == null) continue
+            if (h3t != null && tcpDns == null && !last && h3.existing(h3t) == null &&
+                altSvcLock.withLock { brokenAltSvc.brokenReason(originKey(url), "${h3t.host}:${h3t.port}") } != null
+            ) {
+                if (noOtherPath) queue.addLast(a to true)
+                continue
+            }
+            if (phase.spent()) {
+                // the records phase is over: the endpoints not tried yet are left out, the origin goes on with its own
+                outOfTime = true
+                if (lastFailure == null) lastFailure = data.connectTimeoutException(config, null)
+                break
+            }
             if (h3t != null) triedQuic += "${h3t.host}:${h3t.port}"
             if (tcpDns != null) triedTcp += tcpKey!!
+            tried++
+            // ct, or what is left of the phase: every setup of this endpoint reads it (connectTimeoutMillis)
+            data.attributes.put(ConnectBudgetKey, phase.attempt())
             try {
-                val r = attempt(a, h3t, tcpDns, data, callContext, network, d, dns, webSocket, altAuthority)
-                learnAltSvc(url, r, verifiedTls = true)
+                val r =
+                    try {
+                        attempt(a, h3t, tcpDns, data, callContext, network, d, dns, webSocket, altAuthority, proxy)
+                    } catch (e: io.ktor.client.network.sockets.ConnectTimeoutException) {
+                        throw prefaceMissed(data, d, e) ?: e
+                    } catch (e: io.kuicksilver.http2.runtime.Http2Exception) {
+                        // RR over HTTP/2: the server did not process the request (RFC 9113 section 8.7), so the next
+                        // endpoint (RFC 9460 section 3), whatever the method, as over HTTP/3 (rv-plat12 m-E)
+                        if (data.attributes.contains(H2NotProcessedKey)) throw EndpointUnreachable(e)
+                        throw e
+                    } finally {
+                        data.attributes.remove(ConnectBudgetKey)
+                        // the attempt's own mark: a refusal on this endpoint says nothing of the next one or the origin
+                        data.attributes.remove(H2NotProcessedKey)
+                    }
+                markFailedAlone()
+                if (learn) learnAltSvc(url, r, verifiedTls = true)
                 // a 421 from an Alt-Svc alternative removes it (RFC 7838 section 6); the request goes on without it
                 if (!a.altSvc || alt == null || r.statusCode.value != 421 || r.version != HttpProtocolVersion.HTTP_3_0) return r
                 r.drop(data)
@@ -1696,10 +2098,25 @@ internal class KuicksilverEngine(
                         "421 Misdirected Request from the alternative, and the request body was already consumed",
                     )
                 }
-                d.attempts++
+                data.countRepeat(d.attempts + 1)
                 misdirected = true
+                // the alternative's TCP side was the origin's, but the request went over its HTTP/3: the origin is still to
+                // be tried (RFC 7838 section 6, "MAY retry the request ... at the origin"), as after a failed alternative
+                if (a.tcpToOrigin) triedTcp -= ""
             } catch (e: EndpointUnreachable) {
                 lastFailure = e.cause
+                // TCP to the origin as the alternative's TCP side ran under the alternative's budget, which its HTTP/3 side
+                // may have spent: the origin is still tried after the phase, with a connect timeout of its own (RFC 9460
+                // section 3: the non-SVCB connection is never starved)
+                if (a.tcpToOrigin) triedTcp -= ""
+                val cause = e.cause
+                // what h3Alone judged a failure of the endpoint itself (marksAlternativeBroken), never on the origin's own
+                // key, which the origin's own connections are judged under, and not for a name that did not resolve
+                if (h3t != null && tcpDns == null && cause != null && e.marks && altKey(h3t.host, h3t.port) != altKey(url.host, url.port) &&
+                    dns.resolvedSome(h3t.host)
+                ) {
+                    failedAlone += altKey(h3t.host, h3t.port) to cause
+                }
             }
         }
         // the non-SVCB connection: the origin over TCP, unless an attempt above already was exactly that; never for an
@@ -1707,21 +2124,142 @@ internal class KuicksilverEngine(
         if ("" in triedTcp) throw lastFailure ?: IllegalStateException("no endpoint of the HTTPS records could be reached")
         if (echReliant) {
             throw kotlinx.io.IOException(
-                "no endpoint of the HTTPS records of ${url.host} could be reached, and all of them have an ech parameter: the " +
-                    "request does not fall back to a connection without ECH (RFC 9848 section 5.1)",
+                (
+                    if (outOfTime) {
+                        "no endpoint of the HTTPS records of ${url.host} could be reached within twice the connect timeout"
+                    } else if (tried > 0) {
+                        "no endpoint of the HTTPS records of ${url.host} could be reached"
+                    } else {
+                        "no endpoint of the HTTPS records of ${url.host} can carry this request"
+                    }
+                ) +
+                    ", and all of them have an ech parameter: the request does not fall back to a connection without ECH " +
+                    "(RFC 9848 section 5.1)",
                 lastFailure,
             )
         }
+        if (toOrigin != null) return toOrigin().also { markFailedAlone() }
         val r =
             tcp(
                 data,
                 callContext,
-                if (alt != null && webSocket && !misdirected) ProtocolReason.WebSocket else ProtocolReason.NoAlternative,
+                when {
+                    alt != null && webSocket && !misdirected -> ProtocolReason.WebSocket
+                    reason != null -> reason
+                    else -> ProtocolReason.NoAlternative
+                },
                 d,
                 dns = dns,
+                proxy = proxy,
             ) { if (misdirected && d.fallback != FallbackReason.H2Refused) d.fallback = FallbackReason.MisdirectedRequest }
-        learnAltSvc(url, r, verifiedTls = true)
+        markFailedAlone()
+        if (learn) learnAltSvc(url, r, verifiedTls = true)
         return r
+    }
+
+    /**
+     * A WebTransport session to [url] (HTTP/3 only, RFC 9220 and the WebTransport over HTTP/3 draft): with HTTPS records
+     * looked up, the origin's SVCB resolution comes first, as for a request (RFC 9460 section 3; RFC 9848 section 5.3: no
+     * ClientHello before it). The records' QUIC endpoints are tried in order, the next one when a connection cannot be set
+     * up (a session the server refuses is the call's answer); then the origin, unless every endpoint has `ech` (section
+     * 5.1, SVCB-reliant). A failed resolution over protected DNS abandons the session (RFC 9460 section 3.1). The
+     * resolution and the endpoints share twice the connect timeout, each endpoint at most one; the origin gets its own.
+     */
+    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+    internal suspend fun webTransportSession(
+        url: io.ktor.http.Url,
+        request: io.kuicksilver.http3.Http3Request,
+        protocols: List<String>,
+    ): io.kuicksilver.http3.WebTransportSession {
+        val timeout = config.connectTimeout.inWholeMilliseconds
+        // the records phase, the resolution and every endpoint's connection, has twice the connect timeout, and each endpoint
+        // at most one; the origin after it gets one of its own (RFC 9460 section 3), as on the request path
+        val phase = ConnectBudget.recordsPhase(config.connectTimeout)
+        val records = httpsRecords
+        if (records == null || !hasHttpsRecords(url.host)) return h3.webTransport(url, request, protocols, timeout)
+        val data =
+            io.ktor.client.request
+                .HttpRequestBuilder()
+                .apply {
+                    this.url.takeFrom(url)
+                    method = io.ktor.http.HttpMethod("CONNECT")
+                }.build()
+        val dns = config.newRequestDns(events.dnsObserver(data))
+        val secure = config.network.httpsRecords.isSecure()
+        val (origin, _) =
+            awaitResolutions(
+                records,
+                url,
+                dns,
+                supportedAlpn(webSocket = false, tcp = false),
+                secure,
+                null,
+                phase,
+                echFromRecords,
+            )
+        (origin as? HttpsResolution.Endpoints)?.addresses?.forEach { (h, a) -> dns.seed(h, a) }
+        if (origin is HttpsResolution.Failed && secure) {
+            throw kotlinx.io.IOException(
+                "the HTTPS records of ${url.host} could not be resolved over the secure DNS source (an error answer, a transport " +
+                    "error or a timeout): the WebTransport session is abandoned (RFC 9460 section 3.1)",
+            )
+        }
+        val echReliant = origin is HttpsResolution.Endpoints && origin.echReliant
+        val endpoints =
+            when (origin) {
+                is HttpsResolution.Endpoints -> if (echReliant) origin.endpoints.filter { !it.appended } else origin.endpoints
+                is HttpsResolution.Failed -> listOfNotNull(origin.aliasEndpoint)
+                HttpsResolution.None -> emptyList()
+            }.filter { it.quic }
+        val routes = EchRoutesOfEndpoints()
+        var lastFailure: Throwable? = null
+
+        var outOfTime = false
+        for (e in endpoints) {
+            if (phase.spent()) {
+                outOfTime = true
+                break
+            }
+            val route = routes.of(e)
+            // ct, or what is left of the phase: the pool's connection setup reads it (connectTimeoutMillis)
+            val attempt = phase.attempt()
+            val budget = attempt.forWait().inWholeMilliseconds.coerceAtLeast(1)
+            data.attributes.put(ConnectBudgetKey, attempt)
+            try {
+                return h3.webTransport(
+                    url,
+                    request,
+                    protocols,
+                    budget,
+                    endpoint = H3Target(url.host, e.host, e.port, route),
+                    endpointDns = dns.connectTo(e.host, e.port, route),
+                    unreachable = ::EndpointUnreachable,
+                    callData = data,
+                )
+            } catch (x: EndpointUnreachable) {
+                lastFailure = x.cause
+            } finally {
+                data.attributes.remove(ConnectBudgetKey)
+            }
+        }
+        if (echReliant && outOfTime) {
+            throw data.connectTimeoutException(
+                config,
+                lastFailure,
+                "Connect timeout has expired twice over before an endpoint of the HTTPS records of ${url.host} set up the " +
+                    "WebTransport session, and all of them have an ech parameter: no fallback to a connection without ECH " +
+                    "(RFC 9848 section 5.1)",
+            )
+        }
+        if (echReliant) {
+            throw kotlinx.io.IOException(
+                "no endpoint of the HTTPS records of ${url.host} could be reached, and all of them have an ech parameter: the " +
+                    "WebTransport session does not fall back to a connection without ECH (RFC 9848 section 5.1)",
+                lastFailure,
+            )
+        }
+        // the non-SVCB connection, with a connect timeout of its own whatever the records phase took
+        return h3.webTransport(url, request, protocols, timeout, endpointDns = dns, callData = data)
     }
 
     /** One attempt of [autoWithRecords]; a failure to connect, before the request went out, is [EndpointUnreachable]. */
@@ -1737,19 +2275,21 @@ internal class KuicksilverEngine(
         dns: RequestDns,
         webSocket: Boolean,
         altAuthority: Pair<String, Int>?,
+        // a TCP proxy that takes names: the TCP side goes through it (tcpDns: RequestDns.tunnelTo)
+        proxy: ResolvedProxy? = null,
     ): HttpResponseData {
         // Alt-Used names the alt-authority of the Alt-Svc entry (RFC 7838 section 5), not an HTTPS record's TargetName
         val extra =
             if (a.altSvc &&
                 altAuthority != null
             ) {
-                listOf("alt-used" to "${uriHost(altAuthority.first)}:${altAuthority.second}")
+                listOf("alt-used" to altUsedValue(altAuthority.first, altAuthority.second))
             } else {
                 emptyList()
             }
         if (h3t != null) {
             d.alternative(h3t.host, h3t.port, if (a.altSvc) AlternativeSource.AltSvc else AlternativeSource.HttpsRecord)
-            if (a.altSvc) events.emit("altSvcUsed") { altSvcUsed(data, "${uriHost(h3t.host)}:${h3t.port}") }
+            if (a.altSvc) events.emit("altSvcUsed") { altSvcUsed(data, altUsedValue(h3t.host, h3t.port)) }
         }
         if (a.fromRecords) {
             val e = a.h3 ?: a.tcp!!
@@ -1761,12 +2301,20 @@ internal class KuicksilverEngine(
             }
 
             h3t != null -> {
-                h3Alone(h3t, data, callContext, network, extra, d, dns)
+                h3Alone(h3t, data, callContext, network, extra, d, dns, webSocket)
             }
 
             else -> {
-                val opened = openOrUnreachable(data, tcpDns!!)
-                tcp(data, callContext, if (webSocket) ProtocolReason.WebSocket else ProtocolReason.HttpsRecord, d, opened, tcpDns)
+                val opened = openOrUnreachable(data, tcpDns!!, proxy)
+                tcp(
+                    data,
+                    callContext,
+                    if (webSocket) ProtocolReason.WebSocket else ProtocolReason.HttpsRecord,
+                    d,
+                    opened,
+                    tcpDns,
+                    proxy = proxy,
+                )
             }
         }
     }
@@ -1783,9 +2331,10 @@ internal class KuicksilverEngine(
     private suspend fun openOrUnreachable(
         data: HttpRequestData,
         dns: RequestDns,
+        proxy: ResolvedProxy? = null,
     ): H1Pool.Opened =
         try {
-            h1.open(data, dns)
+            h1.open(data, dns, proxy)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -1794,9 +2343,13 @@ internal class KuicksilverEngine(
         }
 
     /**
-     * An endpoint of the origin's HTTPS records that offers QUIC only (`no-default-alpn`, RFC 9460 section 7.1.2): HTTP/3
-     * there, no TCP. A broken mark, a connection that fails, or a request that HTTP/3 never sent, is [EndpointUnreachable]:
-     * the next endpoint is tried.
+     * An endpoint of the origin's HTTPS records over QUIC alone (`no-default-alpn`, RFC 9460 section 7.1.2, or a request
+     * with no TCP: H3Only): HTTP/3 there, on the pooled connection first. A connection that fails, a WebSocket's endpoint
+     * whose SETTINGS do not allow Extended CONNECT (RFC 9220 section 3), a request that HTTP/3 never sent, or an idempotent
+     * one that failed before its response (as [h3WithFallback] repeats it), is [EndpointUnreachable]: the next endpoint is
+     * tried. No broken mark is set here: [autoWithRecords] marks the endpoint
+     * once another way served the call (BrokenAltSvc: HTTP/3 failed where another path worked), and reads the marks (a
+     * marked endpoint is skipped, or tried last when there is no other path).
      */
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
     private suspend fun h3Alone(
@@ -1807,11 +2360,14 @@ internal class KuicksilverEngine(
         extraHeaders: List<Pair<String, String>>,
         d: ProtocolDiagnostics,
         dns: RequestDns,
+        webSocket: Boolean,
     ): HttpResponseData {
         val origin = originKey(data.url)
         val alt = "${t.host}:${t.port}"
-        val broken = altSvcLock.withLock { brokenAltSvc.brokenReason(origin, alt) }
-        if (broken != null) throw EndpointUnreachable(IllegalStateException("$alt is marked broken"))
+        // the connect timeout the handshake starts covers the SETTINGS wait of a WebSocket too
+        val deadline =
+            kotlin.time.TimeSource.Monotonic
+                .markNow() + data.connectTimeoutMillis(config).milliseconds
         val existing = h3.existing(t)
         val conn =
             existing ?: try {
@@ -1819,13 +2375,19 @@ internal class KuicksilverEngine(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                if (!isTransientRefusal(e) && !resumptionOnly(e)) {
-                    val reason = classifyH3Failure(e) ?: FallbackReason.Other
-                    reportMark(origin, alt, altSvcLock.withLock { markBrokenLocked(origin, alt, reason) })
-                }
-                throw EndpointUnreachable(e)
+                // the server's refusal of this client's credentials is the call's answer, as over TCP (openOrUnreachable)
+                if (e.isCredentialRefusal()) throw e
+                // a connection that could not be set up, as a race's HTTP/3 side that never sent its request
+                throw EndpointUnreachable(
+                    e,
+                    marks = marksAlternativeBroken(H3NotSent(e)) && !resumptionOnly(e) && !data.timedOutUnderCap(e),
+                )
             }
+        if (existing == null) h3AloneHandshakeDoneForTest?.invoke()
         if (existing == null) altSvcLock.withLock { recordQuicWorking(network, origin, alt, conn) }
+        if (webSocket && peerAllowsExtendedConnect(conn, -deadline.elapsedNow()) != true) {
+            throw EndpointUnreachable(ExtendedConnectRefused(alt))
+        }
         selected(
             data,
             HttpProtocolVersion.HTTP_3_0,
@@ -1841,8 +2403,86 @@ internal class KuicksilverEngine(
         overQuic(d)
         return try {
             h3.execute(t, data, callContext, extraHeaders, dns, conn)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: H3NotSent) {
-            throw EndpointUnreachable(e.cause ?: e)
+            val cause = e.cause ?: e
+            // a refusal of this client's credentials after its handshake completed (certificate_required one round trip
+            // later, H3FailureFacts.refusedUnconfirmed) is the call's answer too, as in the handshake above
+            if (cause.isCredentialRefusal()) throw cause
+            throw EndpointUnreachable(cause, marks = marksEndpoint(e, cause, data))
+        } catch (e: Throwable) {
+            if (e.isCredentialRefusal()) throw e
+            // RFC 9110 section 9.2.2, as h3WithFallback: a request that went out goes on to the next endpoint only when it
+            // is idempotent and its body can be sent again, only before any response, and once per call ("A client SHOULD
+            // NOT automatically retry a failed automatic retry")
+            if ((e is QuicException || e is Http3Exception) && data.claimSentRepeat(data.body.isReplayable())) {
+                val number = data.countRepeat(d.attempts + 1)
+                events.emit("retry") { retry(data, number, e) }
+                throw EndpointUnreachable(e, marks = marksEndpoint(e, e, data))
+            }
+            throw e
+        }
+    }
+
+    /**
+     * An endpoint whose TCP connection came up but whose server never sent its HTTP/2 preface within the attempt's budget
+     * ([H2PrefaceMissedKey], RFC 9113 section 3.4) was not set up: [EndpointUnreachable], so the next endpoint is tried (RFC
+     * 9460 section 3), for a request that may go again. Its HEADERS went out before the preface, so as any request that
+     * went out it goes on only when it is idempotent and its body can be sent again, and once per call (RFC 9110 section
+     * 9.2.2, [SentRepeatKey]); otherwise null: [e] is the call's failure, as before.
+     */
+    private fun prefaceMissed(
+        data: HttpRequestData,
+        d: ProtocolDiagnostics,
+        e: io.ktor.client.network.sockets.ConnectTimeoutException,
+    ): EndpointUnreachable? {
+        if (!data.attributes.contains(H2PrefaceMissedKey)) return null
+        data.attributes.remove(H2PrefaceMissedKey)
+        if (!data.claimSentRepeat(data.body.isReplayable())) return null
+        val number = data.countRepeat(d.attempts + 1)
+        events.emit("retry") { retry(data, number, e) }
+        return EndpointUnreachable(e)
+    }
+
+    /**
+     * Whether [failure] of a request on an endpoint says the endpoint does not work, as [fallbackToH1] judges an alternative
+     * (the engine's mark rule, docs/spec/endpoint-selection.md): not a refused or unprocessed request, one stream's error or a transient refusal
+     * ([marksAlternativeBroken]), not a stall (marked as one), a resumption-only failure, or a close after GOAWAY (RFC 9114
+     * section 5.2).
+     */
+    private fun marksEndpoint(
+        failure: Throwable,
+        cause: Throwable,
+        data: HttpRequestData,
+    ): Boolean =
+        marksAlternativeBroken(failure) && cause !is QuicStalledException && !resumptionOnly(cause) &&
+            !data.attributes.contains(H3ClosedAfterGoAwayKey) && !data.timedOutUnderCap(cause)
+
+    /**
+     * Whether the peer's SETTINGS on [conn] allow Extended CONNECT, waited for within [left] (what the connect timeout has
+     * left) and while [conn] lives, as `H3Session.awaitPeerSettings` waits; null: none came, or the connection closed first.
+     */
+    private suspend fun peerAllowsExtendedConnect(
+        conn: io.kuicksilver.http3.Http3Connection,
+        left: kotlin.time.Duration,
+    ): Boolean? {
+        conn.peerSettings.value?.let { return it.enableConnectProtocol }
+        // a connection that ended already is found by the select below
+        if (left <= kotlin.time.Duration.ZERO) return null
+        return withTimeoutOrNull(left) {
+            coroutineScope {
+                val settings = async { conn.peerSettings.first { it != null } }
+                try {
+                    select {
+                        settings.onAwait { it?.enableConnectProtocol }
+                        // a connection that ended carries no WebSocket, whatever SETTINGS came with the end
+                        conn.closed.onAwait { null }
+                    }
+                } finally {
+                    settings.cancel()
+                }
+            }
         }
     }
 
@@ -1851,11 +2491,21 @@ internal class KuicksilverEngine(
      * is HTTP/1.1 (it takes HTTP/2 only on a connection that is there already, RFC 8441).
      */
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-    private fun supportedAlpn(webSocket: Boolean): Set<String> =
+    private fun supportedAlpn(
+        webSocket: Boolean,
+        // false: TCP alone (HTTP/3 off or switched off): no h3. Section 8: a record is compatible only if a connection to it
+        // is possible, so one this request cannot use is ignored, and SVCB reliance (RFC 9848 section 5.1) is judged
+        // over the records it can
+        quic: Boolean = true,
+        // false: QUIC alone (H3Only, WebTransport): only h3
+        tcp: Boolean = true,
+    ): Set<String> =
         buildSet {
-            add("h3")
-            add(HTTPS_DEFAULT_ALPN)
-            if (config.http2.enabled && !webSocket) add("h2")
+            if (quic) add("h3")
+            if (tcp) {
+                add(HTTPS_DEFAULT_ALPN)
+                if (config.http2.enabled && !webSocket) add("h2")
+            }
         }
 
     /**
@@ -1875,15 +2525,25 @@ internal class KuicksilverEngine(
         secure: Boolean,
         // an Alt-Svc alt-authority to resolve as well (section 9.3)
         altAuthority: Pair<String, Int>?,
+        // the call's records phase: the resolution waits within it, at most ct (ConnectBudget.forWait), the call's own
+        // connect timeout and not the engine's
+        phase: ConnectBudget,
         // the client offers ECH from the records (RFC 9848): their `ech` is kept, and no ClientHello goes out before the
         // resolution completed (section 5.3, MUST), within the connect timeout
         ech: Boolean = false,
+        // false through a proxy that takes names: no A or AAAA lookup of the origin or a TargetName here (RFC 9460
+        // section 3.2: the proxy "will perform any required A and AAAA lookups")
+        ownLookups: Boolean = true,
     ): Pair<HttpsResolution, HttpsResolution> {
         // section 5: "clients SHOULD issue speculative A and/or AAAA queries in parallel with each SVCB query, based on a
         // predicted value of TargetName": an alias target, looked up into the request's resolution
-        val prefetch: (String) -> Unit = { name -> records.background { lookupQuietly(dns, name, url.port) } }
-        // the origin's addresses, for the TCP side: in the background, so records that are in do not wait for them
-        val addresses = records.background { lookupQuietly(dns, url.host, url.port) }
+        val prefetch: (String) -> Unit = { name ->
+            if (ownLookups) records.background { lookupQuietly(dns, name, url.port, phase.forWait()) }
+        }
+        // the origin's addresses, for the TCP side: in the background, so records that are in do not wait for them; none
+        // through a proxy (a Job that never ends: the records alone decide)
+        val addresses: kotlinx.coroutines.Job =
+            if (ownLookups) records.background { lookupQuietly(dns, url.host, url.port, phase.forWait()) } else kotlinx.coroutines.Job()
         val originProgress = AliasProgress()
         val altProgress = AliasProgress()
 
@@ -1898,7 +2558,7 @@ internal class KuicksilverEngine(
         // set inside the scope, as they are read: resolutions read as the connect timeout fires are the resolutions, not a
         // cut (the timeout dropped them, also when it landed while the scope completed)
         var resolved: Pair<HttpsResolution, HttpsResolution>? = null
-        withTimeoutOrNull(config.connectTimeout) {
+        withTimeoutOrNull(phase.forWait()) {
             coroutineScope {
                 val originJob = async { records.resolve(url.host, url.port, supported, originProgress, ech, prefetch) }
                 val altJob =
@@ -1939,15 +2599,16 @@ internal class KuicksilverEngine(
         return resolved ?: (cut(originProgress) to (if (altAuthority == null) HttpsResolution.None else cut(altProgress)))
     }
 
-    /** [dns]'s answer for [name], within the connect timeout; a failure stays in [dns] for the connection that needs it. */
+    /** [dns]'s answer for [name], within [timeout] (the call's); a failure stays in [dns] for the connection that needs it. */
     @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
     private suspend fun lookupQuietly(
         dns: RequestDns,
         name: String,
         port: Int,
+        timeout: kotlin.time.Duration,
     ) {
         try {
-            withTimeoutOrNull(config.connectTimeout) { dns.lookup(name, port) }
+            withTimeoutOrNull(timeout) { dns.lookup(name, port) }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
@@ -1958,7 +2619,7 @@ internal class KuicksilverEngine(
     /**
      * HTTP/3, falling back to HTTP/1.1 when it fails before the response headers: always if the request cannot have been
      * sent, otherwise for idempotent methods only (as Chromium's `retry_without_alt_svc_on_quic_errors`). A fallback that
-     * succeeds after a connection-level HTTP/3 failure marks the alternative broken (RFC 7838 section 2.4, [marksAlternativeBroken]).
+     * succeeds after a connection-level HTTP/3 failure marks the alternative broken (the engine's mark rule, docs/spec/endpoint-selection.md, [marksAlternativeBroken]).
      */
     private suspend fun h3WithFallback(
         target: H3Target,
@@ -1969,6 +2630,8 @@ internal class KuicksilverEngine(
         dns: RequestDns = config.newRequestDns(events.dnsObserver(data)),
         prefer: io.kuicksilver.http3.Http3Connection? = null, // the race's connection, used even if since retired
         tcpDns: RequestDns = dns, // where the fallback over TCP connects
+        // an endpoint of the HTTPS records: a fallback whose TCP connection cannot be set up is EndpointUnreachable
+        setupFailures: Boolean = false,
     ): HttpResponseData =
         try {
             overQuic(d)
@@ -1981,18 +2644,19 @@ internal class KuicksilverEngine(
             e: H3NotSent,
         ) {
             (e.cause as? QuicStalledException)?.let { markStalled(target, data, it, d) }
-            fallbackToH1(target, data, callContext, e, tcpDns, d)
+            fallbackToH1(target, data, callContext, e, tcpDns, d, setupFailures)
         } catch (
             e: Throwable,
         ) {
-            // a stall marks the alternative broken whether or not the request may go again (RFC 7838 section 2.4)
+            // a stall marks the alternative broken whether or not the request may go again (the engine's mark rule, docs/spec/endpoint-selection.md)
             if (e is QuicStalledException) markStalled(target, data, e, d)
             // RFC 9110 section 9.2.2: only an idempotent request is repeated, and only before any response (execute returns
             // with the response head: a failure after it is the body's, which the call reads, never here)
-            if (data.method.isIdempotent() && (e is QuicException || e is Http3Exception || e is QuicStalledException) &&
-                data.body.isReplayable()
+            if ((e is QuicException || e is Http3Exception || e is QuicStalledException) &&
+                data.claimSentRepeat(data.body.isReplayable())
             ) {
-                fallbackToH1(target, data, callContext, e, tcpDns, d)
+                // the call's one repeat of a request that went out (claimSentRepeat): a failure after it is the call's
+                fallbackToH1(target, data, callContext, e, tcpDns, d, setupFailures)
             } else {
                 throw e
             }
@@ -2000,7 +2664,7 @@ internal class KuicksilverEngine(
 
     /**
      * The connection under [data] stalled ([QuicStalledException]): the alternative is marked broken, once per stalled connection and
-     * (origin, alternative) however many requests the stall failed, so its backoff doubles once (RFC 7838 section 2.4).
+     * (origin, alternative) however many requests the stall failed, so its backoff doubles once (the engine's mark rule, docs/spec/endpoint-selection.md).
      */
     private suspend fun markStalled(
         target: H3Target,
@@ -2030,6 +2694,9 @@ internal class KuicksilverEngine(
         h3Failure: Throwable,
         dns: RequestDns,
         d: ProtocolDiagnostics,
+        // an endpoint of the HTTPS records (RFC 9460 section 3): a TCP connection that cannot be set up is EndpointUnreachable,
+        // and the next endpoint is tried, as when the race's two setups failed
+        setupFailures: Boolean = false,
     ): HttpResponseData {
         val cause = if (h3Failure is H3NotSent) h3Failure.cause ?: h3Failure else h3Failure
         // a resumed handshake that met a server SCID change: the backoff starts before the fallback (the pool's request path
@@ -2038,15 +2705,18 @@ internal class KuicksilverEngine(
         events.emit("fallback") { fallback(data, cause) }
         // HTTP/1.1 is one more attempt only when HTTP/3 tried the request (H3NotSent: it never reached a stream, except
         // after the repeats the server did not process, which were attempts)
-        if (h3Failure !is H3NotSent || h3Failure.tried || h3Failure.cause is Http3Exception.RequestNotProcessed) d.attempts++
+        if (h3Failure !is H3NotSent || h3Failure.tried || h3Failure.cause is Http3Exception.RequestNotProcessed) {
+            data.countRepeat(d.attempts + 1)
+        }
         d.h3Failure = cause
         val reason = classifyH3Failure(cause) ?: FallbackReason.Other
         d.fallback = reason
-        val r = tcp(data, callContext, ProtocolReason.Fallback, d, dns = dns)
+        val opened = if (setupFailures) openOrUnreachable(data, dns) else null
+        val r = tcp(data, callContext, ProtocolReason.Fallback, d, opened, dns)
         // a connection the server closed with H3_NO_ERROR after its GOAWAY ended in order (RFC 9114 section 5.2): the alternative works;
         // a stall marked it already (markStalled)
         if (marksAlternativeBroken(h3Failure) && cause !is QuicStalledException && !resumptionOnly(cause) &&
-            !data.attributes.contains(H3ClosedAfterGoAwayKey)
+            !data.attributes.contains(H3ClosedAfterGoAwayKey) && !data.timedOutUnderCap(cause)
         ) {
             val origin = originKey(data.url)
             val alt = "${target.host}:${target.port}"
@@ -2068,7 +2738,7 @@ internal class KuicksilverEngine(
 }
 
 /**
- * Whether an HTTP/3 failure says the alternative itself does not work (RFC 7838 section 2.4): the connection could not be
+ * Whether an HTTP/3 failure says the alternative itself does not work (the engine's mark rule, docs/spec/endpoint-selection.md): the connection could not be
  * set up (handshake, transport) or failed as a whole. A single stream's reset, a malformed message, a refused request
  * and a field section refused locally are about one exchange and leave the alternative usable, and so does a server's
  * CONNECTION_REFUSED ([isTransientRefusal]).
@@ -2121,9 +2791,26 @@ internal fun parsedEch(bytes: ByteArray): io.kuicksilver.tls.EchConfigList? =
         null
     }
 
-/** No connection to an endpoint of the HTTPS records could be set up, before the request went out: try the next one. */
+/**
+ * An endpoint that gave no SETTINGS allowing Extended CONNECT (RFC 9220 section 3): none came within the budget, the
+ * connection closed first, or they did not allow it. No WebSocket there, though HTTP/3 may work.
+ */
+internal class ExtendedConnectRefused(
+    alt: String,
+) : kotlinx.io.IOException(
+        "$alt gave no SETTINGS allowing Extended CONNECT (none came, the connection closed first, or they did not allow it; " +
+            "SETTINGS_ENABLE_CONNECT_PROTOCOL, RFC 9220 section 3): no WebSocket over it",
+    )
+
+/**
+ * An endpoint of the HTTPS records (or an alternative tried with them) could not carry the request: no connection could
+ * be set up, the request never went out, or it failed where it may go again (an idempotent request with a body that can
+ * be sent again, RFC 9110 section 9.2.2). The next one is tried.
+ */
 internal class EndpointUnreachable(
     cause: Throwable,
+    /** The failure says the endpoint does not work (the engine's mark rule, docs/spec/endpoint-selection.md): it is marked once another way served the call. */
+    val marks: Boolean = false,
 ) : Exception(cause.message, cause)
 
 /** The shortest `network { httpsRecordWait }` allowed (RFC 9460 section 5.1). */
@@ -2141,7 +2828,7 @@ internal val MAX_STALL_SILENCE = 60.seconds
 /** The longest `http3 { stall { abandonAfter } }` allowed. */
 internal val MAX_STALL_ABANDON = 10.minutes
 
-/** The longest an HTTPS record lookup runs, whatever the connect timeout. */
+/** How long an HTTPS record lookup runs, whatever the connect timeout: the calls waiting for it stop at their own. */
 internal val MAX_HTTPS_RECORD_QUERY = 30.seconds
 
 /**
@@ -2151,10 +2838,31 @@ internal val MAX_HTTPS_RECORD_QUERY = 30.seconds
  */
 internal val FIRST_NETWORK_WAIT = kotlin.time.Duration.parse("200ms")
 
+/** How long the cleanup after close() waits for the cancelled network follower ([KuicksilverEngine.joinNetworkFollower]). */
+internal val FOLLOWER_JOIN_WAIT = kotlin.time.Duration.parse("2s")
+
+/**
+ * [KuicksilverEngine.checkNetwork] recorded [network] and cleared what the engine keeps per network, but the application's
+ * [AltSvcStore] threw while taking it ([cause]); the store is tried again at the next check.
+ */
+internal class AltSvcStoreBehindException(
+    val network: String?,
+    cause: Exception,
+) : Exception("the AltSvcStore threw while the network was recorded; Alt-Svc is not used until it works", cause)
+
+/**
+ * Whether [host] may have HTTPS records to look up: no IP address, and no localhost name, which RFC 6761 section 6.3 has
+ * answered negatively for every query type other than an address one, without a query (as curl and Chromium do).
+ */
+@OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+internal fun hasHttpsRecords(host: String): Boolean =
+    !isIpLiteral(host) &&
+        !io.kuicksilver.ktor.network
+            .isLocalhostName(host)
+
 /** Whether [host] (a URL host) is an IP address, which has no HTTPS records: an IPv6 literal or a dotted IPv4 address. */
 internal fun isIpLiteral(host: String): Boolean =
-    ':' in host || host.startsWith('[') ||
-        (host.split('.').let { p -> p.size == 4 && p.all { it.isNotEmpty() && it.length <= 3 && it.all(Char::isDigit) } })
+    parseIpLiteral(host) != null || AltSvcDestination.numericV4(host.lowercase().removeSuffix("."))
 
 /** RFC 9110 section 9.2.2. */
 internal fun HttpMethod.isIdempotent(): Boolean =

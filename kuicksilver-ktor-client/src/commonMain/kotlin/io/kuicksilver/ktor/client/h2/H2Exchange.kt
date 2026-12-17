@@ -37,8 +37,11 @@ import io.kuicksilver.ktor.client.NeverIndexKey
 import io.kuicksilver.ktor.client.NeverIndexedReceivedKey
 import io.kuicksilver.ktor.client.PriorityUpdater
 import io.kuicksilver.ktor.client.PriorityUpdaterKey
+import io.kuicksilver.ktor.client.baseConnectTimeoutMillis
 import io.kuicksilver.ktor.client.bodySocketTimeoutMillis
+import io.kuicksilver.ktor.client.claimSentRepeat
 import io.kuicksilver.ktor.client.connectTimeoutException
+import io.kuicksilver.ktor.client.connectTimeoutMillis
 import io.kuicksilver.ktor.client.h1.CONTINUE_TIMEOUT
 import io.kuicksilver.ktor.client.h1.expectsContinue
 import io.kuicksilver.ktor.client.h3.H3Pool.Companion.authority
@@ -48,7 +51,6 @@ import io.kuicksilver.ktor.client.h3.H3Pool.Companion.headersOf
 import io.kuicksilver.ktor.client.h3.H3Pool.Companion.isReplayable
 import io.kuicksilver.ktor.client.h3.H3Pool.Companion.unwrap
 import io.kuicksilver.ktor.client.h3.KeptRequestBodyKey
-import io.kuicksilver.ktor.client.isIdempotent
 import io.kuicksilver.ktor.client.priority
 import io.kuicksilver.ktor.client.socketTimeoutMillis
 import io.kuicksilver.ktor.client.withSocketInactivityTimeout
@@ -309,6 +311,22 @@ internal suspend fun h2Exchange(
     val activity = socketMillis?.let { Activity() }
     var bodyStarted = false
     var held: ByteReadChannel? = null
+    // the connection waits for the server's preface with its full connect timeout (H1Pool); a call whose budget was capped
+    // waits for it only until its budget ends, then gives its stream up as a preface miss of its own (rv-plat12 m-C)
+    val prefaceCut = kotlin.concurrent.atomics.AtomicBoolean(false)
+    val ownWait = data.connectTimeoutMillis(config)
+    val prefaceWatch =
+        if (stream.openedBeforeServerSettings && !conn.client.serverSettingsReceived && ownWait < data.baseConnectTimeoutMillis(config)) {
+            GlobalScope.launch(callContext.minusKey(Job) + CoroutineName("kuicksilver-h2-preface-wait")) {
+                kotlinx.coroutines.delay(ownWait)
+                if (!conn.client.serverSettingsReceived) {
+                    prefaceCut.store(true)
+                    stream.cancel()
+                }
+            }
+        } else {
+            null
+        }
     try {
         val head =
             withSocketInactivityTimeout(data, socketMillis, activity, onExpiry = { stream.cancel() }) {
@@ -358,6 +376,7 @@ internal suspend fun h2Exchange(
                 }
                 stream.response()
             }
+        prefaceWatch?.cancel()
         val status = HttpStatusCode.fromValue(head.status)
         // the server is not authoritative for the request here (RFC 9110 section 7.4): its answer is dropped, and the catch
         // below gives the stream back (reset with CANCEL when unfinished) before the repeat, which then does not wait for it
@@ -391,6 +410,12 @@ internal suspend fun h2Exchange(
         // this attempt is over: its stream must not hold the connection or a stream slot for the repeat. The call fails
         // with e (or goes again for it) whatever the release throws
         releaseUnder(events, stream, e) { release(e) }
+        prefaceWatch?.cancel()
+        // RFC 9113 section 3.4: the call's own wait for the preface ended (prefaceWatch) before the connection's
+        if (prefaceCut.load() && !bodyStarted) {
+            data.attributes.put(io.kuicksilver.ktor.client.H2PrefaceMissedKey, Unit)
+            throw data.connectTimeoutException(config, e)
+        }
         if (e !is Http2Exception) throw e
         // RFC 9113 section 3.4: the request's HEADERS went out before the server's preface, which never came within the
         // connect timeout (the connection ended with SETTINGS_TIMEOUT). A request without content, or whose content had not
@@ -398,7 +423,9 @@ internal suspend fun h2Exchange(
         // took nothing more than its head); one whose content had started fails with the connection's end itself, so that
         // nothing takes it for a request that never left
         if (conn.client.serverPrefaceMissed && stream.openedBeforeServerSettings && !bodyStarted) {
-            throw data.connectTimeoutException(conn.connectTimeoutMillis, e)
+            // the value this call was given (its ct, or the budget it was cut to: namedConnectTimeoutMillis), whoever opened the connection
+            data.attributes.put(io.kuicksilver.ktor.client.H2PrefaceMissedKey, Unit)
+            throw data.connectTimeoutException(config, e)
         }
         val consumed = bodyStarted && !body.isReplayable()
         // on the stream, or for the whole connection: a GOAWAY with HTTP_1_1_REQUIRED reports the streams above its last
@@ -412,7 +439,8 @@ internal suspend fun h2Exchange(
         if (onStream || onConnection) {
             // RFC 9110 section 9.2.2 (owner decision 2026-11-05): even a reset of our own stream does not prove the server
             // did not act on the request, so a POST is not sent twice behind the application's back
-            val mayRepeat = e.notProcessed || (data.method.isIdempotent() && body.isReplayable())
+            // one that may have been processed goes again only as the call's one repeat (claimSentRepeat)
+            val mayRepeat = e.notProcessed || data.claimSentRepeat(body.isReplayable())
             throw H2Http11Required(e, consumed, mayRepeat)
         }
         // REFUSED_STREAM twice on one connection retires it (OkHttp RealConnection.trackFailure); the streams a GOAWAY

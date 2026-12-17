@@ -1064,6 +1064,46 @@ class ClientH2Test {
             }
         }
 
+    /**
+     * rv-plat13 m-4: an HTTP_1_1_REQUIRED the server did not process (its GOAWAY's last stream is below the request's,
+     * RFC 9113 section 8.7) sends the request again over HTTP/1.1 without spending the call's one repeat of a request that
+     * went out (claimSentRepeat).
+     */
+    @Test fun negative_aNotProcessedHttp11RequiredSpendsNoRepeat() =
+        clientTest {
+            tlsWithSilentUdp(listOf("h2", "http/1.1"), silentUdp = false, handler = { _, negotiated, input, output ->
+                if (negotiated == "h2") {
+                    output.writeFully(byteArrayOf(0, 0, 0, 4, 0, 0, 0, 0, 0)) // SETTINGS
+                    output.flush()
+                    input.readByteArray(24) // the client's preface
+                    // its frames up to the request's HEADERS (type 1): the request is on its stream
+                    while (true) {
+                        val head = input.readByteArray(9)
+                        val length = ((head[0].toInt() and 0xff) shl 16) or ((head[1].toInt() and 0xff) shl 8) or (head[2].toInt() and 0xff)
+                        input.readByteArray(length)
+                        if (head[3].toInt() == 1) break
+                    }
+                    // GOAWAY, last stream 0, HTTP_1_1_REQUIRED (0xd): stream 1 was not processed
+                    output.writeFully(byteArrayOf(0, 0, 8, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x0d))
+                    output.flush()
+                    runCatching { input.readBuffer() }
+                } else {
+                    while (true) {
+                        if (readRequest(input).isEmpty()) break
+                        output.writeStringUtf8("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nh1")
+                    }
+                }
+            }) { port ->
+                val seen = SeenAttributes()
+                testClient(engine = { observability { eventListener = seeing(seen) } }).use { c ->
+                    val r = c.get("https://127.0.0.1:$port/")
+                    assertEquals(HttpProtocolVersion.HTTP_1_1, r.version)
+                    assertEquals("h1", r.bodyAsText())
+                }
+                assertFalse(checkNotNull(seen.attributes).contains(SentRepeatKey), "the not-processed request spent the call's repeat")
+            }
+        }
+
     /** A GOAWAY with HTTP_1_1_REQUIRED before any request: the connection is unusable at once, and HTTP/1.1 serves the call. */
     @Test fun http11RequiredBeforeTheFirstRequest() =
         clientTest {
@@ -1181,6 +1221,85 @@ class ClientH2Test {
                     // the connection ends, and its slot comes back once its transport is closed, in the pool's own
                     // coroutine; unusable meanwhile, it takes no other request
                     withTimeout(5.seconds) { while (engine(c).h1.pool.liveCount != 0) kotlinx.coroutines.delay(10) }
+                }
+            }
+        }
+
+    /**
+     * A connection set up under a capped budget (an endpoint's attempt late in its records phase, [ConnectBudget]) waits
+     * for the server's preface only that long, and the call's failure names the budget it was cut to (rv-plat13 m-3: the
+     * value the call was given): 300 ms here, not the 500 ms ct.
+     */
+    @Test fun negative_aPrefaceMissUnderACappedBudgetNamesTheBudgetItWasGiven() =
+        clientTest {
+            tlsWithSilentUdp(listOf("h2"), silentUdp = false, handler = { _, _, input, _ ->
+                runCatching { input.readBuffer() }
+            }) { port ->
+                testClient(engine = { connectTimeout = 500.milliseconds }).use { c ->
+                    val e =
+                        assertFailsWith<io.ktor.client.network.sockets.ConnectTimeoutException> {
+                            c.get("https://127.0.0.1:$port/") {
+                                attributes.put(ConnectBudgetKey, ConnectBudget.attempt(500.milliseconds, 300.milliseconds))
+                            }
+                        }
+                    assertTrue("connect_timeout=300 ms" in e.message.orEmpty(), "${e.message}")
+                }
+            }
+        }
+
+    /**
+     * A connection-wide timer is the connection's, not one call's (rv-plat12 m-C): a call whose attempt has 300 ms left of
+     * a 2 s connect timeout opens an HTTP/2 connection whose server never sends SETTINGS. The connection waits for the
+     * preface with the full connect timeout (what TCP and TLS left of 2 s, not of 300 ms), while the call itself gives up
+     * when its own budget ends: a connect timeout after about 300 ms, not 2 s.
+     */
+    @Test fun negative_aCappedCallLeavesTheConnectionItsWholePrefaceWait() =
+        clientTest {
+            tlsWithSilentUdp(listOf("h2"), silentUdp = false, handler = { _, _, input, _ ->
+                runCatching { input.readBuffer() }
+            }) { port ->
+                testClient(engine = { connectTimeout = 2.seconds }).use { c ->
+                    val waits = mutableListOf<kotlin.time.Duration>()
+                    engine(c).h1.prefaceTimeoutForTest = { waits += it }
+                    val started =
+                        kotlin.time.TimeSource.Monotonic
+                            .markNow()
+                    assertFailsWith<io.ktor.client.network.sockets.ConnectTimeoutException> {
+                        c.get("https://127.0.0.1:$port/") {
+                            attributes.put(ConnectBudgetKey, ConnectBudget.attempt(2.seconds, 300.milliseconds))
+                        }
+                    }
+                    val took = started.elapsedNow()
+                    assertEquals(1, waits.size, "one SETTINGS wait: $waits")
+                    assertTrue(waits[0] > 1.seconds, "the connection's SETTINGS wait got ${waits[0]}, a call's capped remainder")
+                    assertTrue(took < 1200.milliseconds, "the capped call waited $took for the preface, past its 300 ms")
+                }
+            }
+        }
+
+    /**
+     * The health PING of an idle pooled HTTP/2 connection is bounded by the connection's connect timeout (half of it), not
+     * by a capped call's remainder (rv-plat12 m-C): a call with 40 ms left of a 4 s connect timeout PINGs with a 2 s bound,
+     * and a PING that answers keeps the connection for everyone.
+     */
+    @Test fun negative_aCappedCallPingsWithTheConnectionsBound() =
+        clientTest {
+            tlsH2WithSilentUdp(onRequest = { _, r -> ok(r) }) { port, _ ->
+                testClient(engine = { connectTimeout = 4.seconds }).use { c ->
+                    val e = engine(c)
+                    assertEquals(HttpProtocolVersion.HTTP_2_0, c.get("https://127.0.0.1:$port/").version)
+                    e.h1.h2HealthAfterIdleMillis = 0 // the next reuse is checked
+                    val bounds = mutableListOf<Long>()
+                    e.h1.healthTimeoutForTest = { bounds += it }
+                    runCatching {
+                        c.get("https://127.0.0.1:$port/") {
+                            attributes.put(ConnectBudgetKey, ConnectBudget.attempt(4.seconds, 40.milliseconds))
+                        }
+                    }
+                    assertEquals(listOf(2_000L), bounds, "the health PING's bound")
+                    assertEquals(1, e.h1.h2.connectionCount, "the connection stays for the next calls")
+                    e.h1.h2HealthAfterIdleMillis = Long.MAX_VALUE
+                    assertEquals("h2", c.get("https://127.0.0.1:$port/").bodyAsText())
                 }
             }
         }

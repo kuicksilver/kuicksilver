@@ -1,9 +1,14 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
-@file:OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class, io.kuicksilver.annotations.InternalKuicksilverApi::class)
+@file:OptIn(
+    io.kuicksilver.annotations.ExperimentalKuicksilverApi::class,
+    io.kuicksilver.annotations.InternalKuicksilverApi::class,
+    kotlin.concurrent.atomics.ExperimentalAtomicApi::class,
+)
 
 package io.kuicksilver.ktor.client
 
+import io.ktor.client.request.get
 import io.kuicksilver.ktor.network.TcpAddress
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -25,6 +30,78 @@ import kotlin.time.Duration.Companion.milliseconds
 
 /** The application resolver ([Dns]): its address type, and what the engine makes of its answers ([familyResolver]). */
 class DnsTest {
+    /**
+     * The one reading of a URL host: text a proxy or a platform could decode or map to another host than the one the proxy
+     * rules saw is refused (RFC 3986 section 3.2.2 percent-encoding, a non-ASCII name the engine does not convert to its
+     * A-label, a zone that is not unreserved or percent-encoded ASCII text other than NUL); a host name, an A-label, an IP literal
+     * with a zone are taken.
+     */
+    /**
+     * A host with an empty label is no domain name (RFC 1035 sections 2.3.1 and 3.1: the null label is the root's alone),
+     * so it is refused before any route with one error, whatever the platform's resolver or an application's `Dns` would
+     * make of it: `..localhost` is no name under `localhost` (RFC 6761 section 6.3), and no resolver is asked. Before, the
+     * outcome was the resolver's. A trailing dot (the root) is no empty label.
+     */
+    @Test fun negative_aHostWithAnEmptyLabelIsRefused() {
+        for (host in listOf("..localhost", "a..localhost", ".a.localhost", "a..test", ".test", "a.test..", ".")) {
+            val e = assertFailsWith<IOException>(host) { requireOneReading(host) }
+            assertEquals("$host is not a host name: it has an empty label (RFC 1035 section 3.1)", e.message, host)
+        }
+        for (host in listOf("a.test.", "localhost.", "a.localhost")) requireOneReading(host)
+    }
+
+    @Test fun negative_aRequestToAHostWithAnEmptyLabelAsksNoResolver() =
+        clientTest {
+            val asked = kotlin.concurrent.atomics.AtomicInt(0)
+            testClient(Http3Discovery.Auto, engine = {
+                resolverForTest = { _, _ ->
+                    asked.addAndFetch(1)
+                    listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), 9))
+                }
+            }).use { c ->
+                for (url in listOf("https://a..localhost:9/", "http://a..test:9/")) {
+                    val e = assertFailsWith<IOException>(url) { c.get(url) }
+                    assertTrue("it has an empty label" in e.message.orEmpty(), "$url: ${e.message}")
+                }
+            }
+            assertEquals(0, asked.load(), "a resolver was asked")
+        }
+
+    @Test fun negative_aHostWithMoreThanOneReadingIsRefused() {
+        for (host in listOf(
+            "%31%32%37.0.0.1",
+            "a%2eb.test",
+            "\uff11\uff12\uff17.0.0.1",
+            "b\u00fccher.test",
+            "fe80::1%",
+            "[fe80::1%25]",
+            "fe80::1%e\u00fc",
+            "fe80::1%a%zz",
+            "fe80::1%a@b",
+            "[fe80::1%25en 0]",
+            // a NUL would cut the zone short in the platform's scope lookup (a C string), an octet of 0x80 or more is no
+            // ASCII name of an interface: both refused (before, `en0%00x` reached the lookup as `en0`)
+            "[fe80::1%25en0%00x]",
+            "fe80::1%en%00",
+            "[fe80::1%25%C3%A9]",
+            "[fe80::1%25en%80]",
+        )) {
+            assertFailsWith<IOException>(host) { requireOneReading(host) }
+        }
+        for (host in listOf(
+            "x.test",
+            "xn--bcher-kva.test",
+            "127.0.0.1",
+            "[::1]",
+            "[fe80::1%25en0]",
+            "fe80::1%eth0",
+            "fe80::1%3",
+            "[fe80::1%25a%2Eb]",
+        )) {
+            requireOneReading(host)
+        }
+    }
+
     /**
      * [e] is [cause] or was caused by it: coroutines' stack-trace recovery (on the JVM with assertions on) rethrows a copy
      * of an exception that crossed a `Deferred`, with the original as its cause.

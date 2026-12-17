@@ -80,6 +80,34 @@ class ClientProxyTest {
         }
 
     /**
+     * An IPv6 zone is this host's own (RFC 4007 section 6): a proxy would take the address on its own link, another node,
+     * so a zoned literal goes through no proxy (HTTP CONNECT, absolute-form or SOCKS5), as CONNECT-UDP already refuses it
+     * (RFC 9298 section 3); nothing reaches the proxy. Before, the zone was stripped and the address forwarded.
+     */
+    @Test fun negative_aZonedAddressGoesThroughNoProxy() =
+        clientTest {
+            val (server, port) = testServer { routing { get("/") { call.respondText("through") } } }
+            try {
+                for (scheme in listOf("https", "http")) {
+                    tunnelProxy(port) { proxyPort, connectHead ->
+                        testClient(engine = { proxy = ProxyBuilder.http(Url("http://127.0.0.1:$proxyPort")) }).use { c ->
+                            val e = assertFailsWith<Throwable> { c.get("$scheme://[fe80::1%25en0]:$port/x") }
+                            assertTrue("zone" in e.message.orEmpty(), "$scheme: $e")
+                            assertEquals(emptyList(), connectHead(), "$scheme: the proxy was asked")
+                        }
+                    }
+                }
+                // nothing listens on the SOCKS port: the refusal comes before any connection
+                testClient(engine = { proxy = ProxyBuilder.socks("127.0.0.1", 9) }).use { c ->
+                    val e = assertFailsWith<Throwable> { c.get("http://[fe80::1%25en0]:$port/x") }
+                    assertTrue("zone" in e.message.orEmpty(), "socks: $e")
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /**
      * The CONNECT carries no Proxy-Connection: RFC 9112 appendix C.2.2, "clients are encouraged not to send the
      * Proxy-Connection header field in any requests".
      */
@@ -279,6 +307,32 @@ class ClientProxyTest {
                 }
             } finally {
                 server.stop(100, 500)
+            }
+        }
+
+    /**
+     * A numeric host that platforms read differently (octal or hex parts, a value past 32 bits) or an IPv6 text that is no
+     * literal goes nowhere through a proxy either: the call fails as it does directly, before any proxy is asked, so the
+     * proxy never reads it its own way past rules (`no_proxy`) that never saw an address. Before, an https request through
+     * a CONNECT proxy sent it on unchanged.
+     */
+    @Test fun negative_aHostPlatformsReadDifferentlyIsNotSentThroughAConnectProxy() =
+        clientTest {
+            tunnelProxy(1) { proxyPort, connectHead ->
+                testClient(engine = { proxy = ProxyBuilder.http(Url("http://127.0.0.1:$proxyPort")) }).use { c ->
+                    for (host in listOf("0x7f.1", "010.0.0.1", "4294967296")) {
+                        val e = kotlin.test.assertFailsWith<kotlinx.io.IOException>(host) { c.get("https://$host/") }
+                        assertTrue("every platform reads alike" in e.message.orEmpty(), "$host: $e")
+                    }
+                    val mapped = kotlin.test.assertFailsWith<kotlinx.io.IOException> { c.get("https://[::ffff:0127.0.0.1]/") }
+                    assertTrue("is not an IP address" in mapped.message.orEmpty(), "$mapped")
+                    // a proxy could decode these to 127.0.0.1 or another name, past what no_proxy and the loopback rule saw
+                    for (host in listOf("%31%32%37.0.0.1", "\uff11\uff12\uff17.0.0.1", "b\u00fccher.test")) {
+                        val e = kotlin.test.assertFailsWith<kotlinx.io.IOException>(host) { c.get("https://$host/") }
+                        assertTrue("not an ASCII host name" in e.message.orEmpty() || "percent-encoded" in e.message.orEmpty(), "$host: $e")
+                    }
+                    assertEquals(emptyList(), connectHead(), "the proxy got no CONNECT")
+                }
             }
         }
 

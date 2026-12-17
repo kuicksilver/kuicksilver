@@ -22,11 +22,211 @@ import io.kuicksilver.tls.tlsConfig
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.Source
+import kotlin.time.Duration.Companion.milliseconds
 
-/** Connect timeout of a request: `HttpTimeout`'s, else the engine's. */
-internal fun HttpRequestData.connectTimeoutMillis(config: KuicksilverEngineConfig): Long =
+/**
+ * Connect timeout of a request: `HttpTimeout`'s, else the engine's; while a [ConnectBudget] runs for it
+ * ([ConnectBudgetKey]: an attempt at an endpoint of the HTTPS records), no more than what is left of that budget.
+ */
+internal fun HttpRequestData.connectTimeoutMillis(config: KuicksilverEngineConfig): Long {
+    val base = baseConnectTimeoutMillis(config)
+    val budget = attributes.getOrNull(ConnectBudgetKey) ?: return base
+    return minOf(base, budget.forWait().inWholeMilliseconds.coerceAtLeast(1))
+}
+
+/**
+ * The connect timeout a timeout of this call names, the one owner of that rule (rv-plat13 m-3): the ct the call was
+ * given, or the budget it was cut to ([ConnectBudget.named]: an endpoint's attempt capped late in its records phase).
+ * Never what is left at the moment the timeout fires, nor another call's ct.
+ */
+internal fun HttpRequestData.namedConnectTimeoutMillis(config: KuicksilverEngineConfig): Long =
+    attributes
+        .getOrNull(ConnectBudgetKey)
+        ?.named
+        ?.inWholeMilliseconds
+        ?.coerceAtLeast(1) ?: baseConnectTimeoutMillis(config)
+
+/** [connectTimeoutMillis] without a budget's cap: the connect timeout the request was given (ct). */
+internal fun HttpRequestData.baseConnectTimeoutMillis(config: KuicksilverEngineConfig): Long =
     getCapabilityOrNull(HttpTimeoutCapability)?.connectTimeoutMillis?.takeIf { it != HttpTimeoutConfig.INFINITE_TIMEOUT_MS }
         ?: config.connectTimeout.inWholeMilliseconds
+
+/**
+ * The connect time of one phase of a call (docs/spec/endpoint-selection.md, Budgets): the records phase, one endpoint's
+ * attempt, or the origin's attempt. Every wait of the phase reads it, so none can outlast it: the resolution, the ECH or
+ * secure-DNS wait, each connection setup (a race's sides, the TCP fallback, the ECH retry, the pool's repeats, a setup
+ * another call joins), the SETTINGS wait and a WebTransport session's setup.
+ *
+ * [connectTimeout] is the call's ct. A phase with a deadline ends there; one without ([origin]) gives every wait a full
+ * ct. [capped]: the budget was made shorter than ct by more than [CAP_SLACK] (an endpoint's attempt late in the records
+ * phase), so a timeout under it says nothing about the endpoint, which is not marked broken for it (a design rule of
+ * this project, after Chromium's: a mark says HTTP/3 failed where another path worked).
+ */
+internal class ConnectBudget private constructor(
+    val connectTimeout: kotlin.time.Duration,
+    private val deadline: kotlin.time.TimeSource.Monotonic.ValueTimeMark?,
+    val capped: Boolean,
+    /** What a timeout under this budget names ([namedConnectTimeoutMillis]): ct, or the cut budget of a capped attempt. */
+    val named: kotlin.time.Duration = connectTimeout,
+) {
+    /** What is left of the phase (a full ct when it has no deadline). */
+    fun left(): kotlin.time.Duration = deadline?.let { -it.elapsedNow() } ?: connectTimeout
+
+    /** What one wait of the phase may take: ct, or what is left of the phase when that is less (never negative). */
+    fun forWait(): kotlin.time.Duration = minOf(connectTimeout, left()).coerceAtLeast(kotlin.time.Duration.ZERO)
+
+    /** Nothing is left: no further attempt of the phase starts. */
+    fun spent(): Boolean = !left().isPositive()
+
+    /** One endpoint's attempt within this phase: ct from now, or what is left of the phase, [capped] when that is less. */
+    fun attempt(): ConnectBudget = attempt(connectTimeout, left())
+
+    companion object {
+        /** How much shorter than ct a budget must be to be [capped]: less is the overhead between two attempts. */
+        val CAP_SLACK = 50.milliseconds
+
+        /** An endpoint's attempt when [left] is what its phase has left: ct from now, or [left], [capped] when that is less. */
+        fun attempt(
+            connectTimeout: kotlin.time.Duration,
+            left: kotlin.time.Duration,
+        ): ConnectBudget =
+            ConnectBudget(
+                connectTimeout,
+                kotlin.time.TimeSource.Monotonic
+                    .markNow() + minOf(connectTimeout, left),
+                // a few ms short of ct is overhead (the previous endpoint spent its full ct), not a cap (rv-plat12 m-D)
+                capped = left < connectTimeout - CAP_SLACK,
+                named = if (left < connectTimeout - CAP_SLACK) left.coerceAtLeast(kotlin.time.Duration.ZERO) else connectTimeout,
+            )
+
+        /**
+         * The rest of a budget the call already has ([named] carried over): a setup of its own by its own deadline, after
+         * the setup it joined was abandoned, or a WebTransport session's new main connection. [capped] as [attempt]'s (a
+         * short remainder says nothing about the endpoint), but a timeout under it names what the call was given.
+         */
+        fun remainder(
+            connectTimeout: kotlin.time.Duration,
+            left: kotlin.time.Duration,
+            named: kotlin.time.Duration,
+        ): ConnectBudget =
+            ConnectBudget(
+                connectTimeout,
+                kotlin.time.TimeSource.Monotonic
+                    .markNow() + minOf(connectTimeout, left),
+                capped = left < connectTimeout - CAP_SLACK,
+                named = named,
+            )
+
+        /** The records phase: the resolution and every endpoint's attempt share twice the connect timeout. */
+        fun recordsPhase(connectTimeout: kotlin.time.Duration): ConnectBudget =
+            ConnectBudget(
+                connectTimeout,
+                kotlin.time.TimeSource.Monotonic
+                    .markNow() + connectTimeout * 2,
+                capped = false,
+            )
+
+        /** The origin's attempt after the records phase (RFC 9460 section 3: never starved): a full ct for each wait. */
+        fun origin(connectTimeout: kotlin.time.Duration): ConnectBudget = ConnectBudget(connectTimeout, null, capped = false)
+    }
+}
+
+/**
+ * The [ConnectBudget] of the attempt that runs now for the request (an endpoint of its HTTPS records): its connections
+ * read it ([connectTimeoutMillis]), and its failures say whether they ran under a [ConnectBudget.capped] budget. None:
+ * the request's own connect timeout for each connection.
+ */
+internal val ConnectBudgetKey: io.ktor.util.AttributeKey<ConnectBudget> =
+    io.ktor.util.AttributeKey("io.kuicksilver.ktor.client.ConnectBudget")
+
+/**
+ * Set once the call repeated a request that went out and failed before its response (h3Alone moving on to the next
+ * endpoint, or HTTP/3's fallback to TCP): RFC 9110 section 9.2.2, "A client SHOULD NOT automatically retry a failed
+ * automatic retry", so a later failure of a request that went out is the call's. A new one per call (execute removes
+ * the one a redirect or a retry copied).
+ */
+internal val SentRepeatKey: io.ktor.util.AttributeKey<Unit> = io.ktor.util.AttributeKey("io.kuicksilver.ktor.client.SentRepeat")
+
+/**
+ * The one owner of the call's repeat count: counts a repeat in the call's `ProtocolDiagnostics.attempts` and returns its
+ * number there, the `retry` event's attempt, so every layer (the engine, the HTTP/1.1 and HTTP/2 pool, the HTTP/3 pool)
+ * numbers it the same (rv-plat12 n3); [layer], the layer's own number, when the call has no diagnostics.
+ */
+@OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+internal fun io.ktor.client.request.HttpRequestData.countRepeat(layer: Int): Int {
+    val d = attributes.getOrNull(KuicksilverDiagnosticsKey) ?: return layer
+    d.attempts++
+    return d.attempts
+}
+
+/**
+ * The one owner of the rule "at most one automatic repeat of a request that went out, per call" (RFC 9110 section
+ * 9.2.2: only an idempotent request whose body can be sent again, and "A client SHOULD NOT automatically retry a failed
+ * automatic retry"): true, and the call's repeat claimed ([SentRepeatKey]), when the request may go again; false when it
+ * is not idempotent, its body cannot be sent again ([replayable]) or the call repeated one already. Every layer that
+ * sends again a request the server may have processed asks here: the engine (an endpoint's lost request, HTTP/3's
+ * fallback to TCP, an HTTP/2 preface miss), the HTTP/1.1 stale-connection retry and HTTP/2's HTTP_1_1_REQUIRED after a
+ * loss. A request the server did not process (RFC 9113 section 8.7, RFC 9114 section 4.1.1) goes again without it.
+ */
+internal fun io.ktor.client.request.HttpRequestData.claimSentRepeat(replayable: Boolean): Boolean {
+    if (!method.isIdempotent() || !replayable || attributes.contains(SentRepeatKey)) return false
+    attributes.put(SentRepeatKey, Unit)
+    return true
+}
+
+/**
+ * Set by the HTTP/2 exchange when the request's connection came up over TCP and TLS but the server's preface never came
+ * within the connect budget (RFC 9113 section 3.4), the failure a ConnectTimeoutException: the connection was not set up,
+ * so an endpoint of the HTTPS records is left for the next one (KuicksilverEngine.prefaceMissed). Read once, then removed.
+ */
+internal val H2PrefaceMissedKey: io.ktor.util.AttributeKey<Unit> = io.ktor.util.AttributeKey("io.kuicksilver.ktor.client.H2PrefaceMissed")
+
+/**
+ * Set by the HTTP/1.1 pool when the server did not process an HTTP/2 request (REFUSED_STREAM, GOAWAY above its stream:
+ * RFC 9113 section 8.7) after the pool's repeats: an endpoint of the HTTPS records is left for the next one, as RR over
+ * HTTP/3, at no cost to the call's one repeat of a request that went out. Read once, then removed.
+ */
+internal val H2NotProcessedKey: io.ktor.util.AttributeKey<Unit> = io.ktor.util.AttributeKey("io.kuicksilver.ktor.client.H2NotProcessed")
+
+/** Whether the attempt that runs now for the request has a [ConnectBudget.capped] budget. */
+internal fun HttpRequestData.budgetCapped(): Boolean = attributes.getOrNull(ConnectBudgetKey)?.capped == true
+
+/**
+ * Whether [this] failure says only that a setup ran out of time: the connect timeout ([io.ktor.client.network.sockets.ConnectTimeoutException]),
+ * or QUIC's handshake timeout, anywhere in its causes. Under a [ConnectBudget.capped] budget such a failure is the
+ * budget's, not the endpoint's, and marks nothing (the engine's mark rule, docs/spec/endpoint-selection.md, "Mark": a
+ * mark says HTTP/3 failed where another path worked; RFC 7838 defines no marks).
+ */
+internal fun Throwable.isSetupTimeout(): Boolean =
+    generateSequence(this) { it.cause }.any {
+        it is io.ktor.client.network.sockets.ConnectTimeoutException ||
+            (it is io.kuicksilver.quic.QuicException.ConnectionLost.Timeout && it.kind == io.kuicksilver.quic.TimeoutKind.Handshake)
+    }
+
+/**
+ * A setup whose race made no connection within its budget; [capped]: that budget was capped ([ConnectBudget.capped]). It
+ * is the cause of the setup's connect timeout, so the cap goes with the failure to every call that takes it (a joiner
+ * of the setup, rv-plat14 MINOR-1): [ranUnderCap].
+ */
+internal class SetupTimedOut(
+    val capped: Boolean,
+) : Exception("no QUIC connection within the connect timeout")
+
+/** Whether this failure is a setup timeout that ran under a capped budget, its own call's or another's it joined. */
+internal fun Throwable.ranUnderCap(): Boolean = generateSequence(this) { it.cause }.take(16).any { it is SetupTimedOut && it.capped }
+
+/**
+ * Whether [failure] is only a timeout ([isSetupTimeout]) under a capped budget, [capped] (the call's own) or the one of a
+ * setup it joined ([ranUnderCap]): it says nothing about the endpoint, which is not marked broken for it. The one rule of
+ * h3Alone's and the race's marks.
+ */
+internal fun timeoutUnderCap(
+    failure: Throwable,
+    capped: Boolean,
+): Boolean = failure.isSetupTimeout() && (capped || failure.ranUnderCap())
+
+/** Whether [failure] ran under a capped budget ([budgetCapped], or a joined setup's) and is only its timeout: no broken mark. */
+internal fun HttpRequestData.timedOutUnderCap(failure: Throwable): Boolean = timeoutUnderCap(failure, budgetCapped())
 
 /**
  * Ktor's `ConnectTimeoutException` for [this] request, naming [millis], the connect timeout the engine applied
@@ -42,6 +242,16 @@ internal fun HttpRequestData.connectTimeoutException(
 ): io.ktor.client.network.sockets.ConnectTimeoutException =
     io.ktor.client.network.sockets
         .ConnectTimeoutException("$what [url=$url, connect_timeout=${millis ?: "unknown"} ms]", cause)
+
+/**
+ * [connectTimeoutException] naming [namedConnectTimeoutMillis], the one formatter of a call's connect timeout (rv-plat13
+ * m-3): every timeout of a call names the value it was given, its ct or the budget it was cut to.
+ */
+internal fun HttpRequestData.connectTimeoutException(
+    config: KuicksilverEngineConfig,
+    cause: Throwable?,
+    what: String = "Connect timeout has expired",
+): io.ktor.client.network.sockets.ConnectTimeoutException = connectTimeoutException(namedConnectTimeoutMillis(config), cause, what)
 
 /**
  * [HttpRequestData.connectTimeoutException]'s `what` for a connect timeout spent waiting before any address was tried
@@ -123,7 +333,8 @@ internal fun isEventStream(value: String): Boolean =
 
 /**
  * The TLS configuration of a connection to [host] with [alpn]: the same trust, pins and identity for HTTP/3 and its
- * HTTP/1.1 fallback (threat-model 3.18); SNI and verification use the origin's host.
+ * HTTP/1.1 fallback (threat-model 3.18); SNI and verification use the origin's host, an IPv6 literal without its zone
+ * ([wireHost]: the certificate names the address, and a zone is this host's own).
  */
 @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
 internal fun KuicksilverEngineConfig.tlsConfigFor(
@@ -133,21 +344,23 @@ internal fun KuicksilverEngineConfig.tlsConfigFor(
     quic: Boolean,
     // what the connection offers for ECH (RFC 9849), from its EchRoute; null: none, GREASE as configured
     ech: EchRoute.Offer? = null,
-): TlsConfig =
-    tlsConfig(TlsRole.Client) {
+): TlsConfig {
+    val name = wireHost(host)
+    return tlsConfig(TlsRole.Client) {
         // the connection decides these: one configuration per endpoint, the retry's after a rejection. Every connection of an
         // ECH route is TLS 1.3 only, the retry after a rejection included, also when it offers nothing (RFC 9849 section 6.1:
         // ECH is TLS 1.3; a TLS 1.2 server fails it, never sees the name in the clear), and so is QUIC (RFC 9001 section 4.2)
         val offered = ech?.list
-        this@tlsConfigFor.tls.applyTo(this, host, tls13Only = quic || offered != null || ech?.retry == true)
+        this@tlsConfigFor.tls.applyTo(this, name, tls13Only = quic || offered != null || ech?.retry == true)
         // the request decides these: another ALPN fails every handshake, another name verifies the wrong certificate
         this.alpn = alpn
-        serverName = host
+        serverName = name
         ech {
             configList = offered
             grease = this@tlsConfigFor.tls.ech.grease
         }
     }
+}
 
 /**
  * The trust an `https://` proxy gets by default: the origin's base trust without what names the origin. An
@@ -322,7 +535,7 @@ public open class H3BodyConsumed internal constructor(
  * } }`): the path stopped carrying packets — [probeTimeouts] probe timeouts in a row went unanswered (RFC 9002 section
  * 6.2) and nothing came back from the server for [silence], or, while the request waited on a 0-RTT connection, nothing
  * came back at all — as on a network that cuts UDP flows. The engine drained the connection and marked the HTTP/3
- * alternative broken (RFC 7838 section 2.4). A request that may be repeated (an idempotent method, RFC 9110 section
+ * alternative broken (the engine's mark rule, docs/spec/endpoint-selection.md; RFC 7838 defines no marks). A request that may be repeated (an idempotent method, RFC 9110 section
  * 9.2.2, a body that can be sent again, no response yet) goes over TCP instead and never shows this exception, only
  * `FallbackReason.QuicStalled`; one that may not, and the read of a response body that was under way, wait up to
  * `stall { abandonAfter }` for the path to come back and then fail with it, instead of at the connection's idle timeout (RFC

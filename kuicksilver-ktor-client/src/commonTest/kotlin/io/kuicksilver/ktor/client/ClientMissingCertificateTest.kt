@@ -10,6 +10,7 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import io.kuicksilver.http2.runtime.Http2Exception
+import io.kuicksilver.ktor.server.webTransport
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.tls.ClientAuth
@@ -21,6 +22,8 @@ import kotlin.test.assertFails
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * A server that requires a client certificate the client did not configure ends the handshake with certificate_required
@@ -300,6 +303,145 @@ class ClientMissingCertificateTest {
                     assertIs<Http2Exception.ConnectionClosed>(e, "$e")
                     assertEquals("the connection was lost: $alert", e.message)
                     assertEquals(0, originRequests.load(), "the origin was not tried after the refusal")
+                } finally {
+                    origin.stopSuspend(0, 0)
+                }
+            }
+        }
+
+    /**
+     * The same rule for an endpoint of the HTTPS records reached over QUIC alone (`no-default-alpn`): its server's refusal
+     * of this client fails the call with the alert, and the origin is not tried.
+     */
+    @Test fun negative_aQuicOnlyRecordsEndpointThatRefusesTheClientFailsTheCall() =
+        h3Test {
+            withServer(http2 = true) { refusing ->
+                val originRequests = kotlin.concurrent.atomics.AtomicInt(0)
+                val (origin, port) =
+                    testServer(configure = { http3 { enabled = false } }) {
+                        routing {
+                            get("/") {
+                                originRequests.addAndFetch(1)
+                                call.respondText("origin")
+                            }
+                        }
+                    }
+                try {
+                    val name = "_$port._https.server.test"
+                    val record =
+                        io.kuicksilver.ktor.client.dns
+                            .SvcbRecord(1, "svc.server.test", listOf("h3"), true, refusing, emptyList(), emptyList(), 300, name)
+                    testClient(Http3Discovery.Auto, engine = {
+                        resolverForTest = { _, p ->
+                            listOf(
+                                io.kuicksilver.ktor.network
+                                    .TcpAddress(byteArrayOf(127, 0, 0, 1), p),
+                            )
+                        }
+                        network { httpsRecords = HttpsRecordsForTest { if (it == name) listOf(record) else emptyList() } }
+                    }).use { c ->
+                        val e = assertFails { c.get("https://server.test:$port/") }
+                        val received = generateSequence(e) { it.cause }.filterIsInstance<TlsException.AlertReceived>().firstOrNull()
+                        assertEquals(alert, received?.message, "$e")
+                    }
+                    assertEquals(0, originRequests.load(), "the origin was not tried after the refusal")
+                } finally {
+                    origin.stopSuspend(0, 0)
+                }
+            }
+        }
+
+    /**
+     * The same rule when the refusal comes after this side's handshake completed: a QUIC client is done once it sent its
+     * Finished, and the server's certificate_required arrives about one round trip later, under the request
+     * (`H3FailureFacts.refusedUnconfirmed`). The call fails with the alert all the same and does not go on to the origin.
+     * Here every datagram the client receives is held 150 ms, so the alert lands after the handshake; on loopback without
+     * the delay it lands before, and the connect-phase rule above answers.
+     */
+    @Test fun negative_aLateRefusalOfAQuicOnlyRecordsEndpointFailsTheCall() =
+        h3Test {
+            withServer(http2 = true) { refusing ->
+                val originRequests = kotlin.concurrent.atomics.AtomicInt(0)
+                val (origin, port) =
+                    testServer(configure = { http3 { enabled = false } }) {
+                        routing {
+                            get("/") {
+                                originRequests.addAndFetch(1)
+                                call.respondText("origin")
+                            }
+                        }
+                    }
+                try {
+                    val name = "_$port._https.server.test"
+                    val record =
+                        io.kuicksilver.ktor.client.dns
+                            .SvcbRecord(1, "svc.server.test", listOf("h3"), true, refusing, emptyList(), emptyList(), 300, name)
+                    val ios = FaultyIos().apply { delayReceived(150.milliseconds) }
+                    val late = kotlin.concurrent.atomics.AtomicInt(0)
+                    testClient(Http3Discovery.Auto, engine = {
+                        resolverForTest = { _, p ->
+                            listOf(
+                                io.kuicksilver.ktor.network
+                                    .TcpAddress(byteArrayOf(127, 0, 0, 1), p),
+                            )
+                        }
+                        connectTimeout = 10.seconds
+                        http3 { endpointIoForTest = { local -> ios.open(local) } }
+                        network { httpsRecords = HttpsRecordsForTest { if (it == name) listOf(record) else emptyList() } }
+                    }).use { c ->
+                        (c.engine as KuicksilverEngine).h3AloneHandshakeDoneForTest = { late.addAndFetch(1) }
+                        val e = assertFails { c.get("https://server.test:$port/") }
+                        val received = generateSequence(e) { it.cause }.filterIsInstance<TlsException.AlertReceived>().firstOrNull()
+                        assertEquals(alert, received?.message, "$e")
+                    }
+                    assertTrue(late.load() > 0, "the alert came before the handshake completed: the late path was not taken")
+                    assertEquals(0, originRequests.load(), "the origin was not tried after the refusal")
+                } finally {
+                    origin.stopSuspend(0, 0)
+                }
+            }
+        }
+
+    /**
+     * The same rule for a WebTransport session through the HTTPS records: an endpoint whose server refuses this client in
+     * the handshake fails the session with that refusal, and the origin, which would refuse it the same way after a full
+     * handshake, is not tried. Before, the refusal counted as an unreachable endpoint and the session went on to the origin.
+     */
+    @Test fun negative_aRecordsEndpointThatRefusesTheClientFailsTheSession() =
+        h3Test {
+            withServer(http2 = true) { refusing ->
+                val originSessions = kotlin.concurrent.atomics.AtomicInt(0)
+                val (origin, port) =
+                    testServer(configure = { http3 { webTransport { enabled = true } } }) {
+                        routing {
+                            webTransport("/wt") { session ->
+                                originSessions.addAndFetch(1)
+                                session.closed.await()
+                            }
+                        }
+                    }
+                try {
+                    val name = "_$port._https.server.test"
+                    val record =
+                        io.kuicksilver.ktor.client.dns
+                            .SvcbRecord(1, "svc.server.test", listOf("h3"), true, refusing, emptyList(), emptyList(), 300, name)
+                    testClient(Http3Discovery.Auto, engine = {
+                        resolverForTest = { _, p ->
+                            listOf(
+                                io.kuicksilver.ktor.network
+                                    .TcpAddress(byteArrayOf(127, 0, 0, 1), p),
+                            )
+                        }
+                        network { httpsRecords = HttpsRecordsForTest { if (it == name) listOf(record) else emptyList() } }
+                    }).use { c ->
+                        repeat(ROUNDS) { round ->
+                            val e = assertFails { c.webTransport("https://server.test:$port/wt").close(0, "") }
+                            val received =
+                                generateSequence(e) { it.cause }.filterIsInstance<TlsException.AlertReceived>().firstOrNull()
+                            assertEquals(alert, received?.message, "round $round: $e")
+                        }
+                    }
+                    assertEquals(0, originSessions.load(), "the origin was not tried after the refusal")
                 } finally {
                     origin.stopSuspend(0, 0)
                 }

@@ -229,6 +229,183 @@ class ProxyResolverTest {
         }
     }
 
+    /**
+     * The proxy decision is made on the address the connect path reaches. That path takes an IPv4 octet with a leading
+     * zero for no literal (ktor-network's parseIpv4Literal) and leaves the name to the platform resolver, which reads it
+     * as octal (`0127` is 87, `010` is 8). Before, the proxy rules read such an octet as decimal: `0127.0.0.1` counted as
+     * loopback and went direct, `010.0.0.1` matched a `NO_PROXY` of `10.0.0.0/8`. Now neither is a literal to them, so
+     * they are names: proxied unless a name entry covers them.
+     */
+    @Test fun negative_aLeadingZeroOctetIsNoLiteralToTheProxyRules() {
+        assertEquals(
+            "0127.0.0.1",
+            io.ktor.http
+                .Url("http://0127.0.0.1/")
+                .host,
+            "the URL keeps the host's text",
+        )
+        val r = env("http_proxy" to "http://p.test:1", "no_proxy" to "10.0.0.0/8")
+        assertEquals(ResolvedProxy.http("p.test", 1), r.at("http://0127.0.0.1/"))
+        assertEquals(ResolvedProxy.http("p.test", 1), r.at("http://010.0.0.1/"))
+        assertNull(r.at("http://10.0.0.1/"))
+        assertNull(r.at("http://127.0.0.1/"))
+        assertFalse(isLoopback("0127.0.0.1"))
+        assertFalse(NoProxy.parse("10.0.0.0/8").matches("010.0.0.1", 80))
+        // a numeric host every platform reads alike is the address the request's resolution answers for it
+        assertTrue(isLoopback("127.1"))
+        assertNull(r.at("http://127.1/"))
+        assertTrue(NoProxy.parse("10.0.0.0/8").matches("167772161", 80))
+        assertNull(r.at("http://167772161/"))
+        assertEquals(
+            ResolvedProxy.http("p.test", 1),
+            parseWinInetProxy("p.test:1", null, io.ktor.http.Url("http://0127.0.0.1/")),
+            "the Windows proxy settings take it for no loopback either",
+        )
+    }
+
+    /**
+     * One parser with the connect path's rules ([io.kuicksilver.ktor.client.h1.WebSocketConnecting]'s): digits are ASCII,
+     * an IPv6 group takes no sign. Before, `+1` passed as a group and an octet of other Unicode digits as a number.
+     */
+    @Test fun negative_theProxyRulesTakeTheConnectPathsLiterals() {
+        for (bad in listOf("0127.0.0.1", "010.0.0.1", "1.2.3.04", "::+1", "+1::", "\u0661\u0662\u0667.0.0.1", "::ffff:0127.0.0.1")) {
+            assertNull(parseIpLiteral(bad), bad)
+        }
+        for (t in listOf("10.0.0.1", "0.0.0.0", "::1", "[::1]", "fe80::1%eth0", "::ffff:1.2.3.4", "2001:db8::102:304")) {
+            assertContentEquals(
+                io.kuicksilver.ktor.client.h1.WebSocketConnecting
+                    .parseIpLiteral(t),
+                parseIpLiteral(t),
+                t,
+            )
+        }
+    }
+
+    /**
+     * An IPv4-mapped IPv6 host is the IPv4 address to the `no_proxy` ranges and addresses, as to the loopback check and the
+     * connect path: `[::ffff:10.0.0.1]` is in `10.0.0.0/8`, and `10.0.0.1` in `::ffff:10.0.0.0/104`. Before, an entry
+     * matched only a host of its own family.
+     */
+    @Test fun negative_aMappedHostMeetsItsIpv4Entries() {
+        assertTrue(NoProxy.parse("10.0.0.0/8").matches("[::ffff:10.0.0.1]", 80))
+        assertTrue(NoProxy.parse("10.0.0.1").matches("::ffff:a00:1", 80))
+        assertTrue(NoProxy.parse("[::ffff:10.0.0.0]/104").matches("10.0.0.1", 80))
+        assertFalse(NoProxy.parse("10.0.0.0/8").matches("[::ffff:11.0.0.1]", 80))
+        assertFalse(NoProxy.parse("10.0.0.0/8").matches("[2001:db8::a00:1]", 80))
+    }
+
+    /**
+     * WinINet's `<local>` covers dot-less host names only: `167772161`, which the engine reads as the address 10.0.0.1, is
+     * no name and goes to the proxy. Before, it counted as a local name and went direct.
+     */
+    @Test fun negative_aDotlessNumericHostIsNotLocalToWinInet() {
+        assertTrue(winInetBypasses("<local>", "intranet"))
+        assertFalse(winInetBypasses("<local>", "167772161"))
+        assertEquals(ResolvedProxy.http("p.test", 1), parseWinInetProxy("p.test:1", "<local>", io.ktor.http.Url("http://167772161/")))
+    }
+
+    /**
+     * The proxy rules take a name for loopback exactly when the resolution answers it with loopback (ktor-network's
+     * isLocalhostName, RFC 6761 section 6.3): a name with an empty label (`.localhost`, `..localhost`, `a..localhost`) is
+     * no localhost name, nor is one whose letters only a Unicode case mapping makes `localhost`.
+     */
+    @Test fun negative_theLoopbackRuleTakesTheResolutionsLocalhostNames() {
+        @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+        for (name in listOf(
+            "localhost",
+            "LOCALHOST.",
+            "a.localhost",
+            "a.b.localhost.",
+            ".localhost",
+            "..localhost",
+            "a..localhost",
+            "xlocalhost",
+            "localhost.test",
+            "localho\u017ft",
+            "a.localho\u017ft",
+        )) {
+            assertEquals(
+                io.kuicksilver.ktor.network
+                    .isLocalhostName(name),
+                isLoopback(name),
+                name,
+            )
+        }
+    }
+
+    /** Whether a URL host is an IP address (no HTTPS records): the client's one parser, plus the numeric forms; ASCII only. */
+    @Test fun negative_isIpLiteralTakesTheOneParser() {
+        for (t in listOf("10.0.0.1", "[::1]", "::1", "127.1", "2130706433", "0x7f.1")) assertTrue(isIpLiteral(t), t)
+        for (t in listOf("x.test", "\u0661\u0662\u0667.0.0.1", "1.2.3.x", "a:b")) assertFalse(isIpLiteral(t), t)
+    }
+
+    /** A network change forgets the proxy answers kept and a WPAD detection that found nothing. */
+    @Test fun aNetworkChangeForgetsTheProxyAnswersAndTheWpadFailure() =
+        runBlocking {
+            var calls = 0
+            val resolver =
+                ProxyResolver {
+                    calls++
+                    null
+                }
+            val routing = ProxyRouting(KuicksilverEngineConfig().apply { proxies { this.resolver = resolver } }, NoLog)
+            repeat(2) { routing.lookup(Url("https://x.test/")) }
+            assertEquals(1, calls)
+            routing.onNetworkChanged()
+            routing.lookup(Url("https://x.test/"))
+            assertEquals(2, calls, "asked again on the new network")
+            val wpad = WpadFailures(ExpiryClock { 0 })
+            wpad.failed(wpad.network())
+            assertTrue(wpad.recentlyFailed())
+            wpad.onNetworkChanged()
+            assertFalse(wpad.recentlyFailed())
+        }
+
+    /**
+     * A lookup started on the old network and answering after a change is neither joined by the new network's requests nor
+     * kept for them: they ask the resolver again and keep its new answer.
+     */
+    @Test fun negative_aLookupFromTheOldNetworkIsNotJoinedNorKeptAfterAChange() =
+        runBlocking {
+            val entered = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val calls = kotlin.concurrent.atomics.AtomicInt(0)
+            val resolver =
+                ProxyResolver {
+                    if (calls.addAndFetch(1) == 1) {
+                        entered.complete(Unit)
+                        gate.await()
+                        ResolvedProxy.http("old.test", 1)
+                    } else {
+                        ResolvedProxy.http("new.test", 1)
+                    }
+                }
+            val routing = ProxyRouting(KuicksilverEngineConfig().apply { proxies { this.resolver = resolver } }, NoLog)
+            val url = Url("https://x.test/")
+            val old = async { routing.lookup(url) }
+            entered.await()
+            routing.onNetworkChanged()
+            assertEquals(ResolvedProxy.http("new.test", 1), routing.lookup(url), "not joined: asked again")
+            assertEquals(2, calls.load())
+            gate.complete(Unit)
+            assertEquals(ResolvedProxy.http("old.test", 1), old.await(), "the old request keeps its own answer")
+            assertEquals(ResolvedProxy.http("new.test", 1), routing.lookup(url), "the old answer is not kept")
+            assertEquals(2, calls.load())
+        }
+
+    /** A WPAD detection that ran across a network change marks nothing: the new network is detected again. */
+    @Test fun negative_aWpadDetectionFromTheOldNetworkMarksNoFailure() {
+        val wpad = WpadFailures(ExpiryClock { 0 })
+        val detectOnly = IeProxySettings(autoDetect = true, autoConfigUrl = null, proxy = null, bypass = null)
+        runWinPac(detectOnly, wpad) { _, _, _ ->
+            wpad.onNetworkChanged() // the change comes while detection runs
+            WinPacCall.NoWpad
+        }
+        assertFalse(wpad.recentlyFailed(), "the old network's result")
+        runWinPac(detectOnly, wpad) { _, _, _ -> WinPacCall.NoWpad }
+        assertTrue(wpad.recentlyFailed())
+    }
+
     @Test fun wininetProxyStringParsed() {
         val list = "http=a:1;https=b:2;socks=c:3"
         assertEquals(ResolvedProxy.http("b", 2), parseWinInetProxy(list, null, Url("https://x.test/")))
@@ -445,7 +622,7 @@ class ProxyResolverTest {
         val both = IeProxySettings(autoDetect = true, autoConfigUrl = "http://cfg/proxy.pac", proxy = null, bypass = null)
         val calls = ArrayList<String>()
         val answer =
-            runWinPac(both, WpadFailures { 0 }) { detect, configUrl, autoLogon ->
+            runWinPac(both, WpadFailures(ExpiryClock { 0 })) { detect, configUrl, autoLogon ->
                 calls += "${if (detect) "wpad" else configUrl} logon=$autoLogon"
                 when {
                     detect -> WinPacCall.NoWpad
@@ -464,7 +641,7 @@ class ProxyResolverTest {
      */
     @Test fun windowsRemembersThatWpadFoundNothing() {
         var now = 0L
-        val wpad = WpadFailures { now }
+        val wpad = WpadFailures(ExpiryClock { now })
         val detectOnly = IeProxySettings(autoDetect = true, autoConfigUrl = null, proxy = "fixed:1", bypass = null)
         var detections = 0
         val run = {
@@ -481,7 +658,7 @@ class ProxyResolverTest {
         assertEquals(WinPacAnswer.NoWpad, run())
         assertEquals(2, detections)
         // a script detection found that could not be fetched or run is a failure, not "no WPAD", and is not remembered
-        val failing = runWinPac(detectOnly, WpadFailures { 0 }) { _, _, _ -> WinPacCall.Failed }
+        val failing = runWinPac(detectOnly, WpadFailures(ExpiryClock { 0 })) { _, _, _ -> WinPacCall.Failed }
         assertEquals(WinPacAnswer.Failed, failing)
         // with a script URL as well, the URL runs after a detection that found nothing
         val both = IeProxySettings(autoDetect = true, autoConfigUrl = "http://cfg/proxy.pac", proxy = null, bypass = null)
@@ -768,7 +945,8 @@ class ProxyResolverTest {
                         lines += message
                     }
                 }
-            val routing = ProxyRouting(KuicksilverEngineConfig().apply { proxies { this.resolver = resolver } }, logger) { now }
+            val routing =
+                ProxyRouting(KuicksilverEngineConfig().apply { proxies { this.resolver = resolver } }, logger, clock = ExpiryClock { now })
             repeat(3) { routing.lookup(Url("https://x.test/")) }
             assertEquals(1, calls)
             now += ProxyRouting.TTL_MILLIS
@@ -793,7 +971,12 @@ class ProxyResolverTest {
             val resolver = ProxyResolver { _ -> null.also { calls++ } }
             val held = HeldDispatcher()
             val routing =
-                ProxyRouting(KuicksilverEngineConfig().apply { proxies { this.resolver = resolver } }, noLog, cleanup = held) { now }
+                ProxyRouting(
+                    KuicksilverEngineConfig().apply { proxies { this.resolver = resolver } },
+                    noLog,
+                    cleanup = held,
+                    clock = ExpiryClock { now },
+                )
             routing.lookup(Url("https://x.test/"))
             assertEquals(1, routing.inFlightSize(), "the completed call is still listed: its cleanup is held")
             now += ProxyRouting.TTL_MILLIS

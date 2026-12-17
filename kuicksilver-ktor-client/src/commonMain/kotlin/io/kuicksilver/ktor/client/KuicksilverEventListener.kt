@@ -110,7 +110,7 @@ public abstract class KuicksilverEventListener {
     ) {}
 
     /**
-     * The engine marked [alternative] of [origin] broken (RFC 7838 section 2.4): HTTP/3 failed there while HTTP/1.1 worked,
+     * The engine marked [alternative] of [origin] broken (the engine's mark rule, docs/spec/endpoint-selection.md): HTTP/3 failed there while HTTP/1.1 worked,
      * or an HTTP/3 connection to it stalled (`FallbackReason.QuicStalled`, once per stalled connection). Sent after the
      * engine's Alt-Svc lock is released: when the network changed (or every mark was cleared) between the mark and this
      * event, the mark is gone and the event is dropped, never sent late; a change that lands in the instant between that
@@ -131,8 +131,10 @@ public abstract class KuicksilverEventListener {
     /**
      * [request] is sent again, attempt number [attempt] (2 and up), because of [cause]: a GOAWAY or REFUSED_STREAM (the
      * server did not process it), a 0-RTT request whose connection's Encrypted Client Hello the server rejected (it ignored
-     * the early data), HTTP_1_1_REQUIRED over HTTP/2, a stale pooled connection, or a 417 to its
-     * `Expect: 100-continue` (sent again without it).
+     * the early data), HTTP_1_1_REQUIRED over HTTP/2, a stale pooled connection, a 417 to its
+     * `Expect: 100-continue` (sent again without it), or an idempotent request with a replayable body whose HTTP/3
+     * connection to an endpoint of the HTTPS records failed after it went out and before its response, sent to the next
+     * endpoint (at most once per call, RFC 9110 section 9.2.2: a failed automatic retry is not retried).
      */
     public open fun retry(
         request: HttpRequestData,
@@ -146,8 +148,8 @@ public abstract class KuicksilverEventListener {
      * [FamilyDns] are asked once per family (RFC 8305 section 3), often both at once; null when one lookup answers both (a
      * plain [Dns]). Each host and family is looked up once per request (again only after a lookup whose caller was cancelled),
      * so the h3/h1 race and a fallback share it.
-     * No lookup, and no event, for an address literal, a host with the form of an IPv4 address, or the addresses an HTTPS
-     * answer carried. [dnsEnd] follows once. May run concurrently with the call's other DNS events, on another thread.
+     * No lookup, and no event, for an address literal, a host with the form of an IPv4 address, `localhost` or a name
+     * under it (the loopback addresses, RFC 6761 section 6.3), or the addresses an HTTPS answer carried. [dnsEnd] follows once. May run concurrently with the call's other DNS events, on another thread.
      */
     public open fun dnsStart(
         request: HttpRequestData,
@@ -251,6 +253,14 @@ public enum class ProtocolReason {
      * (`no-default-alpn`), so there was no race.
      */
     HttpsRecord,
+
+    /**
+     * The application's `AltSvcStore` threw while the engine recorded the network: Alt-Svc is neither used nor learned until
+     * the store takes the network (RFC 7838 section 2.2), so an `Auto` request goes to the origin over TCP (HTTP/1.1 or
+     * HTTP/2), or, with HTTPS records, to their endpoints first. `H3Only`, `Preferred` and hinted requests read no
+     * Alt-Svc and go on as usual.
+     */
+    AltSvcStoreFailed,
 }
 
 /** The engine's [KuicksilverEventListener], never failing the call (an exception is logged); a no-op without one. */

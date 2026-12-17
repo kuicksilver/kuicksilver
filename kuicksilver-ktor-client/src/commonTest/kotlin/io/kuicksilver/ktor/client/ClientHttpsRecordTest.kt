@@ -23,6 +23,7 @@ import io.kuicksilver.tls.TlsIdentity
 import io.kuicksilver.tls.TlsRole
 import io.kuicksilver.tls.tlsConfig
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
@@ -232,8 +233,9 @@ class ClientHttpsRecordTest {
      */
     @Test fun negative_echClientSendsNoClientHelloBeforeTheRecordsResolved() =
         clientTest {
-            val lookupEnded = CompletableDeferred<Unit>()
-            val helloBeforeLookupEnded = CompletableDeferred<Boolean>()
+            // the call's wait for the lookup ends with its connect timeout (the lookup itself runs on, 30 s at most)
+            var waitEnded: kotlin.time.TimeSource.Monotonic.ValueTimeMark? = null
+            val helloAfter = CompletableDeferred<kotlin.time.Duration>()
             val server =
                 io.ktor.server.engine.embeddedServer(io.kuicksilver.ktor.server.Kuicksilver, configure = {
                     tlsConnector {
@@ -242,7 +244,7 @@ class ClientHttpsRecordTest {
                         port = 0
                         tls {
                             sniSelector = {
-                                helloBeforeLookupEnded.complete(!lookupEnded.isCompleted)
+                                helloAfter.complete(waitEnded!!.elapsedNow())
                                 io.kuicksilver.tls.ServerTlsOverride(ClientFixtures.identity())
                             }
                         }
@@ -258,16 +260,16 @@ class ClientHttpsRecordTest {
                         .port
                 val source =
                     HttpsRecordsForTest {
-                        try {
-                            awaitCancellation()
-                        } finally {
-                            lookupEnded.complete(Unit)
-                        }
+                        awaitCancellation()
                     }
                 client(source, more = { connectTimeout = 2.seconds }).use { c ->
+                    waitEnded =
+                        kotlin.time.TimeSource.Monotonic
+                            .markNow() + 2.seconds
                     assertEquals("ok", c.get("https://server.test:$port/").bodyAsText())
                 }
-                assertEquals(false, helloBeforeLookupEnded.await(), "a ClientHello went out while the HTTPS lookup was running")
+                val after = helloAfter.await()
+                assertTrue(!after.isNegative(), "a ClientHello went out ${-after} before the call's wait for the HTTPS lookup ended")
             } finally {
                 server.stopSuspend(0, 0)
             }
@@ -422,6 +424,52 @@ class ClientHttpsRecordTest {
                     engine.followedNetworkUpdates.first { it >= 2 }
                     c.get("https://server.test:$port/")
                     assertEquals(2, records.asked.size, "asked again on the new network: ${records.asked}")
+                }
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    /**
+     * RFC 9460 section 12: an update of the followed network whose value equals the last still flushes the records, and a
+     * request that comes meanwhile waits for the flush, as for a change (one check at a time): it never goes on with the
+     * records about to be flushed. Before, the flush ran after the check, outside its lock, and the request took the old
+     * answer.
+     */
+    @Test fun negative_aRequestDuringASameValueUpdateWaitsForTheFlush() =
+        clientTest {
+            val (server, port) =
+                testServer(configure = {
+                    http3 {
+                        enabled = false
+                        altSvc = false
+                    }
+                }) { routing { get("/") { call.respondText("h1") } } }
+            try {
+                val name = "_$port._https.server.test"
+                val records = Records(mapOf(name to listOf(record(name, 1, ".", "h2"))))
+                val networks = kotlinx.coroutines.flow.MutableSharedFlow<Any?>(replay = 1)
+                networks.emit("wifi")
+                client(records.source, more = { http3 { migration = following(networks) } }).use { c ->
+                    coroutineScope {
+                        val engine = c.engine as KuicksilverEngine
+                        engine.followedNetworkUpdates.first { it >= 1 }
+                        c.get("https://server.test:$port/")
+                        assertEquals(1, records.asked.size, "${records.asked}")
+                        val entered = CompletableDeferred<Unit>()
+                        val gate = CompletableDeferred<Unit>()
+                        engine.recordsFlushForTest = {
+                            entered.complete(Unit)
+                            gate.await()
+                        }
+                        networks.emit("wifi")
+                        kotlinx.coroutines.withTimeout(10.seconds) { entered.await() }
+                        val r = async { c.get("https://server.test:$port/").bodyAsText() }
+                        assertEquals(null, kotlinx.coroutines.withTimeoutOrNull(500.milliseconds) { r.await() }, "waits for the flush")
+                        gate.complete(Unit)
+                        assertEquals("h1", kotlinx.coroutines.withTimeout(10.seconds) { r.await() })
+                        assertEquals(2, records.asked.size, "asked again after the flush: ${records.asked}")
+                    }
                 }
             } finally {
                 server.stopSuspend(0, 0)
@@ -640,14 +688,14 @@ class ClientHttpsRecordTest {
         )
     }
 
-    @Test fun recordCacheCountsOnTheMonotonicAndTheWallClock() {
-        // ExpiryClock: neither a wall clock stepped back nor a device that slept keeps a record past its TTL
-        // (HttpsRecordCacheTest pins both); here: the engine gives the cache both clocks, not the time of day alone
+    /** Pins the wiring: the engine's record cache counts its TTLs on the boot clock ([ExpiryClock]), not another one. */
+    @Test fun negative_theRecordCacheRunsOnTheBootClock() {
         client(Records(emptyMap()).source).use { c ->
             val clock = (c.engine as KuicksilverEngine).httpsRecordsForTest!!.clock
-            assertTrue(clock.monotonicForTest() in 0..<getTimeMillis() / 2, "the record cache's monotonic clock is the time of day")
-            val mark = clock.mark()
-            assertTrue(clock.elapsedMillis(mark) in 0..60_000)
+            val before = bootTimeMillis()
+            val read = clock.readForTest()
+            val after = bootTimeMillis()
+            assertTrue(read in before..after, "$read in $before..$after")
         }
     }
 }

@@ -75,30 +75,48 @@ class HttpsRecordCacheTest {
         assertEquals(HttpsRecordCache.MAX_RECORDS, cache.get("n999.example")?.size)
     }
 
-    @Test fun negative_wallClockAloneExpiresAnEntry() {
-        // the monotonic clock stops while a device sleeps: the wall clock still sees the TTL pass
-        var mono = 0L
-        var wall = 1_000_000L
-        val cache = HttpsRecordCache(ExpiryClock({ mono }, { wall }))
+    /**
+     * An entry ends when its clock has seen its TTL pass, however the clock got there (a device asleep included: the boot
+     * clock counts sleep). The clock is one, never stepped: before 0.3.0 final the cache took the larger of a monotonic and
+     * the wall clock's elapsed times, so a wall clock stepped forward expired entries early (`ClientHttpsRecordTest` pins
+     * that the engine's cache reads the boot clock).
+     */
+    @Test fun anEntryEndsWhenItsClockPassesTheTtl() {
+        var now = 0L
+        val cache = HttpsRecordCache(ExpiryClock { now })
         cache.put("a.example", listOf(rec("a.example", 60)), null)
         cache.putAddresses("a.example", listOf(ByteArray(4)), 60)
-        mono = 1_000 // a second awake, then the device slept for an hour
-        wall += 3_600_000
+        now = 59_999
+        assertEquals(1, cache.get("a.example")?.size)
+        now = 60_000
         assertNull(cache.get("a.example"))
         assertNull(cache.addressesOf("a.example"))
     }
 
-    @Test fun negative_wallClockSteppedBackDoesNotExtendAnEntry() {
-        // a wall clock stepped back (NTP, by hand): the monotonic clock still sees the TTL pass
-        var mono = 0L
+    /**
+     * Where the boot clock stops in sleep (the JVM's `System.nanoTime`), the cache reads the wall clock too and an entry
+     * ends once either clock has seen its TTL pass (RFC 1035 section 3.2.1: the TTL bounds how long a record is kept): a
+     * desktop that slept an hour keeps no 60 s record. Elsewhere one clock, counting sleep, does it alone.
+     */
+    @Test fun negative_aSleepTheBootClockMissedStillEndsAnEntry() {
+        var boot = 0L
         var wall = 1_000_000L
-        val cache = HttpsRecordCache(ExpiryClock({ mono }, { wall }))
+        val cache = HttpsRecordCache(ExpiryClock({ boot }, { wall }))
         cache.put("a.example", listOf(rec("a.example", 60)), null)
-        wall -= 3_600_000
-        mono = 59_999
-        assertEquals(1, cache.get("a.example")?.size)
-        mono = 60_000
+        boot = 1_000 // a second awake, then the host slept for an hour: the boot clock did not see it
+        wall += 3_600_000
         assertNull(cache.get("a.example"))
+        // the wall clock stepped back does not keep one longer: the boot clock still ends it
+        val c2 = HttpsRecordCache(ExpiryClock({ boot }, { wall }))
+        c2.put("b.example", listOf(rec("b.example", 60)), null)
+        wall -= 86_400_000
+        boot += 60_000
+        assertNull(c2.get("b.example"))
+        assertEquals(
+            !io.kuicksilver.ktor.client.bootClockCountsSleep,
+            ExpiryClock().readsWallForTest,
+            "the engine's reads the wall clock where the boot clock misses sleep",
+        )
     }
 
     @Test fun oneLookupPerNameAndFailuresNotCached() =

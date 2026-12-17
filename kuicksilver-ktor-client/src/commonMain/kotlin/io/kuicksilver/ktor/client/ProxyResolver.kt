@@ -12,7 +12,8 @@ import io.ktor.http.decodeURLPart
 import io.ktor.http.isSecure
 import io.kuicksilver.annotations.DelicateKuicksilverApi
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
-import io.kuicksilver.ktor.client.h1.monotonicMillis
+import io.kuicksilver.ktor.network.isLocalhostName
+import io.kuicksilver.ktor.network.parseIpv4Literal
 import io.kuicksilver.quic.KuicksilverLogger
 import io.kuicksilver.quic.LogLevel
 import kotlinx.coroutines.Dispatchers
@@ -85,6 +86,9 @@ internal interface WarningProxyResolver : ProxyResolver {
     ): ResolvedProxy?
 
     override suspend fun proxyFor(url: Url): ResolvedProxy? = proxyFor(url) {}
+
+    /** The engine saw a network change: what the resolver remembers of the last network goes (a failed WPAD detection). */
+    fun onNetworkChanged() {}
 
     /**
      * [proxyFor] where a PAC script the settings name (a PAC URL or the script, never one WPAD found) gets a `wss` URL
@@ -239,11 +243,15 @@ private fun splitHostPort(
 /** RFC 3986 `unreserved` and `sub-delims` (section 3.2.2 `reg-name`, without `pct-encoded`; also IPv4 addresses). */
 private val HOST_CHARS: Set<Char> = (('a'..'z') + ('A'..'Z') + ('0'..'9') + "-._~!$&'()*+,;=".toList()).toSet()
 
-/** `localhost`, a name under `.localhost` (RFC 6761 section 6.3), 127.0.0.0/8, ::1 or an IPv4-mapped loopback. */
+/**
+ * `localhost` or a name under it (RFC 6761 section 6.3, the names the resolution answers with loopback: ktor-network's
+ * isLocalhostName), 127.0.0.0/8, ::1 or an IPv4-mapped loopback.
+ */
+@OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
 internal fun isLoopback(host: String): Boolean {
+    if (isLocalhostName(host)) return true
     val h = host.lowercase().removeSuffix(".")
-    if (h == "localhost" || h.endsWith(".localhost")) return true
-    val ip = parseIpLiteral(h) ?: return false
+    val ip = literalAddressOf(h) ?: return false
     return when (ip.size) {
         4 -> {
             ip[0] == 127.toByte()
@@ -276,7 +284,8 @@ internal class NoProxy private constructor(
         val h = socketHost(host).lowercase().removeSuffix(".")
 
         fun portOk(p: Int?) = p == null || p == port
-        val ip = parseIpLiteral(h)
+        // an IPv4-mapped host is its IPv4 address, as to the loopback check and the connect path
+        val ip = literalAddressOf(h)?.let(::unmapped)
         if (ip != null) {
             return nets.any { (net, bits, p) -> portOk(p) && net.size == ip.size && prefixMatches(net, ip, bits) } ||
                 names.any { (n, p) -> portOk(p) && n == h }
@@ -318,10 +327,15 @@ internal class NoProxy private constructor(
                 if (slash > 0) {
                     val net = parseIpLiteral(body.substring(0, slash)) ?: continue
                     val bits = body.substring(slash + 1).toIntOrNull()?.takeIf { it in 0..net.size * 8 } ?: continue
-                    nets += Triple(net, bits, port)
+                    // a range inside ::ffff:0:0/96 is the IPv4 range it maps, as the hosts it covers are compared
+                    if (net.size == 16 && bits >= 96 && isMapped(net)) {
+                        nets += Triple(net.copyOfRange(12, 16), bits - 96, port)
+                    } else {
+                        nets += Triple(net, bits, port)
+                    }
                     continue
                 }
-                val ip = parseIpLiteral(body)
+                val ip = parseIpLiteral(body)?.let(::unmapped)
                 if (ip != null) {
                     nets += Triple(ip, ip.size * 8, port)
                     continue
@@ -339,6 +353,12 @@ internal class NoProxy private constructor(
     }
 }
 
+private fun isMapped(ip: ByteArray): Boolean =
+    ip.size == 16 && (0 until 10).all { ip[it] == 0.toByte() } && ip[10] == 0xff.toByte() && ip[11] == 0xff.toByte()
+
+/** [ip], or the IPv4 address it maps (`::ffff:a.b.c.d`). */
+private fun unmapped(ip: ByteArray): ByteArray = if (isMapped(ip)) ip.copyOfRange(12, 16) else ip
+
 private fun prefixMatches(
     net: ByteArray,
     ip: ByteArray,
@@ -351,49 +371,57 @@ private fun prefixMatches(
     return (net[bits / 8].toInt() and mask) == (ip[bits / 8].toInt() and mask)
 }
 
-/** The bytes of an IPv4 (dotted decimal) or IPv6 (RFC 4291 section 2.2, a `%zone` dropped) literal, or null. */
+/**
+ * The address the connect path reaches for the URL host [host] without a lookup, which the proxy rules judge (loopback,
+ * `NO_PROXY` ranges): an IP literal ([parseIpLiteral]), or a numeric IPv4 host in a form every platform reads alike, as
+ * the request's resolution answers it itself (`127.1`, `2130706433`: [numericAnswer]). Null for a host name, and for a
+ * numeric host platforms read differently (`010.0.0.1`, `0x7f.1`), which the connect path refuses to look up: to the
+ * proxy rules that is a name, and a proxy reads it its own way.
+ */
+internal fun literalAddressOf(host: String): ByteArray? {
+    parseIpLiteral(host)?.let { return it }
+    val h = host.lowercase().removeSuffix(".")
+    if (!AltSvcDestination.numericV4(h)) return null
+    return AltSvcDestination.inetAton(h)?.let { v -> ByteArray(4) { v[it].toByte() } }
+}
+
+/**
+ * The 4 or 16 bytes of the IP address literal [text], or null when it is no literal: the client's one parser, with the
+ * connect path's rules, so that what judges an address (loopback, `NO_PROXY` ranges, pins, the cleartext policy) judges
+ * the one connected to. IPv4 is ktor-network's `parseIpv4Literal`: dotted decimal, ASCII digits, no leading zero (an octet
+ * such as `010` is octal to the platform resolver, which the connect path leaves such a name to, so it is no literal
+ * here either). IPv6 is any RFC 4291 section 2.2 form of ASCII hex groups (no sign), a trailing IPv4 part by the same
+ * rules; brackets and a `%zone` are allowed and dropped.
+ */
+@OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
 internal fun parseIpLiteral(text: String): ByteArray? {
-    val s = socketHost(text).substringBefore('%')
-    if (':' !in s) {
-        val parts = s.split('.')
-        if (parts.size != 4) return null
-        return ByteArray(4) { i ->
-            (
-                parts[i].takeIf { it.length in 1..3 && it.all(Char::isDigit) }?.toInt()?.takeIf { it <= 255 }
-                    ?: return null
-            ).toByte()
-        }
+    val t = socketHost(text).substringBefore('%')
+    parseIpv4Literal(t)?.let { return it }
+    if (':' !in t) return null
+    var s = t
+    var tail4: ByteArray? = null
+    val last = s.lastIndexOf(':')
+    if ('.' in s.substring(last + 1)) {
+        tail4 = parseIpv4Literal(s.substring(last + 1)) ?: return null
+        s = s.substring(0, last + 1) + "0:0"
     }
-    val doubleColon = s.indexOf("::")
-    if (doubleColon >= 0 && s.indexOf("::", doubleColon + 1) >= 0) return null
+    val halves = s.split("::")
+    if (halves.size > 2) return null
 
-    fun groups(part: String): List<String> = if (part.isEmpty()) emptyList() else part.split(':')
-    val head = groups(if (doubleColon >= 0) s.substring(0, doubleColon) else s)
-    val tail = if (doubleColon >= 0) groups(s.substring(doubleColon + 2)) else emptyList()
-    val words = ArrayList<Int>()
-
-    fun addAll(gs: List<String>): Boolean {
-        for ((i, g) in gs.withIndex()) {
-            if ('.' in g) {
-                if (i != gs.lastIndex) return false
-                val v4 = parseIpLiteral(g) ?: return false
-                words += ((v4[0].toInt() and 0xff) shl 8) or (v4[1].toInt() and 0xff)
-                words += ((v4[2].toInt() and 0xff) shl 8) or (v4[3].toInt() and 0xff)
-            } else {
-                if (g.length !in 1..4) return false
-                words += g.toIntOrNull(16) ?: return false
-            }
-        }
-        return true
+    fun groups(x: String) = if (x.isEmpty()) emptyList() else x.split(':')
+    val head = groups(halves[0])
+    val tail = if (halves.size == 2) groups(halves[1]) else emptyList()
+    val n = head.size + tail.size
+    if ((halves.size == 1 && n != 8) || (halves.size == 2 && n > 7)) return null
+    val out = ByteArray(16)
+    for ((i, g) in (head + List(8 - n) { "0" } + tail).withIndex()) {
+        if (g.isEmpty() || g.length > 4 || !g.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return null
+        val v = g.toInt(16)
+        out[2 * i] = (v shr 8).toByte()
+        out[2 * i + 1] = v.toByte()
     }
-    if (!addAll(head)) return null
-    val headCount = words.size
-    if (!addAll(tail)) return null
-    val tailWords = words.subList(headCount, words.size).toList()
-    val zeros = 8 - words.size
-    if ((doubleColon < 0 && zeros != 0) || (doubleColon >= 0 && zeros < 1)) return null
-    val all = words.subList(0, headCount) + List(if (doubleColon >= 0) zeros else 0) { 0 } + tailWords
-    return ByteArray(16) { i -> (all[i / 2] shr (if (i % 2 == 0) 8 else 0)).toByte() }
+    tail4?.copyInto(out, 12)
+    return out
 }
 
 /**
@@ -451,7 +479,8 @@ internal fun winInetBypasses(
     val h = host.lowercase()
     for (raw in bypass.split(';', ' ', '\t', '\n').map { it.trim().lowercase() }.filter { it.isNotEmpty() }) {
         if (raw == "<local>") {
-            if ('.' !in h && parseIpLiteral(h) == null) return true
+            // a dot-less name; a dot-less number is an address to the engine (`167772161`), no name
+            if ('.' !in h && literalAddressOf(h) == null) return true
             continue
         }
         if (glob(raw.removePrefix("http://").removePrefix("https://"), h)) return true
@@ -796,11 +825,14 @@ internal class ProxyRouting(
     private val cleanup: kotlinx.coroutines.CoroutineDispatcher = kotlinx.coroutines.Dispatchers.Default,
     /** Test hook: runs once a lookup answered, still inside the connect timeout. */
     private val answeredForTest: (suspend () -> Unit)? = null,
-    private val clock: () -> Long = monotonicMillis(),
+    private val clock: ExpiryClock = ExpiryClock(),
 ) {
     private val lock = Mutex()
-    private val cache = LinkedHashMap<String, Pair<ResolvedProxy?, Long>>()
+    private val cache = LinkedHashMap<String, Pair<ResolvedProxy?, ExpiryClock.Mark>>()
     private val inFlight = HashMap<String, kotlinx.coroutines.Deferred<ResolvedProxy?>>()
+
+    /** Counts the network changes (under [lock]): an answer asked for on an earlier network is not kept. */
+    private var generation = 0L
     private val slots = kotlinx.coroutines.sync.Semaphore(MAX_ROUTES)
     private val warned = AtomicInt(0)
     private val noted = AtomicInt(0)
@@ -824,16 +856,35 @@ internal class ProxyRouting(
     /** See [explicitProxy]; a proxy the engine cannot use fails every request with the same exception. */
     fun explicit(): ResolvedProxy? = explicitProxy.getOrThrow()
 
+    /**
+     * A network change: the answers kept go, the calls in flight are no longer joined (their answers, which may come
+     * later, are the old network's and are not kept), and the resolver's own memory of the last network
+     * ([WarningProxyResolver]) goes too.
+     */
+    suspend fun onNetworkChanged() {
+        lock.withLock {
+            cache.clear()
+            inFlight.clear()
+            generation++
+        }
+        (config.proxies.resolver as? WarningProxyResolver)?.onNetworkChanged()
+    }
+
     suspend fun lookup(url: Url): ResolvedProxy? {
         val resolver = config.proxies.resolver
         if (resolver === ProxyResolvers.None) return null
         // a WebSocket's resource name is part of what a PAC script gets (RFC 6455 section 4.1), so of the key too
         val resource = if (url.protocol.name == "ws" || url.protocol.name == "wss") url.encodedPathAndQuery else ""
         val key = "${url.protocol.name}://${url.host}:${url.port}$resource"
-        val now = clock()
-        lock.withLock { cache[key]?.takeIf { now - it.second < TTL_MILLIS }?.let { return it.first } }
+        val now = clock.mark()
+        val asked =
+            lock.withLock {
+                cache[key]?.takeIf { clock.elapsedMillis(it.second) < TTL_MILLIS }?.let { return it.first }
+                generation
+            }
         val proxy = resolve(resolver, key, url)
         lock.withLock {
+            if (generation != asked) return proxy // the network changed meanwhile: this answer is the old one's
             cache.remove(key)
             if (cache.size >= MAX_ROUTES) cache.remove(cache.keys.first()) // the oldest answer goes
             cache[key] = proxy to now
@@ -879,12 +930,13 @@ internal class ProxyRouting(
         key: String,
         url: Url,
     ): kotlinx.coroutines.Deferred<ResolvedProxy?> {
-        lock.withLock { inFlight[key]?.takeUnless { it.isCompleted } }?.let { return it }
+        fun joinable() = inFlight[key]?.takeUnless { it.isCompleted } // a network change removed the older calls
+        lock.withLock { joinable() }?.let { return it }
         slots.acquire()
         var started = false
         try {
             return lock.withLock {
-                inFlight[key]?.takeUnless { it.isCompleted } ?: kotlinx.coroutines.GlobalScope
+                joinable() ?: kotlinx.coroutines.GlobalScope
                     .async(resolverDispatcher) {
                         if (resolver is WarningProxyResolver) {
                             resolver.proxyFor(url, ::warnOnce, config.proxies.pacFullWebSocketUrl)

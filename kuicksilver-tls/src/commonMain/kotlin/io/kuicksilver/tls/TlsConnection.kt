@@ -1646,6 +1646,9 @@ public class SessionCache(
          * [TlsConnection.TCP_TICKETS]); a QUIC origin keeps one.
          */
         internal const val TICKETS_PER_ORIGIN: Int = 6
+
+        /** The start of every QUIC ticket's key ([putQuic]): "quic|<alpn>|<sni>|...". */
+        private const val QUIC_PREFIX = "quic|"
         private const val TTL_SECONDS = 7L * 24 * 3600
 
         /** The cache of connections opened without an engine (`TlsConnection.client`, `Socket.tls`). */
@@ -1757,6 +1760,9 @@ public class SessionCache(
             entries.values.forEach { l -> l.forEach { it.close() } }
             entries.clear()
             count = 0
+            // tests: a parked set never restored is the cache's to release too
+            parked.forEach { p -> p.entries.forEach { (_, e) -> e.close() } }
+            parked.clear()
         }
     }
 
@@ -1829,6 +1835,41 @@ public class SessionCache(
             n
         }
 
+    /**
+     * Tests: the tickets a QUIC origin keeps, 1 outside tests. A test that needs two resumed connections in a row (a retry
+     * connection that also sends 0-RTT) keeps two with 2, gathered from two full handshakes with [parkForTest] and
+     * [restoreForTest]: a QUIC client keeps one ticket per connection (KslQuicCrypto takes the session after a drive, and
+     * a server's two tickets come in one). Written by a test before its connections, read on their readers' threads.
+     */
+    @kotlin.concurrent.Volatile
+    public var quicTicketsKeptForTest: Int = 1
+
+    /** Tests: what [parkForTest] took out, for [restoreForTest]; released with the cache when never restored. */
+    public class ParkedForTest internal constructor(
+        internal val entries: List<Pair<String, Entry>>,
+    )
+
+    // tests: the parked sets not restored yet, which [close] releases
+    private val parked = ArrayList<ParkedForTest>()
+
+    /** Tests: takes every ticket out, so that the next connection makes a full handshake; [restoreForTest] puts them back. */
+    public suspend fun parkForTest(): ParkedForTest =
+        mutex.withLock {
+            val all = entries.flatMap { (k, l) -> l.map { k to it } }
+            entries.clear()
+            count = 0
+            ParkedForTest(all).also { parked.add(it) }
+        }
+
+    /**
+     * Tests: puts back what [parkForTest] took, each ticket under the count its kind keeps: [quicTicketsKeptForTest] a QUIC
+     * origin, [TICKETS_PER_ORIGIN] a TCP one. A set is restored once; a second call puts nothing back.
+     */
+    public suspend fun restoreForTest(parked: ParkedForTest) {
+        if (!mutex.withLock { this.parked.remove(parked) }) return
+        parked.entries.forEach { (k, e) -> put(k, e, keep = if (k.startsWith(QUIC_PREFIX)) quicTicketsKeptForTest else TICKETS_PER_ORIGIN) }
+    }
+
     /** QUIC: stores [ticket] for [config], replacing the previous one of that origin. */
     @ExperimentalKuicksilverApi
     public suspend fun putQuic(
@@ -1836,11 +1877,11 @@ public class SessionCache(
         ticket: QuicSessionTicket,
     ) {
         if (ticket.closed) return
-        put(quicKey(config), ticket.entry, keep = 1)
+        put(quicKey(config), ticket.entry, keep = quicTicketsKeptForTest)
     }
 
     private fun quicKey(config: TlsConfig): String =
-        "quic|" + config.alpn.joinToString(",") + "|" +
+        QUIC_PREFIX + config.alpn.joinToString(",") + "|" +
             key(
                 config.serverName,
                 HostName.normalize(referenceOf(config)).value,

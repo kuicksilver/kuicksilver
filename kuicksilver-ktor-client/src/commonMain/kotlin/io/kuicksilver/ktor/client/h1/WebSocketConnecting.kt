@@ -192,42 +192,10 @@ internal class WebSocketConnecting {
             return bytes?.takeIf { it.size == 4 || it.size == 16 } ?: parseIpLiteral(inet.hostname)
         }
 
-        /**
-         * The 4 or 16 bytes of the IP address literal [text] (dotted IPv4; IPv6 in any RFC 4291 section 2.2 form, brackets
-         * and a `%zone` allowed), or null when it is no literal.
-         */
-        internal fun parseIpLiteral(text: String): ByteArray? {
-            val t = text.removePrefix("[").removeSuffix("]").substringBefore('%')
-            io.kuicksilver.ktor.network
-                .parseIpv4Literal(t)
-                ?.let { return it }
-            if (':' !in t) return null
-            var s = t
-            var tail4: ByteArray? = null
-            val last = s.lastIndexOf(':')
-            if ('.' in s.substring(last + 1)) {
-                tail4 = io.kuicksilver.ktor.network
-                    .parseIpv4Literal(s.substring(last + 1)) ?: return null
-                s = s.substring(0, last + 1) + "0:0"
-            }
-            val halves = s.split("::")
-            if (halves.size > 2) return null
-
-            fun groups(x: String) = if (x.isEmpty()) emptyList() else x.split(':')
-            val head = groups(halves[0])
-            val tail = if (halves.size == 2) groups(halves[1]) else emptyList()
-            val n = head.size + tail.size
-            if ((halves.size == 1 && n != 8) || (halves.size == 2 && n > 7)) return null
-            val out = ByteArray(16)
-            for ((i, g) in (head + List(8 - n) { "0" } + tail).withIndex()) {
-                if (g.isEmpty() || g.length > 4 || !g.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return null
-                val v = g.toIntOrNull(16) ?: return null
-                out[2 * i] = (v shr 8).toByte()
-                out[2 * i + 1] = v.toByte()
-            }
-            tail4?.copyInto(out, 12)
-            return out
-        }
+        /** The 4 or 16 bytes of the IP address literal [text], or null: the client's one parser ([io.kuicksilver.ktor.client.parseIpLiteral]). */
+        internal fun parseIpLiteral(text: String): ByteArray? =
+            io.kuicksilver.ktor.client
+                .parseIpLiteral(text)
 
         private const val FF: Byte = -1
     }

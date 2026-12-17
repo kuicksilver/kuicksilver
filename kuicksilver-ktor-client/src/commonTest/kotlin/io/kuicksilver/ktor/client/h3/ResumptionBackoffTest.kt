@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.kuicksilver.ktor.client.h3
 
+import io.kuicksilver.ktor.client.bootTimeMillis
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -10,17 +11,15 @@ import kotlin.test.assertTrue
 /**
  * The "no resumption" backoff after a `ServerConnectionIdChanged` on a resumed handshake (an msquic server, msquic#4905): the
  * broken alternatives' schedule, 5 minutes doubling at each new mark up to 2 days, per host, forgotten on a network change,
- * ended by whichever clock passes it first.
+ * timed by one clock that is never stepped and counts sleep (the boot clock; here an injected one).
  */
 class ResumptionBackoffTest {
     private var now = 1_000_000L
-    private var wall = 5_000_000L
 
-    private fun backoff() = ResumptionBackoff({ now }, { wall })
+    private fun backoff() = ResumptionBackoff({ now })
 
     private fun pass(ms: Long) {
         now += ms
-        wall += ms
     }
 
     @Test fun theBackoffDoublesUpToTwoDaysAndEnds() {
@@ -52,16 +51,39 @@ class ResumptionBackoffTest {
         assertEquals(-1, b.levelForTest("a"), "the level starts again")
     }
 
-    @Test fun eitherClockEndsTheBackoff() {
+    /**
+     * A wall clock stepped forward (NTP, a user) must not end a backoff early, and before 0.3.0 final it did: a period ended
+     * on whichever of the monotonic and the wall clock passed it first. Now one clock times it, by default the boot clock
+     * (never stepped, sleep counted). This pins the wiring (what the default backoff reads is that clock, read between two
+     * readings of it); that the boot clock itself takes no wall clock step is the platform's, not testable here.
+     */
+    @Test fun negative_theBackoffRunsOnTheBootClockAlone() {
+        val before = bootTimeMillis()
+        val read = ResumptionBackoff().clockForTest()
+        val after = bootTimeMillis()
+        assertTrue(read in before..after, "$read in $before..$after")
+    }
+
+    /** A period ends exactly when its clock has passed it, however the clock got there (a device asleep included). */
+    @Test fun aPeriodEndsWhenItsClockPassesIt() {
         val b = backoff()
         b.mark("a")
-        wall += ResumptionBackoff.BASE_MILLIS // the device slept: the monotonic clock stood still
+        now += ResumptionBackoff.BASE_MILLIS - 1
+        assertTrue(b.avoids("a"))
+        assertFalse(b.needsSettle("a"))
+        now += 1
         assertFalse(b.avoids("a"))
-        val c = backoff()
-        c.mark("a")
-        now += ResumptionBackoff.BASE_MILLIS // the wall clock was stepped back meanwhile
-        wall -= 10_000
-        assertFalse(c.avoids("a"))
+        assertTrue(b.needsSettle("a"))
+    }
+
+    /** The boot clock never goes back between two readings. */
+    @Test fun theBootClockIsMonotonic() {
+        var last = bootTimeMillis()
+        repeat(10_000) {
+            val t = bootTimeMillis()
+            assertTrue(t >= last, "$t after $last")
+            last = t
+        }
     }
 
     /** At most MAX_HOSTS hosts are kept: a new one evicts the least recently marked. */

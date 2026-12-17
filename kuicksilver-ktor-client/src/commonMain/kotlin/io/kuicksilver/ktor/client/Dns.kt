@@ -126,7 +126,9 @@ public class IpAddress private constructor(
  *   it (one no connection may go to, such as `0.0.0.0` or `ff02::1`, fails the call); nor does a host with the form of an
  *   IPv4 address that is not a dotted quad (`127.1` is 127.0.0.1, as every platform reads it; `010.0.0.1` or `0x7f.1` read
  *   differently by different platforms, and `256.1.1.1`, fail the call: no host name has that form, RFC 1123 section
- *   2.1). The engine reads such hosts the same way with [Dns.System].
+ *   2.1). The engine reads such hosts the same way with [Dns.System]. Nor does `localhost` or a name under it
+ *   (`app.localhost`): they are `::1` and `127.0.0.1` whatever the resolver, and have no HTTPS records to look up (RFC 6761
+ *   section 6.3, as curl and Chromium answer them).
  * - It is asked once per name per request: both sides of the HTTP/3 and TCP race, and a fallback, connect to that one
  *   answer. The engine keeps no answer beyond the request: caching (and its TTL) is the resolver's. A [FamilyDns] is asked
  *   for each address family on its own instead (RFC 8305 section 3), the two at once.
@@ -355,6 +357,77 @@ internal fun numericAnswer(
     requireDestination(name, address)
     return if (ipv6) emptyList() else listOf(address)
 }
+
+/**
+ * Fails with an [IOException] when the URL host [urlHost] is address text that platforms read differently, or no address
+ * at all: a numeric IPv4 form inet_aton reads as octal or hex or that does not fit 32 bits (`010.0.0.1`, `0x7f.1`,
+ * `4294967296`; [numericAnswer] refuses the same), or IPv6 text that is no literal, or whose zone is not text of unreserved
+ * characters and percent-encoded octets (the grammar RFC 6874 gave; RFC 9844 obsoletes zones in URIs, so taking one at
+ * all is a leniency for local use, as curl's: the zone never goes in a request, [wireHost]). It also refuses text that a proxy or a platform could decode or map
+ * to another host: a percent-encoded name (RFC 3986 section 3.2.2 lets `%31%32%37.0.0.1` stand for `127.0.0.1`, which
+ * Ktor's `Url` keeps as written) and a name with non-ASCII characters (`１２７.0.0.1`, `bücher.test`). The engine does
+ * not convert an internationalised name to its A-label: OkHttp does (UTS 46 through its own tables), but the engine has
+ * no such tables on every platform, and one reading of the Unicode text by the proxy rules and another by a proxy or the
+ * system's resolver is what this check is for; the URL carries the A-label (`xn--...`, RFC 5890 section 2.3.2.1), as
+ * DNS, SNI and the cleartext policy already need ([cleartextPolicyHost]). The engine checks it before any route (a proxy
+ * included), so a proxy never reads such a host its own way past rules that never saw its address. A name with an empty
+ * label (`a..b`, `.a`) is refused too: it is no domain name (RFC 1035 section 3.1), whatever a resolver would make of it.
+ */
+internal fun requireOneReading(urlHost: String) {
+    val host = unbracketed(urlHost) // the zone as written: it is checked before it is decoded (socketHost)
+    if (':' in host || urlHost.startsWith('[')) {
+        if (parseIpLiteral(host) == null) throw IOException("$urlHost is not an IP address")
+        val percent = host.indexOf('%')
+        if (percent >= 0 && !isZoneText(urlZone(host.substring(percent + 1)))) {
+            throw IOException("$urlHost is not an IP address: its zone is not unreserved or percent-encoded ASCII text (no NUL)")
+        }
+        return
+    }
+    if (host.any { it.code >= 0x80 }) {
+        throw IOException(
+            "$host is not an ASCII host name: the engine does not convert internationalised names; use its A-label (xn--...)",
+        )
+    }
+    if ('%' in host) {
+        throw IOException("$host is percent-encoded: the engine does not decode a host (RFC 3986 section 3.2.2); write it decoded")
+    }
+    val h = host.lowercase().removeSuffix(".")
+    // RFC 1035 sections 2.3.1 and 3.1: the null label is the root's alone, so `a..b`, `.a` or `.` is no domain name;
+    // refused here, the outcome is not left to the platform's resolver or an application's Dns (`..localhost` is no name
+    // under localhost, RFC 6761 section 6.3)
+    if (host.isNotEmpty() && h.split('.').any { it.isEmpty() }) {
+        throw IOException("$host is not a host name: it has an empty label (RFC 1035 section 3.1)")
+    }
+    if (AltSvcDestination.numericV4(h) && AltSvcDestination.inetAton(h) == null) {
+        throw IOException("$host is neither a host name nor an IP address that every platform reads alike; it is not looked up")
+    }
+}
+
+/**
+ * `1*( unreserved / pct-encoded )` in ASCII: the zone text the engine takes (the grammar of the obsoleted RFC 6874), its
+ * percent-encoded octets ASCII other than NUL: a NUL would end the zone early in the platform's scope lookup (a C
+ * string), and an octet of 0x80 or more names no interface in ASCII.
+ */
+private fun isZoneText(zone: String): Boolean {
+    if (zone.isEmpty()) return false
+    var i = 0
+    while (i < zone.length) {
+        val c = zone[i]
+        if (c == '%') {
+            if (i + 2 >= zone.length) return false
+            if (!isHexDigit(zone[i + 1]) || !isHexDigit(zone[i + 2])) return false
+            val octet = zone.substring(i + 1, i + 3).toInt(16)
+            if (octet == 0 || octet >= 0x80) return false
+            i += 3
+        } else {
+            if (!(c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '-' || c == '.' || c == '_' || c == '~')) return false
+            i++
+        }
+    }
+    return true
+}
+
+private fun isHexDigit(c: Char): Boolean = c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F'
 
 /**
  * Fails with an [IOException] when [address], which [host] (an address literal of a URL, or a numeric host) names itself,

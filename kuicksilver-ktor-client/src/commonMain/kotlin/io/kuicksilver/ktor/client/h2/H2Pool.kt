@@ -47,8 +47,6 @@ internal class H2Conn(
      * through the shared dynamic table.
      */
     val mayCarryOthers: Boolean = false,
-    /** The connect timeout of the request that opened it, which bounds the wait for the server's preface (null: unknown). */
-    val connectTimeoutMillis: Long? = null,
     /**
      * The TLS version its handshake negotiated, for the call diagnostics and coalescing; null for h2c, which never carries
      * another origin (a peer without it counts as TLS 1.2: the stricter side).
@@ -112,6 +110,9 @@ internal class H2Pool(
 
         /** [version] for waiters, published outside the lock; it only grows, and may lag the counter for a moment. */
         val signal = MutableStateFlow(0L)
+
+        /** The dial in flight ([tryStartDial]): its failure when it ends, null when it got a connection or was abandoned. */
+        var dial: kotlinx.coroutines.CompletableDeferred<Throwable?>? = null
         var watchers = 0
 
         /** A request that may use HTTP/2 is connecting to this route: the others wait for it (RFC 9113 section 9.1). */
@@ -131,20 +132,22 @@ internal class H2Pool(
      * connection, or connect in parallel when it turned out HTTP/1.1. A route known to speak HTTP/1.1 never waits. [seen] is
      * the route's [version] from before the caller last looked for a stream ([reserve]): a change since (a connection
      * registered, a stream freed, new SETTINGS) refuses too, so the caller looks again, and so does a connection of the route
-     * that still waits for the server's SETTINGS (its one stream is taken until they come) or has room by now. True means
-     * the caller is now the route's dialer and must call [endDial].
+     * that still waits for the server's SETTINGS (its one stream is taken until they come) or has room by now.
+     * [DialStart.Dialer] means the caller is now the route's dialer and must call [endDial]; a refusal because of the dial
+     * in flight hands out that dial's outcome ([DialStart.Join]) in the same lock section as the decision, so a dial that
+     * ends right after it is still the one the caller waits for (rv-plat15 MINOR-1).
      */
     fun tryStartDial(
         route: String,
         seen: Long,
-    ): Boolean {
+    ): DialStart {
         val now = clock()
         return lock.withLock {
-            if (route in speaksH1) return@withLock true
+            if (route in speaksH1) return@withLock DialStart.Dialer
             val r = routes.getOrPut(route) { Route() }
             when {
                 r.dialing -> {
-                    false
+                    r.dial?.let { DialStart.Join(it) } ?: DialStart.LookAgain
                 }
 
                 // a connection of the route still waits for the server's SETTINGS (it carries its first request only, RFC
@@ -155,30 +158,55 @@ internal class H2Pool(
                     c.client.isUsable && !pastLifetime(c, now) &&
                         (!c.client.serverSettingsReceived || c.client.reservedStreams < c.client.peerMaxConcurrentStreams)
                 } -> {
-                    false
+                    DialStart.LookAgain
                 }
 
                 // the route changed since the caller found no stream (a connection registered, a stream freed, new
                 // SETTINGS): it looks again before anything is dialled; checked under the lock that register and endDial
                 // bump under, so no change slips between the look and this decision
                 r.version != seen -> {
-                    false
+                    DialStart.LookAgain
                 }
 
                 else -> {
                     r.dialing = true
-                    true
+                    r.dial = kotlinx.coroutines.CompletableDeferred()
+                    DialStart.Dialer
                 }
             }
         }
     }
 
-    /** The connect of [tryStartDial] ended: [h2] true or false when it negotiated a protocol, null when it failed. */
+    /** What [tryStartDial] decided. */
+    sealed interface DialStart {
+        /** The caller is the route's dialer and must call [endDial]. */
+        data object Dialer : DialStart
+
+        /** Refused: the route changed, or a connection of it has or will have room; the caller waits for a change. */
+        data object LookAgain : DialStart
+
+        /**
+         * Refused because of the dial in flight: the joiner rule (docs/spec/endpoint-selection.md, T3, as H3Pool's
+         * joinSetup). [dial]'s outcome is the dial's failure, which the waiting request takes as its own, or null (a
+         * connection, or a dialer that was cancelled: the request looks again, and dials itself within what its own budget
+         * has left).
+         */
+        class Join(
+            val dial: kotlinx.coroutines.Deferred<Throwable?>,
+        ) : DialStart
+    }
+
+    /**
+     * The connect of [tryStartDial] ended: [h2] true or false when it negotiated a protocol, null when it failed; [failure]
+     * the failure the waiting requests take ([DialStart.Join]), null when the dialer was cancelled (abandoned).
+     */
     fun endDial(
         route: String,
         h2: Boolean?,
+        failure: Throwable? = null,
     ) {
         var changed: Pair<MutableStateFlow<Long>, Long>? = null
+        var dial: kotlinx.coroutines.CompletableDeferred<Throwable?>? = null
         lock.withLock {
             when (h2) {
                 true -> {
@@ -195,11 +223,15 @@ internal class H2Pool(
             }
             routes[route]?.let {
                 it.dialing = false
+                dial = it.dial
+                it.dial = null
                 it.version++ // in the same section as the end of the dial: a decision sees both or neither
                 changed = it.signal to it.version
                 prune(route, it)
             }
         }
+        // outside the lock, as the signal (a waiter on Dispatchers.Unconfined resumes inline and takes the lock again)
+        dial?.complete(failure)
         changed?.let { publish(it.first, it.second) }
     }
 
@@ -388,11 +420,15 @@ internal class H2Pool(
 
 /**
  * Routes whose server answered HTTP_1_1_REQUIRED (RFC 9113 section 7): their new connections offer only `http/1.1` for
- * 5 minutes, doubling at each new refusal up to 2 days (the backoff of `BrokenAltSvc`), at most 1000 routes (the least
- * recently marked go first).
+ * 5 minutes, doubling at each new refusal up to 2 days ([io.kuicksilver.ktor.client.BackoffSchedule], as the broken
+ * alternatives), on the boot clock, at most 1000 routes (the least recently marked go first), all forgotten on a network
+ * change (another network may reach a server or middlebox that speaks HTTP/2).
  */
 internal class H2RefusedRoutes(
-    private val clock: () -> Long,
+    private val clock: () -> Long = {
+        io.kuicksilver.ktor.client
+            .bootTimeMillis()
+    },
 ) {
     private class Mark(
         val until: Long,
@@ -406,7 +442,13 @@ internal class H2RefusedRoutes(
         lock.withLock {
             val level = marks[route]?.let { it.level + 1 } ?: 0
             marks.remove(route)
-            marks[route] = Mark(clock() + (BASE_MILLIS shl minOf(level, 20)).coerceAtMost(MAX_MILLIS), level)
+            marks[route] =
+                Mark(
+                    clock() +
+                        io.kuicksilver.ktor.client.BackoffSchedule
+                            .periodMillis(level),
+                    level,
+                )
             marks.evictEldest(MAX_ROUTES)
         }
     }
@@ -415,9 +457,13 @@ internal class H2RefusedRoutes(
 
     val size: Int get() = lock.withLock { marks.size }
 
+    /** The network changed: every refusal is forgotten. */
+    fun onNetworkChanged() = lock.withLock { marks.clear() }
+
+    /** The clock the marks run on (tests: the engine's runs on the boot clock). */
+    internal val clockForTest: () -> Long get() = clock
+
     private companion object {
-        const val BASE_MILLIS = 5 * 60 * 1000L
-        const val MAX_MILLIS = 2 * 86_400 * 1000L
         const val MAX_ROUTES = 1000
     }
 }

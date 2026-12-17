@@ -17,7 +17,6 @@ import io.ktor.http.HttpProtocolVersion
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.OutgoingContent
 import io.ktor.http.fullPath
-import io.ktor.http.hostWithPort
 import io.ktor.http.takeFrom
 import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.util.AttributeKey
@@ -60,21 +59,27 @@ import io.kuicksilver.ktor.client.RequestDns
 import io.kuicksilver.ktor.client.WEBSOCKET_NOT_CONNECTED
 import io.kuicksilver.ktor.client.WebSocketLifetime
 import io.kuicksilver.ktor.client.WebSocketLifetimeKey
+import io.kuicksilver.ktor.client.baseConnectTimeoutMillis
 import io.kuicksilver.ktor.client.bodySocketTimeoutMillis
+import io.kuicksilver.ktor.client.budgetCapped
 import io.kuicksilver.ktor.client.checkCoalescing
 import io.kuicksilver.ktor.client.coalescingRetired
 import io.kuicksilver.ktor.client.connectTimeoutException
 import io.kuicksilver.ktor.client.connectTimeoutMillis
+import io.kuicksilver.ktor.client.countRepeat
 import io.kuicksilver.ktor.client.echRejectionIn
 import io.kuicksilver.ktor.client.h1.ExpectationFailedKey
 import io.kuicksilver.ktor.client.h1.ORDERLY_CLOSE_TIMEOUT
 import io.kuicksilver.ktor.client.h1.WebSocketConnecting
 import io.kuicksilver.ktor.client.h1.expectsContinue
+import io.kuicksilver.ktor.client.h1.isCredentialRefusal
 import io.kuicksilver.ktor.client.h1.toMillisOrMax
 import io.kuicksilver.ktor.client.isIdempotent
+import io.kuicksilver.ktor.client.isSetupTimeout
 import io.kuicksilver.ktor.client.isTransientRefusal
 import io.kuicksilver.ktor.client.mayCoalesce
 import io.kuicksilver.ktor.client.mergeRequestFields
+import io.kuicksilver.ktor.client.namedConnectTimeoutMillis
 import io.kuicksilver.ktor.client.newRequestDns
 import io.kuicksilver.ktor.client.originKeyOf
 import io.kuicksilver.ktor.client.priority
@@ -84,6 +89,7 @@ import io.kuicksilver.ktor.client.resumedServerCidChange
 import io.kuicksilver.ktor.client.socketTimeoutMillis
 import io.kuicksilver.ktor.client.tlsConfigFor
 import io.kuicksilver.ktor.client.webSocketAfterHandshake
+import io.kuicksilver.ktor.client.wireAuthority
 import io.kuicksilver.ktor.client.withEchRetry
 import io.kuicksilver.ktor.client.withSocketInactivityTimeout
 import io.kuicksilver.ktor.client.withSocketTimeout
@@ -320,9 +326,10 @@ internal class TouchedBody(
 }
 
 /**
- * The application's channel of a streamed request body that a 421 on another origin's connection left untouched: the
- * repeat takes it ([take]) instead of asking the content for another (a `ReadChannelContent` may open a new one per
- * `readFrom()`); a call that ends before the repeat took it cancels it ([release]), so no writer or file stays open.
+ * The application's channel of a streamed request body that a 421 on another origin's connection, or a 417 to its
+ * `Expect: 100-continue`, left untouched: the repeat takes it ([take]) instead of asking the content for another (a
+ * `ReadChannelContent` may open a new one per `readFrom()`); a call that ends before the repeat took it cancels it
+ * ([release]), so no writer or file stays open.
  */
 @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
 internal class KeptRequestBody(
@@ -337,7 +344,7 @@ internal class KeptRequestBody(
     }
 }
 
-/** The [KeptRequestBody] of a request between its 421 and its repeat. */
+/** The [KeptRequestBody] of a request between its 421 or 417 and its repeat. */
 internal val KeptRequestBodyKey: io.ktor.util.AttributeKey<KeptRequestBody> =
     io.ktor.util.AttributeKey("io.kuicksilver.ktor.client.KeptRequestBody")
 
@@ -478,7 +485,7 @@ internal class H3NotSent(
 
 /**
  * Set on a request whose HTTP/3 connection the server closed with H3_NO_ERROR after it had sent GOAWAY ([H3Pool.execute]): the engine's
- * fallback for it does not mark the alternative broken (RFC 9114 section 5.2, RFC 7838 section 2.4).
+ * fallback for it does not mark the alternative broken (RFC 9114 section 5.2; the engine's mark rule, docs/spec/endpoint-selection.md).
  */
 internal val H3ClosedAfterGoAwayKey: AttributeKey<Unit> = AttributeKey("io.kuicksilver.ktor.client.H3ClosedAfterGoAway")
 
@@ -536,6 +543,15 @@ internal class H3Entry(
 
     /** Requests and WebTransport sessions using the connection. */
     val active = kotlin.concurrent.atomics.AtomicInt(0)
+
+    /**
+     * The connection this entry's setup made offered a retry's ECH configuration (RFC 9849 section 6.1.6): a rejection of
+     * it, reaching a 0-RTT request on it, takes no retry configuration it gets, for every request on it (rv-plat14
+     * MINOR-2). Set once, as the setup ends, before the setup releases the requests waiting for it; for a connection the
+     * setup kept instead of its own (RFC 9114 section 3.3), that connection's entry's (rv-plat15 n-1).
+     */
+    @kotlin.concurrent.Volatile
+    var echOfferedRetry: Boolean = false
 
     /** 1 while the connection this entry's setup made has not served a call yet; 0 for one it took over (RFC 9114 section 3.3). */
     val newConnection = kotlin.concurrent.atomics.AtomicInt(0)
@@ -666,11 +682,7 @@ internal class H3Pool(
      * `ServerConnectionIdChanged`, an msquic server given a ClientHello of 3 or more datagrams. Their connections use a full
      * handshake, whose ClientHello fits 2 datagrams, instead of the alternative being marked broken ([ResumptionBackoff]).
      */
-    internal val noResumption =
-        ResumptionBackoff(clock) {
-            io.ktor.util.date
-                .getTimeMillis()
-        }
+    internal val noResumption = ResumptionBackoff() // on the boot clock: no wall clock step ends it, sleep counts
 
     /** The number of session tickets the pool holds (tests: a 0-RTT test waits for its ticket before it drops the connection). */
     internal suspend fun ticketsForTest(): Int = tickets.size()
@@ -1127,6 +1139,14 @@ internal class H3Pool(
         request: io.kuicksilver.http3.Http3Request,
         protocols: List<String>,
         connectTimeoutMillis: Long,
+        // an endpoint of the origin's HTTPS records (RFC 9460 section 3) with its ECH, and the request's resolution that
+        // connects to it (RequestDns.connectTo); null: the origin itself, resolved here
+        endpoint: H3Target? = null,
+        endpointDns: io.kuicksilver.ktor.client.RequestDns? = null,
+        // a connection that could not be set up, as the caller tells it from a refused session (the next endpoint)
+        unreachable: ((Throwable) -> Throwable)? = null,
+        // the session's call as the caller's events know it (one call to a listener); null: made here
+        callData: HttpRequestData? = null,
     ): io.kuicksilver.http3.WebTransportSession {
         check(!refusingWebTransport && !closed) { "the client is closed" }
         // an explicit QUIC limit the sessions do not fit, named as the application set it (the HTTP/3 layer would name QuicConfig's)
@@ -1138,24 +1158,42 @@ internal class H3Pool(
         }
         var handedOut = false
         try {
-            val t = H3Target(url.host, url.host, url.port)
+            val t = endpoint ?: H3Target(url.host, url.host, url.port)
             val data =
-                io.ktor.client.request
+                callData ?: io.ktor.client.request
                     .HttpRequestBuilder()
                     .apply {
                         this.url.takeFrom(url)
                         method = HttpMethod("CONNECT")
+                        // the session's ct is the request's own, so that its timeouts name it (namedConnectTimeoutMillis):
+                        // one source for the deadline and the name (rv-plat14 n-3)
+                        setCapability(
+                            io.ktor.client.plugins.HttpTimeoutCapability,
+                            io.ktor.client.plugins
+                                .HttpTimeoutConfig(connectTimeoutMillis = connectTimeoutMillis),
+                        )
                     }.build()
-            val dns = config.newRequestDns(events.dnsObserver(data))
+            val dns = endpointDns ?: config.newRequestDns(events.dnsObserver(data))
             val passed = HashSet<H3Entry>()
             var refusals = 0
             var lost = 0
-            // one deadline for every connection this call sets up or waits for, however many it tries
+            // one deadline for every connection this call sets up or waits for to its target, however many it tries (a
+            // session through HTTPS records calls this once per endpoint, each with what the session's deadline has left)
             val deadline =
                 kotlin.time.TimeSource.Monotonic
                     .markNow() + connectTimeoutMillis.milliseconds
             while (true) {
-                val (e, c) = sessionConnection(t, data, dns, passed, connectTimeoutMillis, deadline)
+                val (e, c) =
+                    try {
+                        sessionConnection(t, data, dns, passed, connectTimeoutMillis, deadline)
+                    } catch (x: CancellationException) {
+                        throw x
+                    } catch (x: Throwable) {
+                        // the server's refusal of this client's credentials is the session's answer, as on the request path
+                        // (KuicksilverEngine.openOrUnreachable): every server of the origin would refuse it again
+                        if (x.isCredentialRefusal()) throw x
+                        throw unreachable?.invoke(x) ?: x
+                    }
                 val session =
                     try {
                         webTransportStepForTest?.invoke("connection")
@@ -1177,7 +1215,8 @@ internal class H3Pool(
                             }
 
                             x is Http3Exception.RequestNotProcessed -> {
-                                // the server refused it unprocessed (its session limit) or sent GOAWAY: another connection.
+                                // the server refused it unprocessed (its session limit) or sent GOAWAY, or the connection had
+                                // ended when the CONNECT was due (neverSent, below): another connection.
                                 // A refusal while none of our sessions is on the connection is no session limit (its rate,
                                 // section 5.2, or its own reasons): another connection would only start a fresh budget there
                                 if (!x.neverSent && e.wtSessions.load() == 0) throw x
@@ -1187,8 +1226,13 @@ internal class H3Pool(
                                 continue
                             }
 
-                            // the connection ended as the session joined it (its last user had just left it): another one
-                            (c.ended() || x is io.kuicksilver.quic.QuicException.ConnectionLost) && ++lost <= 2 -> {
+                            // the connection ended as the session joined it (its last user had just left it), before the
+                            // CONNECT went out: it had ended when the CONNECT was due (RequestNotProcessed.neverSent), or
+                            // before the server's SETTINGS came, which the CONNECT waits for. Another one. Once its HEADERS
+                            // may have gone out it is never sent again: CONNECT is not idempotent and the server may have
+                            // acted on the session (RFC 9110 section 9.2.2; rv-plat13 MAJOR-3)
+                            (c.ended() || x is io.kuicksilver.quic.QuicException.ConnectionLost) &&
+                                c.peerSettings.value == null && ++lost <= 2 -> {
                                 passed += e
                                 continue
                             }
@@ -1226,7 +1270,8 @@ internal class H3Pool(
         connectTimeoutMillis: Long,
         deadline: kotlin.time.TimeMark,
     ): Pair<H3Entry, Http3Connection> {
-        val (main, mc) = acquire(t, data, dns, wt = true)
+        // the main connection too is under the session's deadline: a new one after one that ended gets what is left (n4)
+        val (main, mc) = byDeadline(data, deadline) { acquire(t, data, dns, wt = true) }
         if (main !in passed && main.takesSessions(mc)) return main to mc
         main.release(clock())
         // an extra connection with room, one still being set up included (sessions racing past a full connection share
@@ -1260,8 +1305,8 @@ internal class H3Pool(
                 c.closed.invokeOnCompletion { launchUnderLock { wtExtras[t.key]?.remove(e) } }
                 e.deferred.complete(c)
             } catch (x: Throwable) {
-                // the sessions waiting for it try another connection; our own cancellation is not theirs
-                e.deferred.completeExceptionally(if (x is CancellationException) SetupGivenUp(x) else x)
+                // our own cancellation is not the others': the sessions waiting for it set up another (joinSetup)
+                e.deferred.completeExceptionally(if (x is CancellationException) SetupAbandoned(x) else x)
                 withContext(NonCancellable) { lock.withLock { wtExtras[t.key]?.remove(e) } }
                 e.release(clock())
                 throw x
@@ -1269,23 +1314,20 @@ internal class H3Pool(
         }
         if (!made) {
             try {
-                e.deferred.await()
-            } catch (x: Throwable) {
+                // the joiner rule, as for the pool's connection: the setup's failure is this session's too
+                return e to joinSetup(e.deferred, data, deadline)
+            } catch (x: JoinAbandoned) {
                 e.release(clock())
                 currentCoroutineContext().ensureActive()
-                // the setup another session started failed: its failure is this one's too (trying again would make each
-                // waiter spend a timeout of its own); only a setup its caller gave up is tried again, within the deadline
-                if (x !is SetupGivenUp) throw x
+                // its opener was cancelled: one of its own, within the session's deadline (connectWebTransport)
                 return sessionConnection(t, data, dns, passed + e, connectTimeoutMillis, deadline)
+            } catch (x: Throwable) {
+                e.release(clock())
+                throw x
             }
         }
         return e to e.deferred.getCompletedOrNull()!!
     }
-
-    /** A setup of an extra connection its caller gave up: the sessions waiting for it try again. */
-    private class SetupGivenUp(
-        cause: Throwable,
-    ) : IllegalStateException("the connection's setup was given up", cause)
 
     /** Test hook: runs inside the setup of an extra WebTransport connection, within its timeout. */
     internal var extraConnectForTest: (suspend () -> Unit)? = null
@@ -1352,7 +1394,7 @@ internal class H3Pool(
         deadline: kotlin.time.TimeMark,
     ): Http3Connection {
         val left = -deadline.elapsedNow().inWholeMilliseconds
-        if (left <= 0) throw data.connectTimeoutException(connectTimeoutMillis, null)
+        if (left <= 0) throw data.connectTimeoutException(config, null)
         ensureOpen()
         val route = dns.echRoute(originHost) { config.tls.ech.listFor(it) }
         val q = quicWithin(connectTimeoutMillis)
@@ -1381,13 +1423,13 @@ internal class H3Pool(
             }
         } catch (e: TimeoutCancellationException) {
             if (made == null) {
-                throw data.connectTimeoutException(connectTimeoutMillis, e).withAttempts(failures)
+                throw data.connectTimeoutException(config, e).withAttempts(failures)
             }
         } catch (e: Throwable) {
             made?.let { withContext(NonCancellable) { runCatching { it.close(io.kuicksilver.http3.Http3ErrorCode.NO_ERROR, "") } } }
             throw e
         }
-        return made ?: throw data.connectTimeoutException(connectTimeoutMillis, null)
+        return made ?: throw data.connectTimeoutException(config, null)
     }
 
     /**
@@ -2025,12 +2067,44 @@ internal class H3Pool(
         dns: RequestDns,
         wt: Boolean = false,
     ): Pair<H3Entry, Http3Connection> {
+        var within: kotlin.time.TimeMark? = null
         while (true) {
             try {
-                return connectionEntryOnce(t, data, dns, wt)
-            } catch (_: SetupAbandoned) {
+                val by = within ?: return connectionEntryOnce(t, data, dns, wt)
+                // the setup of its own gets only what the call's budget has left
+                return byDeadline(data, by) { connectionEntryOnce(t, data, dns, wt) }
+            } catch (j: JoinAbandoned) {
                 // the caller that was setting the connection up was cancelled: not a failure of the origin, so this caller
-                // starts (or joins) a new setup instead of failing or falling back
+                // starts (or joins) a new setup, by its own budget's end (joinSetup)
+                within = j.deadline
+            }
+        }
+    }
+
+    /**
+     * Runs [block], a setup for [data], with no more than what [deadline] has left ([io.kuicksilver.ktor.client.ConnectBudget],
+     * the one owner of "every setup of a call within its ct"): a joiner's own setup after the setup it joined was abandoned,
+     * a WebTransport session's new main connection. The request's budget before it is put back after.
+     */
+    private suspend fun <T> byDeadline(
+        data: HttpRequestData,
+        deadline: kotlin.time.TimeMark,
+        block: suspend () -> T,
+    ): T {
+        val before = data.attributes.getOrNull(io.kuicksilver.ktor.client.ConnectBudgetKey)
+        val named = data.namedConnectTimeoutMillis(config).milliseconds
+        data.attributes.put(
+            io.kuicksilver.ktor.client.ConnectBudgetKey,
+            io.kuicksilver.ktor.client.ConnectBudget
+                .remainder(data.baseConnectTimeoutMillis(config).milliseconds, -deadline.elapsedNow(), named),
+        )
+        try {
+            return block()
+        } finally {
+            if (before != null) {
+                data.attributes.put(io.kuicksilver.ktor.client.ConnectBudgetKey, before)
+            } else {
+                data.attributes.remove(io.kuicksilver.ktor.client.ConnectBudgetKey)
             }
         }
     }
@@ -2047,8 +2121,8 @@ internal class H3Pool(
     /** Test hook: runs once a setup's race made its connection, still inside the connect timeout. */
     internal var setupMadeForTest: (suspend () -> Unit)? = null
 
-    /** A setup whose race made no connection within the connect timeout. */
-    private class SetupTimedOut : Exception("no QUIC connection within the connect timeout")
+    /** Test hook: runs in the caller that set up a connection, once the requests waiting for it were released. */
+    internal var setupDoneForTest: (suspend () -> Unit)? = null
 
     /** Test hook: requests sent in 0-RTT on a connection whose ECH was rejected, and sent again ([execute]). */
     @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
@@ -2110,7 +2184,8 @@ internal class H3Pool(
                 beforeSetupForTest?.invoke()
                 // a connection the race made as the connect timeout fires is the connection: made is set as the race
                 // returns, though withTimeoutOrNull drops the block's end when its timeout lands after it
-                withTimeoutOrNull(data.connectTimeoutMillis(config)) {
+                val budget = data.connectTimeoutMillis(config)
+                withTimeoutOrNull(budget) {
                     // every address of the request's resolution, raced (RFC 8305), each as a literal the endpoint does not
                     // look up again
                     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
@@ -2137,24 +2212,34 @@ internal class H3Pool(
                         }
                     setupMadeForTest?.invoke()
                 }
-                val c = made ?: throw SetupTimedOut()
+                val c =
+                    made ?: throw io.kuicksilver.ktor.client
+                        .SetupTimedOut(data.budgetCapped())
                 e.connectedTo = addressOfWinner(c, attempts.load())
                 e.idleSince.store(clock())
+                // the connection's ECH offer: connectEarly returned before any packet of the server's, so no rejection can
+                // have ended the connection yet
+                val offeredRetry = takeRetryOffered(c)
                 // RFC 9114 section 3.3: a setup of the same origin to the same address that finished meanwhile (both ran
                 // past each other's wait) keeps that one; this connection is closed before any request used it. The check
                 // and the completion are one step under the lock: a setup finishing right after this one sees it complete
                 val kept =
                     lock.withLock {
                         sameAddressAs(t, e, c).also { k ->
+                            // the ECH offer onto the entry before d releases the requests that wait for it (rv-plat15 n-1);
+                            // a kept connection's is its own entry's, which sameAddressAs filed under the key
                             if (k != null) {
+                                e.echOfferedRetry = connections[t.key]?.echOfferedRetry == true
                                 d.complete(k)
                             } else {
+                                e.echOfferedRetry = offeredRetry
                                 // a new connection: the first call on it is not on a reused one (diagnostics and events)
                                 e.newConnection.store(1)
                                 d.complete(c)
                             }
                         }
                     }
+                setupDoneForTest?.invoke()
                 if (kept != null) {
                     sharedForTest.addAndFetch(1)
                     withContext(NonCancellable) { runCatching { c.close() } }
@@ -2166,7 +2251,7 @@ internal class H3Pool(
                     followPreferredAddress(e, c)
                 }
             } catch (
-                x: SetupTimedOut,
+                x: io.kuicksilver.ktor.client.SetupTimedOut,
             ) {
                 val timeout = setupTimeout(t, data, x, failures)
                 // the attempts the timeout cancelled, with how far each got (none started: one report without an address)
@@ -2201,9 +2286,47 @@ internal class H3Pool(
             }
         } else {
             setupWaitersForTest.addAndFetch(1)
+            return e to
+                joinSetup(
+                    d,
+                    data,
+                    kotlin.time.TimeSource.Monotonic
+                        .markNow() + data.connectTimeoutMillis(config).milliseconds,
+                )
         }
         return e to d.await()
     }
+
+    /**
+     * The joiner rule, the one owner for every setup a call joins (owner decision 2026-12-17; the pool's connection and a
+     * WebTransport session's extra connection): a call that finds a setup under way never starts a second one while that
+     * setup is alive. It waits for the setup's result no longer than its own budget, [deadline]; when that comes first, it
+     * fails as its own connect timeout ([namedConnectTimeoutMillis]: the ct it was given, or its cut budget). The setup's
+     * failure is the call's failure, not tried again. Only a setup its opener abandoned (cancelled, [SetupAbandoned]) is
+     * no answer: [JoinAbandoned], and the caller sets up one of its own within what [deadline] has left.
+     */
+    private suspend fun <C> joinSetup(
+        d: kotlinx.coroutines.Deferred<C>,
+        data: HttpRequestData,
+        deadline: kotlin.time.TimeMark,
+    ): C =
+        try {
+            withTimeoutOrNull((-deadline.elapsedNow()).coerceAtLeast(kotlin.time.Duration.ZERO)) { d.await() }
+        } catch (x: SetupAbandoned) {
+            throw JoinAbandoned(x, deadline)
+        } catch (x: CancellationException) {
+            throw x
+        } catch (x: Throwable) {
+            // the setup's failure is the joiner's; its timeout as the joiner's own, naming the joiner's value (never another
+            // call's, namedConnectTimeoutMillis), the opener's in its cause with its cap (ranUnderCap: no broken mark)
+            throw if (x.isSetupTimeout()) data.connectTimeoutException(config, x) else x
+        } ?: throw data.connectTimeoutException(config, null)
+
+    /** The setup a call joined was abandoned by its opener: the call sets up its own by [deadline] ([joinSetup]). */
+    private class JoinAbandoned(
+        cause: Throwable,
+        val deadline: kotlin.time.TimeMark,
+    ) : Exception("the joined connection setup was abandoned", cause)
 
     /**
      * An HTTP/3 connection to [t]'s origin through its CONNECT-UDP proxy (RFC 9298): a connection to the proxy (raced over
@@ -2301,7 +2424,7 @@ internal class H3Pool(
             if (closed) throw IllegalStateException("the client is closed") // after bound(): closeAndJoin sees it or this does
             val tunnelled = quic.toBuilder().apply { migration { followPreferredAddress = false } }.build()
             // ECH (RFC 9849) as on a direct connection: the proxy relays the inner connection's ClientHello, so it is the
-            // origin's configuration that hides the name from it; a rejection is retried once through the same tunnel
+            // origin's configuration that hides the name from it; a rejection is retried through the same tunnel (withEchRetry)
             val c =
                 proxyStep(QuicAttemptProgress(at, viaProxy = true), data, started) { a ->
                     connectNoting(a) {
@@ -2529,9 +2652,9 @@ internal class H3Pool(
     ): Http3Connection =
         connectFrom(checkNotNull(a.destination) { "a direct attempt has its address" }) { ep, remote ->
             connectNoting(a) {
-                // ECH (RFC 9849): the endpoint's configuration (RFC 9848) or the origin's; a rejection is retried once on a
-                // new connection to the same address with the retry configurations, or without ECH when the server sent
-                // none (section 6.1.6)
+                // ECH (RFC 9849): the endpoint's configuration (RFC 9848) or the origin's; a rejection is retried on a new
+                // connection to the same address with the retry configurations, or without ECH when the server sent none
+                // (section 6.1.6), and a retry securely disabled once more without ECH
                 withEchRetry(route) { offer -> connectAttempt(t, ep, remote, data, wt, route, offer) }
             }
         }
@@ -2655,17 +2778,19 @@ internal class H3Pool(
     private fun setupTimeout(
         t: H3Target,
         data: HttpRequestData,
-        x: SetupTimedOut,
+        x: io.kuicksilver.ktor.client.SetupTimedOut,
         failures: SetupFailures,
     ): Throwable {
+        val named = data.namedConnectTimeoutMillis(config)
+
         @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
         val proxyTls =
             failures
                 .takeIf { t.udpProxy != null && !it.proxyReached }
                 ?.lastOrNull { it is io.kuicksilver.ktor.client.ProxyTlsException }
-                ?: return data.connectTimeoutException(data.connectTimeoutMillis(config), x).withAttempts(failures)
+                ?: return data.connectTimeoutException(named, x).withAttempts(failures)
         for (f in failures.distinct()) if (f !== proxyTls) proxyTls.addSuppressed(f)
-        proxyTls.addSuppressed(data.connectTimeoutException(data.connectTimeoutMillis(config), x))
+        proxyTls.addSuppressed(data.connectTimeoutException(named, x))
         return proxyTls
     }
 
@@ -2758,10 +2883,23 @@ internal class H3Pool(
         }
     }
 
-    /** The 0-RTT connections whose ECH offer was a retry's (RFC 9849 section 6.1.6): a rejection there sends nothing again. */
+    /**
+     * Whether [c] offered a retry's configuration ([noteLateEchRejection]), for its setup, which keeps the answer on the
+     * entry ([H3Entry.echOfferedRetry]): the mark is taken, so the set holds only connections still being set up.
+     */
     @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
-    // a LinkedHashSet from the start, as `+` and `-` make: H3Pool.execute's retry loop asks it with `in`, and a set of one class
-    // there keeps ART 7.x from deoptimizing that loop (H3FailureFacts says how)
+    private fun takeRetryOffered(c: Http3Connection): Boolean {
+        while (true) {
+            val now = retryOffered.load()
+            if (c !in now) return false
+            if (retryOffered.compareAndSet(now, LinkedHashSet(now).apply { remove(c) })) return true
+        }
+    }
+
+    /** The 0-RTT connections being set up whose ECH offer was a retry's (RFC 9849 section 6.1.6), until their setup ends. */
+    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+    // a LinkedHashSet from the start, as `+` and `-` make: one class of set wherever it is asked (H3FailureFacts says why ART
+    // 7.x cares)
     private val retryOffered = kotlin.concurrent.atomics.AtomicReference<Set<Http3Connection>>(LinkedHashSet())
 
     /**
@@ -2848,7 +2986,7 @@ internal class H3Pool(
         runCatching { if (events.logger.isEnabled(level)) events.logger.log(level, message, cause) }
     }
 
-    /** The caller setting up a shared connection was cancelled; the callers waiting for it try again. */
+    /** The caller setting up a shared connection was cancelled; the callers waiting for it set up again ([joinSetup]). */
     private class SetupAbandoned(
         cause: CancellationException,
     ) : Exception("the connection setup was abandoned by the cancelled caller that started it", cause)
@@ -2877,8 +3015,20 @@ internal class H3Pool(
                 }
             if (e != null) return e to prefer
         }
+        // a connection that ended (or was replaced) before the request was counted on it is looked up again, a bounded
+        // number of times: each look may set up a new connection, and one that keeps ending is the request's failure
+        // (rv-plat13 n-4); the request was not sent. The looks are one setup of the call: those after the first get what
+        // the first one's connect timeout has left, not a ct each (rv-plat14 MINOR-3; endpoint-selection.md, Budgets)
+        var looks = 0
+        val within =
+            kotlin.time.TimeSource.Monotonic
+                .markNow() + data.connectTimeoutMillis(config).milliseconds
         while (true) {
-            val (e, c) = connectionEntry(t, data, dns, wt)
+            val (e, c) =
+                when (looks) {
+                    0 -> connectionEntry(t, data, dns, wt)
+                    else -> byDeadline(data, within) { connectionEntry(t, data, dns, wt) }
+                }
             beforeCountForTest?.invoke(c)
             var stalledBy: Stall? = null
             val counted =
@@ -2905,6 +3055,13 @@ internal class H3Pool(
             // the alternative just stalled: this request was not sent, so it goes over TCP whatever its method
             if (counted == null) throw checkNotNull(stalledBy).exception(null)
             if (counted) return e to c
+            val ended = "the HTTP/3 connection to ${t.host}:${t.port} ended before the request could use it"
+            if (++looks >= MAX_ACQUIRE_LOOKS) throw kotlinx.io.IOException("$ended, $looks times in a row")
+            // nothing left of the first look's connect timeout: no further look starts (ConnectBudget.spent's rule), the
+            // call's connect timeout instead; a setup started with nothing left could still connect as its timer fires late
+            if (!(-within.elapsedNow()).isPositive()) {
+                throw data.connectTimeoutException(config, kotlinx.io.IOException("$ended, $looks times"))
+            }
         }
     }
 
@@ -3020,6 +3177,7 @@ internal class H3Pool(
         var attempts = 0 // repeats of a request the server did not process (at most 2)
         var repeats = 0 // every repeat on a new connection, for the retry event's number and the diagnostics' attempts
         var echRetried = false
+        var echOffResent = false // once more with ECH off after a rejected retry (EchRoute.earlyRejected)
         data.attributes.remove(H3ClosedAfterGoAwayKey) // a mark of an earlier execution of the same request data
         // the request's attributes are read here, before the retry loop, and written in it through h3RequestMark only
         // (H3FailureFacts says why): the engine sets both before the request reaches the pool and changes neither during it
@@ -3198,19 +3356,18 @@ internal class H3Pool(
                 // 1-RTT data, so the request was not processed. It goes once more, on a new connection that offers the
                 // retry configurations (or none when the server sent none, section 6.1.6); a second rejection is the failure
                 val echRejected = facts.echRejected
+                val offeredRetry = echRejected != null && entry.echOfferedRetry
                 if (echRejected != null &&
-                    resendsAfterEarlyEchRejection(echRetried, conn.quic.isHandshakeComplete, conn in retryOffered.load())
+                    resendsAfterEarlyEchRejection(echRetried, conn.quic.isHandshakeComplete, offeredRetry, echOffResent) &&
+                    (t.ech ?: dns.echRoute(t.originHost) { config.tls.ech.listFor(it) }).earlyRejected(offeredRetry, echRejected) != null
                 ) {
-                    echRetried = true
+                    if (offeredRetry) echOffResent = true else echRetried = true
                     echEarlyRetriesForTest.addAndFetch(1)
-                    val route = t.ech ?: dns.echRoute(t.originHost) { config.tls.ech.listFor(it) }
-                    route.offer.takeIf { !it.retry }?.let { route.rejected(it, echRejected) }
                     lock.withLock { connections[t.key]?.let { if (it === entry) connections.remove(t.key) } }
                     // a repeat on a new connection, counted as the RequestNotProcessed one below is
                     repeats++
-                    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-                    diagnostics?.let { it.attempts++ }
-                    events.emit("retry") { retry(data, repeats + 1, e) }
+                    val number = data.countRepeat(repeats + 1)
+                    events.emit("retry") { retry(data, number, e) }
                     continue
                 }
                 // the server refused the handshake (a CRYPTO_ERROR before the handshake was confirmed: certificate_required
@@ -3235,18 +3392,16 @@ internal class H3Pool(
                         )
                     }
                     repeats++
-                    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-                    diagnostics?.let { it.attempts++ }
-                    events.emit("retry") { retry(data, repeats + 1, e) }
+                    val number = data.countRepeat(repeats + 1)
+                    events.emit("retry") { retry(data, number, e) }
                     continue
                 }
                 if (e is ExpectationFailedRepeat) {
                     // once: the request no longer expects from here on, so a second 417 is the call's answer
                     h3RequestMark(data, H3Mark.ExpectationFailed)
                     repeats++
-                    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-                    diagnostics?.let { it.attempts++ }
-                    events.emit("retry") { retry(data, repeats + 1, e) }
+                    val number = data.countRepeat(repeats + 1)
+                    events.emit("retry") { retry(data, number, e) }
                     continue
                 }
                 if (e !is Http3Exception.RequestNotProcessed) throw e
@@ -3266,9 +3421,8 @@ internal class H3Pool(
                 }
                 if (++attempts > 2) throw H3NotSent(e)
                 repeats++
-                @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-                diagnostics?.let { it.attempts++ }
-                events.emit("retry") { retry(data, repeats + 1, e) }
+                val number = data.countRepeat(repeats + 1)
+                events.emit("retry") { retry(data, number, e) }
             }
         }
     }
@@ -3291,12 +3445,16 @@ internal class H3Pool(
         // a request that may be repeated (RFC 9110 section 9.2.2) waits for its response only until a stall: then it goes
         // over TCP; any other request waits on, for the path to come back or the stall to be abandoned
         val repeatable = data.method.isIdempotent() && data.body.isReplayable()
-        // a body that cannot be produced again: whether any of it was taken, which decides whether a 421 may send it again
+        // a body that cannot be produced again: whether any of it was taken, which decides whether a 421 or a 417 to the
+        // expectation may send it again
         val touch =
-            if (misdirectedFails &&
+            if ((misdirectedFails || expectsContinue(data)) &&
                 !body.isReplayable()
             ) {
-                TouchedBody.Mark(beforeTakeForTest, trackForTest = misdirectedForTest != null)
+                TouchedBody.Mark(
+                    beforeTakeForTest,
+                    trackForTest = misdirectedForTest != null || expectationFailedForTest != null,
+                )
             } else {
                 null
             }
@@ -3323,43 +3481,54 @@ internal class H3Pool(
             misdirectedForTest?.invoke(touch)
             // as over HTTP/2, only a body the stream took something of is consumed. The decision is one step: kept now, the
             // sender takes nothing more (it stops at its next read); then it is stopped and waited for, so it reads nothing
-            // while the repeat does
+            // while the repeat does. The kept channel belongs to the call from the keep on: a call cancelled while the sender
+            // is waited for ends it
             val kept = touch?.keep() == true
+            val k = if (kept) keepForRepeat(sent, data, callContext) else null
             sent?.touched?.settle() // kept: the repeat owns the channel; touched: nothing was put off. The call's watch goes
             response.body.cancel(H3Misdirected(false))
             // bounded: a sender that does not end (a trailers callback that ignores its cancellation) leaves the body for lost
-            val settled =
-                io.kuicksilver.tls.completedWithin(data.connectTimeoutMillis(config).milliseconds) {
-                    response.cancelAndJoinSender()
-                    true
-                } == true
+            val settled = joinSender(response, data)
             misdirectedSettledForTest?.invoke(touch?.readersForTest?.load() ?: 0)
             if (kept && !settled) {
-                sent?.channel?.cancel(H3Misdirected(true))
+                dropKept(k, data, H3Misdirected(true))
                 throw H3Misdirected(true)
-            }
-            if (kept) {
-                val channel = sent?.channel
-                if (channel != null) {
-                    val k = KeptRequestBody(channel)
-                    data.attributes.put(KeptRequestBodyKey, k)
-                    // a call that ends before its repeat took the channel ends the channel too
-                    callContext[Job]?.invokeOnCompletion { k.release(it) }
-                }
             }
             throw H3Misdirected(touch != null && !kept)
         }
-        // a 417 to the expectation of a request whose body can be made again: it goes once more without the expectation
-        // (RFC 9110 section 10.1.1, SHOULD; execute). Over HTTP/3 the body does not wait for the server's answer (the
-        // section lets a client send it at once), so a streamed body, which exists once, has gone out by now and its 417
-        // is the call's answer. The answer is dropped and the attempt's sender stopped and waited for (bounded, as for a
-        // 421), and its own channel ended, so no writer of this attempt is left behind
-        if (response.status == 417 && expectsContinue(data) && body.isReplayable()) {
+        // a 417 to the expectation of a request whose body can be sent whole again: it goes once more without the
+        // expectation (RFC 9110 section 10.1.1, SHOULD; execute). Over HTTP/3 the body does not wait for the server's answer
+        // (the section lets a client send it at once), so a streamed body, which exists once, goes again only when the
+        // stream took none of it yet; taken from, some of it went out and the 417 is the call's answer
+        if (response.status == 417 && expectsContinue(data)) {
+            expectationFailedForTest?.invoke(touch)
             val repeat = ExpectationFailedRepeat()
-            response.body.cancel(repeat)
-            io.kuicksilver.tls.completedWithin(data.connectTimeoutMillis(config).milliseconds) { response.cancelAndJoinSender() }
-            sent?.channel?.cancel(repeat)
-            throw repeat
+            if (touch?.keep() == true) {
+                // kept now (one atomic decision against the sender's first take, as for a 421), and the call's from here on:
+                // the repeat sends it from its first byte, a call that ends first ends it
+                val k = keepForRepeat(sent, data, callContext)
+                sent?.touched?.settle() // the repeat owns the channel
+                response.body.cancel(repeat)
+                if (!joinSender(response, data)) {
+                    // a sender that did not end may still read the channel: the body cannot be sent whole again
+                    dropKept(k, data, repeat)
+                    keptSenderLeftForTest?.invoke()
+                    throw RequestBodyConsumedException(
+                        "417 Expectation Failed to Expect: 100-continue, and the request's streamed body could not be " +
+                            "taken back from the first attempt",
+                        repeat,
+                    )
+                }
+                throw repeat
+            }
+            if (body.isReplayable()) {
+                // a body made again: the answer is dropped, the attempt's sender stopped and waited for (bounded) and its own
+                // channel ended, so no writer of this attempt is left behind
+                response.body.cancel(repeat)
+                joinSender(response, data)
+                sent?.channel?.cancel(repeat)
+                throw repeat
+            }
         }
         // a final head other than the 421's: a cancel the server's stop put off ends the application's writer now, not only
         // at the call's end, so a long response does not hold it
@@ -3376,10 +3545,46 @@ internal class H3Pool(
         return finish(conn, data, callContext, response, requestTime, watch)
     }
 
+    /**
+     * The kept channel of [sent] handed to the repeat ([KeptRequestBodyKey]) and tied to the call at once: a call that ends
+     * before the repeat took it (also while the first attempt's sender is still waited for) cancels it.
+     */
+    private fun keepForRepeat(
+        sent: SentBody?,
+        data: HttpRequestData,
+        callContext: CoroutineContext,
+    ): KeptRequestBody? {
+        val channel = sent?.channel ?: return null
+        val k = KeptRequestBody(channel)
+        data.attributes.put(KeptRequestBodyKey, k)
+        callContext[Job]?.invokeOnCompletion { k.release(it) }
+        return k
+    }
+
+    /** A kept channel no repeat will send: taken back from the request and cancelled. */
+    private fun dropKept(
+        k: KeptRequestBody?,
+        data: HttpRequestData,
+        cause: Throwable,
+    ) {
+        data.attributes.remove(KeptRequestBodyKey)
+        k?.release(cause)
+    }
+
+    /** Stops the attempt's sender and waits for it, at most the connect timeout; whether it ended. */
+    private suspend fun joinSender(
+        response: Http3Response,
+        data: HttpRequestData,
+    ): Boolean =
+        io.kuicksilver.tls.completedWithin(data.connectTimeoutMillis(config).milliseconds) {
+            response.cancelAndJoinSender()
+            true
+        } == true
+
     /** The channel one attempt sends a request body from. */
     private class SentBody(
         val channel: ByteReadChannel,
-        /** The channel as the stream reads it when a 421 may keep it ([TouchedBody]), else null. */
+        /** The channel as the stream reads it when a 421 or a 417 may keep it ([TouchedBody]), else null. */
         val touched: TouchedBody? = null,
     )
 
@@ -3389,6 +3594,17 @@ internal class H3Pool(
      */
     @kotlin.concurrent.Volatile
     internal var misdirectedForTest: (suspend (TouchedBody.Mark?) -> Unit)? = null
+
+    /**
+     * Test hook: runs in [exchange] once a 417 to an `Expect: 100-continue` came, before its body is decided on; it gets the
+     * attempt's body mark (null for a body that can be produced again).
+     */
+    @kotlin.concurrent.Volatile
+    internal var expectationFailedForTest: (suspend (TouchedBody.Mark?) -> Unit)? = null
+
+    /** Test hook: a 417's kept body was given up because the attempt's sender did not end within the connect timeout. */
+    @kotlin.concurrent.Volatile
+    internal var keptSenderLeftForTest: (() -> Unit)? = null
 
     /** Test hook: the gate of the next attempts' streamed bodies ([TouchedBody.Mark]), taken when each attempt starts. */
     @kotlin.concurrent.Volatile
@@ -3552,7 +3768,7 @@ internal class H3Pool(
                         webSocketConnectedForTest?.invoke()
                     }
                 }
-                kept ?: throw data.connectTimeoutException(millis, null, WEBSOCKET_NOT_CONNECTED)
+                kept ?: throw data.connectTimeoutException(config, null, WEBSOCKET_NOT_CONNECTED)
             } catch (e: CancellationException) {
                 // the call itself was cancelled: a stream kept meanwhile is ended here, as connect would have
                 kept?.let {
@@ -3714,6 +3930,9 @@ internal class H3Pool(
         /** Rounds of [shareSameAddress] a filing of another origin made meanwhile may cost a request. */
         const val MAX_SHARE_ROUNDS = 3
 
+        /** Looks [acquire] makes for a connection that ends before the request is counted on it (rv-plat13 n-4). */
+        const val MAX_ACQUIRE_LOOKS = 4
+
         /** How far down a failure's causes [endpointIsLost] looks. */
         const val MAX_CAUSE_DEPTH = 16
 
@@ -3740,7 +3959,8 @@ internal class H3Pool(
             setOf("connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade", "host", "te", "proxy-authorization")
         val WS_HOP_BY_HOP = setOf("sec-websocket-key", "sec-websocket-accept")
 
-        fun io.ktor.http.Url.authority(): String = if (port == protocol.defaultPort) host else hostWithPort
+        /** `:authority` (HTTP/2, HTTP/3): [wireAuthority], so without an IPv6 zone. */
+        fun io.ktor.http.Url.authority(): String = wireAuthority()
 
         /** `:path`: an http(s) URI without a path is sent as "/" (RFC 9114 section 4.3.1), also before a query (`?a=1` -> `/?a=1`). */
         fun io.ktor.http.Url.h3Path(): String = fullPath.let { if (it.startsWith('/')) it else "/$it" }
@@ -3858,7 +4078,7 @@ internal class H3Pool(
 /**
  * The failure a QUIC address race reports when every attempt failed, deterministic in the attempts' order: a refusal (the
  * server's CONNECTION_REFUSED, which marks no alternative broken) only when every attempt was refused, else the last
- * failure of another kind, which does (RFC 7838 section 2.4).
+ * failure of another kind, which does (the engine's mark rule, docs/spec/endpoint-selection.md).
  */
 internal fun quicRaceFailure(attempts: List<Throwable>): Throwable =
     if (attempts.all(::isTransientRefusal)) attempts.last() else attempts.last { !isTransientRefusal(it) }
@@ -3953,12 +4173,15 @@ internal fun <C : Any, A> addressOfWinner(
 ): A? = reached.firstOrNull { it.first === winner }?.second
 
 /**
- * Whether a request on a 0-RTT connection whose ECH the server rejected goes once more (the server ignored its early data,
- * RFC 9849 section 6.1, rule 7): only before the handshake completed, only once per request, and never when that
- * connection already offered a retry's configuration (section 6.1.6: one retry; a third connection would offer it again).
+ * Whether a request on a 0-RTT connection whose ECH the server rejected may go once more (the server ignored its early
+ * data, RFC 9849 section 6.1, rule 7): only before the handshake completed; for a connection of the first offer once per
+ * request, with the retry's offer; for one that offered a retry's configuration once, with ECH off, when
+ * [EchRoute.earlyRejected] gives that (section 6.1.6: a securely disabled retry SHOULD be retried with ECH off, and a
+ * retry's configuration is never offered a third time).
  */
 internal fun resendsAfterEarlyEchRejection(
     alreadyResent: Boolean,
     handshakeComplete: Boolean,
     offeredRetry: Boolean,
-): Boolean = !alreadyResent && !handshakeComplete && !offeredRetry
+    echOffResent: Boolean,
+): Boolean = !handshakeComplete && if (offeredRetry) !echOffResent else !alreadyResent

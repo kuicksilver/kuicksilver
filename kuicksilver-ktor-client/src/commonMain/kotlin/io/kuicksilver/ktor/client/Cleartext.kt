@@ -22,7 +22,7 @@ internal fun cleartextNotPermitted(host: String): kotlinx.io.IOException =
  * to, in one spelling per address, since the policy matches strings (lower case, one trailing dot dropped) and a rule for
  * an address must not be passed by another spelling of it.
  * - An IPv6 literal, without its brackets, in the text RFC 5952 recommends (section 4: lower-case hex, no leading zeros,
- *   the longest run of two or more zero groups as `::`, the first of equal runs). Its zone (`fe80::1%wlan0`, RFC 6874)
+ *   the longest run of two or more zero groups as `::`, the first of equal runs). Its zone (`fe80::1%wlan0`, RFC 4007 section 11)
  *   is dropped: the policy knows addresses and names, not interfaces, so a rule for `fe80::1` holds for that address on
  *   every link (and a rule written with a zone matches nothing).
  * - An IPv4-mapped IPv6 literal (`::ffff:0:0/96`, RFC 4291 section 2.5.5.2) as the dotted quad of its last four bytes:

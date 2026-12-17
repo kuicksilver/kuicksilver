@@ -127,12 +127,16 @@ HttpClient(Kuicksilver) {
 ## HTTPS records (experimental)
 
 `network { httpsRecords = HttpsRecordSource.System }` (or `HttpsRecordSource.Exchange { query -> ... }` for your own
-DNS-over-HTTPS client) makes the engine an HTTPS-record client (RFC 9460) in `Auto` mode: the origin's records say where
-to connect, so the first request to an origin that publishes one with `alpn=h3` races HTTP/3 at once instead of waiting
+DNS-over-HTTPS client) makes the engine an HTTPS-record client (RFC 9460) in every discovery mode: the origin's records
+say where to connect, so the first request to an origin that publishes one with `alpn=h3` races HTTP/3 at once instead of waiting
 for an `Alt-Svc` header, as browsers do. Off by default. The rules:
 
-- for an `https://` request to a host name; never for `Preferred`, `H3Only`, `http3 { hints }`, IP addresses, requests
-  through a proxy, or while `http3 { allowed }` says no; `localhost` and the names under it are answered "no records"
+- for an `https://` request to a host name and for a WebTransport session, also with `http3 { enabled = false }` or
+  while `http3 { allowed }` says no (then only the records' TCP endpoints are used, and a record that needs QUIC is
+  ignored, RFC 9460 section 8); never for IP addresses; through a proxy only when it takes names (HTTP CONNECT, `socks5h`,
+  CONNECT-UDP) and `httpsRecords` is an exchange marked private (`Exchange(private = true)`: DNS over HTTPS or TLS to a
+  resolver the application trusts; `secure` alone, DNSSEC's integrity, is not privacy): the proxy is then given the endpoint's TargetName and port and looks it up, the engine looks up no address of its
+  own (RFC 9460 section 3.2); with any other source nothing is looked up through a proxy; `localhost` and the names under it are answered "no records"
   without a query to the system's resolver or the exchange (RFC 6761 section 6.3);
 - the name asked is the host for port 443, `_<port>._https.<host>` otherwise (section 9.1); AliasMode records are
   followed (one at random among several; at most 8 steps; a loop or a longer chain is treated as no record; an AliasMode
@@ -144,11 +148,37 @@ for an `Alt-Svc` header, as browsers do. Off by default. The rules:
   `alpn=h3` means QUIC and TCP, `alpn=h2` TCP, and `no-default-alpn` with `alpn=h3` QUIC only); QUIC and TCP race as for
   an `Alt-Svc` alternative ([Racing and fallback](#racing-and-fallback)), TCP connecting to the endpoint's target and
   port, both offering the engine's usual ALPN lists. An endpoint that cannot be connected to is followed by the next one,
-  and after the last by the origin as without records. TLS and the request still name the origin, and the certificate is
-  checked against the origin's name whatever the record says; a QUIC endpoint that fails is marked broken like an
-  alternative (`httpsRecordUsed` and `altSvcMarkedBroken` report both). The address hints are not used; the `ech` parameter is
+  and after the last by the origin as without records. A request that went out and lost its connection before the
+  response goes to the next endpoint only when it is idempotent with a body that can be sent again, and only once per
+  call (RFC 9110 section 9.2.2: a failed automatic retry is not retried): a second such failure, at an endpoint or in
+  HTTP/3's fallback to TCP at the origin, is the call's, and the repeat counts in `ProtocolDiagnostics.attempts` and
+  emits `retry` (or `fallback`, when it goes from HTTP/3 to TCP: an alternative's or a dual endpoint's race). Ktor's
+  `HttpRequestRetry` runs the whole call again, each run with its own repeat: with `maxRetries = n` such a request goes
+  out up to 2 × (n + 1) times. The records'
+  resolution and the endpoints share twice the connect timeout (the call's), each endpoint at most one, or what is
+  left when that is less (an endpoint is tried while anything is left; once nothing is, the rest are not), and the
+  origin, tried after them, gets a full connect timeout for each setup. A call's connection setup takes at most
+  2 × connectTimeout for the records phase (the resolution within it) plus the origin's: up to 5 × for `Auto`'s TCP
+  (the first setup, two repeats of a request the server did not process, HTTP_1_1_REQUIRED, a 421), up to 5 × for
+  `H3Only` (up to three HTTP/3 connections, an ECH retry, a 421), up to 10 × for `Preferred` and the hints (HTTP/3 as
+  `H3Only`, then TCP as `Auto`), none when every endpoint has `ech` (no origin to go to), and for WebTransport one for
+  all its connections, then 10 s each for SETTINGS and the CONNECT's answer per try, up to five tries. Later requests skip the endpoints
+  marked broken, below;
+  `HttpTimeout`'s `requestTimeoutMillis`, when set (it has no default), bounds the whole call. A WebTransport session's setup has the same budget
+  ([endpoint selection](../spec/endpoint-selection.md#budgets)). TLS and the request still name the origin, and the certificate is
+  checked against the origin's name whatever the record says; a QUIC endpoint that fails while its TCP side works is
+  marked broken like an alternative (`httpsRecordUsed` and `altSvcMarkedBroken` report both). An endpoint reached over
+  QUIC alone (`no-default-alpn`, or `H3Only`) that fails is marked only once another way served the same call (the next
+  endpoint or the origin), and not for a TargetName that did not resolve, a transient refusal, a refused request, one
+  stream's error, a close after GOAWAY or SETTINGS without Extended CONNECT, nor under the origin's own name and port; a marked one is skipped, or tried last when the request has no other way (every endpoint has `ech`;
+  in `H3Only` too, the origin over HTTP/3 is another way), and a pooled connection to it is used first. The address hints are not used; the `ech` parameter is
   offered with `tls { ech { fromHttpsRecords } }` (on by default; without it a record that requires `ech` is skipped,
   [Encrypted Client Hello](engine-tls.md#encrypted-client-hello-experimental)), and a malformed record makes the whole answer unusable (section 2.2);
+- `Preferred` and the hosts in `http3 { hints }` try the records' endpoints as `Auto` does and, when none can be
+  reached, race HTTP/3 to the origin as without records; `H3Only` and WebTransport sessions try only the endpoints whose
+  ALPN set has `h3`, over QUIC, then the origin over HTTP/3. In every mode, with `ech` from the records, no ClientHello
+  goes out before the resolution completed (RFC 9848 section 5.3), and when every endpoint has `ech` the request or
+  session never goes to the origin without it (section 5.1);
 - a cached `Alt-Svc` alternative is tried first, its TCP side going to the origin's first TCP endpoint; the
   alternative's own HTTPS records are looked up too (RFC 9460 section 9.3), and when it has some, HTTP/3 goes to their
   targets and ports that offer `h3`, and not to the alternative at all when none does (`Alt-Used` still names the
@@ -166,8 +196,9 @@ for an `Alt-Svc` header, as browsers do. Off by default. The rules:
   `HttpsRecordSource.followingPrivateDns(connectivity)` says so while strict Private DNS is on (the engine has no
   `Context`: with plain `System` strict Private DNS is not taken into account, so opt in with this builder). Elsewhere no public API
   tells whether the system's DNS is encrypted, so `System` treats failures as "no records";
-- answers are cached for their TTL (at most a day, expired once the monotonic or the wall clock has seen it pass, so
-  neither a clock stepped back nor a device that slept keeps them longer; "no records" for the negative
+- answers are cached for their TTL (at most a day, counted on the boot clock, so a wall clock stepped back keeps
+  none longer and a device that slept keeps none past its TTL; on the JVM the wall clock is read too, as
+  `System.nanoTime` stops while a desktop sleeps; "no records" for the negative
   TTL of the answer's SOA record, RFC 2308 section 5, no longer than a CNAME that led there, and not at all without one; at most
   1000 names and about 1 MiB, and no answer of over 64 records), together with the other HTTPS records and the A/AAAA records the answer carried, which spare follow-up
   queries (RFC 9460 section 5; when only the A or only the AAAA records came, those are used at once and the other
@@ -175,8 +206,8 @@ for an `Alt-Svc` header, as browsers do. Off by default. The rules:
   when the network changes (`network { networkId }`, or the networks `http3 { migration }` follows); without either the engine
   cannot see a network change and keeps no answers
   of its own (RFC 9460 section 12: a forged record must not follow the device to the next network), so every request
-  asks the source (the system resolver keeps its own cache); a failed lookup is not cached, and one lookup per name runs at a time, for at
-  most the connect timeout (30 s at most); closing the client cancels the lookups still running.
+  asks the source (the system resolver keeps its own cache); a failed lookup is not cached, and one lookup per name runs at a time, for
+  30 s at most (each request waits for it at most its own connect timeout); closing the client cancels the lookups still running.
 
 `HttpsRecordSource.System` asks the operating system's resolver, so lookups follow the system's DNS settings:
 `res_nquery` on Linux (JVM and Kotlin/Native), `DNSServiceQueryRecord` on macOS and iOS, `DnsQuery_W` on Windows, and
@@ -191,7 +222,7 @@ bytes) and accepts only a response with that ID. An answer is read in time linea
 (RFC 8484 section 6: "This media type restricts the maximum size of the DNS message to 65535 bytes"), and
 a lookup's timeout stops the read: a hostile resolver cannot hold a thread with one answer.
 
-An `http://` request (not `ws://`, not through a proxy, not to an IP address) first looks up the records of the same URL
+An `http://` request (not `ws://`, not to an IP address, through a proxy only as above) first looks up the records of the same URL
 with `https` (port 80 becomes 443), waiting for the answer as an `https` request does (while the origin's addresses
 resolve and `httpsRecordWait` longer; the whole lookup with a secure source); when the origin
 has an AliasMode record or a ServiceMode record the engine could use, the engine answers `307 Temporary Redirect` to the
@@ -263,7 +294,7 @@ mobile device: a client that holds long-lived responses open on a mobile network
 events) may prefer `stall { enabled = false }` for them, or for the whole client.
 
 On a stall the engine drains the connection: it takes no new request, the alternative is marked broken for its origin
-(RFC 7838 section 2.4: 5 minutes, doubling; the backoff of a stall carries over the handshakes that work in between,
+(the engine's mark rule, after Chromium's broken alternative services, not RFC 7838's: 5 minutes, doubling; the backoff of a stall carries over the handshakes that work in between,
 since such a network lets handshakes through, and walks one level back down for each later connection that carried a
 whole exchange and that the client closed in order without it ever stalling; one that stalls after its first exchanges,
 or dies by an idle timeout, never lowers it), and then, per request:

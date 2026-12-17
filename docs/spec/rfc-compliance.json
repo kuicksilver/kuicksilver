@@ -514,15 +514,9 @@
        ]
       },
       {
-       "name": "ClientAltSvcTest.negative_brokenMarksRunOnAMonotonicClock",
+       "name": "ClientAltSvcTest.negative_theEnginesBrokenMarksRunOnTheBootClock",
        "files": [
         "kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ClientAltSvcTest.kt"
-       ]
-      },
-      {
-       "name": "BrokenAltSvcTest.negative_markEndsOnEitherClock",
-       "files": [
-        "kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ProtocolRaceTest.kt"
        ]
       }
      ],

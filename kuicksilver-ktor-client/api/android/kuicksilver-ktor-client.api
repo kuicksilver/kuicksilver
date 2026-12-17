@@ -369,9 +369,10 @@ public final class io/kuicksilver/ktor/client/HttpsRecordSource$Companion {
 }
 
 public final class io/kuicksilver/ktor/client/HttpsRecordSource$Exchange : io/kuicksilver/ktor/client/HttpsRecordSource {
-	public fun <init> (ZLkotlin/jvm/functions/Function2;)V
-	public synthetic fun <init> (ZLkotlin/jvm/functions/Function2;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (ZZLkotlin/jvm/functions/Function2;)V
+	public synthetic fun <init> (ZZLkotlin/jvm/functions/Function2;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getExchange ()Lkotlin/jvm/functions/Function2;
+	public final fun getPrivate ()Z
 	public final fun getSecure ()Z
 }
 
@@ -554,6 +555,7 @@ public final class io/kuicksilver/ktor/client/ProtocolDiagnosticsKt {
 }
 
 public final class io/kuicksilver/ktor/client/ProtocolReason : java/lang/Enum {
+	public static final field AltSvcStoreFailed Lio/kuicksilver/ktor/client/ProtocolReason;
 	public static final field BrokenAlternative Lio/kuicksilver/ktor/client/ProtocolReason;
 	public static final field Configuration Lio/kuicksilver/ktor/client/ProtocolReason;
 	public static final field ExistingConnection Lio/kuicksilver/ktor/client/ProtocolReason;

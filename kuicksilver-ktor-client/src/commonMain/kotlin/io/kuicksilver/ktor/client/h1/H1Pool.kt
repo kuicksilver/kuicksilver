@@ -37,14 +37,17 @@ import io.kuicksilver.ktor.client.PriorityUpdaterKey
 import io.kuicksilver.ktor.client.RequestDns
 import io.kuicksilver.ktor.client.ResolvedProxy
 import io.kuicksilver.ktor.client.WEBSOCKET_NOT_CONNECTED
+import io.kuicksilver.ktor.client.baseConnectTimeoutMillis
 import io.kuicksilver.ktor.client.bodySocketTimeoutMillis
 import io.kuicksilver.ktor.client.checkCoalescing
+import io.kuicksilver.ktor.client.claimSentRepeat
 import io.kuicksilver.ktor.client.cleartextNotPermitted
 import io.kuicksilver.ktor.client.cleartextPolicyHost
 import io.kuicksilver.ktor.client.coalescingRetired
 import io.kuicksilver.ktor.client.connectTimeoutException
 import io.kuicksilver.ktor.client.connectTimeoutMillis
 import io.kuicksilver.ktor.client.connectTimeoutWhat
+import io.kuicksilver.ktor.client.countRepeat
 import io.kuicksilver.ktor.client.evictEldest
 import io.kuicksilver.ktor.client.h2.H2Conn
 import io.kuicksilver.ktor.client.h2.H2Http11Required
@@ -54,7 +57,7 @@ import io.kuicksilver.ktor.client.h2.H2Pool
 import io.kuicksilver.ktor.client.h2.H2RefusedRoutes
 import io.kuicksilver.ktor.client.h2.h2Exchange
 import io.kuicksilver.ktor.client.h2.h2WebSocket
-import io.kuicksilver.ktor.client.isIdempotent
+import io.kuicksilver.ktor.client.isSetupTimeout
 import io.kuicksilver.ktor.client.mayCoalesce
 import io.kuicksilver.ktor.client.newRequestDns
 import io.kuicksilver.ktor.client.newWebSocketKey
@@ -111,7 +114,8 @@ import kotlin.time.Duration.Companion.seconds
 /** One HTTP/1.1 connection: TCP, optionally a CONNECT tunnel, optionally TLS; its pool slot comes back when it closes. */
 internal class H1Connection(
     private val socket: Socket,
-    private val tls: TlsConnection?,
+    /** Its TLS session (null over cleartext); internal for tests that check the handshake (its ECH status). */
+    internal val tls: TlsConnection?,
     rawInput: ByteReadChannel,
     val output: ByteWriteChannel,
     val key: String,
@@ -703,6 +707,9 @@ internal class H1Pool(
      */
     internal var prefaceTimeoutForTest: ((Duration) -> Unit)? = null
 
+    /** Test hook: told the bound of each health PING ([healthTimeoutMillis]). */
+    internal var healthTimeoutForTest: ((Long) -> Unit)? = null
+
     /** Test hook: runs once a WebSocket's addresses (its connecting keys) were resolved, still inside the connect timeout. */
     internal var remoteHostsForTest: (suspend () -> Unit)? = null
 
@@ -719,8 +726,38 @@ internal class H1Pool(
      */
     internal var webSocketEndForTest: ((WebSocketTransportEnd, String) -> Unit)? = null
 
+    /** Runs before each ECH retry connection over TCP (tests: changes the server's keys between the connections). */
+    internal var echRetryForTest: (suspend () -> Unit)? = null
+
+    /**
+     * The failure of the HTTP/2 dial [data] waited for ([H2Pool.DialStart.Join]), as [data]'s own: a timeout (the dialer's
+     * budget ran out, or its connect timed out) is [data]'s connect timeout, naming its own value (namedConnectTimeoutMillis:
+     * never another call's), the dialer's in its cause; any other failure as it is.
+     */
+    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+    private fun joinedDialFailure(
+        data: HttpRequestData,
+        failure: Throwable,
+    ): Throwable =
+        if (failure is TimeoutCancellationException || failure.isSetupTimeout()) {
+            data.connectTimeoutException(
+                config,
+                failure,
+                io.kuicksilver.ktor.client
+                    .connectTimeoutWhat(io.kuicksilver.ktor.client.ConnectStage.H2DialWait),
+            )
+        } else {
+            failure
+        }
+
     /** Runs after a request got a pool permit and before it may become its route's dialer (tests: widens that gap). */
     internal var beforeDialForTest: (suspend () -> Unit)? = null
+
+    /**
+     * Runs once a request was refused as its route's dialer, before it waits (tests: lets the dial in flight end first, as
+     * it can between the decision and the wait).
+     */
+    internal var afterDialRefusedForTest: (suspend () -> Unit)? = null
 
     /**
      * Runs once an HTTP/2 connection has started, before it is handed out, with its TCP socket (tests: lets the server end
@@ -732,7 +769,7 @@ internal class H1Pool(
     internal val h2JobsForTest: Sequence<Job> get() = h2Scope.coroutineContext[Job]!!.children
 
     /** Routes that answered HTTP_1_1_REQUIRED; internal for tests. */
-    internal val h2Refused = H2RefusedRoutes(clock)
+    internal val h2Refused = H2RefusedRoutes() // the boot clock: a backoff, not an idle time
 
     /** Routes known to handle HTTP/1.1 (RFC 9112 section 6.1); internal for tests. */
     internal val http11Routes = Http11Routes()
@@ -882,9 +919,11 @@ internal class H1Pool(
     suspend fun open(
         data: HttpRequestData,
         dns: RequestDns = config.newRequestDns(events.dnsObserver(data)),
+        // a proxy that takes names, to an HTTPS record endpoint (dns: RequestDns.tunnelTo)
+        proxy: ResolvedProxy? = null,
     ): Opened =
         try {
-            obtain(data, keyOf(data, null), dns, null, webSocketKeys = null).let {
+            obtain(data, keyOf(data, proxy), dns, proxy, webSocketKeys = null).let {
                 Opened(it.connection, it.reused, it.h2, it.coalesced)
             }
         } catch (e: H2LostBeforeStream) {
@@ -1191,6 +1230,9 @@ internal class H1Pool(
         try {
             val budget = (data.connectTimeoutMillis(config) - resolvedMillis).coerceAtLeast(1)
             obtainBudgetForTest?.invoke(budget)
+            // the request's own job, outside its budget's timer: a TimeoutCancellationException that leaves it active is
+            // that budget's, one of an enclosing withTimeout (the application's) cancelled the request too
+            val caller = currentCoroutineContext()[Job]
             withTimeout(budget) {
                 run attempt@{
                     // RFC 8441: a WebSocket on an HTTP/2 connection there already, when its server allows Extended CONNECT
@@ -1271,16 +1313,26 @@ internal class H1Pool(
                             // a route marked meanwhile (HTTP_1_1_REQUIRED on a connection of this loop) offers http/1.1 only
                             val offerH2 = h2Ok && !h2Refused.isRefused(key)
                             // one HTTP/2 connect at a time per route (RFC 9113 section 9.1): the others wait for its outcome
-                            // without a permit, within the connect timeout
+                            // without a permit, within their own connect timeout. The joiner rule (T3, as over HTTP/3): a dial
+                            // that failed is the waiting request's failure, a timeout as its own; only a dialer that was
+                            // cancelled leaves the next one to dial, within what its own budget has left (owner 2026-12-17)
                             beforeDialForTest?.invoke()
-                            if (offerH2 && signal != null && !h2.tryStartDial(key, seen!!)) {
+                            // the dial in flight is taken with the decision, under one lock (rv-plat15 MINOR-1): read after
+                            // it, a dial that failed between would be missed, and the request would dial the dead address
+                            val start = if (offerH2 && signal != null) h2.tryStartDial(key, seen!!) else null
+                            if (start != null && start !== H2Pool.DialStart.Dialer) {
                                 pool.releasePermit(key)
                                 waitingFor = io.kuicksilver.ktor.client.ConnectStage.H2DialWait
-                                signal.first { it > seen }
+                                afterDialRefusedForTest?.invoke()
+                                if (start is H2Pool.DialStart.Join) {
+                                    start.dial.await()?.let { throw joinedDialFailure(data, it) }
+                                } else {
+                                    signal!!.first { it > seen!! }
+                                }
                                 waitingFor = null
                                 continue
                             }
-                            val dialer = offerH2 && signal != null
+                            val dialer = start != null
                             val opened =
                                 try {
                                     connect(
@@ -1298,7 +1350,20 @@ internal class H1Pool(
                                     }
                                 } catch (e: Throwable) {
                                     pool.releasePermit(key)
-                                    if (dialer) h2.endDial(key, null)
+                                    // the dial's own timeout (this request's budget, which leaves the request active) is a
+                                    // failure the waiting requests take; a cancellation of this request, an enclosing
+                                    // withTimeout's included, abandons the dial, and the next one dials (as H3Pool's
+                                    // SetupAbandoned)
+                                    if (dialer) {
+                                        h2.endDial(
+                                            key,
+                                            null,
+                                            e.takeIf {
+                                                it !is CancellationException ||
+                                                    (it is TimeoutCancellationException && caller?.isActive != false)
+                                            },
+                                        )
+                                    }
                                     throw e
                                 }
                             if (opened is H1Connection) {
@@ -1385,7 +1450,7 @@ internal class H1Pool(
                 if (e is TimeoutCancellationException) {
                     val wait = waitingFor
                     val spentOn = wait ?: progress?.stage?.takeIf { it == io.kuicksilver.ktor.client.ConnectStage.NameLookup }
-                    val timeout = data.connectTimeoutException(data.connectTimeoutMillis(config), e, connectTimeoutWhat(spentOn))
+                    val timeout = data.connectTimeoutException(config, e, connectTimeoutWhat(spentOn))
                     val failures =
                         if (wait != null) {
                             listOf(
@@ -1463,15 +1528,24 @@ internal class H1Pool(
         if (c.client.receivedIdleMillis < h2HealthAfterIdleMillis) return true
         try {
             healthCheckForTest?.invoke()
-            return c.client.checkHealth(healthTimeoutMillis(data))
+            val bound = healthTimeoutMillis(data).also { healthTimeoutForTest?.invoke(it) }
+            // the PING's verdict is the connection's, with its own bound; a capped call waits for it only as long as its
+            // budget lets it, and then fails as its connect timeout without judging the connection (rv-plat12 m-C); the
+            // catch below gives the reservation back
+            val own = data.connectTimeoutMillis(config)
+            if (own >= bound) return c.client.checkHealth(bound)
+            return withTimeoutOrNull(own) { c.client.checkHealth(bound) } ?: throw data.connectTimeoutException(config, null)
         } catch (e: Throwable) {
             c.client.unreserve()
             throw e
         }
     }
 
-    /** The bound of a health PING: half the connect timeout (the rest is for a new connection), at most 5 s. */
-    private fun healthTimeoutMillis(data: HttpRequestData): Long = (data.connectTimeoutMillis(config) / 2).coerceIn(1, 5_000)
+    /**
+     * The bound of a health PING: half the connection's connect timeout (the rest is for a new connection), at most 5 s; a
+     * connection-wide verdict, so never a capped call's remainder.
+     */
+    private fun healthTimeoutMillis(data: HttpRequestData): Long = (data.baseConnectTimeoutMillis(config) / 2).coerceIn(1, 5_000)
 
     /**
      * [ConnectionPool.acquire] for [key] (an idle [H1Connection], or [PERMIT] to open one); with [signal], it gives up
@@ -1568,7 +1642,7 @@ internal class H1Pool(
         withTimeoutOrNull(data.connectTimeoutMillis(config)) {
             dns.answered(url.host, url.port, onAnswered = { addresses = it }, afterForTest = remoteHostsForTest)
         }
-        val answered = addresses ?: throw data.connectTimeoutException(data.connectTimeoutMillis(config), null)
+        val answered = addresses ?: throw data.connectTimeoutException(config, null)
         return listOf(WebSocketConnecting.nameKey(url.host)) + answered.map { WebSocketConnecting.addressKey(it) }
     }
 
@@ -1638,10 +1712,9 @@ internal class H1Pool(
                         // would have said after its stream, whatever the order: the connection, protocolSelected,
                         // connectionAcquired
                         if (!e.refusal && ++h2Repeats <= 2) {
-                            @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-                            diagnostics?.let { it.attempts++ }
                             attempt++
-                            events.emit("retry") { retry(data, attempt, e.loss) }
+                            val number = data.countRepeat(attempt)
+                            events.emit("retry") { retry(data, number, e.loss) }
                             continue
                         }
                         announceLost(data, e) { protocol ->
@@ -1745,21 +1818,21 @@ internal class H1Pool(
                     if (++h2Repeats > 2 || (!h2c.client.serverSettingsReceived && e.cause.isHandshakeRefusal())) {
                         @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
                         diagnostics?.connectionWide(h2c.client.closeCause)
+                        // still not processed: an endpoint of the records is left for the next (rv-plat12 m-E)
+                        if (h2Repeats > 2) data.attributes.put(io.kuicksilver.ktor.client.H2NotProcessedKey, Unit)
                         throw e.cause
                     }
-                    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-                    diagnostics?.let { it.attempts++ }
                     attempt++
-                    events.emit("retry") { retry(data, attempt, e.cause) }
+                    val number = data.countRepeat(attempt)
+                    events.emit("retry") { retry(data, number, e.cause) }
                     continue
                 } catch (e: io.kuicksilver.ktor.client.ExpectationFailedRepeat) {
                     // RFC 9110 section 10.1.1: the request goes once more without its expectation, as below over HTTP/1.1
                     // (after this one repeat the request no longer expects, so a second 417 is the call's answer)
                     data.attributes.put(ExpectationFailedKey, Unit)
-                    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-                    diagnostics?.let { it.attempts++ }
                     attempt++
-                    events.emit("retry") { retry(data, attempt, e) }
+                    val number = data.countRepeat(attempt)
+                    events.emit("retry") { retry(data, number, e) }
                     continue
                 } catch (e: H2Misdirected) {
                     // RFC 9110 section 15.5.20: "A client that receives a 421 (Misdirected Request) response MAY retry the
@@ -1775,10 +1848,9 @@ internal class H1Pool(
                             e,
                         )
                     }
-                    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-                    diagnostics?.let { it.attempts++ }
                     attempt++
-                    events.emit("retry") { retry(data, attempt, e) }
+                    val number = data.countRepeat(attempt)
+                    events.emit("retry") { retry(data, number, e) }
                     continue
                 } catch (e: H2Http11Required) {
                     // RFC 9113 section 7: the server wants this request over HTTP/1.1; the route offers only http/1.1 for a while
@@ -1794,10 +1866,7 @@ internal class H1Pool(
                         )
                     }
                     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-                    diagnostics?.let {
-                        it.h2Refused = true
-                        it.attempts++
-                    }
+                    diagnostics?.let { it.h2Refused = true }
                     if (e.bodyConsumed) {
                         throw io.kuicksilver.ktor.client.RequestBodyConsumedException(
                             "the server asked for HTTP/1.1 (HTTP_1_1_REQUIRED) and the request's streamed body was already consumed",
@@ -1805,7 +1874,8 @@ internal class H1Pool(
                         )
                     }
                     attempt++
-                    events.emit("retry") { retry(data, attempt, e.cause) }
+                    val number = data.countRepeat(attempt)
+                    events.emit("retry") { retry(data, number, e.cause) }
                     continue
                 } catch (e: Throwable) {
                     // the connection's end (one instance for every stream of it) is never this call's to carry
@@ -2091,10 +2161,9 @@ internal class H1Pool(
                 // never sent, so it can be. The 417's connection was closed: it promised a body it never got
                 if (response.statusCode == HttpStatusCode.ExpectationFailed && !bodySent && expectsContinue(data)) {
                     data.attributes.put(ExpectationFailedKey, Unit)
-                    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-                    data.attributes.getOrNull(io.kuicksilver.ktor.client.KuicksilverDiagnosticsKey)?.let { it.attempts++ }
                     attempt++
-                    events.emit("retry") { retry(data, attempt, IllegalStateException("417 Expectation Failed to Expect: 100-continue")) }
+                    val number = data.countRepeat(attempt)
+                    events.emit("retry") { retry(data, number, IllegalStateException("417 Expectation Failed to Expect: 100-continue")) }
                     continue
                 }
                 return response
@@ -2126,15 +2195,17 @@ internal class H1Pool(
                 // nor is a WebSocket handshake the server did not answer within the connect timeout.
                 // `e !is TlsException` is intentionally not reached for a TLS failure read through the connection's channel
                 // (it arrives wrapped): a TLS failure on a reused connection is the stale-connection case this retry is for
-                if (reused && first && bodyJob == null && data.method.isIdempotent() &&
+                // It is the call's one repeat of a request that went out (claimSentRepeat): after another one (HTTP/3's
+                // fallback, an endpoint's repeat) the closed connection is the call's failure (RFC 9110 section 9.2.2)
+                if (reused && first && bodyJob == null &&
                     (e is ClosedReadChannelException || e is kotlinx.io.IOException) && e !is TlsException &&
-                    e !is SocketTimeoutException && e !is io.ktor.client.network.sockets.ConnectTimeoutException
+                    e !is SocketTimeoutException && e !is io.ktor.client.network.sockets.ConnectTimeoutException &&
+                    data.claimSentRepeat(replayable = true)
                 ) {
                     first = false
-                    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-                    data.attributes.getOrNull(io.kuicksilver.ktor.client.KuicksilverDiagnosticsKey)?.let { it.attempts++ }
                     attempt++
-                    events.emit("retry") { retry(data, attempt, e) }
+                    val number = data.countRepeat(attempt)
+                    events.emit("retry") { retry(data, number, e) }
                     continue
                 }
                 throw e
@@ -2203,7 +2274,7 @@ internal class H1Pool(
         // an Activity nobody ticks: a plain deadline
         return Activity().within(
             millis,
-            timeout = { data.connectTimeoutException(millis, it, WEBSOCKET_NOT_CONNECTED) },
+            timeout = { data.connectTimeoutException(config, it, WEBSOCKET_NOT_CONNECTED) },
             onExpiry = onExpiry,
             block = block,
         )
@@ -2295,10 +2366,13 @@ internal class H1Pool(
         if (!secure) return connectOnce(data, url, false, proxy, key, dns, h2Ok, connectStarted, progress, null)
         // the origin's ECH (RFC 9849), also inside a proxy's tunnel; the TLS hop to an https proxy never offers it
         // (proxyTlsConfigFor), and a rejection there is the proxy's (echRejectionIn stops at a ProxyTlsException).
-        // A rejection is retried once on a new connection with the server's retry configurations, or without ECH when it
-        // sent none (section 6.1.6), within the same connect timeout
+        // A rejection is retried on a new connection with the server's retry configurations, or without ECH when it sent
+        // none (section 6.1.6), and a retry securely disabled once more without ECH, within the same connect timeout
         val route = dns.echRoute(url.host) { config.tls.ech.listFor(it) }
-        return withEchRetry(route) { offer -> connectOnce(data, url, true, proxy, key, dns, h2Ok, connectStarted, progress, offer) }
+        return withEchRetry(route) { offer ->
+            if (offer.retry) echRetryForTest?.invoke()
+            connectOnce(data, url, true, proxy, key, dns, h2Ok, connectStarted, progress, offer)
+        }
     }
 
     /** [connect] with the ECH [ech] offers (null for plain http). */
@@ -2320,8 +2394,15 @@ internal class H1Pool(
         progress?.stage = io.kuicksilver.ktor.client.ConnectStage.NameLookup // until an address is tried
         // through socks5:// (names resolved here) each address of the origin in turn while the proxy answers "network
         // unreachable" or "host unreachable" (RFC 1928 section 6, REP 3 and 4), each on a new connection to the proxy
+        // the destination the proxy is given: the origin's, or an HTTPS record endpoint's TargetName and port through a
+        // proxy that takes names (RFC 9460 section 3.2, RequestDns.tunnelTo)
+        val tunnelTarget = dns.tunnelTarget?.takeIf { proxy?.namedDestinations == true }
         val socksTargets =
-            if (proxy?.kind == ResolvedProxy.Kind.Socks5) socks5Targets(url.host, proxy.remoteDns, dns) else listOf(null)
+            if (proxy?.kind == ResolvedProxy.Kind.Socks5) {
+                socks5Targets(tunnelTarget?.first ?: url.host, proxy.remoteDns, dns)
+            } else {
+                listOf(null)
+            }
         for ((attempt, socksTarget) in socksTargets.withIndex()) {
             // every address of the host as its two families arrive, sorted by RFC 6724 and alternating (RFC 8305); this
             // module's connects on Kotlin/Native, not ktor-network's (Ktor issue KTOR-10017, security, under coordinated
@@ -2343,7 +2424,8 @@ internal class H1Pool(
             )
             val raw =
                 io.kuicksilver.ktor.network.raceAddresses(
-                    host,
+                    // a failure names the name looked up: an HTTPS record endpoint's TargetName, not the origin
+                    dns.raceHost(host),
                     dns.resolution(host, port),
                     config.network.happyEyeballsDelay ?: kotlin.time.Duration.INFINITE,
                     dns.order(),
@@ -2410,7 +2492,7 @@ internal class H1Pool(
 
                         socksTarget != null -> {
                             try {
-                                socks5Connect(rawIn, rawOut, socksTarget, url.port, proxy.credentials, "$proxy")
+                                socks5Connect(rawIn, rawOut, socksTarget, tunnelTarget?.second ?: url.port, proxy.credentials, "$proxy")
                             } catch (e: io.kuicksilver.ktor.client.ProxyException) {
                                 if ((e.replyCode != 3 && e.replyCode != 4) || attempt == socksTargets.lastIndex) throw e
                                 // the next target goes on a new connection to the proxy: this refusal is a failed setup too
@@ -2437,6 +2519,7 @@ internal class H1Pool(
                                 data.headers[HttpHeaders.ProxyAuthorization] ?: proxy.basicAuthorization,
                                 rawOut,
                                 rawIn,
+                                tunnelTarget,
                             )
                         }
                     }
@@ -2512,9 +2595,11 @@ internal class H1Pool(
                                             null
                                         }
                                     },
-                                    // what the connect timeout left after TCP, the proxy and TLS (at least 1 ms)
+                                    // what the connect timeout left after TCP, the proxy and TLS (at least 1 ms): the
+                                    // connection's, its full ct, never a capped call's remainder (the call's own wait ends
+                                    // with its budget, H2Exchange)
                                     prefaceTimeout =
-                                        (data.connectTimeoutMillis(config).milliseconds - connectStarted.elapsedNow())
+                                        (data.baseConnectTimeoutMillis(config).milliseconds - connectStarted.elapsedNow())
                                             .coerceAtLeast(1.milliseconds)
                                             .also { prefaceTimeoutForTest?.invoke(it) },
                                     // RFC 7838 section 4: one on a request stream is for this connection's origin; one on
@@ -2572,7 +2657,6 @@ internal class H1Pool(
                                 tls.echStatus == io.kuicksilver.tls.EchStatus.Accepted,
                                 tls.sessionReused,
                                 destination != null,
-                                connectTimeoutMillis = data.connectTimeoutMillis(config),
                                 tlsVersion = tls.protocolVersion,
                             ).also {
                                 @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
@@ -2625,7 +2709,7 @@ internal class H1Pool(
                             closeTransportGracefully = { closeOrderly(null, rawOut, tcp) },
                             onChange = { h2.bump(key) },
                             prefaceTimeout =
-                                (data.connectTimeoutMillis(config).milliseconds - connectStarted.elapsedNow())
+                                (data.baseConnectTimeoutMillis(config).milliseconds - connectStarted.elapsedNow())
                                     .coerceAtLeast(1.milliseconds),
                             // no ALTSVC frame is heard: nothing authenticates a cleartext server, and an http origin never
                             // learns an alternative (threat model 3.18), as its Alt-Svc fields are not
@@ -2642,7 +2726,6 @@ internal class H1Pool(
                             tcp.localAddress as? io.ktor.network.sockets.InetSocketAddress,
                             tcp.remoteAddress as? io.ktor.network.sockets.InetSocketAddress,
                             viaProxy,
-                            connectTimeoutMillis = data.connectTimeoutMillis(config),
                         )
                     } catch (e: Throwable) {
                         try {
@@ -2752,7 +2835,11 @@ internal class H1Pool(
         dns: RequestDns,
     ): List<Socks5Target> {
         val name = socketHost(host)
-        val literal = ':' in name || parseIpv4(name) != null
+        // what the engine reads as an address (a literal, or a numeric host every platform reads alike, `127.1`) goes as
+        // that address, which the proxy rules judged; a name goes to the proxy as a name
+        val literal =
+            io.kuicksilver.ktor.client
+                .literalAddressOf(name) != null
         if (!literal && remoteDns) return listOf(Socks5Target.Domain(name))
         // the families that answered, as the WebSocket keys have them (remoteHosts): a stalled family holds nothing back
         return dns
@@ -2768,13 +2855,6 @@ internal class H1Pool(
 internal fun ResolvedProxy.tunnels(data: HttpRequestData): Boolean =
     kind == ResolvedProxy.Kind.Socks5 || data.url.protocol.isSecure() ||
         data.attributes.contains(io.ktor.client.plugins.websocket.WEBSOCKETS_KEY)
-
-/** Four dotted-decimal octets 0..255, or null. */
-private fun parseIpv4(s: String): List<Int>? =
-    s.split('.').takeIf { it.size == 4 }?.map { p ->
-        p.toIntOrNull()?.takeIf { it in 0..255 && p.isNotEmpty() && p.length <= 3 }
-            ?: return null
-    }
 
 /** Milliseconds on a monotonic clock, for idle and lifetime expiry. */
 internal fun monotonicMillis(): () -> Long {

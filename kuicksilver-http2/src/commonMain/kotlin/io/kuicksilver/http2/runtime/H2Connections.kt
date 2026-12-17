@@ -263,6 +263,14 @@ public class H2ClientStream internal constructor(
     public val hasResponse: Boolean get() = s.head.isCompleted
 
     /**
+     * Tests: runs [handler] synchronously at the moment the stream is answered (interim or final response) or fails, so a
+     * test observes what a waiter woken by the answer sees at that instant, not after its own dispatch.
+     */
+    internal fun onAnsweredForTest(handler: (Throwable?) -> Unit) {
+        s.answered.invokeOnCompletion(handler)
+    }
+
+    /**
      * Sends [source] as the request content and ends the stream ([end], the default; false leaves it open for more),
      * within the server's flow-control windows; a wait for window longer than [stallMillis] (null: none) fails the stream
      * with [stallError]'s exception. Returns quietly when the server stopped the request after a complete response (RFC

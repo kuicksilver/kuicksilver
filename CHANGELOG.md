@@ -198,6 +198,65 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   the old IP as the first RTT sample of the estimator it had just started over for the new one; packets sent to an
   address before its RTT estimator starts over now give no sample (RFC 9000 section 9.4: packets sent on the old path
   "MUST NOT contribute to congestion control or RTT estimation for the new path").
+- Ktor client, HTTP/3: a `417` to `Expect: 100-continue` repeats a request with a streamed body without the
+  expectation when the stream had taken none of the body yet (RFC 9110 section 10.1.1, SHOULD), as HTTP/1.1 and HTTP/2
+  do; the body is kept for the repeat in one decision against the sender's first read, as for a `421`. A kept body whose
+  first sender does not end within the connect timeout fails the call with `RequestBodyConsumedException`. Before, every
+  streamed body's `417` was the call's answer over HTTP/3. A call cancelled while the first sender of a kept body (after
+  a `417` or a coalesced `421`) was still being waited for left the application's channel open; it is cancelled now.
+- CONNECT-UDP proxy: a `target_host` of `localhost` or a name under it is the loopback addresses, asked of no resolver
+  (RFC 6761 section 6.3), and so refused with `destination_ip_prohibited` by the default target filter. Before, the
+  system's resolver was asked, its AAAA query could leave the host, and a public answer was connected to.
+  `UdpProxyResolver.System` itself answers a localhost name `127.0.0.1` and `::1` without a lookup, so an application
+  resolver that delegates to it sends none either.
+- Ktor client: `localhost` and the names under it (`app.localhost`) are `::1` and `127.0.0.1` whatever resolver the
+  application set (`network { dns }`), asked of no resolver and of no HTTPS record source (RFC 6761 section 6.3, as curl
+  and Chromium do). Before, the proxy rules took them for loopback, but an application's resolver, DNS over HTTPS
+  included, was asked for them at connect and could answer another address.
+- Ktor client: the proxy rules (loopback, `no_proxy` ranges, the SOCKS target) read a host the way the connect path
+  does. The client has one IP literal parser, ktor-network's dotted-decimal rules for IPv4 and ASCII hex groups without
+  a sign for IPv6, and a numeric host every platform reads alike (`127.1`) is the address the request's resolution
+  answers for it, and goes to a `socks5h` proxy as that address. A host that platforms read differently (`010.0.0.1`,
+  `0x7f.1`, `4294967296`, IPv6 text that is no literal) fails every request and WebTransport session before any route,
+  through a proxy too, as it already failed directly. An IPv4-mapped host meets the IPv4 `no_proxy` entries, and
+  WinINet's `<local>` takes a dot-less number for no name. Before, a part with a leading zero counted as decimal to the
+  `no_proxy` ranges, `127.1` was not loopback to them, the SOCKS target took `+1` for a number, and an https request
+  through a proxy sent such a host on unchanged for the proxy to read its own way. A percent-encoded host
+  (`%31%32%37.0.0.1`), a host with non-ASCII characters (`１２７.0.0.1`, `bücher.test`: the engine does not convert
+  internationalised names, the URL carries the A-label) and an IPv6 zone that is not unreserved or percent-encoded
+  ASCII text (`%00` included) fail the same way: Ktor keeps such a host as written, and a proxy could decode it to
+  another host than the one the rules saw. A zone in a URL host (`[fe80::1%25en0]`, or `fe80::1%en0` as curl takes it) is a leniency for local use:
+  RFC 9844 obsoletes zones in URIs, and a zone has meaning only on this host (RFC 4007), so the socket takes it decoded
+  once and no request carries it (Host, `:authority`, `Alt-Used`); before, Host, `Alt-Used` and the CONNECT target sent
+  it as written. An IPv6 host without brackets (a URL built with `URLBuilder(host = "::1")`) goes in them there too. A zoned address goes through no proxy (HTTP CONNECT, absolute-form, SOCKS5): the proxy would take it on
+  its own link, so another node (RFC 4007 section 6); the request fails, as through CONNECT-UDP already.
+- Ktor client: one clock for every expiry and backoff of the engine. The broken-alternative marks (an HTTP/3 alternative
+  avoided after it failed while HTTP/1.1 worked), the resumption backoff after `ServerConnectionIdChanged`, the
+  HTTP_1_1_REQUIRED routes, and the TTLs of the HTTPS records, the NAT64 prefix, the proxy answers and a WPAD detection
+  that found nothing run on a boot clock, never stepped and counting sleep (Android `elapsedRealtimeNanos`, Linux
+  `CLOCK_BOOTTIME`, Apple `mach_continuous_time`, Windows `GetTickCount64`); on the JVM on `System.nanoTime`, never
+  stepped, so on a desktop that slept a backoff can only last longer, and a TTL also reads the wall clock and ends once
+  either clock has seen it pass (RFC 1035 section 3.2.1). Before, a period ended on whichever of a monotonic clock and
+  the wall clock passed it first, so a wall clock stepped forward (NTP, a user) ended it early: the alternative was
+  tried again, or the next connection resumed to the host again; the TTLs took the larger of a monotonic and the wall
+  clock's elapsed times, the HTTP_1_1_REQUIRED routes and the proxy caches a monotonic clock that stops in deep sleep on
+  Android and iOS. The three backoffs share one schedule (5 minutes doubling to 2 days); the HTTP_1_1_REQUIRED routes,
+  the proxy answers and a failed WPAD detection are now forgotten on a network change as the other backoffs are, and a
+  proxy lookup, WPAD detection or name lookup still running across the change is neither joined by later requests nor
+  kept. Every request and WebTransport session now looks at the network first (before, a TCP-only or proxied request and
+  a WebTransport session did not), and one that comes while a change is applied waits for its clears, the flush of the
+  HTTPS records on an update of the followed network with an unchanged value included; a `networkId` that throws fails no TCP-only or proxied request but is logged once per
+  5 minutes (an HTTP/3 request, a WebTransport session and, with `network { httpsRecords }`, a request that goes
+  through the origin's HTTPS records, over TCP alone included, fail on it, as HTTP/3 requests already did: the cached
+  records may belong to another network, RFC 9460 section 12); an `AltSvcStore`
+  that throws while the network is recorded sends `Auto` requests on without Alt-Svc, neither used nor
+  learned (over TCP, or through the origin's HTTPS records when they are looked up, so an ECH-reliant origin keeps
+  ECH; `ProtocolReason.AltSvcStoreFailed`, logged once per 5 minutes) until it works, while `H3Only`, `Preferred` and
+  hinted requests and WebTransport sessions, which read no Alt-Svc, go on as usual; and with the networks `http3 { migration }` follows the first request may wait up to 200 ms for
+  the first network after the engine starts, as HTTP/3 requests already did. The Alt-Svc `ma` freshness stays on the
+  wall clock, which a stored entry needs across restarts, and ktor-network's kept name lookups (on the JVM and Android
+  only: the JDK's `networkaddress.cache.ttl`, Android's 2 seconds) stay on `System.nanoTime`, as those platforms' own
+  caches do.
 - HTTP/2 and HTTP/3: `:scheme` is now compared case-insensitively (RFC 3986 section 3.1) and reaches the application in
   lowercase, so a request with `:scheme` `HTTPS` or `Http` gets the same `:authority` rules as `https` (no userinfo, an
   authority required); before, only the lowercase spelling did, and the userinfo could reach Ktor's `Host`. A `host`
@@ -585,8 +644,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   message and suppressed exceptions of a copy are as before. Ktor client: a call that fails with such a copy throws its
   own copy of it, so `kuicksilverDiagnostics` still reaches the application through the coroutines' re-creation, and
   nothing is attached to the connection's shared failure.
-- Ktor client: `localhost` and the names under it (`app.localhost`) are answered by the engine with the loopback
-  addresses, `::1` and `127.0.0.1`, and no longer asked from the system's resolver (RFC 6761 section 6.3). Android's hosts
+- Ktor client: `localhost` and the names under it (`app.localhost`; a name with an empty label, `a..localhost`, is no
+  domain name at all and fails the request on every platform, "… it has an empty label", RFC 1035 section 3.1) are answered by the engine with the loopback addresses, `::1` and `127.0.0.1`, and no longer asked from the system's resolver (RFC 6761 section 6.3). Android's hosts
   file has `localhost` for 127.0.0.1 only, so the IPv6 query the engine makes on its own (RFC 8305 section 3) went to the
   network's DNS server: a connection to `localhost` waited up to 50 ms for that answer and would have tried an address it
   named, and a refused one failed only once the answer was in, with `ConnectTimeoutException` when it took longer than
@@ -665,6 +724,140 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   that is dropped before its frames and not acknowledged, so a genuine copy that follows is still processed; it costs
   no glitch token and never closes the connection (RFC 9000 sections 9.3, 21.1.3.2 and 21.9). qlog writes it as
   `packet_dropped` "rejected" with the reason `migration_rate`.
+- Ktor client: with `network { httpsRecords }`, an https request that goes over TCP alone, in every discovery mode
+  (`http3 { enabled = false }` or the `http3 { allowed }` kill switch) now resolves the origin's HTTPS records first and
+  connects to their TCP endpoints, as RFC 9460 section 3 has it; with ECH from the records no ClientHello goes out
+  before that resolution (RFC 9848 section 5.3, MUST), and an origin whose every endpoint has `ech` is never reached
+  without it (section 5.1). Before, these requests went to the origin's addresses without asking for the records, so its
+  name went out in clear SNI. A `networkId` that throws now fails such a request, as it fails the HTTP/3 ones: the
+  cached records may belong to another network (RFC 9460 section 12).
+- Ktor client: with `network { httpsRecords }`, `Preferred`, `H3Only`, the hosts in `http3 { hints }` and WebTransport
+  sessions now resolve the origin's HTTPS records before their first ClientHello, as `Auto` does (RFC 9848 section
+  5.3, MUST, with ECH from the records). `Preferred` and the hints try the records' endpoints and then race HTTP/3 to
+  the origin; `H3Only` and WebTransport try the endpoints with `h3` over QUIC and then the origin; an origin whose
+  every endpoint has `ech` is never reached without it (section 5.1). Before, these modes asked for no records and
+  sent the origin's name in clear SNI. So `Preferred` with records that list TCP endpoints only goes over TCP to them,
+  and races HTTP/3 to the origin only once every endpoint failed. The records' resolution and the endpoints share
+  twice `connectTimeout`, each endpoint at most one, and the origin after them gets one of its own (RFC 9460 section
+  3), for a request and a WebTransport session alike: at most twice `connectTimeout` plus the origin's setups, which
+  depend on the mode (up to five times for `Auto` and `H3Only`, ten for `Preferred`, none for an SVCB-reliant origin,
+  and once for all of a WebTransport session's connections plus ten seconds each for SETTINGS and the CONNECT per try;
+  endpoint selection, Budgets).
+- Ktor client: through the origin's HTTPS records, a request that went out over HTTP/3 and lost its connection before
+  the response is sent to the next endpoint at most once per call, and only when it is idempotent with a body that can
+  be sent again (RFC 9110 section 9.2.2: "A client SHOULD NOT automatically retry a failed automatic retry"). A second
+  such failure, at a later endpoint or in HTTP/3's fallback to TCP at the origin, is the call's. Before, a GET reached
+  every endpoint and then the origin, up to 33 sends of a request each server may have processed. The repeat counts in
+  `ProtocolDiagnostics.attempts` and emits the `retry` event (`fallback` when it goes from HTTP/3 to TCP).
+- Ktor client: at a dual endpoint of the HTTPS records, a request whose HTTP/3 was refused and whose fallback to TCP
+  could not connect goes on to the next endpoint and then the origin (RFC 9460 section 3), as when the race's own TCP
+  side fails. Before, the fallback's connect failure was the call's, although the request had not been sent.
+- Ktor client: with `network { httpsRecords }`, an endpoint's attempt has one deadline for all its setups, ct or what
+  is left of the records phase: its HTTP/3 race, the fallback to TCP and the repeats on a new connection, where each
+  got a connect timeout of its own before. The resolution waits within the phase and at most the call's connect
+  timeout (`HttpTimeout`'s `connectTimeoutMillis`), not the engine's: a call with 1 s and an engine with 6 s waited
+  6 s for a lookup that never answered. An endpoint whose setup timed out with less than ct left is no longer marked
+  broken: the timeout is the budget's.
+- Ktor client: with `network { httpsRecords }` and a cached Alt-Svc alternative whose TCP side is TCP to the origin
+  (the records have no TCP endpoint), a failed alternative no longer leaves the call without the origin: TCP to the
+  origin is tried after the records phase with a connect timeout of its own (RFC 9460 section 3). Before, an HTTP/3
+  side that spent the alternative's connect timeout left its TCP side 1 ms, and the call failed with that timeout.
+- Ktor client: a WebTransport session's new main connection, after one that ended as the session joined it, gets what
+  the session's connect deadline has left instead of a full connect timeout of its own.
+- Ktor client: with `network { httpsRecords }`, an HTTP/2 endpoint that still refuses the request after the pool's
+  repeats (REFUSED_STREAM, GOAWAY above its stream) is followed by the next endpoint, as over HTTP/3; the call failed.
+- Ktor client: an endpoint's attempt counts as cut short by the records phase (and its timeout marks nothing) only when
+  it got at least 50 ms less than the connect timeout; the few ms of overhead after an endpoint that spent its full
+  connect timeout no longer keep the next endpoint's own timeout from marking it.
+- Ktor client: an HTTP/2 connection's wait for the server's preface and its health PING are bounded by the connection's
+  connect timeout, not by what a capped endpoint attempt had left: a pooled connection no longer pays for one call's cap.
+  The capped call itself still gives up when its own budget ends.
+- Ktor client: an HTTPS record lookup now runs up to 30 s whatever the engine's `connectTimeout`; each request waits for
+  it at most its own connect timeout. A request with a longer `HttpTimeout` connect timeout than the engine's lost
+  records (or, over a protected source, failed) that came within its own wait.
+- Ktor client: with `network { httpsRecords }` and no HTTPS endpoint, a 421 from a cached Alt-Svc alternative now sends
+  the request to the origin over TCP (RFC 7838 section 6); it failed with "no endpoint of the HTTPS records could be
+  reached".
+- Docs: the worst case of a call's connection setup (docs/spec/endpoint-selection.md, Budgets) counts the new connection
+  after a first-contact probe the server closed (Auto up to 6 × ct, Preferred up to 12 × ct) and the ECH-off retry after
+  a securely disabled retry (H3Only up to 6 × ct).
+- Ktor client: HTTPS records through a proxy (RFC 9460 section 3.2). Through a proxy that takes names (HTTP CONNECT,
+  plain or over TLS, `socks5h`, CONNECT-UDP) and with a `network { httpsRecords }` exchange marked private (the new `Exchange(private = true)`:
+  DNS over HTTPS or TLS to a resolver the application trusts), the origin's records are now used: the lowest SvcPriority compatible
+  with the client and the proxy, the endpoint's TargetName and port given to the proxy (the CONNECT, the SOCKS5
+  destination, the CONNECT-UDP target), no A or AAAA lookups of the engine's own, the origin after the endpoints, and an
+  `http` request upgraded to `https` (section 9.5). With any other source (the system resolver, `ProtectedSystem`, an exchange
+  that is only `secure`: DNSSEC is integrity, not privacy), or through `socks5`, no records are looked up through a
+  proxy, as before.
+- Ktor client: every connect timeout of a call names the value the call was given, its connect timeout or the budget an
+  HTTPS record endpoint's attempt was cut to, through one formatter: a name lookup, an HTTP/2 preface wait, a health
+  check, a WebTransport extra connection and a WebSocket's connect no longer name what was left as the timeout fired
+  (`connect_timeout=1 ms`), and an HTTP/2 preface miss under a cut budget names that budget.
+- Ktor client, HTTP/3: the looks of a request for a connection, when the one it found ended before the request was
+  counted on it, are one setup of the call: those after the first get what the first one's connect timeout has left.
+  Before, each look got a connect timeout of its own, and a server that ended each connection just under it made the
+  call take up to four times its connect timeout.
+- Ktor client: a connection that retried with a server's ECH retry configurations and was rejected again without any
+  (ECH securely disabled) now gets its retry with ECH off, as RFC 9849 section 6.1.6 asks; before, the request failed.
+  Retry configurations given to such a retry are still never taken.
+- Ktor client: the same holds for a 0-RTT request whose ECH rejection reached it on a connection that offered the retry
+  configurations: it goes once more with ECH off when ECH was securely disabled, and never on a third connection that
+  offers the same configurations. Before, it failed, or (when the connection's end was seen first) went again with them.
+  That holds for every request on such a connection: the connection's entry keeps what it offered, from before the
+  setup releases the requests that waited for it (RFC 9849 section 6.1.6, "SHOULD NOT accept retry_config in response
+  to a connection initiated in response to a retry_config"). Before,
+  the first request to ask took the mark away, and a second 0-RTT request on the connection took the new retry
+  configurations onto a third connection; the pool kept the marks of up to 64 ended connections, now only those of
+  connections being set up.
+- Ktor client: a WebTransport session no longer sends its CONNECT again on another connection once it may have gone
+  out (a connection that ended after its HEADERS, such as a server that crashed on it): CONNECT is not idempotent (RFC
+  9110 section 9.2.2). It still moves to another connection when the one it joined ended before the CONNECT went out;
+  HTTP/3's `webTransport` then throws `RequestNotProcessed` with `neverSent`.
+- Ktor client: a call that finds another call's HTTP/3 setup under way (the pool's connection, or a WebTransport
+  session's extra connection) never starts a second setup while that one is alive. It waits for the setup's result no
+  longer than its own connect budget and then fails as its own connect timeout, naming the ct it was given; the setup's
+  failure is its failure, not tried again. Only when the opener abandoned the setup (it was cancelled) does the call set
+  up one of its own, within what its own budget has left. Before, a joiner of a timed-out setup started a second setup
+  with a full connect timeout (a call to a dead origin took up to about 2 x ct, and the dead address got two setups),
+  a joiner of an abandoned one started it with a full ct, and a capped joiner waited until the opener's setup ended.
+- Ktor client: a call that takes the timeout of a setup it joined now gets it as its own connect timeout, naming its own
+  ct (the setup's in the cause), and a setup whose budget was capped (an HTTPS record endpoint's attempt late in its
+  phase) passes the cap on with its failure: the joiner marks the alternative broken no more than the opener would.
+  Before, the joiner's message named the other call's budget, and an uncapped joiner marked the endpoint broken.
+- Ktor client: the same rule over TCP: a request waiting for another request's HTTP/2 dial to the route (one at a time,
+  RFC 9113 section 9.1) takes that dial's failure, one that ends right as the request is refused included, a timeout as
+  its own connect timeout naming its own ct, and dials itself only when the dialer was cancelled (`cancel()`, its
+  request timeout, or the application's own `withTimeout` around the call), within what its own budget has left.
+  Before, each waiting request dialled in turn after a failed dial, so a dead address got a chain of connections.
+- Ktor client: at most one automatic repeat of a request that went out, per call, now holds in the pools too (RFC 9110
+  section 9.2.2): the HTTP/1.1 retry on a pooled connection the server closed, and an HTTP/2 HTTP_1_1_REQUIRED after the
+  request may have been processed, no longer send it a third time after HTTP/3's fallback or an endpoint's repeat.
+- Ktor client: with `network { httpsRecords }`, an endpoint whose TCP connection comes up but whose server never sends
+  its HTTP/2 preface within the endpoint's budget (RFC 9113 section 3.4) is left for the next endpoint, then the origin,
+  for an idempotent request whose body can be sent again, once per call (RFC 9110 section 9.2.2). Before, the call
+  failed with a connect timeout; a TCP connection set up as an endpoint's budget ran out met this on a loaded host.
+- Ktor client: an HTTP/2 connection that does not send its SETTINGS preface in time fails the call with the call's
+  own connect timeout in its message, not the value the connection was opened with by an earlier call.
+- Ktor client: a WebSocket through an HTTPS record's endpoint that it can reach over QUIC alone (`H3Only`, or a
+  `no-default-alpn` `alpn=h3` record in any mode) opens that endpoint's QUIC connection and goes over HTTP/3 when its
+  SETTINGS allow Extended CONNECT (RFC 9220); an endpoint whose SETTINGS do not is followed by the next one (RFC 9460
+  section 3). Before, such an endpoint was skipped unless a pooled connection already allowed Extended CONNECT, so an
+  ECH-reliant origin failed every first WebSocket without a connection attempt. When no endpoint can carry the request at
+  all, the error says so instead of "could be reached".
+- Ktor client: one failure of an HTTPS record's endpoint reached over QUIC alone no longer marks it broken on its own:
+  it is marked only once another way served the same call (the next endpoint or the origin: HTTP/3 failed where
+  another path worked), and never for a TargetName that did not resolve, a refused or unprocessed request, one
+  stream's error, a close after GOAWAY or a key that is the origin's own (RFC 7838 section 2.4; RFC 9114 sections
+  4.1.1 and 5.2). Before, that one failure blocked every `H3Only` request to an ECH-reliant origin for 5 minutes,
+  doubling up to 2 days, without a ClientHello. A marked endpoint is now tried last when the request has no other way
+  (every endpoint has `ech`; the origin over HTTP/3 is one in `H3Only`), and a pooled connection to it is used first.
+- Ktor client: a TCP connection to an HTTPS record's endpoint that fails names the endpoint's TargetName ("alt.example
+  resolved to no address"), not the origin's name, which was never looked up for it.
+- Ktor client: with `network { httpsRecords }` and HTTP/3 off (`http3 { enabled = false }` or the kill switch), an HTTPS
+  record whose every ALPN needs QUIC is ignored, as RFC 9460 section 8 has it for a record no connection can be made to:
+  it no longer makes the request SVCB-optional (an origin whose only usable endpoints have `ech` is no longer reached
+  without ECH, RFC 9848 section 5.1) nor fails a request that has no usable record (it goes to the origin, section 3),
+  and it no longer turns an `http://` request into a redirect to `https://` (section 9.5).
 
 ## [0.3.0-rc1] - 2026-12-08
 

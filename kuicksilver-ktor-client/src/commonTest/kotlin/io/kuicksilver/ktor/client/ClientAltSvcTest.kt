@@ -439,6 +439,92 @@ class ClientAltSvcTest {
         }
 
     /**
+     * The engine's cleanup waits for the network follower's clears (not cancellable, they touch the HTTP/3 sessions) before
+     * it closes the HTTP/3 connections, so no clear runs into a pool being closed. (The macosArm64 crash that showed the
+     * follower came from the order of initialization: the follower read the check's lock before its initializer ran.)
+     */
+    @Test
+    fun negative_theCleanupWaitsForTheNetworkFollowersClears() =
+        clientTest {
+            val networks = kotlinx.coroutines.flow.MutableStateFlow<Any?>("wifi")
+            val migration =
+                object : Http3ConnectionMigration {
+                    override fun start(
+                        connection: io.kuicksilver.quic.QuicConnection,
+                        scope: kotlinx.coroutines.CoroutineScope,
+                    ) = error("no HTTP/3 connection in this test")
+
+                    override val networks = networks
+                }
+            val c = testClient(Http3Discovery.Auto, engine = { http3 { this.migration = migration } })
+            val engine = c.engine as KuicksilverEngine
+            engine.followedNetworkUpdates.first { it >= 1 }
+            val entered = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+            engine.networkClearsForTest = {
+                entered.complete(Unit)
+                gate.await()
+            }
+            networks.value = "cellular"
+            kotlinx.coroutines.withTimeout(10.seconds) { entered.await() }
+            c.close()
+            assertEquals(null, kotlinx.coroutines.withTimeoutOrNull(300.milliseconds) { engine.cleanup.join() }, "waits for the clears")
+            gate.complete(Unit)
+            kotlinx.coroutines.withTimeout(10.seconds) { engine.cleanup.join() }
+        }
+
+    /**
+     * A network source that ignores cancellation (here it waits, not cancellable, after its first value) holds no client
+     * close: the cleanup waits for the follower a bounded time, warns, and goes on. Before, it waited for ever.
+     */
+    @Test
+    fun negative_aSourceThatIgnoresCancellationHoldsNoClose() =
+        clientTest {
+            val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val networks =
+                kotlinx.coroutines.flow.flow<Any?> {
+                    emit("wifi")
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { release.await() }
+                }
+            val migration =
+                object : Http3ConnectionMigration {
+                    override fun start(
+                        connection: io.kuicksilver.quic.QuicConnection,
+                        scope: kotlinx.coroutines.CoroutineScope,
+                    ) = error("no HTTP/3 connection in this test")
+
+                    override val networks = networks
+                }
+            val warned = kotlin.concurrent.atomics.AtomicReference("")
+            val log =
+                object : io.kuicksilver.quic.KuicksilverLogger {
+                    override fun isEnabled(level: io.kuicksilver.quic.LogLevel) = level >= io.kuicksilver.quic.LogLevel.Warn
+
+                    override fun log(
+                        level: io.kuicksilver.quic.LogLevel,
+                        message: String,
+                        cause: Throwable?,
+                    ) {
+                        if ("network source" in message) warned.store(message)
+                    }
+                }
+            try {
+                val c =
+                    testClient(Http3Discovery.Auto, engine = {
+                        http3 { this.migration = migration }
+                        observability { logger = log }
+                    })
+                val engine = c.engine as KuicksilverEngine
+                engine.followedNetworkUpdates.first { it >= 1 }
+                c.close()
+                kotlinx.coroutines.withTimeout(20.seconds) { engine.cleanup.join() }
+                assertTrue("did not end" in warned.load(), warned.load())
+            } finally {
+                release.complete(Unit)
+            }
+        }
+
+    /**
      * RFC 7838 section 4: "Receiving an ALTSVC frame is semantically equivalent to receiving an Alt-Svc header field." A
      * server that follows section 3 ("When using HTTP/2 ([RFC7540]), servers SHOULD instead send an ALTSVC frame") sends
      * the frame (the Kuicksilver server the field too): the client learns the alternative from the frame. Before, the frame
@@ -564,14 +650,18 @@ class ClientAltSvcTest {
         }
 
     /**
-     * Broken marks live in memory only, so they run on a monotonic clock: a step of the wall clock can neither extend nor
-     * cut a mark's backoff. Before, the engine gave them the wall clock (epoch milliseconds).
+     * Pins the wiring: the engine's broken marks read the boot clock (never stepped, sleep counted), so no wall clock step
+     * ends one early and a device asleep does not stretch it. Before 0.3.0 final the engine gave them a monotonic clock from
+     * its start plus the wall clock, ending on whichever passed first.
      */
-    @Test fun negative_brokenMarksRunOnAMonotonicClock() =
+    @Test fun negative_theEnginesBrokenMarksRunOnTheBootClock() =
         clientTest {
             testClient(Http3Discovery.Auto).use { c ->
                 val clock = (c.engine as KuicksilverEngine).brokenAltSvc.clock
-                assertTrue(clock() < 3_600_000, "a monotonic clock from the engine's start, not epoch time: ${clock()}")
+                val before = bootTimeMillis()
+                val read = clock()
+                val after = bootTimeMillis()
+                assertTrue(read in before..after, "$read in $before..$after")
             }
         }
 
@@ -629,6 +719,85 @@ class ClientAltSvcTest {
                 engine.onAltSvcFrame(good, "h3=\":443\"")
                 engine.altSvcFramesApplied.first { it >= engine.altSvcFramesReceived }
                 assertEquals(listOf(443), engine.altSvcSnapshot(good).map { it.port })
+            }
+        }
+
+    /**
+     * RFC 7838 section 5 and RFC 4007 section 6: `Alt-Used` names the alternative as uri-host [":" port], never with the
+     * origin's IPv6 zone, which means something on this node only. A cached alternative on the origin's own zoned address
+     * goes in the race with `[fe80::1]:<port>`, and the `altSvcUsed` event says the same.
+     */
+    @Test fun negative_altUsedOfAZonedOriginCarriesNoZone() =
+        clientTest {
+            val port = 9
+            val url = "https://[fe80::1%25en0]:$port/"
+            val store = InMemoryAltSvcStore()
+            store.put(AltSvcStore.originOf(io.ktor.http.Url(url)), listOf(AltSvcEntry("h3", null, port, Long.MAX_VALUE, false)))
+            val headers = kotlin.concurrent.atomics.AtomicReference<List<Pair<String, String>>?>(null)
+            val used = kotlin.concurrent.atomics.AtomicReference<String?>(null)
+            val listener =
+                object : KuicksilverEventListener() {
+                    override fun altSvcUsed(
+                        request: io.ktor.client.request.HttpRequestData,
+                        alternative: String,
+                    ) = used.store(alternative)
+                }
+            val c =
+                testClient(Http3Discovery.Auto, engine = {
+                    connectTimeout = 2.seconds
+                    http3 { altSvcStore = store }
+                    observability { eventListener = listener }
+                })
+            c.use {
+                (c.engine as KuicksilverEngine).racedHeadersForTest = { headers.store(it) }
+                runCatching { c.get(url) }
+            }
+            assertEquals(listOf("alt-used" to "[fe80::1]:$port"), headers.load(), "the Alt-Used of the race")
+            assertEquals("[fe80::1]:$port", used.load(), "the altSvcUsed event")
+        }
+
+    /**
+     * RFC 7838 section 2.2: while the store has not taken the network (its `networkId` setter throws), nothing is learned
+     * into it, neither from a response's `Alt-Svc` while the `http3 { allowed }` kill switch is off (which otherwise keeps
+     * learning) nor from an ALTSVC frame. Before, both were stored, under the old network's partition.
+     */
+    @Test fun negative_aStoreThatIsBehindLearnsNothing() =
+        clientTest {
+            val (server, port) =
+                testServer {
+                    routing {
+                        get("/") {
+                            call.response.headers.append("Alt-Svc", "h3=\":${call.request.local.localPort}\"")
+                            call.respondText("ok")
+                        }
+                    }
+                }
+            try {
+                val inner = InMemoryAltSvcStore()
+                val store =
+                    object : AltSvcStore by inner {
+                        override var networkId: String?
+                            get() = inner.networkId
+                            set(_) = error("store unavailable")
+                    }
+                val url = io.ktor.http.Url("https://127.0.0.1:$port/")
+                testClient(Http3Discovery.Auto, engine = {
+                    network { networkId = { "wifi" } }
+                    http3 {
+                        altSvcStore = store
+                        allowed = { false }
+                    }
+                }).use { c ->
+                    val engine = c.engine as KuicksilverEngine
+                    assertEquals("ok", c.get(url).bodyAsText())
+                    assertEquals(emptyList(), inner.get(AltSvcStore.originOf(url)), "learned while switched off")
+                    val framed = io.ktor.http.Url("https://framed.example/")
+                    engine.onAltSvcFrame(framed, "h3=\":443\"")
+                    engine.altSvcFramesApplied.first { it >= engine.altSvcFramesReceived }
+                    assertEquals(emptyList(), inner.get(AltSvcStore.originOf(framed)), "learned from an ALTSVC frame")
+                }
+            } finally {
+                server.stop(100, 500)
             }
         }
 

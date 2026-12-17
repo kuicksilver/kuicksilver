@@ -246,7 +246,11 @@ public fun interface UdpTargetFilter {
     }
 }
 
-/** Resolves the DNS name a client gave as `target_host` for a [UdpProxy] (RFC 9298 section 3.1). */
+/**
+ * Resolves the DNS name a client gave as `target_host` for a [UdpProxy] (RFC 9298 section 3.1). It is never asked for
+ * `localhost` or a name under it: those are the loopback addresses (RFC 6761 section 6.3), which the target filter
+ * judges as any other (refused by default).
+ */
 @ExperimentalKuicksilverApi
 public fun interface UdpProxyResolver {
     /**
@@ -258,7 +262,8 @@ public fun interface UdpProxyResolver {
     /** The platform's resolver. */
     public companion object {
         /**
-         * The operating system's resolver (`getaddrinfo`, one family at a time): every IPv4 address, then every IPv6 one. A
+         * The operating system's resolver (`getaddrinfo`, one family at a time): every IPv4 address, then every IPv6 one; a
+         * localhost name (RFC 6761 section 6.3) is answered `127.0.0.1` and `::1` without a lookup. A
          * lookup blocks a thread no deadline interrupts, so lookups run on 16 threads of their own and a seventeenth at once
          * is refused (the request gets 503); a lookup the caller gave up on keeps its thread until it returns.
          */

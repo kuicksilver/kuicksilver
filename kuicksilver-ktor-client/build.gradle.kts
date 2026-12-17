@@ -39,6 +39,13 @@ kotlin {
     }
 }
 tasks.named<Test>("jvmTest") { useJUnitPlatform() }
+// Linux and Apple share the system socket calls of the tests' IPv6 loopback check (Ipv6Loopback.posix.kt); Windows has its
+// own (mingwTest)
+kotlin.sourceSets {
+    val posixTest = create("posixTest") { dependsOn(getByName("nativeTest")) }
+    getByName("appleTest").dependsOn(posixTest)
+    getByName("linuxTest").dependsOn(posixTest)
+}
 // PublicH3VerdictsTest checks that the library still builds the messages it classifies, in the files of other modules it
 // cites (PublicH3Verdicts.kt, PublicH3VerdictsTest.kt): those files are copied into the test's resources (source-sites/<path>)
 // here, so the check runs wherever the test classes and resources are, not only in a whole checkout (the Windows JVM step

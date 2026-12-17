@@ -310,7 +310,9 @@ public suspend fun awaitWebTransportExchangeEnd(session: WebTransportSession) {
  * (redirects are not followed, section 3.2). Several sessions share the connection when both sides declared WebTransport
  * flow control (section 5.1), up to `Http3Settings.webTransportMaxSessions`; one more, or a second without flow control,
  * throws [WebTransportException.ConnectionFull] before anything is sent, and a server that refuses one more (its limit,
- * section 5.2) answers with H3_REQUEST_REJECTED, [Http3Exception.RequestNotProcessed].
+ * section 5.2) answers with H3_REQUEST_REJECTED, [Http3Exception.RequestNotProcessed]. On a connection that ended before
+ * the CONNECT went out it throws [Http3Exception.RequestNotProcessed] with `neverSent`: nothing of it was sent, so another
+ * connection may carry it; any failure after that may follow a CONNECT the server acted on.
  *
  * A caller cancelled before it has the session ends the CONNECT one of two ways (both end the session as section 6
  * allows): before the session is set up, the server sees RESET_STREAM and STOP_SENDING with H3_REQUEST_CANCELLED; once

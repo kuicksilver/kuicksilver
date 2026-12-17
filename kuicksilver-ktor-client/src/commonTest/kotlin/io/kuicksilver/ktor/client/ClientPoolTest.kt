@@ -36,7 +36,9 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -147,7 +149,7 @@ class ClientPoolTest {
             }
             assertEquals(1, accepted, "the idle HTTP/1.1 connection is reused")
             // HTTP/3
-            if (!quicServerSupported()) return@clientTest
+            if (!quicServerExpected) return@clientTest
             coroutineScope {
                 val ep = h3Origin()
                 try {
@@ -196,6 +198,380 @@ class ClientPoolTest {
                 )
             }
         }
+
+    /** Pins the wiring: the engine's resumption backoff reads the boot clock, not another one. */
+    @Test
+    fun negative_theEnginesResumptionBackoffRunsOnTheBootClock() =
+        clientTest {
+            testClient(Http3Discovery.H3Only).use { c ->
+                val backoff = (c.engine as KuicksilverEngine).h3.noResumption
+                val before = bootTimeMillis()
+                val read = backoff.clockForTest()
+                val after = bootTimeMillis()
+                assertTrue(read in before..after, "$read in $before..$after")
+            }
+        }
+
+    /**
+     * A route's HTTP_1_1_REQUIRED backoff (RFC 9113 section 7) is forgotten on a network change, as the broken alternatives
+     * and the resumption backoff are: the next network may reach a server (or a middlebox) that speaks HTTP/2. Before, the
+     * refusal outlived every change, for up to 2 days, and a request that went over TCP alone (HTTP/3 off here) never
+     * looked at the network.
+     */
+    @Test fun negative_aNetworkChangeForgetsTheHttp11RequiredRoutes() =
+        clientTest {
+            val (server, port) = testServer { routing { get("/") { call.respondText("ok") } } }
+            try {
+                val network = kotlin.concurrent.atomics.AtomicReference("wifi")
+                testClient(engine = { network { networkId = { network.load() } } }).use { c ->
+                    val url = "https://127.0.0.1:$port/"
+                    assertEquals("ok", c.get(url).bodyAsText())
+                    val refused = (c.engine as KuicksilverEngine).h1.h2Refused
+                    refused.mark("refused.test")
+                    assertEquals("ok", c.get(url).bodyAsText())
+                    assertTrue(refused.isRefused("refused.test"), "the same network keeps it")
+                    network.store("cellular")
+                    assertEquals("ok", c.get(url).bodyAsText())
+                    assertFalse(refused.isRefused("refused.test"), "the change forgot it")
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /**
+     * A TCP-only request looks at the network since 0.3.0 final; a `networkId` that throws fails none of them, as it failed
+     * none before: it is logged once (Warn) and the request goes on.
+     */
+    @Test fun negative_aThrowingNetworkIdFailsNoTcpRequest() =
+        clientTest {
+            val (server, port) = testServer { routing { get("/") { call.respondText("ok") } } }
+            try {
+                val warned = kotlin.concurrent.atomics.AtomicInt(0)
+                val log =
+                    object : io.kuicksilver.quic.KuicksilverLogger {
+                        override fun isEnabled(level: io.kuicksilver.quic.LogLevel) = level >= io.kuicksilver.quic.LogLevel.Warn
+
+                        override fun log(
+                            level: io.kuicksilver.quic.LogLevel,
+                            message: String,
+                            cause: Throwable?,
+                        ) {
+                            if ("network could not be checked" in message) warned.addAndFetch(1)
+                        }
+                    }
+                testClient(engine = {
+                    network { networkId = { error("no network") } }
+                    observability { logger = log }
+                }).use { c ->
+                    repeat(3) { assertEquals("ok", c.get("https://127.0.0.1:$port/").bodyAsText()) }
+                }
+                assertEquals(1, warned.load(), "once per 5 minutes")
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /**
+     * An [AltSvcStore] that keeps throwing while the network is recorded fails no request: `Auto` goes over TCP without
+     * Alt-Svc (none used, none learned) until the store works, with one warning; `H3Only`, `Preferred` and the hosts in
+     * `http3 { hints }`, which read no Alt-Svc, go on over HTTP/3 (before, H3Only failed, and Preferred and the hints went
+     * over TCP).
+     */
+    @Test fun negative_aStoreThatKeepsThrowingSendsAutoOverTcp() =
+        clientTest {
+            val (server, port) =
+                testServer {
+                    routing {
+                        get("/") {
+                            call.response.headers.append("Alt-Svc", "h3=\":${call.request.local.localPort}\"")
+                            call.respondText("ok")
+                        }
+                    }
+                }
+            try {
+                val inner = InMemoryAltSvcStore()
+                val store =
+                    object : AltSvcStore by inner {
+                        override var networkId: String?
+                            get() = inner.networkId
+                            set(_) = error("store unavailable")
+                    }
+                val warned = AtomicInt(0)
+                val lastWarning = kotlin.concurrent.atomics.AtomicReference("")
+                val log =
+                    object : io.kuicksilver.quic.KuicksilverLogger {
+                        override fun isEnabled(level: io.kuicksilver.quic.LogLevel) = level >= io.kuicksilver.quic.LogLevel.Warn
+
+                        override fun log(
+                            level: io.kuicksilver.quic.LogLevel,
+                            message: String,
+                            cause: Throwable?,
+                        ) {
+                            if ("Alt-Svc store" in message) {
+                                warned.addAndFetch(1)
+                                lastWarning.store(message)
+                            }
+                        }
+                    }
+                val url = "https://127.0.0.1:$port/"
+                testClient(Http3Discovery.Auto, engine = {
+                    network { networkId = { "wifi" } }
+                    http3 { altSvcStore = store }
+                    observability { logger = log }
+                }).use { c ->
+                    repeat(3) {
+                        val r = c.get(url)
+                        assertEquals("ok", r.bodyAsText())
+                        assertTrue(r.version != HttpProtocolVersion.HTTP_3_0, "${r.version}")
+                    }
+                    assertEquals(emptyList(), inner.get(AltSvcStore.originOf(io.ktor.http.Url(url))), "no Alt-Svc learned")
+                }
+                assertEquals(1, warned.load(), lastWarning.load())
+                assertTrue("without Alt-Svc (over TCP" in lastWarning.load(), lastWarning.load())
+                assertTrue(
+                    "H3Only, Preferred and hinted requests and a WebTransport session go on" in lastWarning.load(),
+                    lastWarning.load(),
+                )
+                val modes: List<Pair<Http3Discovery, KuicksilverEngineConfig.() -> Unit>> =
+                    listOf(
+                        Http3Discovery.H3Only to {},
+                        Http3Discovery.Preferred to {},
+                        Http3Discovery.Auto to { http3 { hints = setOf(HostPort("127.0.0.1", port)) } },
+                    )
+                for ((mode, more) in modes) {
+                    testClient(mode, engine = {
+                        network { networkId = { "wifi" } }
+                        http3 { altSvcStore = store }
+                        more()
+                    }).use { c ->
+                        val r = c.get(url)
+                        assertEquals("ok", r.bodyAsText())
+                        assertEquals(HttpProtocolVersion.HTTP_3_0, r.version, "$mode")
+                        assertEquals(emptyList(), inner.get(AltSvcStore.originOf(io.ktor.http.Url(url))), "no Alt-Svc learned")
+                    }
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /**
+     * An app's [AltSvcStore] that throws while the network is recorded loses no network change: the proxy answers kept on the
+     * old network are still forgotten, a later change is still seen, and the store is brought up to date once it works.
+     */
+    @Test fun negative_aThrowingAltSvcStoreLosesNoNetworkChange() =
+        clientTest {
+            val (server, port) = testServer { routing { get("/") { call.respondText("ok") } } }
+            try {
+                val network = kotlin.concurrent.atomics.AtomicReference("wifi")
+                val storeThrows = kotlin.concurrent.atomics.AtomicBoolean(true)
+                val inner = InMemoryAltSvcStore()
+                val store =
+                    object : AltSvcStore by inner {
+                        override var networkId: String?
+                            get() = inner.networkId
+                            set(value) {
+                                if (storeThrows.load()) error("store unavailable")
+                                inner.networkId = value
+                            }
+
+                        override fun clearNonPersistent() {
+                            if (storeThrows.load()) error("store unavailable")
+                            inner.clearNonPersistent()
+                        }
+                    }
+                val calls = kotlin.concurrent.atomics.AtomicInt(0)
+                testClient(engine = {
+                    network { networkId = { network.load() } }
+                    http3 { altSvcStore = store }
+                    proxies {
+                        resolver =
+                            ProxyResolver {
+                                calls.addAndFetch(1)
+                                null
+                            }
+                    }
+                }).use { c ->
+                    val url = "https://127.0.0.1:$port/"
+                    repeat(2) { assertEquals("ok", c.get(url).bodyAsText()) }
+                    assertEquals(1, calls.load())
+                    network.store("cellular")
+                    assertEquals("ok", c.get(url).bodyAsText())
+                    assertEquals(2, calls.load(), "the change is seen although the store threw")
+                    assertEquals("ok", c.get(url).bodyAsText())
+                    assertEquals(2, calls.load(), "one change, cleared once")
+                    network.store("ethernet")
+                    assertEquals("ok", c.get(url).bodyAsText())
+                    assertEquals(3, calls.load(), "a later change is seen too")
+                    storeThrows.store(false)
+                    assertEquals("ok", c.get(url).bodyAsText())
+                    assertEquals("ethernet", inner.networkId, "the store catches up once it works")
+                    assertEquals(3, calls.load())
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /**
+     * A request that comes while another applies a network change waits until that change's clears are done: once the new
+     * network is recorded, no request goes on with the old network's state (here, the proxy answer kept).
+     */
+    @Test fun negative_aRequestDuringANetworkChangeWaitsForItsClears() =
+        clientTest {
+            val (server, port) = testServer { routing { get("/") { call.respondText("ok") } } }
+            try {
+                val network = kotlin.concurrent.atomics.AtomicReference("wifi")
+                testClient(engine = {
+                    network { networkId = { network.load() } }
+                    proxies { resolver = ProxyResolver { null } }
+                }).use { c ->
+                    coroutineScope {
+                        val engine = c.engine as KuicksilverEngine
+                        val url = "https://127.0.0.1:$port/"
+                        assertEquals("ok", c.get(url).bodyAsText())
+                        val entered = CompletableDeferred<Unit>()
+                        val gate = CompletableDeferred<Unit>()
+                        engine.networkClearsForTest = {
+                            entered.complete(Unit)
+                            gate.await()
+                        }
+                        network.store("cellular")
+                        val a = async { c.get(url).bodyAsText() }
+                        withTimeout(10.seconds) { entered.await() }
+                        engine.networkClearsForTest = null
+                        val b = async { c.get(url).bodyAsText() }
+                        assertEquals(null, kotlinx.coroutines.withTimeoutOrNull(500.milliseconds) { b.await() }, "waits for the clears")
+                        gate.complete(Unit)
+                        assertEquals("ok", withTimeout(10.seconds) { a.await() })
+                        assertEquals("ok", withTimeout(10.seconds) { b.await() })
+                    }
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /** The request that saw a network change finishes its clears although it is cancelled while they run. */
+    @Test fun negative_aCancelledRequestStillFinishesTheClearsOfAChange() =
+        clientTest {
+            val (server, port) = testServer { routing { get("/") { call.respondText("ok") } } }
+            try {
+                val network = kotlin.concurrent.atomics.AtomicReference("wifi")
+                val calls = AtomicInt(0)
+                testClient(engine = {
+                    network { networkId = { network.load() } }
+                    proxies {
+                        resolver =
+                            ProxyResolver {
+                                calls.addAndFetch(1)
+                                null
+                            }
+                    }
+                }).use { c ->
+                    coroutineScope {
+                        val engine = c.engine as KuicksilverEngine
+                        val url = "https://127.0.0.1:$port/"
+                        assertEquals("ok", c.get(url).bodyAsText())
+                        assertEquals(1, calls.load())
+                        val entered = CompletableDeferred<Unit>()
+                        val gate = CompletableDeferred<Unit>()
+                        engine.networkClearsForTest = {
+                            entered.complete(Unit)
+                            gate.await() // a clear waiting for a lock another coroutine holds
+                        }
+                        network.store("cellular")
+                        val a = launch { c.get(url) }
+                        withTimeout(10.seconds) { entered.await() }
+                        a.cancel()
+                        gate.complete(Unit)
+                        withTimeout(10.seconds) { a.join() }
+                        engine.networkClearsForTest = null
+                        assertEquals("ok", c.get(url).bodyAsText())
+                        // asked again on the new network (the cancelled request may have asked once itself, after the clears)
+                        assertTrue(calls.load() >= 2, "the old network's proxy answer was cleared: ${calls.load()}")
+                    }
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /** An HTTP/3 request reads the network once: the check at its start is the one its HTTP/3 path goes on. */
+    @Test fun negative_anHttp3RequestReadsTheNetworkOnce() =
+        clientTest {
+            val reads = kotlin.concurrent.atomics.AtomicInt(0)
+            testClient(Http3Discovery.H3Only, engine = {
+                connectTimeout = kotlin.time.Duration.parse("300ms")
+                network {
+                    networkId = {
+                        reads.addAndFetch(1)
+                        "wifi"
+                    }
+                }
+            }).use { c ->
+                // nothing answers on port 9: the request fails, after its one read
+                runCatching { c.get("https://127.0.0.1:9/") }
+                assertEquals(1, reads.load())
+            }
+        }
+
+    /** The proxy answers kept are forgotten on a network change (a PAC script may answer otherwise there). */
+    @Test fun aNetworkChangeForgetsTheProxyAnswers() =
+        clientTest {
+            val (server, port) = testServer { routing { get("/") { call.respondText("ok") } } }
+            try {
+                val network = kotlin.concurrent.atomics.AtomicReference("wifi")
+                val calls = kotlin.concurrent.atomics.AtomicInt(0)
+                testClient(engine = {
+                    network { networkId = { network.load() } }
+                    proxies {
+                        resolver =
+                            ProxyResolver {
+                                calls.addAndFetch(1)
+                                null
+                            }
+                    }
+                }).use { c ->
+                    val url = "https://127.0.0.1:$port/"
+                    repeat(2) { assertEquals("ok", c.get(url).bodyAsText()) }
+                    assertEquals(1, calls.load())
+                    network.store("cellular")
+                    assertEquals("ok", c.get(url).bodyAsText())
+                    assertEquals(2, calls.load(), "asked again on the new network")
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /**
+     * Pins the wiring: the HTTP_1_1_REQUIRED routes and the client's expiries (records, NAT64, proxy answers, WPAD
+     * failures: [ExpiryClock]'s default) read the boot clock.
+     */
+    @Test
+    fun negative_theEnginesRefusedRoutesAndExpiriesRunOnTheBootClock() =
+        clientTest {
+            testClient().use { c ->
+                val refused = (c.engine as KuicksilverEngine).h1.h2Refused.clockForTest
+                for (read in listOf(refused, { ExpiryClock().readForTest() })) {
+                    val before = bootTimeMillis()
+                    val r = read()
+                    val after = bootTimeMillis()
+                    assertTrue(r in before..after, "$r in $before..$after")
+                }
+            }
+        }
+
+    /** The one backoff schedule: 5 minutes, doubling at each new mark, 2 days at most. */
+    @Test fun theBackoffScheduleDoublesToTwoDays() {
+        assertEquals(listOf(5L, 10, 20, 40, 80), (0..4).map { BackoffSchedule.periodMillis(it) / 60_000 })
+        assertEquals(5 * 60_000L shl 9, BackoffSchedule.periodMillis(9))
+        assertEquals(BackoffSchedule.MAX_MILLIS, BackoffSchedule.periodMillis(10))
+        assertEquals(BackoffSchedule.MAX_MILLIS, BackoffSchedule.periodMillis(Int.MAX_VALUE))
+        assertEquals(2 * 86_400_000L, BackoffSchedule.MAX_MILLIS)
+    }
 
     @Test fun perRouteLimitHoldsAndEveryRequestCompletes() =
         clientTest {

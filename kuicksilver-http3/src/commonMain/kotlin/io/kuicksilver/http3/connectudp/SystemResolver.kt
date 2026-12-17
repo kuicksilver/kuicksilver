@@ -49,11 +49,17 @@ internal object SystemResolver {
     /** [host]'s addresses. */
     suspend fun resolve(host: String): List<ByteArray> = resolveFor(host, null)
 
+    /** The loopback addresses a localhost name stands for (RFC 6761 section 6.3), IPv4 first. */
+    fun localhostAnswer(): List<ByteArray> = listOf(byteArrayOf(127, 0, 0, 1), ByteArray(15) + 1)
+
     /** [host]'s addresses; [owner], when given, counts the client's lookups up to [MAX_PER_CLIENT] until each returns. */
     suspend fun resolveFor(
         host: String,
         owner: AtomicInt?,
     ): List<ByteArray> {
+        // RFC 6761 section 6.3: resolution APIs "SHOULD recognize localhost names as special and SHOULD always return the IP
+        // loopback address", sending no query: answered here, so no caller of the public System resolver sends one
+        if (isLocalhostName(host)) return localhostAnswer()
         if (owner != null && owner.incrementAndFetch() > MAX_PER_CLIENT) {
             owner.decrementAndFetch()
             throw ResolverBusyException()

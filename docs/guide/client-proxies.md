@@ -102,7 +102,9 @@ allocates without end is stopped only by the time limit (its thread is given up,
 
 `ProxyResolvers.Environment` reads the variables as curl does: `https_proxy`/`HTTPS_PROXY` for `https` and `wss`,
 `http_proxy` (lower case only) for `http` and `ws`, then `all_proxy`/`ALL_PROXY`; `no_proxy`/`NO_PROXY` exempts `*`,
-names with their subdomains (`example.com` covers `a.example.com`, not `badexample.com`), IP addresses and CIDR ranges;
+names with their subdomains (`example.com` covers `a.example.com`, not `badexample.com`), IP addresses and CIDR ranges
+(a host is matched as the address the client connects to: `127.1` is 127.0.0.1, and a numeric host with a leading-zero
+part such as `010.0.0.1`, which platforms read differently, is no address to the rules and is refused before any connection);
 an entry with a port (`example.com:8080`, `[2001:db8::1]:443`) exempts that port only, as Go does. On Windows
 environment names are case-insensitive, so there an `HTTP_PROXY` variable is read as `http_proxy` (curl has the same
 caveat).
@@ -114,6 +116,10 @@ credentials. `ProxyResolvers.None` connects directly, as 0.2 did without
 
 A proxy the engine cannot use (`socks4://`, an unknown type) fails the request with `UnsupportedOperationException`: it
 is never bypassed.
+
+An IPv6 address with a zone (`https://[fe80::1%25en0]/`) goes through no proxy: a zone means something on this host
+only (RFC 4007 section 6), and the proxy would take the address on its own link, another node. Such a request fails with
+an `IOException` instead of being sent; exempt the address from the proxy to reach it directly.
 
 How a proxy is used. An HTTP proxy gets `CONNECT` tunnels for `https` and for WebSockets, `ws://` included (RFC 6455
 section 4.1, as browsers), and absolute-form requests for plain `http`; a SOCKS proxy is SOCKS5 (RFC 1928, CONNECT only;

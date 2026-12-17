@@ -222,7 +222,9 @@ public class ProtocolDiagnostics internal constructor() {
      * server did not process — GOAWAY, H3_REQUEST_REJECTED — or that this client's own `closeHttp3Connections()` stopped
      * before it went out, each repeated on a new connection; a 0-RTT request on a connection whose Encrypted Client Hello
      * the server rejected, sent again on the retry connection; a stale pooled HTTP/1.1 connection; a 417 to
-     * `Expect: 100-continue`), plus one for the fallback to HTTP/1.1 when HTTP/3 had tried the request (not when the HTTP/3
+     * `Expect: 100-continue`; an idempotent request that went out to an endpoint of the HTTPS records over HTTP/3 and
+     * failed before its response, sent to the next endpoint, at most once per call), plus one for the fallback to HTTP/1.1
+     * when HTTP/3 had tried the request (not when the HTTP/3
      * connection could not be set up or its handshake failed: then HTTP/1.1 is the first attempt). Repeats inside the
      * HTTP/3 layer on the same connection — a 0-RTT request sent again after its early data was rejected, or after a
      * 425 Too Early — are not counted.
@@ -351,7 +353,7 @@ private fun Char.isLogSafe(): Boolean = this in 'a'..'z' || this in 'A'..'Z' || 
  * |---|---|---|
  * | [NotSecure] | an `http://` or `ws://` URL | HTTP/3 needs `https` (RFC 9114 section 3.1) |
  * | [Proxy] | a proxy applies to the request (HTTP/1.1 or HTTP/2 through it) | `proxy`, `proxies { resolver }`; `ProxyResolvers.None` connects directly |
- * | [Configuration] | `http3 { enabled = false }` | the configuration |
+ * | [Configuration] | `http3 { enabled = false }`, or the application's `AltSvcStore` threw while the network was recorded ([ProtocolReason.AltSvcStoreFailed]) | the configuration; the store |
  * | [Http3Disabled] | `http3 { allowed }` said false | your remote configuration |
  * | [NoAlternative] | `Auto` and the origin announced no `Alt-Svc` (yet) | the server's `Alt-Svc` header |
  * | [MisdirectedRequest] | the alternative answered 421 and was dropped; the origin served the request over HTTP/1.1 | the alternative's certificate and virtual hosts |
@@ -382,7 +384,10 @@ public enum class FallbackReason {
     /** A proxy applies to the request: through it only TCP (HTTP/1.1, or HTTP/2 inside the tunnel). */
     Proxy,
 
-    /** `http3 { enabled = false }`. */
+    /**
+     * `http3 { enabled = false }`, or the application's `AltSvcStore` threw while the network was recorded and Alt-Svc is
+     * not used until it works ([ProtocolReason.AltSvcStoreFailed] tells the two apart).
+     */
     Configuration,
 
     /** `http3 { allowed }` returned false for this request. */
@@ -454,7 +459,7 @@ public enum class FallbackReason {
     /**
      * The HTTP/3 connection stalled under the request (`http3 { stall { enabled } }`): probe timeouts in a row went unanswered
      * and nothing came back from the server (or, on a 0-RTT connection, nothing at all), as on a network that cuts UDP
-     * flows. The connection was drained, the alternative marked broken (RFC 7838 section 2.4), and the request, which could
+     * flows. The connection was drained, the alternative marked broken (the engine's mark rule, docs/spec/endpoint-selection.md), and the request, which could
      * be repeated (RFC 9110 section 9.2.2), went over TCP; one that could not failed with `QuicStalledException`. Since 0.3.0.
      */
     QuicStalled,

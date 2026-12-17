@@ -29,8 +29,14 @@ import io.kuicksilver.http3.http3Request
  * made closes with its last session. [protocols] are offered in `WT-Available-Protocols`; [headers] go with the CONNECT
  * (an `origin`, for a server that checks it).
  *
- * The engine's `connectTimeout` bounds the connection setup ([io.ktor.client.network.sockets.ConnectTimeoutException]); then
- * the server's SETTINGS and its answer to the CONNECT are waited for up to ten seconds each. A server without
+ * The engine's `connectTimeout` bounds the connection's setup ([io.ktor.client.network.sockets.ConnectTimeoutException]);
+ * then the server's SETTINGS and its answer to the CONNECT are waited for up to ten seconds each. With
+ * `network { httpsRecords }` the origin's HTTPS records are resolved first (RFC 9848 section 5.3: no ClientHello before
+ * that): the resolution and the endpoints' connections share twice `connectTimeout`, each endpoint at most one, and the
+ * origin, tried after them, gets one of its own (RFC 9460 section 3). So a setup takes at most twice `connectTimeout`,
+ * then one for the origin's connections, then twenty seconds for each connection the session tries (one, plus up to
+ * two after a refusal the server did not process and two after a connection that ended as the session joined it);
+ * when every endpoint has `ech` there is no origin. A server without
  * WebTransport fails with [io.kuicksilver.http3.Http3Exception.Settings], a refusal with
  * [io.kuicksilver.http3.Http3Exception.ConnectRejected] (a 429 too: the server's own rate limit, section 5.2, is the
  * application's to handle); there is no fallback to HTTP/1.1 or HTTP/2, which carry no WebTransport here. When the
@@ -42,8 +48,12 @@ import io.kuicksilver.http3.http3Request
  * `http3 { webTransport { proxyPolicy } }` asks to connect directly. At most `http3 { webTransport { maxSessions } }`
  * (64) sessions are open at once on the client; one more fails at once with IllegalStateException.
  *
- * The connection goes straight to the URL's host and port: Alt-Svc is not consulted, and the CONNECT never goes in
- * 0-RTT. The resolved addresses are tried in order within the connect timeout. Closing the client ends the sessions
+ * The connection goes to the endpoints of the origin's HTTPS records first, when `network { httpsRecords }` looks them
+ * up (those whose ALPN set has `h3`, in priority order, the next when one cannot be connected to; TLS, `:authority` and
+ * the certificate check still name the origin, RFC 9460 section 9.1), then to the URL's host and port, unless every
+ * endpoint has `ech` (RFC 9848 section 5.1); without records straight to the URL's host and port. Alt-Svc is not
+ * consulted, and the CONNECT never goes in 0-RTT. The resolved addresses of each are tried in order within its connect
+ * timeout. Closing the client ends the sessions
  * still open with their connections, without a close capsule; `HttpClient.closeHttp3Connections()` sends each open
  * session WT_DRAIN_SESSION and its connection a GOAWAY, asking the server to wind it down. A session still being set up
  * when it runs is drained as soon as it opens, or, when its CONNECT had not gone out yet, the call fails with
@@ -65,6 +75,15 @@ public suspend fun HttpClient.webTransport(
     }
     // the kill switch, as for H3Only requests: WebTransport has no TCP fallback, so it fails before any connection
     if (!engine.http3Allowed()) throw UnsupportedOperationException("WebTransport needs HTTP/3, which http3 { allowed } turns off")
+    // as every request's route: a host platforms read differently goes nowhere, and the network is looked at first (a
+    // throwing networkId fails the session, as it fails an HTTP/3 request; a throwing AltSvcStore does not: the session
+    // reads no Alt-Svc); a session HTTP/3 is off for never reads the network
+    requireOneReading(url.host)
+    try {
+        engine.checkNetwork()
+    } catch (_: AltSvcStoreBehindException) {
+        // the engine's own state took the network; only the store is behind, which the session does not use
+    }
     val policy = engine.config.http3.webTransport.proxyPolicy
     val viaConnectUdp =
         engine.config.proxies.connectUdp
@@ -86,10 +105,10 @@ public suspend fun HttpClient.webTransport(
                 "to connect directly",
         )
     }
-    val host = if (':' in url.host && !url.host.startsWith("[")) "[${url.host}]" else url.host // an IPv6 literal
-    val authority = if (url.port == URLProtocol.HTTPS.defaultPort) host else "$host:${url.port}"
+    val authority = url.wireAuthority() // an IPv6 literal in brackets, without its zone (wireHost)
     val request = http3Request("CONNECT", authority, url.fullPath.ifEmpty { "/" }) { this.headers = headers }
-    return engine.h3.webTransport(url, request, protocols, engine.config.connectTimeout.inWholeMilliseconds)
+    // through the origin's HTTPS records when they are looked up, as a request (RFC 9848 section 5.3)
+    return engine.webTransportSession(url, request, protocols)
 }
 
 /**

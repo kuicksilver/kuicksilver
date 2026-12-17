@@ -79,7 +79,7 @@ class ClientSocketTimeoutTest {
     /** The protocols a scenario runs over: HTTP/1.1, HTTP/2, and HTTP/3 where a QUIC server can run. */
     private enum class Proto { H1, H2, H3 }
 
-    private suspend fun protos(): List<Proto> = listOf(Proto.H1, Proto.H2) + if (quicServerSupported()) listOf(Proto.H3) else emptyList()
+    private suspend fun protos(): List<Proto> = listOf(Proto.H1, Proto.H2) + if (quicServerExpected) listOf(Proto.H3) else emptyList()
 
     private suspend fun server(
         proto: Proto,

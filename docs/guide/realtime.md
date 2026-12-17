@@ -343,14 +343,20 @@ every session on it ends with its reason. The engine's `tls { }` and `http3 { qu
 receive limits of `http3 { settings { webTransport { initialMaxStreamsBidi, initialMaxStreamsUni, initialMaxData } } }`
 are the client's to set (`enabled` and `maxSessions` there are derived from `http3 { webTransport { } }`), with WebTransport,
 Extended CONNECT and `reset_stream_at` turned on for a WebTransport-capable connection;
-`connectTimeout` bounds the setup, then the server's SETTINGS and its answer to the CONNECT get ten seconds each.
+`connectTimeout` bounds the connection's setup, then the server's SETTINGS and its answer to the CONNECT get ten seconds
+each (with `network { httpsRecords }` the records' resolution and the endpoints' connections share twice `connectTimeout`,
+each endpoint at most one, and the origin, tried after them, gets one of its own: at most 2 × `connectTimeout`, then
+one for the origin and 10 s each for its SETTINGS and the CONNECT's answer, per connection the session tries;
+[endpoint selection](../spec/endpoint-selection.md#budgets) has the worst case of each mode).
 There is no fallback: a server without WebTransport fails with `Http3Exception.Settings`. Refused with
 `UnsupportedOperationException`: `http3 { enabled = false }`, and a proxy that applies to the URL — WebTransport runs
 over UDP, which an HTTP proxy does not carry — unless the host is exempt from the proxy or
 `http3 { webTransport { proxyPolicy } }` (`WebTransportProxyPolicy.Refuse` by default) asks to connect directly. At most
-`http3 { webTransport { maxSessions } }` (64) sessions are open at once on the client; one more fails at once with `IllegalStateException`, nothing waits. The
-session goes straight to the URL's host and port: Alt-Svc is not consulted and the CONNECT never goes in 0-RTT; the resolved addresses are tried
-in order within `connectTimeout`, so one whose handshake fails or stalls gives way to the next. Closing the client ends
+`http3 { webTransport { maxSessions } }` (64) sessions are open at once on the client; one more fails at once with `IllegalStateException`, nothing waits. With
+`network { httpsRecords }` the session goes to the endpoints of the origin's HTTPS records that offer `h3` first (TLS,
+`:authority` and the certificate check still name the origin), then to the URL's host and port unless every endpoint
+has `ech`; without records straight to the URL's host and port. Alt-Svc is not consulted and the CONNECT never goes in
+0-RTT; the resolved addresses of each are tried in order within `connectTimeout`, so one whose handshake fails or stalls gives way to the next. Closing the client ends
 the sessions still open with their connections, without a close capsule, and a call after `close()` fails with
 `IllegalStateException`. Only the Kuicksilver engine supports it.
 

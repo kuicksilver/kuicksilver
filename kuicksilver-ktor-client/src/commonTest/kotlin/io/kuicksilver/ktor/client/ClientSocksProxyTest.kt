@@ -33,6 +33,7 @@ import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writeStringUtf8
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
+import io.kuicksilver.ktor.client.dns.SvcbRecord
 import io.kuicksilver.ktor.network.bindTcp
 import io.kuicksilver.ktor.network.connectTcp
 import io.kuicksilver.native.KslLoader
@@ -92,6 +93,7 @@ class ClientSocksProxyTest {
         val credentials = CompletableDeferred<Pair<String, String>?>()
         val atyp = CompletableDeferred<Int>()
         val destination = CompletableDeferred<ByteArray>()
+        val port = CompletableDeferred<Int>()
     }
 
     /**
@@ -139,7 +141,8 @@ class ClientSocksProxyTest {
                                     else -> ByteArray(input.readByte().toInt() and 0xff)
                                 }.also { input.readFully(it) }
                             seen.destination.complete(dest)
-                            input.readFully(ByteArray(2))
+                            val p = ByteArray(2).also { input.readFully(it) }
+                            seen.port.complete(((p[0].toInt() and 0xff) shl 8) or (p[1].toInt() and 0xff))
                             if (reply != 0) {
                                 output.writeFully(byteArrayOf(5, reply.toByte(), 0, 1, 0, 0, 0, 0, 0, 0))
                                 return@launch
@@ -223,6 +226,169 @@ class ClientSocksProxyTest {
                             assertEquals(1, seen.atyp.await())
                             assertContentEquals(byteArrayOf(127, 0, 0, 1), seen.destination.await())
                         }
+                    }
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /**
+     * RFC 9460 section 3.2 through SOCKS (rv-plat14 MINOR-4). A `socks5h` proxy takes names (named destinations): with
+     * records from a private resolver it gets the final TargetName and port, an endpoint `ep.test:8443` whose name and
+     * port differ from the origin's, as ATYP 3 (the proxy here relays to the origin's server whatever it is given). A
+     * `socks5` proxy gets addresses this engine resolved, so SVCB is disabled: no records asked for, and the origin's
+     * address and port.
+     */
+    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+    @Test
+    fun negative_socks5hGetsTheEndpointsNameAndPortAndSocks5AsksForNoRecords() =
+        clientTest {
+            val (server, port) = testServer { routing { get("/") { call.respondText("through") } } }
+            try {
+                for (remoteDns in listOf(true, false)) {
+                    socksProxy(port) { proxyPort, seen ->
+                        val queries = kotlin.concurrent.atomics.AtomicInt(0)
+                        testClient(engine = {
+                            network {
+                                dns = Dns { listOf(IpAddress.parse("127.0.0.1")) }
+                                httpsRecords =
+                                    HttpsRecordsForTest(private = true) { name ->
+                                        queries.addAndFetch(1)
+                                        listOf(
+                                            SvcbRecord(1, "ep.test", listOf("h2"), false, 8443, emptyList(), emptyList(), 300, name, null),
+                                        )
+                                    }
+                            }
+                            proxies { resolver = ProxyResolver { ResolvedProxy.socks5("proxy.test", proxyPort, remoteDns = remoteDns) } }
+                        }).use { c ->
+                            assertEquals("through", c.get("https://server.test:$port/").bodyAsText())
+                        }
+                        if (remoteDns) {
+                            assertTrue(queries.load() > 0, "socks5h: the records are asked for")
+                            assertEquals(3, seen.atyp.await())
+                            assertEquals("ep.test", seen.destination.await().decodeToString(), "the final TargetName")
+                            assertEquals(8443, seen.port.await(), "the final port, the endpoint's")
+                        } else {
+                            assertEquals(0, queries.load(), "socks5: SVCB disabled, no records asked for")
+                            assertEquals(1, seen.atyp.await())
+                            assertContentEquals(byteArrayOf(127, 0, 0, 1), seen.destination.await())
+                            assertEquals(port, seen.port.await(), "the origin's port")
+                        }
+                    }
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /**
+     * RFC 9460 section 3.2 (rv-plat15 MINOR-3): the system resolver is never private, even when [HttpsRecordSource.ProtectedSystem]
+     * says its answers are protected; through a `socks5h` proxy SVCB stays disabled. The check of protection, read once
+     * per records phase, is never read (it throws an Error, which no lookup is made after), and the proxy gets the
+     * origin's name and port.
+     */
+    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class, io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+    @Test
+    fun negative_aProtectedSystemResolverIsNotPrivateThroughSocks5h() =
+        clientTest {
+            val (server, port) = testServer { routing { get("/") { call.respondText("through") } } }
+            try {
+                socksProxy(port) { proxyPort, seen ->
+                    val reads = kotlin.concurrent.atomics.AtomicInt(0)
+                    testClient(engine = {
+                        network {
+                            dns = Dns { listOf(IpAddress.parse("127.0.0.1")) }
+                            httpsRecords =
+                                HttpsRecordSource.ProtectedSystem {
+                                    reads.addAndFetch(1)
+                                    throw AssertionError("the records phase ran through the proxy")
+                                }
+                        }
+                        proxies { resolver = ProxyResolver { ResolvedProxy.socks5("proxy.test", proxyPort, remoteDns = true) } }
+                    }).use { c ->
+                        assertEquals("through", c.get("https://server.test:$port/").bodyAsText())
+                    }
+                    assertEquals(0, reads.load(), "no records phase through the proxy")
+                    assertEquals(3, seen.atyp.await())
+                    assertEquals("server.test", seen.destination.await().decodeToString(), "the origin's name")
+                    assertEquals(port, seen.port.await(), "the origin's port")
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /**
+     * The SOCKS target takes the connect path's IP literals: a host that is none of them (`+1.2.3.4`, whose `+1` a
+     * number parser would take) goes to a `socks5h` proxy as the name it is (ATYP 3), as any other name does. Before, the
+     * target read `+1` as 1 and resolved the host here instead. A numeric host that platforms read differently (`010`,
+     * octal to inet_aton) is refused here over plain http by the cleartext policy; for every scheme see
+     * [negative_aHostPlatformsReadDifferentlyIsNotSentThroughSocks5h].
+     */
+    @Test fun negative_theSocksTargetTakesTheConnectPathsLiterals() =
+        clientTest {
+            val (server, port) = testServer(plain = true) { routing { get("/") { call.respondText("through") } } }
+            try {
+                socksProxy(port) { proxyPort, seen ->
+                    val asked = ArrayList<String>()
+                    val lock = kotlinx.coroutines.sync.Mutex()
+                    val dns =
+                        Dns { name ->
+                            lock.withLock { asked += name }
+                            listOf(IpAddress.parse("127.0.0.1"))
+                        }
+                    testClient(engine = {
+                        network { this.dns = dns }
+                        proxies { resolver = ProxyResolver { ResolvedProxy.socks5("proxy.test", proxyPort, remoteDns = true) } }
+                    }).use { c ->
+                        val e = kotlin.test.assertFailsWith<kotlinx.io.IOException> { c.get("http://010.0.0.1:$port/") }
+                        assertTrue("every platform reads alike" in e.message.orEmpty(), "$e")
+                        assertEquals("through", c.get("http://+1.2.3.4:$port/").bodyAsText())
+                    }
+                    assertEquals(listOf("proxy.test"), lock.withLock { asked.toList() })
+                    assertEquals(3, seen.atyp.await())
+                    assertEquals("+1.2.3.4", seen.destination.await().decodeToString())
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /**
+     * Through `socks5h` too, a numeric host that platforms read differently is refused before any proxy is asked: the
+     * proxy sees no connection at all. Before, an https request sent `0x7f.1` to it as a name (ATYP 3).
+     */
+    @Test fun negative_aHostPlatformsReadDifferentlyIsNotSentThroughSocks5h() =
+        clientTest {
+            socksProxy(1) { proxyPort, seen ->
+                testClient(engine = {
+                    proxies { resolver = ProxyResolver { ResolvedProxy.socks5("127.0.0.1", proxyPort, remoteDns = true) } }
+                }).use { c ->
+                    val e = kotlin.test.assertFailsWith<kotlinx.io.IOException> { c.get("https://0x7f.1/") }
+                    assertTrue("every platform reads alike" in e.message.orEmpty(), "$e")
+                }
+                assertTrue(!seen.methods.isCompleted, "the proxy saw no connection")
+            }
+        }
+
+    /**
+     * A numeric host every platform reads alike (`127.1`, `2130706433`) goes to a `socks5h` proxy as the address the
+     * engine reads it as (ATYP 1), as a dotted quad does: the address the proxy rules judged. Before, it went as a name.
+     */
+    @Test fun negative_aNumericHostGoesToSocks5hAsItsAddress() =
+        clientTest {
+            val (server, port) = testServer(plain = true) { routing { get("/") { call.respondText("through") } } }
+            try {
+                for (host in listOf("127.1", "2130706433")) {
+                    socksProxy(port) { proxyPort, seen ->
+                        testClient(engine = {
+                            proxies { resolver = ProxyResolver { ResolvedProxy.socks5("127.0.0.1", proxyPort, remoteDns = true) } }
+                        }).use { c ->
+                            assertEquals("through", c.get("http://$host:$port/").bodyAsText())
+                        }
+                        assertEquals(1, seen.atyp.await(), host)
+                        assertContentEquals(byteArrayOf(127, 0, 0, 1), seen.destination.await(), host)
                     }
                 }
             } finally {

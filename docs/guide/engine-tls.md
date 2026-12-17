@@ -464,7 +464,7 @@ the network names only the configuration's `public_name`, and the origin's name 
 configuration comes from, for each connection:
 
 1. the `ech` parameter of the HTTPS record whose endpoint the connection goes to (RFC 9848), when `network { httpsRecords }`
-   looks records up (`Http3Discovery.Auto`) and `tls { ech { fromHttpsRecords } }` is on (the default; it does nothing
+   looks records up (in every discovery mode, and for WebTransport sessions) and `tls { ech { fromHttpsRecords } }` is on (the default; it does nothing
    while `httpsRecords` is `Off`, the default);
 2. else `tls { ech { configLists } }` for the request's host, given out of band (keys compared as host names: case, a trailing dot
    and IPv6 brackets do not matter, and two keys for one host fail the engine's creation);
@@ -506,7 +506,8 @@ val client =
   earlier (a rejection is no first contact). Such a connection only triggers the retry, which is held to the pins. No client
   certificate is sent on a rejected connection.
 - **Proxies.** Through an HTTP CONNECT or SOCKS5 proxy the TLS session inside the tunnel is the origin's, with
-  `tls { ech { configLists } }` or GREASE (HTTPS records are not looked up through a proxy, RFC 9460 section 3.2); the same holds
+  `tls { ech { configLists } }`, the `ech` of the HTTPS records where they are looked up through it (a proxy that takes
+  names with a private resolver, `Exchange(private = true)`, RFC 9460 section 3.2), or GREASE; the same holds
   for the HTTP/3 connection inside a CONNECT-UDP tunnel, whose retry after a rejection goes through the same tunnel. The
   proxy learns the origin's name from the CONNECT line or the CONNECT-UDP target. The hop to an `http://` proxy is plain
   TCP; the TLS (or QUIC) hop to an `https://` or CONNECT-UDP proxy has a ClientHello of its own, which never offers the

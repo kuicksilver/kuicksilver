@@ -1,6 +1,10 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
-@file:OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class, io.kuicksilver.annotations.InternalKuicksilverApi::class)
+@file:OptIn(
+    io.kuicksilver.annotations.ExperimentalKuicksilverApi::class,
+    io.kuicksilver.annotations.InternalKuicksilverApi::class,
+    kotlin.concurrent.atomics.ExperimentalAtomicApi::class,
+)
 
 package io.kuicksilver.ktor.client
 
@@ -96,6 +100,88 @@ class ClientDnsTest {
 
         fun drain(): List<String> = generateSequence { seen.tryReceive().getOrNull() }.toList()
     }
+
+    /**
+     * RFC 6761 section 6.3: `localhost` and the names under it are the loopback addresses whatever resolver the application
+     * set, asked of no resolver (no DNS events either) and of no HTTPS record source, as curl (7.85) and Chromium do.
+     */
+    @Test fun negative_localhostNamesAreLoopbackWhateverTheResolver() =
+        clientTest {
+            val (server, port) = testServer { routing { get("/") { call.respondText("ok") } } }
+            try {
+                val events = DnsEvents()
+                var exchanges = 0
+                testClient(engine = {
+                    network {
+                        dns = Dns { host -> throw IOException("asked for $host") }
+                        httpsRecords =
+                            HttpsRecordsForTest {
+                                exchanges++
+                                null
+                            }
+                    }
+                    observability { eventListener = events }
+                }).use { c ->
+                    for (host in listOf("localhost", "app.localhost", "A.LocalHost.")) {
+                        // the test server's certificate names no localhost name: a failed verification is a connection
+                        // that reached it, at the loopback address
+                        val e = assertFailsWith<TlsException>(host) { c.get("https://$host:$port/") }
+                        assertTrue("certificate's names do not include the server name" in e.message.orEmpty(), "$host: $e")
+                    }
+                    assertEquals(emptyList(), events.drain(), "no lookup")
+                    assertEquals(0, exchanges, "no HTTPS record query")
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /**
+     * No HTTPS record lookup is made for a localhost name (RFC 6761 section 6.3), neither for the upgrade of an `http`
+     * request (RFC 9460 section 9.5) nor on the `Auto` HTTP/3 path; nothing listens on port 9, the requests fail.
+     */
+    @Test fun negative_noHttpsRecordLookupForALocalhostName() =
+        clientTest {
+            for (discovery in listOf(Http3Discovery.Auto, Http3Discovery.Preferred)) {
+                val lookups = kotlin.concurrent.atomics.AtomicInt(0)
+                testClient(discovery, engine = {
+                    connectTimeout = 300.milliseconds
+                    network {
+                        httpsRecords =
+                            HttpsRecordsForTest {
+                                lookups.addAndFetch(1)
+                                emptyList()
+                            }
+                    }
+                }).use { c ->
+                    for (url in listOf(
+                        "http://localhost:9/",
+                        "http://app.localhost:9/",
+                        "https://localhost:9/",
+                        "https://app.localhost:9/",
+                    )) {
+                        runCatching { c.get(url) }
+                    }
+                }
+                assertEquals(0, lookups.load(), "$discovery: an HTTPS record lookup for a localhost name")
+            }
+        }
+
+    /** A resolution of one request answers localhost names itself: the application's resolver is never asked. */
+    @Test fun negative_aRequestsResolutionAnswersLocalhostNamesItself() =
+        runBlocking<Unit> {
+            val dns = RequestDns(Nat64.offForTest(), resolveFamily = { name, _ -> throw IOException("asked for $name") })
+            val v4 =
+                io.kuicksilver.ktor.network
+                    .TcpAddress(byteArrayOf(127, 0, 0, 1), 80)
+            for (host in listOf("localhost", "x.localhost", "localhost.")) {
+                assertEquals(listOf(v4), dns.resolution(host, 80).addresses(false), host)
+                assertTrue(dns.lookup(host, 80).contains(v4), host)
+                assertTrue(dns.answered(host, 80).contains(v4), host)
+            }
+            // only the last label makes a localhost name
+            assertFailsWith<IOException> { dns.resolution("localhost.test", 80).addresses(false) }
+        }
 
     /**
      * As OkHttp's `dnsStart` and `dnsEnd`: one pair per lookup the engine makes, the end with what it connects to (after the
@@ -350,7 +436,7 @@ class ClientDnsTest {
             }
             try {
                 val modes =
-                    if (quicServerSupported()) {
+                    if (quicServerExpected) {
                         listOf(
                             null,
                             Http3Discovery.H3Only,
@@ -380,7 +466,7 @@ class ClientDnsTest {
             val (server, port) = testServer { routing { get("/") { call.respondText("reached") } } }
             try {
                 val modes =
-                    if (quicServerSupported()) {
+                    if (quicServerExpected) {
                         listOf(
                             null,
                             Http3Discovery.H3Only,

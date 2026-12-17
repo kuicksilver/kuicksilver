@@ -36,7 +36,12 @@ public enum class Http3Discovery {
     /** TCP first (HTTP/2 or HTTP/1.1); HTTP/3 once the origin advertised it with `Alt-Svc` (RFC 7838). The default. */
     Auto,
 
-    /** HTTP/3 by prior knowledge, falling back to TCP (like `curl --http3`). */
+    /**
+     * HTTP/3 by prior knowledge, falling back to TCP (like `curl --http3`). With `network { httpsRecords }` the origin's
+     * HTTPS records come first (RFC 9460 section 3): their endpoints are tried over the transports their ALPN sets allow,
+     * so an origin whose records list TCP endpoints only is reached over TCP, and HTTP/3 to the origin is raced only once
+     * every endpoint failed.
+     */
     Preferred,
 
     /** HTTP/3 only, no fallback (like `curl --http3-only`). */
@@ -333,7 +338,7 @@ public class ClientEarlyDataConfig {
  * a request runs on such a connection (`Auto`, `Preferred`, [Http3ClientConfig.hints]; not [Http3Discovery.H3Only], which
  * has no TCP to go to, nor WebSockets and WebTransport sessions), a path that stopped carrying packets — [probeTimeouts]
  * probe timeouts in a row unanswered (RFC 9002 section 6.2) and no packet from the server for [minSilence] — drains the
- * connection, marks the alternative broken (RFC 7838 section 2.4) and sends the request over TCP when it may be repeated
+ * connection, marks the alternative broken (the engine's mark rule, docs/spec/endpoint-selection.md) and sends the request over TCP when it may be repeated
  * (an idempotent method, a body that can be sent again, no response yet: `FallbackReason.QuicStalled`); other work waits
  * up to [abandonAfter] for the path to come back, then fails with [QuicStalledException] instead of at the idle timeout.
  * Experimental.
@@ -678,13 +683,18 @@ public class ClientNetworkConfig {
     public var dns: Dns = Dns.System
 
     /**
-     * Where [Http3Discovery.Auto] looks up HTTPS resource records (RFC 9460; docs/guide/client-http3.md, "HTTPS records"):
+     * Where the engine looks up HTTPS resource records (RFC 9460; docs/guide/client-http3.md, "HTTPS records"):
      * [HttpsRecordSource.Off] (the default), the system resolver ([HttpsRecordSource.System]) or your DNS-over-HTTPS exchange
      * ([HttpsRecordSource.Exchange]). An `https://` request to a host name asks for the origin's records, follows AliasMode
      * records, and connects to their endpoints in priority order over the transports each allows, then to the origin as
-     * without records; the certificate is checked against the origin's name whatever the target. No lookup is made for
-     * [Http3Discovery.Preferred], [Http3Discovery.H3Only], `http3 { hints }`, IP addresses, requests through a proxy, or while
-     * `http3 { allowed }` says no. An `http://` request first asks for the records of its `https` URL and, when the origin
+     * without records; the certificate is checked against the origin's name whatever the target. Every discovery mode does
+     * so: [Http3Discovery.Preferred] and `http3 { hints }` then race HTTP/3 to the origin, and [Http3Discovery.H3Only] and
+     * WebTransport sessions take only the endpoints with `h3`, over QUIC; with ECH from the records no ClientHello goes out
+     * before the resolution (RFC 9848 section 5.3). With `http3 { enabled = false }` or while `http3 { allowed }` says no,
+     * the records' TCP endpoints are used, and a record that needs QUIC is ignored. No lookup is made for IP addresses, nor
+     * through a proxy unless it takes names (HTTP CONNECT, `socks5h`, CONNECT-UDP) and this source is private
+     * ([HttpsRecordSource.Exchange] with `private`; `secure` alone is integrity, not privacy): then the proxy is
+     * given the endpoint's TargetName and port and no address is looked up here (RFC 9460 section 3.2). An `http://` request first asks for the records of its `https` URL and, when the origin
      * has any usable one, gets a `307` to that URL from the engine instead (RFC 9460 section 9.5). Answers are cached for their
      * TTL until the network changes, and only when the engine sees the network ([networkId] is set, or `http3 { migration }`
      * follows one; RFC 9460 section 12).
@@ -714,6 +724,8 @@ public class ClientNetworkConfig {
      * alternatives without `persist=1` (`http3 { expert { clearAltSvcOnNetworkChange } }`). Null (the default): not set; the
      * networks `http3 { migration }` follows ([Http3ConnectionMigration.networks]) are the network then, when it has them;
      * without either, the engine sees no network change and keeps no HTTPS records of its own (RFC 9460 section 12).
+     * Called at the start of every request and WebTransport session, one check at a time: it must return quickly and must
+     * not make a request with this client (that request would wait for the check that is calling it, so neither ends).
      */
     public var networkId: (() -> String?)? = null
 }
@@ -839,10 +851,17 @@ public class ClientObservability {
  */
 public class KuicksilverEngineConfig : HttpClientEngineConfig() {
     /**
-     * Connect timeout when `HttpTimeout` sets none (TCP + TLS, or the QUIC handshake; the name resolution and the wait for
-     * a pool slot share it). A WebSocket over HTTP/1.1 is connecting until the server answers its opening handshake (RFC
-     * 6455 section 4.1): that answer must arrive within the same timeout, else the WebSocket fails with
-     * `ConnectTimeoutException`.
+     * Connect timeout when `HttpTimeout` sets none (TCP + TLS, or the QUIC handshake; the name resolution and the wait
+     * for a pool slot share it), per connection: without HTTPS records, an HTTP/3 race and its fallback each get it. With
+     * `network { httpsRecords }` the records' resolution and their endpoints share twice this, each endpoint at most
+     * this, or what is left when that is less, and the origin after them gets it again for each setup: at most twice
+     * this plus the origin's setups: up to five for `Auto` (the first, two repeats of a request the server did not
+     * process, HTTP_1_1_REQUIRED, a 421) and for `H3Only` (up to three HTTP/3 connections, an ECH retry, a 421), up to ten
+     * for `Preferred` (HTTP/3, then TCP), none when every endpoint has `ech`, and one for all of a WebTransport session's
+     * connections, whose SETTINGS and CONNECT then get ten seconds each per try, up to five tries
+     * (docs/spec/endpoint-selection.md, Budgets). `HttpTimeout`'s `requestTimeoutMillis`, when set (it has no default), bounds the whole call. A
+     * WebSocket over HTTP/1.1 is connecting until the server answers its opening handshake (RFC 6455 section 4.1): that
+     * answer must arrive within the same timeout, else the WebSocket fails with `ConnectTimeoutException`.
      */
     public var connectTimeout: Duration = 10.seconds
 

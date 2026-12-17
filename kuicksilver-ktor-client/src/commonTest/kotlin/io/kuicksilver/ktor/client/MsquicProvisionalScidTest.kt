@@ -191,6 +191,27 @@ class MsquicProvisionalScidTest {
         }
 
     /**
+     * The fallback of a call the early end of the QUIC attempt sent over TCP: the switched SCID ended the attempt before
+     * the head start ran out (`ServerConnectionIdChanged`), or TCP won first (`H3NotReady`, no HTTP/3 failure recorded), as
+     * in [negative_msquicProvisionalScidUnderTheDefaultRace]. Which of the two is up to the host's timing.
+     */
+    private fun assertEarlyFallback(d: ProtocolDiagnostics?) {
+        when (d?.fallback) {
+            FallbackReason.ServerConnectionIdChanged -> {
+                assertIs<QuicException.ConnectionLost.ServerConnectionIdChanged>(d.h3Failure, "$d")
+            }
+
+            FallbackReason.H3NotReady -> {
+                assertNull(d.h3Failure, "$d")
+            }
+
+            else -> {
+                kotlin.test.fail("unexpected fallback: $d")
+            }
+        }
+    }
+
+    /**
      * As msquic really does: only the resumption ClientHello (pre-shared key, ML-KEM, GREASE ECH: 3 datagrams) gets the
      * provisional SCID. The early end of that attempt serves the call without waiting for a timeout: over TCP, or over
      * HTTP/3 again when the engine's next setup, a full handshake (the ticket was spent) that msquic answers whole, wins
@@ -203,7 +224,7 @@ class MsquicProvisionalScidTest {
                 val r = c.get(url)
                 val body = r.bodyAsText()
                 assertTrue(body == "h3" || body == "h1", "${r.kuicksilverDiagnostics}")
-                if (body == "h1") assertEquals(FallbackReason.ServerConnectionIdChanged, r.kuicksilverDiagnostics?.fallback)
+                if (body == "h1") assertEarlyFallback(r.kuicksilverDiagnostics)
                 val took = t0.elapsedNow()
                 assertTrue(took < 5.seconds, "served once the switched ServerHello ended the 0-RTT attempt, not at 10 s: $took")
                 assertEquals(1, relay.provisionalInitialsSent)
@@ -228,7 +249,7 @@ class MsquicProvisionalScidTest {
                 val body = r.bodyAsText()
                 val d = r.kuicksilverDiagnostics
                 assertTrue(body == "h3" || body == "h1", "$d")
-                if (body == "h1") assertEquals(FallbackReason.ServerConnectionIdChanged, d?.fallback, "$d")
+                if (body == "h1") assertEarlyFallback(d)
                 val took = t0.elapsedNow()
                 assertTrue(took < 5.seconds, "the switched ServerHello ended the 0-RTT attempt, not the 10 s timeout: $took $d")
                 assertEquals(1, relay.provisionalInitialsSent)
@@ -353,10 +374,6 @@ class MsquicProvisionalScidTest {
                     }
                 }).use { c ->
                     val engine = c.engine as KuicksilverEngine
-                    // the backoff ends by the monotonic clock only here: a jump of the device's wall clock (an emulator's
-                    // time set from its host) can end it under the test, and the next connection, resumable again, then
-                    // stores the ticket of its full handshake
-                    engine.h3.noResumption.wallClockForTest = { 0L }
                     val url = "https://127.0.0.1:$port/"
                     assertEquals(HttpProtocolVersion.HTTP_3_0, c.get(url).version)
                     assertEquals(HttpProtocolVersion.HTTP_3_0, c.get(url).version) // the ticket arrived meanwhile

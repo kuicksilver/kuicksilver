@@ -5,6 +5,7 @@
 package io.kuicksilver.ktor.client
 
 import io.ktor.client.engine.ProxyBuilder
+import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpProtocolVersion
@@ -13,6 +14,7 @@ import io.ktor.network.selector.SelectorManager
 import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.network.sockets.openReadChannel
 import io.ktor.network.sockets.openWriteChannel
+import io.ktor.server.application.install
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
@@ -24,12 +26,14 @@ import io.ktor.utils.io.readByteArray
 import io.ktor.utils.io.readLine
 import io.ktor.utils.io.writeByteArray
 import io.ktor.utils.io.writeStringUtf8
+import io.ktor.websocket.readText
 import io.kuicksilver.ktor.client.dns.HttpsEndpoint
 import io.kuicksilver.ktor.client.dns.SvcbRecord
 import io.kuicksilver.ktor.client.h3.resendsAfterEarlyEchRejection
 import io.kuicksilver.ktor.network.TcpAddress
 import io.kuicksilver.ktor.network.bindTcp
 import io.kuicksilver.ktor.network.connectTcp
+import io.kuicksilver.ktor.server.webTransport
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.tls.EchConfigList
 import io.kuicksilver.tls.EchKey
@@ -39,6 +43,7 @@ import io.kuicksilver.tls.TlsVersions
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -52,12 +57,15 @@ import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import io.ktor.server.websocket.webSocket as serverWebSocket
 import io.kuicksilver.ktor.server.Kuicksilver as KuicksilverServer
 
 /**
@@ -82,57 +90,6 @@ class ClientEchTest {
     private val keyB get() = EchKey(EchTestKeys.B)
 
     private val loopback: suspend (String, Int) -> List<TcpAddress> = { _, p -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), p)) }
-
-    /** The server names the server's ClientHellos carried, in order. */
-    private class Names {
-        private val lock = Mutex()
-        private val seen = ArrayList<String?>()
-
-        suspend fun add(name: String?) = lock.withLock { seen += name }
-
-        suspend fun all(): List<String?> = lock.withLock { seen.toList() }
-    }
-
-    /** A Kuicksilver server (TLS and HTTP/3 on one port) with [keys], answering "ok" and counting the requests in [hits]. */
-    private suspend fun echServer(
-        keys: EchServerKeys?,
-        names: Names,
-        hits: AtomicInt = AtomicInt(0),
-        onHello: suspend (String?) -> Unit = {},
-        earlyData: Boolean = false,
-    ): Pair<TestServer, Int> {
-        val server =
-            embeddedServer(KuicksilverServer, configure = {
-                http3 { earlyData { enabled = earlyData } }
-                tlsConnector {
-                    tls { identity = ClientFixtures.identity() }
-                    host = "127.0.0.1"
-                    port = 0
-                    tls { echKeys = keys }
-                    tls {
-                        sniSelector = { hello ->
-                            names.add(hello.serverName)
-                            onHello(hello.serverName)
-                            // the one certificate covers the inner name and the public_name (RFC 9849 section 6.1.7)
-                            io.kuicksilver.tls.ServerTlsOverride(ClientFixtures.identity())
-                        }
-                    }
-                }
-            }) {
-                routing {
-                    get("/") {
-                        hits.incrementAndFetch()
-                        call.respondText("ok")
-                    }
-                }
-            }
-        server.startSuspend(false)
-        return server to
-            server.engine
-                .resolvedConnectors()
-                .first()
-                .port
-    }
 
     private fun client(
         discovery: Http3Discovery? = null,
@@ -281,6 +238,58 @@ class ClientEchTest {
                 assertEquals(listOf<String?>(EchTestKeys.PUBLIC_NAME, "server.test"), names.all())
             } finally {
                 server.stopSuspend(0, 0)
+            }
+        }
+
+    /**
+     * rv-plat13 m-2: RFC 9849 section 6.1.6 says a securely disabled answer gets a retry with ECH off, and a retry
+     * that is rejected without retry configurations is one: the connection that answers it goes once more, with ECH off.
+     */
+    @Test fun negative_aRetrySecurelyDisabledGoesOnceMoreWithEchOff() =
+        clientTest {
+            val names = Names()
+            // the first connection reaches a server with B's key, which rejects A and sends B's configuration; the retry
+            // with it, and what follows, reach a server without ECH, which rejects it with nothing offered
+            val (withEch, withEchPort) = echServer(EchServerKeys(listOf(keyB)), names)
+            val (withoutEch, withoutEchPort) = echServer(null, names)
+            val backend = AtomicInt(withEchPort)
+            val retries = AtomicInt(0)
+            val selector = SelectorManager(Dispatchers.IO)
+            val listener = bindTcp(selector, "127.0.0.1", 0)
+            val relayScope = kotlinx.coroutines.CoroutineScope(Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
+            val relaying =
+                relayScope.launch {
+                    while (true) {
+                        val s = listener.accept()
+                        launch {
+                            s.use {
+                                connectTcp(selector, InetSocketAddress("127.0.0.1", backend.load())).use { o ->
+                                    coroutineScope {
+                                        launch { runCatching { s.openReadChannel().copyAndClose(o.openWriteChannel(autoFlush = true)) } }
+                                        runCatching { o.openReadChannel().copyAndClose(s.openWriteChannel(autoFlush = true)) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            try {
+                val port = (listener.localAddress as InetSocketAddress).port
+                client(more = { tls { ech { configLists = mapOf("server.test" to listA) } } }).use { c ->
+                    (c.engine as KuicksilverEngine).h1.echRetryForTest = {
+                        if (retries.incrementAndFetch() == 1) backend.store(withoutEchPort)
+                    }
+                    assertEquals("ok", c.get("https://server.test:$port/").bodyAsText())
+                }
+                // the first offer rejected, the retry rejected without retry configurations, then ECH off under the origin's name
+                assertEquals(listOf<String?>(EchTestKeys.PUBLIC_NAME, EchTestKeys.PUBLIC_NAME, "server.test"), names.all())
+                assertEquals(2, retries.load(), "a retry with the retry configurations, then one with ECH off")
+            } finally {
+                relaying.cancel()
+                listener.close()
+                selector.close()
+                withEch.stopSuspend(0, 0)
+                withoutEch.stopSuspend(0, 0)
             }
         }
 
@@ -555,6 +564,189 @@ class ClientEchTest {
             }
         }
 
+    /**
+     * rv-plat14 MINOR-2, RFC 9849 section 6.1.6: "Clients SHOULD NOT accept "retry_config" in response to a connection
+     * initiated in response to a "retry_config"", for every request on such a connection. R1's early request on C1 (offer
+     * A) is rejected with B's configuration and goes again on C2, which offers B; R2, another call, joins C2 and sends early
+     * too; the server rotated to A meanwhile and rejects C2 with A's configuration. Neither request takes it: both fail,
+     * and no third connection is made. The client keeps two tickets, from two full handshakes (SessionCache's test
+     * hooks), so that C2 is resumed in 0-RTT as C1 is.
+     */
+    @Test fun negative_aSecondEarlyRequestOnARejectedRetryTakesNoRetryConfiguration() =
+        h3Test {
+            val names = Names()
+            val hits = AtomicInt(0)
+            val keys = EchServerKeys(listOf(keyA))
+            val armed = AtomicInt(0)
+            val publics = AtomicInt(0)
+            val acquired = AtomicInt(0)
+            val setups = AtomicInt(0)
+            val c1Held = CompletableDeferred<Unit>()
+            val c2Held = CompletableDeferred<Unit>()
+            val r1OnC2 = CompletableDeferred<Unit>()
+            val r1Done = CompletableDeferred<Unit>()
+            val (server, port) =
+                echServer(keys, names, hits, earlyData = true, onHello = { name ->
+                    // the server's answer to each rejected connection waits until the requests are on it
+                    if (armed.load() == 1 && name == EchTestKeys.PUBLIC_NAME) {
+                        when (publics.addAndFetch(1)) {
+                            1 -> withTimeout(10.seconds) { c1Held.await() }
+                            2 -> withTimeout(10.seconds) { c2Held.await() }
+                        }
+                    }
+                })
+            try {
+                client(Http3Discovery.H3Only, more = {
+                    http3 { earlyData { enabled = true } }
+                    tls { ech { configLists = mapOf("server.test" to listA) } }
+                }).use { c ->
+                    val engine = c.engine as KuicksilverEngine
+                    engine.h3.directTicketsForTest.quicTicketsKeptForTest = 2
+                    // two full handshakes, a ticket each: the first one's is parked while the second is made
+                    val cache = engine.h3.directTicketsForTest
+                    assertEquals("ok", c.get("https://server.test:$port/").bodyAsText())
+                    withTimeout(30.seconds) { while (engine.h3.ticketsForTest() == 0) yield() }
+                    val first = cache.parkForTest()
+                    engine.h3.dropConnectionsForTest().forEach { it.close() }
+                    assertEquals("ok", c.get("https://server.test:$port/").bodyAsText())
+                    withTimeout(30.seconds) { while (engine.h3.ticketsForTest() == 0) yield() }
+                    cache.restoreForTest(first)
+                    assertEquals(2, engine.h3.ticketsForTest(), "two tickets, one for each resumed connection")
+                    engine.h3.dropConnectionsForTest().forEach { it.close() }
+                    keys.rotate(listOf(keyB))
+                    armed.store(1)
+                    // C2's setup (the third after the first request's and C1's): the server holds A only from then on
+                    engine.h3.beforeSetupForTest = { if (setups.addAndFetch(1) == 2) keys.rotate(listOf(keyA)) }
+                    // R2, on C2, lets the server answer C2 and goes on only once R1 has settled: an offer R1 took away from
+                    // C2 would leave R2 resending (on a third connection, offering A, which the server accepts)
+                    engine.h3.afterAcquireForTest = {
+                        when (acquired.addAndFetch(1)) {
+                            1 -> {
+                                c1Held.complete(Unit)
+                            }
+
+                            2 -> {
+                                r1OnC2.complete(Unit)
+                            }
+
+                            3 -> {
+                                c2Held.complete(Unit)
+                                withTimeout(15.seconds) { r1Done.await() }
+                            }
+                        }
+                    }
+                    coroutineScope {
+                        val r1 = async { runCatching { c.get("https://server.test:$port/r1").bodyAsText() }.also { r1Done.complete(Unit) } }
+                        val r2 =
+                            async {
+                                withTimeout(15.seconds) { r1OnC2.await() }
+                                runCatching { c.get("https://server.test:$port/r2").bodyAsText() }
+                            }
+                        val a = withTimeout(40.seconds) { r1.await() }
+                        val b = withTimeout(40.seconds) { r2.await() }
+                        assertNotNull(echRejectionIn(a.exceptionOrNull()), "R1 fails with C2's rejection: $a")
+                        assertNotNull(echRejectionIn(b.exceptionOrNull()), "R2 fails with C2's rejection, takes no retry configuration: $b")
+                    }
+                    assertEquals(3, acquired.load(), "R1 on C1 and C2, R2 on C2")
+                }
+                assertEquals(
+                    listOf<String?>("server.test", "server.test", EchTestKeys.PUBLIC_NAME, EchTestKeys.PUBLIC_NAME),
+                    names.all(),
+                    "no third ECH connection",
+                )
+                assertEquals(2, hits.load(), "only the warm-up requests were processed")
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    /**
+     * rv-plat15 n-1: the retry connection's ECH offer is on its entry before its setup releases the requests waiting for
+     * it. R1's early request on C1 (offer A) is rejected with B's configuration and goes again on C2, which offers B; R2
+     * comes while C2 is set up. R1's setup is then held, after it released the waiters, until R2 has settled: R2 sends
+     * early on C2, the server (rotated to A) rejects it with A's configuration, and R2 must take none of it (RFC 9849
+     * section 6.1.6), though R1's setup has gone no further. Before, the offer was stored only after that point: R2 read
+     * none, took A's configuration, and went again on a third connection, which the server accepted.
+     */
+    @Test fun negative_aRequestReleasedByARetrySetupSeesItsOffer() =
+        h3Test {
+            val names = Names()
+            val hits = AtomicInt(0)
+            val keys = EchServerKeys(listOf(keyA))
+            val armed = AtomicInt(0)
+            val publics = AtomicInt(0)
+            val acquired = AtomicInt(0)
+            val setups = AtomicInt(0)
+            val done = AtomicInt(0)
+            val c1Held = CompletableDeferred<Unit>()
+            val c2Held = CompletableDeferred<Unit>()
+            val c2Started = CompletableDeferred<Unit>()
+            val r2Done = CompletableDeferred<Unit>()
+            val (server, port) =
+                echServer(keys, names, hits, earlyData = true, onHello = { name ->
+                    // the server's answer to each rejected connection waits until a request is on it
+                    if (armed.load() == 1 && name == EchTestKeys.PUBLIC_NAME) {
+                        when (publics.addAndFetch(1)) {
+                            1 -> withTimeout(10.seconds) { c1Held.await() }
+                            2 -> withTimeout(10.seconds) { c2Held.await() }
+                        }
+                    }
+                })
+            try {
+                client(Http3Discovery.H3Only, more = {
+                    http3 { earlyData { enabled = true } }
+                    tls { ech { configLists = mapOf("server.test" to listA) } }
+                }).use { c ->
+                    val engine = c.engine as KuicksilverEngine
+                    engine.h3.directTicketsForTest.quicTicketsKeptForTest = 2
+                    // two full handshakes, a ticket each: the first one's is parked while the second is made
+                    val cache = engine.h3.directTicketsForTest
+                    assertEquals("ok", c.get("https://server.test:$port/").bodyAsText())
+                    withTimeout(30.seconds) { while (engine.h3.ticketsForTest() == 0) yield() }
+                    val first = cache.parkForTest()
+                    engine.h3.dropConnectionsForTest().forEach { it.close() }
+                    assertEquals("ok", c.get("https://server.test:$port/").bodyAsText())
+                    withTimeout(30.seconds) { while (engine.h3.ticketsForTest() == 0) yield() }
+                    cache.restoreForTest(first)
+                    assertEquals(2, engine.h3.ticketsForTest(), "two tickets, one for each resumed connection")
+                    engine.h3.dropConnectionsForTest().forEach { it.close() }
+                    keys.rotate(listOf(keyB))
+                    armed.store(1)
+                    // C2's setup: the server holds A only from then on, and R2 may come
+                    engine.h3.beforeSetupForTest = {
+                        if (setups.addAndFetch(1) == 2) {
+                            keys.rotate(listOf(keyA))
+                            c2Started.complete(Unit)
+                        }
+                    }
+                    // C2's setup, its waiters released, goes no further until R2 has settled
+                    engine.h3.setupDoneForTest = { if (done.addAndFetch(1) == 2) withTimeout(15.seconds) { r2Done.await() } }
+                    // R1 on C1 lets the server answer C1; R2 on C2 lets it answer C2
+                    engine.h3.afterAcquireForTest = {
+                        when (acquired.addAndFetch(1)) {
+                            1 -> c1Held.complete(Unit)
+                            2 -> c2Held.complete(Unit)
+                        }
+                    }
+                    coroutineScope {
+                        val r1 = async { runCatching { c.get("https://server.test:$port/r1").bodyAsText() } }
+                        val r2 =
+                            async {
+                                withTimeout(15.seconds) { c2Started.await() }
+                                runCatching { c.get("https://server.test:$port/r2").bodyAsText() }.also { r2Done.complete(Unit) }
+                            }
+                        val b = withTimeout(40.seconds) { r2.await() }
+                        assertNotNull(echRejectionIn(b.exceptionOrNull()), "R2 fails with C2's rejection, takes no retry configuration: $b")
+                        val a = withTimeout(40.seconds) { r1.await() }
+                        assertTrue(a.isFailure, "R1, on a retry, takes no retry configuration either: $a")
+                    }
+                }
+                assertEquals(2, hits.load(), "only the warm-up requests were processed")
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
     private fun record(
         owner: String,
         target: String,
@@ -632,6 +824,810 @@ class ClientEchTest {
         }
 
     /**
+     * RFC 9848 sections 5.1 and 5.3 on the `Auto` paths that go over TCP alone: an Alt-Svc store that is behind, the
+     * `http3 { allowed }` kill switch and `http3 { enabled = false }`. Each still resolves the origin's HTTPS records
+     * before any ClientHello, and an SVCB-reliant request (every endpoint has `ech`) never goes to the origin without ECH:
+     * before, these paths sent the origin's name in a ClientHello without ECH and never asked for the records.
+     */
+    @Test fun negative_aTcpOnlyAutoPathResolvesTheRecordsAndKeepsEch() =
+        clientTest {
+            val names = Names()
+            val (server, port) = echServer(null, names)
+            try {
+                val name = "_$port._https.server.test"
+                val resolver: suspend (String, Int) -> List<TcpAddress> = { h, p -> if (h == "gone.test") emptyList() else loopback(h, p) }
+                val inner = InMemoryAltSvcStore()
+                val throwing =
+                    object : AltSvcStore by inner {
+                        override var networkId: String?
+                            get() = inner.networkId
+                            set(_) = error("store unavailable")
+                    }
+                val paths: List<Pair<String, KuicksilverEngineConfig.() -> Unit>> =
+                    listOf(
+                        "store behind" to {
+                            network { networkId = { "wifi" } }
+                            http3 { altSvcStore = throwing }
+                        },
+                        "kill switch" to { http3 { allowed = { false } } },
+                        "HTTP/3 off" to { http3 { enabled = false } },
+                    )
+                for ((path, more) in paths) {
+                    val asked = AtomicInt(0)
+                    val source =
+                        HttpsRecordsForTest { n ->
+                            asked.incrementAndFetch()
+                            if (n == name) listOf(record(name, "gone.test", "http/1.1", ech = listA.bytes)) else emptyList()
+                        }
+                    testClient(Http3Discovery.Auto, engine = {
+                        resolverForTest = resolver
+                        connectTimeout = 20.seconds
+                        network { httpsRecords = source }
+                        more()
+                    }).use { c ->
+                        assertFailsWith<Throwable>(path) { c.get("https://server.test:$port/") }
+                    }
+                    assertTrue(asked.load() >= 1, "$path: the records were not asked for")
+                }
+                assertEquals(emptyList(), names.all(), "a TCP-only path reached the origin without ECH")
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    /**
+     * RFC 9460 section 8 over TCP alone: a record whose every ALPN needs QUIC is incompatible and ignored, so it neither
+     * makes a request SVCB-optional nor SVCB-reliant (RFC 9848 section 5.1, RFC 9460 section 3 steps 4 and 5). With an
+     * `h3`-only record without `ech` beside a TCP record with `ech`, the request is SVCB-reliant and never reaches the
+     * origin without ECH; with `h3`-only records alone, SVCB resolution failed and the request goes to the origin. Before,
+     * `h3` counted as usable over TCP alone: the first case reached the origin without ECH, the second failed.
+     */
+    @Test fun negative_overTcpAloneQuicOnlyRecordsAreIgnored() =
+        clientTest {
+            val names = Names()
+            val (server, port) = echServer(null, names)
+            try {
+                val name = "_$port._https.server.test"
+                val resolver: suspend (String, Int) -> List<TcpAddress> = { h, p -> if (h == "gone.test") emptyList() else loopback(h, p) }
+                val offs: List<Pair<String, KuicksilverEngineConfig.() -> Unit>> =
+                    listOf(
+                        "kill switch" to { http3 { allowed = { false } } },
+                        "HTTP/3 off" to { http3 { enabled = false } },
+                    )
+                for ((off, more) in offs) {
+                    fun client(vararg rs: SvcbRecord) =
+                        testClient(Http3Discovery.Auto, engine = {
+                            resolverForTest = resolver
+                            connectTimeout = 20.seconds
+                            network { httpsRecords = HttpsRecordsForTest { n -> if (n == name) rs.toList() else emptyList() } }
+                            more()
+                        })
+                    // reliant: the only compatible record has ech
+                    client(
+                        record(name, "gone.test", "h3", ech = null, noDefaultAlpn = true),
+                        record(name, "gone.test", "h2", ech = listA.bytes),
+                    ).use { c -> assertFailsWith<Throwable>(off) { c.get("https://server.test:$port/") } }
+                    assertEquals(emptyList(), names.all(), "$off: an SVCB-reliant request reached the origin without ECH")
+                    // optional: no compatible record, so the origin as without records
+                    client(record(name, "gone.test", "h3", ech = listA.bytes, noDefaultAlpn = true)).use { c ->
+                        assertEquals("ok", c.get("https://server.test:$port/").bodyAsText(), off)
+                    }
+                    assertEquals(listOf<String?>("server.test"), names.all(), "$off: the origin was not reached")
+                    names.clear()
+                }
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    /**
+     * A request over TCP alone that a record's TCP endpoint serves still says why it is not on HTTP/3: the fallback reason
+     * of the TCP-only path (`http3 { enabled = false }`: Configuration; the kill switch: Http3Disabled; a store that is
+     * behind: Configuration), not null, which means HTTP/3. Before, the records' path dropped it.
+     */
+    @Test fun negative_aRecordsTcpEndpointKeepsTheFallbackReason() =
+        clientTest {
+            val names = Names()
+            val (server, port) = echServer(null, names)
+            try {
+                val name = "_$port._https.server.test"
+                val inner = InMemoryAltSvcStore()
+                val throwing =
+                    object : AltSvcStore by inner {
+                        override var networkId: String?
+                            get() = inner.networkId
+                            set(_) = error("store unavailable")
+                    }
+                val paths: List<Triple<String, FallbackReason, KuicksilverEngineConfig.() -> Unit>> =
+                    listOf(
+                        Triple("HTTP/3 off", FallbackReason.Configuration, { http3 { enabled = false } }),
+                        Triple("kill switch", FallbackReason.Http3Disabled, { http3 { allowed = { false } } }),
+                        Triple("store behind", FallbackReason.Configuration, {
+                            network { networkId = { "wifi" } }
+                            http3 { altSvcStore = throwing }
+                        }),
+                    )
+                for ((path, fallback, more) in paths) {
+                    testClient(Http3Discovery.Auto, engine = {
+                        resolverForTest = loopback
+                        network {
+                            httpsRecords =
+                                HttpsRecordsForTest { n ->
+                                    if (n ==
+                                        name
+                                    ) {
+                                        listOf(record(name, "tcp.test", "http/1.1", ech = null))
+                                    } else {
+                                        emptyList()
+                                    }
+                                }
+                        }
+                        more()
+                    }).use { c ->
+                        val r = c.get("https://server.test:$port/")
+                        assertEquals("ok", r.bodyAsText(), path)
+                        val d = assertNotNull(r.kuicksilverDiagnostics, path)
+                        assertEquals(ProtocolReason.HttpsRecord, d.reason, path)
+                        assertEquals(fallback, d.fallback, path)
+                    }
+                }
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    /** A WebSocket round trip on [c] to [url]: the echo of "x", and the protocol it went over. */
+    private suspend fun wsRoundTrip(
+        c: io.ktor.client.HttpClient,
+        url: String,
+    ): HttpProtocolVersion? {
+        var protocol: HttpProtocolVersion? = null
+        c.webSocket(url) {
+            protocol = call.response.kuicksilverDiagnostics?.protocol
+            send(
+                io.ktor.websocket.Frame
+                    .Text("x"),
+            )
+            assertEquals("x", (withTimeout(10.seconds) { incoming.receive() } as io.ktor.websocket.Frame.Text).readText())
+        }
+        return protocol
+    }
+
+    /**
+     * RFC 9460 section 3 and RFC 9220 for a WebSocket through an ECH-reliant record's endpoint: an endpoint with no TCP
+     * side for this request (H3Only, or `no-default-alpn`) is opened over QUIC, and the WebSocket goes there over HTTP/3
+     * once its SETTINGS allow Extended CONNECT, in every mode, with ECH. Before, a WebSocket took such an endpoint only
+     * on a pooled connection that already allowed Extended CONNECT, so a first one never did: it failed with "no endpoint
+     * ... could be reached" without a single ClientHello.
+     */
+    @Test fun negative_aWebSocketOpensAQuicOnlyRecordEndpoint() =
+        h3Test {
+            val names = Names()
+            val (server, port) = echServer(EchServerKeys(listOf(keyA)), names, webSocket = true)
+            try {
+                val name = "_$port._https.server.test"
+                val cases: List<Triple<Http3Discovery, SvcbRecord, Boolean>> =
+                    listOf(
+                        Triple(Http3Discovery.H3Only, record(name, "alt.test", "h3", "h2", ech = listA.bytes), true),
+                        Triple(Http3Discovery.H3Only, record(name, "alt.test", "h3", ech = listA.bytes, noDefaultAlpn = true), true),
+                        Triple(Http3Discovery.Preferred, record(name, "alt.test", "h3", ech = listA.bytes, noDefaultAlpn = true), true),
+                        Triple(Http3Discovery.Auto, record(name, "alt.test", "h3", ech = listA.bytes, noDefaultAlpn = true), true),
+                        // with a TCP side the WebSocket takes it (HTTP/1.1 Upgrade, RFC 9220 needs a connection first)
+                        Triple(Http3Discovery.Preferred, record(name, "alt.test", "h3", "h2", ech = listA.bytes), false),
+                        Triple(Http3Discovery.Auto, record(name, "alt.test", "h3", "h2", ech = listA.bytes), false),
+                    )
+                for ((mode, rec, overQuic) in cases) {
+                    val asked = Names()
+                    testClient(mode, engine = {
+                        resolverForTest = { h, p ->
+                            asked.add(h)
+                            loopback(h, p)
+                        }
+                        connectTimeout = 20.seconds
+                        network { httpsRecords = HttpsRecordsForTest { n -> if (n == name) listOf(rec) else emptyList() } }
+                    }, block = { install(io.ktor.client.plugins.websocket.WebSockets) }).use { c ->
+                        val protocol = wsRoundTrip(c, "wss://server.test:$port/ws")
+                        val case = "$mode ${rec.alpn} noDefaultAlpn=${rec.noDefaultAlpn}"
+                        assertEquals(if (overQuic) HttpProtocolVersion.HTTP_3_0 else HttpProtocolVersion.HTTP_1_1, protocol, case)
+                        assertTrue("alt.test" in asked.all(), "$case: the endpoint was not resolved")
+                    }
+                    val seen = names.all()
+                    assertTrue(seen.isNotEmpty() && seen.all { it == "server.test" }, "$mode: not over ECH to the endpoint: $seen")
+                    names.clear()
+                }
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    /**
+     * RFC 9220 section 3 and RFC 9460 section 3: an endpoint whose SETTINGS do not allow Extended CONNECT cannot carry a
+     * WebSocket, so the next endpoint is tried, as for one that could not be connected to.
+     */
+    @Test fun negative_anEndpointWithoutExtendedConnectIsFollowedByTheNext() =
+        h3Test {
+            val namesNo = Names()
+            val namesOk = Names()
+            val (no, portNo) = echServer(EchServerKeys(listOf(keyA)), namesNo, webSocket = true, overHttp3 = false)
+            val (ok, portOk) = echServer(EchServerKeys(listOf(keyA)), namesOk, webSocket = true)
+            try {
+                val name = "_$portNo._https.server.test"
+                val records =
+                    listOf(
+                        SvcbRecord(
+                            1,
+                            "alt.test",
+                            kotlin.collections.listOf("h3"),
+                            true,
+                            portNo,
+                            emptyList(),
+                            emptyList(),
+                            300,
+                            name,
+                            listA.bytes,
+                        ),
+                        SvcbRecord(
+                            2,
+                            "alt.test",
+                            kotlin.collections.listOf("h3"),
+                            true,
+                            portOk,
+                            emptyList(),
+                            emptyList(),
+                            300,
+                            name,
+                            listA.bytes,
+                        ),
+                    )
+                testClient(Http3Discovery.H3Only, engine = {
+                    resolverForTest = loopback
+                    connectTimeout = 20.seconds
+                    network { httpsRecords = HttpsRecordsForTest { n -> if (n == name) records else emptyList() } }
+                }, block = { install(io.ktor.client.plugins.websocket.WebSockets) }).use { c ->
+                    assertEquals(HttpProtocolVersion.HTTP_3_0, wsRoundTrip(c, "wss://server.test:$portNo/ws"))
+                }
+                assertEquals(listOf<String?>("server.test"), namesNo.all(), "the first endpoint was tried")
+                assertEquals(listOf<String?>("server.test"), namesOk.all(), "the second endpoint carried it")
+            } finally {
+                no.stopSuspend(0, 0)
+                ok.stopSuspend(0, 0)
+            }
+        }
+
+    /**
+     * RFC 9220 section 3: a WebSocket waits for the endpoint's SETTINGS only while its connection lives. One closed before
+     * SETTINGS came moves the WebSocket on at once (here to the origin), not after a further connect timeout; the wait
+     * stands within the connect timeout the handshake started.
+     */
+    @Test fun negative_anEndpointClosedBeforeSettingsIsLeftAtOnce() =
+        h3Test {
+            val names = Names()
+            val (server, port) = echServer(null, names, webSocket = true)
+            // QUIC with h3, but no HTTP/3: the connection closes after the handshake without SETTINGS
+            val quic = quicServer("h3")
+            val accepted = AtomicInt(0)
+            val serving = kotlinx.coroutines.CoroutineScope(Dispatchers.Default + kotlinx.coroutines.SupervisorJob())
+            serving.launch {
+                while (true) {
+                    val conn = quic.accept()
+                    accepted.incrementAndFetch()
+                    launch {
+                        // the client's first stream (its control stream) says its handshake completed
+                        conn.acceptStream()
+                        conn.close(0x100, "")
+                    }
+                }
+            }
+            try {
+                val name = "_$port._https.server.test"
+                val rec =
+                    SvcbRecord(
+                        1,
+                        "ep.test",
+                        kotlin.collections.listOf("h3"),
+                        true,
+                        quic.localAddress.port,
+                        emptyList(),
+                        emptyList(),
+                        300,
+                        name,
+                        null,
+                    )
+                testClient(Http3Discovery.Auto, engine = {
+                    resolverForTest = loopback
+                    connectTimeout = 8.seconds
+                    network { httpsRecords = HttpsRecordsForTest { n -> if (n == name) listOf(rec) else emptyList() } }
+                }, block = { install(io.ktor.client.plugins.websocket.WebSockets) }).use { c ->
+                    val m =
+                        kotlin.time.TimeSource.Monotonic
+                            .markNow()
+                    assertEquals(HttpProtocolVersion.HTTP_1_1, wsRoundTrip(c, "wss://server.test:$port/ws"))
+                    val took = m.elapsedNow()
+                    assertTrue(accepted.load() > 0, "the endpoint was not tried")
+                    assertTrue(took < 4.seconds, "the WebSocket waited for SETTINGS on a closed connection: $took")
+                }
+            } finally {
+                serving.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+                quic.close()
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    /**
+     * BrokenAltSvc marks HTTP/3 broken only where TCP worked: an endpoint reached over QUIC alone (H3Only, or a
+     * `no-default-alpn` record) that failed once, its name not resolving or its handshake failing, is tried again by the
+     * next request, which goes through once it works. Before, the one failure marked it broken for 5 minutes (doubling up to
+     * 2 days), and every request to the ECH-reliant origin failed at once with "is marked broken", no ClientHello sent.
+     */
+    @Test fun negative_oneFailureOfAQuicOnlyEndpointBlocksNoLaterRequest() =
+        h3Test {
+            val names = Names()
+            val (server, port) = echServer(EchServerKeys(listOf(keyA)), names, webTransport = true)
+            try {
+                val name = "_$port._https.server.test"
+                val rec = record(name, "ep.test", "h3", ech = listA.bytes, noDefaultAlpn = true)
+                val cases: List<Triple<String, Http3Discovery, (Int, Int) -> List<TcpAddress>>> =
+                    listOf(
+                        Triple("H3Only, no answer", Http3Discovery.H3Only, { n, p -> if (n == 1) emptyList() else loopback4(p) }),
+                        Triple("Auto, no answer", Http3Discovery.Auto, { n, p -> if (n == 1) emptyList() else loopback4(p) }),
+                        // an address no server answers QUIC on: the connection fails within the connect timeout
+                        Triple("H3Only, no handshake", Http3Discovery.H3Only, { n, p ->
+                            if (n == 1) listOf(TcpAddress(byteArrayOf(127, 0, 0, 2), p)) else loopback4(p)
+                        }),
+                    )
+                for ((case, mode, answer) in cases) {
+                    val lookups = AtomicInt(0)
+                    testClient(mode, engine = {
+                        resolverForTest = { h, p -> if (h == "ep.test") answer(lookups.incrementAndFetch(), p) else loopback(h, p) }
+                        connectTimeout = 3.seconds
+                        network { httpsRecords = HttpsRecordsForTest { n -> if (n == name) listOf(rec) else emptyList() } }
+                    }).use { c ->
+                        val e = assertFailsWith<kotlinx.io.IOException>(case) { c.get("https://server.test:$port/") }
+                        assertTrue("RFC 9848 section 5.1" in e.message.orEmpty(), "$case: ${e.message}")
+                        repeat(2) {
+                            val r = c.get("https://server.test:$port/")
+                            assertEquals("ok", r.bodyAsText(), case)
+                            assertEquals(HttpProtocolVersion.HTTP_3_0, r.version, case)
+                        }
+                    }
+                    assertEquals(listOf<String?>("server.test"), names.all().distinct(), case)
+                    names.clear()
+                }
+                // WebTransport: a session after a failed one, and a request after both
+                val lookups = AtomicInt(0)
+                testClient(Http3Discovery.H3Only, engine = {
+                    resolverForTest = { h, p -> if (h == "ep.test" && lookups.incrementAndFetch() == 1) emptyList() else loopback(h, p) }
+                    connectTimeout = 3.seconds
+                    network { httpsRecords = HttpsRecordsForTest { n -> if (n == name) listOf(rec) else emptyList() } }
+                }).use { c ->
+                    assertFailsWith<kotlinx.io.IOException> { c.webTransport("https://server.test:$port/wt") }
+                    c.webTransport("https://server.test:$port/wt").close(0, "")
+                    assertEquals(HttpProtocolVersion.HTTP_3_0, c.get("https://server.test:$port/").version)
+                }
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    /**
+     * BrokenAltSvc's own condition within one call: a record's QUIC-only endpoint that fails while the request then goes
+     * through another way (the origin, here) is marked broken, so the next requests do not wait the connect timeout on it
+     * again. Before, no QUIC-only endpoint was ever marked, and `Preferred` paid the whole connect timeout on every request.
+     */
+    @Test fun negative_aDeadQuicOnlyEndpointIsMarkedWhenTheOriginServes() =
+        h3Test {
+            val names = Names()
+            val (server, port) = echServer(null, names)
+            try {
+                val name = "_$port._https.server.test"
+                val rec = record(name, "ep.test", "h3", ech = null, noDefaultAlpn = true)
+                val modes: List<Pair<Http3Discovery, KuicksilverEngineConfig.() -> Unit>> =
+                    listOf(
+                        Http3Discovery.Preferred to {},
+                        Http3Discovery.Auto to { http3 { hints = setOf(HostPort("server.test", port)) } },
+                    )
+                for ((mode, more) in modes) {
+                    testClient(mode, engine = {
+                        // nothing answers QUIC at the endpoint's address
+                        resolverForTest =
+                            { h, p -> if (h == "ep.test") listOf(TcpAddress(byteArrayOf(127, 0, 0, 2), p)) else loopback(h, p) }
+                        connectTimeout = 3.seconds
+                        more()
+                        network { httpsRecords = HttpsRecordsForTest { n -> if (n == name) listOf(rec) else emptyList() } }
+                    }).use { c ->
+                        assertEquals("ok", c.get("https://server.test:$port/").bodyAsText(), "$mode")
+                        repeat(2) { i ->
+                            val m =
+                                kotlin.time.TimeSource.Monotonic
+                                    .markNow()
+                            assertEquals("ok", c.get("https://server.test:$port/").bodyAsText(), "$mode")
+                            val took = m.elapsedNow()
+                            assertTrue(took < 1500.milliseconds, "$mode request ${i + 2} waited for the dead endpoint again: $took")
+                        }
+                    }
+                }
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    /**
+     * A mark on an endpoint with no other way to the service (here H3Only to an ECH-reliant origin) orders it last, it
+     * does not skip it: the mark of a stall or a race says another path worked, and none exists here.
+     */
+    @Test fun negative_aMarkedEndpointWithNoOtherPathIsStillTried() =
+        h3Test {
+            val names = Names()
+            val (server, port) = echServer(EchServerKeys(listOf(keyA)), names)
+            try {
+                val name = "_$port._https.server.test"
+                val rec = record(name, "ep.test", "h3", ech = listA.bytes, noDefaultAlpn = true)
+                testClient(Http3Discovery.H3Only, engine = {
+                    resolverForTest = loopback
+                    connectTimeout = 10.seconds
+                    network { httpsRecords = HttpsRecordsForTest { n -> if (n == name) listOf(rec) else emptyList() } }
+                }).use { c ->
+                    (c.engine as KuicksilverEngine).brokenAltSvc.markBroken("https://server.test:$port", "ep.test:$port")
+                    assertEquals("ok", c.get("https://server.test:$port/").bodyAsText())
+                }
+                assertEquals(listOf<String?>("server.test"), names.all(), "over ECH to the endpoint")
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    /** A pooled connection to a marked endpoint carries the request: the mark keeps new connections away, not this one. */
+    @Test fun negative_aPooledConnectionToAMarkedEndpointIsUsed() =
+        h3Test {
+            val names = Names()
+            val (server, port) = echServer(null, names)
+            try {
+                val name = "_$port._https.server.test"
+                val rec = record(name, "ep.test", "h3", ech = null, noDefaultAlpn = true)
+                testClient(Http3Discovery.Preferred, engine = {
+                    resolverForTest = loopback
+                    connectTimeout = 10.seconds
+                    network { httpsRecords = HttpsRecordsForTest { n -> if (n == name) listOf(rec) else emptyList() } }
+                }).use { c ->
+                    val first = c.get("https://server.test:$port/")
+                    assertEquals("ok", first.bodyAsText())
+                    assertEquals(ProtocolReason.HttpsRecord, first.kuicksilverDiagnostics?.reason)
+                    (c.engine as KuicksilverEngine).brokenAltSvc.markBroken("https://server.test:$port", "ep.test:$port")
+                    val second = c.get("https://server.test:$port/")
+                    assertEquals("ok", second.bodyAsText())
+                    assertEquals(
+                        ProtocolReason.ExistingConnection,
+                        second.kuicksilverDiagnostics?.reason,
+                        "${second.kuicksilverDiagnostics}",
+                    )
+                }
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    /**
+     * A TargetName that did not resolve says nothing of HTTP/3 there: the endpoint is not marked, and the next request,
+     * once the name resolves, goes to it.
+     */
+    @Test fun negative_aTargetNameThatDidNotResolveIsNotMarked() =
+        h3Test {
+            val names = Names()
+            val (server, port) = echServer(null, names)
+            try {
+                val name = "_$port._https.server.test"
+                val rec = record(name, "ep.test", "h3", ech = null, noDefaultAlpn = true)
+                val lookups = AtomicInt(0)
+                testClient(Http3Discovery.Preferred, engine = {
+                    resolverForTest = { h, p -> if (h == "ep.test" && lookups.incrementAndFetch() == 1) emptyList() else loopback(h, p) }
+                    connectTimeout = 3.seconds
+                    network { httpsRecords = HttpsRecordsForTest { n -> if (n == name) listOf(rec) else emptyList() } }
+                }).use { c ->
+                    val first = c.get("https://server.test:$port/")
+                    assertEquals("ok", first.bodyAsText())
+                    assertTrue(first.kuicksilverDiagnostics?.reason != ProtocolReason.HttpsRecord, "the origin served the first")
+                    val second = c.get("https://server.test:$port/")
+                    assertEquals("ok", second.bodyAsText())
+                    assertEquals(ProtocolReason.HttpsRecord, second.kuicksilverDiagnostics?.reason, "the endpoint served the second")
+                }
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    private fun loopback4(port: Int) = listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), port))
+
+    /**
+     * The SVCB-reliant failure (RFC 9848 section 5.1) after the endpoint `gone.test` was tried: the IOException that says
+     * so, caused by that endpoint's failure (its name has no addresses), not a failure before any connection.
+     */
+    private fun assertReliantFailure(
+        e: Throwable,
+        case: String,
+    ) {
+        val reliant = "could be reached, and all of them have an ech parameter"
+        assertTrue(reliant in e.message.orEmpty(), "$case: ${e.message}")
+        // the original, not a copy coroutines' stack-trace recovery made of it (with the original as its cause)
+        val thrown = generateSequence(e) { it.cause }.last { reliant in it.message.orEmpty() }
+        val cause = assertNotNull(thrown.cause, "$case: no cause")
+        assertTrue("gone.test resolved to no address" in cause.message.orEmpty(), "$case: $cause")
+    }
+
+    /**
+     * The success path of RFC 9848 in the modes that connect at once: `Preferred` and `H3Only` reach an origin through its
+     * record's endpoint `alt.test` (another name than the origin's), over HTTP/3, with ECH: the server sees the origin's
+     * name as the inner one only, and the endpoint's name is what was resolved.
+     */
+    @Test fun preferredAndH3OnlyGoThroughAnEchRecordEndpoint() =
+        h3Test {
+            val names = Names()
+            val (server, port) = echServer(EchServerKeys(listOf(keyA)), names)
+            try {
+                val name = "_$port._https.server.test"
+                val rec = record(name, "alt.test", "h3", ech = listA.bytes, noDefaultAlpn = true)
+                for (mode in listOf(Http3Discovery.Preferred, Http3Discovery.H3Only)) {
+                    val asked = Names()
+                    testClient(mode, engine = {
+                        resolverForTest = { h, p ->
+                            asked.add(h)
+                            loopback(h, p)
+                        }
+                        connectTimeout = 20.seconds
+                        network { httpsRecords = HttpsRecordsForTest { n -> if (n == name) listOf(rec) else emptyList() } }
+                    }).use { c ->
+                        val r = c.get("https://server.test:$port/")
+                        assertEquals("ok", r.bodyAsText(), "$mode")
+                        assertEquals(HttpProtocolVersion.HTTP_3_0, r.version, "$mode")
+                        assertEquals(ProtocolReason.HttpsRecord, r.kuicksilverDiagnostics?.reason, "$mode")
+                    }
+                    assertTrue("alt.test" in asked.all(), "$mode: the endpoint was not resolved: ${asked.all()}")
+                    assertEquals(listOf<String?>("server.test"), names.all(), "$mode: the inner name only")
+                    names.clear()
+                }
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    /**
+     * A WebTransport session through its origin's record endpoint `alt.test`, with ECH (RFC 9460 section 9.1: TLS and the
+     * request name the origin): the server sees `server.test` as the inner name and in `:authority`, and the application's
+     * origin field as it was sent, while `alt.test` is what was resolved.
+     */
+    @Test fun aWebTransportSessionGoesThroughAnEchRecordEndpoint() =
+        h3Test {
+            val names = Names()
+            val seen = kotlin.concurrent.atomics.AtomicReference<Pair<String?, String>?>(null)
+            val (server, port) =
+                echServer(EchServerKeys(listOf(keyA)), names, webTransport = true, wtSeen = { o, a -> seen.store(o to a) })
+            try {
+                val name = "_$port._https.server.test"
+                val asked = Names()
+                testClient(Http3Discovery.Auto, engine = {
+                    resolverForTest = { h, p ->
+                        asked.add(h)
+                        loopback(h, p)
+                    }
+                    connectTimeout = 20.seconds
+                    network {
+                        httpsRecords =
+                            HttpsRecordsForTest { n ->
+                                if (n ==
+                                    name
+                                ) {
+                                    listOf(record(name, "alt.test", "h3", ech = listA.bytes, noDefaultAlpn = true))
+                                } else {
+                                    emptyList()
+                                }
+                            }
+                    }
+                }).use { c ->
+                    val origin = "https://server.test:$port"
+                    val session =
+                        c.webTransport(
+                            "https://server.test:$port/wt",
+                            headers = io.kuicksilver.http3.Http3Headers(kotlin.collections.listOf("origin" to origin)),
+                        )
+                    session.close(0, "")
+                    assertEquals(origin to "server.test", seen.load())
+                }
+                assertTrue("alt.test" in asked.all(), "the endpoint was not resolved: ${asked.all()}")
+                assertEquals(listOf<String?>("server.test"), names.all(), "the inner name only")
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    /**
+     * A WebTransport session's records phase, the resolution and every endpoint's connection, has twice the engine's
+     * `connectTimeout`, each endpoint at most one. Three endpoints that never answer fail an SVCB-reliant session after
+     * about two connect timeouts, the third not tried, with ConnectTimeoutException and the last endpoint's failure as its
+     * cause; before round 10 each endpoint got a connect timeout of its own (three here), and round 10's single one gave
+     * the next endpoint, and an SVCB-optional session's origin, nothing after one stalled.
+     */
+    @Test fun negative_aWebTransportRecordsPhaseHasTwiceTheConnectTimeout() =
+        h3Test {
+            val names = Names()
+            val (server, port) = echServer(EchServerKeys(listOf(keyA)), names, webTransport = true)
+            try {
+                val name = "_$port._https.server.test"
+                val records =
+                    listOf(
+                        record(name, "dead1.test", "h3", ech = listA.bytes, noDefaultAlpn = true),
+                        record(name, "dead2.test", "h3", ech = listA.bytes, noDefaultAlpn = true),
+                        record(name, "dead3.test", "h3", ech = listA.bytes, noDefaultAlpn = true),
+                    )
+                testClient(Http3Discovery.Auto, engine = {
+                    // nothing answers QUIC at the endpoints' address
+                    resolverForTest =
+                        { h, p -> if (h.startsWith("dead")) listOf(TcpAddress(byteArrayOf(127, 0, 0, 2), p)) else loopback(h, p) }
+                    connectTimeout = 1500.milliseconds
+                    network { httpsRecords = HttpsRecordsForTest { n -> if (n == name) records else emptyList() } }
+                }).use { c ->
+                    val m =
+                        kotlin.time.TimeSource.Monotonic
+                            .markNow()
+                    val e = assertFails { c.webTransport("https://server.test:$port/wt").close(0, "") }
+                    val took = m.elapsedNow()
+                    assertTrue(took >= 2800.milliseconds, "the setup took $took, less than two connect timeouts")
+                    assertTrue(took < 4200.milliseconds, "the setup took $took: the third endpoint was tried")
+                    val timeout =
+                        generateSequence(
+                            e,
+                        ) { it.cause }.filterIsInstance<io.ktor.client.network.sockets.ConnectTimeoutException>().firstOrNull()
+                    assertNotNull(timeout, "$e")
+                    assertNotNull(timeout.cause, "the last endpoint's failure")
+                }
+                assertTrue(names.all().isEmpty(), "the origin was not tried: ${names.all()}")
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    /**
+     * A WebTransport session through the HTTPS records is one call to a listener: the resolution's DNS events and the
+     * connection events of each endpoint it tries carry the same request. Before, the pool built a request of its own, and
+     * a listener saw the session as two calls.
+     */
+    @Test fun negative_aWebTransportSessionIsOneCallToAListener() =
+        h3Test {
+            val names = Names()
+            val (server, port) = echServer(null, names, webTransport = true)
+            // the endpoint's QUIC server offers no h3: its handshake fails at once (no_application_protocol), and the origin
+            // serves the session within what the connect timeout has left
+            val bad = quicServer("not-h3")
+            try {
+                val name = "_$port._https.server.test"
+                val requests = kotlin.concurrent.atomics.AtomicReference(emptyList<Pair<String, io.ktor.client.request.HttpRequestData>>())
+
+                fun seen(
+                    event: String,
+                    r: io.ktor.client.request.HttpRequestData,
+                ) {
+                    while (true) {
+                        val l = requests.load()
+                        if (requests.compareAndSet(l, l + (event to r))) return
+                    }
+                }
+                val listener =
+                    object : KuicksilverEventListener() {
+                        override fun dnsStart(
+                            request: io.ktor.client.request.HttpRequestData,
+                            host: String,
+                            ipv6: Boolean?,
+                        ) = seen("dnsStart $host", request)
+
+                        override fun connectFailed(
+                            request: io.ktor.client.request.HttpRequestData,
+                            failure: ConnectFailure,
+                        ) = seen("connectFailed", request)
+                    }
+                val rec =
+                    SvcbRecord(
+                        1,
+                        "bad.test",
+                        kotlin.collections.listOf("h3"),
+                        true,
+                        bad.localAddress.port,
+                        emptyList(),
+                        emptyList(),
+                        300,
+                        name,
+                        null,
+                    )
+                testClient(Http3Discovery.Auto, engine = {
+                    resolverForTest = loopback
+                    connectTimeout = 10.seconds
+                    network { httpsRecords = HttpsRecordsForTest { n -> if (n == name) listOf(rec) else emptyList() } }
+                    observability { eventListener = listener }
+                }).use { c -> c.webTransport("https://server.test:$port/wt").close(0, "") }
+                val all = requests.load()
+                assertTrue(all.any { it.first == "connectFailed" }, "$all")
+                assertTrue(all.any { it.first.startsWith("dnsStart bad.test") }, "$all")
+                val first = all.first().second
+                assertTrue(all.all { it.second === first }, "one request: ${all.map { it.first }}")
+            } finally {
+                bad.close()
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    /**
+     * RFC 9848 sections 5.1 and 5.3 in the modes that connect to the origin at once: `Preferred`, `http3 { hints }` and
+     * `H3Only` resolve the origin's HTTPS records before any ClientHello, as `Auto` does, and an SVCB-reliant request
+     * (every endpoint has `ech`) never reaches the origin without ECH. Before, these modes asked for no records and sent
+     * the origin's name in a ClientHello without ECH.
+     */
+    @Test fun negative_everyDiscoveryModeResolvesTheRecordsBeforeAClientHello() =
+        h3Test {
+            val names = Names()
+            val (server, port) = echServer(null, names)
+            try {
+                val name = "_$port._https.server.test"
+                val resolver: suspend (String, Int) -> List<TcpAddress> = { h, p -> if (h == "gone.test") emptyList() else loopback(h, p) }
+                val modes: List<Triple<String, Http3Discovery, KuicksilverEngineConfig.() -> Unit>> =
+                    listOf(
+                        Triple("Preferred", Http3Discovery.Preferred, {}),
+                        Triple("Preferred, switched off", Http3Discovery.Preferred, { http3 { allowed = { false } } }),
+                        Triple("hints", Http3Discovery.Auto, { http3 { hints = setOf(HostPort("server.test", port)) } }),
+                        Triple("H3Only", Http3Discovery.H3Only, {}),
+                    )
+                for ((mode, discovery, more) in modes) {
+                    val asked = AtomicInt(0)
+                    val source =
+                        HttpsRecordsForTest { n ->
+                            asked.incrementAndFetch()
+                            if (n == name) listOf(record(name, "gone.test", "h3", "http/1.1", ech = listA.bytes)) else emptyList()
+                        }
+                    testClient(discovery, engine = {
+                        resolverForTest = resolver
+                        connectTimeout = 20.seconds
+                        network { httpsRecords = source }
+                        more()
+                    }).use { c ->
+                        val e = assertFailsWith<kotlinx.io.IOException>(mode) { c.get("https://server.test:$port/") }
+                        assertReliantFailure(e, mode)
+                    }
+                    assertTrue(asked.load() >= 1, "$mode: the records were not asked for")
+                }
+                assertEquals(emptyList(), names.all(), "a mode reached the origin without ECH")
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    /**
+     * RFC 9848 section 5.3 for a WebTransport session: the origin's HTTPS records are resolved before its QUIC ClientHello,
+     * and an SVCB-reliant origin is never reached without ECH. Before, the session connected to the origin at once.
+     */
+    @Test fun negative_aWebTransportSessionResolvesTheRecordsBeforeAClientHello() =
+        h3Test {
+            val names = Names()
+            val (server, port) = echServer(null, names, webTransport = true)
+            try {
+                val name = "_$port._https.server.test"
+                val asked = AtomicInt(0)
+                val source =
+                    HttpsRecordsForTest { n ->
+                        asked.incrementAndFetch()
+                        if (n == name) listOf(record(name, "gone.test", "h3", ech = listA.bytes, noDefaultAlpn = true)) else emptyList()
+                    }
+                testClient(Http3Discovery.Auto, engine = {
+                    resolverForTest = { h, p -> if (h == "gone.test") emptyList() else loopback(h, p) }
+                    connectTimeout = 20.seconds
+                    network { httpsRecords = source }
+                }).use { c ->
+                    val e = assertFailsWith<kotlinx.io.IOException> { c.webTransport("https://server.test:$port/wt") }
+                    assertReliantFailure(e, "WebTransport")
+                }
+                assertTrue(asked.load() >= 1, "the records were not asked for")
+                assertEquals(emptyList(), names.all(), "the session reached the origin without ECH")
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    /**
      * Routes of HTTPS record endpoints: the QUIC and TCP sides of one record share one (one retry for both), but two records
      * for the same host and port with different `ech` values each offer their own configuration.
      */
@@ -668,6 +1664,13 @@ class ClientEchTest {
         // securely disabled: no usable retry configurations, the retry offers none
         val disabled = assertNotNull(EchRoute(listA).let { it.rejected(it.offer, TlsException.EchRejected(null)) })
         assertNull(disabled.list)
+        // rv-plat13 m-2: a retry securely disabled (no retry configurations) still gets its retry with ECH off
+        val offRetry = assertNotNull(route.rejected(retry, TlsException.EchRejected(null)))
+        assertNull(offRetry.list)
+        assertTrue(offRetry.retry)
+        // ECH off: nothing more to retry
+        assertNull(route.rejected(offRetry, TlsException.EchRejected(retryConfigs)))
+        assertNull(route.rejected(offRetry, TlsException.EchRejected(null)))
     }
 
     /**
@@ -705,10 +1708,53 @@ class ClientEchTest {
      * when that connection already was the retry (RFC 9849 section 6.1.6: one retry), which would make a third connection.
      */
     @Test fun negative_anEarlyRequestOnARejectedRetryIsNotSentAThirdTime() {
-        assertTrue(resendsAfterEarlyEchRejection(alreadyResent = false, handshakeComplete = false, offeredRetry = false))
-        assertFalse(resendsAfterEarlyEchRejection(alreadyResent = false, handshakeComplete = false, offeredRetry = true))
-        assertFalse(resendsAfterEarlyEchRejection(alreadyResent = true, handshakeComplete = false, offeredRetry = false))
-        assertFalse(resendsAfterEarlyEchRejection(alreadyResent = false, handshakeComplete = true, offeredRetry = false))
+        fun resends(
+            alreadyResent: Boolean = false,
+            handshakeComplete: Boolean = false,
+            offeredRetry: Boolean = false,
+            echOffResent: Boolean = false,
+        ) = resendsAfterEarlyEchRejection(alreadyResent, handshakeComplete, offeredRetry, echOffResent)
+        assertTrue(resends())
+        assertFalse(resends(alreadyResent = true))
+        assertFalse(resends(handshakeComplete = true))
+        // a connection that offered a retry's configuration: once more with ECH off at most (the route says whether)
+        assertTrue(resends(offeredRetry = true))
+        assertTrue(resends(offeredRetry = true, alreadyResent = true))
+        assertFalse(resends(offeredRetry = true, echOffResent = true))
+        assertFalse(resends(offeredRetry = true, handshakeComplete = true))
+        // the route's answer for the connection that offered the retry: a third offer of the same configuration never
+        val route = EchRoute(listA)
+        val retry = assertNotNull(route.earlyRejected(offeredRetry = false, TlsException.EchRejected(listOf(EchTestKeys.B))))
+        assertEquals(listOf(EchTestKeys.B), retry.list)
+        assertNull(route.earlyRejected(offeredRetry = true, TlsException.EchRejected(listOf(EchTestKeys.B))))
+    }
+
+    /**
+     * Blind spot of rv-plat13 m-2: a 0-RTT connection that offered the retry's configuration and whose rejection securely
+     * disabled ECH (no retry configurations) sends the early request once more with ECH off (RFC 9849 section 6.1.6, SHOULD),
+     * also when the connection's own end already moved the route to ECH off; the first rejection of an early connection
+     * goes on with the retry's offer, set there or by a sibling.
+     */
+    @Test fun negative_anEarlyRetrySecurelyDisabledGoesOnceMoreWithEchOff() {
+        val b = listOf(EchTestKeys.B)
+        // the request's own answer to the retry's rejection
+        val route = EchRoute(listA)
+        assertNotNull(route.rejected(route.offer, TlsException.EchRejected(b)))
+        val off = assertNotNull(route.earlyRejected(offeredRetry = true, TlsException.EchRejected(null)))
+        assertNull(off.list)
+        assertTrue(off.retry)
+        // the connection's end took the rejection first (noteLateEchRejection): the request finds ECH off and takes it
+        val handled = EchRoute(listA)
+        val r = assertNotNull(handled.rejected(handled.offer, TlsException.EchRejected(b)))
+        assertNotNull(handled.rejected(r, TlsException.EchRejected(null)))
+        val taken = assertNotNull(handled.earlyRejected(offeredRetry = true, TlsException.EchRejected(null)))
+        assertNull(taken.list)
+        // ECH off and rejected again cannot happen (nothing offered), and nothing follows it either
+        assertNull(EchRoute(null).earlyRejected(offeredRetry = true, TlsException.EchRejected(null)))
+        // a first rejection whose retry a sibling set already: the request goes on with it
+        val sib = EchRoute(listA)
+        val set = assertNotNull(sib.rejected(sib.offer, TlsException.EchRejected(b)))
+        assertTrue(sib.earlyRejected(offeredRetry = false, TlsException.EchRejected(b)) === set)
     }
 
     // ---- wire helpers ----

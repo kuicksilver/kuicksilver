@@ -879,6 +879,27 @@ class ClientH1Test {
             assertEquals(3, getsSeen, "the second GET went out on the stale connection and once more on a fresh one")
         }
 
+    /**
+     * rv-plat13 m-4: a fresh connection the server closed under a GET is no stale pooled connection: no retry, and the
+     * call's one repeat of a request that went out (claimSentRepeat) is not spent on it either (the stale retry claims it
+     * only once it is sure it is that case).
+     */
+    @Test fun negative_aFreshConnectionsLossSpendsNoRepeat() =
+        clientTest {
+            var getsSeen = 0
+            rawServerPerConnection({ _, input, _ ->
+                readHead(input)
+                getsSeen++ // close without answering
+            }) { port ->
+                val seen = SeenAttributes()
+                testClient(engine = { observability { eventListener = seeing(seen) } }).use { c ->
+                    assertFailsWith<Throwable> { c.get("http://127.0.0.1:$port/") }
+                }
+                assertTrue(!checkNotNull(seen.attributes).contains(SentRepeatKey), "the fresh connection's loss spent the call's repeat")
+            }
+            assertEquals(1, getsSeen, "no retry on a fresh connection")
+        }
+
     /** A POST that failed on a stale pooled connection may have been processed: it is never sent again (RFC 9112 section 9.3.1). */
     @Test fun negative_postNotRetriedOnStaleConnection() =
         clientTest {
