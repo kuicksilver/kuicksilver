@@ -24,10 +24,14 @@ NS = {"m": "http://maven.apache.org/POM/4.0.0"}
 
 
 def pom_constraints(path):
+    """(groupId, artifactId, version, [other elements]) of each <dependencyManagement> entry."""
     root = ET.parse(path).getroot()
     out = []
     for d in root.findall("m:dependencyManagement/m:dependencies/m:dependency", NS):
-        out.append(tuple((d.findtext(f"m:{k}", default="", namespaces=NS) or "").strip() for k in ("groupId", "artifactId", "version")))
+        g, a, v = ((d.findtext(f"m:{k}", default="", namespaces=NS) or "").strip() for k in ("groupId", "artifactId", "version"))
+        # a type, classifier or scope would make the entry manage another artifact than the plain one (or import it)
+        other = sorted(e.tag.split("}")[-1] for e in d if e.tag.split("}")[-1] not in ("groupId", "artifactId", "version"))
+        out.append((g, a, v, other))
     return out
 
 
@@ -56,12 +60,14 @@ def main(argv):
                        if a != BOM and os.path.isfile(os.path.join(top, a, version, f"{a}-{version}.pom")))
     fails = []
     entries = pom_constraints(pom)
-    for g, a, v in entries:
+    for g, a, v, other in entries:
+        if other:
+            fails.append(f"the BOM POM entry {a} has {', '.join(other)}: only groupId, artifactId and version are expected")
         if g != GROUP:
             fails.append(f"the BOM POM constrains {g}:{a}, outside {GROUP}")
         if v != version:
             fails.append(f"the BOM POM constrains {a} at {v or '(no version)'}, not {version}")
-    named = sorted(a for _, a, _ in entries)
+    named = sorted(e[1] for e in entries)
     dups = sorted({a for a in named if named.count(a) > 1})
     fails += [f"the BOM POM names {a} more than once" for a in dups]
     fails += [f"published but not in the BOM POM: {a}" for a in published if a not in named]
@@ -70,11 +76,14 @@ def main(argv):
     if os.path.isfile(module):
         with open(module, encoding="utf-8") as fh:
             variants = json.load(fh).get("variants", [])
-        if not variants:
-            fails.append("the BOM .module has no variant")
+        names = sorted(var.get("name", "") for var in variants)
+        if names != ["apiElements", "runtimeElements"]:
+            fails.append(f"the BOM .module has the variants {names}, not apiElements and runtimeElements")
         for var in variants:
             cs = var.get("dependencyConstraints", [])
             got = sorted(c.get("module", "") for c in cs if c.get("group") == GROUP)
+            fails += [f"the BOM .module variant {var.get('name')} names {a} more than once" for a in sorted({a for a in got if got.count(a) > 1})]
+            got = sorted(set(got))
             fails += [f"the BOM .module variant {var.get('name')} constrains {c.get('group')}:{c.get('module')}, outside {GROUP}"
                       for c in cs if c.get("group") != GROUP]
             fails += [f"the BOM .module variant {var.get('name')} constrains {c.get('module')} at "

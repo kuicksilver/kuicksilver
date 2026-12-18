@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Negative controls of tools/check/bom-coverage.py: a BOM that constrains every published artifact (root and platform)
 # passes; a platform artifact missing from the POM, a constraint on an artifact that is not published, a constraint at
-# another version or outside io.kuicksilver, a duplicate, a .module that differs from the POM, and a missing BOM fail.
+# another version or outside io.kuicksilver, a duplicate (in the POM or the .module), a POM entry with a classifier, a .module
+# that differs from the POM or lacks a variant, and a missing BOM fail.
 # Usage: bom-coverage-test.sh
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -59,6 +60,17 @@ expect 1 "negative: a constraint outside io.kuicksilver" "$tmp/grp"
 
 publish "$tmp/dup" "${arts[@]}"; bom "$tmp/dup" "${all[@]}" "io.kuicksilver:kuicksilver-quic-jvm:$v" -- "${all[@]}"
 expect 1 "negative: an artifact named twice" "$tmp/dup"
+
+publish "$tmp/mdup" "${arts[@]}"; bom "$tmp/mdup" "${all[@]}" -- "${all[@]}" "io.kuicksilver:kuicksilver-quic-jvm:$v"
+expect 1 "negative: an artifact named twice in the .module" "$tmp/mdup"
+
+publish "$tmp/var" "${arts[@]}"; bom "$tmp/var" "${all[@]}" -- "${all[@]}"
+python3 -I -c 'import json, sys; m = json.load(open(sys.argv[1])); m["variants"] = m["variants"][:1]; json.dump(m, open(sys.argv[1], "w"))' "$tmp/var/kuicksilver-bom/$v/kuicksilver-bom-$v.module"
+expect 1 "negative: a .module without its runtimeElements variant" "$tmp/var"
+
+publish "$tmp/cls" "${arts[@]}"; bom "$tmp/cls" "${all[@]}" -- "${all[@]}"
+sed -i.bak 's|<artifactId>kuicksilver-quic-jvm</artifactId>|<artifactId>kuicksilver-quic-jvm</artifactId><classifier>sources</classifier>|' "$tmp/cls/kuicksilver-bom/$v/kuicksilver-bom-$v.pom"; rm -f "$tmp/cls/kuicksilver-bom/$v/"*.bak
+expect 1 "negative: a POM entry with a classifier" "$tmp/cls"
 
 publish "$tmp/nobom" "${arts[@]}"
 expect 2 "usage: no BOM in the repository" "$tmp/nobom"

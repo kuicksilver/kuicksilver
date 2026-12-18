@@ -31,8 +31,11 @@ configurations.named("api") {
         l.map { (g, a) -> project.dependencies.constraints.create("$g:$a:${project.version}") }
     })
 }
-// its CycloneDX SBOM lists the constrained modules (SbomWiring.kt; attached to the GitHub release with the others)
-registerCyclonedxSbom("Bill of materials for the Kuicksilver modules", platformConstraints = bomModules)
+// its CycloneDX SBOM lists every constrained artifact, root and platform, as the POM does (SbomWiring.kt; attached to the
+// GitHub release with the others)
+registerCyclonedxSbom("Bill of materials for the Kuicksilver modules", platformConstraints = bomModules).configure {
+    platformConstraints.set(platformArtifacts.map { l -> bomModules + l.map { it.second } })
+}
 
 mavenPublishing {
     publishToMavenCentral(automaticRelease = false)
