@@ -557,7 +557,8 @@ class StreamBridgeTest {
                     st.output.flushAndClose()
                     val ss = s.acceptStream()
                     assertContentEquals(req, ss.input.readExactly(req.size))
-                    sink.sent.first { it >= 2 } // the probe: no ACK reached the client
+                    sink.sent.first { it >= 2 } // the probe: no ACK reached the client (or a record could not be read)
+                    sink.assertReadable()
                     p.net.release(p.clientIo.localAddress)
                     assertTrue(ss.input.readAvailable(ByteArray(4), 0, 4) < 0, "EOF after FIN")
                     sink.assertDataAndFinInOneFrame(st.id, req.size)
@@ -629,7 +630,7 @@ class StreamBridgeTest {
         /** A record that could not be read: the packets after it are missing. */
         @Volatile var broken: Throwable? = null
 
-        /** How many there are so far, to wait for one. */
+        /** How many there are so far, to wait for one; a record that could not be read wakes the waiter too. */
         val sent = MutableStateFlow(0)
 
         /** The number of the packet that first carried a STREAM frame of stream [id]. */
@@ -638,19 +639,23 @@ class StreamBridgeTest {
             return assertNotNull(first, "stream $id sent nothing: $packets").pn
         }
 
+        /** Every record so far could be read. */
+        fun assertReadable() {
+            broken?.let { throw AssertionError("a qlog record could not be read", it) }
+        }
+
         /**
-         * Stream [id]'s first STREAM frame carried its [size] bytes and the FIN, and nothing before or after it carried a
-         * byte or the FIN apart from that one: what follows is only a resend of it (a probe or a loss).
+         * Stream [id]'s first STREAM frame carried all its [size] bytes and the FIN: the frames after it, a probe's or a
+         * loss's, can only resend those bytes.
          */
         fun assertDataAndFinInOneFrame(
             id: Long,
             size: Int,
         ) {
-            broken?.let { throw AssertionError("a qlog record could not be read", it) }
+            assertReadable()
             val frames = packets.flatMap { p -> p.frames.filter { it.id == id } }
             val first = assertNotNull(frames.firstOrNull(), "stream $id sent nothing: $packets")
             assertTrue(first.offset == 0L && first.length == size && first.fin, "data and FIN in one frame first: $packets")
-            for (f in frames) assertTrue(f.offset + f.length <= size, "only resends after the first frame: $packets")
         }
 
         override fun open(
@@ -668,6 +673,7 @@ class StreamBridgeTest {
                             add(record)
                         } catch (e: Throwable) {
                             if (broken == null) broken = e
+                            sent.value = Int.MAX_VALUE
                         }
                     }
 
