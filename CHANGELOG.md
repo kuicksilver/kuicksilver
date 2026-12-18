@@ -133,7 +133,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   `WebTransportException.SessionClosed` cause that names the peer's code ("the peer stopped the CONNECT stream with
   0x100"). Before, it had no cause and read as a clean close, unlike a peer's RESET_STREAM of the CONNECT stream, and the
   Ktor server took such a session as closed cleanly. A WT_CLOSE_SESSION or FIN that comes with the stop (Safari) still
-  wins within its second, with no cause. Nothing changes on the wire.
+  wins within its second, with no cause. Nothing changes on the wire. On the Ktor server, such a session's call now
+  carries its cancellation in `requestEnded` when the client left under the close.
 
 - Ktor server: a WebTransport session whose handler returned ends its call without a cause in `requestEnded`, also when
   the client leaves right after it read the session's close, before its own FIN: the engine's wait for that FIN was

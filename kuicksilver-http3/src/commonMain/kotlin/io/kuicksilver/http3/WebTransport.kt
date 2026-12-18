@@ -123,8 +123,9 @@ public interface WebTransportSession {
  * @property code the application code of the WT_CLOSE_SESSION (ours or the peer's); 0 when the session ended without
  *   one (a FIN, or a failure).
  * @property reason the reason of the WT_CLOSE_SESSION, empty without one.
- * @property cause the failure that ended the session (an [Http3Exception], a lost connection), or null for a clean
- *   close or FIN.
+ * @property cause what ended the session abruptly (an [Http3Exception], a lost connection, a
+ *   [WebTransportException.SessionClosed] such as the peer's STOP_SENDING of the CONNECT stream without a close), or null
+ *   for a clean close or FIN.
  */
 @ExperimentalKuicksilverApi
 public class WebTransportCloseInfo(
