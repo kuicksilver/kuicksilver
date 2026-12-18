@@ -74,7 +74,7 @@ class CoreClassLoadTest {
      * grouping's table (`GroupTable`) and its holder (`LossGrouping`), before any loss needs one, and the queued control frame
      * (`ControlFrame`), before the first MAX_DATA or MAX_STREAMS (a datagram-only connection may make none for long).
      */
-    @Test fun aConnectionLoadsTheLossGroupingTable() {
+    @Test fun aConnectionLoadsItsSteadyStateClassesUpFront() {
         loader().use { l ->
             val d = driver(l)
             assertTrue(call(d, "handshake") as Boolean, "handshake")
