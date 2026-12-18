@@ -98,6 +98,9 @@ nav.pager a[rel=next] { text-align: right; margin-left: auto; }
 .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 24px; }
 .button { display: inline-block; padding: 8px 16px; border: 1px solid var(--line); border-radius: 6px; font-weight: 600; text-decoration: none; }
 .button.primary { background: var(--link); border-color: var(--link); color: var(--bg); }
+header nav.lang { display: flex; gap: 12px; font-size: 14px; }
+header nav.lang a[aria-current] { font-weight: 600; color: var(--fg); text-decoration: none; }
+p.note { color: var(--muted); }
 .snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px 16px; }
 @media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } }
 @media (max-width: 1100px) { aside.toc { display: none; } }
@@ -110,8 +113,8 @@ nav.pager a[rel=next] { text-align: right; margin-left: auto; }
 <body data-copy="Copy" data-copied="Copied" data-noresults="No results" data-anchor="Link to this section">
 <a class="skip" href="#content">Skip to content</a>
 <header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>dev</summary><ul><li><a href="../../dev/guide/ktor.html" aria-current="true"><span>dev</span><span class="badge dev">dev</span></a></li><li><a href="../../0.3.0-rc1/guide/ktor.html"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><a href="../guide/index.html" aria-current="true">Guide</a><a href="../api/index.html">API reference</a><!--ksl:verify--><a href="../verify/index.html">How we verify</a><!--/ksl:verify--><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div></header>
-<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>fddae3c01c893a5048822eed800614a520ca2938</code> (2026-12-09T10:47:42Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
-<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html" aria-current="page">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html">Configuration reference</a></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>e1198453818fd9bdd5ba601f2263e0c31e7c0b5c</code> (2026-12-13T15:37:06Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html" aria-current="page">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="android.html">Kuicksilver on Android</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html">Configuration reference</a></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
 <h1 id="ktor-engines">Ktor engines</h1>
 <p><strong>What this page is for.</strong> The start of the Ktor engine guides: the production first screen of each engine, the imports
 every engine page uses, a map of the <a href="#the-engine-pages">engine pages</a> by task, and the Ktor versions the engines work
@@ -122,9 +125,9 @@ with. New to Kuicksilver? Start with the <a href="quickstart.html">Quickstart</a
 <code>0.3.0-rc1</code> or newer. Ktor 3.6.x, with all <code>io.ktor</code> artifacts on the same version
 (<a href="#supported-ktor-versions">Supported Ktor versions</a>).</li>
 <li>Built with Kotlin 2.4.20: JVM and Android need Kotlin 2.3 or newer, Kotlin/Native 2.4.x
-(<a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/docs/stability.md#kotlin-version">Kotlin version</a>).</li>
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/stability.md#kotlin-version">Kotlin version</a>).</li>
 <li>Platforms: JVM 17 or newer, Android <code>minSdk</code> 24, iOS 15, macOS 12 (macOS 11 on the JVM), Linux, Windows
-(<a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/docs/stability.md#platforms">Platforms</a>).</li>
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/stability.md#platforms">Platforms</a>).</li>
 <li>A server needs a certificate chain and private key (PEM). A client needs none: it trusts the platform's store unless you
 set <code>tls { trust }</code>.</li>
 </ul>
@@ -172,7 +175,7 @@ test that compiles them fails when a name moves. The server engine and the clien
 <code>io.kuicksilver.ktor.client.Kuicksilver</code> for <code>HttpClient(Kuicksilver)</code>. Experimental API (<code>@ExperimentalKuicksilverApi</code>)
 needs an opt-in: <code>@file:OptIn(ExperimentalKuicksilverApi::class)</code> at the top of the file, as the blocks show, or
 <code>languageSettings.optIn(&quot;io.kuicksilver.annotations.ExperimentalKuicksilverApi&quot;)</code> for the whole module
-(<a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/docs/stability.md#stability-levels">stability</a>).</p>
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/stability.md#stability-levels">stability</a>).</p>
 <pre><code class="language-kotlin"><span class="tok-k">import</span> io.ktor.http.HttpProtocolVersion
 <span class="tok-k">import</span> io.ktor.server.application.Application
 <span class="tok-k">import</span> io.ktor.server.application.ApplicationCall
@@ -599,9 +602,16 @@ major.minor is not supported even when it happens to link.</p>
 <code>ktor-server-core</code>, <code>ktor-http-cio</code>, <code>ktor-network</code> and <code>ktor-io</code> (every artifact whose internals the engines use or
 whose code they adapt). On the JVM and Android the version is the <code>Implementation-Version</code> in the manifest of the jar
 that holds each class; when the major.minor is not 3.6, the engine fails with an <code>IllegalStateException</code> naming the
-artifact, its version and the fix. Where no version can be read (Android after dexing, shaded or repackaged jars, classes from a directory) the check
-passes silently.</li>
-<li><strong>Opting out.</strong> <code>-Dkuicksilver.ktor.versionCheck=false</code> (or <code>System.setProperty</code> before the engine is created) skips
+artifact, its version and the fix. Where no version can be read (shaded or repackaged jars, classes from a directory)
+the check passes silently, and so it does on every Android app: dexing drops the jars' manifests, so the check
+never fires there.</li>
+<li><strong>On Android, in the build.</strong> Since nothing checks it at run time, hold Ktor at 3.6.x where the APK is built: a
+library that pulls a newer Ktor wins Gradle's conflict resolution over <code>platform(&quot;io.ktor:ktor-bom:3.6.1&quot;)</code>, and the
+app then fails later, in production, with <code>NoSuchMethodError</code> or <code>AbstractMethodError</code>.
+<code>implementation(enforcedPlatform(&quot;io.ktor:ktor-bom:3.6.1&quot;))</code> in place of <code>platform(...)</code> holds every <code>io.ktor</code> module
+at 3.6.1 whatever another library asks for (check that library works with it); <code>./gradlew :app:dependencies --configuration releaseRuntimeClasspath</code> shows which Ktor the APK gets.</li>
+<li><strong>Opting out.</strong> <code>-Dkuicksilver.ktor.versionCheck=false</code> (or <code>System.setProperty</code> before the engine is created, the
+only way on Android, where the check never fires anyway) skips
 the check, for experts who verified their Ktor themselves; a mismatch then fails later, if at all, with
 <code>NoSuchMethodError</code> or <code>AbstractMethodError</code>.</li>
 <li><strong>Kotlin/Native.</strong> klibs are resolved when the binary is linked: a Ktor whose ABI differs fails the link (unresolved
@@ -662,7 +672,7 @@ resetting a WebSocket stream) escaped as an uncaught coroutine exception, which 
 request now contains its own failure.</p>
 <p><strong>Other HTTP implementations.</strong> The engine interop bench runs both engines against Ktor's Netty and CIO engines,
 OkHttp, the JDK's HttpClient and Netty's HTTP/2 and HTTP/3 codecs on the JVM; its pairs, scenarios and the peers'
-deviations are in <a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/docs/spec/interop.md#engine-interop-the-ktor-engines-against-other-http-stacks-jvm-2026-11-13">interop.md</a>.</p>
+deviations are in <a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/spec/interop.md#engine-interop-the-ktor-engines-against-other-http-stacks-jvm-2026-11-13">interop.md</a>.</p>
 <p><strong>Other WebSocket peers.</strong> The engines check every frame against the handshake (RFC 6455 sections 5.1 and 5.2, RFC
 7692 section 6.1), stricter than Ktor's own engines:</p>
 <ul>

@@ -98,6 +98,9 @@ nav.pager a[rel=next] { text-align: right; margin-left: auto; }
 .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 24px; }
 .button { display: inline-block; padding: 8px 16px; border: 1px solid var(--line); border-radius: 6px; font-weight: 600; text-decoration: none; }
 .button.primary { background: var(--link); border-color: var(--link); color: var(--bg); }
+header nav.lang { display: flex; gap: 12px; font-size: 14px; }
+header nav.lang a[aria-current] { font-weight: 600; color: var(--fg); text-decoration: none; }
+p.note { color: var(--muted); }
 .snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px 16px; }
 @media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } }
 @media (max-width: 1100px) { aside.toc { display: none; } }
@@ -110,8 +113,8 @@ nav.pager a[rel=next] { text-align: right; margin-left: auto; }
 <body data-copy="Copy" data-copied="Copied" data-noresults="No results" data-anchor="Link to this section">
 <a class="skip" href="#content">Skip to content</a>
 <header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>dev</summary><ul><li><a href="../../dev/guide/client.html" aria-current="true"><span>dev</span><span class="badge dev">dev</span></a></li><li><a href="../../0.3.0-rc1/guide/client.html"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><a href="../guide/index.html" aria-current="true">Guide</a><a href="../api/index.html">API reference</a><!--ksl:verify--><a href="../verify/index.html">How we verify</a><!--/ksl:verify--><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div></header>
-<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>fddae3c01c893a5048822eed800614a520ca2938</code> (2026-12-09T10:47:42Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
-<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html" aria-current="page">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html">Configuration reference</a></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>e1198453818fd9bdd5ba601f2263e0c31e7c0b5c</code> (2026-12-13T15:37:06Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html" aria-current="page">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="android.html">Kuicksilver on Android</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html">Configuration reference</a></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
 <h1 id="ktor-client-engine">Ktor client engine</h1>
 <p><strong>What this page is for.</strong> What <code>HttpClient(Kuicksilver)</code> does and how to tune it: the mobile first screen,
 timeouts, HTTP/2, h2c, the connection pool and coalescing, Happy Eyeballs and name resolution.</p>
@@ -138,19 +141,20 @@ values, which win:</p>
 }
 </code></pre>
 <p>A mobile app talking to its own API adds a handful of options, all stable but <code>migration</code>. <code>context</code> is the app's
-Android <code>Context</code>, <code>connectivity</code> the system's <code>ConnectivityManager</code> and <code>remoteConfig</code> your own remote configuration;
+Android <code>Context</code>, <code>connectivity</code> the system's <code>ConnectivityManager</code> (from the application context: the client lives as
+long as the process, so build it once in your <code>Application</code> or DI scope, never per Activity, which it would keep alive) and <code>remoteConfig</code> your own remote configuration;
 <code>followDefaultNetwork</code> is an Android-only extension (the iOS and macOS one takes no argument):</p>
 <pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// only for http3 { migration }</span>
 <span class="tok-k">import</span> io.kuicksilver.ktor.client.followDefaultNetwork
 
-<span class="tok-k">val</span> connectivity = context.getSystemService(ConnectivityManager::<span class="tok-k">class</span>.java)
+<span class="tok-k">val</span> connectivity = context.applicationContext.getSystemService(ConnectivityManager::<span class="tok-k">class</span>.java)
 <span class="tok-k">val</span> client = HttpClient(Kuicksilver) {
     engine {
         connectTimeout = <span class="tok-n">10</span>.seconds
         socketTimeout = <span class="tok-n">10</span>.seconds                                                   <span class="tok-c">// no progress this long fails the call</span>
         http3 {
             hints = setOf(HostPort(<span class="tok-s">"api.example.com"</span>, <span class="tok-n">443</span>))                         <span class="tok-c">// HTTP/3 from the first request</span>
-            altSvcStore = FileAltSvcStore(File(context.cacheDir, <span class="tok-s">"alt-svc"</span>))        <span class="tok-c">// remember HTTP/3 across restarts</span>
+            altSvcStore = FileAltSvcStore(File(context.filesDir, <span class="tok-s">"altsvc.tsv"</span>))     <span class="tok-c">// remember HTTP/3 across restarts</span>
             allowed = { remoteConfig.http3Enabled }                                  <span class="tok-c">// remote kill switch</span>
             migration = Http3ConnectionMigration.followDefaultNetwork(connectivity)  <span class="tok-c">// Wi-Fi &lt;-&gt; LTE without a reset</span>
         }
@@ -210,9 +214,14 @@ has it on its own. <code>HttpTimeout</code>'s value wins when set, for the clien
 <ul>
 <li><strong>Left alone by default:</strong> WebSockets (the opening handshake is bounded by the connect timeout, the session by its
 pings), SSE (requests of Ktor's <code>SSE</code> plugin, and a <code>text/event-stream</code> response to a request whose <code>Accept</code> asked for
-it) and WebTransport sessions. A per-request <code>timeout { socketTimeoutMillis = … }</code> still applies to WebSockets and SSE;
-Ktor's client-wide <code>HttpTimeout</code> skips those requests. An event stream nobody asked for keeps the timeout: a server
-cannot turn it off by its choice of <code>Content-Type</code>.</li>
+it) and WebTransport sessions. An event stream nobody asked for keeps the timeout: a server cannot turn it off by its
+choice of <code>Content-Type</code>.</li>
+<li><strong><code>HttpTimeout</code>'s socket timeout reaches them, also the client-wide one:</strong> Ktor's plugin copies a client-wide
+<code>socketTimeoutMillis</code> to every request, WebSocket and SSE ones included (only its request timeout leaves them out), as
+if each request had set it. An SSE session then fails with <code>SocketTimeoutException</code> once its events are further apart
+than that; a WebSocket's opening handshake is bounded by it, a quiet WebSocket session is never cut. To keep a client-wide
+socket timeout off quiet event streams, set it as <code>engine { socketTimeout }</code> instead of in <code>HttpTimeout</code>, or turn it
+off on the session's request: <code>client.sse(url, request = { timeout { socketTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS } }) { … }</code>.</li>
 <li><strong>A long poll</strong> whose server holds the answer longer than 10 s sets its own on the request:
 <code>timeout { socketTimeoutMillis = 60_000 }</code>.</li>
 <li><strong>The connection's own watches</strong> do not change it. QUIC's idle timeout (<code>http3 { quic { maxIdleTimeout } }</code>, 30 s) and
@@ -226,7 +235,7 @@ stall is being declared has the <code>QuicStalledException</code> as its <code>c
 </ul>
 <h2 id="android-and-ios">Android and iOS <a class="anchor" href="#android-and-ios" aria-label="Link to this section">#</a></h2>
 <ul>
-<li><strong>Android.</strong> <code>minSdk</code> 24; the AAR carries the native library for arm64-v8a, armeabi-v7a and x86_64, the <code>INTERNET</code>
+<li><strong>Android.</strong> The whole setup on one page: <a href="android.html">Android</a>. <code>minSdk</code> 24; the AAR carries the native library for arm64-v8a, armeabi-v7a and x86_64, the <code>INTERNET</code>
 and <code>ACCESS_NETWORK_STATE</code> permissions (merged into your manifest) and its R8 rules (applied by R8 as consumer rules,
 nothing to add: <a href="troubleshooting.html#android">troubleshooting: Android</a>). <code>http://</code> follows the app's Network Security
 Config, and so does the default trust (<code>TrustConfig.Platform</code>), its <code>&lt;pin-set&gt;</code> included; another <code>TrustConfig</code> does
@@ -234,11 +243,13 @@ not read the Network Security Config's anchors or pins. Keep HTTP/3 alive across
 network with <code>http3 { migration = Http3ConnectionMigration.followDefaultNetwork(connectivity) }</code>
 (<a href="client-http3.html#connection-migration">Connection migration</a>), and remember alternatives across app restarts with a
 <code>FileAltSvcStore</code>. A runnable Android and iOS app that uses the client engine is
-<a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/samples/compose-demo/README.md">compose-demo</a>: a Compose Multiplatform app (its <code>androidApp</code> and iOS targets)
+<a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/samples/compose-demo/README.md">compose-demo</a>: a Compose Multiplatform app (its <code>androidApp</code> and iOS targets)
 with a small server; its README says how to start the server and install the app on an emulator or a phone.</li>
-<li><strong>iOS.</strong> Through Kotlin Multiplatform (a static framework) or, without Kotlin, the Swift package: <a href="ios.html">iOS</a>. App
-Transport Security does not apply to Kuicksilver's own sockets (<a href="app-store.html">App Store</a>); <code>followDefaultNetwork()</code>
-follows the default path as on Android.</li>
+<li><strong>iOS.</strong> Through Kotlin Multiplatform (a static framework), with Swift calling a Kotlin facade of yours; first decide
+whether you need Kuicksilver there at all: <a href="ios.html#do-you-need-kuicksilver-on-ios">iOS</a>. App Transport Security does
+not apply to Kuicksilver's own sockets (<a href="app-store.html">App Store</a>); <code>followDefaultNetwork()</code> follows the default path
+as on Android. What a suspension does to calls, pooled connections and the engine's socket:
+<a href="ios.html#app-lifecycle">iOS: App lifecycle</a>.</li>
 </ul>
 <h2 id="closing-the-client">Closing the client <a class="anchor" href="#closing-the-client" aria-label="Link to this section">#</a></h2>
 <p><code>client.close()</code> returns at once: the calls in flight finish, then the engine closes its pools, its UDP endpoints (every
@@ -275,7 +286,7 @@ coalescing</a>). <code>priority(...)</code> goes as the end-to-end <code>priorit
 field, with an RFC 7540 weight in the HEADERS until the server says it ignores those (RFC 9218 section 2.1.1).</li>
 <li><strong>Repeats.</strong> A request the server did not process, a stream above a GOAWAY's last stream or refused with
 REFUSED_STREAM (RFC 9113 section 8.7), goes again on another stream or connection, at most twice, whatever its
-method; a streamed body already consumed fails the call with <code>H3BodyConsumed</code> instead. A server that answers
+method; a streamed body already consumed fails the call with <code>RequestBodyConsumedException</code> instead. A server that answers
 HTTP_1_1_REQUIRED makes its route offer only <code>http/1.1</code> for 5 minutes (doubling up to 2 days at each new refusal):
 <code>ProtocolDiagnostics.fallback</code> says <code>H2Refused</code>. The request itself goes again over HTTP/1.1 only when the server did
 not process it, or when it is idempotent with a body that can be sent again (a GET, say); a POST the server may have
@@ -352,7 +363,7 @@ is in its handshake at a time (RFC 6455 section 4.1).</li>
 }
 </code></pre>
 <p>An <code>http://</code> request whose origin (host and port as in the URL) is in <code>http2 { priorKnowledge }</code> goes over HTTP/2 on
-cleartext TCP (RFC 9113 section 3.3, experimental; <a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/docs/adr/0018-h2c-and-coalescing-in-030.md">ADR-0018</a>): the client
+cleartext TCP (RFC 9113 section 3.3, experimental; <a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/adr/0018-h2c-and-coalescing-in-030.md">ADR-0018</a>): the client
 connection preface right after the TCP connect, no TLS, no ALPN, never <code>Upgrade: h2c</code> (deprecated by section 3.1). The
 list is per origin, where OkHttp's <code>Protocol.H2_PRIOR_KNOWLEDGE</code> turns a whole client to h2c: the application names the
 servers it knows, and every other <code>http://</code> request stays HTTP/1.1. Nothing is learned (section 3.3: a server that once
@@ -470,7 +481,7 @@ origin has connections or waiting requests, so a client that talks to many origi
     }
 }
 </code></pre>
-<p>With <code>pool { coalescing = true }</code> (off by default; <a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/docs/adr/0018-h2c-and-coalescing-in-030.md">ADR-0018</a>) a request for
+<p>With <code>pool { coalescing = true }</code> (off by default; <a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/adr/0018-h2c-and-coalescing-in-030.md">ADR-0018</a>) a request for
 one <code>https</code> origin may go on an open HTTP/2 or HTTP/3 connection of another origin, as RFC 9113 section 9.1.1 and RFC 9114
 section 3.3 allow: two names behind one wildcard certificate or one CDN certificate then share a connection, a handshake
 and a congestion window. A request goes there only when both conditions of RFC 9110 section 4.3.3 hold:</p>
@@ -498,7 +509,7 @@ host names must stay out of your logs.</li>
 its certificate does not name, and for any name but the SNI on a connection an <code>sniSelector</code> set up). The request then
 goes once more, whatever its method, on a connection of its own origin (RFC 9110 section 15.5.20), and the connection
 takes no further request of that host; a streamed body that the first attempt consumed fails the call with
-<code>H3BodyConsumed</code> instead. A 421 on the origin's own connection is the call's answer. <code>ProtocolDiagnostics.attempts</code> counts
+<code>RequestBodyConsumedException</code> instead. A 421 on the origin's own connection is the call's answer. <code>ProtocolDiagnostics.attempts</code> counts
 both attempts and the listener gets <code>retry</code>.</p>
 <p>Never coalesced: requests through a proxy and connections through one (<code>proxy</code>, <code>proxies { resolver }</code>,
 <code>proxies { connectUdp }</code>), so
@@ -525,7 +536,7 @@ coalesce by default; Go's <code>net/http</code> and curl do not.</p>
 <h2 id="happy-eyeballs">Happy Eyeballs <a class="anchor" href="#happy-eyeballs" aria-label="Link to this section">#</a></h2>
 <p>Every connection the engine makes to a host name, HTTP/1.1 and HTTP/2 over TCP, HTTP/3 over QUIC, to the origin, to an
 alternative and to an HTTP proxy, follows Happy Eyeballs version 2 (RFC 8305; details and the RFC text in
-<a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/docs/spec/rfc/8305.md">RFC 8305</a>):</p>
+<a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/spec/rfc/8305.md">RFC 8305</a>):</p>
 <ul>
 <li><strong>Resolution.</strong> With the system's resolver (the default; <code>network { dns }</code> sets <a href="#name-resolution-experimental">your own</a>), the
 name's IPv6 (AAAA) and IPv4 (A) addresses are asked for separately, IPv6 first: one <code>getaddrinfo</code>
@@ -535,7 +546,11 @@ the IPv6 one (the Resolution Delay), and goes ahead at once when the IPv6 answer
 comes while connections are being tried joins them. On the JVM, an application that installed its own resolver
 (<code>InetAddressResolverProvider</code>, <code>jdk.net.hosts.file</code>) keeps it: lookups go through <code>InetAddress</code> then, both families in
 one call. <code>java.net.preferIPv4Stack=true</code> leaves IPv6 out. At most 8 lookups of each family run at once, so a network
-that drops AAAA queries does not hold up the A lookups of other names.</li>
+that drops AAAA queries does not hold up the A lookups of other names. <code>localhost</code> and the names under it
+(<code>app.localhost</code>) are never looked up: they are <code>::1</code> and <code>127.0.0.1</code> on every platform (RFC 6761 section 6.3), and
+are not sent to a resolver installed in the JDK either (<code>InetAddressResolverProvider</code>, <code>jdk.net.hosts.file</code>); only a
+<code>network { dns }</code> of your own is asked for them. Android's hosts file has <code>localhost</code> for IPv4 only, so a separate
+IPv6 query for it would go to the network's DNS server.</li>
 <li><strong>Order.</strong> The addresses are sorted by RFC 6724's destination address selection, the engine's own on every platform
 (also for the addresses of an <a href="client-http3.html#https-records-experimental">HTTPS record</a>): an address without a usable source
 address (no IPv6 route, say) goes last, then matching scope and label, the policy table's precedence (native IPv6

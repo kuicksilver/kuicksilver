@@ -98,6 +98,9 @@ nav.pager a[rel=next] { text-align: right; margin-left: auto; }
 .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 24px; }
 .button { display: inline-block; padding: 8px 16px; border: 1px solid var(--line); border-radius: 6px; font-weight: 600; text-decoration: none; }
 .button.primary { background: var(--link); border-color: var(--link); color: var(--bg); }
+header nav.lang { display: flex; gap: 12px; font-size: 14px; }
+header nav.lang a[aria-current] { font-weight: 600; color: var(--fg); text-decoration: none; }
+p.note { color: var(--muted); }
 .snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px 16px; }
 @media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } }
 @media (max-width: 1100px) { aside.toc { display: none; } }
@@ -110,8 +113,8 @@ nav.pager a[rel=next] { text-align: right; margin-left: auto; }
 <body data-copy="Copy" data-copied="Copied" data-noresults="No results" data-anchor="Link to this section">
 <a class="skip" href="#content">Skip to content</a>
 <header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>dev</summary><ul><li><a href="../../dev/guide/realtime.html" aria-current="true"><span>dev</span><span class="badge dev">dev</span></a></li><li><a href="../../0.3.0-rc1/guide/realtime.html"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><a href="../guide/index.html" aria-current="true">Guide</a><a href="../api/index.html">API reference</a><!--ksl:verify--><a href="../verify/index.html">How we verify</a><!--/ksl:verify--><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div></header>
-<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>fddae3c01c893a5048822eed800614a520ca2938</code> (2026-12-09T10:47:42Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
-<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html" aria-current="page">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html">Configuration reference</a></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>e1198453818fd9bdd5ba601f2263e0c31e7c0b5c</code> (2026-12-13T15:37:06Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html" aria-current="page">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="android.html">Kuicksilver on Android</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html">Configuration reference</a></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
 <h1 id="websockets-server-sent-events-webtransport-and-priorities">WebSockets, server-sent events, WebTransport and priorities</h1>
 <p><strong>What this page is for.</strong> WebSockets on both engines over HTTP/1.1, HTTP/2 and HTTP/3, their compression,
 server-sent events, WebTransport sessions on the server and the client, and request priorities.</p>
@@ -305,9 +308,17 @@ no route matches gets Ktor's 404, and one that another route answers with a 2xx 
 was accepted. The route checks the
 <code>origin</code> field first: <code>checkOrigin</code> refuses with 403, and its default, <code>sameHostOrigin</code>, admits the server's own
 origin and clients that send none (browsers always send one; pass your own check for a page served elsewhere). The
-server picks the first of the route's <code>protocols</code> the client offers. Then the session is accepted and the handler
+server picks the first of the route's <code>protocols</code> the client offers; when it offers none of them, or none at all (a
+browser without the <code>protocols</code> option), the session is still accepted, with <code>session.protocol == null</code>, and a route
+that needs a protocol closes such a session itself. Then the session is accepted and the handler
 runs; when it returns the session is closed with code 0, when it throws with <code>WEB_TRANSPORT_HANDLER_FAILED</code> (1) and
-an empty reason. With WebTransport flow control (on by default, see the <a href="http3.html#webtransport-experimental">HTTP/3 guide</a>)
+an empty reason. Closing resets every stream of the session still open, so a handler returns only once its work is
+done: the one below serves until the client closes the session (<code>session.closed</code>), one coroutine per stream, and a
+handler that returned right after its first stream would end the session and could reset that stream's echo before
+its bytes arrived. Once the session is over, <code>acceptBidi</code>, <code>acceptUni</code>, <code>receiveDatagram</code>, <code>sendDatagram</code> and <code>drain</code>
+throw <code>WebTransportException.SessionClosed</code>, <code>trySendDatagram</code> returns <code>Closed</code>, and a stream's reads and writes throw a
+<code>WebTransportException</code>: the loops below end on them rather than letting them escape the handler, which would count as
+a failed call. With WebTransport flow control (on by default, see the <a href="http3.html#webtransport-experimental">HTTP/3 guide</a>)
 a connection carries up to <code>http3 { webTransport { maxSessionsPerConnection } }</code> (4) sessions; one more, or one beyond the rate a
 connection takes new sessions at (a burst of 32, then 8 a second), is refused before any route runs. The engine raises the
 connection's receive window to <code>maxSessionsPerConnection x initialMaxData</code> (15 MiB with the defaults), so the server's
@@ -323,17 +334,70 @@ through the application's log.</p>
 }) {
     routing {
         webTransport(<span class="tok-s">"/echo"</span>, protocols = listOf(<span class="tok-s">"echo-v1"</span>)) { session -&gt;
-            <span class="tok-k">val</span> stream = session.acceptBidi()
-            stream.input.copyTo(stream.output)
-            stream.output.flushAndClose()
-        }                                          <span class="tok-c">// returning closes the session with code 0</span>
+            coroutineScope {
+                launch {
+                    <span class="tok-k">try</span> {
+                        <span class="tok-k">while</span> (<span class="tok-k">true</span>) {
+                            <span class="tok-k">val</span> stream = session.acceptBidi()      <span class="tok-c">// the next stream the client opens</span>
+                            launch {                               <span class="tok-c">// one coroutine per stream</span>
+                                <span class="tok-k">try</span> {
+                                    stream.input.copyTo(stream.output)
+                                    stream.output.flushAndClose()
+                                } <span class="tok-k">catch</span> (e: WebTransportException) {
+                                    <span class="tok-c">// the client reset the stream, or the session ended</span>
+                                }
+                            }
+                        }
+                    } <span class="tok-k">catch</span> (e: WebTransportException.SessionClosed) {
+                        <span class="tok-c">// the session is over: no more streams</span>
+                    }
+                }
+                session.closed.await()                     <span class="tok-c">// serve until the client closes the session</span>
+            }
+        }                                                  <span class="tok-c">// returning closes the session with code 0</span>
     }
 }
 </code></pre>
 <p>A whole application on this route and on the client's <code>webTransport</code> is
-<a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/samples/webtransport-chat/README.md">samples/webtransport-chat</a>: a chat room with a bidirectional stream per
+<a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/samples/webtransport-chat/README.md">samples/webtransport-chat</a>: a chat room with a bidirectional stream per
 member for the messages and datagrams for the typing indicators, its refusals as session close codes, and a test that
 runs the server and its clients in one JVM.</p>
+<h3 id="from-a-browser">From a browser <a class="anchor" href="#from-a-browser" aria-label="Link to this section">#</a></h3>
+<p>A page talks to such a route with the browser's <code>WebTransport</code> API. What a browser asks of the server:</p>
+<ul>
+<li><strong>A certificate it trusts.</strong> A publicly trusted one, or for development <code>serverCertificateHashes</code> with the SHA-256 of a
+certificate that is ECDSA (not RSA) and valid for at most 14 days; the hash covers the WebTransport sessions only, so
+a page served by the same server needs its certificate warning accepted once as well.</li>
+<li><strong>An origin the route admits.</strong> Browsers always send <code>origin</code>: the default <code>sameHostOrigin</code> admits a page served by
+this server; a page served elsewhere needs a <code>checkOrigin</code> of your own.</li>
+<li><strong>Stream codes up to 255.</strong> Chrome and Firefox negotiate draft-02, whose stream error codes are 8 bits
+(<code>session.maxStreamErrorCode</code>); Safari negotiates draft-14 (<a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/spec/interop.md">interop</a>).</li>
+<li><strong>Datagrams through <code>createWritable()</code></strong> where the browser has it (Safari, the current W3C API), else through the
+older <code>datagrams.writable</code> (Chrome, Firefox).</li>
+</ul>
+<p>The page side of the echo route above, taken from the page the browser checks below run (<code>wt/index.html</code> of the
+<code>kuicksilver-ktor-server</code> test resources is the whole page):</p>
+<pre><code class="language-js">// hash: base64 SHA-256 of the server's DER certificate, for development only (see above)
+const options = hash
+  ? { serverCertificateHashes: [{ algorithm: &quot;sha-256&quot;, value: Uint8Array.from(atob(hash), (c) =&gt; c.charCodeAt(0)) }] }
+  : {};
+const wt = new WebTransport(`https://${location.host}/echo`, options);
+await wt.ready;
+
+// a bidirectional stream: write, close the writing side, read the echo to its end
+const stream = await wt.createBidirectionalStream();
+const writer = stream.writable.getWriter();
+await writer.write(new TextEncoder().encode(&quot;ping&quot;));
+await writer.close();
+const reader = stream.readable.getReader();
+for (let r = await reader.read(); !r.done; r = await reader.read()) console.log(new TextDecoder().decode(r.value));
+
+// datagrams (the echo route above ignores them): createWritable() where it exists (Safari), datagrams.writable elsewhere
+const writable = typeof wt.datagrams.createWritable === &quot;function&quot; ? wt.datagrams.createWritable() : wt.datagrams.writable;
+await writable.getWriter().write(new Uint8Array([1, 2, 3]));
+
+wt.close({ closeCode: 0, reason: &quot;done&quot; });   // the route's session.closed completes, and its handler returns
+</code></pre>
 <p>A real browser is checked by <code>ChromeWebTransportTest</code> (<code>kuicksilver-ktor-server</code> jvmTest), which runs only on request
 and only with an installed Chrome or Chromium:</p>
 <pre><code class="language-sh">./gradlew :kuicksilver-ktor-server:jvmTest <span class="tok-a">--tests</span> <span class="tok-s">'*ChromeWebTransportTest*'</span> <span class="tok-a">-Pkuicksilver</span>.browserTests=true
@@ -393,7 +457,7 @@ the sessions still open with their connections, without a close capsule, and a c
 stream.output.writeFully(<span class="tok-s">"ping"</span>.encodeToByteArray())
 stream.output.flushAndClose()
 println(stream.input.readBuffer().readString())
-session.close(<span class="tok-n">0</span>, <span class="tok-s">"done"</span>)                           <span class="tok-c">// the session's own connection closes with it</span>
+session.close(<span class="tok-n">0</span>, <span class="tok-s">"done"</span>)                           <span class="tok-c">// the pooled connection stays for other sessions and requests</span>
 </code></pre>
 <h2 id="priorities-experimental">Priorities (experimental) <a class="anchor" href="#priorities-experimental" aria-label="Link to this section">#</a></h2>
 <p>Both engines read and write RFC 9218 extensible priorities (the API is <code>@ExperimentalKuicksilverApi</code>). Over HTTP/3, and
@@ -530,7 +594,7 @@ within 1 s; over HTTP/1.1, HTTP/2 and HTTP/3), ends a session that still waits f
 that ended in order, so its grace period goes to the requests still running.</p>
 
 <nav class="pager" aria-label="Previous and next page"><a rel="prev" href="deployment.html"><span>Previous</span>Deploying the HTTP/3 server</a><a rel="next" href="quic.html"><span>Next</span>QUIC with Kuicksilver</a></nav>
-</main><aside class="toc"><nav aria-labelledby="toc-title"><p class="title" id="toc-title">On this page</p><ul><li class="h2"><a href="#websockets-on-the-server">WebSockets on the server</a></li><li class="h2"><a href="#websockets-over-http2">WebSockets over HTTP/2</a></li><li class="h2"><a href="#websockets-over-http3">WebSockets over HTTP/3</a></li><li class="h2"><a href="#server-sent-events">Server-sent events</a></li><li class="h2"><a href="#websocket-compression-experimental">WebSocket compression (experimental)</a></li><li class="h2"><a href="#webtransport-over-http3-experimental">WebTransport over HTTP/3 (experimental)</a></li><li class="h2"><a href="#webtransport-on-the-client-experimental">WebTransport on the client (experimental)</a></li><li class="h2"><a href="#priorities-experimental">Priorities (experimental)</a></li><li class="h2"><a href="#behaviour-reference">Behaviour reference</a></li><li class="h3"><a href="#the-clients-websocket-checks">The client&#x27;s WebSocket checks</a></li><li class="h3"><a href="#which-protocol-a-client-websocket-takes-and-how-it-closes">Which protocol a client WebSocket takes, and how it closes</a></li></ul></nav></aside></div>
+</main><aside class="toc"><nav aria-labelledby="toc-title"><p class="title" id="toc-title">On this page</p><ul><li class="h2"><a href="#websockets-on-the-server">WebSockets on the server</a></li><li class="h2"><a href="#websockets-over-http2">WebSockets over HTTP/2</a></li><li class="h2"><a href="#websockets-over-http3">WebSockets over HTTP/3</a></li><li class="h2"><a href="#server-sent-events">Server-sent events</a></li><li class="h2"><a href="#websocket-compression-experimental">WebSocket compression (experimental)</a></li><li class="h2"><a href="#webtransport-over-http3-experimental">WebTransport over HTTP/3 (experimental)</a></li><li class="h3"><a href="#from-a-browser">From a browser</a></li><li class="h2"><a href="#webtransport-on-the-client-experimental">WebTransport on the client (experimental)</a></li><li class="h2"><a href="#priorities-experimental">Priorities (experimental)</a></li><li class="h2"><a href="#behaviour-reference">Behaviour reference</a></li><li class="h3"><a href="#the-clients-websocket-checks">The client&#x27;s WebSocket checks</a></li><li class="h3"><a href="#which-protocol-a-client-websocket-takes-and-how-it-closes">Which protocol a client WebSocket takes, and how it closes</a></li></ul></nav></aside></div>
 <script>
 (function () {
   "use strict";

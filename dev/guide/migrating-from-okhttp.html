@@ -98,6 +98,9 @@ nav.pager a[rel=next] { text-align: right; margin-left: auto; }
 .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 24px; }
 .button { display: inline-block; padding: 8px 16px; border: 1px solid var(--line); border-radius: 6px; font-weight: 600; text-decoration: none; }
 .button.primary { background: var(--link); border-color: var(--link); color: var(--bg); }
+header nav.lang { display: flex; gap: 12px; font-size: 14px; }
+header nav.lang a[aria-current] { font-weight: 600; color: var(--fg); text-decoration: none; }
+p.note { color: var(--muted); }
 .snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px 16px; }
 @media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } }
 @media (max-width: 1100px) { aside.toc { display: none; } }
@@ -110,8 +113,8 @@ nav.pager a[rel=next] { text-align: right; margin-left: auto; }
 <body data-copy="Copy" data-copied="Copied" data-noresults="No results" data-anchor="Link to this section">
 <a class="skip" href="#content">Skip to content</a>
 <header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>dev</summary><ul><li><a href="../../dev/guide/migrating-from-okhttp.html" aria-current="true"><span>dev</span><span class="badge dev">dev</span></a></li><li><a href="../../0.3.0-rc1/guide/migrating-from-okhttp.html"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><a href="../guide/index.html" aria-current="true">Guide</a><a href="../api/index.html">API reference</a><!--ksl:verify--><a href="../verify/index.html">How we verify</a><!--/ksl:verify--><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div></header>
-<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>fddae3c01c893a5048822eed800614a520ca2938</code> (2026-12-09T10:47:42Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
-<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html" aria-current="page">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html">Configuration reference</a></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>e1198453818fd9bdd5ba601f2263e0c31e7c0b5c</code> (2026-12-13T15:37:06Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html" aria-current="page">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="android.html">Kuicksilver on Android</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html">Configuration reference</a></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
 <h1 id="migrating-from-okhttp-and-retrofit">Migrating from OkHttp and Retrofit</h1>
 <p><strong>What this page is for.</strong> Moving an Android or JVM app that calls OkHttp directly, or through Retrofit, to the Ktor
 client with the Kuicksilver engine: what replaces each OkHttp setting, pinning, timeouts, interceptors, and what is
@@ -154,11 +157,17 @@ access token.</li>
 <span class="tok-k">import</span> io.ktor.client.plugins.api.createClientPlugin
 <span class="tok-k">import</span> io.ktor.client.plugins.cache.HttpCache
 <span class="tok-k">import</span> io.ktor.client.plugins.cookies.HttpCookies
+<span class="tok-k">import</span> io.ktor.client.plugins.websocket.WebSockets
+<span class="tok-k">import</span> io.ktor.client.plugins.websocket.webSocket
 <span class="tok-k">import</span> io.ktor.client.request.get
 <span class="tok-k">import</span> io.ktor.client.statement.bodyAsText
 <span class="tok-k">import</span> io.ktor.http.HttpHeaders
 <span class="tok-k">import</span> io.ktor.http.HttpMethod
+<span class="tok-k">import</span> io.ktor.websocket.Frame
+<span class="tok-k">import</span> io.ktor.websocket.readText
 <span class="tok-k">import</span> io.kuicksilver.ktor.client.Kuicksilver
+<span class="tok-k">import</span> kotlinx.coroutines.CoroutineScope
+<span class="tok-k">import</span> kotlinx.coroutines.launch
 <span class="tok-k">import</span> kotlin.time.Duration.Companion.minutes
 <span class="tok-k">import</span> kotlin.time.Duration.Companion.seconds
 </code></pre>
@@ -211,7 +220,7 @@ Ktor throw for them. Create the client once and share it, as with OkHttp.</p>
 <tr>
 <td><code>readTimeout</code>, <code>writeTimeout</code></td>
 <td><code>engine { socketTimeout }</code>, or <code>HttpTimeout</code>'s <code>socketTimeoutMillis</code>, which wins</td>
-<td>one inactivity timeout for both directions, 10 s by default, as OkHttp's; <code>null</code> for none; not applied to WebSocket sessions and SSE by default (<a href="client.html#timeouts">Timeouts</a>)</td>
+<td>one inactivity timeout for both directions, 10 s by default, as OkHttp's; <code>null</code> for none; <code>engine { socketTimeout }</code> leaves WebSocket and SSE sessions alone, while <code>HttpTimeout</code>'s, even client-wide, also cuts an SSE session whose events are further apart (<a href="client.html#timeouts">Timeouts</a>)</td>
 </tr>
 <tr>
 <td><code>callTimeout</code></td>
@@ -341,7 +350,7 @@ Ktor throw for them. Create the client once and share it, as with OkHttp.</p>
 <tr>
 <td>app size</td>
 <td></td>
-<td>OkHttp is pure Kotlin; Kuicksilver brings a native library with OpenSSL inside: under 3,550,000 bytes for arm64-v8a (the release gate's limit), one per ABI (<a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/docs/install.md#gradle">Install: Gradle</a>)</td>
+<td>OkHttp is pure Kotlin; Kuicksilver brings a native library with OpenSSL inside: under 3,550,000 bytes for arm64-v8a (the release gate's limit), one per ABI (<a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/install.md#gradle">Install: Gradle</a>)</td>
 </tr>
 </tbody>
 </table>
@@ -357,6 +366,10 @@ enough, and the pins hold for HTTP/3 and the TCP fallback alike. The differences
 <li><strong>The leaf's key by default.</strong> OkHttp accepts a pin that matches any certificate of the chain; Kuicksilver matches the
 server's own certificate unless <code>scope = PinScope.AnyInValidatedChain</code> is set inside <code>pins { }</code>
 (<code>io.kuicksilver.tls.PinScope</code>), which gives OkHttp's behaviour (your intermediate CA's key, say).</li>
+<li><strong>One scope for every pattern of the client.</strong> An OkHttp pinner that pins <code>api.example.com</code> to its leaf keys and
+<code>*.cdn.example.com</code> to the CDN's intermediate does not map one to one: with the default <code>Leaf</code> the intermediate pin
+never matches and the CDN fails with <code>PinMismatch</code>, and <code>AnyInValidatedChain</code> relaxes <code>api.example.com</code> too. Keep the
+leaf pins strict with a second <code>HttpClient</code> for the hosts pinned to an intermediate.</li>
 <li><strong><code>sha1/</code> pins are refused</strong> when the client is built; use the <code>sha256/</code> pin of the same key (OkHttp's failure message
 lists both).</li>
 <li><strong>A request to <code>api.example.com.</code></strong> (with the trailing dot) is pinned as <code>api.example.com</code>; OkHttp would not pin it.</li>
@@ -366,6 +379,76 @@ pins.</li>
 <p>The chain is still verified against <code>trust</code>, the pins come on top (<a href="engine-tls.html#certificate-pinning">Certificate pinning</a>).
 Pin a backup key you hold offline, or a key change locks the app out until it is updated. <code>TrustConfig.Pinned</code> pins
 every host of a client instead; it cannot be combined with <code>pins { }</code>.</p>
+<h2 id="websockets">WebSockets <a class="anchor" href="#websockets" aria-label="Link to this section">#</a></h2>
+<p>OkHttp's <code>newWebSocket(request, listener)</code> and its callbacks become one suspending block in a coroutine of yours: the
+callbacks are points in that block, and Ktor answers the server's Close itself.</p>
+<pre><code class="language-kotlin"><span class="tok-k">val</span> client = HttpClient(Kuicksilver) { install(WebSockets) }
+<span class="tok-k">val</span> session =
+    scope.launch {
+        <span class="tok-c">// newWebSocket(request, listener): the session is a coroutine; session.cancel() is the socket's cancel()</span>
+        client.webSocket(<span class="tok-s">"wss://api.example.com/feed"</span>) {
+            <span class="tok-c">// onOpen: the block runs once the handshake is done</span>
+            send(Frame.Text(<span class="tok-s">"hello"</span>)) <span class="tok-c">// send(text): suspends while the frame waits, never returns false</span>
+            <span class="tok-k">for</span> (frame <span class="tok-k">in</span> incoming) {
+                <span class="tok-c">// onMessage, one frame at a time</span>
+                <span class="tok-k">if</span> (frame <span class="tok-k">is</span> Frame.Text) println(frame.readText())
+            }
+            println(closeReason.await()) <span class="tok-c">// onClosing and onClosed: Ktor has answered the server's Close</span>
+        } <span class="tok-c">// onFailure: the exception webSocket() throws</span>
+    }
+</code></pre>
+<p>What else changes:</p>
+<ul>
+<li><strong>The protocol.</strong> A WebSocket goes over HTTP/1.1 <code>Upgrade</code> as with OkHttp, but over HTTP/2 (RFC 8441) or HTTP/3 (RFC
+9220) when a connection to the origin already allows it: a proxy or load balancer that only knew HTTP/1.1 upgrades
+then sees an Extended CONNECT (<a href="realtime.html#which-protocol-a-client-websocket-takes-and-how-it-closes">Which protocol a client WebSocket takes</a>).</li>
+<li><strong>Message size.</strong> An incoming message larger than <code>engine { webSockets { maxMessageSize } }</code> (16 MiB) fails the
+session; OkHttp has no such limit.</li>
+<li><strong>Timeouts and pings.</strong> The handshake is bounded by the connect timeout (twice: the connection, then the answer); a
+quiet session is never cut by the socket timeout (<a href="client.html#timeouts">Timeouts</a>). OkHttp's <code>pingInterval</code> is
+<code>install(WebSockets) { pingIntervalMillis = 20_000 }</code>, off by default as OkHttp's is.</li>
+<li><strong>Failures</strong> arrive as the exception <code>webSocket()</code> throws, and a closed session's reason in <code>closeReason</code>; the error
+types are in <a href="#errors">Errors</a>.</li>
+</ul>
+<h2 id="errors">Errors <a class="anchor" href="#errors" aria-label="Link to this section">#</a></h2>
+<p><code>catch</code> blocks written for OkHttp compile after the migration and silently stop matching. What Kuicksilver and Ktor
+throw instead:</p>
+<table>
+<thead>
+<tr>
+<th>OkHttp</th>
+<th>Kuicksilver / Ktor</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SSLPeerUnverifiedException</code> (pin mismatch)</td>
+<td><code>TlsException.Verify</code> whose <code>reason</code> is <code>VerifyReason.PinMismatch</code> (an <code>SSLException</code> on the JVM and Android); over HTTP/3 with a TCP fallback the TCP failure is thrown with the QUIC one in <code>suppressed</code></td>
+</tr>
+<tr>
+<td><code>SSLHandshakeException</code> (an untrusted certificate, a wrong host name)</td>
+<td><code>TlsException.Verify</code> with its <code>VerifyReason</code>; other handshake failures <code>TlsException.Protocol</code> or <code>TlsException.AlertReceived</code> (<a href="troubleshooting.html">troubleshooting</a>)</td>
+</tr>
+<tr>
+<td><code>SocketTimeoutException</code> from <code>connectTimeout</code></td>
+<td><code>ConnectTimeoutException</code> (Ktor's, <code>io.ktor.client.network.sockets</code>)</td>
+</tr>
+<tr>
+<td><code>SocketTimeoutException</code> from <code>readTimeout</code> / <code>writeTimeout</code></td>
+<td><code>SocketTimeoutException</code> (Ktor's, <code>io.ktor.client.network.sockets</code>)</td>
+</tr>
+<tr>
+<td><code>InterruptedIOException</code> from <code>callTimeout</code></td>
+<td><code>HttpRequestTimeoutException</code> (Ktor's <code>HttpTimeout</code>), or <code>TimeoutCancellationException</code> from your own <code>withTimeout</code></td>
+</tr>
+<tr>
+<td><code>IOException</code> for a failed call</td>
+<td><code>IOException</code> still: Kuicksilver's own failures (<code>QuicException</code>, <code>Http3Exception</code>, <code>Http2Exception</code>, <code>TlsException</code>) are <code>IOException</code>s</td>
+</tr>
+</tbody>
+</table>
+<p><code>response.kuicksilverDiagnostics</code> and <code>Throwable.kuicksilverDiagnostics</code> (experimental) say over which transport a call
+failed and why (<a href="troubleshooting.html#a-ktor-client-call-failed-over-which-transport">troubleshooting</a>).</p>
 <h2 id="what-is-different">What is different <a class="anchor" href="#what-is-different" aria-label="Link to this section">#</a></h2>
 <ul>
 <li><strong>HTTP/3.</strong> The first request to a host goes over TCP (HTTP/2 or HTTP/1.1); once the server announced HTTP/3 with
@@ -378,7 +461,7 @@ WebSocket sessions, SSE and WebTransport alone by default; a long poll that wait
 one of them is on the class path. Write <code>HttpClient(Kuicksilver)</code>.</li>
 <li><strong>TLS.</strong> TLS 1.2 and 1.3, as with OkHttp, but TLS 1.2 only with ECDHE and AEAD suites: a server that offers only CBC
 or RSA key exchange suites fails the handshake (<a href="troubleshooting.html#a-ktor-client-call-failed-over-which-transport">troubleshooting</a>).</li>
-<li><strong>Ktor's version.</strong> Kuicksilver needs Ktor 3.6.x (<a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/docs/install.md#supported-ktor-versions">Install: Supported Ktor versions</a>).</li>
+<li><strong>Ktor's version.</strong> Kuicksilver needs Ktor 3.6.x (<a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/install.md#supported-ktor-versions">Install: Supported Ktor versions</a>).</li>
 </ul>
 <h2 id="retrofit">Retrofit <a class="anchor" href="#retrofit" aria-label="Link to this section">#</a></h2>
 <p>Retrofit builds its calls on OkHttp, and Kuicksilver cannot be put under it today. A bridge that serves an
@@ -400,7 +483,7 @@ OkHttp's <code>Call</code> on top of Ktor; we do not recommend it, and the 0.4.0
 keep their own OkHttp; some image loaders can fetch through a Ktor client instead (Coil 3, for one, documents a Ktor-based network fetcher; check its current documentation).</p>
 
 <nav class="pager" aria-label="Previous and next page"><a rel="prev" href="migrating-ktor-engines.html"><span>Previous</span>Migrating from another Ktor engine</a><a rel="next" href="client.html"><span>Next</span>Ktor client engine</a></nav>
-</main><aside class="toc"><nav aria-labelledby="toc-title"><p class="title" id="toc-title">On this page</p><ul><li class="h2"><a href="#the-same-client-side-by-side">The same client, side by side</a></li><li class="h2"><a href="#setting-by-setting">Setting by setting</a></li><li class="h2"><a href="#certificate-pinning">Certificate pinning</a></li><li class="h2"><a href="#what-is-different">What is different</a></li><li class="h2"><a href="#retrofit">Retrofit</a></li></ul></nav></aside></div>
+</main><aside class="toc"><nav aria-labelledby="toc-title"><p class="title" id="toc-title">On this page</p><ul><li class="h2"><a href="#the-same-client-side-by-side">The same client, side by side</a></li><li class="h2"><a href="#setting-by-setting">Setting by setting</a></li><li class="h2"><a href="#certificate-pinning">Certificate pinning</a></li><li class="h2"><a href="#websockets">WebSockets</a></li><li class="h2"><a href="#errors">Errors</a></li><li class="h2"><a href="#what-is-different">What is different</a></li><li class="h2"><a href="#retrofit">Retrofit</a></li></ul></nav></aside></div>
 <script>
 (function () {
   "use strict";

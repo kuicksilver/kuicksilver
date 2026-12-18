@@ -98,6 +98,9 @@ nav.pager a[rel=next] { text-align: right; margin-left: auto; }
 .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 24px; }
 .button { display: inline-block; padding: 8px 16px; border: 1px solid var(--line); border-radius: 6px; font-weight: 600; text-decoration: none; }
 .button.primary { background: var(--link); border-color: var(--link); color: var(--bg); }
+header nav.lang { display: flex; gap: 12px; font-size: 14px; }
+header nav.lang a[aria-current] { font-weight: 600; color: var(--fg); text-decoration: none; }
+p.note { color: var(--muted); }
 .snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px 16px; }
 @media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } }
 @media (max-width: 1100px) { aside.toc { display: none; } }
@@ -110,8 +113,8 @@ nav.pager a[rel=next] { text-align: right; margin-left: auto; }
 <body data-copy="Copy" data-copied="Copied" data-noresults="No results" data-anchor="Link to this section">
 <a class="skip" href="#content">Skip to content</a>
 <header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>dev</summary><ul><li><a href="../../dev/guide/quic.html" aria-current="true"><span>dev</span><span class="badge dev">dev</span></a></li><li><a href="../../0.3.0-rc1/guide/quic.html"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><a href="../guide/index.html" aria-current="true">Guide</a><a href="../api/index.html">API reference</a><!--ksl:verify--><a href="../verify/index.html">How we verify</a><!--/ksl:verify--><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div></header>
-<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>fddae3c01c893a5048822eed800614a520ca2938</code> (2026-12-09T10:47:42Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
-<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html" aria-current="page">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html">Configuration reference</a></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>e1198453818fd9bdd5ba601f2263e0c31e7c0b5c</code> (2026-12-13T15:37:06Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html" aria-current="page">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="android.html">Kuicksilver on Android</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html">Configuration reference</a></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
 <h1 id="quic-with-kuicksilver">QUIC with Kuicksilver</h1>
 <p><strong>What this page is for.</strong> It explains the QUIC layer on its own: configuring, binding an endpoint, opening streams, and the
 transport features (0-RTT, migration, congestion control, load balancing, datagrams, qlog). For HTTP/3 see
@@ -120,9 +123,9 @@ transport features (0-RTT, migration, congestion control, load balancing, datagr
 <ul>
 <li>Dependency: <code>io.kuicksilver:kuicksilver-quic:0.3.0-rc1</code> or newer (it brings <code>kuicksilver-tls</code>).
 Built with Kotlin 2.4.20: JVM and Android need Kotlin 2.3 or newer, Kotlin/Native 2.4.x
-(<a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/docs/stability.md#kotlin-version">Kotlin version</a>).</li>
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/stability.md#kotlin-version">Kotlin version</a>).</li>
 <li>Platforms: JVM 17 or newer, Android <code>minSdk</code> 24, iOS 15, macOS 12 (macOS 11 on the JVM), Linux, Windows
-(<a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/docs/stability.md#platforms">Platforms</a>).</li>
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/stability.md#platforms">Platforms</a>).</li>
 <li>A <code>TlsConfig</code> with ALPN set: a server needs an identity (certificate chain and private key), a client needs a trust
 configuration (<a href="tls.html#configuration">TLS: Configuration</a>).</li>
 </ul>
@@ -135,9 +138,10 @@ the two sides of an echo.</p>
 <strong>Imports.</strong> The code blocks on this page start after their imports; these are the imports they use, and the test that
 compiles them fails when a name moves. <code>InetSocketAddress</code> is ktor-network's <code>io.ktor.network.sockets.InetSocketAddress</code>
 on every target, not <code>java.net.InetSocketAddress</code>. Experimental API needs <code>@file:OptIn(ExperimentalKuicksilverApi::class)</code>
-or the module-wide opt-in (<a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/docs/stability.md#stability-levels">stability</a>). The Android and Apple samples under
+or the module-wide opt-in (<a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/stability.md#stability-levels">stability</a>). The Android and Apple samples under
 <a href="#network-changes">Network changes</a> also use <code>io.kuicksilver.quic.followDefaultNetwork</code> (one extension per platform), and
-<a href="#testing-your-application">Testing your application</a> uses <code>io.kuicksilver.testing.MemoryNetwork</code>.</p>
+<a href="#testing-your-application">Testing your application</a> uses <code>io.kuicksilver.testing.MemoryNetwork</code> of the unpublished
+<code>kuicksilver-testing</code> module (see there).</p>
 <pre><code class="language-kotlin"><span class="tok-k">import</span> io.ktor.network.sockets.InetSocketAddress
 <span class="tok-k">import</span> io.ktor.utils.io.LineEnding
 <span class="tok-k">import</span> io.ktor.utils.io.discard
@@ -277,7 +281,7 @@ sides support datagrams by default; see <a href="#datagrams-rfc-9221">Datagrams<
 </ul>
 <p>A Kotlin/Native executable for this client needs nothing beyond the dependency; the klib carries OpenSSL and <code>ksl</code>
 statically. On Linux the binary needs glibc, the system zlib (<code>libz.so.1</code>) and <code>libresolv.so.2</code> where it runs
-(<a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/docs/stability.md#platforms">Platforms</a>). Replace <code>0.3.0</code> with the version you use:</p>
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/stability.md#platforms">Platforms</a>). Replace <code>0.3.0</code> with the version you use:</p>
 <!-- guide-sync: not compiled (a Gradle build script) -->
 <pre><code class="language-kotlin"><span class="tok-c">// build.gradle.kts</span>
 plugins {
@@ -412,7 +416,7 @@ a failing selector with <code>internal_error</code> (0x150). <code>QuicConnectio
 admission policy act before any TLS session exists, so they are the same with or without a selector.</p>
 <h2 id="0-rtt-opt-in-experimental">0-RTT (opt-in, experimental) <a class="anchor" href="#0-rtt-opt-in-experimental" aria-label="Link to this section">#</a></h2>
 <p>0-RTT lets a returning client send data with its first flight instead of one round trip later (RFC 9001 section 4.6;
-design in <a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/docs/adr/0015-0rtt-implementation.md">ADR-0015</a>). It is off on both sides by default.</p>
+design in <a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/adr/0015-0rtt-implementation.md">ADR-0015</a>). It is off on both sides by default.</p>
 <blockquote>
 <p><strong>Replay warning.</strong> An attacker who sees the client's first flight can send it to the server again. Write early only
 what is safe to execute twice, and act on anything else only after <code>awaitHandshake()</code>. When 0-RTT helps, what must
@@ -898,7 +902,7 @@ event and the migrator stops; the exception never reaches <code>scope</code>. On
 server connection is refused with <code>IllegalArgumentException</code>.</p>
 <p>On Android, <code>followDefaultNetwork</code> does the wiring (API 24+):</p>
 <pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
-<span class="tok-k">val</span> cm = context.getSystemService(ConnectivityManager::<span class="tok-k">class</span>.java)
+<span class="tok-k">val</span> cm = context.applicationContext.getSystemService(ConnectivityManager::<span class="tok-k">class</span>.java)
 <span class="tok-k">val</span> migrator = connection.followDefaultNetwork(cm, lifecycleScope)   <span class="tok-c">// started; migrator.close() stops it</span>
 lifecycleScope.launch { migrator.events.collect { Log.i(<span class="tok-s">"quic"</span>, <span class="tok-s">"$it"</span>) } }
 </code></pre>
@@ -1000,7 +1004,7 @@ their own would: the main one ends the endpoint, a preferred-address one takes t
 In-process routing keeps receiving sequential: one receive system call per datagram on Darwin, so a bulk transfer over
 many connections gains less than handshakes do, and the gain stops where that one receiver is saturated. One connection
 never runs faster with more loops: it lives on one loop, by design. More loops than cores gain nothing. Measured on an
-Apple Silicon Mac with in-process routing (<a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/docs/benchmarks.md#several-loops-on-one-socket-s34-2026-11-07">Benchmarks: Several loops on one socket</a>):
+Apple Silicon Mac with in-process routing (<a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/benchmarks.md#several-loops-on-one-socket-s34-2026-11-07">Benchmarks: Several loops on one socket</a>):
 4 loops complete 3.3–3.5 times the handshakes of one; 8 bulk connections move 1.2–1.3 times the bytes, where the
 receiver's one <code>recvmsg</code> per datagram is saturated.</p>
 <p>Inside each loop a flush visits only the connections something happened to since the last one, and the timers sit in a
@@ -1017,7 +1021,14 @@ issues, and the balancer reads it back. Give the endpoint the configuration your
 assigned this server:</p>
 <pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
 <span class="tok-k">val</span> lbKey = KslQuicCrypto.newLoadBalancerKey(keyBytes) <span class="tok-c">// wipes keyBytes; the endpoint takes its own copy</span>
-<span class="tok-k">val</span> lb = QuicLbConfig(configId = <span class="tok-n">1</span>, serverId = byteArrayOf(<span class="tok-n">0x31</span>, <span class="tok-n">0x44</span>, <span class="tok-n">0x1a</span>), nonceLength = <span class="tok-n">4</span>, key = lbKey)
+<span class="tok-k">val</span> lb =
+    QuicLbConfig(
+        configId = <span class="tok-n">1</span>,
+        serverId = byteArrayOf(<span class="tok-n">0x31</span>, <span class="tok-n">0x44</span>, <span class="tok-n">0x1a</span>),
+        nonceLength = <span class="tok-n">4</span>,
+        key = lbKey,
+        nonceReservation = reservation,
+    )
 <span class="tok-k">val</span> behindLb =
     quicEndpointConfig {
         server = serverConfig
@@ -1032,13 +1043,12 @@ handshake ID (no NEW_CONNECTION_ID, as the draft asks, so clients cannot migrate
 native layer once (<code>newLoadBalancerKey</code> wipes your array); an endpoint takes its own copy when it is given the
 configuration, so you may close your handle after <code>bind</code> or <code>updateLoadBalancer</code>. The endpoint's <code>connectionIdLength</code> must equal <code>1 + serverId + nonceLength</code> and be at least 8; a plaintext configuration
 cannot be combined with a <code>preferredAddress</code>.</p>
-<p>Nonces come from a counter, permuted with a key derived from the configuration key (in clear, a key of the process),
+<p>Nonces come from a counter, permuted with a key derived from the configuration key (in clear, from the reservation's <code>secret()</code>),
 so they show no pattern and none repeats: every endpoint of the process that uses the same key and nonce length (in
 clear, the same nonce length), with any server ID, draws from one counter. These counters live as long as the process.
-The draft forbids reusing a nonce (section 9.6), and a new process knows nothing of the last one's counter, so either
-give the configuration a <code>nonceReservation</code>, or give each process start a key no earlier process used (a fresh key per
-start and per instance). A plaintext configuration (no key) must have a reservation: its nonces travel in clear, and
-<code>QuicLbConfig</code> refuses one without. A reservation stores a high-water mark durably (<code>load()</code>, <code>store(mark)</code>, for instance an fsync'd file per key),
+The draft forbids reusing a nonce (section 9.6), and a new process knows nothing of the last one's counter, so every
+configuration brings a <code>nonceReservation</code> (<code>reservation</code> above: your implementation of <code>QuicLbNonceReservation</code>), with a
+key as well as in clear: <code>QuicLbConfig</code> refuses one without. A reservation stores a high-water mark durably (<code>load()</code>, <code>store(mark)</code>, for instance an fsync'd file per key),
 one block of 65,536 nonces ahead of need, and the next process starts past it; in clear it also keeps a 16-byte random
 <code>secret()</code> that keys the permutation. A crash skips the rest of a block and never reuses one. A failed <code>store</code> is
 retried after a back-off counted in receive batches (one, doubling to 1,024, times the loops; about one store a round, nothing drawn
@@ -1046,7 +1056,14 @@ meanwhile) and counted in <code>EndpointStats.loadBalancerReservationFailures</c
 requests in between get an unroutable ID.</p>
 <p>To roll out a new configuration (a new key, say), give it to the load balancers first, then to each server:</p>
 <pre><code class="language-kotlin"><span class="tok-k">val</span> nextKey = KslQuicCrypto.newLoadBalancerKey(nextKeyBytes)
-<span class="tok-k">val</span> next = QuicLbConfig(configId = <span class="tok-n">2</span>, serverId = byteArrayOf(<span class="tok-n">0x31</span>, <span class="tok-n">0x44</span>, <span class="tok-n">0x1a</span>), nonceLength = <span class="tok-n">4</span>, key = nextKey)
+<span class="tok-k">val</span> next =
+    QuicLbConfig(
+        configId = <span class="tok-n">2</span>,
+        serverId = byteArrayOf(<span class="tok-n">0x31</span>, <span class="tok-n">0x44</span>, <span class="tok-n">0x1a</span>),
+        nonceLength = <span class="tok-n">4</span>,
+        key = nextKey,
+        nonceReservation = nextReservation, <span class="tok-c">// a new key is a new nonce space: its own store</span>
+    )
 endpoint.updateLoadBalancer(next)
 </code></pre>
 <p>New connection IDs use it at once, and every live connection gets one NEW_CONNECTION_ID under it that retires its
@@ -1212,7 +1229,12 @@ behind a less urgent one, and datagrams of one urgency leave in the order they w
 sends every HTTP datagram at its request stream's priority this way (WebTransport, draft-ietf-webtrans-http3-17
 section 3.4).</p>
 <h2 id="testing-your-application">Testing your application <a class="anchor" href="#testing-your-application" aria-label="Link to this section">#</a></h2>
-<p><code>io.kuicksilver.testing.MemoryNetwork</code> (module <code>kuicksilver-testing</code>) is a UDP network in memory: every <code>open(address)</code>
+<p>The endpoint's socket is a hook: <code>quicEndpointConfig { runtime { io } }</code> takes any <code>DatagramIo</code>, so a test can run the
+whole stack, OpenSSL TLS included, over a network of its own instead of real UDP. The library's own tests do so with
+<code>io.kuicksilver.testing.MemoryNetwork</code>, shown below. Its module, <code>kuicksilver-testing</code>, is <strong>not published</strong>: it lives
+in the repository for the library's tests and samples, and an application cannot depend on it from Maven Central (a
+<code>DatagramIo</code> of your own, or a copy of <code>MemoryNetwork</code> under its Apache 2.0 license, takes its place).</p>
+<p><code>MemoryNetwork</code> is a UDP network in memory: every <code>open(address)</code>
 binds a <code>DatagramIo</code> there, and a datagram reaches the socket bound to its destination or vanishes. Give it to endpoints
 through <code>QuicEndpointConfig.io</code> and the whole stack runs unchanged, OpenSSL TLS included, on every platform and without
 ports. <code>cut(address)</code> makes an address go dark (and <code>restore</code> brings it back), <code>mtu</code> drops larger datagrams, <code>dropped</code>
@@ -1260,7 +1282,7 @@ transport parameters arrived: a PING at least every half of it keeps the connect
 <h2 id="observability">Observability <a class="anchor" href="#observability" aria-label="Link to this section">#</a></h2>
 <p>Everything below is experimental (<code>@ExperimentalKuicksilverApi</code>) except <code>QuicConnection.stats</code>, <code>QuicEndpoint.stats</code> with
 the first <code>EndpointStats</code> counters (<code>initialsDropped</code> to <code>connectionsCreated</code>) and <code>DirectoryQlogSink</code>, which are stable
-(<a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/docs/stability.md">stability</a>). None of it costs anything per packet unless you turn it on: the counters are plain fields of the endpoint loop, and the logger and the listener are called per connection
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/stability.md">stability</a>). None of it costs anything per packet unless you turn it on: the counters are plain fields of the endpoint loop, and the logger and the listener are called per connection
 event, not per datagram.</p>
 <p><strong>Counters.</strong> <code>QuicEndpoint.stats</code> is an <code>EndpointStats</code> snapshot summed over every loop, cheap enough to scrape every
 few seconds from any thread (fields are read without a lock and may lag the loop by a few events):</p>

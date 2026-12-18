@@ -98,6 +98,9 @@ nav.pager a[rel=next] { text-align: right; margin-left: auto; }
 .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 24px; }
 .button { display: inline-block; padding: 8px 16px; border: 1px solid var(--line); border-radius: 6px; font-weight: 600; text-decoration: none; }
 .button.primary { background: var(--link); border-color: var(--link); color: var(--bg); }
+header nav.lang { display: flex; gap: 12px; font-size: 14px; }
+header nav.lang a[aria-current] { font-weight: 600; color: var(--fg); text-decoration: none; }
+p.note { color: var(--muted); }
 .snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px 16px; }
 @media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } }
 @media (max-width: 1100px) { aside.toc { display: none; } }
@@ -110,8 +113,8 @@ nav.pager a[rel=next] { text-align: right; margin-left: auto; }
 <body data-copy="Copy" data-copied="Copied" data-noresults="No results" data-anchor="Link to this section">
 <a class="skip" href="#content">Skip to content</a>
 <header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>dev</summary><ul><li><a href="../../dev/guide/configuration.html" aria-current="true"><span>dev</span><span class="badge dev">dev</span></a></li><li><a href="../../0.3.0-rc1/guide/configuration.html"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><a href="../guide/index.html" aria-current="true">Guide</a><a href="../api/index.html">API reference</a><!--ksl:verify--><a href="../verify/index.html">How we verify</a><!--/ksl:verify--><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div></header>
-<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>fddae3c01c893a5048822eed800614a520ca2938</code> (2026-12-09T10:47:42Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
-<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html" aria-current="page">Configuration reference</a></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>e1198453818fd9bdd5ba601f2263e0c31e7c0b5c</code> (2026-12-13T15:37:06Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="android.html">Kuicksilver on Android</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html" aria-current="page">Configuration reference</a></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
 <h1 id="configuration-reference">Configuration reference</h1>
 <p><strong>What this page is for.</strong> It is the reference for every Kuicksilver option: where it is set, its type, default, the
 release that introduced it, its stability and whether a wrong value weakens security. Use it to look up one option; the
@@ -122,7 +125,7 @@ guides explain how options work together.</p>
 <code>-ktor-server</code> (version <code>0.3.0-rc1</code> or newer; <code>io.kuicksilver:kuicksilver-bom</code> pins the modules to one version). A module
 brings along the modules it is built on, so you add the highest one you use.</li>
 <li>Built with Kotlin 2.4.20: JVM and Android need Kotlin 2.3 or newer, Kotlin/Native 2.4.x
-(<a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/docs/stability.md#kotlin-version">Kotlin version</a>). The engine options need Ktor 3.6.x
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/stability.md#kotlin-version">Kotlin version</a>). The engine options need Ktor 3.6.x
 (<a href="ktor.html#supported-ktor-versions">Ktor: Supported Ktor versions</a>).</li>
 <li>Coming from 0.2.x or a 0.3.0 snapshot: <a href="#migrating-from-02x">Migrating from 0.2.x</a> maps every old name to its new place.</li>
 </ul>
@@ -134,12 +137,12 @@ and <code>settings { }</code> blocks also take. A minimal working setup is in <a
 <a href="client.html">Client</a>.</p>
 <p><strong>The columns.</strong> <em>Since</em> names the release that introduced the option under this name and in this block (<code>0.3.0</code>: first
 published in 0.3.0-rc1; an option that moved to a block in 0.3.0 is <code>0.3.0</code>). <em>Status</em> is the option's stability
-(<a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/docs/stability.md">stability</a>): <code>experimental</code> needs <code>@OptIn(ExperimentalKuicksilverApi::class)</code>, <code>delicate</code>
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/stability.md">stability</a>): <code>experimental</code> needs <code>@OptIn(ExperimentalKuicksilverApi::class)</code>, <code>delicate</code>
 <code>@OptIn(DelicateKuicksilverApi::class)</code> (an option that can only weaken a default). Experimental status goes by block: an
 experimental block makes everything in it experimental, <code>expert { }</code> is always experimental, and an experimental option
 inside a stable block is one whose type is experimental or a feature with an ADR of its own (each such exception is listed in
 <code>tools/check/config-table.spec</code>). 🔒 marks an option whose wrong value weakens security, opens a denial of service or leaks
-data (<code>@SecuritySensitive</code>, <a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/docs/spec/threat-model.md">threat model</a>): read its description before you change it.</p>
+data (<code>@SecuritySensitive</code>, <a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/spec/threat-model.md">threat model</a>): read its description before you change it.</p>
 <p>All configuration objects are immutable and validated when built: a builder's <code>build()</code> (or the DSL function around it),
 the creation of the client engine or the start of the server throws <code>IllegalArgumentException</code> naming the first value out
 of range by its block path, or <code>TlsException.Config</code> for a TLS setting. What an engine derives from other options
@@ -180,7 +183,7 @@ HTTP/1.1) and HTTP/3 follows once the server announced it with <code>Alt-Svc</co
 <td><code>Duration?</code></td>
 <td>10 s</td>
 <td>stable</td>
-<td>the time without progress on a call, in either direction, when <code>HttpTimeout</code> sets none (OkHttp's read and write timeouts); <code>null</code> for none</td>
+<td>the time without progress on a call, in either direction, when <code>HttpTimeout</code> sets none (OkHttp's read and write timeouts); <code>null</code> for none; leaves WebSocket and SSE sessions alone, while <code>HttpTimeout</code>'s value, even a client-wide one, cuts a quiet SSE session (<a href="client.html#timeouts">Timeouts</a>)</td>
 </tr>
 <tr>
 <td><code>engine { http3 { hints } }</code></td>
@@ -194,7 +197,7 @@ HTTP/1.1) and HTTP/3 follows once the server announced it with <code>Alt-Svc</co
 <td><code>AltSvcStore</code></td>
 <td>in memory</td>
 <td>stable</td>
-<td><code>FileAltSvcStore(File(context.cacheDir, &quot;alt-svc&quot;))</code> remembers HTTP/3 across restarts</td>
+<td><code>FileAltSvcStore(File(context.filesDir, &quot;altsvc.tsv&quot;))</code> remembers HTTP/3 across restarts</td>
 </tr>
 <tr>
 <td><code>engine { http3 { allowed } }</code></td>
@@ -792,7 +795,7 @@ limits <code>webTransport { initialMaxStreamsBidi; initialMaxStreamsUni; initial
 <td>0.3.0</td>
 <td>stable</td>
 <td></td>
-<td>origins known to speak HTTP/3 (Cronet's <code>addQuicHint</code>): HTTP/3 from their first request, as <code>Preferred</code>; <code>HostPort(host, port)</code> compares the host exactly as in URLs</td>
+<td>origins known to speak HTTP/3 (Cronet's <code>addQuicHint</code>): HTTP/3 from their first request, as <code>Preferred</code>; <code>HostPort(host, port)</code> compares the host as in URLs, without regard to case</td>
 </tr>
 <tr>
 <td><code>altSvcStore</code></td>
@@ -1639,7 +1642,11 @@ does not set is the engine's, and an identity or a trust set there replaces the 
 </table>
 <p><code>tls { }</code> on the connector takes the <a href="#ktor-server"><code>configure { tls { } }</code></a> options for this connector only.</p>
 <h3 id="configure--plainconnector---"><code>configure { plainConnector { } }</code> <a class="anchor" href="#configure--plainconnector---" aria-label="Link to this section">#</a></h3>
-<p><code>KuicksilverPlainConnector.Builder</code>: Ktor's <code>connector { }</code> with the options below.</p>
+<p><code>KuicksilverPlainConnector.Builder</code>: Ktor's <code>connector { }</code> with the options below. <strong>Plain only while the engine's
+<code>tls { }</code> has no identity:</strong> with <code>identity</code> or <code>pemFiles(…)</code> there, the engine serves <code>plainConnector { }</code> and Ktor's
+<code>connector { }</code> with TLS, HTTP/3 on the same UDP port and <code>Alt-Svc</code>, as it does every connector. For TLS on one port and
+cleartext on another (an HTTP-to-HTTPS redirect, an ACME HTTP-01 challenge), give the identity to the <code>tlsConnector</code>
+alone: <a href="server.html#tls-on-443-and-a-cleartext-port">Server: TLS on 443 and a cleartext port</a>.</p>
 <table>
 <thead>
 <tr>
@@ -1771,6 +1778,33 @@ start with a PROXY protocol header (v1 or v2) from one of the trusted sources, b
 <td>🔒</td>
 <td>let a bare LF (no CR before it) end a line of an HTTP/1.1 request head or trailer section (RFC 9112 section 2.2 MAY); by default such a request gets 400 and the connection closes, since a proxy in front that reads the LF as part of a line would frame the request otherwise (section 11.2)</td>
 </tr>
+<tr>
+<td><code>maxRequestHeadSize</code></td>
+<td><code>Int</code></td>
+<td><code>65_536</code></td>
+<td>0.3.0</td>
+<td>stable</td>
+<td>🔒</td>
+<td>the largest HTTP/1.1 request head in bytes (request line, field lines, line ends); a larger one gets 431 and the connection closes; 1,024..1,048,576. Raise it together with <code>maxFieldSectionSize</code> of <code>http2 { settings { } }</code> and <code>http3 { settings { } }</code>; one line is at most 8,192 bytes whatever this says</td>
+</tr>
+<tr>
+<td><code>maxRequestLineSize</code></td>
+<td><code>Int</code></td>
+<td><code>8_192</code></td>
+<td>0.3.0</td>
+<td>stable</td>
+<td>🔒</td>
+<td>the longest HTTP/1.1 request line in bytes; a longer one gets 414 (501 when the method alone is that long) and the connection closes; 256..8,192, and 8,192 is the most the parser reads, so this only lowers the limit</td>
+</tr>
+<tr>
+<td><code>maxFieldLines</code></td>
+<td><code>Int</code></td>
+<td><code>100</code></td>
+<td>0.3.0</td>
+<td>stable</td>
+<td>🔒</td>
+<td>the most field lines of an HTTP/1.1 request head; a head with more gets 431 and the connection closes; 1..1,000</td>
+</tr>
 </tbody>
 </table>
 <h3 id="configure--http2---"><code>configure { http2 { } }</code> <a class="anchor" href="#configure--http2---" aria-label="Link to this section">#</a></h3>
@@ -1853,6 +1887,42 @@ UDP port open.</p>
 <td>stable</td>
 <td></td>
 <td>add <code>Alt-Svc: h3=&quot;:&lt;port&gt;&quot;; ma=86400</code> to HTTP/1.1 and HTTP/2 responses over TLS, and on HTTP/2 also send it as an ALTSVC frame per origin, refreshed every 12 hours (RFC 7838 sections 3, 4; not when the application set its own, not on 421); <code>engine.http3Advertising</code> changes it at run time</td>
+</tr>
+<tr>
+<td><code>altSvcPort</code></td>
+<td><code>Int?</code></td>
+<td><code>null</code></td>
+<td>0.3.0</td>
+<td>experimental</td>
+<td></td>
+<td>the UDP port the engine's <code>Alt-Svc</code> names, when clients reach HTTP/3 on another port than the bound one (a container or NAT port mapping: 8443 inside, 443 outside); <code>null</code> for the connector's own port. Only what is advertised changes; the engine's rules for when to advertise stay</td>
+</tr>
+<tr>
+<td><code>altSvcMaxAge</code></td>
+<td><code>Duration</code></td>
+<td>86400 s</td>
+<td>0.3.0</td>
+<td>stable</td>
+<td></td>
+<td>the <code>ma</code> of the engine's <code>Alt-Svc</code>: how long a client may remember HTTP/3 after the last response that announced it; whole seconds, at least 1</td>
+</tr>
+<tr>
+<td><code>required</code></td>
+<td><code>Boolean</code></td>
+<td><code>false</code></td>
+<td>0.3.0</td>
+<td>stable</td>
+<td></td>
+<td>fail the start when a TLS connector cannot serve HTTP/3 (no QUIC server on the platform, no Don't Fragment, no free TCP and UDP pair), instead of starting on HTTP/2 and HTTP/1.1 with a warning; also refuses <code>enabled = false</code> and a server without a TLS connector</td>
+</tr>
+<tr>
+<td><code>idleTimeout</code></td>
+<td><code>Duration?</code></td>
+<td>45 s</td>
+<td>0.3.0</td>
+<td>experimental</td>
+<td></td>
+<td>how long an HTTP/3 connection stays open without a request before it gets GOAWAY and is closed (a request in flight, a WebSocket, a WebTransport session or a tunnel is never idle), and how long a request body may send no byte before the handler's read fails and the client gets 408; <code>null</code> turns both off. Not the QUIC idle timeout (<code>quic { maxIdleTimeout }</code>), which a client's PINGs keep from firing</td>
 </tr>
 <tr>
 <td><code>connectUdp</code></td>
@@ -2400,6 +2470,27 @@ and a key of 0.2.x or of an earlier 0.3.0 snapshot names the key that replaced i
 <td><code>http1 { allowBareLf }</code></td>
 </tr>
 <tr>
+<td><code>kuicksilver.http1.maxRequestHeadSize</code></td>
+<td>bytes, 1024..1 048 576</td>
+<td>65 536</td>
+<td>0.3.0</td>
+<td><code>http1 { maxRequestHeadSize }</code></td>
+</tr>
+<tr>
+<td><code>kuicksilver.http1.maxRequestLineSize</code></td>
+<td>bytes, 256..8192</td>
+<td>8192</td>
+<td>0.3.0</td>
+<td><code>http1 { maxRequestLineSize }</code></td>
+</tr>
+<tr>
+<td><code>kuicksilver.http1.maxFieldLines</code></td>
+<td>1..1000</td>
+<td>100</td>
+<td>0.3.0</td>
+<td><code>http1 { maxFieldLines }</code></td>
+</tr>
+<tr>
 <td><code>kuicksilver.http2.enabled</code></td>
 <td><code>true</code>/<code>false</code></td>
 <td><code>true</code></td>
@@ -2426,6 +2517,34 @@ and a key of 0.2.x or of an earlier 0.3.0 snapshot names the key that replaced i
 <td><code>true</code></td>
 <td>0.3.0</td>
 <td><code>http3 { altSvc }</code></td>
+</tr>
+<tr>
+<td><code>kuicksilver.http3.idleTimeout</code></td>
+<td>a duration, or <code>off</code></td>
+<td>45 s</td>
+<td>0.3.0</td>
+<td><code>http3 { idleTimeout }</code></td>
+</tr>
+<tr>
+<td><code>kuicksilver.http3.altSvcPort</code></td>
+<td>1..65535</td>
+<td>the connector's port</td>
+<td>0.3.0</td>
+<td><code>http3 { altSvcPort }</code></td>
+</tr>
+<tr>
+<td><code>kuicksilver.http3.altSvcMaxAge</code></td>
+<td>a duration in whole seconds</td>
+<td>24 h</td>
+<td>0.3.0</td>
+<td><code>http3 { altSvcMaxAge }</code></td>
+</tr>
+<tr>
+<td><code>kuicksilver.http3.required</code></td>
+<td><code>true</code>/<code>false</code></td>
+<td><code>false</code></td>
+<td>0.3.0</td>
+<td><code>http3 { required }</code></td>
 </tr>
 <tr>
 <td><code>kuicksilver.http3.earlyData.enabled</code></td>
@@ -2705,7 +2824,7 @@ are the endpoint's (<a href="#quicendpointconfig--"><code>quicEndpointConfig { }
 <td>0.3.0</td>
 <td>stable</td>
 <td></td>
-<td>ceiling of a stream's receive window, at least <code>initialStreamWindow</code>, at most 2^60 (<code>QuicConfig.MAX_WINDOW</code>): the most unread data one stream holds</td>
+<td>ceiling of a stream's receive window, at least <code>initialStreamWindow</code>, at most 2^30 (1 GiB: a stream's unread data is held in one buffer): the most unread data one stream holds</td>
 </tr>
 <tr>
 <td><code>maxConnectionWindow</code></td>
@@ -2723,7 +2842,7 @@ are the endpoint's (<a href="#quicendpointconfig--"><code>quicEndpointConfig { }
 <td>0.3.0</td>
 <td>stable</td>
 <td></td>
-<td>unacknowledged send data the connection buffers over all streams, 1..2^62; writers wait beyond it; a write takes no byte beyond the peer's credit for the stream or the connection, so a stalled stream never fills it</td>
+<td>unacknowledged send data the connection buffers over all streams, 1..2^30 (1 GiB); writers wait beyond it; a write takes no byte beyond the peer's credit for the stream or the connection, so a stalled stream never fills it</td>
 </tr>
 </tbody>
 </table>
@@ -3262,7 +3381,7 @@ client-only endpoint), <code>toBuilder()</code>. The one place for the connectio
 <td>0.3.0</td>
 <td>stable</td>
 <td></td>
-<td>the single-threaded dispatcher of the endpoint loop; must stay <code>null</code> with <code>loops &gt; 1</code>. Only on its own dispatcher does the loop also wait up to 1 ms for the next datagrams (not on Windows)</td>
+<td>the single-threaded dispatcher of the endpoint loop; must stay <code>null</code> with <code>loops &gt; 1</code>. Only on its own dispatcher does the loop also wait up to 1 ms for the next datagrams (not on Windows). A supplied dispatcher is used through <code>limitedParallelism(1)</code>, so the loop's tasks never run two at a time on one with several threads; <code>Dispatchers.Unconfined</code> is refused at bind</td>
 </tr>
 <tr>
 <td><code>io</code></td>
@@ -4531,7 +4650,7 @@ passes it.</p>
 <td><code>kuicksilver.ktor.versionCheck</code></td>
 <td>JVM / Android system property</td>
 <td>checked</td>
-<td><code>false</code> skips the Ktor 3.6.x check of the engines (<a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/docs/stability.md#ktor-versions">stability</a>)</td>
+<td><code>false</code> skips the Ktor 3.6.x check of the engines (<a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/stability.md#ktor-versions">stability</a>)</td>
 </tr>
 <tr>
 <td><code>kuicksilver.native.workdir</code></td>

@@ -31,7 +31,7 @@
 <script type="text/javascript" src="../../../scripts/main.js" defer></script>
 <script type="text/javascript" src="../../../scripts/prism.js" async></script>
 <script type="text/javascript" src="../../../ui-kit/ui-kit.min.js" defer></script></head>
-<body><div class="snapshot" style="background:#fff8c5;color:#3b2300;padding:8px 16px;font:14px/1.5 sans-serif;border-bottom:1px solid #d4a72c" role="note"><strong>Development snapshot</strong> of <code>fddae3c01c893a5048822eed800614a520ca2938</code> (2026-12-09T10:47:42Z), not a release.</div>
+<body><div class="snapshot" style="background:#fff8c5;color:#3b2300;padding:8px 16px;font:14px/1.5 sans-serif;border-bottom:1px solid #d4a72c" role="note"><strong>Development snapshot</strong> of <code>e1198453818fd9bdd5ba601f2263e0c31e7c0b5c</code> (2026-12-13T15:37:06Z), not a release.</div>
 
 <div class="root">
     <header class="navigation theme-dark" id="navigation-wrapper" role="banner">
@@ -95,7 +95,7 @@
   <div class="breadcrumbs"><a href="../../index.html">kuicksilver-ktor-server</a><span class="delimiter">/</span><a href="../index.html">io.kuicksilver.ktor.server</a><span class="delimiter">/</span><span class="current">Http3ServerConfig</span></div>
   <div class="cover ">
     <h1 class="cover"><span>Http3Server</span><wbr><span><span>Config</span></span></h1>
-    <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-ktor-server/commonMain"><div class="symbol monospace"><span class="token keyword">class </span><a href="index.html">Http3ServerConfig</a><span class="source-link-wrapper"><span class="source-link" data-element-type="source-link">(<a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/kuicksilver-ktor-server/src/commonMain/kotlin/io/kuicksilver/ktor/server/KuicksilverServerConfig.kt#L734">source</a>)</span></span></div><p class="paragraph">HTTP/3 of the server engine (RFC 9114): served on UDP on the port of every TLS connector and announced with <code class="lang-kotlin">Alt-Svc</code>.</p></div></div>
+    <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-ktor-server/commonMain"><div class="symbol monospace"><span class="token keyword">class </span><a href="index.html">Http3ServerConfig</a><span class="source-link-wrapper"><span class="source-link" data-element-type="source-link">(<a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/kuicksilver-ktor-server/src/commonMain/kotlin/io/kuicksilver/ktor/server/KuicksilverServerConfig.kt#L782">source</a>)</span></span></div><p class="paragraph">HTTP/3 of the server engine (RFC 9114): served on UDP on the port of every TLS connector and announced with <code class="lang-kotlin">Alt-Svc</code>.</p></div></div>
   </div>
   <div class="tabbedcontent">
     <div class="tabs-section" tabs-section="tabs-section"><button class="section-tab" data-active="" data-togglable="CONSTRUCTOR,TYPE,PROPERTY,FUNCTION">Members</button></div>
@@ -112,7 +112,37 @@
                   </span></span></div>
               <div>
                 <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-ktor-server/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="alt-svc.html">altSvc</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a></div><div class="brief "><p class="paragraph">Announce HTTP/3 with <code class="lang-kotlin">h3=":&lt;port&gt;"; ma=86400</code> over TLS (on by default): an <code class="lang-kotlin">Alt-Svc</code> field on HTTP/1.1 and HTTP/2 responses, and on HTTP/2 also an ALTSVC frame per origin and value on each connection, refreshed every 12 hours (RFC 7838 sections 3 and 4). The start logs, per port, that the UDP port must be open.</p></div></div></div>
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-ktor-server/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="alt-svc.html">altSvc</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a></div><div class="brief "><p class="paragraph">Announce HTTP/3 with <code class="lang-kotlin">h3=":&lt;port&gt;"; ma=86400</code> over TLS (on by default): an <code class="lang-kotlin">Alt-Svc</code> field on HTTP/1.1 and HTTP/2 responses, and on HTTP/2 also an ALTSVC frame per origin and value on each connection, refreshed after half the <code class="lang-kotlin">ma</code> (RFC 7838 sections 3 and 4). The start logs, per port, that the UDP port must be open. <a href="alt-svc-port.html">altSvcPort</a> and <a href="alt-svc-max-age.html">altSvcMaxAge</a> change the port and the <code class="lang-kotlin">ma</code> it says.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1077331264%2FProperties%2F133542148" anchor-label="altSvcMaxAge" id="1077331264%2FProperties%2F133542148" data-filterable-set=":kuicksilver-ktor-server/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-ktor-server/commonMain" data-filterable-set=":kuicksilver-ktor-server/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="alt-svc-max-age.html"><span>alt</span><wbr><span>Svc</span><wbr><span>Max</span><wbr><span><span>Age</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1077331264%2FProperties%2F133542148"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-ktor-server/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="alt-svc-max-age.html">altSvcMaxAge</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.time/-duration/index.html">Duration</a></div><div class="brief "><p class="paragraph">How long a client may remember the alternative: the <code class="lang-kotlin">ma</code> of the engine's <code class="lang-kotlin">Alt-Svc</code> (RFC 7838 section 3.1, in seconds); 24 hours by default. A shorter time for a trial, or while the UDP path is not yet trusted: a client that learned HTTP/3 keeps trying it for this long after the last response that said so. A whole number of seconds, at least 1 (to withdraw the alternative use <code class="lang-kotlin">http3Advertising</code>, which says <code class="lang-kotlin">clear</code>).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="2134781946%2FProperties%2F133542148" anchor-label="altSvcPort" id="2134781946%2FProperties%2F133542148" data-filterable-set=":kuicksilver-ktor-server/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-ktor-server/commonMain" data-filterable-set=":kuicksilver-ktor-server/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="alt-svc-port.html"><span>alt</span><wbr><span>Svc</span><wbr><span><span>Port</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="2134781946%2FProperties%2F133542148"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-ktor-server/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="alt-svc-port.html">altSvcPort</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator">?</span></div><div class="brief "><p class="paragraph">The UDP port the engine's <code class="lang-kotlin">Alt-Svc</code> names, when clients reach HTTP/3 on another port than the one the server binds: behind a container or NAT port mapping (8443 inside, 443 outside) set the outside port. Null (the default) for the connector's own port. It changes only what is advertised (the field, the HTTP/2 ALTSVC frame and the start's log line), never where HTTP/3 is served, and the engine's rules for when to advertise stay: nothing on a connector that does not serve HTTP/3, for an SNI name without <code class="lang-kotlin">h3</code>, for an address family without Don't Fragment, on a 421, or with <a href="alt-svc.html">altSvc</a> off. One value for every TLS connector: with several on different outside ports, advertise from the application instead. 1..65535, or null.</p></div></div></div>
                 </div>
               </div>
             </div>
@@ -173,6 +203,36 @@
               <div>
                 <div class="title">
                   <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-ktor-server/commonMain"><div class="symbol monospace"><span class="token keyword">val </span><a href="endpoint.html">endpoint</a><span class="token operator">: </span><a href="../-server-endpoint-config/index.html">ServerEndpointConfig</a></div><div class="brief "><p class="paragraph">The QUIC endpoint of each HTTP/3 listener; change it with <a href="endpoint.html">endpoint</a>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1735907771%2FProperties%2F133542148" anchor-label="idleTimeout" id="1735907771%2FProperties%2F133542148" data-filterable-set=":kuicksilver-ktor-server/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-ktor-server/commonMain" data-filterable-set=":kuicksilver-ktor-server/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="idle-timeout.html"><span>idle</span><wbr><span><span>Timeout</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1735907771%2FProperties%2F133542148"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-ktor-server/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="idle-timeout.html">idleTimeout</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.time/-duration/index.html">Duration</a><span class="token operator">?</span></div><div class="brief "><p class="paragraph">How long an HTTP/3 connection stays open without a request, and how long a request body may send no byte; 45 s by default, as <code class="lang-kotlin">tcp { idleTimeout }</code> for HTTP/1.1 and HTTP/2. Null turns both bounds off.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1031660691%2FProperties%2F133542148" anchor-label="required" id="1031660691%2FProperties%2F133542148" data-filterable-set=":kuicksilver-ktor-server/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":kuicksilver-ktor-server/commonMain" data-filterable-set=":kuicksilver-ktor-server/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="required.html"><span><span>required</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1031660691%2FProperties%2F133542148"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-ktor-server/commonMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="required.html">required</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a></div><div class="brief "><p class="paragraph">Fail the start when a TLS connector cannot serve HTTP/3; false by default. Without it such a connector starts on HTTP/2 and HTTP/1.1 alone, with a warning in the log and <code class="lang-kotlin">served = false</code> in <a href="../-kuicksilver-application-engine/http3-status.html">KuicksilverApplicationEngine.http3Status</a>: no QUIC server on the platform (a JVM whose native UDP socket did not load with <a href="../-server-endpoint-config/loops.html">ServerEndpointConfig.loops</a> above 1, a Kotlin/Native target without one), a UDP socket that cannot set Don't Fragment, or, with <code class="lang-kotlin">port = 0</code>, no TCP and UDP pair free on one number. A health check over TCP stays green then, so a deployment that counts on HTTP/3 learns of its loss only from its clients; with this the start throws IllegalStateException with the reason, and the TCP socket bound so far is closed. It also refuses, as an IllegalArgumentException before anything binds, a configuration that cannot serve HTTP/3 at all: <a href="enabled.html">enabled</a> off, or no TLS connector. HTTP/3 served for one address family only (no Don't Fragment for the other) counts as served.</p></div></div></div>
                 </div>
               </div>
             </div>

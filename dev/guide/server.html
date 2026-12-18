@@ -98,6 +98,9 @@ nav.pager a[rel=next] { text-align: right; margin-left: auto; }
 .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 24px; }
 .button { display: inline-block; padding: 8px 16px; border: 1px solid var(--line); border-radius: 6px; font-weight: 600; text-decoration: none; }
 .button.primary { background: var(--link); border-color: var(--link); color: var(--bg); }
+header nav.lang { display: flex; gap: 12px; font-size: 14px; }
+header nav.lang a[aria-current] { font-weight: 600; color: var(--fg); text-decoration: none; }
+p.note { color: var(--muted); }
 .snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px 16px; }
 @media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } }
 @media (max-width: 1100px) { aside.toc { display: none; } }
@@ -110,8 +113,8 @@ nav.pager a[rel=next] { text-align: right; margin-left: auto; }
 <body data-copy="Copy" data-copied="Copied" data-noresults="No results" data-anchor="Link to this section">
 <a class="skip" href="#content">Skip to content</a>
 <header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>dev</summary><ul><li><a href="../../dev/guide/server.html" aria-current="true"><span>dev</span><span class="badge dev">dev</span></a></li><li><a href="../../0.3.0-rc1/guide/server.html"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><a href="../guide/index.html" aria-current="true">Guide</a><a href="../api/index.html">API reference</a><!--ksl:verify--><a href="../verify/index.html">How we verify</a><!--/ksl:verify--><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div></header>
-<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>fddae3c01c893a5048822eed800614a520ca2938</code> (2026-12-09T10:47:42Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
-<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html" aria-current="page">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html">Configuration reference</a></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>e1198453818fd9bdd5ba601f2263e0c31e7c0b5c</code> (2026-12-13T15:37:06Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html" aria-current="page">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="android.html">Kuicksilver on Android</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html">Configuration reference</a></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
 <h1 id="ktor-server-engine">Ktor server engine</h1>
 <p><strong>What this page is for.</strong> What <code>embeddedServer(Kuicksilver)</code> serves and how: the TLS connector, connection
 limits, HTTP/3 and HTTP/2 on the server, h2c, turning HTTP/3 off, the CONNECT-UDP proxy and a graceful stop.</p>
@@ -176,6 +179,9 @@ serves cleartext HTTP/1.1 (behind a TLS-terminating proxy, for tests). A <code>t
 <code>0.0.0.0</code> where the host has no IPv6 (logged at Info); so does the deployment port of <code>EngineMain</code> without
 <code>ktor.deployment.host</code>. Ktor's own <code>connector { }</code> keeps Ktor's default, <code>0.0.0.0</code>, and so does an explicit
 <code>ktor.deployment.host = &quot;0.0.0.0&quot;</code>.</li>
+<li><strong>A cleartext port next to TLS.</strong> Because an engine-level identity makes every connector a TLS one, a
+<code>plainConnector { port = 80 }</code> added for an HTTP-to-HTTPS redirect would speak TLS, and HTTP/3 with <code>Alt-Svc: h3=&quot;:80&quot;</code>;
+put the identity in the <code>tlsConnector</code>'s own <code>tls { }</code> instead (<a href="#tls-on-443-and-a-cleartext-port">below</a>).</li>
 <li>On the JVM, Ktor's <code>sslConnector(keyStore, alias, ...) {}</code> (and the <code>ktor.security.ssl.*</code> keys) is accepted: the key
 and chain under the alias become the identity, and a trust store makes client certificates required, as in Ktor's
 Netty and Jetty engines. Its <code>enabledProtocols</code> (<code>ktor.security.ssl.enabledProtocols</code>) choose the TLS versions:
@@ -376,7 +382,7 @@ address, and one flooder would lock them all out.</p>
 <p>The server passes h2spec 2.6.0 (all 146 cases, <code>tools/interop/h2spec.sh</code>, over TLS and over h2c), with its default
 configuration. HTTP/2 is on by default since 0.3.0; its tuning API is experimental.</p>
 <h2 id="h2c-on-the-server">h2c on the server <a class="anchor" href="#h2c-on-the-server" aria-label="Link to this section">#</a></h2>
-<p>HTTP/2 over cleartext TCP with prior knowledge (h2c, RFC 9113 section 3.3; experimental, off by default; <a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/docs/adr/0018-h2c-and-coalescing-in-030.md">ADR-0018</a>)
+<p>HTTP/2 over cleartext TCP with prior knowledge (h2c, RFC 9113 section 3.3; experimental, off by default; <a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/adr/0018-h2c-and-coalescing-in-030.md">ADR-0018</a>)
 is for a server behind a TLS-terminating proxy or load balancer, inside a service mesh whose sidecar does the TLS, and
 for gRPC between services: the hop from the proxy to the server keeps HTTP/2's multiplexing instead of falling back to
 HTTP/1.1. It is turned on per plain connector:</p>
@@ -413,7 +419,7 @@ on a plain connection (RFC 9110 section 7.4): 421, unless the connector's client
 <p><strong>Cleartext.</strong> Nothing authenticates the client or protects the bytes (CWE-319): serve h2c only behind a trusted network
 or proxy (a loopback hop, a private network, a sidecar that does mTLS), never on a port the internet reaches. When the
 front is an HTTP/1.1 proxy that turns requests into h2c, the server's HTTP/2 message checks (connection-specific fields,
-<code>content-length</code> against the content) reject what would smuggle a second request (<a href="https://github.com/kuicksilver/kuicksilver/blob/fddae3c01c893a5048822eed800614a520ca2938/docs/spec/threat-model.md#3-23-1-h2c">threat model 3.23.1</a>).</p>
+<code>content-length</code> against the content) reject what would smuggle a second request (<a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/spec/threat-model.md#3-23-1-h2c">threat model 3.23.1</a>).</p>
 <h2 id="turning-http3-off-on-the-server">Turning HTTP/3 off on the server <a class="anchor" href="#turning-http3-off-on-the-server" aria-label="Link to this section">#</a></h2>
 <p>A running server can stop advertising HTTP/3, or take it out of service, without a restart: set
 <code>engine.http3Advertising</code> (experimental) from wherever your remote configuration arrives — a config poll, an admin
@@ -560,17 +566,68 @@ as soon as they have: each HTTP/3
 connection closes with H3_NO_ERROR once its last response is acknowledged and read — the client closes it (a
 Kuicksilver client does), or the server a quarter of the grace period later (three seconds at most; at least four
 smoothed round trips). A browser or curl keeps an idle connection open, so that wait is what a stop takes with one
-connected; with the quarter, Ktor's default <code>stop(500, 500)</code> ends gracefully on a low-latency path (a few milliseconds of
+connected; with the quarter, <code>ApplicationEngine.stop()</code>'s defaults (500, 500) end gracefully on a low-latency path (a few milliseconds of
 RTT). Where the round trip is longer, the GOAWAY round (two RTTs, at least 50 ms), that wait and the QUIC closing period
 (three PTOs, RFC 9000 section 10.2) can exceed a short grace period: give it a second or more. At the end of the grace
 period the calls still running are cancelled and the connections left are closed with H3_NO_ERROR (TCP connections still
 writing a response are aborted instead of drained); the stop then waits for those calls to end, until <code>timeoutMillis</code>
-after it began at most. As in Ktor's CIO engine, <code>stop(500, 500)</code> leaves no time for that last step: the stop may return
+after it began at most. As in Ktor's CIO engine, a stop with the timeout equal to the grace period, as
+<code>ApplicationEngine.stop()</code>'s defaults (500, 500) are, leaves no time for that last step: the stop may return
 while the sockets cut at the grace deadline are still closing, so pass a <code>timeoutMillis</code> above the grace period where a
 restart binds the same port at once.</p>
+<h3 id="stopping-on-sigterm">Stopping on SIGTERM <a class="anchor" href="#stopping-on-sigterm" aria-label="Link to this section">#</a></h3>
+<p><code>embeddedServer(...).start(wait = true)</code> and <code>EngineMain</code> register Ktor's shutdown hook (on the JVM a
+<code>Runtime</code> shutdown hook; on Kotlin/Native a signal handler), so SIGTERM (<code>docker stop</code>, systemd, a Kubernetes rolling
+update) and Ctrl-C run <code>EmbeddedServer.stop()</code> with the engine configuration's <code>shutdownGracePeriod</code> and
+<code>shutdownTimeout</code>: 1000 ms and 5000 ms unless you set them. That is the graceful stop above; the engine raises
+<code>ApplicationStopPreparing</code> once it has stopped accepting. Set them in code or in <code>application.conf</code>:</p>
+<pre><code class="language-kotlin"><span class="tok-k">val</span> server =
+    embeddedServer(Kuicksilver, configure = {
+        shutdownGracePeriod = <span class="tok-n">5_000</span> <span class="tok-c">// ms the calls in flight get to finish</span>
+        shutdownTimeout = <span class="tok-n">10_000</span> <span class="tok-c">// ms the stop waits at most: above the grace period, see above</span>
+        tlsConnector {
+            tls { <span class="tok-k">this</span>.identity = identity }
+            port = <span class="tok-n">443</span>
+        }
+    }) {
+        routing { get(<span class="tok-s">"/"</span>) { call.respondText(<span class="tok-s">"ok"</span>) } }
+    }
+server.start(wait = <span class="tok-k">true</span>) <span class="tok-c">// SIGTERM or Ctrl-C now stops it gracefully</span>
+</code></pre>
+<pre><code class="language-hocon"><span class="tok-p">ktor.deployment.shutdownGracePeriod</span> = <span class="tok-n">5000</span>
+<span class="tok-p">ktor.deployment.shutdownTimeout</span> = <span class="tok-n">10000</span>
+</code></pre>
+<p>Keep the grace period below the time your orchestrator waits before it kills the process (Kubernetes
+<code>terminationGracePeriodSeconds</code>, 30 s by default; <code>docker stop</code>, 10 s), so the stop finishes before a SIGKILL. A load
+balancer that still sends new connections while the pod terminates sees them refused: a <code>preStop</code> delay of a few
+seconds before SIGTERM lets it notice first.</p>
+<h2 id="tls-on-443-and-a-cleartext-port">TLS on 443 and a cleartext port <a class="anchor" href="#tls-on-443-and-a-cleartext-port" aria-label="Link to this section">#</a></h2>
+<p>An HTTP-to-HTTPS redirect or an ACME HTTP-01 webroot needs a cleartext port next to the TLS one. Leave the engine's
+<code>tls { }</code> without an identity and give it to the <code>tlsConnector</code>: the plain connector then stays cleartext HTTP/1.1, and
+HTTP/3 and <code>Alt-Svc</code> belong to the TLS port alone. <code>reloadInterval</code> watches the connector's own <code>pemFiles</code> as it does the
+engine's.</p>
+<pre><code class="language-kotlin"><span class="tok-k">val</span> chain = <span class="tok-s">"/etc/letsencrypt/live/example.com/fullchain.pem"</span>
+<span class="tok-k">val</span> key = <span class="tok-s">"/etc/letsencrypt/live/example.com/privkey.pem"</span>
+<span class="tok-k">val</span> server =
+    embeddedServer(Kuicksilver, configure = {
+        tlsConnector {
+            port = <span class="tok-n">443</span>
+            tls {
+                pemFiles(chain, key)
+                reloadInterval = <span class="tok-n">1</span>.hours
+            }
+        }
+        plainConnector { port = <span class="tok-n">80</span> } <span class="tok-c">// cleartext: no identity in the engine's own tls { }</span>
+    }) {
+        routing { get(<span class="tok-s">"/"</span>) { call.respondText(<span class="tok-s">"ok"</span>) } } <span class="tok-c">// on port 80, a redirect to https (Ktor's HttpsRedirect)</span>
+    }
+server.start(wait = <span class="tok-k">true</span>)
+</code></pre>
+<p><code>EngineMain</code> with the <code>kuicksilver.tls.*</code> keys puts the identity at engine level, so its deployment port is the TLS
+one and no cleartext port can sit next to it there; use <code>embeddedServer</code> for this layout.</p>
 
 <nav class="pager" aria-label="Previous and next page"><a rel="prev" href="client-proxies.html"><span>Previous</span>Proxies in the Ktor client</a><a rel="next" href="server-config-file.html"><span>Next</span>Configuration file (EngineMain)</a></nav>
-</main><aside class="toc"><nav aria-labelledby="toc-title"><p class="title" id="toc-title">On this page</p><ul><li class="h2"><a href="#connection-limits">Connection limits</a></li><li class="h2"><a href="#http3-on-the-server">HTTP/3 on the server</a></li><li class="h2"><a href="#http2-on-the-server">HTTP/2 on the server</a></li><li class="h2"><a href="#h2c-on-the-server">h2c on the server</a></li><li class="h2"><a href="#turning-http3-off-on-the-server">Turning HTTP/3 off on the server</a></li><li class="h2"><a href="#connect-udp-over-http3-experimental">CONNECT-UDP over HTTP/3 (experimental)</a></li><li class="h2"><a href="#graceful-stop">Graceful stop</a></li></ul></nav></aside></div>
+</main><aside class="toc"><nav aria-labelledby="toc-title"><p class="title" id="toc-title">On this page</p><ul><li class="h2"><a href="#connection-limits">Connection limits</a></li><li class="h2"><a href="#http3-on-the-server">HTTP/3 on the server</a></li><li class="h2"><a href="#http2-on-the-server">HTTP/2 on the server</a></li><li class="h2"><a href="#h2c-on-the-server">h2c on the server</a></li><li class="h2"><a href="#turning-http3-off-on-the-server">Turning HTTP/3 off on the server</a></li><li class="h2"><a href="#connect-udp-over-http3-experimental">CONNECT-UDP over HTTP/3 (experimental)</a></li><li class="h2"><a href="#graceful-stop">Graceful stop</a></li><li class="h3"><a href="#stopping-on-sigterm">Stopping on SIGTERM</a></li><li class="h2"><a href="#tls-on-443-and-a-cleartext-port">TLS on 443 and a cleartext port</a></li></ul></nav></aside></div>
 <script>
 (function () {
   "use strict";

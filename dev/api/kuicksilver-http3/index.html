@@ -31,7 +31,7 @@
 <script type="text/javascript" src="../scripts/main.js" defer></script>
 <script type="text/javascript" src="../scripts/prism.js" async></script>
 <script type="text/javascript" src="../ui-kit/ui-kit.min.js" defer></script></head>
-<body><div class="snapshot" style="background:#fff8c5;color:#3b2300;padding:8px 16px;font:14px/1.5 sans-serif;border-bottom:1px solid #d4a72c" role="note"><strong>Development snapshot</strong> of <code>fddae3c01c893a5048822eed800614a520ca2938</code> (2026-12-09T10:47:42Z), not a release.</div>
+<body><div class="snapshot" style="background:#fff8c5;color:#3b2300;padding:8px 16px;font:14px/1.5 sans-serif;border-bottom:1px solid #d4a72c" role="note"><strong>Development snapshot</strong> of <code>e1198453818fd9bdd5ba601f2263e0c31e7c0b5c</code> (2026-12-13T15:37:06Z), not a release.</div>
 
 <div class="root">
     <header class="navigation theme-dark" id="navigation-wrapper" role="banner">
@@ -95,7 +95,7 @@
   <div class="breadcrumbs"></div>
   <div class="cover ">
     <h1 class="cover"><span><span>kuicksilver-http3</span></span></h1>
-    <div class="platform-hinted UnderCoverText" data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-http3/commonMain"><p class="paragraph">HTTP/3 (RFC 9114) with QPACK (RFC 9204) over <code class="lang-kotlin">kuicksilver-quic</code>: requests and responses, extensible priorities (RFC 9218), Extended CONNECT (RFC 9220), HTTP datagrams and capsules (RFC 9297) and WebTransport sessions. Guide: <code class="lang-kotlin">docs/guide/http3.md</code>.</p></div></div>
+    <div class="platform-hinted UnderCoverText" data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-http3/commonMain"><p class="paragraph">HTTP/3 (RFC 9114) with QPACK (RFC 9204) over <code class="lang-kotlin">kuicksilver-quic</code>: requests and responses, extensible priorities (RFC 9218), Extended CONNECT (RFC 9220), HTTP datagrams and capsules (RFC 9297) and WebTransport sessions. Guide: <code class="lang-kotlin">docs/guide/http3.md</code>.</p><p class="paragraph">A request on an HTTP/3 connection (from <code class="lang-kotlin">docs/guide/http3.md</code>; the guide's tests compile its copy there):</p><div class="sample-container"><pre><code class="block lang-kotlin" theme="idea">val response = connection.request(http3Request("GET", "example.com", "/"))<br>println(response.status)<br>val body = response.body // a ByteReadChannel; reading it to the end completes response.trailers</code></pre><span class="copy-tooltip"><div class="copy-popup-wrapper popup-to-left"><span class="copy-popup-icon"></span><span>Content copied to clipboard</span></div><span class="copy-icon"></span></span></div></div></div>
   </div>
   <h2 class="">Packages</h2>
   <div class="table"><a data-name="1756936651%2FPackages%2F748033675" anchor-label="io.kuicksilver.http3" id="1756936651%2FPackages%2F748033675" data-filterable-set=":kuicksilver-http3/commonMain"></a>
