@@ -642,6 +642,62 @@ class StreamStateTest {
     }
 
     /**
+     * RFC 9113 section 6.6: "A receiver MUST treat the receipt of a PUSH_PROMISE on a stream that is neither "open" nor
+     * "half-closed (local)" as a connection error (Section 5.4.1) of type PROTOCOL_ERROR. However, an endpoint that has sent
+     * RST_STREAM on the associated stream MUST handle PUSH_PROMISE frames that might have been created before the RST_STREAM
+     * frame is received and processed." A request dropped before its HEADERS were written (and released by the driver) had
+     * no RST_STREAM: a PUSH_PROMISE on it, before our SETTINGS_ENABLE_PUSH = 0 is acknowledged, is the peer's error, whether
+     * the stream is still idle to the peer (section 5.1) or a later request closed it (section 5.1.1); DATA on the closed one
+     * is STREAM_CLOSED (section 6.1). Found by http2.connectionClient.
+     */
+    @Test
+    fun negative_pushPromiseOnARequestDroppedBeforeItsHeadersIsAConnectionError() {
+        fun dropped(c: RawH2Peer): Int {
+            val id = c.core.openStream(GET, endStream = true)
+            c.core.reset(id, Http2ErrorCode.CANCEL, 0)
+            c.events()
+            c.core.release(id)
+            return id
+        }
+        // still idle to the peer: nothing of ours was written
+        val idle = RawH2Peer(Role.CLIENT)
+        idle.send(FrameEncoder.settings(IntArray(0), LongArray(0))) // our SETTINGS stay unacknowledged
+        val a = dropped(idle)
+        idle.send(FrameEncoder.pushPromise(a, 2, idle.hpackOut.encode(GET), endHeaders = true))
+        idle.assertConnectionError(Http2ErrorCode.PROTOCOL_ERROR)
+        assertEquals(emptyList(), idle.resets(), "no RST_STREAM for the promise")
+        // closed by a later request whose HEADERS went
+        fun closedByALater(): Pair<RawH2Peer, Int> {
+            val later = RawH2Peer(Role.CLIENT)
+            later.send(FrameEncoder.settings(IntArray(0), LongArray(0)))
+            val b = dropped(later)
+            val next = later.core.openStream(GET, endStream = false)
+            assertEquals(listOf(next), later.read().filterIsInstance<Frame.Headers>().map { it.streamId })
+            return later to b
+        }
+        closedByALater().let { (later, b) ->
+            later.send(FrameEncoder.pushPromise(b, 2, later.hpackOut.encode(GET), endHeaders = true))
+            later.assertConnectionError(Http2ErrorCode.PROTOCOL_ERROR)
+        }
+        closedByALater().let { (later, b) ->
+            later.send(later.data(b, 1, endStream = false))
+            later.assertStreamError(b, Http2ErrorCode.STREAM_CLOSED)
+        }
+        // a request we did reset with a RST_STREAM still takes a promise that crossed it: decoded, then cancelled
+        val crossed = RawH2Peer(Role.CLIENT)
+        crossed.send(FrameEncoder.settings(IntArray(0), LongArray(0)))
+        val c = crossed.core.openStream(GET, endStream = false)
+        crossed.read()
+        crossed.core.reset(c, Http2ErrorCode.CANCEL, 0)
+        crossed.events()
+        crossed.core.release(c)
+        assertEquals(listOf(c), crossed.read().filterIsInstance<Frame.RstStream>().map { it.streamId })
+        crossed.send(FrameEncoder.pushPromise(c, 2, crossed.hpackOut.encode(GET), endHeaders = true))
+        crossed.assertStreamError(2, Http2ErrorCode.CANCEL)
+        assertEquals(false, crossed.core.isClosed)
+    }
+
+    /**
      * RFC 9113 section 5.4.2: "A RST_STREAM is the last frame that an endpoint can send on a stream." A stream that ended
      * both ways while our last frames were still queued (closed for us, its frames to flush) gets the peer's DATA after its
      * END_STREAM, a stream error STREAM_CLOSED: the queued frames are dropped with the reset, never written after it, and

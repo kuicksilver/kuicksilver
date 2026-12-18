@@ -82,7 +82,10 @@ internal class H2ConnectionCore(
     internal var peerStreams = 0 // peer-initiated streams in [streams]: their handlers count toward our limit
     internal var localOpen = 0 // our streams not closed: they count toward the peer's limit
 
-    /** Recently closed streams: true when we reset or discarded them (late frames are ignored), false otherwise (STREAM_CLOSED). */
+    /**
+     * Recently closed streams: true when we sent RST_STREAM or discarded them (late frames are ignored), false otherwise
+     * (STREAM_CLOSED), a request dropped before its HEADERS were written included.
+     */
     internal val recentlyClosed = LinkedHashMap<Int, Boolean>()
     internal val recentlyClosedMax = maxOf(256, minOf(settings.maxConcurrentStreams, 4_096) * 2)
 
@@ -558,7 +561,10 @@ internal class H2ConnectionCore(
         val s = streams[streamId]
         if (s != null && s.local && !s.headersSent) {
             if (s.state == StreamState.CLOSED) return
-            closeStream(s, weReset = true)
+            // no RST_STREAM goes, so nothing of the peer's can cross one: remembered as closed without a reset of ours, and a
+            // frame of the peer's there is its error (section 6.6: only "an endpoint that has sent RST_STREAM" takes a
+            // PUSH_PROMISE on a stream neither open nor half-closed (local); section 6.1: DATA is STREAM_CLOSED)
+            closeStream(s, weReset = false)
             emit(H2Event.StreamReset(streamId, code, byPeer = false, notProcessed = true))
             return
         }
