@@ -74,7 +74,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   application to one version (the highest present). The modules call each other through internal declarations that
   may change in any release; a mix of versions failed at the first call (`NoSuchMethodError` on the JVM, an IR linkage
   error on Native) instead of resolving to one version.
-
+- Ktor server: a TCP connection (HTTP/1.1 or HTTP/2) that fails for anything but an I/O failure is logged at Warn with
+  its stack trace ("TCP connection (HTTP/1.1 or HTTP/2) on port 8080 failed: …"); such a failure stands for a bug of the
+  engine. It was logged at Debug like a reset or a cut connection, which stay at Debug.
 - Ktor server: a failed TCP TLS handshake is logged at Debug with the client's address, the port and the reason
   ("TLS handshake with 192.0.2.7 on port 8443 failed: …"); with the new TLS hints an http:// request to a TLS port reads
   "a plain HTTP request on a TLS port". The engine logged nothing at any level, so a server-side TLS problem needed an

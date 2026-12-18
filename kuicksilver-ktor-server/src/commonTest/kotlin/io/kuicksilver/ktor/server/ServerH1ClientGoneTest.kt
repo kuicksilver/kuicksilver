@@ -1,5 +1,7 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
+@file:OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+
 package io.kuicksilver.ktor.server
 
 import io.ktor.http.HttpProtocolVersion
@@ -30,6 +32,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.withTimeout
+import kotlin.concurrent.atomics.update
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -71,6 +74,29 @@ class ServerH1ClientGoneTest {
         ) {
             if (call.request.local.uri != "/ok") this.cause.complete(cause)
         }
+    }
+
+    /** The engine's log lines, every level. */
+    private class Lines : io.kuicksilver.quic.KuicksilverLogger {
+        val lines =
+            kotlin.concurrent.atomics
+                .AtomicReference(emptyList<Pair<io.kuicksilver.quic.LogLevel, String>>())
+
+        override fun isEnabled(level: io.kuicksilver.quic.LogLevel): Boolean = true
+
+        override fun log(
+            level: io.kuicksilver.quic.LogLevel,
+            message: String,
+            cause: Throwable?,
+        ) {
+            lines.update { it + (level to message) }
+        }
+
+        /** Whether a line at [level] says that a connection failed for [what]. */
+        fun connectionFailed(
+            level: io.kuicksilver.quic.LogLevel,
+            what: String,
+        ): Boolean = lines.load().any { (l, m) -> l == level && "TCP connection" in m && what in m }
     }
 
     /** A raw HTTP/1.1 client connection, cleartext or TLS, that can read part of a response, half-close or reset. */
@@ -141,11 +167,16 @@ class ServerH1ClientGoneTest {
         }
     }
 
-    /** A server on a loopback port, TLS or cleartext, whose event listener is [ended]. */
+    /**
+     * A server on a loopback port, TLS or cleartext, whose event listener is [ended]; a cleartext one also takes [engine]
+     * (test hooks) and logs to [log] when it is given.
+     */
     private suspend fun server(
         tls: Boolean,
         ended: Ended,
         module: Application.() -> Unit,
+        log: Lines? = null,
+        engine: KuicksilverApplicationEngine.Configuration.() -> Unit = {},
         block: suspend (Int) -> Unit,
     ) {
         val server =
@@ -153,7 +184,11 @@ class ServerH1ClientGoneTest {
                 tlsServer({ observability { eventListener = ended } }, module = module).first
             } else {
                 kuicksilverServer(null, configure = {
-                    observability { eventListener = ended }
+                    observability {
+                        eventListener = ended
+                        if (log != null) logger = log
+                    }
+                    engine()
                     connector {
                         host = "127.0.0.1"
                         port = 0
@@ -411,7 +446,9 @@ class ServerH1ClientGoneTest {
     /**
      * A watch that fails for another reason than the input (a bug: here an IllegalStateException the hook throws in the
      * watch's place) is no client that went away: it is not taken for one (no "client is gone" cancellation of the
-     * handlers, no `ClientConnectionLost`), it fails the connection with its own cause.
+     * handlers, no `ClientConnectionLost`), it fails the connection with its own cause, and the connection ends. The hook
+     * holds the watch until the handler runs: the handler goes to the user dispatcher while the watch starts at once, and a
+     * watch that threw first cancelled the handler before it ran (the wall-clock order this test once relied on).
      */
     @Test fun negative_aWatchFailureThatIsNoInputFailureIsNotAGoneClient() =
         serverTest {
@@ -419,9 +456,11 @@ class ServerH1ClientGoneTest {
             val bug = IllegalStateException("not the input")
             io.kuicksilver.ktor.server.h1.inputWatchForTest = {
                 io.kuicksilver.ktor.server.h1.inputWatchForTest = null
+                idle.started.await()
                 throw bug
             }
-            server(tls = false, Ended(), { routing { get("/idle") { idle.run() } } }) { port ->
+            val log = Lines()
+            server(tls = false, Ended(), { routing { get("/idle") { idle.run() } } }, log) { port ->
                 val c = Conn.open(port, tls = false)
                 try {
                     c.send("GET /idle HTTP/1.1\r\nHost: server.test\r\n\r\n")
@@ -437,10 +476,66 @@ class ServerH1ClientGoneTest {
                         },
                         "not taken for a client that went away: $chain",
                     )
+                    val rest = withTimeout(10.seconds) { runCatching { c.readToEnd() } }
+                    assertTrue(rest.isFailure || rest.getOrNull() == "", "no answer from the cancelled handler: $rest")
                 } finally {
                     c.close()
                 }
             }
+            // a failure that is no I/O one stands for a bug: it is logged as a warning (after the stop, the connection's end)
+            val warned = log.connectionFailed(io.kuicksilver.quic.LogLevel.Warn, "not the input")
+            assertTrue(warned, "a warning for the bug: ${log.lines.load()}")
+        }
+
+    /**
+     * The other order, the one hosted CI hit: the watch fails before the handler has reached the application. The engine's
+     * hook holds the handler right before it goes to the user dispatcher, and the watch throws once it is held. The
+     * connection fails with the watch's own cause and ends without an answer, the held handler is cancelled with that
+     * cause, and none of the application runs (the interceptor stands for it). The failure is logged as a warning.
+     * Held at the hook is the same state as CI's, waiting inside the dispatch to the user dispatcher: `withContext`
+     * dispatches cancellably, so a handler cancelled before the dispatcher runs it never starts its block either.
+     */
+    @Test fun negative_aWatchFailureBeforeTheHandlerRunsEndsTheConnection() =
+        serverTest {
+            val bug = IllegalStateException("not the input")
+            val held = CompletableDeferred<Unit>()
+            val heldCancelled = CompletableDeferred<CancellationException>()
+            io.kuicksilver.ktor.server.h1.inputWatchForTest = {
+                io.kuicksilver.ktor.server.h1.inputWatchForTest = null
+                held.await()
+                throw bug
+            }
+            val reached = CompletableDeferred<Unit>()
+            val log = Lines()
+            server(tls = false, Ended(), {
+                intercept(io.ktor.server.application.ApplicationCallPipeline.Setup) { reached.complete(Unit) }
+                routing { get("/idle") { call.respondText("never") } }
+            }, log, engine = {
+                h1BeforeApplicationForTest = {
+                    held.complete(Unit)
+                    try {
+                        awaitCancellation()
+                    } catch (e: CancellationException) {
+                        heldCancelled.complete(e)
+                        throw e
+                    }
+                }
+            }) { port ->
+                val c = Conn.open(port, tls = false)
+                try {
+                    c.send("GET /idle HTTP/1.1\r\nHost: server.test\r\n\r\n")
+                    val cancelled = withTimeout(10.seconds) { heldCancelled.await() }
+                    val chain = generateSequence<Throwable>(cancelled) { it.cause }.toList()
+                    assertTrue(bug in chain, "the held handler is cancelled with the watch's own cause: $chain")
+                    val rest = withTimeout(10.seconds) { runCatching { c.readToEnd() } }
+                    assertTrue(rest.isFailure || rest.getOrNull() == "", "no answer: $rest")
+                } finally {
+                    c.close()
+                }
+            }
+            assertTrue(!reached.isCompleted, "none of the application ran")
+            val warned = log.connectionFailed(io.kuicksilver.quic.LogLevel.Warn, "not the input")
+            assertTrue(warned, "a warning for the bug: ${log.lines.load()}")
         }
 
     /**
