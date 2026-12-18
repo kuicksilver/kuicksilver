@@ -69,12 +69,16 @@ class CoreClassLoadTest {
         }
     }
 
-    /** The loss grouping's table (`GroupTable`) and its holder (`LossGrouping`) are loaded once a connection is made, before any loss needs one. */
+    /**
+     * The classes a compiled steady-state method names before it makes one are loaded once a connection is made: the loss
+     * grouping's table (`GroupTable`) and its holder (`LossGrouping`), before any loss needs one, and the queued control frame
+     * (`ControlFrame`), before the first MAX_DATA or MAX_STREAMS (a datagram-only connection may make none for long).
+     */
     @Test fun aConnectionLoadsTheLossGroupingTable() {
         loader().use { l ->
             val d = driver(l)
             assertTrue(call(d, "handshake") as Boolean, "handshake")
-            val missing = listOf("GroupTable", "LossGrouping").filter { "io.kuicksilver.quic.recovery.$it" !in l.defined }
+            val missing = listOf("recovery.GroupTable", "recovery.LossGrouping", "stream.ControlFrame").filter { "io.kuicksilver.quic.$it" !in l.defined }
             call(d, "close")
             assertEquals(emptyList(), missing, "not loaded with the connection")
         }

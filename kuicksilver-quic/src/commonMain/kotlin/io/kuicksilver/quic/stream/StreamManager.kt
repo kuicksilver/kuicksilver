@@ -48,6 +48,14 @@ internal class ControlFrame {
     var c: Long = 0
 }
 
+/**
+ * A control frame made with the first connection and never queued: [StreamManager] reads it when it is made, so `ControlFrame` is
+ * loaded with the connection and not at the trap of a compiled method that names it (the packet builder's control-frame loop) at a
+ * step the JIT picks, which a connection that queues no control frame for long (datagrams only) hits in its steady state (as
+ * `NO_GROUPS` loads `GroupTable`, 19481828a).
+ */
+private val CONTROL_FRAME_LOADED = ControlFrame()
+
 /** Every stream of a connection, both directions, with the connection-level flow control and stream limits (RFC 9000 sections 2–4). */
 internal class StreamManager(
     private val role: TlsRole,
@@ -77,6 +85,10 @@ internal class StreamManager(
     private val budget = RangeBudget(config.limits.reassemblyRangesPerConnection, config.maxConnectionWindow)
     private val control = ArrayDeque<ControlFrame>()
     private val controlPool = ArrayList<ControlFrame>() // frames come back through releaseControlFrame: no allocation per MAX_DATA
+
+    init {
+        check(CONTROL_FRAME_LOADED.id == 0L) // loads ControlFrame now ([CONTROL_FRAME_LOADED]); never queued, never written
+    }
 
     private fun queueControl(
         kind: ControlKind,
