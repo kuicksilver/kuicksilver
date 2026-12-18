@@ -33,7 +33,10 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.microseconds
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
@@ -61,10 +64,43 @@ class ClientConnectBudgetTest {
      * do not.
      */
     @Test fun negative_anAttemptWithWhatThePhaseHasLeftEndsWithThePhase() {
-        val dregs = ConnectBudget.attempt(1.seconds, 1.milliseconds)
-        assertTrue(dregs.attemptEndsWithPhase(), "the dregs of a phase end with it")
-        assertTrue(!ConnectBudget.recordsPhase(1.seconds).attemptEndsWithPhase(), "a fresh records phase: ct of its 2 x ct")
-        assertTrue(!ConnectBudget.origin(1.seconds).attemptEndsWithPhase(), "the origin's attempt has no deadline")
+        // the judgment reads the remainder it is given, the one reading the attempt is made of too: the records phase
+        // stands for any point of it
+        val phase = ConnectBudget.recordsPhase(1.seconds)
+        assertTrue(phase.endsWithPhase(1.milliseconds), "the dregs of a phase end with it")
+        assertTrue(phase.endsWithPhase(1.seconds), "exactly ct left: the attempt gets all of it")
+        assertTrue(!phase.endsWithPhase(1.seconds + 1.milliseconds), "more than ct left: the attempt's own ct ends first")
+        assertTrue(!phase.endsWithPhase(2.seconds), "a fresh records phase: ct of its 2 x ct")
+        assertTrue(!ConnectBudget.origin(1.seconds).endsWithPhase(1.milliseconds), "the origin's attempt has no deadline")
+        assertEquals(1.milliseconds, phase.attempt(1.milliseconds).named, "the attempt is made of the same reading")
+    }
+
+    /**
+     * A budget becomes the whole milliseconds of a timer rounded up, so the timer never fires before the budget's deadline
+     * (rv-t2 MINOR-1): truncated, an attempt's timeout fired up to 1 ms early, and the next endpoint started with more than
+     * ct of the phase left.
+     */
+    @Test fun negative_aBudgetInWholeMillisecondsIsNeverShorterThanTheBudget() {
+        assertEquals(1500L, 1500.milliseconds.ceilMillis())
+        assertEquals(1500L, (1499.milliseconds + 1.nanoseconds).ceilMillis())
+        assertEquals(1L, 1.nanoseconds.ceilMillis())
+        assertEquals(0L, Duration.ZERO.ceilMillis())
+    }
+
+    /**
+     * The one conversion every setup timer of an endpoint's attempt reads (connectTimeoutMillis: the pool's setups and
+     * a WebTransport session's deadline): never shorter than what the attempt has left when it is read. An attempt with
+     * 1499.9 ms left reads 1500 ms; truncated it read 1499 ms, 0.9 ms short, far more than the microseconds the reads take.
+     */
+    @Test fun negative_anAttemptsTimerIsNeverShorterThanWhatItHasLeft() {
+        val config = KuicksilverEngineConfig().apply { connectTimeout = 2.seconds }
+        val data = HttpRequestBuilder().apply { url("https://server.test/") }.build()
+        val attempt = ConnectBudget.attempt(2.seconds, 1499.milliseconds + 900.microseconds)
+        data.attributes.put(ConnectBudgetKey, attempt)
+        val millis = data.connectTimeoutMillis(config)
+        val left = attempt.forWait()
+        assertTrue(millis.milliseconds >= left, "a timer of $millis ms with $left of the attempt left")
+        assertEquals(1500L, millis)
     }
 
     /**

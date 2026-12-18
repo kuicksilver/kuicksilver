@@ -897,6 +897,89 @@ class ConnectionPlanTest {
                 atLeast = 2800.milliseconds,
                 within = listOf(4200.milliseconds),
             ),
+            // an endpoint that starts after one that spent its full ct has less than ct of the phase left, whatever the timers'
+            // precision: every timer set from a budget is its whole milliseconds rounded up, so none fires before the
+            // budget's deadline (rv-t2 MINOR-1). Hooks start the only endpoint either side of ct: with ct - 200 ms left it
+            // ends with the phase, with ct + 200 ms its own ct ends first, 200 ms before the phase, and the endpoint could
+            // not be reached
+            Row(
+                "T2 WebTransport, reliant, two dead endpoints: the phase runs out on the second (rv-t2 MINOR-1)",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep1.test", Ep.Dead), Endpoint("ep2.test", Ep.Dead)),
+                listOf(Outcome.Fails(io.ktor.client.network.sockets.ConnectTimeoutException::class, withCause = true, outer = true)),
+                call = Call.WebTransport,
+                ech = true,
+                connectTimeout = 1500.milliseconds,
+                atLeast = 2800.milliseconds,
+                within = listOf(4200.milliseconds),
+            ),
+            Row(
+                "T2 WebTransport, reliant, one dead endpoint started with ct - 200 ms of the phase left: it ends with the phase (rv-t2 MINOR-1)",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep.test", Ep.Dead)),
+                listOf(Outcome.Fails(io.ktor.client.network.sockets.ConnectTimeoutException::class, withCause = true, outer = true)),
+                call = Call.WebTransport,
+                ech = true,
+                connectTimeout = 1500.milliseconds,
+                atLeast = 2800.milliseconds,
+                within = listOf(4200.milliseconds),
+                engine = { _ -> recordsEndpointForTest = { _, left -> kotlinx.coroutines.delay(left - 1300.milliseconds) } },
+            ),
+            Row(
+                "T2 WebTransport, reliant, one dead endpoint started with ct + 200 ms of the phase left: its own ct ends, not the phase (rv-t2 MINOR-1)",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep.test", Ep.Dead)),
+                listOf(
+                    Outcome.Fails(
+                        kotlinx.io.IOException::class,
+                        "could be reached, and all of them have an ech parameter: the WebTransport",
+                    ),
+                ),
+                call = Call.WebTransport,
+                ech = true,
+                connectTimeout = 1500.milliseconds,
+                atLeast = 2600.milliseconds,
+                within = listOf(3600.milliseconds),
+                engine = { _ -> recordsEndpointForTest = { _, left -> kotlinx.coroutines.delay(left - 1700.milliseconds) } },
+            ),
+            Row(
+                "H3 H3Only, reliant, two dead endpoints: the phase runs out on the second (rv-t2 MINOR-1)",
+                Http3Discovery.H3Only,
+                listOf(Endpoint("ep1.test", Ep.Dead), Endpoint("ep2.test", Ep.Dead)),
+                listOf(Outcome.Fails(kotlinx.io.IOException::class, "could be reached within twice the connect timeout", withCause = true)),
+                ech = true,
+                connectTimeout = 1500.milliseconds,
+                atLeast = 2800.milliseconds,
+                within = listOf(4200.milliseconds),
+            ),
+            Row(
+                "H3 H3Only, reliant, one dead endpoint started with ct - 200 ms of the phase left: it ends with the phase (rv-t2 MINOR-1)",
+                Http3Discovery.H3Only,
+                listOf(Endpoint("ep.test", Ep.Dead)),
+                listOf(Outcome.Fails(kotlinx.io.IOException::class, "could be reached within twice the connect timeout", withCause = true)),
+                ech = true,
+                connectTimeout = 1500.milliseconds,
+                atLeast = 2800.milliseconds,
+                within = listOf(4200.milliseconds),
+                engine = { _ -> recordsEndpointForTest = { _, left -> kotlinx.coroutines.delay(left - 1300.milliseconds) } },
+            ),
+            Row(
+                "H3 H3Only, reliant, one dead endpoint started with ct + 200 ms of the phase left: its own ct ends, not the phase (rv-t2 MINOR-1)",
+                Http3Discovery.H3Only,
+                listOf(Endpoint("ep.test", Ep.Dead)),
+                listOf(
+                    Outcome.Fails(
+                        kotlinx.io.IOException::class,
+                        "could be reached, and all of them have an ech parameter: the request",
+                        withCause = true,
+                    ),
+                ),
+                ech = true,
+                connectTimeout = 1500.milliseconds,
+                atLeast = 2600.milliseconds,
+                within = listOf(3600.milliseconds),
+                engine = { _ -> recordsEndpointForTest = { _, left -> kotlinx.coroutines.delay(left - 1700.milliseconds) } },
+            ),
             // the other side: the last endpoint's attempt ends with the phase but fails at once (its TargetName does not
             // resolve), with half the phase left; the phase did not run out, and the endpoints could not be reached
             Row(

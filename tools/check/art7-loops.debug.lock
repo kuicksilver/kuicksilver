@@ -250,6 +250,7 @@ io.kuicksilver.ktor.client.KuicksilverEngine.autoWithRecords | java.util.Map.ent
 io.kuicksilver.ktor.client.KuicksilverEngine.autoWithRecords | java.util.Map.put | 1
 io.kuicksilver.ktor.client.KuicksilverEngine.autoWithRecords | java.util.Map.remove | 4
 io.kuicksilver.ktor.client.KuicksilverEngine.autoWithRecords | java.util.Set.iterator | 1
+io.kuicksilver.ktor.client.KuicksilverEngine.autoWithRecords | kotlin.jvm.functions.Function3.invoke | 1
 io.kuicksilver.ktor.client.KuicksilverEngine.autoWithRecords | kotlinx.coroutines.sync.Mutex.lock | 1
 io.kuicksilver.ktor.client.KuicksilverEngine.autoWithRecords | kotlinx.coroutines.sync.Mutex.unlock | 1
 io.kuicksilver.ktor.client.KuicksilverEngine.autoWithRecords | kotlinx.coroutines.sync.MutexImpl.tryLock | 1
@@ -268,6 +269,7 @@ io.kuicksilver.ktor.client.KuicksilverEngine.webTransportSession$io_kuicksilver_
 io.kuicksilver.ktor.client.KuicksilverEngine.webTransportSession$io_kuicksilver_kuicksilver_ktor_client | java.util.Map$Entry.getValue | 1
 io.kuicksilver.ktor.client.KuicksilverEngine.webTransportSession$io_kuicksilver_kuicksilver_ktor_client | java.util.Map.put | 1
 io.kuicksilver.ktor.client.KuicksilverEngine.webTransportSession$io_kuicksilver_kuicksilver_ktor_client | java.util.Map.remove | 1
+io.kuicksilver.ktor.client.KuicksilverEngine.webTransportSession$io_kuicksilver_kuicksilver_ktor_client | kotlin.jvm.functions.Function3.invoke | 1
 io.kuicksilver.ktor.client.Nat64.synthesize | java.util.Collection.add | 1
 io.kuicksilver.ktor.client.Nat64.synthesize | java.util.Iterator.hasNext | 1
 io.kuicksilver.ktor.client.Nat64.synthesize | java.util.Iterator.next | 1
