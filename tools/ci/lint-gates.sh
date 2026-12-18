@@ -30,7 +30,7 @@ for c in test-discovery test-count test-sleeps env-apis rfc-tests reproducers fu
   test-hooks select-races race-tests wall-bounds tracked-hashes wildcard-binds sentinel kdoc-links verification-pins test-reads tracked-files rfc-blocks plan-rows; do
   checks+=("gates|$c|python3 -I tools/check/$c.py")
 done
-for t in ar-diff llvm-tool android-keep-rules doc-refs code-refs test-discovery test-bytecode test-count test-sleeps env-apis \
+for t in ar-diff llvm-tool android-keep-rules aar-kotlin-module doc-refs code-refs test-discovery test-bytecode test-count test-sleeps env-apis \
   rfc-tests reproducers fuzz-formats commit-msg deadline-sites transport-closes test-hooks select-races race-tests wall-bounds \
   tracked-hashes wildcard-binds sentinel kdoc-links art7-loops verification-pins test-reads tracked-files rfc-blocks plan-rows; do
   checks+=("negatives|$t-test|bash tools/check/$t-test.sh")

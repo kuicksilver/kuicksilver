@@ -126,6 +126,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Android: the AARs now carry the Kotlin module index (`META-INF/<module>.kotlin_module` in `classes.jar`), so top-level
+  functions such as `quicClientConfig` and `tlsConfig` resolve from a Kotlin Android app; before, only classes did
+  (reported in #1 by @bqv, thanks).
+- Android: the AARs' classes are JVM 17 bytecode, as the JVM artifacts and `docs/guide/android.md` say; they were JVM 21,
+  so an app compiled for a lower JVM target could not call the library's inline functions (`quicClientConfig`,
+  `tlsConfig`).
 - QUIC: a server with migration off (`migration { allow = false }`, or the loopback and link-local rule) still read
   0-RTT packets from a client address other than the connection's; they are now dropped as 1-RTT ones are.
 - QUIC: a path a server made while handling the datagrams queued for a new connection, before the endpoint described

@@ -39,7 +39,8 @@ val fromMavenLocal = providers.gradleProperty("kuicksilver.fromMavenLocal").orNu
 val fromMavenCentral = providers.gradleProperty("kuicksilver.fromMavenCentral").orNull == "true"
 dependencyResolutionManagement {
     repositories {
-        if (fromMavenLocal) mavenLocal()
+        // io.kuicksilver only from there: a module missing in it fails the build instead of coming from Maven Central
+        if (fromMavenLocal) exclusiveContent { forRepository { mavenLocal() }; filter { includeGroup("io.kuicksilver") } }
         if (providers.gradleProperty("kuicksilver.centralMirror").orNull == "true" && !fromMavenCentral) {
             maven("https://maven-central.storage-download.googleapis.com/maven2/") {
                 name = "MavenCentralMirror"

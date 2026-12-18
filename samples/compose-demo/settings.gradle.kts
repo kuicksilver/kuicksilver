@@ -6,10 +6,12 @@
 // io.kuicksilver:* by coordinates; the composite build below substitutes this repository's modules for them, as in
 // samples/ios. A real application drops includeBuild and takes the published artifacts. Not published.
 // In CI only (kuicksilver.centralMirror=true, set by .github/actions/setup): Google's mirror of Maven Central first,
-// Central the fallback (../../settings.gradle.kts says why). A real application leaves the mirror out.
+// Central the fallback (../../settings.gradle.kts says why); never with -Pkuicksilver.fromMavenCentral=true, which tests
+// Central itself. A real application leaves the mirror out.
 pluginManagement {
     repositories {
-        if (providers.gradleProperty("kuicksilver.centralMirror").orNull == "true") {
+        if (providers.gradleProperty("kuicksilver.centralMirror").orNull == "true" &&
+            providers.gradleProperty("kuicksilver.fromMavenCentral").orNull != "true") {
             maven("https://maven-central.storage-download.googleapis.com/maven2/") {
                 name = "MavenCentralMirror"
                 // never a plugin marker (Central has some, the Plugin Portal all), the Plugin Portal's own
@@ -33,11 +35,15 @@ pluginManagement {
         google()
     }
 }
+// -Pkuicksilver.fromMavenLocal=true builds the demo from the artifacts in ~/.m2 instead, -Pkuicksilver.fromMavenCentral=true
+// from Maven Central only (the Android consumer smoke tests of a release: `tools/check/consumer-smoke.sh [--central] --android`).
 val fromMavenLocal = providers.gradleProperty("kuicksilver.fromMavenLocal").orNull == "true"
+val fromMavenCentral = providers.gradleProperty("kuicksilver.fromMavenCentral").orNull == "true"
 dependencyResolutionManagement {
     repositories {
-        if (fromMavenLocal) mavenLocal()
-        if (providers.gradleProperty("kuicksilver.centralMirror").orNull == "true") {
+        // io.kuicksilver only from there: a module missing in it fails the build instead of coming from Maven Central
+        if (fromMavenLocal) exclusiveContent { forRepository { mavenLocal() }; filter { includeGroup("io.kuicksilver") } }
+        if (providers.gradleProperty("kuicksilver.centralMirror").orNull == "true" && !fromMavenCentral) {
             maven("https://maven-central.storage-download.googleapis.com/maven2/") {
                 name = "MavenCentralMirror"
                 // never a plugin marker (Central has some, the Plugin Portal all), the Plugin Portal's own
@@ -82,4 +88,4 @@ gradle.lifecycle.beforeProject {
     }
 }
 include(":composeApp", ":androidApp", ":server")
-if (!fromMavenLocal) includeBuild("../..")
+if (!fromMavenLocal && !fromMavenCentral) includeBuild("../..")
