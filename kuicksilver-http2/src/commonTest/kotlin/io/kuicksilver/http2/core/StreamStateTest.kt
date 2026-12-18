@@ -669,6 +669,7 @@ class StreamStateTest {
         assertEquals(emptyList(), idle.resets(), "no RST_STREAM for the promise")
         // judged as idle (section 5.1), not by what the core remembers of the dropped stream
         assertEquals("PUSH_PROMISE on idle stream $a", idle.goAway()!!.debug.decodeToString())
+
         // closed by a later request whose HEADERS went
         fun closedByALater(): Pair<RawH2Peer, Int> {
             val later = RawH2Peer(Role.CLIENT)
