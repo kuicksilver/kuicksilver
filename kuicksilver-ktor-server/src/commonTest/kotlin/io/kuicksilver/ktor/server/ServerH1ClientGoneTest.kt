@@ -411,7 +411,9 @@ class ServerH1ClientGoneTest {
     /**
      * A watch that fails for another reason than the input (a bug: here an IllegalStateException the hook throws in the
      * watch's place) is no client that went away: it is not taken for one (no "client is gone" cancellation of the
-     * handlers, no `ClientConnectionLost`), it fails the connection with its own cause.
+     * handlers, no `ClientConnectionLost`), it fails the connection with its own cause, and the connection ends. The hook
+     * holds the watch until the handler runs: the handler goes to the user dispatcher while the watch starts at once, and a
+     * watch that threw first cancelled the handler before it ran (the wall-clock order this test once relied on).
      */
     @Test fun negative_aWatchFailureThatIsNoInputFailureIsNotAGoneClient() =
         serverTest {
@@ -419,6 +421,7 @@ class ServerH1ClientGoneTest {
             val bug = IllegalStateException("not the input")
             io.kuicksilver.ktor.server.h1.inputWatchForTest = {
                 io.kuicksilver.ktor.server.h1.inputWatchForTest = null
+                idle.started.await()
                 throw bug
             }
             server(tls = false, Ended(), { routing { get("/idle") { idle.run() } } }) { port ->
@@ -437,9 +440,54 @@ class ServerH1ClientGoneTest {
                         },
                         "not taken for a client that went away: $chain",
                     )
+                    val rest = withTimeout(10.seconds) { runCatching { c.readToEnd() } }
+                    assertTrue(rest.getOrNull()?.startsWith("HTTP/1.1 200") != true, "no answer from the cancelled handler: $rest")
                 } finally {
                     c.close()
                 }
+            }
+        }
+
+    /**
+     * The other order: the watch fails before the handler has reached the application (it goes to the user dispatcher; an
+     * interceptor that only waits stands for the application). The connection fails all the same and ends: nothing of it
+     * waits on, and the handler, if it got as far as the application, is cancelled with the watch's own cause.
+     */
+    @Test fun negative_aWatchFailureBeforeTheHandlerRunsEndsTheConnection() =
+        serverTest {
+            val bug = IllegalStateException("not the input")
+            val thrown = CompletableDeferred<Unit>()
+            io.kuicksilver.ktor.server.h1.inputWatchForTest = {
+                io.kuicksilver.ktor.server.h1.inputWatchForTest = null
+                thrown.complete(Unit)
+                throw bug
+            }
+            val reached = CompletableDeferred<CancellationException>()
+            server(tls = false, Ended(), {
+                intercept(io.ktor.server.application.ApplicationCallPipeline.Setup) {
+                    try {
+                        awaitCancellation()
+                    } catch (e: CancellationException) {
+                        reached.complete(e)
+                        throw e
+                    }
+                }
+                routing { get("/idle") { call.respondText("never") } }
+            }) { port ->
+                val c = Conn.open(port, tls = false)
+                try {
+                    c.send("GET /idle HTTP/1.1\r\nHost: server.test\r\n\r\n")
+                    withTimeout(10.seconds) { thrown.await() }
+                    val rest = withTimeout(10.seconds) { runCatching { c.readToEnd() } }
+                    assertTrue(rest.getOrNull()?.startsWith("HTTP/1.1 200") != true, "no answer: $rest")
+                } finally {
+                    c.close()
+                }
+            }
+            // the server has stopped: a handler that reached the interceptor has seen its cancellation by now
+            if (reached.isCompleted) {
+                val chain = generateSequence<Throwable>(reached.await()) { it.cause }.toList()
+                assertTrue(bug in chain, "the handler is cancelled with the watch's own cause: $chain")
             }
         }
 
