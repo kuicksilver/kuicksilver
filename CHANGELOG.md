@@ -348,6 +348,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   response body (of Content-Length 0, say) on a reused connection seemed to take the start of the next response. Each
   piece now comes when the engine waits for more, from an input that knows what it handed over. The library's behaviour
   was already correct.
+- Fuzzing: the HTTP/1.1 request target (`server.h1Request`) reads its own pass over the input past a request with an
+  Upgrade field, as the server pipeline does when the upgrade is refused (RFC 9110 section 7.8: a server may ignore the
+  field), and reads a CONNECT's body before it stops there. It stopped at either request without reading its body, so a
+  reset over that body cut short after the handler had answered (or over the body of a request behind a refused
+  upgrade) was reported as an unexpected one. The library's behaviour was already correct.
 - Release and gate tooling: `local-release.sh` also refuses a tree whose `samples/http3-server` or
   `samples/webtransport-chat` snapshot fallback, or that of any other build file, is not the version's line. The
   planted-bug controls of the HTTP/1.1 and HTTP/3 fuzz targets match the code again (two anchors had drifted, so they
