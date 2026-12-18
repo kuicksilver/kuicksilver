@@ -324,6 +324,9 @@ class ClientPoolTest {
                         val r = c.get(url)
                         assertEquals("ok", r.bodyAsText())
                         assertTrue(r.version != HttpProtocolVersion.HTTP_3_0, "${r.version}")
+                        // over TCP because the store is behind, not for want of an alternative: without the diversion
+                        // the request takes Auto's own path, which also ends over TCP here (no Alt-Svc ever used)
+                        assertEquals(ProtocolReason.AltSvcStoreFailed, r.kuicksilverDiagnostics?.reason, "the reason")
                     }
                     assertEquals(emptyList(), inner.get(AltSvcStore.originOf(io.ktor.http.Url(url))), "no Alt-Svc learned")
                 }
