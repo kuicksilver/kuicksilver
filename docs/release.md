@@ -217,7 +217,10 @@ Done for the project in October 2026, kept here so it can be repeated for a new 
 5. Consumer check from Central (allow the sync to `repo1.maven.org` an hour): `tools/check/consumer-smoke.sh --central
    <version>` builds the main source sets of `samples/realtime-telemetry` (JVM and macosArm64) against
    `io.kuicksilver:kuicksilver-quic:<version>` and its transitive modules from Maven Central, without `includeBuild` or
-   mavenLocal. Its tests are not run there: they need `kuicksilver-testing`, which is not published.
+   mavenLocal. Its tests are not run there: they need `kuicksilver-testing`, which is not published. Then
+   `tools/check/consumer-smoke.sh --central --android <version>` (`ANDROID_HOME` set): the AARs from `repo1.maven.org`
+   through `tools/check/aar-kotlin-module.sh`, and `samples/compose-demo`'s debug APK, which calls the top-level
+   `tlsConfig` and `quicClientConfig`, built from Maven Central alone.
 6. Only after the deployment is published: `TZ=UTC git -c user.name=Kuicksilver -c user.email=hello@kuicksilver.io tag -s
    v<version> -m "Kuicksilver <version>"` on the release commit (the tagger is the release key's identity, the checkout's
    commit identity stays as it is; the script prints the command), push the
@@ -364,7 +367,7 @@ In this order (the script prints the steps after the upload, with the commands f
 5. **Before Publish:** `tools/release/swift-package-check.sh local <version>`, the Swift package against the local zip.
    After Publish nothing about the version can change.
 6. **Publish**, then PUBLISHED (minutes; `repo1.maven.org` within about an hour), then the consumer check:
-   `tools/check/consumer-smoke.sh --central <version>`.
+   `tools/check/consumer-smoke.sh --central <version>` and `tools/check/consumer-smoke.sh --central --android <version>`.
 7. **The tag**, only once the deployment reads PUBLISHED, as the script prints it (UTC, the release key's identity).
 8. **The GitHub release as a draft prerelease**: `gh release create v<version> --draft --prerelease --verify-tag`,
    with the six files of step 6 of [Every release](#every-release) and the source tarballs (the script's command lists
@@ -695,7 +698,8 @@ to it. Write down here what GHCR answered on the first publish.
 - `-Pkuicksilver.sign=false` publishes unsigned (to count files, or on a machine without the key); a release never uses
   it, and `local-release.sh` refuses when a `gradle.properties` sets it.
 - `tools/check/consumer-smoke.sh <version>` builds `samples/realtime-telemetry` from a local publication, and
-  `tools/check/consumer-smoke.sh --android <version>` the Compose demo's Android app (`ANDROID_HOME` set);
+  `tools/check/consumer-smoke.sh --android <version>` the Compose demo's Android app (`ANDROID_HOME` set;
+  `--central --android <version>` from Maven Central after a release);
   `KSL_MAVEN_REPO=build/release/m2` points it at the dry run's repository instead of `~/.m2`.
 - The published jars and AARs carry `META-INF/LICENSE`, `META-INF/NOTICE` and the OpenSSL license under
   `META-INF/licenses/<module>/`; the native jar's manifest names the OpenSSL version and its SHA-256.

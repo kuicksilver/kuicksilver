@@ -502,7 +502,7 @@ step "native: klib archives (OpenSSL, ksl_ prefix, no sanitizers)" check_klibs
 # 0.2.0 and 0.2.1 were withdrawn for a build path in their Kotlin/Native artifacts: no published file (jar, AAR, klib, and
 # what they hold: .so, .dll, .dylib, .a, cstubs.bc) and not the xcframework zip may name a home directory
 step "privacy: no home-directory path in any artifact"          python3 -I tools/check/build-paths.py "$m2/io/kuicksilver" "$xcf"
-echo "     local repository for consumer checks: $m2 (bash tools/check/consumer-smoke.sh $version with KSL_MAVEN_REPO=$m2)"
+echo "     local repository for consumer checks: $m2 (bash tools/check/consumer-smoke.sh [--android] $version with KSL_MAVEN_REPO=$m2)"
 # --github-prerelease: the publication as a Maven repository zip for the GitHub release, made before the provenance so
 # that the provenance names it; scanned as the publication is
 gh_assets=()
@@ -655,7 +655,8 @@ $portal
   2. Before Publish (a version on Central can never be removed): the Swift package against the local zip,
        tools/release/swift-package-check.sh local $version
   3. Press Publish. It reads PUBLISHING, then PUBLISHED (minutes); repo1.maven.org follows within about an hour.
-  4. Consumer check from Central: tools/check/consumer-smoke.sh --central $version
+  4. Consumer check from Central: tools/check/consumer-smoke.sh --central $version, and the Android app:
+       tools/check/consumer-smoke.sh --central --android $version
   5. Only once the deployment reads PUBLISHED, the tag (UTC):
        export TZ=UTC
        git $(printf '%q ' "${tag_id[@]}")tag -s v$version -m "Kuicksilver $version" $short && git push origin $push_branch v$version
@@ -682,7 +683,8 @@ $first
 $portal
      (every module, every platform publication, the BOM, signatures and checksums). If it FAILED: Drop it, fix, run again.
   2. Press Publish. It reads PUBLISHING, then PUBLISHED (minutes); repo1.maven.org follows within about an hour.
-  3. Consumer check from Central: tools/check/consumer-smoke.sh --central $version (docs/release.md, "Every release", step 5).
+  3. Consumer check from Central: tools/check/consumer-smoke.sh --central $version, and the Android app:
+     tools/check/consumer-smoke.sh --central --android $version (docs/release.md, "Every release", step 5).
   4. Then, and only then: TZ=UTC git $(printf '%q ' "${tag_id[@]}")tag -s v$version -m "Kuicksilver $version" $short && git push origin $push_branch v$version,
      and the GitHub release from the tag with release notes that link the CHANGELOG section at the tag,
      https://github.com/kuicksilver/kuicksilver/blob/v$version/CHANGELOG.md#<its section> (a release body takes at most
