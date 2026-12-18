@@ -1,0 +1,12 @@
+diff --git a/kuicksilver-http2/src/commonMain/kotlin/io/kuicksilver/http2/core/H2ConnectionCore.kt b/kuicksilver-http2/src/commonMain/kotlin/io/kuicksilver/http2/core/H2ConnectionCore.kt
+--- a/kuicksilver-http2/src/commonMain/kotlin/io/kuicksilver/http2/core/H2ConnectionCore.kt
++++ b/kuicksilver-http2/src/commonMain/kotlin/io/kuicksilver/http2/core/H2ConnectionCore.kt
+@@ -564,7 +564,7 @@ internal class H2ConnectionCore(
+             // no RST_STREAM goes, so nothing of the peer's can cross one: remembered as closed without a reset of ours, and a
+             // frame of the peer's there is its error (section 6.6: only "an endpoint that has sent RST_STREAM" takes a
+             // PUSH_PROMISE on a stream neither open nor half-closed (local); section 6.1: DATA is STREAM_CLOSED)
+-            closeStream(s, weReset = false)
++            closeStream(s, weReset = true)
+             emit(H2Event.StreamReset(streamId, code, byPeer = false, notProcessed = true))
+             return
+         }
