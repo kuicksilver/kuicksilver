@@ -741,9 +741,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: ./.github/actions/setup
-        # platforms;android-35: the library's compileSdk, for its Android compilations here (not on every runner image);
-        # android-37.0 and build-tools: samples/compose-demo's compileSdk and AGP 9.3's default build tools, for its debug APK
-        with: { gradle-deps: restore, ndk: 'true', xcode: 'true', konan: 'linux_x64 linux_arm64 mingw_x64', openssl-cache: apple, sdk-packages: 'platforms;android-35 platforms;android-37.0 build-tools;36.0.0' }
+        # platforms;android-35: the library's compileSdk, for its Android compilations here (not on every runner image)
+        with: { gradle-deps: restore, ndk: 'true', xcode: 'true', konan: 'linux_x64 linux_arm64 mingw_x64', openssl-cache: apple, sdk-packages: 'platforms;android-35' }
       - name: 'env: nothing that changes a native build is set'
         # the libraries built here are those a release reuses (tools/clean-build-env.sh, ksl_build_env_guard: the values the
         # setup action sets on purpose, the pinned NDK's LLVM tools, pass)
