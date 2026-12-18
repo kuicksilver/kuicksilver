@@ -535,6 +535,8 @@ class ConnectionPlanTest {
                 listOf(Endpoint("ep.test", Ep.Rejects)),
                 listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = false)),
                 unmarked = listOf("ep.test"),
+                // the property is "no mark": without the race a slow HTTP/3 side (a loaded runner) cannot lose to TCP
+                engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
             ),
             Row(
                 "P2 Preferred, GOAWAY and a close with H3_NO_ERROR: no mark (rv-plat10 MAJOR-C)",
@@ -1754,14 +1756,18 @@ class ConnectionPlanTest {
                             serving.launch { rejectEveryRequest(q) }
                             // the connections it holds, closed with the row (the leak sentinel counts each accepted one)
                             val held = kotlin.concurrent.atomics.AtomicReference(emptyList<io.ktor.network.sockets.Socket>())
+                            // set before the close: a connection accepted as the row closes is closed by the acceptor
+                            val closed = kotlin.concurrent.atomics.AtomicBoolean(false)
                             serving.launch {
                                 tcp.accept().close()
                                 while (true) {
                                     val s = tcp.accept()
                                     held.update { it + s }
+                                    if (closed.load()) s.close()
                                 }
                             }
                             extras += {
+                                closed.store(true)
                                 tcp.close()
                                 held.load().forEach { it.close() }
                                 selector.close()
@@ -2428,13 +2434,11 @@ class ConnectionPlanTest {
         if (i == 0) row.atLeast?.let { assertTrue(r.took >= it, "$at took ${r.took}, less than $it") }
     }
 
-    /** An HTTP/3 server on loopback, with the test certificate. */
-
     /**
      * A QUIC server [udp] binds and a TCP listener on the same port number (an endpoint whose TCP fallback is ours): paired
      * by [bindOnSamePort], which tries another pair when either number is taken. The UDP port the OS picks says nothing of
-     * TCP, and on Windows a run of TCP ports near it is often held (earlier tests' connections, TIME_WAIT included): a plain
-     * bind of the twin failed the whole plan there with EADDRINUSE and left the server open (2026-12-18). A pair that does
+     * TCP, and on Windows a TCP port can be refused that the UDP one was not (a reserved or excluded range, or a port held
+     * exclusively): a plain bind of the twin failed the whole plan there with WSAEACCES and left the server open (2026-12-18). A pair that does
      * not bind closes what it bound, [selector] included, before it throws.
      */
     private suspend fun <E : AutoCloseable> withTcpTwin(
@@ -2448,6 +2452,7 @@ class ConnectionPlanTest {
             throw x
         }
 
+    /** An HTTP/3 server on loopback, with the test certificate. */
     private suspend fun goAwayServer(
         echKeys: EchServerKeys? = null,
         port: Int = 0,
