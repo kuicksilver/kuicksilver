@@ -625,6 +625,20 @@ internal class H3Entry(
 }
 
 /**
+ * Monotonic milliseconds since it was made, as [io.kuicksilver.ktor.client.h1.monotonicMillis]. A class of its own, not a
+ * `() -> Long`: [H3Pool.execute]'s retry loop reads it (`entry.release(clock())`), and a call through `Function0`, a type
+ * every lambda implements, with its boxed result, is a guarded call ART 7.x may deoptimize the loop at
+ * (docs/spec/art7-deopt-loops.md); this one is bound (a class nothing extends) and returns a `long`.
+ */
+internal class MonotonicMillis {
+    private val start =
+        kotlin.time.TimeSource.Monotonic
+            .markNow()
+
+    operator fun invoke(): Long = start.elapsedNow().inWholeMilliseconds
+}
+
+/**
  * HTTP/3 connections of one engine: one client endpoint, one connection per (origin, alternative) reused while it is open,
  * and alternatives of one origin at the same address and port share one ([shareSameAddress], RFC 9114 section 3.3).
  * That is the per-origin cap: requests multiplex on it, and when the peer's MAX_STREAMS credit is used up a request waits
@@ -636,14 +650,15 @@ internal class H3Entry(
 internal class H3Pool(
     private val config: KuicksilverEngineConfig,
     private val events: EngineEvents = EngineEvents(null, io.kuicksilver.quic.KuicksilverLogger.None),
-    private val clock: () -> Long =
-        io.kuicksilver.ktor.client.h1
-            .monotonicMillis(),
     /** Where the migrators of `http3 { migration }` run ([followNetwork]); null: connections never migrate. */
     private val migrationScope: CoroutineScope? = null,
     /** The engine's one-WebSocket-CONNECTING-per-host lock (RFC 6455 section 4.1 step 2), shared with HTTP/1.1. */
     private val webSocketConnecting: WebSocketConnecting = WebSocketConnecting(),
 ) {
+    // the pool's clock (MonotonicMillis says why it is no lambda), and the same clock as a `() -> Long` for the stall monitors
+    private val clock = MonotonicMillis()
+    private val clockFn: () -> Long = { clock() }
+
     private val lock = Mutex()
 
     /** A WebSocket's wait for its own Close to be written once its call ended after that Close was queued (tests change it). */
@@ -850,7 +865,7 @@ internal class H3Pool(
             monitors[conn] ?: H3StallMonitor(
                 conn,
                 stallSettings,
-                clock,
+                clockFn,
                 onStall = { stall, keys ->
                     stalledConnections.update { it + (conn to stall) }
                     // drained: no new request or session goes on it, and it closes at its last release (requests, WebSockets

@@ -147,8 +147,8 @@ published.
 | D8 `--debug`, before | 190 | 917 | 85 | | 832 to judge |
 | D8 `--debug`, after (2026-12-01) | 191 | 886 | 84 | 15 | 787 |
 
-The debug row is as of 2026-12-01. At this commit `tools/check/art7-loops.debug.lock` lists 798 sites in 186 methods
-(1322 call instructions), after the lock changes of 2026-12-02 to 2026-12-10.
+The debug row is as of 2026-12-01. At this commit `tools/check/art7-loops.debug.lock` lists 819 sites in 188 methods
+(1371 call instructions), after the lock changes of 2026-12-02 to 2026-12-18.
 
 "Before" is the tree this audit started from (`4214a86e1`), scanned by the final check without the app stub; with the
 stub R8 also keeps the listener's calls, which the fixes below take out of the loops.
@@ -165,6 +165,7 @@ all of them in its failure path:
 | `Attributes.getOrNull`, `put`, `contains` and what they inline (`AttributesJvmBase.getMap`, `Map.get`, `Map.put`) | fixed: the diagnostics and the WebSocket flag are read before the loop (the engine sets both before the request reaches the pool and changes neither during it); the loop's other reads and writes go through `h3RequestMark` (the 417 repeat's `ExpectationFailedKey` too, 2026-12-10) |
 | `Set.contains` (`conn in retryOffered`) | fixed, then `one-class java.util.LinkedHashSet`: the set held `emptySet()` until the first change and a `LinkedHashSet` after; it holds a `LinkedHashSet` from the start. Gone from the loop since rv-plat14 MINOR-2: the loop reads the entry's `echOfferedRetry` field, which the setup sets |
 | `H3Entry.release`'s `released` lambda | fixed: `::noteReleased` was made at two places (two classes); the entry calls its pool now |
+| `Function0.invoke` and `Number.longValue` (`entry.release(clock())`, the pool's clock a `() -> Long`) | fixed: the clock is a `MonotonicMillis`, a final class whose call is bound and returns a `long`; the stall monitors get the same clock as a lambda (2026-12-18) |
 | `Deferred.isCompleted`, `getCompleted` | `one-class kotlinx.coroutines.CompletableDeferredImpl`: `H3Session.closed` and the QUIC connection's `closed` are both `CompletableDeferred()` |
 | `CompletableDeferred.isCompleted`, `isCancelled`, inlined from `ConnectionRuntime.isHandshakeComplete` and kotlinx's `ReadonlyDeferred` | `one-class kotlinx.coroutines.CompletableDeferredImpl`, for every caller of those callees: every connection's handshake is `CompletableDeferred()`, and `ReadonlyDeferred` is only made by `asDeferred` over a `CompletableDeferred` |
 | `AtomicReferenceFieldUpdater.get`, inlined from kotlinx's `JobSupport.state` | `one-class` the framework's updater: one static updater for every job of the process |
@@ -188,7 +189,7 @@ inlining them back (R8 9.3 does without them).
 
 ### The debug dex
 
-The 800 listed sites (787 on 2026-12-01) are what an application's debug build on API 24/25 runs, and what the device tests run. By call, as of 2026-12-01:
+The 819 listed sites (787 on 2026-12-01) are what an application's debug build on API 24/25 runs, and what the device tests run. By call, as of 2026-12-01:
 `java.util` collections and iterators (310), coroutines (`Channel`, `Job`, `Deferred`, `CoroutineContext`, selects,
 flows: 170), the channels of Ktor and kotlinx.io (81), unboxing (`Number`: 62, one class each), Kuicksilver's own types
 (50), lambdas (`Function0` to `Function3`: 54) and 60 others (field updaters, pools, sockets). A debug build does not run
