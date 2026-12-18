@@ -71,7 +71,8 @@ public class Http3Connection private constructor(
      * [Http3Request]) throws IllegalArgumentException before a stream is opened; so do its trailers, which also abandon
      * the request (the stream is reset with H3_REQUEST_CANCELLED). A request with a `protocol` (Extended CONNECT) waits
      * for the peer's SETTINGS and throws IllegalArgumentException unless they enable it (RFC 9220 section 3); [connect]
-     * is the usual way to make one. A request that fails, also with IllegalStateException on a server's connection, ends
+     * is the usual way to make one. One asked of a connection that ended, or that ends before the peer's SETTINGS came,
+     * sent nothing: it fails with [Http3Exception.RequestNotProcessed], `neverSent` true, not with the connection's error. A request that fails, also with IllegalStateException on a server's connection, ends
      * its [Http3Request.body] with the exception it throws, so a coroutine writing the body is released, its next write
      * failing with that exception; except one that fails with [Http3Exception.RequestNotProcessed] whose `neverSent` is
      * true: that body was never read and can be sent again.
@@ -87,7 +88,9 @@ public class Http3Connection private constructor(
 
     /**
      * Client: Extended CONNECT (RFC 9220) with `:protocol` = [protocol] (`websocket`, ...; a token, RFC 8441 section 4).
-     * Waits for the peer's SETTINGS and needs `SETTINGS_ENABLE_CONNECT_PROTOCOL` ([Http3Exception.Settings] otherwise); a
+     * Waits for the peer's SETTINGS and needs `SETTINGS_ENABLE_CONNECT_PROTOCOL` ([Http3Exception.Settings] otherwise); on a
+     * connection that ended, or that ends before the SETTINGS came, it sends nothing and fails with
+     * [Http3Exception.RequestNotProcessed], `neverSent` true, so it may go on another connection; a
      * non-2xx answer throws [Http3Exception.ConnectRejected], and a 2xx that enables the Capsule Protocol against RFC 9297
      * section 3.2 (with `content-length`, `content-type` or `transfer-encoding`, or a 204, 205 or 206) is malformed: the
      * stream is aborted with H3_MESSAGE_ERROR and [Http3Exception.MessageError] is thrown. The method of [request] is
