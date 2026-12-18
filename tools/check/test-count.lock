@@ -4580,6 +4580,8 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebTrans
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebTransportTest.handlerReturnClosesSession
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebTransportTest.negative_capsuleRuleBreakingSessionRequestReports400
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebTransportTest.negative_foreignOriginIs403
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebTransportTest.negative_handlerFailureLoggedAfterTheClientSawTheClose
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebTransportTest.negative_handlerFailureLoggedWhileItsClientStaysConnected
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebTransportTest.negative_opaqueOriginIs403
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebTransportTest.negative_plainRouteCannotFakeASession
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebTransportTest.noOriginIsAccepted

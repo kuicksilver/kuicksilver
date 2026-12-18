@@ -138,6 +138,8 @@ internal class WebTransportUpgrade(
         headers: Http3Headers,
         /** Hears, once, that a draft-14 peer left the session without credit ([watchCreditStall]): the engine logs it. */
         onCreditStall: (String) -> Unit = {},
+        /** Test hook: runs once a handler that threw has had its session closed, before its exception is thrown on. */
+        afterFailureClosedForTest: (suspend () -> Unit)? = null,
         answered: (status: Int) -> Unit = {},
     ) {
         val session =
@@ -155,7 +157,10 @@ internal class WebTransportUpgrade(
             handler(session)
         } catch (e: Throwable) {
             val code = if (e is CancellationException) 0L else WEB_TRANSPORT_HANDLER_FAILED
-            withContext(NonCancellable) { runCatching { session.close(code) } }
+            withContext(NonCancellable) {
+                runCatching { session.close(code) }
+                afterFailureClosedForTest?.invoke()
+            }
             throw e
         } finally {
             watch?.dispose()

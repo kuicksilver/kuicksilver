@@ -192,6 +192,68 @@ class ServerWebTransportTest {
             }
         }
 
+    /**
+     * The order CI run 50335031687 met, forced: the failed session's close reached the client, the next session was served
+     * and its client gone, and the failure was still on its way to the log (held by the engine's hook). Nothing is logged
+     * yet then, and the wait for both calls' end still finds the ERROR line once the failure goes on. Here the first
+     * client is gone too by then (the call's coroutine is cancelled under the failure).
+     */
+    @Test fun negative_handlerFailureLoggedAfterTheClientSawTheClose() = failureLoggedAfterTheClose(clientGone = true)
+
+    /** As above, with the first client still connected when the failure goes on (the call is not cancelled under it). */
+    @Test fun negative_handlerFailureLoggedWhileItsClientStaysConnected() = failureLoggedAfterTheClose(clientGone = false)
+
+    private fun failureLoggedAfterTheClose(clientGone: Boolean) =
+        h3ServerTest {
+            var calls = 0
+            val log = CapturedLog()
+            val ended = EndedCauses()
+            val held = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val (server, port) =
+                tlsServer({
+                    http3 { webTransport { enabled = true } }
+                    observability { eventListener = ended.listener }
+                }, log = log) {
+                    routing { webTransport("/wt") { if (calls++ == 0) throw IllegalStateException("boom") } }
+                }
+            server.engine.afterWebTransportFailureClosedForTest = {
+                held.complete(Unit)
+                release.await()
+            }
+            try {
+                h3(port) { c ->
+                    assertEquals(WEB_TRANSPORT_HANDLER_FAILED, withTimeout(5.seconds) { c.webTransport(wtReq()).closed.await() }.code)
+                    withTimeout(5.seconds) { held.await() }
+                    if (!clientGone) {
+                        nextSessionServedBeforeTheLog(port, ended, log)
+                        release.complete(Unit)
+                        ended.awaitBoth()
+                    }
+                }
+                if (clientGone) {
+                    nextSessionServedBeforeTheLog(port, ended, log)
+                    release.complete(Unit)
+                    ended.awaitBoth()
+                }
+                log.assertLogged("ERROR", "CONNECT - /wt", "boom")
+            } finally {
+                release.complete(Unit)
+                server.stopSuspend(100, 1000)
+            }
+        }
+
+    /** Serves a second session to its end while the first one's failure is held: nothing is logged at ERROR yet. */
+    private suspend fun nextSessionServedBeforeTheLog(
+        port: Int,
+        ended: EndedCauses,
+        log: CapturedLog,
+    ) {
+        h3(port) { c -> assertEquals(0L, withTimeout(5.seconds) { c.webTransport(wtReq()).closed.await() }.code) }
+        withTimeout(5.seconds) { ended.causes.first { it.isNotEmpty() } } // the second call ended first
+        assertTrue(log.lines.none { it.level == "ERROR" }, "the held failure is not logged yet: ${log.lines}")
+    }
+
     /** The causes `requestEnded` reported, in the server's order, and the listener that reports them. */
     private class EndedCauses {
         val causes = MutableStateFlow(emptyList<Throwable?>())
