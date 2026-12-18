@@ -12,7 +12,8 @@ provenance Statement are all looked at. A container's own bytes are searched too
 follows its end marker), a gzip header (FNAME, FCOMMENT), and of a zip everything but its entries' data (the bytes
 before the first entry, local headers, gaps, the central directory with its extra fields and comments). Entry names
 count too, and a home there needs no leading '/' ('Users/<name>/', as tar writes it); an entry that cannot be read
-fails. Each file is searched byte for byte (UTF-8 and Latin-1 text and the strings of machine code), and again as UTF-16
+fails. A klib's strings.knt is read by its size tables, each IR string on its own (they sit side by side with no
+separator), and one of another layout fails. Each file is searched byte for byte (UTF-8 and Latin-1 text and the strings of machine code), and again as UTF-16
 LE and BE (the wide strings of Windows binaries and resources: every run of four or more printable UTF-16 characters).
 A match is:
   - '/Users/', '/home/' or 'C:\\Users' (also 'C:/Users', any drive letter, in any case): the absolute path of a checkout,
@@ -36,7 +37,7 @@ A match is:
     (hostname, its short form, and on macOS `scutil --get LocalHostName` and `ComputerName`), and every value of
     `git config --get-all kuicksilver.privacy.names` (the maintainer's own names, kept out of the repository);
     KSL_PRIVACY_NAMES (comma-separated) adds more. A name matches as a whole word in any case (a letter or digit right
-    after a control byte, a class file's or a protobuf's length prefix, is no part of the word); names shorter than four
+    after a control byte, or in a binary file after 0x0A, a length prefix, is no part of the word); names shorter than four
     characters and generic account names (root, runner, admin, user, build, builder, ubuntu, docker, jenkins,
     localhost) are ignored.
 Each match is listed with the file it is in and a few bytes around it. Exit 1 on any match, 2 on a usage error.
@@ -109,7 +110,8 @@ CAMEL = re.compile(r"[a-z][A-Z]|^[A-Z]+[A-Z][a-z]")   # ByteArray, UInt; not MAI
 
 def kotlin_receiver(domain):
     labels = domain.split(".")
-    if any(CAMEL.search(lab) for lab in labels):
+    # a receiver ends in a type name: a CamelCase label elsewhere (someone@iCloud.com, someone@mail.YandexMail.ru) is a host
+    if labels[-1][:1].isupper() and any(CAMEL.search(lab) for lab in labels):
         return True
     # a package (lower-case labels from a package root) and then a type and its nested types (upper case first)
     k = next((i for i, lab in enumerate(labels) if lab[:1].isupper()), len(labels))
@@ -164,9 +166,15 @@ ALNUM = frozenset(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz01234567
 LENGTH_BYTE = frozenset(list(range(0x00, 0x09)) + [0x0B, 0x0C] + list(range(0x0E, 0x20)) + [0x7F])
 
 
-def name_boundary(data, start):
+# in a binary file 0x0A is also a length prefix's tag: protobuf field 1 (Kotlin metadata's StringTable.string in a .knm)
+BINARY_LENGTH_BYTE = LENGTH_BYTE | {0x0A}
+BINARY_EXT = (".class", ".knm", ".knd", ".knb", ".knt", ".knf", ".kni", ".bc", ".o", ".a", ".so", ".dylib", ".dll", ".exe", ".lib")
+
+
+def name_boundary(data, start, binary=False):
     """A name starts a word: no letter or digit before it, or one right after a control byte (a length prefix)."""
-    return start == 0 or data[start - 1] not in ALNUM or (start >= 2 and data[start - 2] in LENGTH_BYTE)
+    return (start == 0 or data[start - 1] not in ALNUM
+            or (start >= 2 and data[start - 2] in (BINARY_LENGTH_BYTE if binary else LENGTH_BYTE)))
 ZIPS = (".jar", ".aar", ".klib", ".zip")
 # four or more printable ASCII characters as UTF-16, each followed (LE) or preceded (BE) by a zero byte
 UTF16 = {"UTF-16LE": re.compile(rb"(?:[\t\x20-\x7e]\x00){4,}"), "UTF-16BE": re.compile(rb"(?:\x00[\t\x20-\x7e]){4,}")}
@@ -191,10 +199,13 @@ def scan_text(name, data, found, what=""):
         if per_file(name, found) >= 3:  # three per file are enough to see what it is
             return
         report(name, data, m.start(), m.end(), found, what)
+    binary = None
     for m in NAME_RX.finditer(data) if NAME_RX else ():
         if per_file(name, found) >= 3:
             return
-        if name_boundary(data, m.start()):
+        if binary is None:
+            binary = name.lower().endswith(BINARY_EXT) or b"\x00" in data[:8192]
+        if name_boundary(data, m.start(), binary):
             report(name, data, m.start(), m.end(), found, what)
     for m in EMAIL.finditer(data):
         if per_file(name, found) >= 3:
@@ -275,16 +286,16 @@ def scan_zip(name, data, found):
         if data[off : off + 4] == b"PK\x03\x04":
             n, e = struct.unpack_from("<HH", data, off + 26)
             scan_bytes(f"{name}!{info.filename} (local header)", data[off + 30 : off + 30 + n + e], found)
-            spans.append((off, off + 30 + n + e + info.compress_size + (16 if info.flag_bits & 0x08 else 0)))
+            spans.append((off, off + 30 + n + e + info.compress_size, info))
         else:
-            spans.append((off, off))
+            spans.append((off, off, info))
     cd = getattr(z, "start_dir", len(data))
-    first = min([s0 for s0, _ in spans] + [cd])
+    first = min([sp[0] for sp in spans] + [cd])
     if first > 0:
         scan_bytes(f"{name} (bytes before the first entry)", data[:first], found)
-    spans.sort()
-    for (_, e0), (s1, _) in zip(spans, spans[1:] + [(cd, cd)]):
-        if s1 - e0 > 8:  # more than a data descriptor's signature and slack: something hidden between entries
+    spans.sort(key=lambda sp: sp[0])
+    for (_, e0, info), (s1, _, _) in zip(spans, spans[1:] + [(cd, cd, None)]):
+        if s1 > e0 and not data_descriptor(data[e0:s1], info):  # anything but an entry's exact data descriptor
             scan_bytes(f"{name} (bytes between entries)", data[e0:s1], found)
     scan_bytes(f"{name} (central directory)", data[cd:], found)
     for info in infos:
@@ -300,6 +311,15 @@ def scan_zip(name, data, found):
             found.append((inner, f"the entry cannot be read ({type(err).__name__}: {err}): not scanned"))
             continue
         scan(inner, body, found)
+
+
+def data_descriptor(gap, info):
+    """The gap after an entry's data is exactly its data descriptor: CRC-32 and sizes (4- or 8-byte), with or without
+    the PK\\x07\\x08 signature, the CRC that of the entry."""
+    if not info.flag_bits & 0x08:
+        return False
+    body = gap[4:] if gap[:4] == b"PK\x07\x08" else gap
+    return len(body) in (12, 20) and struct.unpack_from("<I", body, 0)[0] == info.CRC
 
 
 def gzip_header_end(data):
@@ -392,13 +412,13 @@ def dsse_payloads(data):
     """The decoded payloads of the DSSE envelopes in a JSON document or JSON Lines (an in-toto bundle, a Sigstore bundle's
     dsseEnvelope, pretty-printed or not), and the number of envelopes or lines that could not be read."""
     try:
-        docs, bad = [json.loads(data)], 0
+        docs, bad = [json.loads(data.decode("utf-8-sig"))], 0
     except ValueError:
         docs, bad = [], 0
         for line in data.splitlines():
             if line.strip():
                 try:
-                    docs.append(json.loads(line))
+                    docs.append(json.loads(line.decode("utf-8-sig")))
                 except ValueError:
                     bad += 1
     out, stack = [], docs
@@ -425,6 +445,60 @@ def dsse_payloads(data):
     return out, bad
 
 
+def ir_array(b, compact=False):
+    """The items of a klib IR array (strings.knt and the like): a big-endian int32 count, the sizes, the items
+    concatenated. A file's own table is compact when its count is negative: one byte per size. None when b is not one."""
+    if len(b) < 4:
+        return None
+    n, = struct.unpack_from(">i", b, 0)
+    if compact and n < 0:
+        n, width = -n, 1
+    elif n >= 0:
+        width = 4
+    else:
+        return None
+    if 4 + n * width > len(b):
+        return None
+    sizes = b[4 : 4 + n] if width == 1 else struct.unpack_from(f">{n}I", b, 4)
+    off = 4 + n * width
+    if off + sum(sizes) != len(b):
+        return None
+    items = []
+    for size in sizes:
+        items.append(b[off : off + size]); off += size
+    return items
+
+
+def knt_strings(data):
+    """The strings of a klib's strings.knt (per file, a table of its strings; or one flat table), or None when the layout
+    is neither."""
+    files = ir_array(data)
+    if files is None:
+        return None
+    tables = [ir_array(f, compact=True) for f in files]
+    if all(t is not None for t in tables):
+        return [x for t in tables for x in t]
+    return files  # one level only: the items are the strings
+
+
+def scan_knt(name, data, found):
+    """A configured name as a whole IR string (a literal or an identifier that is the name, or starts or ends with it):
+    the strings sit side by side with no separator, so each is searched on its own, between NUL and a space."""
+    strings = knt_strings(data)
+    if strings is None:
+        found.append((name, "not the strings.knt layout this scan knows (count, sizes, strings per file): its strings "
+                            "were searched only as one run"))
+        return
+    if NAME_RX is None:
+        return
+    joined = b"\x00 ".join(strings)
+    for m in NAME_RX.finditer(joined):
+        if per_file(name, found) >= 3:
+            return
+        if m.start() == 0 or joined[m.start() - 1] not in ALNUM:  # the start of a string, or a word inside one
+            report(name + " (IR string)", joined, m.start(), m.end(), found)
+
+
 def scan(name, data, found):
     low = name.lower()
     if low.endswith(ZIPS) or data[:4] == b"PK\x03\x04":
@@ -443,7 +517,9 @@ def scan(name, data, found):
         scan_bytes(name, data, found)
         if data[:8] == b"!<arch>\n":
             scan_ar(name, data, found)
-        if data.lstrip()[:1] == b"{" and b'"payloadType"' in data:
+        if low.endswith("/strings.knt") or low == "strings.knt" or low.endswith("!strings.knt"):
+            scan_knt(name, data, found)
+        if b'"payloadType"' in data:
             payloads, bad = dsse_payloads(data)
             if bad or not payloads:
                 found.append((name, f"a DSSE envelope whose payload cannot be decoded ({bad} unreadable): not scanned"))

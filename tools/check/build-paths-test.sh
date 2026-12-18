@@ -249,6 +249,70 @@ mk "$tmp/r-p4.dll" 'MZ kuicksilver\\.worktrees\\consumer\\ksl.c'; expect 1 "nega
 mk "$tmp/r-p5.json" '{"u":"\\/Users\\/someone\\/x"}'; expect 1 "negative: a JSON-escaped home" "$tmp/r-p5.json"
 mk "$tmp/r-p6.json" '{"u":"file:%2FUsers%2Fsomeone"}'; expect 1 "negative: a URL-encoded home" "$tmp/r-p6.json"
 mk "$tmp/fp/r-paths.txt" 'https://github.com/users/kuicksilver /usr/root/x a/root/b Gradle/Volumes/x'
+# review round 3 (rv-cfix2): addresses with a CamelCase host, a name as a whole klib IR string, a name after a protobuf
+# field-1 length, DSSE after a BOM or in an array, and bytes between zip entries that are no data descriptor
+mk "$tmp/r3-m1.pom" '<email>someone@iCloud.com</email>'; expect 1 "negative: an address at iCloud.com" "$tmp/r3-m1.pom"
+mk "$tmp/r3-m2.txt" 'Someone <someone@MyCorp.com>'; expect 1 "negative: an address at MyCorp.com" "$tmp/r3-m2.txt"
+mk "$tmp/r3-m3.txt" 'someone@GMail.com'; expect 1 "negative: an address at GMail.com" "$tmp/r3-m3.txt"
+mk "$tmp/r3-m4.txt" 'someone@mail.YandexMail.ru'; expect 1 "negative: an address at a CamelCase subdomain" "$tmp/r3-m4.txt"
+python3 -I - "$tmp" <<'PY'
+import base64, io, json, os, struct, sys, zipfile, zlib
+d = sys.argv[1]
+def table(strings, compact):
+    if compact:
+        return struct.pack(">i", -len(strings)) + bytes(len(x) for x in strings) + b"".join(strings)
+    return struct.pack(">I", len(strings)) + b"".join(struct.pack(">I", len(x)) for x in strings) + b"".join(strings)
+nested = lambda files: table([table(f, True) for f in files], False)
+os.makedirs(f"{d}/r3a"); open(f"{d}/r3a/strings.knt", "wb").write(nested([[b"io", b"kuicksilver"], [b"handshakeDone", b"Zorbex Quill", b"idleTimeout"]]))
+os.makedirs(f"{d}/r3b"); open(f"{d}/r3b/strings.knt", "wb").write(table([b"handshakeDone", b"Zorbex Quillish", b"idleTimeout"], False))
+os.makedirs(f"{d}/r3c"); open(f"{d}/r3c/strings.knt", "wb").write(nested([[b"handshakeDone", b"Zorbex Quill at work", b"idleTimeout"]]))
+os.makedirs(f"{d}/r3e"); open(f"{d}/r3e/strings.knt", "wb").write(nested([[b"handshakeDone", b"built by Zorbex Quill", b"idleTimeout"]]))
+os.makedirs(f"{d}/r3d"); open(f"{d}/r3d/strings.knt", "wb").write(b"\x00\x00\x00\x09not an IR array")
+open(f"{d}/fp/r3-strings.knt", "wb").write(nested([[b"io", b"kuicksilver", b"QuicConnection"], [b"handshakeDone", b"AZorbex Quill"]]))
+s = b"Zorbex Quill/" + b"x" * 57   # 70 bytes: the length byte 'F'
+open(f"{d}/r3-field1.knm", "wb").write(b"\x0a" + bytes([len(s)]) + s)
+open(f"{d}/r3-field1b.knm", "wb").write(b"\x12\x05abcde\x0a" + bytes([len(s)]) + s)
+env = {"payloadType": "application/vnd.in-toto+json", "payload": base64.b64encode(b"/Users/someone/k").decode(), "signatures": []}
+open(f"{d}/r3-bom.intoto.jsonl", "wb").write(b"\xef\xbb\xbf" + json.dumps(env).encode() + b"\n")
+open(f"{d}/r3-array.json", "w").write(json.dumps([env]))
+def zipf():
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        z.writestr("a.txt", b"fine"); z.writestr("b.txt", b"fine")
+    return b.getvalue()
+z = zipf(); second = z.index(b"PK\x03\x04", 4)
+for n, gap in (("r3-gap8.jar", b"Zorbexqq"),):
+    data = z[:second] + gap + z[second:]
+    cd = data.index(b"PK\x01\x02")
+    # move the second entry's offset in the central directory by the gap
+    i = data.index(b"PK\x01\x02", cd + 46)
+    off, = struct.unpack_from("<I", data, i + 42)
+    data = data[:i + 42] + struct.pack("<I", off + len(gap)) + data[i + 46:]
+    e = data.index(b"PK\x05\x06")
+    cdo, = struct.unpack_from("<I", data, e + 16)
+    data = data[:e + 16] + struct.pack("<I", cdo + len(gap)) + data[e + 20:]
+    open(f"{d}/{n}", "wb").write(data)
+class Stream(io.RawIOBase):   # unseekable: zipfile writes a data descriptor after each entry
+    def __init__(self): self.b = bytearray()
+    def writable(self): return True
+    def write(self, x): self.b += x; return len(x)
+st = Stream()
+with zipfile.ZipFile(st, "w", zipfile.ZIP_DEFLATED) as z:
+    z.writestr("a.txt", b"fine " * 20); z.writestr("b.txt", b"fine " * 20)
+open(f"{d}/fp/r3-descriptor.jar", "wb").write(bytes(st.b))
+PY
+KSL_PRIVACY_NAMES="Zorbex Quill" expect 1 "negative: a configured name as a whole klib IR string" "$tmp/r3a"
+KSL_PRIVACY_NAMES="Zorbex Quill" expect 0 "a flat IR string table: a name inside a longer word is no match" "$tmp/r3b"
+KSL_PRIVACY_NAMES="Zorbex Quill" expect 1 "negative: an IR string that starts with a configured name" "$tmp/r3c"
+KSL_PRIVACY_NAMES="Zorbex Quill" expect 1 "negative: an IR string that ends with a configured name" "$tmp/r3e"
+expect 1 "negative: a strings.knt of an unknown layout is reported" "$tmp/r3d"
+KSL_PRIVACY_NAMES="Zorbex Quill" expect 1 "negative: a name after a protobuf field-1 length (tag 0x0A)" "$tmp/r3-field1.knm"
+KSL_PRIVACY_NAMES="Zorbex Quill" expect 1 "negative: the same after another field" "$tmp/r3-field1b.knm"
+expect 1 "negative: a DSSE envelope after a UTF-8 BOM" "$tmp/r3-bom.intoto.jsonl"
+expect 1 "negative: DSSE envelopes in a top-level JSON array" "$tmp/r3-array.json"
+KSL_PRIVACY_NAMES="Zorbexqq" expect 1 "negative: eight bytes between zip entries (no data descriptor)" "$tmp/r3-gap8.jar"
+mkdir -p "$tmp/r3k"; mv "$tmp/fp/r3-strings.knt" "$tmp/r3k/strings.knt"
+KSL_PRIVACY_NAMES="Zorbex Quill" expect 0 "no false positive: a name inside a longer IR string" "$tmp/r3k"
 mk "$tmp/fp/kdoc.txt" '/** `~/.cache/kuicksilver/` or `~/Library/Caches/kuicksilver/` */ ~/** KDoc'
 mk "$tmp/fp/code.bin" '\x00~/\xa9\xcf /usr/local/tmp/x TestRunner zorbex-hostname Zorbex_Quillish'
 expect 0 "no false positive: documented ~/ caches, ~/ in code, /usr/local/tmp, a name inside a longer word, clean UTF-16, a clean .tar.gz, allowed e-mail addresses, reserved domains, Kotlin labels and IR receivers, uncompressed ELF sections" "$tmp/fp"
