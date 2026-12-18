@@ -583,6 +583,11 @@ private suspend fun H3Session.sendBody(
     val declared = if (r.method == "CONNECT") null else r.headers["content-length"]?.let(::parseContentLength)
 
     fun abandon(e: Throwable) {
+        // the failure first: stopSendingAndReset closes the stream's input at once (Stopped, Initiator.Local), and a reader
+        // woken by that before sendFailure is set would end the call or the body with the local stop instead of e. The
+        // order the HTTP/2 runtime keeps the other way round (H2Runtime.failAndReset) is about HEADERS still queued in
+        // its core; here they were written and flushed before the sender started, and the frames go to the QUIC loop
+        // on its own turn whatever the order
         sendFailure.completeExceptionally(e)
         runCatching { st.stopSendingAndReset(Http3ErrorCode.REQUEST_CANCELLED) } // both directions, in one packet
         r.body?.cancel(e)
