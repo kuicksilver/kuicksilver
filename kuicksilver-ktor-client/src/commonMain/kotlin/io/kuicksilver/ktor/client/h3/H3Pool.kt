@@ -625,19 +625,10 @@ internal class H3Entry(
 }
 
 /**
- * HTTP/3 connections of one engine: one client endpoint, one connection per (origin, alternative) reused while it is open,
- * and alternatives of one origin at the same address and port share one ([shareSameAddress], RFC 9114 section 3.3).
- * That is the per-origin cap: requests multiplex on it, and when the peer's MAX_STREAMS credit is used up a request waits
- * for the next StreamsAvailable inside `openBidi` (bounded by the request timeout) instead of opening another
- * connection or failing. A connection without requests for `idleTimeout`, or past `maxConnectionLifetime` once its
- * requests finished, is closed by [evictExpired], which also drops entries of connections that ended.
- */
-
-/**
- * Monotonic milliseconds since it was made, as [io.kuicksilver.ktor.client.h1.monotonicMillis]. A final class, not a
+ * Monotonic milliseconds since it was made, as [io.kuicksilver.ktor.client.h1.monotonicMillis]. A class of its own, not a
  * `() -> Long`: [H3Pool.execute]'s retry loop reads it (`entry.release(clock())`), and a call through `Function0`, a type
  * every lambda implements, with its boxed result, is a guarded call ART 7.x may deoptimize the loop at
- * (docs/spec/art7-deopt-loops.md); this one is bound.
+ * (docs/spec/art7-deopt-loops.md); this one is bound (a class nothing extends) and returns a `long`.
  */
 internal class MonotonicMillis {
     private val start =
@@ -647,6 +638,14 @@ internal class MonotonicMillis {
     operator fun invoke(): Long = start.elapsedNow().inWholeMilliseconds
 }
 
+/**
+ * HTTP/3 connections of one engine: one client endpoint, one connection per (origin, alternative) reused while it is open,
+ * and alternatives of one origin at the same address and port share one ([shareSameAddress], RFC 9114 section 3.3).
+ * That is the per-origin cap: requests multiplex on it, and when the peer's MAX_STREAMS credit is used up a request waits
+ * for the next StreamsAvailable inside `openBidi` (bounded by the request timeout) instead of opening another
+ * connection or failing. A connection without requests for `idleTimeout`, or past `maxConnectionLifetime` once its
+ * requests finished, is closed by [evictExpired], which also drops entries of connections that ended.
+ */
 @OptIn(InternalAPI::class, kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
 internal class H3Pool(
     private val config: KuicksilverEngineConfig,
