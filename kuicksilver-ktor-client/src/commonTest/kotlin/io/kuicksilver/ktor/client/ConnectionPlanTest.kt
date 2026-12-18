@@ -39,6 +39,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -126,7 +127,10 @@ class ConnectionPlanTest {
          */
         RejectsTcpHolds,
 
-        /** An HTTP/3 server that answers each connection's first request, then sends GOAWAY and keeps the connection open. */
+        /**
+         * An HTTP/3 server that answers each connection's first request, then sends GOAWAY once [goAwayNow] is released (by
+         * the row's before hook: the row orders it), and keeps the connection open, answering nothing more.
+         */
         ServesThenGoAway,
 
         /** [Crashes] for the first request it takes, then a server that answers "ok". */
@@ -1629,6 +1633,18 @@ class ConnectionPlanTest {
                 listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = true)),
                 calls = 2,
                 sends = 2,
+                // the GOAWAY goes out once the first call is done, and the second call starts once the client has it,
+                // whatever the machine's speed: one sent before it is a request the server may process (RFC 9114 section
+                // 5.2, below its final GOAWAY's id), which this server holds unanswered, so the call would wait out its
+                // socket timeout (linux-native-arm64, 2026-12-18)
+                before = { engine, i ->
+                    if (i == 1) {
+                        val pooled = engine.h3.connectionsForTest()
+                        assertEquals(1, pooled.size, "the first call's connection, pooled")
+                        goAwayNow!!.complete(Unit)
+                        withTimeout(10.seconds) { pooled.single().goAwayReceived.first { it != null } }
+                    }
+                },
             ),
             Row(
                 "A7 Auto, a dead QUIC-only endpoint and a cached Alt-Svc on the origin's name: the alternative is the endpoint (section 9.3), its TCP side the origin's, which is tried again with a connect timeout of its own (rv-plat11 gap 12)",
@@ -1656,6 +1672,9 @@ class ConnectionPlanTest {
 
     /** Expires the mark of the running row's [Ep.CrashesTcpPoisonable] endpoint and poisons its forwarder's connections. */
     @kotlin.concurrent.Volatile private var poisonForTcp: (suspend (KuicksilverEngine) -> Unit)? = null
+
+    /** Releases the running row's [Ep.ServesThenGoAway] server to send its GOAWAY. */
+    @kotlin.concurrent.Volatile private var goAwayNow: kotlinx.coroutines.CompletableDeferred<Unit>? = null
 
     /** The relay of the running row's [Ep.LiveRelayed] endpoint. */
     @kotlin.concurrent.Volatile private var blockedRelay: UdpRelay? = null
@@ -1887,7 +1906,9 @@ class ConnectionPlanTest {
 
                         Ep.ServesThenGoAway -> {
                             val h = goAwayServer()
-                            serving.launch { serveThenGoAway(h, sends) }
+                            val now = kotlinx.coroutines.CompletableDeferred<Unit>()
+                            goAwayNow = now
+                            serving.launch { serveThenGoAway(h, sends, now) }
                             extras += { h.close() }
                             h.localAddress.port
                         }
@@ -2632,10 +2653,14 @@ class ConnectionPlanTest {
         }
     }
 
-    /** Answers each connection's first request on [h] with "ok" (counted in [took]), then sends GOAWAY and holds the connection. */
+    /**
+     * Answers each connection's first request on [h] with "ok" (counted in [took]), then, once [now] completes, sends GOAWAY
+     * and holds the connection.
+     */
     private suspend fun serveThenGoAway(
         h: io.kuicksilver.http3.Http3Endpoint,
         took: AtomicInt,
+        now: kotlinx.coroutines.Deferred<Unit>,
     ) = coroutineScope {
         while (true) {
             val conn = h.accept()
@@ -2647,6 +2672,7 @@ class ConnectionPlanTest {
                         output.writeFully("ok".encodeToByteArray())
                         finish()
                     }
+                    now.await()
                     conn.goAway()
                     kotlinx.coroutines.awaitCancellation()
                 }
