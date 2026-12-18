@@ -100,8 +100,20 @@ internal class H3Session(
     /** How [DRAIN_GRACE] is measured; a test replaces it to end the grace without real time passing. */
     internal var drainTimer: suspend (Duration) -> Unit = { delay(it) }
 
+    /**
+     * The session's test hooks below (the instance ones that default to null), one object made by the first hook set: production
+     * sets none, so a session holds one reference for all of them.
+     */
+    private var testHooks: H3TestHooks? = null
+
+    private fun testHooksFor(hook: Any?): H3TestHooks? = testHooks ?: hook?.let { H3TestHooks().also { testHooks = it } }
+
     /** Test hook: runs before each [launchDrainer] reader, so a test can hold one past the end of the connection. */
-    internal var beforeDrainerForTest: (suspend () -> Unit)? = null
+    internal var beforeDrainerForTest: (suspend () -> Unit)?
+        get() = testHooks?.beforeDrainerForTest
+        set(v) {
+            testHooksFor(v)?.beforeDrainerForTest = v
+        }
 
     /**
      * Test hook: runs once the transport ended, before the session takes note ([onTransportClosed], which completes
@@ -174,13 +186,21 @@ internal class H3Session(
         }.also { stored -> if (stored != null) qlog { it.parametersRestored(stored) } }
 
     /** Test hook: what a server sends as its SETTINGS instead of [ourSettings] (a server that breaks section 7.2.4.2). */
-    internal var ourSettingsForTest: ((List<Pair<Long, Long>>) -> List<Pair<Long, Long>>)? = null
+    internal var ourSettingsForTest: ((List<Pair<Long, Long>>) -> List<Pair<Long, Long>>)?
+        get() = testHooks?.ourSettingsForTest
+        set(v) {
+            testHooksFor(v)?.ourSettingsForTest = v
+        }
 
     /**
      * Test hook: runs on the dispatcher as the peer's SETTINGS are applied, before [peerSettings] is set: a connection that
      * closes here has the SETTINGS in [peerSettings] after its waiters saw the end.
      */
-    internal var beforePeerSettingsSetForTest: (suspend () -> Unit)? = null
+    internal var beforePeerSettingsSetForTest: (suspend () -> Unit)?
+        get() = testHooks?.beforePeerSettingsSetForTest
+        set(v) {
+            testHooksFor(v)?.beforePeerSettingsSetForTest = v
+        }
     internal val peerSettingsArrived = CompletableDeferred<Http3PeerSettings>()
     val datagrams = DatagramDemux(this)
 
@@ -219,7 +239,11 @@ internal class H3Session(
      * owner: "counted" (the session counted), "registered" (before the session starts), "owned" (its end watcher launched),
      * and "ended" (that watcher took it off the count).
      */
-    internal var wtClientStepForTest: (suspend (String) -> Unit)? = null
+    internal var wtClientStepForTest: (suspend (String) -> Unit)?
+        get() = testHooks?.wtClientStepForTest
+        set(v) {
+            testHooksFor(v)?.wtClientStepForTest = v
+        }
 
     /**
      * Client: WebTransport sessions being opened or open on this connection: one without flow control (section 5.1), up
@@ -285,10 +309,18 @@ internal class H3Session(
      * Test hook: runs on each request stream before its first frame is read, so a test can let a reset arrive first (a
      * request stream reset before its HEADERS are read surfaces no request).
      */
-    internal var beforeRequestHeadersForTest: (suspend (QuicStream) -> Unit)? = null
+    internal var beforeRequestHeadersForTest: (suspend (QuicStream) -> Unit)?
+        get() = testHooks?.beforeRequestHeadersForTest
+        set(v) {
+            testHooksFor(v)?.beforeRequestHeadersForTest = v
+        }
 
     /** Test hook: runs on a client's request stream once the transport opened it, before it is handed to the request. */
-    internal var requestStreamOpenedForTest: (suspend (QuicStream) -> Unit)? = null
+    internal var requestStreamOpenedForTest: (suspend (QuicStream) -> Unit)?
+        get() = testHooks?.requestStreamOpenedForTest
+        set(v) {
+            testHooksFor(v)?.requestStreamOpenedForTest = v
+        }
 
     /**
      * Test hook: runs on a client's request stream once its HEADERS frame was written, before the FIN (a request without a
@@ -296,34 +328,70 @@ internal class H3Session(
      * two writes (its header, its payload), so the head was handed to the transport and normally left already, in two
      * packets; the flush after the hook finds nothing buffered, and a FIN there goes in a packet of its own.
      */
-    internal var afterRequestHeadersForTest: (suspend (QuicStream) -> Unit)? = null
+    internal var afterRequestHeadersForTest: (suspend (QuicStream) -> Unit)?
+        get() = testHooks?.afterRequestHeadersForTest
+        set(v) {
+            testHooksFor(v)?.afterRequestHeadersForTest = v
+        }
 
     /** Test hook: runs on a server's request stream once the response HEADERS frame was written, before the flush after it. */
-    internal var afterResponseHeadersForTest: (suspend (QuicStream) -> Unit)? = null
+    internal var afterResponseHeadersForTest: (suspend (QuicStream) -> Unit)?
+        get() = testHooks?.afterResponseHeadersForTest
+        set(v) {
+            testHooksFor(v)?.afterResponseHeadersForTest = v
+        }
 
     /** Test hook: runs in a response writer's pump once it read the end of the application's content, before it acts on it. */
-    internal var atResponseContentEndForTest: (suspend (QuicStream) -> Unit)? = null
+    internal var atResponseContentEndForTest: (suspend (QuicStream) -> Unit)?
+        get() = testHooks?.atResponseContentEndForTest
+        set(v) {
+            testHooksFor(v)?.atResponseContentEndForTest = v
+        }
 
     /** Test hook: runs in a response writer's finish on the session's dispatcher, right before the stream's FIN is handed over. */
-    internal var beforeResponseFinForTest: (suspend (QuicStream) -> Unit)? = null
+    internal var beforeResponseFinForTest: (suspend (QuicStream) -> Unit)?
+        get() = testHooks?.beforeResponseFinForTest
+        set(v) {
+            testHooksFor(v)?.beforeResponseFinForTest = v
+        }
 
     /** Test hook: a request's STOP_SENDING watch was started, before it is stored in [ServerRequestImpl.stopWatch]. */
-    internal var stopWatchStartedForTest: ((ServerRequestImpl, kotlinx.coroutines.Job) -> Unit)? = null
+    internal var stopWatchStartedForTest: ((ServerRequestImpl, kotlinx.coroutines.Job) -> Unit)?
+        get() = testHooks?.stopWatchStartedForTest
+        set(v) {
+            testHooksFor(v)?.stopWatchStartedForTest = v
+        }
 
     /** Test hook: runs in [fail] once [closed] is complete, before the transport is closed (the CONNECTION_CLOSE). */
-    internal var beforeFailTransportCloseForTest: (suspend () -> Unit)? = null
+    internal var beforeFailTransportCloseForTest: (suspend () -> Unit)?
+        get() = testHooks?.beforeFailTransportCloseForTest
+        set(v) {
+            testHooksFor(v)?.beforeFailTransportCloseForTest = v
+        }
 
     /** Test hook: the same in [close]. */
-    internal var beforeCloseTransportCloseForTest: (suspend () -> Unit)? = null
+    internal var beforeCloseTransportCloseForTest: (suspend () -> Unit)?
+        get() = testHooks?.beforeCloseTransportCloseForTest
+        set(v) {
+            testHooksFor(v)?.beforeCloseTransportCloseForTest = v
+        }
 
     /**
      * Test hook: runs in the caller of a session step ([step]) once the step was launched, before the caller waits for it: a
      * test holds the caller here to have the step end before that wait begins.
      */
-    internal var stepLaunchedForTest: (suspend (kotlinx.coroutines.Job) -> Unit)? = null
+    internal var stepLaunchedForTest: (suspend (kotlinx.coroutines.Job) -> Unit)?
+        get() = testHooks?.stepLaunchedForTest
+        set(v) {
+            testHooksFor(v)?.stepLaunchedForTest = v
+        }
 
     /** Test hook: runs on a server's request stream as the last thing before its response writer is made and `respond` returns it. */
-    internal var responseWriterMadeForTest: (suspend (QuicStream) -> Unit)? = null
+    internal var responseWriterMadeForTest: (suspend (QuicStream) -> Unit)?
+        get() = testHooks?.responseWriterMadeForTest
+        set(v) {
+            testHooksFor(v)?.responseWriterMadeForTest = v
+        }
 
     /** Test hook: spends [n] tokens of the request-reset budget at [glitchClock]'s time. Session dispatcher only. */
     internal fun spendResetBudgetForTest(n: Int) {
@@ -331,7 +399,11 @@ internal class H3Session(
     }
 
     /** Test hook: runs on a server's request stream once the HEADERS frame of a 431 was written, before its flush and FIN. */
-    internal var afterReject431HeadersForTest: (suspend (QuicStream) -> Unit)? = null
+    internal var afterReject431HeadersForTest: (suspend (QuicStream) -> Unit)?
+        get() = testHooks?.afterReject431HeadersForTest
+        set(v) {
+            testHooksFor(v)?.afterReject431HeadersForTest = v
+        }
 
     /** Requests repeated after a 425 Too Early (RFC 8470 section 5.2). */
     internal var early425Retries = 0
@@ -399,16 +471,28 @@ internal class H3Session(
     internal val criticalWriteFailuresForTest = kotlin.concurrent.atomics.AtomicInt(0)
 
     /** Test hook: runs on the dispatcher at the steps of each [openCriticalStreams] attempt ([AttemptStep]), with the attempt's generation. */
-    internal var criticalAttemptHookForTest: (suspend (AttemptStep, Int) -> Unit)? = null
+    internal var criticalAttemptHookForTest: (suspend (AttemptStep, Int) -> Unit)?
+        get() = testHooks?.criticalAttemptHookForTest
+        set(v) {
+            testHooksFor(v)?.criticalAttemptHookForTest = v
+        }
 
     /** Test hook: runs between the two reads that choose an attempt's deadline (handshake state, then stream limit), with its generation. */
-    internal var criticalReadsHookForTest: (suspend (Int) -> Unit)? = null
+    internal var criticalReadsHookForTest: (suspend (Int) -> Unit)?
+        get() = testHooks?.criticalReadsHookForTest
+        set(v) {
+            testHooksFor(v)?.criticalReadsHookForTest = v
+        }
 
     /** Where an [openCriticalStreams] attempt is ([criticalAttemptHookForTest]). */
     internal enum class AttemptStep { Started, Opened, ControlWritten, Done }
 
     /** Test hook: runs in [encoderWriter] before it writes queued QPACK instructions on our encoder stream. */
-    internal var beforeEncoderInstructionsForTest: (suspend () -> Unit)? = null
+    internal var beforeEncoderInstructionsForTest: (suspend () -> Unit)?
+        get() = testHooks?.beforeEncoderInstructionsForTest
+        set(v) {
+            testHooksFor(v)?.beforeEncoderInstructionsForTest = v
+        }
 
     internal val controlLock = Mutex()
     internal val encoderLock = Mutex()
@@ -1116,10 +1200,18 @@ internal class H3Session(
     }
 
     /** Runs on the session dispatcher right after a request's exchange was set up, before `request` returns (test hook). */
-    internal var afterRequestForTest: (() -> Unit)? = null
+    internal var afterRequestForTest: (() -> Unit)?
+        get() = testHooks?.afterRequestForTest
+        set(v) {
+            testHooksFor(v)?.afterRequestForTest = v
+        }
 
     /** The context [goAway] ran in (test hook). */
-    internal var goAwayContextForTest: ((kotlin.coroutines.CoroutineContext) -> Unit)? = null
+    internal var goAwayContextForTest: ((kotlin.coroutines.CoroutineContext) -> Unit)?
+        get() = testHooks?.goAwayContextForTest
+        set(v) {
+            testHooksFor(v)?.goAwayContextForTest = v
+        }
 
     fun requestStarted() {
         activeRequests++
@@ -1265,4 +1357,29 @@ internal class H3Session(
                 it.cause
             }.take(8).firstOrNull { it is QuicException } as QuicException?
     }
+}
+
+/** [H3Session]'s instance test hooks (each property of the same name there reads and sets its field here), made by the first one set. */
+internal class H3TestHooks {
+    var beforeDrainerForTest: (suspend () -> Unit)? = null
+    var ourSettingsForTest: ((List<Pair<Long, Long>>) -> List<Pair<Long, Long>>)? = null
+    var beforePeerSettingsSetForTest: (suspend () -> Unit)? = null
+    var wtClientStepForTest: (suspend (String) -> Unit)? = null
+    var beforeRequestHeadersForTest: (suspend (QuicStream) -> Unit)? = null
+    var requestStreamOpenedForTest: (suspend (QuicStream) -> Unit)? = null
+    var afterRequestHeadersForTest: (suspend (QuicStream) -> Unit)? = null
+    var afterResponseHeadersForTest: (suspend (QuicStream) -> Unit)? = null
+    var atResponseContentEndForTest: (suspend (QuicStream) -> Unit)? = null
+    var beforeResponseFinForTest: (suspend (QuicStream) -> Unit)? = null
+    var stopWatchStartedForTest: ((ServerRequestImpl, kotlinx.coroutines.Job) -> Unit)? = null
+    var beforeFailTransportCloseForTest: (suspend () -> Unit)? = null
+    var beforeCloseTransportCloseForTest: (suspend () -> Unit)? = null
+    var stepLaunchedForTest: (suspend (kotlinx.coroutines.Job) -> Unit)? = null
+    var responseWriterMadeForTest: (suspend (QuicStream) -> Unit)? = null
+    var afterReject431HeadersForTest: (suspend (QuicStream) -> Unit)? = null
+    var criticalAttemptHookForTest: (suspend (H3Session.AttemptStep, Int) -> Unit)? = null
+    var criticalReadsHookForTest: (suspend (Int) -> Unit)? = null
+    var beforeEncoderInstructionsForTest: (suspend () -> Unit)? = null
+    var afterRequestForTest: (() -> Unit)? = null
+    var goAwayContextForTest: ((kotlin.coroutines.CoroutineContext) -> Unit)? = null
 }

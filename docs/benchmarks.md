@@ -715,7 +715,7 @@ local; before = parent `c9513c37e`.
 | per idle connection, JVM heap, server side (`IdleFootprintTest`) | before | after |
 |---|---|---|
 | QUIC core | 36 064 B | 33 744 B (every run); 33 864 B since 2026-12-02, the fields of three fixes; 33 848 B since 2026-12-19 (below) |
-| HTTP/3, after the exchange | 84.0-84.8 K (6 runs); 87.7 K on the CI runner | 78.00-78.41 K (16 runs, records 0, 0, 2); 79.07-79.10 K since 2026-12-02 (below) |
+| HTTP/3, after the exchange | 84.0-84.8 K (6 runs); 87.7 K on the CI runner | 78.00-78.41 K (16 runs, records 0, 0, 2); 79.07-79.10 K since 2026-12-02; 80.06-80.43 K since 2026-12-19 (below) |
 | a space after N packets in flight, idle | N records | 2 records after about log2(N/2) idle periods |
 
 The core's 33 744 B held again after a regression (2026-11-26): the local transport parameters that a qlog trace logs
@@ -740,7 +740,11 @@ detection that loses packets.
 
 The HTTP/3 connection measures 80 224-80 536 B since then (6 runs, records 0, 0, 2); it measured 80 664 B on the macOS
 CI runner before, over its ceiling: the core's 48 B, the runtime's record of the peer addresses as an object of its own
-(24 B) and a session field for a test (8 B).
+(24 B) and a session field for a test (8 B). Since the runtime's peer-address table starts with two slots instead of
+eight and the session's test hooks are one object made by the first hook set, it measures 80 064-80 432 B (12 runs).
+The 368 B spread is timing: the packet builder's writer still pointing at the endpoint's last batch slot (152 B), the
+probe list's array after a PTO (56 B), a boxed progress value (24 B), and in single runs the loss listener's and
+ECN's room not yet given back (192 B) or a credit-due set still holding a waiting writer (144 B).
 
 The HTTP/3 connection measured 78 000-78 560 B in 15 runs the same day (78 720 B on the macOS CI runner while the
 core still held the parameters, 78 536 B without them). The floor is the table's; the 560 B spread is timing: a stream

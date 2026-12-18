@@ -46,6 +46,12 @@ class IdleFootprintTest {
     }
 
     private companion object {
+        // 80 064-80 432 measured (2026-12-19, JVM 21, macOS arm64, 12 runs, records 0, 0, 2 in every run): -128 B more, the
+        // runtime's peer-address table starting with two slots instead of eight (-48) and the session's 21 test hooks one object
+        // made by the first set (-80). What varies (368 B) is timing, row by row: the packet builder's writer still pointing at
+        // the endpoint's last batch slot (152 B, 5 of 12 runs), the probe list's array after a PTO (56 B, 5 of 12), a boxed Long
+        // in the session's uni-stream progress (24 B, 8 of 12), and once each the loss listener's and ECN's room not yet given
+        // back (192 B) and the credit-due set of a writer still waiting (144 B).
         // 80 224-80 536 measured (2026-12-19, JVM 21, macOS arm64, 6 runs, records 0, 0, 2 in every run); 80 664 on the macOS
         // runner before, over the ceiling: the core's +48 B (CORE_CEILING) plus the runtime's record of the peer addresses as an
         // object of its own (PathRemotes, +24 B, with its two arrays as before) and the session's hook for a test of the
