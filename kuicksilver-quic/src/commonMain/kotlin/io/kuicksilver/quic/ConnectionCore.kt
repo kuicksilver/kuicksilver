@@ -1754,7 +1754,11 @@ internal fun narrowedCaps(
         batch = minOf(had.batch, caps.batch),
     )
 
-/** [ConnectionCore]'s test hooks ([ConnectionCore.pathAdmittedForTest] and the others), one object made by the first hook set. */
+/**
+ * [ConnectionCore]'s test hooks ([ConnectionCore.pathAdmittedForTest] and the others), one object made by the first hook set. That
+ * set makes the object without a lock, so the first sets of two hooks must not race from different threads (one of them could be
+ * lost): a test sets its hooks from one thread before the connection runs them, or after the first.
+ */
 internal class CoreTestHooks {
     var pathAdmitted: ((io.kuicksilver.quic.core.Path) -> Unit)? = null
     var pathRefused: ((io.kuicksilver.quic.recovery.SpaceId, Long) -> Unit)? = null

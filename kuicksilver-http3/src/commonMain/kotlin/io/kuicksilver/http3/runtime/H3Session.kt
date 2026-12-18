@@ -1359,7 +1359,11 @@ internal class H3Session(
     }
 }
 
-/** [H3Session]'s instance test hooks (each property of the same name there reads and sets its field here), made by the first one set. */
+/**
+ * [H3Session]'s instance test hooks (each property of the same name there reads and sets its field here), made by the first one set.
+ * That set makes the object without a lock, so the first sets of two hooks must not race from different threads (one of them could
+ * be lost): a test sets its hooks from one thread before the session runs them, or after the first.
+ */
 internal class H3TestHooks {
     var beforeDrainerForTest: (suspend () -> Unit)? = null
     var ourSettingsForTest: ((List<Pair<Long, Long>>) -> List<Pair<Long, Long>>)? = null
