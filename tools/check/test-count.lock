@@ -2016,6 +2016,8 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientFallback
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientFixturesTest.negative_aFailureOfAnH3TestIsTheTests
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientFixturesTest.negative_anH3TestRunsWhereverAQuicServerIsExpected
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientFixturesTest.theIpv6LoopbackCheckIsThePlatformsOwn
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientGoAwayTest.negative_aConnectionThatGotGoAwayCarriesNoNewRequestAndClosesOnceIdle
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientGoAwayTest.negative_aRequestWhoseConnectionGotGoAwayAfterItWasHandedOutIsSentOnANewOne
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1FramingTest.bareLfEndsTheLinesOfAResponseHead
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1FramingTest.chunkedTrailersAreAccepted
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1FramingTest.closeDelimitedResponseIsReadToTheEnd
@@ -2502,6 +2504,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocketTi
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocketTimeoutTest.httpTimeoutTakesPrecedence
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocketTimeoutTest.negative_aClientWideHttpTimeoutReachesSseSessions
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocketTimeoutTest.negative_aSilentServerTimesOutBeforeTheHead
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocketTimeoutTest.negative_aStalledBodyReadNamesItsTimeout
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocketTimeoutTest.negative_aStalledResponseBodyTimesOut
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocketTimeoutTest.negative_aStalledUploadTimesOut
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocketTimeoutTest.negative_aStalledUploadTimesOutWhenItsBodyFailsFirst

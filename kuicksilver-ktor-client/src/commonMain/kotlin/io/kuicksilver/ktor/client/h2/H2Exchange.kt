@@ -52,6 +52,7 @@ import io.kuicksilver.ktor.client.h3.H3Pool.Companion.isReplayable
 import io.kuicksilver.ktor.client.h3.H3Pool.Companion.unwrap
 import io.kuicksilver.ktor.client.h3.KeptRequestBodyKey
 import io.kuicksilver.ktor.client.priority
+import io.kuicksilver.ktor.client.socketTimeoutException
 import io.kuicksilver.ktor.client.socketTimeoutMillis
 import io.kuicksilver.ktor.client.withSocketInactivityTimeout
 import io.kuicksilver.ktor.client.withSocketTimeout
@@ -349,8 +350,7 @@ internal suspend fun h2Exchange(
                                     .launch(callContext.minusKey(Job) + CoroutineName("kuicksilver-h2-request-body")) {
                                         try {
                                             stream.sendBody(counted, stallMillis = socketMillis) {
-                                                io.ktor.client.plugins
-                                                    .SocketTimeoutException(data, null)
+                                                data.socketTimeoutException(socketMillis, null)
                                             }
                                         } catch (e: CancellationException) {
                                             endOwnSource(e)
