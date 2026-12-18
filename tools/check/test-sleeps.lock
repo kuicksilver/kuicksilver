@@ -13,6 +13,7 @@ kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/QpackDynami
 kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/QpackStreamCancellationTest.kt	5
 kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/RemoteAddressTest.kt	1
 kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/RequestTest.kt	5
+kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/webtransport/WebTransportSessionTest.kt	1
 kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/webtransport/WtAcceptLostConnectionTest.kt	7
 kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/webtransport/WtStreamRoutingTest.kt	13
 kuicksilver-http3/src/jvmTest/kotlin/io/kuicksilver/http3/webtransport/WebTransportRetentionTest.kt	1

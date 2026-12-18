@@ -61,6 +61,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 internal fun wtReq(
@@ -891,6 +892,30 @@ class WebTransportSessionTest {
                 val late =
                     assertIs<Http3Exception.RequestNotProcessed>(runCatching { client.connect(wtReq(), "websocket") }.exceptionOrNull())
                 assertTrue(late.neverSent, "nothing of the CONNECT went out: $late")
+            }
+        }
+
+    /**
+     * The same through `request()` with a `protocol` (rv-wt MINOR-A): the request waits for the server's SETTINGS before
+     * its stream opens, and a connection that ends in that wait sent nothing of it (RequestNotProcessed, neverSent). The
+     * request is given 200 ms to get into the wait (it takes microseconds); one that has not by the close is refused
+     * at the closed connection before it, with the same failure.
+     */
+    @Test fun negative_aRequestWithAProtocolOnAConnectionThatEndsBeforeTheSettingsIsNeverSent() =
+        h3Test {
+            QuicPair.open(H3Fixtures.quic).useScoped { q ->
+                val (c, _) = q.connect(H3Fixtures.quic)
+                val client = Http3Connection.client(c, wtOn)
+                val call =
+                    async {
+                        runCatching { client.request(http3Request("CONNECT", "server.test", "/ws") { protocol = "websocket" }) }
+                            .exceptionOrNull()
+                    }
+                kotlinx.coroutines.delay(200.milliseconds)
+                assertFalse(call.isCompleted, "the request waits for the server's SETTINGS")
+                client.close(Http3ErrorCode.NO_ERROR, "")
+                val e = assertIs<Http3Exception.RequestNotProcessed>(withTimeout(5.seconds) { call.await() })
+                assertTrue(e.neverSent, "nothing of the request went out: $e")
             }
         }
 
