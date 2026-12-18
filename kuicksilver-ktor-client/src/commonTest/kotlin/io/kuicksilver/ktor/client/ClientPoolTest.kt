@@ -342,7 +342,14 @@ class ClientPoolTest {
                 for ((mode, more) in modes) {
                     testClient(mode, engine = {
                         network { networkId = { "wifi" } }
-                        http3 { altSvcStore = store }
+                        // Preferred and the hints race HTTP/3 against TCP: on a network where QUIC was never confirmed TCP
+                        // starts after 10 ms, and on a slow device (the API 24 emulator) it won, so the response came over
+                        // HTTP/1.1 with nothing wrong. TCP only once HTTP/3 failed: the version then says which path the
+                        // request took, and the store's Auto-only diversion (straight to TCP, no race) is still caught
+                        http3 {
+                            altSvcStore = store
+                            expert { raceHeadStart = RaceHeadStart.NoRace }
+                        }
                         more()
                     }).use { c ->
                         val r = c.get(url)
