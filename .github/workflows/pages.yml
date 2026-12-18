@@ -386,8 +386,9 @@ jobs:
           if [ "$CHANNEL" = dev ]; then ref="$SHA"; extra+=(--dir dev --snapshot-date "$DATE"); else ref="v$VERSION"; fi
           python3 -I tools/docs/verify.py build --sha "$SHA" --version "$VERSION" --ref "$ref" --src src \
             --out "$RUNNER_TEMP/verify-site/$DIR" --data "$d/data" --fuzz-stats "$d/fuzz" --perf "$d/perf" "${extra[@]}"
-          # nothing of a runner in the published pages: home and temporary paths, the user and host names
-          python3 -I tools/check/build-paths.py "$RUNNER_TEMP/verify-site" "$RUNNER_TEMP/site"
+          # nothing of a runner in the published pages: home and temporary paths, the user and host names (--docs: the
+          # addresses the guide gives readers)
+          python3 -I tools/check/build-paths.py --docs "$RUNNER_TEMP/verify-site" "$RUNNER_TEMP/site"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: site-verify
@@ -650,7 +651,7 @@ jobs:
             python3 -I tools/docs/site.py check "$site" || exit 1
             # nothing of a runner in what this job wrote: the history file and the pages it rendered
             scan=(); for d in data dev $DIR; do [ ! -e "$site/$d" ] || scan+=("$site/$d"); done
-            [ ${#scan[@]} = 0 ] || python3 -I tools/check/build-paths.py "${scan[@]}" || exit 1
+            [ ${#scan[@]} = 0 ] || python3 -I tools/check/build-paths.py --docs "${scan[@]}" || exit 1
             git -C "$site" add -A || exit 1
             if git -C "$site" diff --cached --quiet; then echo "gh-pages already has this history"; return 0; fi
             git -C "$site" -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \

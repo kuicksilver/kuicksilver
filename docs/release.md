@@ -191,8 +191,8 @@ Done for the project in October 2026, kept here so it can be repeated for a new 
      (`/tmp/`, `/var/folders/`, ...), a home-relative path, the user or host name of the Mac or a name of
      `git config kuicksilver.privacy.names`, a checkout fragment without its home (a worktree, an IDE's projects
      directory, an agent's working directory), or an e-mail address off the scanner's allowlist, and may hold no
-     compressed debug section, looked for inside every jar, AAR, klib, gzip, tar and static archive, in UTF-8 and UTF-16
-     (`tools/check/build-paths.py`, the names only at scan time): 0.2.0 and 0.2.1 were withdrawn for a home directory
+     compressed debug section, looked for inside every jar, AAR, klib, gzip, bzip2, xz, tar and static archive and in
+     their own headers, in UTF-8 and UTF-16 (`tools/check/build-paths.py`, the names only at scan time): 0.2.0 and 0.2.1 were withdrawn for a home directory
      path. The SBOM archive and the provenance below (the Statement, and the bundle's base64 payload) are scanned the
      same way once they are made, before anything is uploaded.
    - The supply-chain files of [Supply chain](#supply-chain-sbom-and-provenance), for the GitHub release and not for

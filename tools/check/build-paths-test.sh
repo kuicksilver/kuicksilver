@@ -7,7 +7,12 @@
 # release outputs hold. The later passes: a path as UTF-16 LE and BE, inside a gzip, a tar and a .tar.gz, in the payload
 # of a DSSE envelope, an e-mail address off the allowlist (the allowed ones, reserved domains and Kotlin labels pass),
 # a checkout fragment without its home, and a compressed debug section (by name, and SHF_COMPRESSED in an ELF file and
-# in an ELF member of a static archive). Usage: build-paths-test.sh
+# in an ELF member of a static archive). Review round (rv-cfix): what a container holds outside its members (gzip
+# FNAME and FCOMMENT, tar pax records and the bytes after its end marker, a zip's comment, extra fields and the bytes
+# before its first entry), a home in an entry name without its '/', mixed-case and URL-encoded addresses, DSSE in other
+# shapes (pretty-printed, Sigstore, URL-safe) and an undecodable one, a name after a class file's length byte, lower-case
+# /users/, /Volumes/, /root/, backslash fragments, escaped paths, bzip2, xz and zlib streams, a corrupt zip entry and an
+# upper-case non-ASCII name. Usage: build-paths-test.sh
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
@@ -99,7 +104,7 @@ def tar(members):
     return b.getvalue()
 d = sys.argv[1]
 open(f"{d}/member.tar", "wb").write(tar([("ok.txt", b"fine"), ("src/a.c", b"/Users/someone/src/a.c")]))
-open(f"{d}/name.tar", "wb").write(tar([("Users/x/.worktrees/k/a.c", b"fine")]))
+open(f"{d}/name.tar", "wb").write(tar([("k/.worktrees/x/a.c", b"fine")]))
 open(f"{d}/src.tgz", "wb").write(gzip.compress(tar([("a.txt", b"made in /private/tmp/b")])))
 open(f"{d}/fp/clean.tar.gz", "wb").write(gzip.compress(tar([("kuicksilver/README.md", b"relative/path only")])))
 PY
@@ -120,7 +125,7 @@ mk "$tmp/m2.class" '\xca\xfe\xba\xbe Author: Someone <SOMEONE@MAIL.EXAMPLE.NET.X
 expect 1 "negative: an upper-case e-mail address" "$tmp/m2.class"
 mk "$tmp/m3.txt" 'Contact: someone@mail.someone.dev.'
 expect 1 "negative: an e-mail address before a full stop" "$tmp/m3.txt"
-mk "$tmp/fp/mails.txt" 'hello@kuicksilver.io git@github.com jloup@gzip.org madler@alumni.caltech.edu appro@openssl.org xiaokang.qian@arm.com someone@example.org a@b.invalid this@Builder.x return@forEach firstOrNull@kotlin.collections.Iterable<0:0> remoteEnded@io.kuicksilver.http2.core.H2Conn toString@kotlin.Long( fn@foo.bar.Baz'
+mk "$tmp/fp/mails.txt" 'hello@kuicksilver.io git@github.com jloup@gzip.org madler@alumni.caltech.edu appro@openssl.org xiaokang.qian@arm.com someone@example.org a@b.invalid this@Builder.x return@forEach firstOrNull@kotlin.collections.Iterable<0:0> remoteEnded@io.kuicksilver.http2.core.H2Conn toString@kotlin.Long( size@kotlin.Int\x12 e@kotlin.collections.Map.Entry< x@kotlin.UInt( q@io.kuicksilver.quic.QPACK( mailto:hello%40kuicksilver.io'
 
 # a checkout's path without its home prefix
 mk "$tmp/c1.a" '!<arch>\n./.worktrees/consumer/kuicksilver-native/src/c/ksl.c'; expect 1 "negative: .worktrees/ without a home" "$tmp/c1.a"
@@ -150,6 +155,100 @@ open(f"{d}/fp/plain.a", "wb").write(ar("x.o/", elf(0)))
 PY
 expect 1 "negative: an ELF section with SHF_COMPRESSED" "$tmp/z3.so"
 expect 1 "negative: SHF_COMPRESSED in an ELF member of a static archive" "$tmp/z4.a"
+# review round (rv-cfix): a container's own bytes, outside its members
+python3 -I - "$tmp" <<'PY'
+import bz2, gzip, io, lzma, struct, sys, tarfile, zipfile, zlib
+d, P = sys.argv[1], "/Users/someone/kuicksilver/ksl.c"
+deflated = zlib.compress(b"fine")[2:-4] + struct.pack("<II", zlib.crc32(b"fine"), 4)
+open(f"{d}/r-fname.gz", "wb").write(b"\x1f\x8b\x08\x08\x00\x00\x00\x00\x00\x03" + P.encode() + b"\x00" + deflated)
+open(f"{d}/r-fcomment.gz", "wb").write(b"\x1f\x8b\x08\x10\x00\x00\x00\x00\x00\x03" + P.encode() + b"\x00" + deflated)
+def tar(members, pax=None, fmt=tarfile.USTAR_FORMAT, member_pax=None):
+    b = io.BytesIO()
+    with tarfile.open(fileobj=b, mode="w", format=fmt, pax_headers=pax or {}) as t:
+        for n, data in members:
+            i = tarfile.TarInfo(n); i.size = len(data); i.pax_headers = member_pax or {}; t.addfile(i, io.BytesIO(data))
+    return b.getvalue()
+open(f"{d}/r-pax-comment.tar", "wb").write(tar([("a.txt", b"fine")], pax={"comment": P}, fmt=tarfile.PAX_FORMAT))
+open(f"{d}/r-pax-xattr.tar", "wb").write(tar([("a.txt", b"fine")], fmt=tarfile.PAX_FORMAT, member_pax={"SCHILY.xattr.user.origin": P}))
+open(f"{d}/r-tar-tail.tar", "wb").write(tar([("a.txt", b"fine")]) + P.encode())
+open(f"{d}/r-noslash.tar", "wb").write(tar([("Users/someone/proj/a.c", b"fine")]))
+def zipf(members, comment=b"", extra=b""):
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w", zipfile.ZIP_DEFLATED) as z:
+        for n, data in members:
+            zi = zipfile.ZipInfo(n); zi.extra = extra; zi.compress_type = zipfile.ZIP_DEFLATED; z.writestr(zi, data)
+        z.comment = comment
+    return b.getvalue()
+open(f"{d}/r-comment.zip", "wb").write(zipf([("a.txt", b"fine")], comment=P.encode()))
+open(f"{d}/r-extra.jar", "wb").write(zipf([("a.txt", b"fine")], extra=struct.pack("<HH", 0xCAFE, len(P)) + P.encode()))
+open(f"{d}/r-prefix.jar", "wb").write(P.encode() + zipf([("a.txt", b"fine")]))
+open(f"{d}/r-noslash.jar", "wb").write(zipf([("home/someone/kuicksilver/a.c", b"fine")]))
+bad = bytearray(zipf([("a.txt", b"fine and long enough to compress " * 4)])); bad[40] ^= 0xFF
+open(f"{d}/r-corrupt.jar", "wb").write(bytes(bad))
+open(f"{d}/r-bz2.txt.bz2", "wb").write(bz2.compress(P.encode()))
+open(f"{d}/r-xz.txt.xz", "wb").write(lzma.compress(P.encode() * 8))
+open(f"{d}/r-zlib.bin", "wb").write(zlib.compress(P.encode() * 8))
+open(f"{d}/fp/r-clean.tar", "wb").write(tar([("kuicksilver/a.txt", b"fine")], pax={"comment": "relative/path"}, fmt=tarfile.PAX_FORMAT))
+open(f"{d}/fp/r-clean.jar", "wb").write(zipf([("io/kuicksilver/homes/A.class", b"fine")], comment=b"built by Gradle"))
+open(f"{d}/fp/r-clean.bz2", "wb").write(bz2.compress(b"nothing here"))
+PY
+expect 1 "negative: a home in a gzip FNAME" "$tmp/r-fname.gz"
+expect 1 "negative: a home in a gzip FCOMMENT" "$tmp/r-fcomment.gz"
+expect 1 "negative: a home in a tar's global pax comment" "$tmp/r-pax-comment.tar"
+expect 1 "negative: a home in a member's pax xattr record" "$tmp/r-pax-xattr.tar"
+expect 1 "negative: a home after the tar's end marker" "$tmp/r-tar-tail.tar"
+expect 1 "negative: Users/ without its '/' in a tar member's name" "$tmp/r-noslash.tar"
+expect 1 "negative: a home in a zip comment" "$tmp/r-comment.zip"
+expect 1 "negative: a home in a zip extra field" "$tmp/r-extra.jar"
+expect 1 "negative: a home before a zip's first entry" "$tmp/r-prefix.jar"
+expect 1 "negative: home/ without its '/' in a zip entry name" "$tmp/r-noslash.jar"
+expect 1 "negative: a corrupt zip entry is reported, not skipped" "$tmp/r-corrupt.jar"
+if grep -q Traceback "$tmp/out.txt"; then echo "FAIL: a corrupt zip entry gives a traceback"; rc=1; else echo "ok: a corrupt zip entry gives no traceback"; fi
+expect 1 "negative: a home inside a bzip2 file" "$tmp/r-bz2.txt.bz2"
+expect 1 "negative: a home inside an xz file" "$tmp/r-xz.txt.xz"
+expect 1 "negative: a home inside a raw zlib stream" "$tmp/r-zlib.bin"
+
+# review round: addresses
+mk "$tmp/r-m1.pom" '<email>Someone.Person@Corp.Com</email>'; expect 1 "negative: an address with a title-case domain" "$tmp/r-m1.pom"
+mk "$tmp/r-m2.txt" 'Author: someone <someone@corp-mail.De>'; expect 1 "negative: an address with a mixed-case TLD" "$tmp/r-m2.txt"
+mk "$tmp/r-m3.txt" 'mailto:someone%40corp-mail.dev'; expect 1 "negative: a URL-encoded address" "$tmp/r-m3.txt"
+mk "$tmp/r-m4.txt" 'someone@corp-mail.dev.Next'; expect 1 "negative: an address followed by a label" "$tmp/r-m4.txt"
+mk "$tmp/docs/app-store.html" 'by email to <code>enc@nsa.gov</code>'
+expect 1 "negative: a guide's address in an artifact (without --docs)" "$tmp/docs"
+if python3 -I "$here/build-paths.py" --docs "$tmp/docs" > "$tmp/out.txt" 2>&1; then echo "ok: --docs allows the guide's addresses"
+else echo "FAIL: --docs allows the guide's addresses"; sed 's/^/  | /' "$tmp/out.txt"; rc=1; fi
+
+# review round: DSSE in other shapes, and one that cannot be decoded
+python3 -I - "$tmp" <<'PY'
+import base64, json, sys
+d = sys.argv[1]; P = b"/Users/someone/kuicksilver/ksl.c"
+env = lambda p: {"payloadType": "application/vnd.in-toto+json", "payload": p, "signatures": []}
+open(f"{d}/r-pretty.intoto.jsonl", "w").write(json.dumps(env(base64.b64encode(P).decode()), indent=1) + "\n")
+open(f"{d}/r-sigstore.sigstore.json", "w").write(json.dumps({"mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json", "dsseEnvelope": env(base64.b64encode(P).decode())}))
+open(f"{d}/r-urlsafe.intoto.jsonl", "w").write(json.dumps(env(base64.urlsafe_b64encode(P + b"\xff\xfe>?").decode().rstrip("="))) + "\n")
+open(f"{d}/r-undecodable.intoto.jsonl", "w").write(json.dumps(env("not base64 at all!")) + "\n")
+open(f"{d}/fp/r-clean.intoto.jsonl", "w").write(json.dumps(env(base64.b64encode(b'{"predicate": {"dir": "."}}').decode()), indent=2) + "\n")
+PY
+expect 1 "negative: a home in a pretty-printed DSSE envelope" "$tmp/r-pretty.intoto.jsonl"
+expect 1 "negative: a home in a Sigstore bundle's dsseEnvelope" "$tmp/r-sigstore.sigstore.json"
+expect 1 "negative: a home in a URL-safe base64 payload" "$tmp/r-urlsafe.intoto.jsonl"
+expect 1 "negative: a DSSE payload that cannot be decoded fails closed" "$tmp/r-undecodable.intoto.jsonl"
+
+# review round: a configured name right after a class file's CONSTANT_Utf8 length (70 = 'F'), and in upper case
+# outside ASCII
+python3 -I -c 'import sys; s = b"Zorbex Quill/src".ljust(70, b"x"); open(sys.argv[1], "wb").write(b"\xca\xfe\xba\xbe\x01\x00" + bytes([len(s)]) + s)' "$tmp/r-lenbyte.class"
+KSL_PRIVACY_NAMES="Zorbex Quill" expect 1 "negative: a name after a class file's length byte" "$tmp/r-lenbyte.class"
+python3 -I -c 'import sys; open(sys.argv[1], "wb").write("signed by ZÖRBEX PLACEHOLDER".encode())' "$tmp/r-upper.txt"
+KSL_PRIVACY_NAMES="Zörbex Placeholder" expect 1 "negative: a non-ASCII name in upper case in UTF-8" "$tmp/r-upper.txt"
+
+# review round: more path forms
+mk "$tmp/r-p1.txt" '/users/someone/kuicksilver/ksl.c'; expect 1 "negative: a lower-case /users/" "$tmp/r-p1.txt"
+mk "$tmp/r-p2.txt" '/Volumes/Work/kuicksilver/ksl.c'; expect 1 "negative: /Volumes/" "$tmp/r-p2.txt"
+mk "$tmp/r-p3.so" '\x7fELF /root/project/ksl.c'; expect 1 "negative: /root/" "$tmp/r-p3.so"
+mk "$tmp/r-p4.dll" 'MZ kuicksilver\\.worktrees\\consumer\\ksl.c'; expect 1 "negative: a backslash .worktrees fragment" "$tmp/r-p4.dll"
+mk "$tmp/r-p5.json" '{"u":"\\/Users\\/someone\\/x"}'; expect 1 "negative: a JSON-escaped home" "$tmp/r-p5.json"
+mk "$tmp/r-p6.json" '{"u":"file:%2FUsers%2Fsomeone"}'; expect 1 "negative: a URL-encoded home" "$tmp/r-p6.json"
+mk "$tmp/fp/r-paths.txt" 'https://github.com/users/kuicksilver /usr/root/x a/root/b Gradle/Volumes/x'
 mk "$tmp/fp/kdoc.txt" '/** `~/.cache/kuicksilver/` or `~/Library/Caches/kuicksilver/` */ ~/** KDoc'
 mk "$tmp/fp/code.bin" '\x00~/\xa9\xcf /usr/local/tmp/x TestRunner zorbex-hostname Zorbex_Quillish'
 expect 0 "no false positive: documented ~/ caches, ~/ in code, /usr/local/tmp, a name inside a longer word, clean UTF-16, a clean .tar.gz, allowed e-mail addresses, reserved domains, Kotlin labels and IR receivers, uncompressed ELF sections" "$tmp/fp"

@@ -721,7 +721,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 ### Security
 
 - Release privacy scan (`tools/check/build-paths.py`): it now also reads UTF-16 LE and BE strings, the members of gzip,
-  tar and static archives and the base64 payload of the provenance bundle, and fails on an e-mail address off an
+  bzip2, xz, tar and static archives and what those containers hold outside their members (a zip's comment and extra
+  fields, gzip and pax headers), and the base64 payload of the provenance bundle, and fails on an e-mail address off an
   explicit allowlist, on a checkout fragment without its home (a worktree, an IDE's projects directory, an agent's working directory)
   and on a compressed debug section (`.zdebug_*`, `SHF_COMPRESSED`), whose strings it cannot search. Nothing in the
   publication of 0.3.0-SNAPSHOT matched.

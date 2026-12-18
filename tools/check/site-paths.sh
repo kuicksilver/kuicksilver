@@ -21,4 +21,5 @@ shopt -s nullglob
 mains=("$root"/kuicksilver-*/src/*Main)
 shopt -u nullglob
 [ "${#mains[@]}" -gt 0 ] || { echo "site-paths: no kuicksilver-*/src/*Main source set (the API reference's sources moved: update this script)" >&2; exit 2; }
-python3 -I "$here/build-paths.py" "${paths[@]}" "${mains[@]}"
+# --docs: the addresses the guide gives readers (build-paths.py DOC_EMAILS), not allowed in shipped artifacts
+python3 -I "$here/build-paths.py" --docs "${paths[@]}" "${mains[@]}"
