@@ -262,6 +262,8 @@ internal fun H2ConnectionCore.onPushPromise(
         throw H2ConnectionError(Http2ErrorCode.PROTOCOL_ERROR, "invalid promised stream $p")
     }
     val s = streams[f.streamId]
+    // section 5.1: a request of ours the server never saw, whatever [recentlyClosed] remembers of it
+    if (s == null && isIdle(f.streamId)) throw H2ConnectionError(Http2ErrorCode.PROTOCOL_ERROR, "PUSH_PROMISE on idle stream ${f.streamId}")
     val valid = s != null && (s.state == StreamState.OPEN || s.state == StreamState.HALF_CLOSED_LOCAL)
     // section 6.6: on a stream neither open nor half-closed (local) it is a connection error, unless we reset that stream
     if (!valid &&
