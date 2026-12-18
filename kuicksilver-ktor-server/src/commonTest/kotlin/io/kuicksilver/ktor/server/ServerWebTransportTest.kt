@@ -4,8 +4,10 @@
 
 package io.kuicksilver.ktor.server
 
+import io.ktor.http.HttpProtocolVersion
 import io.ktor.http.HttpStatusCode
 import io.ktor.network.sockets.InetSocketAddress
+import io.ktor.server.application.ApplicationCall
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
@@ -22,8 +24,10 @@ import io.kuicksilver.http3.webTransport
 import io.kuicksilver.native.KslLoader
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withTimeout
 import kotlinx.io.readString
 import kotlin.test.BeforeTest
@@ -154,12 +158,21 @@ class ServerWebTransportTest {
             }
         }
 
+    /**
+     * The session is closed before the handler's exception goes on to Ktor, so the client sees the close before the server
+     * logs the failure: the log is read once both calls ended (`requestEnded` comes after the call phase logged), never
+     * right after the client's view of them (CI run 50335031687 read it too early and found nothing).
+     */
     @Test fun handlerExceptionClosesWithError() =
         h3ServerTest {
             var calls = 0
             val log = CapturedLog()
+            val ended = EndedCauses()
             val (server, port) =
-                tlsServer({ http3 { webTransport { enabled = true } } }, log = log) {
+                tlsServer({
+                    http3 { webTransport { enabled = true } }
+                    observability { eventListener = ended.listener }
+                }, log = log) {
                     routing { webTransport("/wt") { if (calls++ == 0) throw IllegalStateException("boom") } }
                 }
             try {
@@ -170,12 +183,38 @@ class ServerWebTransportTest {
                 }
                 // the server lives on and serves the next session
                 h3(port) { c -> assertEquals(0L, withTimeout(5.seconds) { c.webTransport(wtReq()).closed.await() }.code) }
+                // both calls ended on the server, the first with the handler's exception (logged before it ended)
+                ended.awaitBoth()
                 // the failure reaches the application log (an error with the handler's exception), not the test output
                 log.assertLogged("ERROR", "CONNECT - /wt", "boom")
             } finally {
                 server.stopSuspend(100, 1000)
             }
         }
+
+    /** The causes `requestEnded` reported, in the server's order, and the listener that reports them. */
+    private class EndedCauses {
+        val causes = MutableStateFlow(emptyList<Throwable?>())
+        val listener =
+            object : KuicksilverServerEventListener() {
+                override fun requestEnded(
+                    protocol: HttpProtocolVersion,
+                    call: ApplicationCall,
+                    cause: Throwable?,
+                ) {
+                    causes.update { it + cause }
+                }
+            }
+
+        /**
+         * Waits until both calls of a test ended, and checks that one of them ended with the handler's exception: the call
+         * phase logged it before. The other one may end with the client's going away under its close.
+         */
+        suspend fun awaitBoth() {
+            val all = withTimeout(5.seconds) { causes.first { it.size == 2 } }
+            assertEquals(1, all.count { it is IllegalStateException && it.message == "boom" }, "requestEnded causes: $all")
+        }
+    }
 
     @Test fun protocolNegotiatedByRoute() =
         h3ServerTest {
