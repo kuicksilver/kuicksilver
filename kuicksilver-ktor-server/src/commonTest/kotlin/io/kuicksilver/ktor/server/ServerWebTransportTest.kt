@@ -317,6 +317,51 @@ class ServerWebTransportTest {
         }
 
     /**
+     * A client that stops the CONNECT stream (STOP_SENDING, no WT_CLOSE_SESSION, no FIN) ends the session abruptly: its end
+     * has a cause (draft-17 section 6: closed "abruptly", not cleanly), so the session is not taken as closed cleanly, and a
+     * handler that returns once the client went away leaves its call with the cancellation. Before, the stop's end had no
+     * cause, and the call ended as if the session had been closed.
+     */
+    @Test fun negative_aClientThatStopsTheConnectStreamDoesNotEndTheSessionCleanly() =
+        h3ServerTest {
+            val ended = EndedCalls()
+            val started = CompletableDeferred<Unit>()
+            val end = CompletableDeferred<io.kuicksilver.http3.WebTransportCloseInfo>()
+            val (server, port) =
+                tlsServer({
+                    http3 { webTransport { enabled = true } }
+                    observability { eventListener = ended.listener }
+                }) {
+                    routing {
+                        webTransport("/wt") { session ->
+                            started.complete(Unit)
+                            end.complete(session.closed.await())
+                            try {
+                                kotlinx.coroutines.awaitCancellation() // the client's going away
+                            } catch (_: kotlinx.coroutines.CancellationException) {
+                                // taken, and the handler returns
+                            }
+                        }
+                    }
+                }
+            try {
+                h3(port) { c ->
+                    c.peerSettings.filterNotNull().first()
+                    val st = rawExtendedConnect(c.quic, "webtransport-h3", "/wt", listOf("origin" to "https://server.test"))
+                    withTimeout(5.seconds) { started.await() } // the session was accepted
+                    st.stopSending(io.kuicksilver.http3.Http3ErrorCode.NO_ERROR)
+                    val info = withTimeout(10.seconds) { end.await() }
+                    assertEquals(0L to "", info.code to info.reason)
+                    assertTrue(info.cause is io.kuicksilver.http3.WebTransportException.SessionClosed, "an abrupt end: $info")
+                } // the connection closes: the request is abandoned
+                val causes = ended.await(1)
+                assertTrue(causes.single() is kotlinx.coroutines.CancellationException, "requestEnded causes: $causes")
+            } finally {
+                server.stopSuspend(100, 1000)
+            }
+        }
+
+    /**
      * Waits until both calls of a test ended, and checks that one of them ended with the handler's exception (the call
      * phase logged it before) and the other, whose handler returned, without a cause.
      */

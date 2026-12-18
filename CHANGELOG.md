@@ -128,6 +128,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- WebTransport: a session whose peer stops its CONNECT stream (STOP_SENDING) without a WT_CLOSE_SESSION or a FIN ends as
+  an abrupt end by the peer: `closed` still reports code 0 and an empty reason, now with a
+  `WebTransportException.SessionClosed` cause that names the peer's code ("the peer stopped the CONNECT stream with
+  0x100"). Before, it had no cause and read as a clean close, unlike a peer's RESET_STREAM of the CONNECT stream, and the
+  Ktor server took such a session as closed cleanly. A WT_CLOSE_SESSION or FIN that comes with the stop (Safari) still
+  wins within its second, with no cause. Nothing changes on the wire.
+
 - Ktor server: a WebTransport session whose handler returned ends its call without a cause in `requestEnded`, also when
   the client leaves right after it read the session's close, before its own FIN: the engine's wait for that FIN was
   cancelled then, and the call was reported as failed with "the client abandoned the request", so a listener counted

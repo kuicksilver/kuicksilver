@@ -145,10 +145,13 @@ Original row: draft-ietf-webtrans-http3-16 §4.4, §4.5, §4.7, §6 (session); d
 - a cancelled `close()` still ends the session completely (the CONNECT is ended in the connection's scope)
 - §6 "the CONNECT stream is closed, either cleanly or abruptly, on either side": the peer's STOP_SENDING for our side of
   it (which our transport answers with RESET_STREAM) ends the session; the capsule reader gets one second for what the
-  peer sent before (Safari's WT_CLOSE_SESSION and FIN come in the same packet), else the session ends as ended by the
-  peer with code 0, its streams reset with WT_SESSION_GONE
+  peer sent before (Safari's WT_CLOSE_SESSION and FIN come in the same packet, a clean end that wins), else the session
+  ends as an abrupt end by the peer (code 0 and an empty reason, with a `WebTransportException.SessionClosed` cause that
+  names the peer's code, as a peer's RESET_STREAM of the CONNECT stream has a cause; only a clean end has none), its
+  streams reset with WT_SESSION_GONE, and the peer's FIN still awaited before our STOP_SENDING
   (`webtransport.WtDraftVersionsTest.negative_aStopSendingAloneOnTheConnectStreamEndsTheSession`,
-  `.negative_theClientsCloseCapsuleWinsOverItsStopSending`)
+  `.negative_theClientsCloseCapsuleWinsOverItsStopSending`; for the Ktor route,
+  `ServerWebTransportTest.negative_aClientThatStopsTheConnectStreamDoesNotEndTheSessionCleanly`)
 - a `close()` after the connection ended sends nothing and leaves the session's end to the connection's: the peer's
   WT_CLOSE_SESSION that came with its CONNECTION_CLOSE (Firefox 160 sends both in one packet) is still read and reported,
   where the local close used to report code 0, also for a Ktor route whose handler the connection's end cancelled
