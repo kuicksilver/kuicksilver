@@ -22,6 +22,10 @@ pluginManagement {
                     excludeModuleByRegex(".*", ".*\\.gradle\\.plugin")
                     excludeModule("org.jmailen.gradle", "kotlinter-gradle")
                     excludeModule("org.jetbrains.kotlinx", "kotlinx-benchmark-plugin")
+                    // published to the Plugin Portal as other builds than Central's (another jar, another .module);
+                    // gradle/verification-metadata.xml pins the Portal's
+                    excludeModule("org.jetbrains.compose", "compose-gradle-plugin")
+                    excludeModule("org.jetbrains.compose.hot-reload", "hot-reload-gradle-plugin")
                     excludeGroupByRegex("org\\.gradle\\.kotlin(\\..*)?")
                     excludeGroupByRegex("androidx\\..*")
                     excludeGroupByRegex("com\\.android(\\..*)?")
