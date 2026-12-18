@@ -2714,6 +2714,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ConnectTimeout
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ConnectTimeoutMessageTest.aWebTransportConnectTimeoutNamesTheUrl
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ConnectTimeoutMessageTest.httpTimeoutsConnectTimeoutIsTheOneNamed
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ConnectionPlanTest.everyRowOfThePlan
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ConnectionPlanTest.negative_aTakenTcpTwinGetsAnotherPair
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ConnectionPoolTest.aFullRouteDoesNotHoldUpOthers
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ConnectionPoolTest.cancellationRacingReleaseNeverCountsTwice
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ConnectionPoolTest.cancelledWaiterTakesNothingAndLosesNothing

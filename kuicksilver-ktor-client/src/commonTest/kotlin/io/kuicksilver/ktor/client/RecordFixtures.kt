@@ -129,9 +129,10 @@ internal suspend fun quicServer(
         io.kuicksilver.quic.ConnectionAdmission
             .default(),
     acceptEarlyData: Boolean = false,
+    port: Int = 0,
 ): io.kuicksilver.quic.QuicEndpoint =
     io.kuicksilver.quic.QuicEndpoint.bind(
-        InetSocketAddress("127.0.0.1", 0),
+        InetSocketAddress("127.0.0.1", port),
         io.kuicksilver.quic.QuicEndpointConfig
             .Builder()
             .apply {
