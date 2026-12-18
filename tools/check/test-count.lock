@@ -5441,6 +5441,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.StreamBridgeTest.flushAn
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.StreamBridgeTest.localCloseFailsReads
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.StreamBridgeTest.negative_resetStreamAtNotEnabledWithOneSideOnly
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.StreamBridgeTest.outputCloseWithCauseSendsResetStream
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.StreamBridgeTest.probeResendingTheFrameKeepsTheContract
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.StreamBridgeTest.receivedAllFollowsTheFinAndOutlivesTheClose
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.StreamBridgeTest.resetAtDeliversThePrefixThenTheReset
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.StreamBridgeTest.resetMidStreamFailsReadAvailable
