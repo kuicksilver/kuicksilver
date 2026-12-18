@@ -628,8 +628,9 @@ class ServerWebSocketH2Test {
             val log = CapturedLog()
             val started = CompletableDeferred<Unit>()
             val ended = CompletableDeferred<Unit>()
+            val calls = EndedCalls()
             val (server, port) =
-                h2TlsServer(log = log) {
+                h2TlsServer(configure = { observability { eventListener = calls.listener } }, log = log) {
                     install(WebSockets)
                     routing {
                         webSocket("/ws") {
@@ -651,6 +652,8 @@ class ServerWebSocketH2Test {
                     withTimeout(10.seconds) { ended.await() }
                     s.release()
                 }
+                // the handler's finally comes before what Ktor and the call phase log: read once the call ended
+                calls.await(1)
                 assertTrue(log.lines.all { it.level == "ERROR" && "Websocket handler failed" in it.message }, "${log.lines}")
             } finally {
                 server.stop(100, 500)

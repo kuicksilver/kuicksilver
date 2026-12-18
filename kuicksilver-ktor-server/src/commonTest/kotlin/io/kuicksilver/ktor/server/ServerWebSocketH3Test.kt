@@ -110,8 +110,9 @@ class ServerWebSocketH3Test {
     @Test fun peerResetOfAWebSocketStreamStaysInsideTheServer() =
         h3ServerTest {
             val log = CapturedLog()
+            val ended = EndedCalls()
             val (server, port) =
-                tlsServer(log = log) {
+                tlsServer(configure = { observability { eventListener = ended.listener } }, log = log) {
                     install(WebSockets)
                     routing {
                         webSocket(
@@ -131,7 +132,8 @@ class ServerWebSocketH3Test {
                     }
                 }
                 // Kotlin/Native logs the reset as the handler's failure (the JVM does not, and the timing is the peer's): whatever
-                // was logged is only that, never anything else
+                // was logged is only that, never anything else. Read once both calls ended, after anything they logged
+                ended.await(2)
                 assertTrue(log.lines.all { it.level == "ERROR" && "Websocket handler failed" in it.message }, "${log.lines}")
             } finally {
                 server.stop(100, 500)
@@ -428,9 +430,10 @@ class ServerWebSocketH3Test {
     @Test fun negative_capsuleRequestBreakingSection32Gets400() =
         h3ServerTest {
             val log = CapturedLog()
+            val ended = EndedCalls()
             lateinit var reported: Channel<HttpStatusCode?>
             val (server, port) =
-                tlsServer(log = log) {
+                tlsServer(configure = { observability { eventListener = ended.listener } }, log = log) {
                     reported = reportedStatuses()
                     install(WebSockets)
                     routing { webSocket("/ws") { } }
@@ -447,6 +450,8 @@ class ServerWebSocketH3Test {
                     assertContentEquals(byteArrayOf(0, 0, 0xFF.toByte(), 0x04), frames.first().second.copyOfRange(0, 4))
                     assertEquals(Http3ErrorCode.MESSAGE_ERROR, stopSendingCode(st))
                     val status = withTimeout(5.seconds) { reported.receive() }
+                    // the call ended (its failure, if any, logged before): the log holds all it will
+                    assertEquals(listOf<Throwable?>(null), ended.await(1), "the 400 is no failure of the call")
                     assertTrue(log.lines.none { it.level == "ERROR" }, "${log.lines}")
                     assertEquals(HttpStatusCode.BadRequest, status)
                 }
