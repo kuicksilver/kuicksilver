@@ -1410,8 +1410,9 @@ internal class H3Pool(
         connectTimeoutMillis: Long,
         deadline: kotlin.time.TimeMark,
     ): Http3Connection {
-        val left = -deadline.elapsedNow().inWholeMilliseconds
-        if (left <= 0) throw data.connectTimeoutException(config, null)
+        // the deadline itself, not whole milliseconds of it: the timeout never fires before it
+        val left = -deadline.elapsedNow()
+        if (!left.isPositive()) throw data.connectTimeoutException(config, null)
         ensureOpen()
         val route = dns.echRoute(originHost) { config.tls.ech.listFor(it) }
         val q = quicWithin(connectTimeoutMillis)
