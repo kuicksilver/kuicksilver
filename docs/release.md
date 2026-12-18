@@ -181,6 +181,9 @@ Done for the project in October 2026, kept here so it can be repeated for a new 
      `collect-jni.sh --check-jar` (all five present), each library in the jar equal to the collected one, the jar
      manifest naming the pinned OpenSSL, the ksl ABI and the commit.
    - `publishToMavenLocal` into `build/release/m2` (never `~/.m2`), file count and size per module against the limits.
+     `kuicksilver-bom`'s POM and `.module` constrain exactly the artifacts published at the version, the `-jvm`,
+     `-android` and Kotlin/Native platform artifacts included (`tools/check/bom-coverage.py`): a Maven consumer imports
+     the BOM and depends on `kuicksilver-<module>-jvm`.
      The published AAR's three `libksl.so` and the static archives in each Kotlin/Native `cinterop-ksl` klib get the
      same checks as the JVM libraries (`tools/check/native-release.sh`: the pinned OpenSSL inside, no instrumentation or
      debug sections, the export whitelist for the `.so`, the `ksl_` prefix for the archives). No file of the publication

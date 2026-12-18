@@ -126,6 +126,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- BOM: `kuicksilver-bom` now also constrains every platform artifact of each module (`-jvm`, `-android`,
+  `-iosarm64`, `-iossimulatorarm64`, `-macosarm64`, `-linuxx64`, `-linuxarm64`, `-mingwx64`), as ktor-bom does, so a
+  Maven build that imports it and depends on `kuicksilver-<module>-jvm` gets the version managed; before, it constrained
+  only the root artifacts and Maven reported the version missing. The release and CI check that the BOM names every
+  published artifact and nothing else (`tools/check/bom-coverage.py`).
 - QUIC: a server with migration off (`migration { allow = false }`, or the loopback and link-local rule) still read
   0-RTT packets from a client address other than the connection's; they are now dropped as 1-RTT ones are.
 - QUIC: a path a server made while handling the datagrams queued for a new connection, before the endpoint described

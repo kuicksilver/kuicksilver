@@ -26,7 +26,8 @@
 #      collected ones, its manifest naming the pinned OpenSSL and this commit.
 #   5. publishToMavenLocal into build/release/m2 (never ~/.m2), file count and size against the Central limits; the published
 #      AAR's three libksl.so and every Kotlin/Native klib's static archives checked as the JVM libraries are (pinned OpenSSL
-#      inside, no sanitizer or coverage instrumentation, no debug sections, the export whitelist or the ksl_ prefix), and
+#      inside, no sanitizer or coverage instrumentation, no debug sections, the export whitelist or the ksl_ prefix), the
+#      BOM constraining every published artifact and nothing else (tools/check/bom-coverage.py), and
 #      no file of the publication or the xcframework zip naming a home directory of macOS, Linux or Windows
 #      (tools/check/build-paths.py, inside every jar, AAR and klib; the SBOM archive and the provenance too, once made).
 #      Supply chain (docs/release.md, "Supply chain"; none of it goes to Central, so the deployment count is unchanged): the
@@ -502,6 +503,8 @@ step "native: klib archives (OpenSSL, ksl_ prefix, no sanitizers)" check_klibs
 # 0.2.0 and 0.2.1 were withdrawn for a build path in their Kotlin/Native artifacts: no published file (jar, AAR, klib, and
 # what they hold: .so, .dll, .dylib, .a, cstubs.bc) and not the xcframework zip may name a home directory
 step "privacy: no home-directory path in any artifact"          python3 -I tools/check/build-paths.py "$m2/io/kuicksilver" "$xcf"
+# a Maven consumer imports the BOM and depends on kuicksilver-<m>-jvm: the BOM constrains every published artifact, no other
+step "bom: constrains every published artifact, and only those"  python3 -I tools/check/bom-coverage.py "$m2/io/kuicksilver" "$version"
 echo "     local repository for consumer checks: $m2 (bash tools/check/consumer-smoke.sh $version with KSL_MAVEN_REPO=$m2)"
 # --github-prerelease: the publication as a Maven repository zip for the GitHub release, made before the provenance so
 # that the provenance names it; scanned as the publication is
