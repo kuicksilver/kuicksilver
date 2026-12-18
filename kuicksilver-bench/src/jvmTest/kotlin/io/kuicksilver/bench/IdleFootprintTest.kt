@@ -46,6 +46,11 @@ class IdleFootprintTest {
     }
 
     private companion object {
+        // 80 224-80 536 measured (2026-12-19, JVM 21, macOS arm64, 6 runs, records 0, 0, 2 in every run); 80 664 on the macOS
+        // runner before, over the ceiling: the core's +48 B (CORE_CEILING) plus the runtime's record of the peer addresses as an
+        // object of its own (PathRemotes, +24 B, with its two arrays as before) and the session's hook for a test of the
+        // SETTINGS race (+8 B). The core's fix takes 80 B out of it; what varies (312 B) is timing, as below. The ceiling is
+        // unchanged.
         // 78 000-78 560 measured (2026-11-26, JVM 21, macOS arm64, 15 runs after the qlog parameters left the core; 78 720
         // on the macOS runner with them, 78 536 without), records 0, 0, 2 in every run. The 78 000 floor is unchanged; what
         // varies (560 B) is timing, row by row: a stream ticker's receive segment (312 B: kotlinx's channel keeps a second
@@ -85,6 +90,16 @@ class IdleFootprintTest {
         // (docs/benchmarks.md, "Memory"); this ceiling catches that mode coming back. 88-104 K with 4 KiB reassembly
         // windows, 292 K with per-stream staging arrays
         const val HTTP3_CEILING = 80_608L
+        // 33 848 measured (2026-12-19, JVM 21, every run): -80 B from 33 928, over the ceiling here and on the macOS runner. The
+        // path-validation and migration fixes since 2026-12-02 made 216 B of fields up front: the core's state of a server's gate
+        // for new client addresses (its refusal count and reason, the path made beside four and its cutoff, the budget, the path
+        // made and the active path then) and four test hooks (+72), the path's first challenge time and timeout, probe wait,
+        // owed-response counts and poll marks, address epoch and first sight (+48), the receiver's packet number, datagram credit
+        // and replay state (+32), the loss grouping's arrays as nine fields (+32, less 168 B of arrays no longer made up front),
+        // the retired controllers' list and a scan count (+16), the builder's poll sequence and the loss listener's prior count
+        // (+16): +48 B net over 33 880 on main. The gate's state is now one PathGate made by the first packet from a new client
+        // address and the test hooks one object made by the first hook set (-48), the grouping one LossGrouping made by the first
+        // detection that loses packets (-32).
         // 33 864 measured (2026-12-02, JVM 21, every run): +120 B over 33 744, fields of three fixes: the write that takes no
         // byte past the peer's credit (its scheduling group, turn and refusal marks on each of the four crypto SendStreams,
         // +96; the manager's unsent count and set fields, +16, less the ArrayList of refused writers it replaced, -24),

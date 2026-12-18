@@ -24,6 +24,7 @@ import io.kuicksilver.quic.core.NoopRegistrar
 import io.kuicksilver.quic.core.PacketBuilder
 import io.kuicksilver.quic.core.PacketReceiver
 import io.kuicksilver.quic.core.Path
+import io.kuicksilver.quic.core.PathGate
 import io.kuicksilver.quic.core.Paths
 import io.kuicksilver.quic.core.Timers
 import io.kuicksilver.quic.core.TlsFacts
@@ -918,7 +919,7 @@ public class ConnectionCore internal constructor(
     internal var leftAddressDropped = 0L
 
     /** Server: authenticated packets from a new client address dropped unprocessed because no path was made for it (`admitsPacketFrom`). */
-    internal var newPathsRefused = 0L
+    internal val newPathsRefused: Long get() = pathGate?.refused ?: 0L
 
     /** Packets whose controller was retired past `QuicLimits.retiredControllers`: out of flight, their frames queued again. */
     internal var packetsAbandoned = 0L
@@ -931,28 +932,48 @@ public class ConnectionCore internal constructor(
     internal var admittedPn = -1L
     internal var admittedPath: io.kuicksilver.quic.core.Path? = null
 
-    /** Why `admitsPacketFrom` refused last, the qlog `packet_dropped` reason: `path_limit` (no slot may be freed). */
-    internal var lastRefusal: String = io.kuicksilver.quic.core.REFUSED_PATH_LIMIT
-
     /**
-     * Server: the path `admitsPacketFrom` made beside four others for the packet being processed, until one of them gives way once its
-     * frames were read (`settlePathOverflow`), and the rule the gate admitted it by.
+     * Server: the gate's state for packets from new client addresses (`admitsPacketFrom`), made by the first packet from one, so a
+     * connection that never sees one holds a single reference for it.
      */
-    internal var pathOverflow: io.kuicksilver.quic.core.Path? = null
-    internal var overflowCutoff: TimeMark = TimeMark.NEVER
+    internal var pathGate: io.kuicksilver.quic.core.PathGate? = null
+
+    /** Why `admitsPacketFrom` refused last, the qlog `packet_dropped` reason: `path_limit` (no slot may be freed). */
+    internal val lastRefusal: String get() = pathGate?.lastRefusal ?: io.kuicksilver.quic.core.REFUSED_PATH_LIMIT
+
+    /** Server: the path `admitsPacketFrom` made beside four others for the packet being processed ([io.kuicksilver.quic.core.PathGate.overflow]). */
+    internal val pathOverflow: io.kuicksilver.quic.core.Path? get() = pathGate?.overflow
 
     /** Server: the budget of paths for new client addresses (`admitsPacketFrom`), made on the first packet from one. */
-    internal var pathBudget: io.kuicksilver.quic.core.PathBudget? = null
+    internal var pathBudget: io.kuicksilver.quic.core.PathBudget?
+        get() = pathGate?.budget
+        set(v) {
+            val gate = pathGate ?: PathGate()
+            pathGate = gate
+            gate.budget = v
+        }
 
-    /** The path `admitsPacketFrom` made for the packet being processed, and the active path then, until `settleAdmitted`. */
-    internal var gatePath: io.kuicksilver.quic.core.Path? = null
-    internal var gateActive: io.kuicksilver.quic.core.Path? = null
+    /** The path `admitsPacketFrom` made for the packet being processed, until `settleAdmitted`. */
+    internal val gatePath: io.kuicksilver.quic.core.Path? get() = pathGate?.path
+
+    /** The test hooks below, made by the first one set: production sets none. */
+    internal var testHooks: CoreTestHooks? = null
+
+    private fun testHooksFor(hook: Any?): CoreTestHooks? = testHooks ?: hook?.let { CoreTestHooks().also { testHooks = it } }
 
     /** Test hook: `admitsPacketFrom` made a path for a new client address. */
-    internal var pathAdmittedForTest: ((io.kuicksilver.quic.core.Path) -> Unit)? = null
+    internal var pathAdmittedForTest: ((io.kuicksilver.quic.core.Path) -> Unit)?
+        get() = testHooks?.pathAdmitted
+        set(v) {
+            testHooksFor(v)?.pathAdmitted = v
+        }
 
     /** Test hook: a packet of this space and number was refused by `admitsPacketFrom`. */
-    internal var pathRefusedForTest: ((io.kuicksilver.quic.recovery.SpaceId, Long) -> Unit)? = null
+    internal var pathRefusedForTest: ((io.kuicksilver.quic.recovery.SpaceId, Long) -> Unit)?
+        get() = testHooks?.pathRefused
+        set(v) {
+            testHooksFor(v)?.pathRefused = v
+        }
 
     /**
      * Test hooks: the receiver starts a packet (before `processPacket`) and is done with it (after its `settleAdmitted` and
@@ -960,8 +981,16 @@ public class ConnectionCore internal constructor(
      * feed held ones while it is processed; today the server feeds them outside its receive loop (`afterInput`, `resumeVerify`,
      * `resumeSni`), so they do not.
      */
-    internal var packetStartedForTest: (() -> Unit)? = null
-    internal var packetDoneForTest: (() -> Unit)? = null
+    internal var packetStartedForTest: (() -> Unit)?
+        get() = testHooks?.packetStarted
+        set(v) {
+            testHooksFor(v)?.packetStarted = v
+        }
+    internal var packetDoneForTest: (() -> Unit)?
+        get() = testHooks?.packetDone
+        set(v) {
+            testHooksFor(v)?.packetDone = v
+        }
 
     /** Server: the endpoint's preferred address, advertised in the transport parameters (RFC 9000 section 9.6); null: none. */
     internal var preferredAddress: PreferredAddress? = null
@@ -1724,3 +1753,11 @@ internal fun narrowedCaps(
         df = had.df && caps.df,
         batch = minOf(had.batch, caps.batch),
     )
+
+/** [ConnectionCore]'s test hooks ([ConnectionCore.pathAdmittedForTest] and the others), one object made by the first hook set. */
+internal class CoreTestHooks {
+    var pathAdmitted: ((io.kuicksilver.quic.core.Path) -> Unit)? = null
+    var pathRefused: ((io.kuicksilver.quic.recovery.SpaceId, Long) -> Unit)? = null
+    var packetStarted: (() -> Unit)? = null
+    var packetDone: (() -> Unit)? = null
+}

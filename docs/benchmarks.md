@@ -714,7 +714,7 @@ local; before = parent `c9513c37e`.
 
 | per idle connection, JVM heap, server side (`IdleFootprintTest`) | before | after |
 |---|---|---|
-| QUIC core | 36 064 B | 33 744 B (every run); 33 864 B since 2026-12-02, the fields of three fixes (below) |
+| QUIC core | 36 064 B | 33 744 B (every run); 33 864 B since 2026-12-02, the fields of three fixes; 33 848 B since 2026-12-19 (below) |
 | HTTP/3, after the exchange | 84.0-84.8 K (6 runs); 87.7 K on the CI runner | 78.00-78.41 K (16 runs, records 0, 0, 2); 79.07-79.10 K since 2026-12-02 (below) |
 | a space after N packets in flight, idle | N records | 2 records after about log2(N/2) idle periods |
 
@@ -729,6 +729,18 @@ manager's unsent count), the draining period freeing the keys at once (the TLS f
 closing period's PTO. Before that it held 34 072 B (on the macOS CI runner too), over the ceiling: the two sets of
 writers refused for credit or buffer room and the WebTransport scheduling-group map were made up front; they are made
 by their first entry now and let go once empty.
+
+The core holds 33 848 B since 2026-12-19 (every run). Path-validation and migration fixes had made 216 B of fields up
+front, 48 B net over the 33 880 B of main before them, and the core held 33 928 B (on the macOS CI runner too), over
+the ceiling: a server's gate for new client addresses (refusal count and reason, the path made beside four, the budget,
+the path made for the packet), four test hooks, the path's first-challenge and owed-response marks, the receiver's
+per-packet state and the loss grouping's nine arrays as fields. The gate's state is one object made by the first
+packet from a new client address, the hooks one made by the first hook set, and the grouping one made by the first
+detection that loses packets.
+
+The HTTP/3 connection measures 80 224-80 536 B since then (6 runs, records 0, 0, 2); it measured 80 664 B on the macOS
+CI runner before, over its ceiling: the core's 48 B, the runtime's record of the peer addresses as an object of its own
+(24 B) and a session field for a test (8 B).
 
 The HTTP/3 connection measured 78 000-78 560 B in 15 runs the same day (78 720 B on the macOS CI runner while the
 core still held the parameters, 78 536 B without them). The floor is the table's; the 560 B spread is timing: a stream

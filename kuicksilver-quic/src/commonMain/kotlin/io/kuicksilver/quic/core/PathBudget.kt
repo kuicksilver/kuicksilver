@@ -62,6 +62,32 @@ internal class PathBudget(
 }
 
 /**
+ * A server's gate for packets from client addresses no path has (`admitsPacketFrom`), made by the first such packet: what an
+ * ordinary connection, which never sees one, need not hold.
+ */
+internal class PathGate {
+    /** Authenticated packets from a new client address dropped unprocessed because no path was made for it. */
+    var refused = 0L
+
+    /** Why the gate refused last, the qlog `packet_dropped` reason: [REFUSED_PATH_LIMIT] (no slot may be freed) or [REFUSED_MIGRATION_RATE]. */
+    var lastRefusal: String = REFUSED_PATH_LIMIT
+
+    /**
+     * The path made beside four others for the packet being processed, until one of them gives way once its frames were read
+     * (`settlePathOverflow`), and the rule the gate admitted it by ([overflowCutoff]).
+     */
+    var overflow: Path? = null
+    var overflowCutoff: TimeMark = TimeMark.NEVER
+
+    /** The budget of paths for new client addresses, made on the first packet from one the path limit does not refuse. */
+    var budget: PathBudget? = null
+
+    /** The path made for the packet being processed, and the active path then, until `settleAdmitted`. */
+    var path: Path? = null
+    var active: Path? = null
+}
+
+/**
  * The most paths per second [PathBudget] refills: a token's interval in whole nanoseconds is 1e9 / perSecond, so more would make it 0.
  * `QuicLimits` checks its `newPathsPerSecond` against it (and its `newPathBurst` against 0) once, when the limits are made.
  */

@@ -69,14 +69,14 @@ class CoreClassLoadTest {
         }
     }
 
-    /** The loss grouping's table (`GroupTable`) is loaded once a connection is made, before any loss needs one. */
+    /** The loss grouping's table (`GroupTable`) and its holder (`LossGrouping`) are loaded once a connection is made, before any loss needs one. */
     @Test fun aConnectionLoadsTheLossGroupingTable() {
         loader().use { l ->
             val d = driver(l)
             assertTrue(call(d, "handshake") as Boolean, "handshake")
-            val loaded = "io.kuicksilver.quic.recovery.GroupTable" in l.defined
+            val missing = listOf("GroupTable", "LossGrouping").filter { "io.kuicksilver.quic.recovery.$it" !in l.defined }
             call(d, "close")
-            assertTrue(loaded, "GroupTable not loaded with the connection")
+            assertEquals(emptyList(), missing, "not loaded with the connection")
         }
     }
 
