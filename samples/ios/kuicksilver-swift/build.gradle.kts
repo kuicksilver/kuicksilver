@@ -9,7 +9,8 @@ plugins {
 }
 
 val kuicksilver = providers.gradleProperty("kuicksilver.version").getOrElse("0.3.0-SNAPSHOT")
-// The checkout the release is built in: the dSYMs name the sources relative to it, so the zip does not depend on (or
+// The checkout the release is built in: the dSYMs name the framework binary relative to it (they hold symbols only, no
+// DWARF, so no source path), and -Xdebug-prefix-map maps it to "." for anything that would; so the zip does not depend on (or
 // reveal) where the checkout is, and its SwiftPM checksum is the same in every checkout (tools/release/xcframework.sh).
 val repositoryRoot: String = rootProject.projectDir.resolve("../..").canonicalPath
 

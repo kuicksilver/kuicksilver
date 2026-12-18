@@ -126,6 +126,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- iOS guide: the dSYMs of `Kuicksilver.xcframework` hold the symbol table only, no DWARF: a crash report gets the
+  Kotlin function of each frame, not its file and line. The guide said they named the sources; it now says what they give
+  and why the release emits no debug information (it would carry the source paths of the toolchain and dependencies).
 - BOM: `kuicksilver-bom` now also constrains every platform artifact of each module (`-jvm`, `-android`,
   `-iosarm64`, `-iossimulatorarm64`, `-macosarm64`, `-linuxx64`, `-linuxarm64`, `-mingwx64`), as ktor-bom does, so a
   Maven build that imports it and depends on `kuicksilver-<module>-jvm` gets the version managed; before, it constrained
