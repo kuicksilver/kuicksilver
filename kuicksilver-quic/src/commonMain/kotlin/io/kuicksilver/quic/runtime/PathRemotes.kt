@@ -8,12 +8,13 @@ import io.ktor.network.sockets.InetSocketAddress
  * The peer address of every path a connection's core had at the start of this drain of its events or the last one: a path the
  * core drops before its event is drained (a failed preferred-address probe, an eviction, a revert's victim, an application's
  * `closePath`) still reports its own address, not the connection's. Usually at most eight (four paths, and four dropped since),
- * but nothing in the core proves that bound for every mix of removals, so the table grows instead of skipping a path. Loop
- * dispatcher only.
+ * but nothing in the core proves that bound for every mix of removals, so the table grows instead of skipping a path. It starts
+ * with [INITIAL_SLOTS]: a connection has one path for most of its life and a second while it validates one, so an idle connection
+ * holds no room for eight. Loop dispatcher only.
  */
 internal class PathRemotes {
-    private var ids = IntArray(8)
-    private var remotes = arrayOfNulls<InetSocketAddress>(8)
+    private var ids = IntArray(INITIAL_SLOTS)
+    private var remotes = arrayOfNulls<InetSocketAddress>(INITIAL_SLOTS)
 
     /** Paths remembered. */
     var size: Int = 0
@@ -54,3 +55,6 @@ internal class PathRemotes {
         size = k
     }
 }
+
+/** The slots a [PathRemotes] starts with (it doubles when full): the active path and one being validated. */
+private const val INITIAL_SLOTS = 2
