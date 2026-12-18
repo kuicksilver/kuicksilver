@@ -67,7 +67,7 @@ public sealed interface HttpsRecordSource {
     public class Exchange(
         /**
          * Whether the exchange's answers are cryptographically protected (DNS over HTTPS or TLS, or DNSSEC-validated): their
-         * integrity, RFC 9460 section 3.1, not who sees the queries ([private]). Then a resolution that fails (an error answer such as SERVFAIL, a transport error, a timeout) abandons the request
+         * integrity, RFC 9460 section 3.1, not who sees the queries ([private][HttpsRecordSource.Exchange.private]). Then a resolution that fails (an error answer such as SERVFAIL, a transport error, a timeout) abandons the request
          * instead of going on without records, as RFC 9460 section 3.1 asks, so an active attacker who drops the answers
          * cannot downgrade the connection; the request also waits for the answer (up to the connect timeout, 30 s at most)
          * instead of `network { httpsRecordWait }`. False (the default) treats failures as "no records".
@@ -78,7 +78,7 @@ public sealed interface HttpsRecordSource {
          * without crossing the local network in clear (DNS over HTTPS or TLS to such a resolver). Only such an exchange is
          * asked for HTTPS records while a proxy is in use (RFC 9460 section 3.2: a separate SVCB resolution "with
          * appropriate privacy properties", or none at all, MUST); the endpoints then go to the proxy by their TargetName and
-         * port. DNSSEC over plain UDP or TCP is never private, however validated ([secure]). False (the default): no
+         * port. DNSSEC over plain UDP or TCP is never private, however validated ([secure][HttpsRecordSource.Exchange.secure]). False (the default): no
          * HTTPS records through a proxy.
          */
         public val private: Boolean = false,
