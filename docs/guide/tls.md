@@ -468,7 +468,7 @@ failure, whichever ktor helper reads: `readAvailable`, `read {}`, `peek`, `disca
 `readLine` or `readBuffer`. The failure is a `ClosedByteChannelException` whose cause is the `TlsException` (RFC 9846
 section 6: only `close_notify` ends the data). `TlsSocket.connection()` hands out the same channel as its `input`.
 A socket has one read channel. ktor's own `openReadChannel()` and `connection()` extensions are refused on a
-`TlsSocket` with an `IllegalStateException`, also through a reference typed `Socket` or from Java: their channel drops
+`TlsSocket` with an `IllegalStateException`, also through a reference typed `Socket`: their channel drops
 the unread plaintext on a failure and returns -1 to a read that comes after it. Cast back to `TlsSocket` to read.
 
 `close()` returns at once and finishes in the background: it sends what is queued and `close_notify`, then closes the

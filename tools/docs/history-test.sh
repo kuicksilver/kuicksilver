@@ -327,7 +327,7 @@ if python3 -I tools/docs/site.py index "$site" > /dev/null 2>&1 && python3 -I to
   pass "history render: every link resolves, nothing loaded from another site (site.py index, check)"
 else fail "history render: every link resolves, nothing loaded from another site (site.py index, check)" "$(cat "$tmp/check.out")"; fi
 leaks=$(grep -rlE "fixture-private|$tmp" "$site" || true)
-[ -z "$leaks" ] && python3 -I tools/check/build-paths.py "$site" > /dev/null 2>&1 \
+[ -z "$leaks" ] && python3 -I tools/check/build-paths.py --docs "$site" > /dev/null 2>&1 \
   && pass "privacy: no runner name, host name or path in the pages and the history file" \
   || fail "privacy: no runner name, host name or path in the pages and the history file" "$leaks"
 cp -R "$site/0.3.0-rc1" "$tmp/rc1.before"

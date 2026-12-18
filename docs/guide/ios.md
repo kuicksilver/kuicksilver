@@ -157,8 +157,13 @@ tools/release/xcframework.sh 0.3.0
 #   build/release/Kuicksilver.xcframework.zip and its SwiftPM checksum (what `swift package compute-checksum` prints)
 ```
 
-The zip is reproducible on the same toolchain: the klibs, the symbols and the dSYMs name the sources relative to the
-checkout, the zip has fixed
+The dSYMs hold the framework's symbol table and no DWARF debug information: a crash report symbolicated with them
+names the Kotlin function of each frame (`kfun:io.kuicksilver.quic…`), not its source file and line. Debug information
+would carry the compilation directories and source paths of the Kotlin/Native distribution and of every dependency,
+which the release does not ship.
+
+The zip is reproducible on the same toolchain: the klibs name the sources relative to the checkout, the dSYMs name
+the framework binary relative to it, the zip has fixed
 timestamps and order, and the slices are listed in a fixed order, so the same commit and Xcode give the same checksum
 in any checkout directory. Only the native libraries inside are compared with an independent rebuild by
 `verify-release.sh` ([Which native libraries are reproducible](../verifying.md#which-native-libraries-are-reproducible));

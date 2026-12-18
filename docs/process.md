@@ -648,7 +648,9 @@ git config kuicksilver.privacy.tagger "Kuicksilver <hello@kuicksilver.io>"  # th
 ```
 
 Commit and tag with `TZ=UTC`. The same names, the user and host names of the Mac and its temporary directories are
-also looked for in every release output by `tools/check/build-paths.py`, at scan time.
+also looked for in every release output by `tools/check/build-paths.py`, at scan time, with e-mail addresses off its
+allowlist and checkout fragments without their home (a worktree's directory). On a hosted runner no private name is configured, so there the
+scan finds only the runner's names; the release scan runs on the maintainer's Mac, where the names are.
 
 - **Signatures.** Every artifact on Maven Central and the `v<version>` tag are signed with the release key
   (`22C1F2E4FCE94B28EB2C7DB0492ABD95C8D0EC68`).

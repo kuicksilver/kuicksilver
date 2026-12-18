@@ -1399,6 +1399,9 @@ jobs:
         run: bash tools/ci/collect-jni.sh build/jni-artifacts
       - name: 'publish: mavenLocal'
         run: $G --max-workers=2 -Pkuicksilver.sign=false -x :kuicksilver-native:buildJniHost publishToMavenLocal
+      - name: 'bom: constrains every published artifact, and only those'
+        # the version the build publishes without -Pkuicksilver.version: the BOM's own fallback
+        run: python3 -I tools/check/bom-coverage.py "$HOME/.m2/repository/io/kuicksilver" "$(sed -n 's/^version = .*getOrElse("\(.*\)")$/\1/p' kuicksilver-bom/build.gradle.kts)"
       - name: 'sample: realtime-telemetry from mavenLocal'
         run: bash tools/check/consumer-smoke.sh
       - name: 'sample: compose-demo Android app from mavenLocal'

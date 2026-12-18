@@ -132,6 +132,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Android: the AARs' classes are JVM 17 bytecode, as the JVM artifacts and `docs/guide/android.md` say; they were JVM 21,
   so an app compiled for a lower JVM target could not call the library's inline functions (`quicClientConfig`,
   `tlsConfig`).
+- iOS guide: the dSYMs of `Kuicksilver.xcframework` hold the symbol table only, no DWARF: a crash report gets the
+  Kotlin function of each frame, not its file and line. The guide said they named the sources; it now says what they give
+  and why the release emits no debug information (it would carry the source paths of the toolchain and dependencies).
+- BOM: `kuicksilver-bom` now also constrains every platform artifact of each module (`-jvm`, `-android`,
+  `-iosarm64`, `-iossimulatorarm64`, `-macosarm64`, `-linuxx64`, `-linuxarm64`, `-mingwx64`), as ktor-bom does, so a
+  Maven build that imports it and depends on `kuicksilver-<module>-jvm` gets the version managed; before, it constrained
+  only the root artifacts and Maven reported the version missing. The release and CI check that the BOM names every
+  published artifact and nothing else (`tools/check/bom-coverage.py`).
 - QUIC: a server with migration off (`migration { allow = false }`, or the loopback and link-local rule) still read
   0-RTT packets from a client address other than the connection's; they are now dropped as 1-RTT ones are.
 - QUIC: a path a server made while handling the datagrams queued for a new connection, before the endpoint described
@@ -718,6 +726,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Security
 
+- Release privacy scan (`tools/check/build-paths.py`): it now also reads UTF-16 LE and BE strings, the members of gzip,
+  bzip2, xz, tar and static archives and what those containers hold outside their members (a zip's comment and extra
+  fields, gzip and pax headers), and the base64 payload of the provenance bundle, and fails on an e-mail address off an
+  explicit allowlist, on a checkout fragment without its home (a worktree, an IDE's projects directory, an agent's working directory)
+  and on a compressed debug section (`.zdebug_*`, `SHF_COMPRESSED`), whose strings it cannot search. Nothing in the
+  publication of 0.3.0-SNAPSHOT matched.
 - QUIC: the congestion controllers of a connection's removed paths are bounded: a controller outlives its path only
   while its packets may still be acknowledged, at most four of them (with the four paths, at most eight referenced at
   all), and past that the oldest one's packets leave the in-flight accounting without a congestion signal and their

@@ -181,14 +181,20 @@ Done for the project in October 2026, kept here so it can be repeated for a new 
      `collect-jni.sh --check-jar` (all five present), each library in the jar equal to the collected one, the jar
      manifest naming the pinned OpenSSL, the ksl ABI and the commit.
    - `publishToMavenLocal` into `build/release/m2` (never `~/.m2`), file count and size per module against the limits.
+     `kuicksilver-bom`'s POM and `.module` constrain exactly the artifacts published at the version, the `-jvm`,
+     `-android` and Kotlin/Native platform artifacts included (`tools/check/bom-coverage.py`): a Maven consumer imports
+     the BOM and depends on `kuicksilver-<module>-jvm`.
      The published AAR's three `libksl.so` and the static archives in each Kotlin/Native `cinterop-ksl` klib get the
      same checks as the JVM libraries (`tools/check/native-release.sh`: the pinned OpenSSL inside, no instrumentation or
      debug sections, the export whitelist for the `.so`, the `ksl_` prefix for the archives). No file of the publication
      and not `Kuicksilver.xcframework.zip` may name a home directory of macOS, Linux or Windows, a temporary directory
      (`/tmp/`, `/var/folders/`, ...), a home-relative path, the user or host name of the Mac or a name of
-     `git config kuicksilver.privacy.names`, looked for inside every jar, AAR and klib (`tools/check/build-paths.py`,
-     the names only at scan time): 0.2.0 and 0.2.1 were withdrawn for a home directory path. The SBOM archive
-     and the provenance below are scanned the same way once they are made, before anything is uploaded.
+     `git config kuicksilver.privacy.names`, a checkout fragment without its home (a worktree, an IDE's projects
+     directory, an agent's working directory), or an e-mail address off the scanner's allowlist, and may hold no
+     compressed debug section, looked for inside every jar, AAR, klib, gzip, bzip2, xz, tar and static archive and in
+     their own headers, in UTF-8 and UTF-16 (`tools/check/build-paths.py`, the names only at scan time): 0.2.0 and 0.2.1 were withdrawn for a home directory
+     path. The SBOM archive and the provenance below (the Statement, and the bundle's base64 payload) are scanned the
+     same way once they are made, before anything is uploaded.
    - The supply-chain files of [Supply chain](#supply-chain-sbom-and-provenance), for the GitHub release and not for
      Central: `build/release/kuicksilver-<version>-sbom.zip` (the CycloneDX SBOM of every publication, checked against
      the CycloneDX 1.6 schema) and `build/release/kuicksilver-<version>.intoto.jsonl` (the build provenance, an in-toto
