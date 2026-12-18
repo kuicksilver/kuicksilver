@@ -1215,6 +1215,10 @@ internal class H3Pool(
                         c.webTransport(request, protocols)
                     } catch (x: Throwable) {
                         e.release(clock())
+                        // the connection ended with the server's refusal of this client's credentials after this side's
+                        // handshake (RFC 8446 section 4.4.2.4): the session's answer, as in the handshake, not a CONNECT
+                        // to send again on another connection (the CONNECT's failure names the end only in its message)
+                        if (x !is CancellationException) c.credentialRefusal()?.let { throw it }
                         when {
                             x is io.kuicksilver.http3.WebTransportException.ConnectionFull -> {
                                 passed += e
@@ -1712,6 +1716,18 @@ internal class H3Pool(
      * A request is never handed such a connection: it would fail there and fall back to TCP instead of opening a new one.
      */
     private fun Http3Connection.ended(): Boolean = closed.isCompleted || quic.closed.isCompleted
+
+    /**
+     * The end of [this] when it is the server's refusal of this client's credentials ([isCredentialRefusal]), else null:
+     * the QUIC transport's end, the peer's CONNECTION_CLOSE with the alert as its cause (RFC 9001 section 4.8). The
+     * transport ends first; the HTTP/3 session learns of it a moment later ([ended]).
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private fun Http3Connection.credentialRefusal(): Throwable? =
+        quic.closed
+            .takeIf { it.isCompleted && !it.isCancelled }
+            ?.let { runCatching { it.getCompleted() }.getOrNull() }
+            ?.takeIf { it.isCredentialRefusal() }
 
     private fun Http3Connection.usable(): Boolean = !ended() && goAwayReceived.value == null && stalledConnections.load()[this] == null
 
@@ -3078,6 +3094,10 @@ internal class H3Pool(
             // the alternative just stalled: this request was not sent, so it goes over TCP whatever its method
             if (counted == null) throw checkNotNull(stalledBy).exception(null)
             if (counted) return e to c
+            // the server's refusal of this client's credentials after this side's handshake completed (certificate_required
+            // one round trip later, RFC 8446 section 4.4.2.4) ended it: the call's answer, as in the handshake; another look
+            // would meet the same refusal after a full handshake, and "ended" alone would read as an unreachable endpoint
+            c.credentialRefusal()?.let { throw it }
             val ended = "the HTTP/3 connection to ${t.host}:${t.port} ended before the request could use it"
             if (++looks >= MAX_ACQUIRE_LOOKS) throw kotlinx.io.IOException("$ended, $looks times in a row")
             // nothing left of the first look's connect timeout: no further look starts (ConnectBudget.spent's rule), the

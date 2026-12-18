@@ -94,3 +94,42 @@ internal class FaultyIos {
             opened.update { it + f }
         }
 }
+
+/**
+ * Holds what the engine's endpoints receive once a client handshake completed on this side, until [release]: a server's
+ * answer to the client's Finished (a certificate_required alert, RFC 9846 section 4.4.2.4) then reaches the client only
+ * when the test says so, whatever the host's timing. [keylog] arms the hold at `CLIENT_TRAFFIC_SECRET_0`, which TLS
+ * derives as it reads the server's Finished, before the client's own Finished goes out; [open] is `endpointIoForTest`.
+ * Every new handshake arms it again.
+ */
+@OptIn(ExperimentalAtomicApi::class)
+internal class ReceiveGate {
+    private val held = AtomicReference<kotlinx.coroutines.CompletableDeferred<Unit>?>(null)
+
+    /** Handshakes that armed the hold. */
+    val armed = AtomicInt(0)
+
+    @OptIn(io.kuicksilver.annotations.DelicateKuicksilverApi::class)
+    val keylog =
+        io.kuicksilver.tls.KeylogSink { line ->
+            if (line.startsWith("CLIENT_TRAFFIC_SECRET_0 ")) {
+                held.compareAndSet(null, kotlinx.coroutines.CompletableDeferred())
+                armed.addAndFetch(1)
+            }
+        }
+
+    /** Lets the held datagrams through; whether the hold was armed. */
+    fun release(): Boolean = held.exchange(null)?.complete(Unit) == true
+
+    suspend fun open(local: InetSocketAddress): DatagramIo = Held(DatagramIo.open(local))
+
+    private inner class Held(
+        private val d: DatagramIo,
+    ) : DatagramIo by d {
+        override suspend fun receive(into: PacketBatch): Int {
+            val n = d.receive(into)
+            held.load()?.await()
+            return n
+        }
+    }
+}
