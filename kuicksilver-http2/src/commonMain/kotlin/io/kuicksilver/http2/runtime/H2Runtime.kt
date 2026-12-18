@@ -350,7 +350,7 @@ internal class H2Runtime(
     /** Test hook: runs in [writeLoop] before each frame it takes from the core ([H2ClientConnection.writerPassForTest]). */
     @Volatile internal var writerPassForTest: (suspend () -> Unit)? = null
 
-    /** Runs between a malformed message's failure and its RST_STREAM (tests: another reset arrives in that gap). */
+    /** Runs right after a malformed message's failure and its RST_STREAM (tests: another reset arrives then). */
     internal var afterMalformedFailForTest: (() -> Unit)? = null
 
     /** Tests: another thread is dispatching events, so this thread's events wait for it ([releaseDispatchForTest]). */
@@ -504,13 +504,13 @@ internal class H2Runtime(
         }
         if (e.tooLarge) {
             // RFC 9113 section 8.2 and the core's contract: a client fails the request; the stream is no longer wanted
-            fail(
+            failAndReset(
                 s,
                 Http2Exception.FieldSectionTooLarge(
                     "the field section of stream ${e.streamId} is above ${settings.maxHeaderListSize} bytes",
                 ),
+                Http2ErrorCode.CANCEL,
             )
-            withCore { reset(s.id, Http2ErrorCode.CANCEL, clock()) }
             return
         }
         val first = lock.withLock { !s.headReceived }
@@ -685,9 +685,13 @@ internal class H2Runtime(
         s: StreamRt,
         reason: String,
     ) {
-        fail(s, Http2Exception.MalformedMessage("malformed message on stream ${s.id}: $reason"))
+        failAndReset(
+            s,
+            Http2Exception.MalformedMessage("malformed message on stream ${s.id}: $reason"),
+            Http2ErrorCode.PROTOCOL_ERROR,
+            causedByPeer = true,
+        )
         afterMalformedFailForTest?.invoke()
-        withCore { reset(s.id, Http2ErrorCode.PROTOCOL_ERROR, clock(), causedByPeer = true) }
     }
 
     private fun onReset(e: H2Event.StreamReset) {
@@ -801,11 +805,17 @@ internal class H2Runtime(
      * taken yet has them dropped from the queue, and nothing of it goes out (RFC 9113 section 5.1: the stream stays idle
      * to the peer, and section 6.4 allows no RST_STREAM there). Failed first and reset after, the writer could take the
      * HEADERS in between and the reset then went out behind them: the request reached the server after the call failed.
+     * [causedByPeer] (an error of the peer's) takes from the glitch budget ([H2ConnectionCore.reset]).
+     *
+     * The wake-up comes after [withCore] has dispatched the events pending on this thread (the StreamReset the core
+     * emitted among them, and any engine callback they run, which must not block), so the waiters hear of the failure a
+     * little later than when it was recorded; a thread that reads the stream under the lock in the meantime finds it.
      */
     private fun failAndReset(
         s: StreamRt,
         cause: Throwable,
         code: Http2ErrorCode,
+        causedByPeer: Boolean = false,
         mayReset: () -> Boolean = { true },
     ): Boolean {
         var set = false
@@ -813,7 +823,7 @@ internal class H2Runtime(
             withCore {
                 if (mayReset() && failLocked(s, cause)) {
                     set = true
-                    reset(s.id, code, clock())
+                    reset(s.id, code, clock(), causedByPeer)
                 }
             }
         } finally {

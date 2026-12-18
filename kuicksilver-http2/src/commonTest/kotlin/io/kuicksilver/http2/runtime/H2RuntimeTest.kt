@@ -399,8 +399,9 @@ class H2RuntimeTest {
 
     /**
      * RFC 9113 section 5.4.2: one RST_STREAM per stream. A malformed response (content-length 3, 5 bytes) fails the stream
-     * and resets it with PROTOCOL_ERROR; the application's reset that lands between the two (its call ended meanwhile)
-     * sends nothing more. Before, the reset checked nothing and its CANCEL went out first, in place of the PROTOCOL_ERROR.
+     * and resets it with PROTOCOL_ERROR; the application's reset that comes right after (its call ended meanwhile) sends
+     * nothing more. The failure and the reset are one step now (H2Runtime.failAndReset), so nothing lands between them;
+     * before, a reset there checked nothing and its CANCEL went out first, in place of the PROTOCOL_ERROR.
      */
     @Test fun negative_aResetBetweenAMalformedFailureAndItsRstSendsNothing() =
         runTest {
