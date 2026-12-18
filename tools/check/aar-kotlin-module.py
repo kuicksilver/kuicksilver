@@ -3,16 +3,22 @@
 """The classes.jar of one Android AAR against its Kotlin module index (called by tools/check/aar-kotlin-module.sh).
 
 Usage: aar-kotlin-module.py <classes.jar> <index entry, META-INF/<name>.kotlin_module>
+       aar-kotlin-module.py --union <jar>   every META-INF/*.kotlin_module of the jar as one index, no bytecode level
+         check (a jar that merges several Kotlin modules: the negative controls run it on kotlin-stdlib when Gradle's
+         cache has it, a check against what the real compiler writes)
 
 - The index parses as Kotlin's module mapping: a binary version (a count, then that many integers; from 1.4 a flags
   integer), then a JvmModuleProtoBuf.Module message read field by field to its end (wire types, lengths, UTF-8 strings;
   each PackageParts with its package name).
 - Every facade of the jar is named in it under its package. A facade is a class whose @kotlin.Metadata kind (k) is 2 (a
-  file facade, `@file:JvmName` ones included), 4 (a part of a multifile facade) or 5 (a multifile facade); its package is
-  the Metadata's `pn` when given (a @JvmPackageName file), else the class's own. PackageParts records kinds 2 and 4 in
-  short_class_name (field 2), kind 5 in multifile_facade_short_name (field 4); a facade under a @JvmPackageName package in
-  class_with_jvm_package_name_short_name (field 5), its JVM package in jvm_package_name (Module field 3) by the index in
-  class_with_jvm_package_name_package_id (field 6).
+  file facade, `@file:JvmName` ones included), 4 (a multifile facade) or 5 (a part of a multifile facade); its package is
+  the Metadata's `pn` when given (a @JvmPackageName file), else the class's own. PackageParts (Module fields 1 and 2;
+  field 16, optional_annotation_class, holds ProtoBuf.Class messages and is skipped) records kinds 2 and 5 in
+  short_class_name (field 2), kind 4 in multifile_facade_short_name (field 4). A file or part under a @JvmPackageName
+  package is in class_with_jvm_package_name_short_name (field 5), its JVM package in jvm_package_name (Module field 3) by
+  the index in class_with_jvm_package_name_package_id (field 6; a list shorter than the names repeats its last index), its
+  multifile facade, if any, in multifile_facade_short_name by class_with_jvm_package_name_multifile_facade_short_name_id
+  (field 7, index plus one, 0 for none); such a facade is in the part's JVM package.
 - No class is newer than JVM 17 bytecode (major 61).
 
 Exit status: 0 when the jar passes; 1 with the findings listed; 2 when the jar or a class file cannot be read.
@@ -111,10 +117,10 @@ def parse_index(data):
     for num, wt, v in fields(data[i:]):
         if num == 3:
             jvm_packages.append(text(num, wt, v))
-        elif num in (1, 2, 16):
+        elif num in (1, 2):
             if wt != 2:
                 raise Malformed(f"Module field {num}: wire type {wt}")
-            pkg, shorts, facades, named, ids = None, [], [], [], []
+            pkg, shorts, facades, named, ids, fids = None, [], [], [], [], []
             for pn, pwt, pv in fields(v):
                 if pn == 1:
                     pkg = text(pn, pwt, pv)
@@ -126,7 +132,9 @@ def parse_index(data):
                     named.append(text(pn, pwt, pv))
                 elif pn == 6:
                     ids.extend(packed(pn, pwt, pv))
-                elif pn in (3, 7):
+                elif pn == 7:
+                    fids.extend(packed(pn, pwt, pv))
+                elif pn == 3:
                     packed(pn, pwt, pv)
             if pkg is None:
                 raise Malformed(f"Module field {num}: a PackageParts without its package_fq_name")
@@ -134,13 +142,20 @@ def parse_index(data):
                 e = packages.setdefault(pkg, {"parts": set(), "facades": set()})
                 e["parts"].update(shorts)
                 e["facades"].update(facades)
-                jvm_named.append((named, ids))
-    jvm = set()
-    for named, ids in jvm_named:
+                jvm_named.append((named, ids, fids, facades))
+    jvm, jvm_facades = set(), set()
+    for named, ids, fids, facades in jvm_named:
         for k, short in enumerate(named):
-            if k < len(ids) and ids[k] < len(jvm_packages):
-                jvm.add((jvm_packages[ids[k]], short))
-    return packages, jvm
+            if not ids:
+                break
+            pid = ids[min(k, len(ids) - 1)]
+            if pid >= len(jvm_packages):
+                raise Malformed(f"class_with_jvm_package_name_package_id {pid}: no such jvm_package_name")
+            jvm.add((jvm_packages[pid], short))
+            fid = fids[k] if k < len(fids) else 0
+            if 0 < fid <= len(facades):
+                jvm_facades.add((jvm_packages[pid], facades[fid - 1]))
+    return packages, jvm, jvm_facades
 
 
 def parse_class(data):
@@ -236,36 +251,46 @@ def skip_value(data, j):
 
 
 def main(argv):
+    union = len(argv) == 3 and argv[1] == "--union"
     if len(argv) != 3:
         print(__doc__.splitlines()[2], file=sys.stderr)
         return 2
-    jar, entry = argv[1], argv[2]
+    jar, entry = (argv[2], "META-INF/*.kotlin_module") if union else (argv[1], argv[2])
     findings, facades, newer = [], 0, []
     try:
         with zipfile.ZipFile(jar) as z:
             names = z.namelist()
-            if entry not in names:
+            entries = [n for n in names if n.startswith("META-INF/") and n.endswith(".kotlin_module")] if union else [entry]
+            if not entries or entries[0] not in names:
                 meta = " ".join(n for n in names if n.startswith("META-INF/") and n != "META-INF/")
                 print(f"classes.jar has no {entry} (META-INF: {meta})")
                 return 1
-            raw = z.read(entry)
-            if not raw:
-                print(f"{entry} is empty")
-                return 1
-            try:
-                packages, jvm = parse_index(raw)
-            except Malformed as e:
-                print(f"{entry} is not a Kotlin module mapping: {e}")
-                return 1
+            packages, jvm, jvm_facades = {}, set(), set()
+            for ix in entries:
+                raw = z.read(ix)
+                if not raw:
+                    print(f"{ix} is empty")
+                    return 1
+                try:
+                    p, j, jf = parse_index(raw)
+                except Malformed as e:
+                    print(f"{ix} is not a Kotlin module mapping: {e}")
+                    return 1
+                for pkg, e in p.items():
+                    t = packages.setdefault(pkg, {"parts": set(), "facades": set()})
+                    t["parts"] |= e["parts"]
+                    t["facades"] |= e["facades"]
+                jvm |= j
+                jvm_facades |= jf
             for n in names:
                 if not n.endswith(".class"):
                     continue
                 try:
                     name, major, kind, pn = parse_class(z.read(n))
-                except (ValueError, struct.error, IndexError, TypeError) as e:
-                    print(f"{n}: not a readable class file ({e})")
+                except (ValueError, struct.error, IndexError, TypeError, AttributeError, KeyError, RecursionError) as e:
+                    print(f"{n}: a malformed class file ({type(e).__name__}: {e})")
                     return 2
-                if major > JVM17:
+                if major > JVM17 and not union:
                     newer.append(f"{n} (major {major})")
                 if kind not in (2, 4, 5):
                     continue
@@ -274,12 +299,12 @@ def main(argv):
                 jvm_pkg = jvm_pkg.replace("/", ".")
                 pkg = pn if pn else jvm_pkg
                 e = packages.get(pkg)
-                where = "multifile_facade_short_name" if kind == 5 else "short_class_name"
-                if pkg != jvm_pkg and (jvm_pkg, short) in jvm:
+                where = "multifile_facade_short_name" if kind == 4 else "short_class_name"
+                if pkg != jvm_pkg and (jvm_pkg, short) in (jvm_facades if kind == 4 else jvm):
                     continue
                 if e is None:
                     findings.append(f"{entry} has no package {pkg}, which the facade {name} (k={kind}) is in")
-                elif short not in e["facades" if kind == 5 else "parts"]:
+                elif short not in e["facades" if kind == 4 else "parts"]:
                     findings.append(f"{entry} does not name the facade {name} (k={kind}) in {pkg}'s {where}")
     except (OSError, zipfile.BadZipFile) as e:
         print(f"{jar}: not a readable jar ({e})")
@@ -290,7 +315,7 @@ def main(argv):
         print(f)
     if findings:
         return 1
-    print(f"{entry} ({facades} facades), JVM 17 bytecode")
+    print(f"{entry} ({facades} facades)" + ("" if union else ", JVM 17 bytecode"))
     return 0
 
 
