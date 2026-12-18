@@ -350,9 +350,6 @@ internal class H2Runtime(
     /** Test hook: runs in [writeLoop] before each frame it takes from the core ([H2ClientConnection.writerPassForTest]). */
     @Volatile internal var writerPassForTest: (suspend () -> Unit)? = null
 
-    /** Runs right after a malformed message's failure and its RST_STREAM (tests: another reset arrives then). */
-    internal var afterMalformedFailForTest: (() -> Unit)? = null
-
     /** Tests: another thread is dispatching events, so this thread's events wait for it ([releaseDispatchForTest]). */
     internal fun holdDispatchForTest() {
         lock.withLock { dispatching = true }
@@ -691,7 +688,6 @@ internal class H2Runtime(
             Http2ErrorCode.PROTOCOL_ERROR,
             causedByPeer = true,
         )
-        afterMalformedFailForTest?.invoke()
     }
 
     private fun onReset(e: H2Event.StreamReset) {
