@@ -74,7 +74,6 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   application to one version (the highest present). The modules call each other through internal declarations that
   may change in any release; a mix of versions failed at the first call (`NoSuchMethodError` on the JVM, an IR linkage
   error on Native) instead of resolving to one version.
-
 - Ktor server: a TCP connection (HTTP/1.1 or HTTP/2) that fails for anything but an I/O failure is logged at Warn with
   its stack trace ("TCP connection (HTTP/1.1 or HTTP/2) on port 8080 failed: …"); such a failure stands for a bug of the
   engine. It was logged at Debug like a reset or a cut connection, which stay at Debug.

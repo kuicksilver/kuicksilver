@@ -492,6 +492,8 @@ class ServerH1ClientGoneTest {
      * hook holds the handler right before it goes to the user dispatcher, and the watch throws once it is held. The
      * connection fails with the watch's own cause and ends without an answer, the held handler is cancelled with that
      * cause, and none of the application runs (the interceptor stands for it). The failure is logged as a warning.
+     * Held at the hook is the same state as CI's, waiting inside the dispatch to the user dispatcher: `withContext`
+     * dispatches cancellably, so a handler cancelled before the dispatcher runs it never starts its block either.
      */
     @Test fun negative_aWatchFailureBeforeTheHandlerRunsEndsTheConnection() =
         serverTest {
