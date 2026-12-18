@@ -141,11 +141,12 @@ class ServerH1ClientGoneTest {
         }
     }
 
-    /** A server on a loopback port, TLS or cleartext, whose event listener is [ended]. */
+    /** A server on a loopback port, TLS or cleartext, whose event listener is [ended]; a cleartext one takes [engine] too. */
     private suspend fun server(
         tls: Boolean,
         ended: Ended,
         module: Application.() -> Unit,
+        engine: KuicksilverApplicationEngine.Configuration.() -> Unit = {},
         block: suspend (Int) -> Unit,
     ) {
         val server =
@@ -154,6 +155,7 @@ class ServerH1ClientGoneTest {
             } else {
                 kuicksilverServer(null, configure = {
                     observability { eventListener = ended }
+                    engine()
                     connector {
                         host = "127.0.0.1"
                         port = 0
@@ -441,7 +443,7 @@ class ServerH1ClientGoneTest {
                         "not taken for a client that went away: $chain",
                     )
                     val rest = withTimeout(10.seconds) { runCatching { c.readToEnd() } }
-                    assertTrue(rest.getOrNull()?.startsWith("HTTP/1.1 200") != true, "no answer from the cancelled handler: $rest")
+                    assertTrue(rest.isFailure || rest.getOrNull() == "", "no answer from the cancelled handler: $rest")
                 } finally {
                     c.close()
                 }
@@ -449,46 +451,49 @@ class ServerH1ClientGoneTest {
         }
 
     /**
-     * The other order: the watch fails before the handler has reached the application (it goes to the user dispatcher; an
-     * interceptor that only waits stands for the application). The connection fails all the same and ends: nothing of it
-     * waits on, and the handler, if it got as far as the application, is cancelled with the watch's own cause.
+     * The other order, the one hosted CI hit: the watch fails before the handler has reached the application. The engine's
+     * hook holds the handler right before it goes to the user dispatcher, and the watch throws once it is held. The
+     * connection fails with the watch's own cause and ends without an answer, the held handler is cancelled with that
+     * cause, and none of the application runs (the interceptor stands for it).
      */
     @Test fun negative_aWatchFailureBeforeTheHandlerRunsEndsTheConnection() =
         serverTest {
             val bug = IllegalStateException("not the input")
-            val thrown = CompletableDeferred<Unit>()
+            val held = CompletableDeferred<Unit>()
+            val heldCancelled = CompletableDeferred<CancellationException>()
             io.kuicksilver.ktor.server.h1.inputWatchForTest = {
                 io.kuicksilver.ktor.server.h1.inputWatchForTest = null
-                thrown.complete(Unit)
+                held.await()
                 throw bug
             }
-            val reached = CompletableDeferred<CancellationException>()
+            val reached = CompletableDeferred<Unit>()
             server(tls = false, Ended(), {
-                intercept(io.ktor.server.application.ApplicationCallPipeline.Setup) {
+                intercept(io.ktor.server.application.ApplicationCallPipeline.Setup) { reached.complete(Unit) }
+                routing { get("/idle") { call.respondText("never") } }
+            }, engine = {
+                h1BeforeApplicationForTest = {
+                    held.complete(Unit)
                     try {
                         awaitCancellation()
                     } catch (e: CancellationException) {
-                        reached.complete(e)
+                        heldCancelled.complete(e)
                         throw e
                     }
                 }
-                routing { get("/idle") { call.respondText("never") } }
             }) { port ->
                 val c = Conn.open(port, tls = false)
                 try {
                     c.send("GET /idle HTTP/1.1\r\nHost: server.test\r\n\r\n")
-                    withTimeout(10.seconds) { thrown.await() }
+                    val cancelled = withTimeout(10.seconds) { heldCancelled.await() }
+                    val chain = generateSequence<Throwable>(cancelled) { it.cause }.toList()
+                    assertTrue(bug in chain, "the held handler is cancelled with the watch's own cause: $chain")
                     val rest = withTimeout(10.seconds) { runCatching { c.readToEnd() } }
-                    assertTrue(rest.getOrNull()?.startsWith("HTTP/1.1 200") != true, "no answer: $rest")
+                    assertTrue(rest.isFailure || rest.getOrNull() == "", "no answer: $rest")
                 } finally {
                     c.close()
                 }
             }
-            // the server has stopped: a handler that reached the interceptor has seen its cancellation by now
-            if (reached.isCompleted) {
-                val chain = generateSequence<Throwable>(reached.await()) { it.cause }.toList()
-                assertTrue(bug in chain, "the handler is cancelled with the watch's own cause: $chain")
-            }
+            assertTrue(!reached.isCompleted, "none of the application ran")
         }
 
     /**

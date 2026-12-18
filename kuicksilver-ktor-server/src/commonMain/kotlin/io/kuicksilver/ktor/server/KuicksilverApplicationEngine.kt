@@ -203,6 +203,13 @@ public class KuicksilverApplicationEngine(
          */
         internal var tlsCloseTimeoutForTest: Duration? = null
 
+        /**
+         * Test hook: runs in an HTTP/1.1 request's handler right before it goes to the user dispatcher, before any of the
+         * application runs (a test that never returns from it holds the request where the pipeline's own failure can only
+         * cancel it).
+         */
+        internal var h1BeforeApplicationForTest: (suspend () -> Unit)? = null
+
         /** Tests drive the HTTP/2 connections' clock (monotonic nanoseconds: reset budgets, protocol deadlines) with this. */
         internal var h2ClockForTest: (() -> Long)? = null
 

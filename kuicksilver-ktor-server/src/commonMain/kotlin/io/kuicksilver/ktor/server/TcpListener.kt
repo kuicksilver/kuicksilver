@@ -764,6 +764,7 @@ private suspend fun KuicksilverApplicationEngine.handleRequest(
         ) {
             return respondFromEngine(scope, request, HttpStatusCode.TooEarly)
         }
+        configuration.h1BeforeApplicationForTest?.invoke()
         withContext(userDispatcher) requestContext@{
             val call =
                 H1Call(
