@@ -288,7 +288,14 @@ internal fun KuicksilverApplicationEngine.startTcp(
                                     _,
                                     e,
                                     ->
-                                    log.debug("TCP connection (HTTP/1.1 or HTTP/2) on port $port failed: $e")
+                                    // an I/O failure is the network's or the client's; anything else is a bug of the engine
+                                    logGuarded {
+                                        if (e is IOException) {
+                                            log.debug("TCP connection (HTTP/1.1 or HTTP/2) on port $port failed: $e")
+                                        } else {
+                                            log.warn("TCP connection (HTTP/1.1 or HTTP/2) on port $port failed: $e", e)
+                                        }
+                                    }
                                 },
                         )
                     val acceptFailures = AcceptFailureReporter(ACCEPT_FAILURE_LOG_INTERVAL) { log.warn("${l.config}: $it") }
