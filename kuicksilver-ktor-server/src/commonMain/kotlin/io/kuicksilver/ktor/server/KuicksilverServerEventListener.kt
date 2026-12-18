@@ -70,8 +70,10 @@ public abstract class KuicksilverServerEventListener {
      * any. A call that could not be completed has one: cancelled under its handler (the client reset the stream or went
      * away, the server stopped), or failed after its response was committed (a streamed response the client cut, since
      * 0.3.0). An exception the application threw before it answered, which Ktor answered with an error status, is not one,
-     * nor is a client that leaves while a WebTransport session whose handler returned is being closed (the session ended
-     * cleanly; one cut before its close has its cancellation as the cause).
+     * nor is any cancellation of a WebTransport call whose handler returned and whose session ended cleanly (a
+     * WT_CLOSE_SESSION or FIN from either side), whatever cancelled the engine's close (the client leaving during it, the
+     * handler's own cancellation): such a call ends without a cause. One whose session ended abruptly (the connection
+     * lost, the CONNECT stream reset or stopped) keeps its cancellation as the cause.
      */
     public open fun requestEnded(
         protocol: HttpProtocolVersion,

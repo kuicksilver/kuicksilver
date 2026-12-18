@@ -281,6 +281,41 @@ class ServerWebTransportTest {
         }
 
     /**
+     * A handler that takes its call's cancellation and returns while the connection is up gets its session closed cleanly
+     * (code 0 at the client), and its call ends as that end decides: without a cause, as any call answered before its
+     * cancellation. Before, the cancellation that the close met was the call's failure.
+     */
+    @Test fun negative_aHandlerThatTakesItsCancellationAndReturnsEndsItsCallAsItsSessionEnded() =
+        h3ServerTest {
+            val ended = EndedCalls()
+            val (server, port) =
+                tlsServer({
+                    http3 { webTransport { enabled = true } }
+                    observability { eventListener = ended.listener }
+                }) {
+                    routing {
+                        webTransport("/wt") {
+                            kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]!!.cancel()
+                            try {
+                                kotlinx.coroutines.yield()
+                            } catch (_: kotlinx.coroutines.CancellationException) {
+                                // taken, and the handler returns
+                            }
+                        }
+                    }
+                }
+            try {
+                h3(port) { c ->
+                    assertEquals(0L, withTimeout(5.seconds) { c.webTransport(wtReq()).closed.await() }.code)
+                    // the client stays connected until the call ended
+                    assertEquals(listOf<Throwable?>(null), ended.await(1))
+                }
+            } finally {
+                server.stopSuspend(100, 1000)
+            }
+        }
+
+    /**
      * A session cut before its close (the client's connection went away under it) still fails its call, also when its
      * handler takes no cancellation and returns once the session ended: its end has the connection's loss as its cause, so
      * the call's cancellation stands.
