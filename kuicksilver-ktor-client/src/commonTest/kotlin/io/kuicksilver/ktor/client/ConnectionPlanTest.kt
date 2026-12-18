@@ -1658,6 +1658,42 @@ class ConnectionPlanTest {
     /** The relay of the running row's [Ep.LiveRelayed] endpoint. */
     @kotlin.concurrent.Volatile private var blockedRelay: UdpRelay? = null
 
+    /**
+     * A TCP twin another socket holds (as on the Windows CI, 2026-12-18): [withTcpTwin] pairs again, and the server of the
+     * pair that did not bind is closed (the leak sentinel checks it). The first pair's TCP port is taken by a listener of
+     * ours, or was already taken elsewhere; either way that pair fails and a later one binds both on one number.
+     */
+    @Test fun negative_aTakenTcpTwinGetsAnotherPair() {
+        if (!quicServerExpected) return skipTest("no QUIC server is declared for this platform (quicServerExpected)")
+        clientTest {
+            val selector =
+                io.ktor.network.selector
+                    .SelectorManager(Dispatchers.Default)
+            var held: io.ktor.network.sockets.ServerSocket? = null
+            val tried = ArrayList<Int>()
+            try {
+                val (q, tcp) =
+                    withTcpTwin(selector) { p ->
+                        val q = quicServer("h3", port = p)
+                        if (tried.isEmpty()) held = runCatching { tcpOn(selector, q.localAddress.port).first }.getOrNull()
+                        tried += q.localAddress.port
+                        q to q.localAddress.port
+                    }
+                try {
+                    val port = q.localAddress.port
+                    assertEquals(port, (tcp.localAddress as io.ktor.network.sockets.InetSocketAddress).port, "one number")
+                    assertTrue(tried.size >= 2 && tried.first() != port, "a pair past the taken twin: tried $tried, bound $port")
+                } finally {
+                    tcp.close()
+                    q.close()
+                }
+            } finally {
+                held?.close()
+                selector.close()
+            }
+        }
+    }
+
     /** Every row of [plan]; a row that fails names itself. */
     @Test fun everyRowOfThePlan() {
         // a declared switch per platform, not a probe: where it is true a server that does not come up fails the test
@@ -1711,23 +1747,23 @@ class ConnectionPlanTest {
                         }
 
                         Ep.RejectsTcpHolds -> {
-                            val q = quicServer("h3")
-                            serving.launch { rejectEveryRequest(q) }
                             val selector =
                                 io.ktor.network.selector
                                     .SelectorManager(Dispatchers.Default)
-                            val tcp =
-                                io.ktor.network.sockets
-                                    .aSocket(selector)
-                                    .tcp()
-                                    .bind("127.0.0.1", q.localAddress.port)
+                            val (q, tcp) = withTcpTwin(selector) { p -> quicServer("h3", port = p).let { it to it.localAddress.port } }
+                            serving.launch { rejectEveryRequest(q) }
+                            // the connections it holds, closed with the row (the leak sentinel counts each accepted one)
+                            val held = kotlin.concurrent.atomics.AtomicReference(emptyList<io.ktor.network.sockets.Socket>())
                             serving.launch {
                                 tcp.accept().close()
-                                val held = ArrayList<io.ktor.network.sockets.Socket>()
-                                while (true) held += tcp.accept()
+                                while (true) {
+                                    val s = tcp.accept()
+                                    held.update { it + s }
+                                }
                             }
                             extras += {
                                 tcp.close()
+                                held.load().forEach { it.close() }
                                 selector.close()
                                 q.close()
                             }
@@ -1801,16 +1837,11 @@ class ConnectionPlanTest {
                         }
 
                         Ep.CrashesTcpForward -> {
-                            val h = goAwayServer()
-                            serving.launch { takeAndCrash(h, sends) }
                             val selector =
                                 io.ktor.network.selector
                                     .SelectorManager(Dispatchers.Default)
-                            val tcp =
-                                io.ktor.network.sockets
-                                    .aSocket(selector)
-                                    .tcp()
-                                    .bind("127.0.0.1", h.localAddress.port)
+                            val (h, tcp) = withTcpTwin(selector) { p -> goAwayServer(port = p).let { it to it.localAddress.port } }
+                            serving.launch { takeAndCrash(h, sends) }
                             serving.launch { forwardEvery(tcp, selector, port) }
                             extras += {
                                 tcp.close()
@@ -1821,16 +1852,11 @@ class ConnectionPlanTest {
                         }
 
                         Ep.CrashesTcpPoisonable -> {
-                            val h = goAwayServer()
-                            serving.launch { takeAndCrash(h, sends) }
                             val selector =
                                 io.ktor.network.selector
                                     .SelectorManager(Dispatchers.Default)
-                            val tcp =
-                                io.ktor.network.sockets
-                                    .aSocket(selector)
-                                    .tcp()
-                                    .bind("127.0.0.1", h.localAddress.port)
+                            val (h, tcp) = withTcpTwin(selector) { p -> goAwayServer(port = p).let { it to it.localAddress.port } }
+                            serving.launch { takeAndCrash(h, sends) }
                             val generation = AtomicInt(0)
                             serving.launch { forwardPoisonable(tcp, selector, port, generation, sends) }
                             val alt = "${e.name}:${h.localAddress.port}"
@@ -2403,10 +2429,32 @@ class ConnectionPlanTest {
     }
 
     /** An HTTP/3 server on loopback, with the test certificate. */
-    private suspend fun goAwayServer(echKeys: EchServerKeys? = null): io.kuicksilver.http3.Http3Endpoint =
+
+    /**
+     * A QUIC server [udp] binds and a TCP listener on the same port number (an endpoint whose TCP fallback is ours): paired
+     * by [bindOnSamePort], which tries another pair when either number is taken. The UDP port the OS picks says nothing of
+     * TCP, and on Windows a run of TCP ports near it is often held (earlier tests' connections, TIME_WAIT included): a plain
+     * bind of the twin failed the whole plan there with EADDRINUSE and left the server open (2026-12-18). A pair that does
+     * not bind closes what it bound, [selector] included, before it throws.
+     */
+    private suspend fun <E : AutoCloseable> withTcpTwin(
+        selector: io.ktor.network.selector.SelectorManager,
+        udp: suspend (port: Int) -> Pair<E, Int>,
+    ): Pair<E, io.ktor.network.sockets.ServerSocket> =
+        try {
+            bindOnSamePort(udp, { it.close() }, { p -> tcpOn(selector, p) }, { it.close() }).let { (e, tcp, _) -> e to tcp }
+        } catch (x: Throwable) {
+            selector.close()
+            throw x
+        }
+
+    private suspend fun goAwayServer(
+        echKeys: EchServerKeys? = null,
+        port: Int = 0,
+    ): io.kuicksilver.http3.Http3Endpoint =
         io.kuicksilver.http3.Http3Endpoint.bind(
             io.ktor.network.sockets
-                .InetSocketAddress("127.0.0.1", 0),
+                .InetSocketAddress("127.0.0.1", port),
             io.kuicksilver.quic.QuicEndpointConfig
                 .Builder()
                 .apply {
