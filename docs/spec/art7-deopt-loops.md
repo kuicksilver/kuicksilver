@@ -148,7 +148,7 @@ published.
 | D8 `--debug`, after (2026-12-01) | 191 | 886 | 84 | 15 | 787 |
 
 The debug row is as of 2026-12-01. At this commit `tools/check/art7-loops.debug.lock` lists 847 sites in 189 methods
-(1413 call instructions), after the lock changes of 2026-12-02 to 2026-12-18.
+(1411 call instructions), after the lock changes of 2026-12-02 to 2026-12-18.
 
 "Before" is the tree this audit started from (`4214a86e1`), scanned by the final check without the app stub; with the
 stub R8 also keeps the listener's calls, which the fixes below take out of the loops.
