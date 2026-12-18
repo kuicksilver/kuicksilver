@@ -78,6 +78,12 @@ internal class ConnectBudget private constructor(
     /** Nothing is left: no further attempt of the phase starts. */
     fun spent(): Boolean = !left().isPositive()
 
+    /**
+     * An endpoint's attempt made now ends with the phase ([attempt]: what is left, no more than ct): a timeout of it is
+     * the phase running out, as much as a phase found [spent] before an endpoint is.
+     */
+    fun attemptEndsWithPhase(): Boolean = deadline != null && left() <= connectTimeout
+
     /** One endpoint's attempt within this phase: ct from now, or what is left of the phase, [capped] when that is less. */
     fun attempt(): ConnectBudget = attempt(connectTimeout, left())
 

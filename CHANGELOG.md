@@ -102,6 +102,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client: with `network { httpsRecords }`, an SVCB-reliant call whose last endpoint times out with what the records
+  phase had left fails as the phase running out: a WebTransport session with `ConnectTimeoutException`, a request with
+  "could not be reached within twice the connect timeout" (`docs/spec/endpoint-selection.md`, T2 and H3). Before, only a
+  phase found spent before an endpoint counted, so the outcome hung on whether a setup timeout of whole milliseconds fired
+  just before the phase's end or just after it.
 - Ktor client, HTTP/3: a `417` to `Expect: 100-continue` repeats a request with a streamed body without the
   expectation when the stream had taken none of the body yet (RFC 9110 section 10.1.1, SHOULD), as HTTP/1.1 and HTTP/2
   do; the body is kept for the repeat in one decision against the sender's first read, as for a `421`. A kept body whose

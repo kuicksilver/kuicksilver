@@ -55,7 +55,9 @@ the next endpoint only when it is idempotent and its body can be sent again, bef
   session's is the engine's). Each
   endpoint's attempt gets ct, or what is left of the phase when that is less, all its setups included (an HTTP/3 race
   and its TCP fallback, a repeat on a new connection, a call that joins a setup already under way). An endpoint is
-  tried whenever anything is left; when nothing is, the remaining endpoints are not tried.
+  tried whenever anything is left; when nothing is, the remaining endpoints are not tried. The phase has run out when
+  nothing is left before an endpoint, or when an attempt that got what was left (no more than ct) ends in a timeout:
+  whether a setup timeout of whole milliseconds fires just before the phase's end or just after it changes nothing.
 - **Resolution**:
   - It waits while the origin's addresses resolve, then at most `httpsRecordWait` (50 ms) longer (RFC 9460 section 5.1).
   - With ECH from the records, or a protected source, it waits for the HTTPS answer itself (RFC 9848 section 5.3).

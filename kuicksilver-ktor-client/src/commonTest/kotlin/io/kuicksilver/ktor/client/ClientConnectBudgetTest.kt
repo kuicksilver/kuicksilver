@@ -54,6 +54,20 @@ class ClientConnectBudgetTest {
     }
 
     /**
+     * Hosted CI 2026-12-18 (ConnectionPlanTest T2, reliant, three dead endpoints): a records phase with a fraction of a
+     * millisecond left is not spent, so its last endpoint is still tried, and a timeout of that attempt is the phase
+     * running out (the session's or request's connect timeout, not "could not be reached"). An attempt ends with the
+     * phase when what is left is no more than ct; a fresh records phase (2 x ct) and the origin's attempt (no deadline)
+     * do not.
+     */
+    @Test fun negative_anAttemptWithWhatThePhaseHasLeftEndsWithThePhase() {
+        val dregs = ConnectBudget.attempt(1.seconds, 1.milliseconds)
+        assertTrue(dregs.attemptEndsWithPhase(), "the dregs of a phase end with it")
+        assertTrue(!ConnectBudget.recordsPhase(1.seconds).attemptEndsWithPhase(), "a fresh records phase: ct of its 2 x ct")
+        assertTrue(!ConnectBudget.origin(1.seconds).attemptEndsWithPhase(), "the origin's attempt has no deadline")
+    }
+
+    /**
      * The joiner rule (owner decision 2026-12-17), H3 pool: call A (ct 1 s) opens a setup to an address that never answers;
      * call B, with the same ct, joins it 300 ms later. B starts no setup of its own while A's is alive: the address gets
      * one setup, A's timeout is B's answer, within B's own deadline, and it names the ct B was given.
