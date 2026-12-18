@@ -128,6 +128,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor server: a WebTransport session whose handler returned ends its call without a cause in `requestEnded`, also when
+  the client leaves right after it read the session's close, before its own FIN: the engine's wait for that FIN was
+  cancelled then, and the call was reported as failed with "the client abandoned the request", so a listener counted
+  sessions that ended cleanly as abandoned. A session cut before its close (the connection lost under it) still reports
+  its cancellation, and one whose handler threw its exception.
+
 - HTTP/3: an Extended CONNECT (a WebTransport session's, a WebSocket's, RFC 9220) on a connection that ends before the
   server's SETTINGS came, which the CONNECT waits for, fails with `RequestNotProcessed` with `neverSent`, as one on a
   connection that had ended when the CONNECT was due already did; before, it was the connection's own error. The Ktor

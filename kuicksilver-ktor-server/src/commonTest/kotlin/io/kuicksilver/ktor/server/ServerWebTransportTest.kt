@@ -4,10 +4,8 @@
 
 package io.kuicksilver.ktor.server
 
-import io.ktor.http.HttpProtocolVersion
 import io.ktor.http.HttpStatusCode
 import io.ktor.network.sockets.InetSocketAddress
-import io.ktor.server.application.ApplicationCall
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
@@ -24,10 +22,8 @@ import io.kuicksilver.http3.webTransport
 import io.kuicksilver.native.KslLoader
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withTimeout
 import kotlinx.io.readString
 import kotlin.test.BeforeTest
@@ -167,7 +163,7 @@ class ServerWebTransportTest {
         h3ServerTest {
             var calls = 0
             val log = CapturedLog()
-            val ended = EndedCauses()
+            val ended = EndedCalls()
             val (server, port) =
                 tlsServer({
                     http3 { webTransport { enabled = true } }
@@ -183,7 +179,7 @@ class ServerWebTransportTest {
                 }
                 // the server lives on and serves the next session
                 h3(port) { c -> assertEquals(0L, withTimeout(5.seconds) { c.webTransport(wtReq()).closed.await() }.code) }
-                // both calls ended on the server, the first with the handler's exception (logged before it ended)
+                // both calls ended on the server, the first with the handler's exception (logged before it ended), the other cleanly
                 ended.awaitBoth()
                 // the failure reaches the application log (an error with the handler's exception), not the test output
                 log.assertLogged("ERROR", "CONNECT - /wt", "boom")
@@ -207,7 +203,7 @@ class ServerWebTransportTest {
         h3ServerTest {
             var calls = 0
             val log = CapturedLog()
-            val ended = EndedCauses()
+            val ended = EndedCalls()
             val held = CompletableDeferred<Unit>()
             val release = CompletableDeferred<Unit>()
             val (server, port) =
@@ -246,36 +242,88 @@ class ServerWebTransportTest {
     /** Serves a second session to its end while the first one's failure is held: nothing is logged at ERROR yet. */
     private suspend fun nextSessionServedBeforeTheLog(
         port: Int,
-        ended: EndedCauses,
+        ended: EndedCalls,
         log: CapturedLog,
     ) {
         h3(port) { c -> assertEquals(0L, withTimeout(5.seconds) { c.webTransport(wtReq()).closed.await() }.code) }
-        withTimeout(5.seconds) { ended.causes.first { it.isNotEmpty() } } // the second call ended first
+        ended.await(1) // the second call ended first
         assertTrue(log.lines.none { it.level == "ERROR" }, "the held failure is not logged yet: ${log.lines}")
     }
 
-    /** The causes `requestEnded` reported, in the server's order, and the listener that reports them. */
-    private class EndedCauses {
-        val causes = MutableStateFlow(emptyList<Throwable?>())
-        val listener =
-            object : KuicksilverServerEventListener() {
-                override fun requestEnded(
-                    protocol: HttpProtocolVersion,
-                    call: ApplicationCall,
-                    cause: Throwable?,
-                ) {
-                    causes.update { it + cause }
+    /**
+     * A session whose handler returned ends its call without a cause, also when the client leaves without its own FIN once
+     * it read the close: the engine's wait for that FIN is cancelled then, but the call was answered and its session closed
+     * cleanly (a call answered before its cancellation is not failed by it). Before, `requestEnded` reported "the client
+     * abandoned the request".
+     */
+    @Test fun negative_aClientThatLeavesRightAfterTheCloseDoesNotFailTheCall() =
+        h3ServerTest {
+            val ended = EndedCalls()
+            val (server, port) =
+                tlsServer({
+                    http3 { webTransport { enabled = true } }
+                    observability { eventListener = ended.listener }
+                }) { routing { webTransport("/wt") { } } }
+            try {
+                h3(port) { c ->
+                    c.peerSettings.filterNotNull().first()
+                    val st = rawExtendedConnect(c.quic, "webtransport-h3", "/wt", listOf("origin" to "https://server.test"))
+                    // the 200, the server's WT_CLOSE_SESSION and its FIN; this side never sends its FIN, the connection closes
+                    val frames = rawFrames(withTimeout(5.seconds) { st.input.readFullBody() })
+                    // Required Insert Count 0, Base 0, then the static entry 25 `:status: 200` (RFC 9204 appendix A)
+                    assertContentEquals(byteArrayOf(0, 0, 0xD9.toByte()), frames.first().second.copyOfRange(0, 3), "accepted")
                 }
+                val causes = ended.await(1)
+                assertEquals(listOf<Throwable?>(null), causes)
+            } finally {
+                server.stopSuspend(100, 1000)
             }
-
-        /**
-         * Waits until both calls of a test ended, and checks that one of them ended with the handler's exception: the call
-         * phase logged it before. The other one may end with the client's going away under its close.
-         */
-        suspend fun awaitBoth() {
-            val all = withTimeout(5.seconds) { causes.first { it.size == 2 } }
-            assertEquals(1, all.count { it is IllegalStateException && it.message == "boom" }, "requestEnded causes: $all")
         }
+
+    /**
+     * A session cut before its close (the client's connection went away under it) still fails its call, also when its
+     * handler takes no cancellation and returns once the session ended: its end has the connection's loss as its cause, so
+     * the call's cancellation stands.
+     */
+    @Test fun negative_aSessionCutBeforeItsCloseFailsItsCall() =
+        h3ServerTest {
+            val ended = EndedCalls()
+            val started = CompletableDeferred<Unit>()
+            val end = CompletableDeferred<io.kuicksilver.http3.WebTransportCloseInfo>()
+            val (server, port) =
+                tlsServer({
+                    http3 { webTransport { enabled = true } }
+                    observability { eventListener = ended.listener }
+                }) {
+                    routing {
+                        webTransport("/wt") { session ->
+                            started.complete(Unit)
+                            end.complete(kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { session.closed.await() })
+                        }
+                    }
+                }
+            try {
+                h3(port) { c ->
+                    c.peerSettings.filterNotNull().first()
+                    rawExtendedConnect(c.quic, "webtransport-h3", "/wt", listOf("origin" to "https://server.test"))
+                    withTimeout(5.seconds) { started.await() }
+                } // the connection closes under the session
+                assertTrue(withTimeout(5.seconds) { end.await() }.cause != null, "the session ended by the connection's loss")
+                val causes = ended.await(1)
+                assertTrue(causes.single() is kotlinx.coroutines.CancellationException, "requestEnded causes: $causes")
+            } finally {
+                server.stopSuspend(100, 1000)
+            }
+        }
+
+    /**
+     * Waits until both calls of a test ended, and checks that one of them ended with the handler's exception (the call
+     * phase logged it before) and the other, whose handler returned, without a cause.
+     */
+    private suspend fun EndedCalls.awaitBoth() {
+        val all = await(2)
+        assertEquals(1, all.count { it is IllegalStateException && it.message == "boom" }, "requestEnded causes: $all")
+        assertEquals(1, all.count { it == null }, "the session whose handler returned ended cleanly: $all")
     }
 
     @Test fun protocolNegotiatedByRoute() =

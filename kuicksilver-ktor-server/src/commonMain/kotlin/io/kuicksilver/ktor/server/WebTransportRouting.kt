@@ -29,6 +29,8 @@ import io.kuicksilver.http3.acceptWebTransport
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.CoroutineContext
 
@@ -165,9 +167,24 @@ internal class WebTransportUpgrade(
         } finally {
             watch?.dispose()
         }
-        session.close()
+        // the handler returned: the session is closed with code 0, and close() waits for the peer's FIN. A client that
+        // leaves once it read the close (its connection's end abandons the request) cancels that wait; the CONNECT is ended
+        // in the connection's scope all the same, and the call, answered and closed cleanly, is not failed by it, as any call
+        // answered before its cancellation. A session that ended otherwise (the connection lost under it, before any close)
+        // keeps the cancellation as its call's failure
+        try {
+            session.close()
+        } catch (_: CancellationException) {
+            // decided below, by how the session ended
+        }
+        if (!endedCleanly(session)) currentCoroutineContext().ensureActive()
     }
 }
+
+/** [session] is over, closed by either side (WT_CLOSE_SESSION or FIN) with no failure: no lost connection, no reset. */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+private fun endedCleanly(session: WebTransportSession): Boolean =
+    session.closed.isCompleted && !session.closed.isCancelled && session.closed.getCompleted().cause == null
 
 /**
  * Calls [report] once when [session] says a draft-14 peer left it without flow-control credit
