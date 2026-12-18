@@ -33,6 +33,7 @@ import io.kuicksilver.ktor.client.h3.H3Pool.Companion.h3Path
 import io.kuicksilver.ktor.client.h3.H3Pool.Companion.headersOf
 import io.kuicksilver.ktor.client.h3.H3Pool.Companion.unwrap
 import io.kuicksilver.ktor.client.priority
+import io.kuicksilver.ktor.client.socketTimeoutException
 import io.kuicksilver.ktor.client.webSocketAfterHandshake
 import io.kuicksilver.ktor.client.withSocketTimeout
 import io.kuicksilver.ktor.network.WebSocketPongs
@@ -181,10 +182,8 @@ internal suspend fun h2WebSocket(
                 CoroutineScope(callContext.minusKey(Job) + CoroutineName("kuicksilver-h2-websocket")),
                 streamFailure = { stream.failure },
             ) { source, end ->
-                stream.sendBody(source, end, data.explicitSocketTimeoutMillis()) {
-                    io.ktor.client.plugins
-                        .SocketTimeoutException(data, null)
-                }
+                val socketMillis = data.explicitSocketTimeoutMillis()
+                stream.sendBody(source, end, socketMillis) { data.socketTimeoutException(socketMillis, null) }
             }
         onOutput(output)
         val sender = output.done

@@ -2504,6 +2504,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocketTi
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocketTimeoutTest.httpTimeoutTakesPrecedence
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocketTimeoutTest.negative_aClientWideHttpTimeoutReachesSseSessions
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocketTimeoutTest.negative_aSilentServerTimesOutBeforeTheHead
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocketTimeoutTest.negative_aStalledBodyReadNamesItsTimeout
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocketTimeoutTest.negative_aStalledResponseBodyTimesOut
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocketTimeoutTest.negative_aStalledUploadTimesOut
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocketTimeoutTest.negative_aStalledUploadTimesOutWhenItsBodyFailsFirst

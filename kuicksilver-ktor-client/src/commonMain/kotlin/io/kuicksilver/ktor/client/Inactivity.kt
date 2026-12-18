@@ -4,7 +4,6 @@
 
 package io.kuicksilver.ktor.client
 
-import io.ktor.client.plugins.SocketTimeoutException
 import io.ktor.client.request.HttpRequestData
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
@@ -142,7 +141,7 @@ internal suspend fun <T> withSocketInactivityTimeout(
     block: suspend () -> T,
 ): T {
     if (millis == null || activity == null) return block()
-    return activity.within(millis, { SocketTimeoutException(request, cause(it)) }, onExpiry, hold, block)
+    return activity.within(millis, { request.socketTimeoutException(millis, cause(it)) }, onExpiry, hold, block)
 }
 
 /** [delegate], with a [Activity.tick] at every flush: the bytes before it were taken by the transport. */

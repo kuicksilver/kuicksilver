@@ -128,6 +128,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client: a `SocketTimeoutException` names the socket timeout that fired, also when only the engine's own
+  `socketTimeout` is set and `HttpTimeout` is not installed. Before, a call that stalled before its response head, in
+  its response body or in its upload said `socket_timeout=unknown`: it used Ktor's `SocketTimeoutException(request,
+  cause)`, which reads the plugin's value alone. The exception is still Ktor's
+  `io.ktor.client.network.sockets.SocketTimeoutException`, with Ktor's message form.
 - HTTP/3: an Extended CONNECT (a WebTransport session's, a WebSocket's, RFC 9220) on a connection that ends before the
   server's SETTINGS came, which the CONNECT waits for, fails with `RequestNotProcessed` with `neverSent`, as one on a
   connection that had ended when the CONNECT was due already did; before, it was the connection's own error. The Ktor

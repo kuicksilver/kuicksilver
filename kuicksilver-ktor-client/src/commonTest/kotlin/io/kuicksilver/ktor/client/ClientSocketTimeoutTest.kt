@@ -110,11 +110,19 @@ class ClientSocketTimeoutTest {
             Proto.H3 -> HttpProtocolVersion.HTTP_3_0
         }
 
+    /**
+     * [e] is, or was caused by, Ktor's `SocketTimeoutException`, whose message names [millis], the timeout that fired, in
+     * Ktor's form (also without `HttpTimeout`: Ktor's own message said `socket_timeout=unknown` then).
+     */
     private fun assertSocketTimeout(
         e: Throwable,
         what: String,
+        millis: Long = short.inWholeMilliseconds,
     ) {
-        assertTrue(generateSequence(e) { it.cause }.any { it is SocketTimeoutException }, "$what: $e")
+        val timeout = generateSequence(e) { it.cause }.firstOrNull { it is SocketTimeoutException }
+        assertNotNull(timeout, "$what: $e")
+        assertContains(timeout.message.orEmpty(), "Socket timeout has expired [url=", message = what)
+        assertContains(timeout.message.orEmpty(), ", socket_timeout=$millis] ms", message = what)
     }
 
     private suspend fun each(block: suspend (Proto, Int) -> Unit) {
@@ -507,5 +515,24 @@ class ClientSocketTimeoutTest {
             val plain =
                 assertFailsWith<SocketTimeoutException> { withSocketInactivityTimeout(request, 50, Activity()) { awaitCancellation() } }
             assertIs<kotlinx.coroutines.CancellationException>(plain.cause)
+            assertEquals("Socket timeout has expired [url=https://a.test/, socket_timeout=50] ms", plain.message)
+        }
+
+    /** A body read that waits longer than the socket timeout names it too, with and without a stall's hold. */
+    @Test fun negative_aStalledBodyReadNamesItsTimeout(): Unit =
+        runBlocking {
+            val request = HttpRequestBuilder().apply { url("https://a.test/") }.build()
+            for (hold in listOf(null, kotlinx.coroutines.flow.MutableStateFlow(false))) {
+                val body =
+                    SocketTimeoutChannel(
+                        io.ktor.utils.io
+                            .ByteChannel(),
+                        50,
+                        request,
+                        hold = hold,
+                    )
+                val e = assertFailsWith<SocketTimeoutException>("hold $hold") { body.awaitContent(1) }
+                assertEquals("Socket timeout has expired [url=https://a.test/, socket_timeout=50] ms", e.message, "hold $hold")
+            }
         }
 }

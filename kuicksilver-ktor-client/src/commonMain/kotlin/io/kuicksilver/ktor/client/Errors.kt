@@ -6,7 +6,6 @@ package io.kuicksilver.ktor.client
 
 import io.ktor.client.plugins.HttpTimeoutCapability
 import io.ktor.client.plugins.HttpTimeoutConfig
-import io.ktor.client.plugins.SocketTimeoutException
 import io.ktor.client.plugins.sse.SSECapability
 import io.ktor.client.plugins.websocket.WEBSOCKETS_KEY
 import io.ktor.client.request.HttpRequestData
@@ -264,6 +263,19 @@ internal fun HttpRequestData.connectTimeoutException(
         .ConnectTimeoutException("$what [url=$url, connect_timeout=${millis ?: "unknown"} ms]", cause)
 
 /**
+ * Ktor's `SocketTimeoutException` for [this] request, naming [millis], the socket timeout that fired
+ * ([socketTimeoutMillis]). Ktor's own `SocketTimeoutException(request, cause)` reads `HttpTimeout`'s alone, so with only
+ * the engine's `socketTimeout` its message said `socket_timeout=unknown`. The message is Ktor's form:
+ * `Socket timeout has expired [url=..., socket_timeout=...] ms`.
+ */
+internal fun HttpRequestData.socketTimeoutException(
+    millis: Long?,
+    cause: Throwable?,
+): io.ktor.client.network.sockets.SocketTimeoutException =
+    io.ktor.client.network.sockets
+        .SocketTimeoutException("Socket timeout has expired [url=$url, socket_timeout=${millis ?: "unknown"}] ms", cause)
+
+/**
  * [connectTimeoutException] naming [namedConnectTimeoutMillis], the one formatter of a call's connect timeout (rv-plat13
  * m-3): every timeout of a call names the value it was given, its ct or the budget it was cut to.
  */
@@ -472,7 +484,7 @@ internal class SocketTimeoutChannel(
         if (delegate.availableForRead >= min) return true
         if (hold != null) {
             try {
-                return Activity().within(millis, { SocketTimeoutException(request, cause()) }, hold = hold) {
+                return Activity().within(millis, { request.socketTimeoutException(millis, cause()) }, hold = hold) {
                     delegate.awaitContent(min).also { contentForTest?.invoke() }
                 }
             } catch (e: io.ktor.client.network.sockets.SocketTimeoutException) {
@@ -488,7 +500,7 @@ internal class SocketTimeoutChannel(
             contentForTest?.invoke()
         }
         arrived?.let { return it }
-        val timeout = SocketTimeoutException(request, cause())
+        val timeout = request.socketTimeoutException(millis, cause())
         delegate.cancel(timeout)
         throw timeout
     }
