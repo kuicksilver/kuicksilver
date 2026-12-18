@@ -102,6 +102,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- HTTP/3: an Extended CONNECT (a WebTransport session's, a WebSocket's, RFC 9220) on a connection that ends before the
+  server's SETTINGS came, which the CONNECT waits for, fails with `RequestNotProcessed` with `neverSent`, as one on a
+  connection that had ended when the CONNECT was due already did; before, it was the connection's own error. The Ktor
+  client's WebTransport setup judged that error by `peerSettings` read after the failure, which SETTINGS applied just
+  after the end could set, and then took a CONNECT that never went out for one that may have (RFC 9110 section 9.2.2):
+  the session failed instead of going on another connection.
 - Ktor client: with `network { httpsRecords }`, an SVCB-reliant call whose last endpoint times out with what the records
   phase had left fails as the phase running out: a WebTransport session with `ConnectTimeoutException`, a request with
   "could not be reached within twice the connect timeout" (`docs/spec/endpoint-selection.md`, T2 and H3). Before, only a

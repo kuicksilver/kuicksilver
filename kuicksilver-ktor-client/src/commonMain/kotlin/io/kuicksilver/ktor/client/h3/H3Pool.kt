@@ -1231,7 +1231,8 @@ internal class H3Pool(
 
                             x is Http3Exception.RequestNotProcessed -> {
                                 // the server refused it unprocessed (its session limit) or sent GOAWAY, or the connection had
-                                // ended when the CONNECT was due (neverSent, below): another connection.
+                                // ended before the CONNECT went out (neverSent: before the server's SETTINGS, which the CONNECT
+                                // waits for, or when it was due; the HTTP/3 layer's own judgment): another connection.
                                 // A refusal while none of our sessions is on the connection is no session limit (its rate,
                                 // section 5.2, or its own reasons): another connection would only start a fresh budget there
                                 if (!x.neverSent && e.wtSessions.load() == 0) throw x
@@ -1241,11 +1242,12 @@ internal class H3Pool(
                                 continue
                             }
 
-                            // the connection ended as the session joined it (its last user had just left it), before the
-                            // CONNECT went out: it had ended when the CONNECT was due (RequestNotProcessed.neverSent), or
-                            // before the server's SETTINGS came, which the CONNECT waits for. Another one. Once its HEADERS
-                            // may have gone out it is never sent again: CONNECT is not idempotent and the server may have
-                            // acted on the session (RFC 9110 section 9.2.2; rv-plat13 MAJOR-3)
+                            // the connection was lost as the session joined it (its last user had just left it) with no
+                            // SETTINGS from the server yet, so before the CONNECT, which waits for them, could go out. Another
+                            // one. Once its HEADERS may have gone out it is never sent again: CONNECT is not idempotent and
+                            // the server may have acted on the session (RFC 9110 section 9.2.2; rv-plat13 MAJOR-3). No
+                            // SETTINGS proves nothing went out; SETTINGS seen after the failure prove nothing either way (they
+                            // may be applied just after the end), so a connection that ended is judged by neverSent above
                             (c.ended() || x is io.kuicksilver.quic.QuicException.ConnectionLost) &&
                                 c.peerSettings.value == null && ++lost <= 2 -> {
                                 passed += e

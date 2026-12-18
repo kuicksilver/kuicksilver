@@ -88,7 +88,7 @@ private suspend fun H3Session.connectOnDispatcher(
     made: suspend (Http3Stream) -> Unit,
 ): Http3Stream =
     withContext(dispatcher) {
-        val ps = awaitPeerSettings()
+        val ps = awaitPeerSettingsBeforeConnect("Extended CONNECT")
         if (!ps.enableConnectProtocol) throw Http3Exception.Settings("the peer did not send SETTINGS_ENABLE_CONNECT_PROTOCOL")
         val req =
             http3Request("CONNECT", r.authority, r.path) {
@@ -244,13 +244,15 @@ private suspend fun H3Session.requestOnDispatcher(
     withContext(dispatcher) {
         // first: after a GOAWAY the client closes an idle connection itself, and a request then was still never sent
         if (goAwayReceived.value != null) throw Http3Exception.RequestNotProcessed.peerGoAway()
-        if (closed.isCompleted) throw connectionError()
+        // an Extended CONNECT (RFC 9220 section 3) on a connection that ended: none of it went out, another connection may
+        // carry it; a request's own end is the connection's error, which the callers judge as before
+        if (closed.isCompleted) throw if (r.protocol != null) connectNotSent("Extended CONNECT", connectionError()) else connectionError()
         // this client sent GOAWAY and issues no new requests: one handed this connection just before is provably unsent
         if (goAwaySentId != null) throw Http3Exception.RequestNotProcessed.ownGoAway()
         // before a stream is opened: a refused section costs no stream credit (the id is not known yet: -1)
         val fields = PseudoHeaders.buildRequest(r)
         // RFC 9220 section 3 (RFC 8441 section 4): `:protocol` only once the server enabled Extended CONNECT in its SETTINGS
-        val connectProtocolEnabled = r.protocol != null && awaitPeerSettings().enableConnectProtocol
+        val connectProtocolEnabled = r.protocol != null && awaitPeerSettingsBeforeConnect("Extended CONNECT").enableConnectProtocol
         PseudoHeaders.requireValidRequest(fields, connectProtocolEnabled)
         // RFC 9114 section 4.4: "Once the CONNECT method has completed, only DATA frames are permitted to be sent on the
         // stream", and a CONNECT has no content of its own: it carries no trailers

@@ -884,7 +884,7 @@ internal suspend fun H3Session.webTransport(
     }
     for (p in protocols) require(WtProtocols.isValid(p)) { "WebTransport protocol '$p' is not a non-empty printable ASCII string" }
     val ps =
-        withinWtDeadline { awaitPeerSettings() }
+        withinWtDeadline { awaitPeerSettingsBeforeConnect("WebTransport CONNECT") }
             ?: throw Http3Exception.Settings("no SETTINGS from the server within $wtDeadline")
     if (highestCommonWtVersion() == null) {
         throw Http3Exception.Settings(
@@ -938,13 +938,7 @@ internal suspend fun H3Session.webTransport(
         val req = r.toBuilder().apply { headers = Http3Headers(fields) }.build()
         // a connection that ended before the CONNECT went out sent nothing of it: the caller may try another connection
         // (CONNECT is not idempotent, RFC 9110 section 9.2.2, so a failure once it may have gone out is never that)
-        if (closed.isCompleted) {
-            throw Http3Exception.RequestNotProcessed(
-                true,
-                true,
-                "WebTransport CONNECT not sent: the connection had ended (${closed.getCompleted().message})",
-            )
-        }
+        if (closed.isCompleted) throw connectNotSent("WebTransport CONNECT", closed.getCompleted())
         // the answer has a deadline too; a CONNECT still unanswered then is reset by the cancellation (REQUEST_CANCELLED).
         // The stream is kept as connect returns it, inside the deadline's scope: a cancellation that reaches that scope
         // before it ends makes it throw instead of returning the stream, and one the deadline cancelled just after connect

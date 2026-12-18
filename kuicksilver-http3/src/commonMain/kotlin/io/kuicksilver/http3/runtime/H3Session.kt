@@ -175,6 +175,12 @@ internal class H3Session(
 
     /** Test hook: what a server sends as its SETTINGS instead of [ourSettings] (a server that breaks section 7.2.4.2). */
     internal var ourSettingsForTest: ((List<Pair<Long, Long>>) -> List<Pair<Long, Long>>)? = null
+
+    /**
+     * Test hook: runs on the dispatcher as the peer's SETTINGS are applied, before [peerSettings] is set: a connection that
+     * closes here has the SETTINGS in [peerSettings] after its waiters saw the end.
+     */
+    internal var beforePeerSettingsSetForTest: (suspend () -> Unit)? = null
     internal val peerSettingsArrived = CompletableDeferred<Http3PeerSettings>()
     val datagrams = DatagramDemux(this)
 
@@ -737,6 +743,29 @@ internal class H3Session(
             peerSettingsArrived.onAwait { it }
             closed.onAwait { throw it }
         }
+
+    /**
+     * [awaitPeerSettings] for a client's Extended CONNECT ([what]: a WebTransport session's, RFC 9220 section 3), which is
+     * not written before them: a connection that ends first sent nothing of it, so the end is [connectNotSent], never the
+     * connection's error. The caller can tell that from no state read after the failure: the SETTINGS may be applied just
+     * after the end, as they were read with it ([peerSettings] set once the waiters saw the end).
+     */
+    suspend fun awaitPeerSettingsBeforeConnect(what: String): Http3PeerSettings =
+        select {
+            peerSettingsArrived.onAwait { it }
+            closed.onAwait { throw connectNotSent(what, it) }
+        }
+
+    /**
+     * A client's Extended CONNECT ([what]) that a connection ended with [end] before its HEADERS were written: nothing of it
+     * left, so it may go on another connection whatever its method (RFC 9110 section 9.2.2 holds only for one that may have
+     * gone out).
+     */
+    fun connectNotSent(
+        what: String,
+        end: Throwable,
+    ): Http3Exception.RequestNotProcessed =
+        Http3Exception.RequestNotProcessed(true, true, "$what not sent: the connection had ended (${end.message})")
 
     /**
      * The highest WebTransport draft both sides announce, or a server's draft-17 when its client announces none (draft-17
