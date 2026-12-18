@@ -964,6 +964,12 @@ public class KuicksilverEngineConfig : HttpClientEngineConfig() {
         observability.block()
     }
 
+    /**
+     * Runs before each endpoint of the HTTPS records is tried, with its TargetName and what the records phase has left
+     * (tests: an endpoint started with a chosen remainder of the phase, either side of ct).
+     */
+    internal var recordsEndpointForTest: (suspend (target: String, left: Duration) -> Unit)? = null
+
     /** Replaces the system resolver for both pools (tests: names and addresses the test owns), both families at once. */
     internal var resolverForTest: (suspend (String, Int) -> List<io.kuicksilver.ktor.network.TcpAddress>)? = null
 

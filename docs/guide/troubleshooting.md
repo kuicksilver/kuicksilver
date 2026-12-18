@@ -718,7 +718,7 @@ Every exception type of Kuicksilver, and where this page or the guides cover it.
 | `QuicException.EndpointClosing` | `connect` or `accept` after the endpoint's `close()` | [QUIC](quic.md) |
 | `QuicException.DontFragmentUnavailable`, `QuicStalledException` | QUIC unusable on this socket; a stalled connection | [Don't Fragment](#quic-is-not-used-dontfragmentunavailable), [stalled](#calls-fail-with-quicstalledexception-or-fall-back-with-quicstalled) |
 | `MigrationRefusedException`, `PathValidationException` | a new path refused before anything was sent; a path that did not validate | [`migrate` throws](#migrate-throws-pathvalidationexception) |
-| `Http3Exception.RequestNotProcessed` | the server did not process the request (GOAWAY, H3_REQUEST_REJECTED); safe to send again on a new connection | [HTTP/3](http3.md) |
+| `Http3Exception.RequestNotProcessed` | the server did not process the request (GOAWAY, H3_REQUEST_REJECTED), or, with `neverSent`, nothing of it was sent (an Extended CONNECT or WebTransport session on a connection that ended before the server's SETTINGS or the CONNECT); safe to send again on a new connection | [HTTP/3](http3.md) |
 | `Http3Exception.MessageError` | a malformed message: the stream was reset with H3_MESSAGE_ERROR, the connection lives on | [HTTP/3](http3.md) |
 | `Http3Exception.Qpack`, `Settings`, `ConnectRejected` | a QPACK error (the connection closes); a setting the operation needs is missing; an Extended CONNECT answered with a non-2xx `status` | [HTTP/3](http3.md) |
 | `Http2Exception`, `Http11RequiredException` | HTTP/2 failures | [HTTP/2 failures](#calls-over-http2-fail-or-a-server-misbehaves-with-http2) |

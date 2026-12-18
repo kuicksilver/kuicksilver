@@ -111,7 +111,7 @@ Failures surface as `Http3Exception`:
 |---|---|
 | `Http3Exception.Protocol(h3Code, initiator, streamId)` | an HTTP/3 error code closed the connection (`streamId == null`) or reset a stream; unknown codes read as `H3_NO_ERROR` |
 | `Http3Exception.Qpack(code)` | a QPACK error (0x200-0x202) |
-| `Http3Exception.RequestNotProcessed(retrySafe)` | the server did not process the request (`GOAWAY`, `H3_REQUEST_REJECTED`); safe to retry on a new connection |
+| `Http3Exception.RequestNotProcessed(retrySafe)` | the server did not process the request (`GOAWAY`, `H3_REQUEST_REJECTED`); safe to retry on a new connection. `neverSent` (*experimental*): nothing of it left this client, after a known `GOAWAY`, or an Extended CONNECT or WebTransport session on a connection that ended, or ended before the server's SETTINGS came |
 | `Http3Exception.MessageError(streamId, reason)` | the peer's message on this stream was malformed |
 | `Http3Exception.FieldSectionTooLarge(streamId, limit)` | headers or trailers above `maxFieldSectionSize` once decoded, or above the peer's limit when sending (`streamId` -1: no stream was opened) |
 | `Http3Exception.Settings(message)` | an operation needs a setting the peer did not send (Extended CONNECT) |

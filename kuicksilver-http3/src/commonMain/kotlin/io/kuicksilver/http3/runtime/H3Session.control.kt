@@ -452,6 +452,7 @@ private suspend fun H3Session.applyPeerSettings(m: Map<Long, Long>) {
     wtCommonVersions = WtVersion.common(m, isServer, settings.webTransport)
     wtPeerSettings = m.filterKeys { it in WtSettings.ALL }.ifEmpty { emptyMap() } // no map held when the peer has none
     qlog { it.parametersSet("remote", m) }
+    beforePeerSettingsSetForTest?.invoke()
     peerSettings.value = ps
     peerSettingsArrived.complete(ps)
 }

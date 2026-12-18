@@ -2060,6 +2060,7 @@ internal class KuicksilverEngine(
                 if (noOtherPath) queue.addLast(a to true)
                 continue
             }
+            config.recordsEndpointForTest?.invoke((a.h3 ?: a.tcp)?.host ?: url.host, phase.left())
             if (phase.spent()) {
                 // the records phase is over: the endpoints not tried yet are left out, the origin goes on with its own
                 outOfTime = true
@@ -2069,8 +2070,12 @@ internal class KuicksilverEngine(
             if (h3t != null) triedQuic += "${h3t.host}:${h3t.port}"
             if (tcpDns != null) triedTcp += tcpKey!!
             tried++
+            // one reading of the phase for the attempt and its judgment: a timeout of an attempt that ends with the phase is
+            // the phase running out, the last endpoint's included
+            val left = phase.left()
+            val endsWithPhase = phase.endsWithPhase(left)
             // ct, or what is left of the phase: every setup of this endpoint reads it (connectTimeoutMillis)
-            data.attributes.put(ConnectBudgetKey, phase.attempt())
+            data.attributes.put(ConnectBudgetKey, phase.attempt(left))
             try {
                 val r =
                     try {
@@ -2105,6 +2110,7 @@ internal class KuicksilverEngine(
                 if (a.tcpToOrigin) triedTcp -= ""
             } catch (e: EndpointUnreachable) {
                 lastFailure = e.cause
+                if (endsWithPhase && e.cause?.isSetupTimeout() == true) outOfTime = true
                 // TCP to the origin as the alternative's TCP side ran under the alternative's budget, which its HTTP/3 side
                 // may have spent: the origin is still tried after the phase, with a connect timeout of its own (RFC 9460
                 // section 3: the non-SVCB connection is never starved)
@@ -2216,15 +2222,20 @@ internal class KuicksilverEngine(
 
         var outOfTime = false
         for (e in endpoints) {
+            config.recordsEndpointForTest?.invoke(e.host, phase.left())
             if (phase.spent()) {
                 outOfTime = true
                 break
             }
             val route = routes.of(e)
-            // ct, or what is left of the phase: the pool's connection setup reads it (connectTimeoutMillis)
-            val attempt = phase.attempt()
-            val budget = attempt.forWait().inWholeMilliseconds.coerceAtLeast(1)
-            data.attributes.put(ConnectBudgetKey, attempt)
+            // one reading of the phase for the attempt and its judgment: a timeout of an attempt that ends with the phase is
+            // the phase running out, the last endpoint's included
+            val left = phase.left()
+            val endsWithPhase = phase.endsWithPhase(left)
+            // ct, or what is left of the phase: the pool's connection setup reads it, and the session's deadline is it in
+            // whole milliseconds rounded up (connectTimeoutMillis, the one conversion), never before the attempt's
+            data.attributes.put(ConnectBudgetKey, phase.attempt(left))
+            val budget = data.connectTimeoutMillis(config)
             try {
                 return h3.webTransport(
                     url,
@@ -2238,6 +2249,7 @@ internal class KuicksilverEngine(
                 )
             } catch (x: EndpointUnreachable) {
                 lastFailure = x.cause
+                if (endsWithPhase && x.cause?.isSetupTimeout() == true) outOfTime = true
             } finally {
                 data.attributes.remove(ConnectBudgetKey)
             }

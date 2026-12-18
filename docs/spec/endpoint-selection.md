@@ -55,7 +55,13 @@ the next endpoint only when it is idempotent and its body can be sent again, bef
   session's is the engine's). Each
   endpoint's attempt gets ct, or what is left of the phase when that is less, all its setups included (an HTTP/3 race
   and its TCP fallback, a repeat on a new connection, a call that joins a setup already under way). An endpoint is
-  tried whenever anything is left; when nothing is, the remaining endpoints are not tried.
+  tried whenever anything is left; when nothing is, the remaining endpoints are not tried. The phase has run out when
+  nothing is left before an endpoint, or when an attempt that got what was left (no more than ct, judged on the same
+  reading of the clock the attempt is made of) ends in a timeout. A setup timer is its budget in whole milliseconds
+  rounded up, so it never fires before the budget's deadline: an endpoint after one that spent its full ct starts with
+  less than ct left, and one timer's precision cannot move a call from one outcome to the other. An endpoint that starts
+  with more than ct left (the ones before it failed sooner) and times out has spent its own ct, not the phase: its call
+  ends with the endpoints not reached.
 - **Resolution**:
   - It waits while the origin's addresses resolve, then at most `httpsRecordWait` (50 ms) longer (RFC 9460 section 5.1).
   - With ECH from the records, or a protected source, it waits for the HTTPS answer itself (RFC 9848 section 5.3).
@@ -73,7 +79,7 @@ the next endpoint only when it is idempotent and its body can be sent again, bef
   | Preferred, the hints | HTTP/3 to the origin as H3Only (up to 6 × ct, the request not sent), then the fallback to TCP with Auto's setups (up to 6 × ct): up to 12 × ct |
   | H3Only | ct for each HTTP/3 connection: up to three (a new one after each request the server did not process), one more for the ECH retry, one more when that retry is securely disabled (ECH off, RFC 9849 section 6.1.6), and one for a 421 (a connection of its own): up to 6 × ct. A connection that ended before the request was counted on it is looked up again (four looks at most, `MAX_ACQUIRE_LOOKS`); the looks are one setup, within the ct of the first (`byDeadline`), so they add nothing to the count |
   | SVCB-reliant (all `ech`), any mode | none: there is no origin, so the call takes at most 2 × ct |
-  | WebTransport | one ct for all its connections (the session's deadline: the main one, an extra one, a new one after one that ended), then 10 s for the server's SETTINGS and 10 s for its answer to the CONNECT per try; up to five tries (the first; two after a refusal the server did not process, its session limit or GOAWAY, or a connection that had ended when the CONNECT was due, which sent nothing (`RequestNotProcessed.neverSent`); two after a connection that ended as the session joined it, before the server's SETTINGS came, which the CONNECT waits for: a CONNECT that may have gone out is never sent again, RFC 9110 section 9.2.2): up to ct + 100 s; an SVCB-reliant session, which has no origin, adds the same waits to the 2 × ct of the phase instead |
+  | WebTransport | one ct for all its connections (the session's deadline: the main one, an extra one, a new one after one that ended), then 10 s for the server's SETTINGS and 10 s for its answer to the CONNECT per try; up to five tries (the first; two after a refusal the server did not process, its session limit or GOAWAY, or a connection that had ended before the CONNECT went out (before the server's SETTINGS, which the CONNECT waits for, or when it was due), which sent nothing (`RequestNotProcessed.neverSent`, the HTTP/3 layer's judgment, never `peerSettings` read after the failure); two after a connection lost as the session joined it, before the server's SETTINGS came: a CONNECT that may have gone out is never sent again, RFC 9110 section 9.2.2): up to ct + 100 s; an SVCB-reliant session, which has no origin, adds the same waits to the 2 × ct of the phase instead |
 
   TLS is inside each ct. A call through a proxy takes the records path only with a private resolver (X1); otherwise O alone. Every repeat counts in
   `ProtocolDiagnostics.attempts` (each layer's through one helper, `countRepeat`), and at most one request that went out

@@ -31,7 +31,17 @@ import kotlin.time.Duration.Companion.milliseconds
 internal fun HttpRequestData.connectTimeoutMillis(config: KuicksilverEngineConfig): Long {
     val base = baseConnectTimeoutMillis(config)
     val budget = attributes.getOrNull(ConnectBudgetKey) ?: return base
-    return minOf(base, budget.forWait().inWholeMilliseconds.coerceAtLeast(1))
+    return minOf(base, budget.forWait().ceilMillis().coerceAtLeast(1))
+}
+
+/**
+ * Whole milliseconds no shorter than this: a timer set from a budget so never fires before the budget's deadline.
+ * Truncated, a setup timeout fired up to 1 ms early, so a records phase was not yet spent when its endpoint's attempt
+ * timed out with all that was left, and the next endpoint started with more than ct left of it (hosted CI 2026-12-18).
+ */
+internal fun kotlin.time.Duration.ceilMillis(): Long {
+    val ns = inWholeNanoseconds
+    return if (ns <= 0) ns / 1_000_000 else (ns - 1) / 1_000_000 + 1
 }
 
 /**
@@ -78,8 +88,18 @@ internal class ConnectBudget private constructor(
     /** Nothing is left: no further attempt of the phase starts. */
     fun spent(): Boolean = !left().isPositive()
 
+    /**
+     * An endpoint's attempt made when the phase has [left] ends with the phase (it gets what is left, no more than ct): a
+     * timeout of it is the phase running out, as much as a phase found [spent] before an endpoint is. [left] is the one
+     * reading the attempt is made of too ([attempt]), so the two cannot disagree.
+     */
+    fun endsWithPhase(left: kotlin.time.Duration): Boolean = deadline != null && left <= connectTimeout
+
     /** One endpoint's attempt within this phase: ct from now, or what is left of the phase, [capped] when that is less. */
-    fun attempt(): ConnectBudget = attempt(connectTimeout, left())
+    fun attempt(): ConnectBudget = attempt(left())
+
+    /** [attempt] when the phase has [left]: one reading of the clock for the attempt and [endsWithPhase]. */
+    fun attempt(left: kotlin.time.Duration): ConnectBudget = attempt(connectTimeout, left)
 
     companion object {
         /** How much shorter than ct a budget must be to be [capped]: less is the overhead between two attempts. */

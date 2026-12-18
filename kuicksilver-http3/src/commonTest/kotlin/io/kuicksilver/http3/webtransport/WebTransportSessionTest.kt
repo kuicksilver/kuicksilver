@@ -29,6 +29,7 @@ import io.kuicksilver.http3.runtime.H3Session
 import io.kuicksilver.http3.runtime.RawPeer
 import io.kuicksilver.http3.runtime.acceptBidi
 import io.kuicksilver.http3.runtime.awaitOutputStopped
+import io.kuicksilver.http3.runtime.close
 import io.kuicksilver.http3.runtime.h3Test
 import io.kuicksilver.http3.runtime.peerMayHaveClosed
 import io.kuicksilver.http3.runtime.peerStopped
@@ -60,6 +61,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 internal fun wtReq(
@@ -827,6 +829,111 @@ class WebTransportSessionTest {
                     client.session.wtClientStepForTest = null
                 }
                 assertEquals(0, sessions(client), "the cancelled setup's count is given back")
+            }
+        }
+
+    /**
+     * A connection that ends before the server's SETTINGS came sent nothing of a WebTransport CONNECT, which waits for
+     * them (RFC 9220 section 3): the setup fails with RequestNotProcessed, neverSent, so a pool may take another
+     * connection, not with the connection's own error.
+     */
+    @Test fun negative_aConnectionThatEndsBeforeTheSettingsLeavesTheConnectNeverSent() =
+        h3Test {
+            QuicPair.open(H3Fixtures.quic).useScoped { q ->
+                val (c, _) = q.connect(H3Fixtures.quic)
+                val client = Http3Connection.client(c, wtOn)
+                val call = async { runCatching { client.webTransport(wtReq()) }.exceptionOrNull() }
+                client.close()
+                val e = assertIs<Http3Exception.RequestNotProcessed>(withTimeout(5.seconds) { call.await() })
+                assertTrue(e.neverSent, "nothing of the CONNECT went out: $e")
+            }
+        }
+
+    /**
+     * The race seen under load (ktor-client, ClientWebTransportTest.negative_twoConnectionsEndedBeforeTheConnectAreBothPassedOver):
+     * the server's SETTINGS are read as the connection ends, so the setup's wait sees the end while peerSettings is set
+     * just after it. Nothing of the CONNECT went out, and the failure says so itself: a caller that judged it by
+     * peerSettings read after the failure took a CONNECT never sent for one that may have gone out.
+     */
+    @Test fun negative_settingsAppliedAsTheConnectionEndsStillLeaveTheConnectNeverSent() =
+        h3Test {
+            QuicPair.open(H3Fixtures.quic).useScoped { q ->
+                val (c, s) = q.connect(H3Fixtures.quic)
+                val raw = RawPeer(s)
+                val client = Http3Connection.client(c, wtOn)
+                client.session.beforePeerSettingsSetForTest = {
+                    client.session.beforePeerSettingsSetForTest = null
+                    // the end comes first, the SETTINGS read with it are set after the waiters saw it
+                    withContext(kotlinx.coroutines.NonCancellable) { client.session.close(Http3ErrorCode.NO_ERROR, "") }
+                }
+                try {
+                    val call = async { runCatching { client.webTransport(wtReq()) }.exceptionOrNull() }
+                    raw.openControl(listOf(SettingsId.ENABLE_CONNECT_PROTOCOL to 1L) + wtClientSettings)
+                    val e = assertIs<Http3Exception.RequestNotProcessed>(withTimeout(5.seconds) { call.await() })
+                    assertTrue(e.neverSent, "nothing of the CONNECT went out: $e")
+                    withTimeout(5.seconds) { client.peerSettings.filterNotNull().first() }
+                } finally {
+                    client.session.beforePeerSettingsSetForTest = null
+                }
+            }
+        }
+
+    /** The same for a bare Extended CONNECT (RFC 9220 section 3): a connection that ended before the SETTINGS sent none of it. */
+    @Test fun negative_anExtendedConnectOnAConnectionThatEndsBeforeTheSettingsIsNeverSent() =
+        h3Test {
+            QuicPair.open(H3Fixtures.quic).useScoped { q ->
+                val (c, _) = q.connect(H3Fixtures.quic)
+                val client = Http3Connection.client(c, wtOn)
+                val call = async { runCatching { client.connect(wtReq(), "websocket") }.exceptionOrNull() }
+                client.close()
+                val e = assertIs<Http3Exception.RequestNotProcessed>(withTimeout(5.seconds) { call.await() })
+                assertTrue(e.neverSent, "nothing of the CONNECT went out: $e")
+                // one asked once the end is known is never sent either
+                val late =
+                    assertIs<Http3Exception.RequestNotProcessed>(runCatching { client.connect(wtReq(), "websocket") }.exceptionOrNull())
+                assertTrue(late.neverSent, "nothing of the CONNECT went out: $late")
+            }
+        }
+
+    /**
+     * The same through `request()` with a `protocol` (rv-wt MINOR-A): the request waits for the server's SETTINGS before
+     * its stream opens, and a connection that ends in that wait sent nothing of it (RequestNotProcessed, neverSent). The
+     * request is given 200 ms to get into the wait (it takes microseconds); one that has not by the close is refused
+     * at the closed connection before it, with the same failure.
+     */
+    @Test fun negative_aRequestWithAProtocolOnAConnectionThatEndsBeforeTheSettingsIsNeverSent() =
+        h3Test {
+            QuicPair.open(H3Fixtures.quic).useScoped { q ->
+                val (c, _) = q.connect(H3Fixtures.quic)
+                val client = Http3Connection.client(c, wtOn)
+                val call =
+                    async {
+                        runCatching { client.request(http3Request("CONNECT", "server.test", "/ws") { protocol = "websocket" }) }
+                            .exceptionOrNull()
+                    }
+                kotlinx.coroutines.delay(200.milliseconds)
+                assertFalse(call.isCompleted, "the request waits for the server's SETTINGS")
+                client.close(Http3ErrorCode.NO_ERROR, "")
+                val e = assertIs<Http3Exception.RequestNotProcessed>(withTimeout(5.seconds) { call.await() })
+                assertTrue(e.neverSent, "nothing of the request went out: $e")
+            }
+        }
+
+    /**
+     * An Extended CONNECT asked of a connection that ended after the server's SETTINGS came: the request is refused before
+     * its stream opens, with nothing of it sent (RequestNotProcessed, neverSent), not with the connection's error.
+     */
+    @Test fun negative_anExtendedConnectOnAConnectionThatEndedAfterTheSettingsIsNeverSent() =
+        h3Test {
+            QuicPair.open(H3Fixtures.quic).useScoped { q ->
+                val (c, s) = q.connect(H3Fixtures.quic)
+                val raw = RawPeer(s)
+                raw.openControl(listOf(SettingsId.ENABLE_CONNECT_PROTOCOL to 1L) + wtClientSettings)
+                val client = Http3Connection.client(c, wtOn)
+                withTimeout(5.seconds) { client.peerSettings.filterNotNull().first() }
+                client.close(Http3ErrorCode.NO_ERROR, "")
+                val e = assertIs<Http3Exception.RequestNotProcessed>(runCatching { client.connect(wtReq(), "websocket") }.exceptionOrNull())
+                assertTrue(e.neverSent, "nothing of the CONNECT went out: $e")
             }
         }
 

@@ -126,6 +126,18 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- HTTP/3: an Extended CONNECT (a WebTransport session's, a WebSocket's, RFC 9220) on a connection that ends before the
+  server's SETTINGS came, which the CONNECT waits for, fails with `RequestNotProcessed` with `neverSent`, as one on a
+  connection that had ended when the CONNECT was due already did; before, it was the connection's own error. The Ktor
+  client's WebTransport setup judged that error by `peerSettings` read after the failure, which SETTINGS applied just
+  after the end could set, and then took a CONNECT that never went out for one that may have (RFC 9110 section 9.2.2):
+  the session failed instead of going on another connection.
+- Ktor client: with `network { httpsRecords }`, an SVCB-reliant call whose last endpoint times out with what the records
+  phase had left fails as the phase running out: a WebTransport session with `ConnectTimeoutException`, a request with
+  `IOException` "no endpoint of the HTTPS records of <host> could be reached within twice the connect timeout"
+  (`docs/spec/endpoint-selection.md`, T2 and H3). Before, only a phase found spent before an endpoint counted, and a
+  setup timeout, its budget truncated to whole milliseconds, could fire up to 1 ms before its deadline, so the outcome
+  hung on that millisecond. Budgets become whole milliseconds rounded up now: no setup timer fires before its deadline.
 - HTTP/2 client: a request whose body fails (another length than its `content-length`, a failing source) or that is
   cancelled before the connection's writer took its HEADERS now sends nothing at all, whatever the threads' timing; the
   stream was failed before it was reset, so a writer that ran in between could still send the HEADERS, followed by an

@@ -33,7 +33,10 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.microseconds
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
@@ -51,6 +54,53 @@ class ClientConnectBudgetTest {
         assertTrue(!ConnectBudget.attempt(1.seconds, 990.milliseconds).capped, "10 ms short of ct")
         assertTrue(!ConnectBudget.attempt(1.seconds, 1.seconds).capped, "a full ct")
         assertTrue(ConnectBudget.attempt(1.seconds, 900.milliseconds).capped, "100 ms short of ct")
+    }
+
+    /**
+     * Hosted CI 2026-12-18 (ConnectionPlanTest T2, reliant, three dead endpoints): a records phase with a fraction of a
+     * millisecond left is not spent, so its last endpoint is still tried, and a timeout of that attempt is the phase
+     * running out (the session's or request's connect timeout, not "could not be reached"). An attempt ends with the
+     * phase when what is left is no more than ct; a fresh records phase (2 x ct) and the origin's attempt (no deadline)
+     * do not.
+     */
+    @Test fun negative_anAttemptWithWhatThePhaseHasLeftEndsWithThePhase() {
+        // the judgment reads the remainder it is given, the one reading the attempt is made of too: the records phase
+        // stands for any point of it
+        val phase = ConnectBudget.recordsPhase(1.seconds)
+        assertTrue(phase.endsWithPhase(1.milliseconds), "the dregs of a phase end with it")
+        assertTrue(phase.endsWithPhase(1.seconds), "exactly ct left: the attempt gets all of it")
+        assertTrue(!phase.endsWithPhase(1.seconds + 1.milliseconds), "more than ct left: the attempt's own ct ends first")
+        assertTrue(!phase.endsWithPhase(2.seconds), "a fresh records phase: ct of its 2 x ct")
+        assertTrue(!ConnectBudget.origin(1.seconds).endsWithPhase(1.milliseconds), "the origin's attempt has no deadline")
+        assertEquals(1.milliseconds, phase.attempt(1.milliseconds).named, "the attempt is made of the same reading")
+    }
+
+    /**
+     * A budget becomes the whole milliseconds of a timer rounded up, so the timer never fires before the budget's deadline
+     * (rv-t2 MINOR-1): truncated, an attempt's timeout fired up to 1 ms early, and the next endpoint started with more than
+     * ct of the phase left.
+     */
+    @Test fun negative_aBudgetInWholeMillisecondsIsNeverShorterThanTheBudget() {
+        assertEquals(1500L, 1500.milliseconds.ceilMillis())
+        assertEquals(1500L, (1499.milliseconds + 1.nanoseconds).ceilMillis())
+        assertEquals(1L, 1.nanoseconds.ceilMillis())
+        assertEquals(0L, Duration.ZERO.ceilMillis())
+    }
+
+    /**
+     * The one conversion every setup timer of an endpoint's attempt reads (connectTimeoutMillis: the pool's setups and
+     * a WebTransport session's deadline): never shorter than what the attempt has left when it is read. An attempt with
+     * 1499.9 ms left reads 1500 ms; truncated it read 1499 ms, 0.9 ms short, far more than the microseconds the reads take.
+     */
+    @Test fun negative_anAttemptsTimerIsNeverShorterThanWhatItHasLeft() {
+        val config = KuicksilverEngineConfig().apply { connectTimeout = 2.seconds }
+        val data = HttpRequestBuilder().apply { url("https://server.test/") }.build()
+        val attempt = ConnectBudget.attempt(2.seconds, 1499.milliseconds + 900.microseconds)
+        data.attributes.put(ConnectBudgetKey, attempt)
+        val millis = data.connectTimeoutMillis(config)
+        val left = attempt.forWait()
+        assertTrue(millis.milliseconds >= left, "a timer of $millis ms with $left of the attempt left")
+        assertEquals(1500L, millis)
     }
 
     /**
@@ -155,10 +205,16 @@ class ClientConnectBudgetTest {
     }
 
     /**
-     * The joiner rule: call A (ct 1 s) opens a setup to an address that never answers, call B (ct 1 s) joins it 300 ms
-     * later, and A is cancelled at 800 ms (rv-plat13 MAJOR-2). The setup is abandoned, so B starts one of its own, with what
-     * its own budget has left: B fails at its own deadline, about 1 s after its start (not 0.5 s plus a fresh 1 s), and
-     * names its ct.
+     * The joiner rule: call A opens a setup to an address that never answers, call B (ct 3 s) joins it, and A is cancelled
+     * 0.5 s later (rv-plat13 MAJOR-2). The setup is abandoned, so B starts one of its own, with what its own budget has
+     * left: its setup gets no more than that (read as it starts), B fails at its own deadline, about 3 s after it joined
+     * (not 0.5 s plus a fresh 3 s), and names its ct.
+     *
+     * The order is the test's, not the clock's: A's ct is 10 s, so its setup is alive when its cancel lands however late
+     * the runner gets to it, and A is cancelled only once B has joined (setupWaitersForTest). With A's own ct the first to
+     * end, its timeout is B's answer and no second setup starts, which the joiner rule wants
+     * (negative_aJoinerOfASetupThatTimesOutTakesItsTimeout); with A's ct at 1 s and its cancel at 0.8 s, a runner 0.2 s
+     * late gave that order (a quiet flake-hunt, 2026-12-18).
      */
     @Test fun negative_aJoinerOfAnAbandonedSetupSetsUpWithinItsOwnBudget() {
         if (!quicServerExpected) return skipTest("no QUIC server is declared for this platform (quicServerExpected)")
@@ -168,25 +224,44 @@ class ClientConnectBudgetTest {
             try {
                 testClient(Http3Discovery.H3Only, engine = {
                     resolverForTest = { _, p -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), p)) }
-                    connectTimeout = 1.seconds
+                    connectTimeout = 3.seconds
                     http3 { endpointIoForTest = { local -> ios.open(local) } }
                 }).use { c ->
                     val engine = c.engine as KuicksilverEngine
                     val t = H3Target("server.test", "server.test", port)
-
-                    fun request() = HttpRequestBuilder().apply { url("https://server.test:$port/") }.build()
+                    val bRequest = HttpRequestBuilder().apply { url("https://server.test:$port/") }.build()
+                    val bBudget = ConnectBudget.attempt(3.seconds, 3.seconds)
+                    bRequest.attributes.put(ConnectBudgetKey, bBudget)
+                    var joined = TimeSource.Monotonic.markNow() // set again as B joins
                     val setups = AtomicInt(0)
-                    engine.h3.beforeSetupForTest = { setups.addAndFetch(1) }
+                    // B's own setup, as it starts: what its budget gives it, against what B's 3 s have left
+                    var ownSetup: Pair<Duration, Duration>? = null
+                    engine.h3.beforeSetupForTest = {
+                        if (setups.addAndFetch(1) == 2) {
+                            val given = bRequest.attributes.getOrNull(ConnectBudgetKey)?.forWait() ?: Duration.INFINITE
+                            ownSetup = given to 3.seconds - joined.elapsedNow()
+                        }
+                    }
                     coroutineScope {
-                        val first = launch { runCatching { engine.h3.connection(t, request()) } }
-                        delay(300.milliseconds)
-                        val joined = TimeSource.Monotonic.markNow()
-                        // B runs under an attempt's budget (its full ct): its own setup after the abandoned one puts that
-                        // budget back when it ends (byDeadline, rv-plat13 m-4)
-                        val bRequest = request()
-                        val bBudget = ConnectBudget.attempt(1.seconds, 1.seconds)
-                        bRequest.attributes.put(ConnectBudgetKey, bBudget)
+                        val first =
+                            launch {
+                                runCatching {
+                                    engine.h3.connection(
+                                        t,
+                                        HttpRequestBuilder()
+                                            .apply {
+                                                url("https://server.test:$port/")
+                                                timeout { connectTimeoutMillis = 10_000 }
+                                            }.build(),
+                                    )
+                                }
+                            }
+                        joinerWait { setups.load() == 1 }
+                        val waiters = engine.h3.setupWaitersForTest.load()
+                        joined = TimeSource.Monotonic.markNow()
                         val second = async { runCatching { engine.h3.connection(t, bRequest) } }
+                        joinerWait { engine.h3.setupWaitersForTest.load() > waiters }
+                        // late in B's budget: B's own setup then has to keep to what is left, not a fresh ct
                         delay(500.milliseconds)
                         first.cancel()
                         val rb = second.await()
@@ -194,8 +269,10 @@ class ClientConnectBudgetTest {
                         val took = joined.elapsedNow()
                         val x = rb.exceptionOrNull()
                         assertTrue(x?.isSetupTimeout() == true, "B's own setup timed out: $rb")
-                        assertTrue("connect_timeout=1000 ms" in x.message.orEmpty(), "B's failure names its ct: ${x.message}")
-                        assertTrue(took < 1300.milliseconds, "B took $took, past its own 1 s")
+                        assertTrue("connect_timeout=3000 ms" in x.message.orEmpty(), "B's failure names its ct: ${x.message}")
+                        val (given, left) = assertNotNullOwn(ownSetup)
+                        assertTrue(given <= left + 20.milliseconds, "B's own setup got $given with $left of B's budget left")
+                        assertTrue(took < 3300.milliseconds, "B took $took, past its own 3 s")
                     }
                     assertEquals(2, setups.load(), "A's abandoned setup, then B's own")
                 }
@@ -205,10 +282,61 @@ class ClientConnectBudgetTest {
         }
     }
 
+    /** The other order of the same calls: A's setup times out (its ct, 1 s) while B waits on it, so it is B's answer. */
+    @Test fun negative_aJoinerOfASetupThatTimesOutTakesItsTimeout() {
+        if (!quicServerExpected) return skipTest("no QUIC server is declared for this platform (quicServerExpected)")
+        clientTest(30.seconds) {
+            val (server, port) = echServer(null, Names())
+            val ios = FaultyIos().apply { cut() }
+            try {
+                testClient(Http3Discovery.H3Only, engine = {
+                    resolverForTest = { _, p -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), p)) }
+                    connectTimeout = 3.seconds
+                    http3 { endpointIoForTest = { local -> ios.open(local) } }
+                }).use { c ->
+                    val engine = c.engine as KuicksilverEngine
+                    val t = H3Target("server.test", "server.test", port)
+                    val setups = AtomicInt(0)
+                    engine.h3.beforeSetupForTest = { setups.addAndFetch(1) }
+                    coroutineScope {
+                        val first =
+                            launch {
+                                runCatching {
+                                    engine.h3.connection(
+                                        t,
+                                        HttpRequestBuilder()
+                                            .apply {
+                                                url("https://server.test:$port/")
+                                                timeout { connectTimeoutMillis = 1_000 }
+                                            }.build(),
+                                    )
+                                }
+                            }
+                        joinerWait { setups.load() == 1 }
+                        val waiters = engine.h3.setupWaitersForTest.load()
+                        val bRequest = HttpRequestBuilder().apply { url("https://server.test:$port/") }.build()
+                        val second = async { runCatching { engine.h3.connection(t, bRequest) } }
+                        joinerWait { engine.h3.setupWaitersForTest.load() > waiters }
+                        // A's setup ends by its own ct before A is cancelled, whenever the runner gets here
+                        val rb = second.await()
+                        first.cancel()
+                        val x = rb.exceptionOrNull()
+                        assertTrue(x?.isSetupTimeout() == true, "A's timeout is B's answer: $rb")
+                        assertTrue("connect_timeout=3000 ms" in x.message.orEmpty(), "B's failure names its own ct: ${x.message}")
+                    }
+                    assertEquals(1, setups.load(), "no second setup after a setup that failed")
+                }
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+    }
+
     /**
-     * The same abandoned setup, with B under a capped attempt (700 ms left of its records phase): its own setup gets what
-     * that budget has left, and its timeout names the 700 ms the call was given, not ct (ConnectBudget.remainder carries
-     * the name over, rv-plat13 m-3).
+     * The same abandoned setup, with B under a capped attempt (2.1 s left of its records phase, ct 3 s): its own setup
+     * gets what that budget has left, and its timeout names the 2.1 s the call was given, not ct (ConnectBudget.remainder
+     * carries the name over, rv-plat13 m-3). The order is forced as above: A's ct is 10 s, and A is cancelled once B has
+     * joined.
      */
     @Test fun negative_aCappedJoinerOfAnAbandonedSetupNamesTheBudgetItWasGiven() {
         if (!quicServerExpected) return skipTest("no QUIC server is declared for this platform (quicServerExpected)")
@@ -218,26 +346,38 @@ class ClientConnectBudgetTest {
             try {
                 testClient(Http3Discovery.H3Only, engine = {
                     resolverForTest = { _, p -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), p)) }
-                    connectTimeout = 1.seconds
+                    connectTimeout = 3.seconds
                     http3 { endpointIoForTest = { local -> ios.open(local) } }
                 }).use { c ->
                     val engine = c.engine as KuicksilverEngine
                     val t = H3Target("server.test", "server.test", port)
-
-                    fun request() = HttpRequestBuilder().apply { url("https://server.test:$port/") }.build()
                     val setups = AtomicInt(0)
                     engine.h3.beforeSetupForTest = { setups.addAndFetch(1) }
                     coroutineScope {
-                        val first = launch { runCatching { engine.h3.connection(t, request()) } }
-                        delay(300.milliseconds)
-                        val bRequest = request()
-                        bRequest.attributes.put(ConnectBudgetKey, ConnectBudget.attempt(1.seconds, 700.milliseconds))
+                        val first =
+                            launch {
+                                runCatching {
+                                    engine.h3.connection(
+                                        t,
+                                        HttpRequestBuilder()
+                                            .apply {
+                                                url("https://server.test:$port/")
+                                                timeout { connectTimeoutMillis = 10_000 }
+                                            }.build(),
+                                    )
+                                }
+                            }
+                        joinerWait { setups.load() == 1 }
+                        val waiters = engine.h3.setupWaitersForTest.load()
+                        val bRequest = HttpRequestBuilder().apply { url("https://server.test:$port/") }.build()
+                        bRequest.attributes.put(ConnectBudgetKey, ConnectBudget.attempt(3.seconds, 2100.milliseconds))
                         val second = async { runCatching { engine.h3.connection(t, bRequest) } }
+                        joinerWait { engine.h3.setupWaitersForTest.load() > waiters }
                         delay(400.milliseconds)
                         first.cancel()
                         val x = second.await().exceptionOrNull()
                         assertTrue(x?.isSetupTimeout() == true, "B's own setup timed out: $x")
-                        assertTrue("connect_timeout=700 ms" in x.message.orEmpty(), "B's failure names its budget: ${x.message}")
+                        assertTrue("connect_timeout=2100 ms" in x.message.orEmpty(), "B's failure names its budget: ${x.message}")
                     }
                     assertEquals(2, setups.load(), "A's abandoned setup, then B's own")
                 }
@@ -246,6 +386,11 @@ class ClientConnectBudgetTest {
             }
         }
     }
+
+    /** Polls [condition] every 10 ms, at most 5 s: a step of a joiner test the next one needs done. */
+    private suspend fun joinerWait(condition: () -> Boolean) = withTimeout(5.seconds) { while (!condition()) delay(10.milliseconds) }
+
+    private fun <T : Any> assertNotNullOwn(v: T?): T = kotlin.test.assertNotNull(v, "B started no setup of its own")
 
     /**
      * A server that takes TCP and never answers TLS, with HTTP/2 to offer: one dial per route (RFC 9113 section 9.1), and
