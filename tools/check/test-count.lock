@@ -2501,6 +2501,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocketTi
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocketTimeoutTest.webSocketSessionsAreLeftAlone
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocketTimeoutTest.whichRequestsTakeTheDefault
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocksProxyTest.absoluteFormCarriesProxyCredentials
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocksProxyTest.anIpv6LiteralGoesToSocks5hAsItsAddress
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocksProxyTest.connect407FailsWithProxyException
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocksProxyTest.httpsThroughSocks5
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSocksProxyTest.negative_aHostPlatformsReadDifferentlyIsNotSentThroughSocks5h

@@ -11,5 +11,9 @@ SPDX-License-Identifier: Apache-2.0
         <domain includeSubdomains="false">::1</domain>
         <!-- the shared tests' hosts behind a proxy (origin.test, p.test, ...): .test never resolves publicly (RFC 6761 section 6.2) -->
         <domain includeSubdomains="true">test</domain>
+        <!-- ClientSocksProxyTest.negative_theSocksTargetTakesTheConnectPathsLiterals: a name (not an IP literal) that a number
+             parser would read as 1.2.3.4, sent over plain http through a socks5h proxy on the loopback; the policy is asked
+             about the URL's host, as OkHttp does, so the name needs a rule of its own -->
+        <domain includeSubdomains="false">+1.2.3.4</domain>
     </domain-config>
 </network-security-config>
