@@ -720,6 +720,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Security
 
+- Release privacy scan (`tools/check/build-paths.py`): it now also reads UTF-16 LE and BE strings, the members of gzip,
+  tar and static archives and the base64 payload of the provenance bundle, and fails on an e-mail address off an
+  explicit allowlist, on a checkout fragment without its home (a worktree, an IDE's projects directory, an agent's working directory)
+  and on a compressed debug section (`.zdebug_*`, `SHF_COMPRESSED`), whose strings it cannot search. Nothing in the
+  publication of 0.3.0-SNAPSHOT matched.
 - QUIC: the congestion controllers of a connection's removed paths are bounded: a controller outlives its path only
   while its packets may still be acknowledged, at most four of them (with the four paths, at most eight referenced at
   all), and past that the oldest one's packets leave the in-flight accounting without a congestion signal and their

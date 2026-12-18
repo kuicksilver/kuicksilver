@@ -189,9 +189,12 @@ Done for the project in October 2026, kept here so it can be repeated for a new 
      debug sections, the export whitelist for the `.so`, the `ksl_` prefix for the archives). No file of the publication
      and not `Kuicksilver.xcframework.zip` may name a home directory of macOS, Linux or Windows, a temporary directory
      (`/tmp/`, `/var/folders/`, ...), a home-relative path, the user or host name of the Mac or a name of
-     `git config kuicksilver.privacy.names`, looked for inside every jar, AAR and klib (`tools/check/build-paths.py`,
-     the names only at scan time): 0.2.0 and 0.2.1 were withdrawn for a home directory path. The SBOM archive
-     and the provenance below are scanned the same way once they are made, before anything is uploaded.
+     `git config kuicksilver.privacy.names`, a checkout fragment without its home (a worktree, an IDE's projects
+     directory, an agent's working directory), or an e-mail address off the scanner's allowlist, and may hold no
+     compressed debug section, looked for inside every jar, AAR, klib, gzip, tar and static archive, in UTF-8 and UTF-16
+     (`tools/check/build-paths.py`, the names only at scan time): 0.2.0 and 0.2.1 were withdrawn for a home directory
+     path. The SBOM archive and the provenance below (the Statement, and the bundle's base64 payload) are scanned the
+     same way once they are made, before anything is uploaded.
    - The supply-chain files of [Supply chain](#supply-chain-sbom-and-provenance), for the GitHub release and not for
      Central: `build/release/kuicksilver-<version>-sbom.zip` (the CycloneDX SBOM of every publication, checked against
      the CycloneDX 1.6 schema) and `build/release/kuicksilver-<version>.intoto.jsonl` (the build provenance, an in-toto

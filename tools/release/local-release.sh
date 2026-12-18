@@ -550,7 +550,7 @@ else
   echo "     not signed (no key, or --unsigned): a release signs the envelope and the three files with the release key"
 fi
 # the SBOM archive and the provenance go to the GitHub release: they may not name a home directory either
-step "privacy: no home-directory path in the SBOM and provenance" python3 -I tools/check/build-paths.py "$sbom_zip" "$prov" "$stmt"
+step "privacy: no home-directory path in the SBOM and provenance" python3 -I tools/check/build-paths.py "$sbom_zip" "$prov" "$stmt" "$payload"
 
 if [ "$gh" = 1 ]; then
   # the checksums of every asset of the GitHub prerelease, their signatures included; then the list itself signed
