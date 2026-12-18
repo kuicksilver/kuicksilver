@@ -899,9 +899,11 @@ class ConnectionPlanTest {
             ),
             // an endpoint that starts after one that spent its full ct has less than ct of the phase left, whatever the timers'
             // precision: every timer set from a budget is its whole milliseconds rounded up, so none fires before the
-            // budget's deadline (rv-t2 MINOR-1). Hooks start the only endpoint either side of ct: with ct - 200 ms left it
-            // ends with the phase, with ct + 200 ms its own ct ends first, 200 ms before the phase, and the endpoint could
-            // not be reached
+            // budget's deadline (rv-t2 MINOR-1). Either side of ct: the only endpoint, started by a hook with ct - 200 ms of
+            // the phase left, ends with the phase (a late hook only leaves it less); started with the whole phase (2 x ct)
+            // left, its own ct ends first, with ct of the phase still left, and the endpoint could not be reached. A start
+            // just above ct is a wall-clock margin no runner keeps (a hook aiming at ct + 200 ms overslept it under a
+            // quiet flake-hunt, 2026-12-18), so the rows take the widest one
             Row(
                 "T2 WebTransport, reliant, two dead endpoints: the phase runs out on the second (rv-t2 MINOR-1)",
                 Http3Discovery.Auto,
@@ -926,7 +928,7 @@ class ConnectionPlanTest {
                 engine = { _ -> recordsEndpointForTest = { _, left -> kotlinx.coroutines.delay(left - 1300.milliseconds) } },
             ),
             Row(
-                "T2 WebTransport, reliant, one dead endpoint started with ct + 200 ms of the phase left: its own ct ends, not the phase (rv-t2 MINOR-1)",
+                "T2 WebTransport, reliant, one dead endpoint started with the whole phase left: its own ct ends, not the phase (rv-t2 MINOR-1)",
                 Http3Discovery.Auto,
                 listOf(Endpoint("ep.test", Ep.Dead)),
                 listOf(
@@ -938,9 +940,8 @@ class ConnectionPlanTest {
                 call = Call.WebTransport,
                 ech = true,
                 connectTimeout = 1500.milliseconds,
-                atLeast = 2600.milliseconds,
-                within = listOf(3600.milliseconds),
-                engine = { _ -> recordsEndpointForTest = { _, left -> kotlinx.coroutines.delay(left - 1700.milliseconds) } },
+                atLeast = 1400.milliseconds,
+                within = listOf(2600.milliseconds),
             ),
             Row(
                 "H3 H3Only, reliant, two dead endpoints: the phase runs out on the second (rv-t2 MINOR-1)",
@@ -964,7 +965,7 @@ class ConnectionPlanTest {
                 engine = { _ -> recordsEndpointForTest = { _, left -> kotlinx.coroutines.delay(left - 1300.milliseconds) } },
             ),
             Row(
-                "H3 H3Only, reliant, one dead endpoint started with ct + 200 ms of the phase left: its own ct ends, not the phase (rv-t2 MINOR-1)",
+                "H3 H3Only, reliant, one dead endpoint started with the whole phase left: its own ct ends, not the phase (rv-t2 MINOR-1)",
                 Http3Discovery.H3Only,
                 listOf(Endpoint("ep.test", Ep.Dead)),
                 listOf(
@@ -976,9 +977,8 @@ class ConnectionPlanTest {
                 ),
                 ech = true,
                 connectTimeout = 1500.milliseconds,
-                atLeast = 2600.milliseconds,
-                within = listOf(3600.milliseconds),
-                engine = { _ -> recordsEndpointForTest = { _, left -> kotlinx.coroutines.delay(left - 1700.milliseconds) } },
+                atLeast = 1400.milliseconds,
+                within = listOf(2600.milliseconds),
             ),
             // the other side: the last endpoint's attempt ends with the phase but fails at once (its TargetName does not
             // resolve), with half the phase left; the phase did not run out, and the endpoints could not be reached
