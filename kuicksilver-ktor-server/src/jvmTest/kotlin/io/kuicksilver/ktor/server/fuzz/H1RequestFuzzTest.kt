@@ -180,8 +180,8 @@ class H1RequestFuzzTest {
         }
 
     /**
-     * A request head as [sequentialPass] read it: whether it was HEAD, made a tunnel, or asked to end the connection after
-     * its response (`Connection: close`, or HTTP/1.0 without `keep-alive`).
+     * A request head as [sequentialPass] read it: whether it was HEAD, a CONNECT (a tunnel), or asked to end the
+     * connection after its response (`Connection: close`, or HTTP/1.0 without `keep-alive`).
      */
     private class Head(
         val head: Boolean,
@@ -203,10 +203,10 @@ class H1RequestFuzzTest {
      * The pipeline's steps for each request in [data], on their own: the empty lines before a head skipped, the head
      * checks ([checkRequestHead]), Ktor's parser, the fields as sent ([requestFields]), the framing ([RequestFraming.of])
      * and the body ([RequestFraming.readBody], chunked included), until a request the pipeline would not read past (a
-     * refusal, a faulty framing, CONNECT or an upgrade, a head over the limit) or the end of the input. Only a refusal
-     * ([RequestHeadRefused]), a malformed chunked body, the end of the input inside a message, and the errors of Ktor's
-     * own parser (a [ParserException], a line too long) may come out: anything else is a bug the pipeline would answer
-     * with a 400. The pipeline's other catch-alls guard Ktor's code (`ConnectionOptions.parse`) and the handler, which
+     * refusal, a faulty framing, a CONNECT once its body is read, a head over the limit; an upgrade offer is no such
+     * request, as the stand-in handler refuses it) or the end of the input. Only a refusal ([RequestHeadRefused]), a
+     * malformed chunked body, the end of the input inside a message, and the errors of Ktor's own parser (a
+     * [ParserException], a line too long) may come out: anything else is a bug the pipeline would answer with a 400. The pipeline's other catch-alls guard Ktor's code (`ConnectionOptions.parse`) and the handler, which
      * this pass does not run.
      */
     @OptIn(InternalAPI::class)
@@ -228,24 +228,28 @@ class H1RequestFuzzTest {
                     val version = HttpProtocolVersion.parse(request.version)
                     val fields = requestFields(request, input.keptFieldValues, version)
                     val method = request.method.value
-                    val tunnel = method == "CONNECT" || fields["Upgrade"] != null
+                    // the stand-in refuses every upgrade, so the pipeline reads on after an Upgrade field as after any
+                    // request (RFC 9110 section 7.8: a server MAY ignore it); only CONNECT is the last request
+                    val tunnel = method == "CONNECT"
                     // as the call layer decides it (requestEndsConnection, what the stand-in handler uses too)
                     val ends = requestEndsConnection(version, fields.getAll("Connection").orEmpty())
                     heads += Head(method == "HEAD", tunnel, ends)
                     val framing = RequestFraming.of(request, fields)
                     checkFraming(fields.getAll("Transfer-Encoding").orEmpty(), framing)
                     if (framing.fault != null) return Pass(heads, open = false)
-                    if (tunnel) return Pass(heads, open = true)
-                    if (!framing.hasBody) continue
-                    val out = ByteChannel()
-                    coroutineScope {
-                        launch { out.readBuffer() } // the handler reads the body as it comes
-                        try {
-                            framing.readBody(input, out)
-                        } finally {
-                            out.flushAndClose()
+                    if (framing.hasBody) {
+                        // a CONNECT's too: the pipeline reads it as framed before the request ends the connection
+                        val out = ByteChannel()
+                        coroutineScope {
+                            launch { out.readBuffer() } // the handler reads the body as it comes
+                            try {
+                                framing.readBody(input, out)
+                            } finally {
+                                out.flushAndClose()
+                            }
                         }
                     }
+                    if (tunnel) return Pass(heads, open = true)
                 } finally {
                     request.release()
                 }
@@ -269,7 +273,7 @@ class H1RequestFuzzTest {
      * head with an empty line; interim responses are skipped; there are no more final responses than
      * requests; a final response's body is none for HEAD, 1xx, 204 and 304, else as its Content-Length or chunks say, or
      * the rest; and nothing follows a response that says `Connection: close`. Once past the requests the pass could follow
-     * (a tunnel or an upgrade), the rest is not checked.
+     * (a tunnel), the rest is not checked.
      */
     private class Answered(
         val finals: Int,
@@ -363,6 +367,50 @@ class H1RequestFuzzTest {
         for (i in from..b.size - what.size) if ((what.indices).all { b[i + it] == what[it] }) return i
         return -1
     }
+
+    /**
+     * An Upgrade field ends no pass: the stand-in handler refuses every upgrade, and the pipeline then reads the request's
+     * body and the requests after it. A pass that stopped there judged a reset over a body it had not read (a cut one,
+     * after the handler had answered) with an ending that said nothing about it.
+     */
+    @Test fun negative_thePassReadsOnPastAnUpgradeField() =
+        runTest {
+            val upgrade = "GET / HTTP/1.1\r\nHost: s\r\nUpgrade: websocket\r\nConnection: upgrade\r\n\r\n"
+            val next = sequentialPass((upgrade + "GET / HTTP/1.1\r\nHost: s\r\nContent-Length: 9\r\n\r\nab").encodeToByteArray())
+            assertEquals(Ending.CUT_BODY, next.ending, "the cut body of the request after an upgrade offer")
+            assertEquals(2, next.heads.size)
+            assertTrue(next.heads.none { it.tunnel })
+            val own = sequentialPass("GET / HTTP/1.1\r\nHost: s\r\nUpgrade: s\r\nContent-Length: 9\r\n\r\nab".encodeToByteArray())
+            assertEquals(Ending.CUT_BODY, own.ending, "the cut body of a request with an Upgrade field")
+            val malformed =
+                sequentialPass(
+                    "GET / HTTP/1.1\r\nHost: s\r\nUpgrade: s\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nabcdeXX".encodeToByteArray(),
+                )
+            assertEquals(Ending.MALFORMED_BODY, malformed.ending, "the malformed body of a request with an Upgrade field")
+            val whole = sequentialPass((upgrade + upgrade).encodeToByteArray())
+            assertEquals(Ending.CLEAN, whole.ending)
+            assertEquals(2, whole.heads.size)
+            assertTrue(!whole.open, "nothing past the input")
+        }
+
+    /** A CONNECT ends the pass once its body, which the pipeline reads as framed, has been read: a cut one is a cut body. */
+    @Test fun negative_thePassReadsTheBodyOfAConnect() =
+        runTest {
+            val cut = sequentialPass("CONNECT s:1 HTTP/1.1\r\nHost: s:1\r\nContent-Length: 9\r\n\r\nab".encodeToByteArray())
+            assertEquals(Ending.CUT_BODY, cut.ending)
+            val malformed =
+                sequentialPass(
+                    "CONNECT s:1 HTTP/1.1\r\nHost: s:1\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nabcdeXX".encodeToByteArray(),
+                )
+            assertEquals(Ending.MALFORMED_BODY, malformed.ending)
+            val whole =
+                sequentialPass(
+                    "CONNECT s:1 HTTP/1.1\r\nHost: s:1\r\nContent-Length: 2\r\n\r\nabGET / HTTP/1.1\r\nHost: s\r\n\r\n".encodeToByteArray(),
+                )
+            assertEquals(1, whole.heads.size, "nothing read past the CONNECT")
+            assertTrue(whole.heads.single().tunnel && whole.open)
+            assertEquals(Ending.OTHER, whole.ending)
+        }
 
     /**
      * [TE_FAULTS] names RequestFraming's fault for each way a Transfer-Encoding value itself is wrong: a reworded fault

@@ -4982,6 +4982,8 @@ kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.fuzz.CampaignTabl
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.fuzz.CampaignTableTest.negative_aRowWithSixFieldsFails
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.fuzz.CommittedCorpusReplayTest.everyCommittedInputPasses
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.fuzz.H1RequestFuzzTest.h1Request
+kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.fuzz.H1RequestFuzzTest.negative_thePassReadsOnPastAnUpgradeField
+kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.fuzz.H1RequestFuzzTest.negative_thePassReadsTheBodyOfAConnect
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.fuzz.H1RequestFuzzTest.negative_transferEncodingFaultsAreTheOnesChecked
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.fuzz.ProxyHeaderFuzzTest.proxyHeader
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.h1.BodyDeadlineRaceTest.negative_anH1BodyByteThatArrivedAsTheDeadlineFiresIsRead
