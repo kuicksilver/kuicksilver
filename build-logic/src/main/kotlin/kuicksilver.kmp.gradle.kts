@@ -118,13 +118,19 @@ kotlin {
         namespace = "io.kuicksilver." + project.name.removePrefix("kuicksilver-").replace('-', '.').replace("native", "nativelib")
         compileSdk = 35
         minSdk = 24
+        // JVM 17 bytecode, as docs/guide/android.md promises: without it the AAR's classes follow the JDK 21 toolchain, and
+        // an app compiled for a lower JVM target cannot call an inline function (quicClientConfig, tlsConfig) from them
+        compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
         withHostTestBuilder {}.configure {}
         withDeviceTestBuilder { sourceSetTreeName = "test" }.configure {
             instrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
             // the leak sentinel on a device (kuicksilver.leak-sentinel): every plain test class runs through its runner
             instrumentationRunnerArguments["runnerBuilder"] = "io.kuicksilver.testing.sentinel.LeakSentinelRunnerBuilder"
         }
-        packaging { resources.excludes += setOf("META-INF/AL2.0", "META-INF/LGPL2.1", "META-INF/*.kotlin_module") }   // LICENSE/NOTICE stay: every artifact carries them (Apache-2.0 section 4)
+        packaging { resources.excludes += setOf("META-INF/AL2.0", "META-INF/LGPL2.1") }   // LICENSE/NOTICE stay: every artifact carries them (Apache-2.0 section 4)
+        // This packaging block applies to the published AAR too, so it must never exclude META-INF/*.kotlin_module: that
+        // module index is how the Kotlin compiler finds top-level declarations (quicClientConfig, tlsConfig) in classes.jar,
+        // and an Android consumer cannot import a single one without it (0.3.0-rc1). The device-test APKs drop it below.
     }
     linuxX64(); linuxArm64()
     macosArm64()   // macosX64 dropped 2026-10-09 (owner decision): deprecated by Kotlin, never tested; the JVM on Intel Macs keeps its JNI library
@@ -179,6 +185,13 @@ kotlin {
             implementation("androidx.test.ext:junit:1.2.1")
         }
     }
+}
+
+// The Kotlin module index stays out of the device-test APKs only: no compiler reads an APK. AGP 9.3 already drops it from
+// every APK (ResourcesApkPackagingImpl) and from no AAR; the rule is stated here for the test APKs, never in
+// android { packaging } above, which also shapes the published AAR (tools/check/aar-kotlin-module.sh checks every AAR).
+androidComponents {
+    onVariants { variant -> variant.deviceTests.values.forEach { it.packaging.resources.excludes.add("/META-INF/*.kotlin_module") } }
 }
 
 // jvmCommonMain (JVM and Android) has no compilation of its own, so Dokka gets no classpath for it and renders the

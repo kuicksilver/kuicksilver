@@ -694,7 +694,8 @@ to it. Write down here what GHCR answered on the first publish.
 
 - `-Pkuicksilver.sign=false` publishes unsigned (to count files, or on a machine without the key); a release never uses
   it, and `local-release.sh` refuses when a `gradle.properties` sets it.
-- `tools/check/consumer-smoke.sh <version>` builds `samples/realtime-telemetry` from a local publication;
+- `tools/check/consumer-smoke.sh <version>` builds `samples/realtime-telemetry` from a local publication, and
+  `tools/check/consumer-smoke.sh --android <version>` the Compose demo's Android app (`ANDROID_HOME` set);
   `KSL_MAVEN_REPO=build/release/m2` points it at the dry run's repository instead of `~/.m2`.
 - The published jars and AARs carry `META-INF/LICENSE`, `META-INF/NOTICE` and the OpenSSL license under
   `META-INF/licenses/<module>/`; the native jar's manifest names the OpenSSL version and its SHA-256.

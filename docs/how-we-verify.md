@@ -227,9 +227,9 @@ refuses anything else ([release.md](release.md)). `tools/ci/local-matrix.sh --dr
 
 | Steps | Count |
 |---|---|
-| default | 83 |
-| for a release, with `--with-interop --with-windows` | 88 |
-| with `--with-browser` too (Chrome WebTransport) | 89 |
+| default | 86 |
+| for a release, with `--with-interop --with-windows` | 91 |
+| with `--with-browser` too (Chrome WebTransport) | 92 |
 
 | Platform or area | What runs |
 |---|---|
