@@ -206,8 +206,10 @@ class H1RequestFuzzTest {
      * refusal, a faulty framing, a CONNECT once its body is read, a head over the limit; an upgrade offer is no such
      * request, as the stand-in handler refuses it) or the end of the input. Only a refusal ([RequestHeadRefused]), a
      * malformed chunked body, the end of the input inside a message, and the errors of Ktor's own parser (a
-     * [ParserException], a line too long) may come out: anything else is a bug the pipeline would answer with a 400. The pipeline's other catch-alls guard Ktor's code (`ConnectionOptions.parse`) and the handler, which
-     * this pass does not run.
+     * [ParserException], a line too long) may come out: anything else is a bug the pipeline would answer with a 400. The
+     * pipeline's other catch-alls guard Ktor's code (`ConnectionOptions.parse`) and the handler, which this pass does not
+     * run. In mode 2 the pipeline stops at an upgrade offer that the stand-in leaves open, where this pass reads on: no
+     * oracle may count on the pass's requests after one there.
      */
     @OptIn(InternalAPI::class)
     private suspend fun sequentialPass(data: ByteArray): Pass {
