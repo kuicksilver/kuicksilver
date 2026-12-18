@@ -84,7 +84,11 @@ internal class H2ConnectionCore(
 
     /**
      * Recently closed streams: true when we sent RST_STREAM or discarded them (late frames are ignored), false otherwise
-     * (STREAM_CLOSED), a request dropped before its HEADERS were written included.
+     * (STREAM_CLOSED), a request dropped before its HEADERS were written included: once a later request closed that one
+     * (section 5.1.1), the peer's DATA there is a stream error STREAM_CLOSED (section 6.1), its HEADERS a connection error
+     * STREAM_CLOSED (section 5.1, "closed"), its PUSH_PROMISE a PROTOCOL_ERROR (section 6.6) and its PRIORITY with a
+     * dependency on itself a stream error PROTOCOL_ERROR (RFC 7540 section 5.3.1), as on every stream closed without a
+     * reset of ours.
      */
     internal val recentlyClosed = LinkedHashMap<Int, Boolean>()
     internal val recentlyClosedMax = maxOf(256, minOf(settings.maxConcurrentStreams, 4_096) * 2)
@@ -361,8 +365,12 @@ internal class H2ConnectionCore(
 
     internal fun peerInitiated(id: Int): Boolean = (id and 1 == 1) == !client
 
-    /** Our stream whose HEADERS are still queued: idle to the peer (section 5.1). */
-    internal fun notYetSent(id: Int): Boolean = streams[id]?.let { it.local && !it.headersSent } == true
+    /**
+     * Our stream whose HEADERS are still queued, or that was dropped before they were written, and that no later stream of
+     * ours closed (section 5.1.1): idle to the peer (section 5.1). One a later stream closed is closed to the peer, whether
+     * or not the driver released it yet.
+     */
+    internal fun notYetSent(id: Int): Boolean = streams[id]?.let { it.local && !it.headersSent } == true && isIdle(id)
 
     /**
      * Idle (section 5.1): never used by its initiator yet. Ours are used once their HEADERS are written: one we opened and

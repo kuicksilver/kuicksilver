@@ -648,7 +648,8 @@ class StreamStateTest {
      * frame is received and processed." A request dropped before its HEADERS were written (and released by the driver) had
      * no RST_STREAM: a PUSH_PROMISE on it, before our SETTINGS_ENABLE_PUSH = 0 is acknowledged, is the peer's error, whether
      * the stream is still idle to the peer (section 5.1) or a later request closed it (section 5.1.1); DATA on the closed one
-     * is STREAM_CLOSED (section 6.1). Found by http2.connectionClient.
+     * is a stream error STREAM_CLOSED (section 6.1), HEADERS a connection error STREAM_CLOSED (section 5.1, "closed": the
+     * stream closed without a reset of ours). Found by http2.connectionClient.
      */
     @Test
     fun negative_pushPromiseOnARequestDroppedBeforeItsHeadersIsAConnectionError() {
@@ -666,6 +667,8 @@ class StreamStateTest {
         idle.send(FrameEncoder.pushPromise(a, 2, idle.hpackOut.encode(GET), endHeaders = true))
         idle.assertConnectionError(Http2ErrorCode.PROTOCOL_ERROR)
         assertEquals(emptyList(), idle.resets(), "no RST_STREAM for the promise")
+        // judged as idle (section 5.1), not by what the core remembers of the dropped stream
+        assertEquals("PUSH_PROMISE on idle stream $a", idle.goAway()!!.debug.decodeToString())
         // closed by a later request whose HEADERS went
         fun closedByALater(): Pair<RawH2Peer, Int> {
             val later = RawH2Peer(Role.CLIENT)
@@ -683,6 +686,10 @@ class StreamStateTest {
             later.send(later.data(b, 1, endStream = false))
             later.assertStreamError(b, Http2ErrorCode.STREAM_CLOSED)
         }
+        closedByALater().let { (later, b) ->
+            later.send(later.headers(b, OK, endStream = true))
+            later.assertConnectionError(Http2ErrorCode.STREAM_CLOSED)
+        }
         // a request we did reset with a RST_STREAM still takes a promise that crossed it: decoded, then cancelled
         val crossed = RawH2Peer(Role.CLIENT)
         crossed.send(FrameEncoder.settings(IntArray(0), LongArray(0)))
@@ -695,6 +702,43 @@ class StreamStateTest {
         crossed.send(FrameEncoder.pushPromise(c, 2, crossed.hpackOut.encode(GET), endHeaders = true))
         crossed.assertStreamError(2, Http2ErrorCode.CANCEL)
         assertEquals(false, crossed.core.isClosed)
+    }
+
+    /**
+     * RFC 9113 section 5.1.1: a later request's HEADERS close a request of ours dropped before its HEADERS were written, for
+     * the peer as for us, whether or not the driver released the dropped one yet; section 6.1: DATA there is a stream error
+     * STREAM_CLOSED, and the connection stays. Before the release the core took the stream for one still idle to the peer
+     * (its HEADERS not sent) and ended the connection with PROTOCOL_ERROR.
+     */
+    @Test
+    fun negative_dataOnARequestDroppedUnsentThenClosedByALaterOneIsStreamClosedReleasedOrNot() {
+        for (releasedFirst in listOf(true, false)) {
+            val c = RawH2Peer(Role.CLIENT)
+            c.handshake()
+            val dropped = c.core.openStream(GET, endStream = true)
+            c.core.reset(dropped, Http2ErrorCode.CANCEL, 0)
+            c.events()
+            if (releasedFirst) c.core.release(dropped)
+            val later = c.core.openStream(GET, endStream = false)
+            assertEquals(listOf(later), c.read().filterIsInstance<Frame.Headers>().map { it.streamId })
+            c.send(c.data(dropped, 1, endStream = false))
+            c.assertStreamError(dropped, Http2ErrorCode.STREAM_CLOSED)
+            assertEquals(false, c.core.isClosed, "released first: $releasedFirst")
+            if (!releasedFirst) c.core.release(dropped)
+            // one RST_STREAM per stream: a second DATA is discarded
+            c.send(c.data(dropped, 1, endStream = false))
+            c.read()
+            assertEquals(1, c.resets().count { it.streamId == dropped }, "released first: $releasedFirst")
+            // while it is still idle to the peer (no later request went), DATA on it is PROTOCOL_ERROR either way
+            val idle = RawH2Peer(Role.CLIENT)
+            idle.handshake()
+            val unsent = idle.core.openStream(GET, endStream = true)
+            idle.core.reset(unsent, Http2ErrorCode.CANCEL, 0)
+            idle.events()
+            if (releasedFirst) idle.core.release(unsent)
+            idle.send(idle.data(unsent, 1, endStream = false))
+            idle.assertConnectionError(Http2ErrorCode.PROTOCOL_ERROR)
+        }
     }
 
     /**

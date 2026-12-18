@@ -131,10 +131,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   stream was failed before it was reset, so a writer that ran in between could still send the HEADERS, followed by an
   RST_STREAM CANCEL, after the call had already failed (seen on a slow Android 7.0 emulator).
 - HTTP/2 client: a server's PUSH_PROMISE on a request that was cancelled before its HEADERS were written is now a
-  connection error of type PROTOCOL_ERROR (RFC 9113 sections 5.1 and 6.6), and its DATA there, once a later request
-  closed the stream, a stream error STREAM_CLOSED (section 6.1). Such a stream got no RST_STREAM, so the server never saw
-  it; it was remembered as one we had reset, which made the client take the promise (and cancel the promised stream)
-  and ignore the DATA.
+  connection error of type PROTOCOL_ERROR (RFC 9113 sections 5.1 and 6.6). Once a later request closed such a stream
+  (section 5.1.1), the server's DATA there is a stream error STREAM_CLOSED (section 6.1) and its HEADERS a connection
+  error STREAM_CLOSED (section 5.1, "closed"), as on any stream closed without a reset of ours. Such a stream got no
+  RST_STREAM, so the server never saw it; it was remembered as one we had reset, which made the client take the promise
+  (and cancel the promised stream) and ignore the DATA and the HEADERS. DATA there before the client was done with the
+  cancelled request ended the connection with PROTOCOL_ERROR instead, as if the stream were still idle to the server.
 - Android: the AARs now carry the Kotlin module index (`META-INF/<module>.kotlin_module` in `classes.jar`), so top-level
   functions such as `quicClientConfig` and `tlsConfig` resolve from a Kotlin Android app; before, only classes did
   (reported in #1 by @bqv, thanks).
