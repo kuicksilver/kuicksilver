@@ -215,6 +215,10 @@ Targets of every published module (`kuicksilver.kmp` convention plugin): `jvm`, 
 `linuxX64`, `linuxArm64`, `macosArm64`, `iosArm64`, `iosSimulatorArm64`, `mingwX64`. JS and Wasm are not targets;
 `macosX64` was dropped (Intel Macs are served by the JVM and its JNI library).
 
+The API is designed for Kotlin consumers: Kotlin/JVM, Android and Kotlin Multiplatform. Direct use from Java source is not
+supported: members that take or return a value class such as `Duration` are not callable from Java, and suspend
+functions need a `Continuation`. A Java application can still use Kuicksilver through a Kotlin module of its own.
+
 The Android artifacts are built with AGP 9.3.3, inside the range Kotlin 2.4.20 documents as tested (up to 9.3.x);
 the AGP version only affects the build, not consumers, who can use any AGP their Kotlin supports.
 
