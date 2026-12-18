@@ -35,7 +35,7 @@ if [ "${1:-}" = --central ]; then
     aars=()
     for m in "${modules[@]}"; do
       a="$dl/$m-android-$version.aar"
-      curl -fsSL --retry 3 -o "$a" "https://repo1.maven.org/maven2/io/kuicksilver/$m-android/$version/$m-android-$version.aar" \
+      curl -fsSL --proto =https --proto-redir =https --retry 3 -o "$a" "https://repo1.maven.org/maven2/io/kuicksilver/$m-android/$version/$m-android-$version.aar" \
         || { echo "missing on Maven Central: io.kuicksilver:$m-android:$version" >&2; exit 1; }
       aars+=("$a")
     done
