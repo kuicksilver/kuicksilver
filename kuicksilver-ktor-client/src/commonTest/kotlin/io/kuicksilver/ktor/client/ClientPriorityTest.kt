@@ -157,19 +157,34 @@ class ClientPriorityTest {
             }
         }
 
-    /** The HTTP/1.1 hop of a redirect never updates the HTTP/3 stream of the hop before it. */
+    /**
+     * The HTTP/1.1 hop of a redirect never updates the HTTP/3 stream of the hop before it. The first hop goes over HTTP/3
+     * whatever the timing (no race: TCP only once HTTP/3 failed), so there is an HTTP/3 stream before; with the race, a
+     * TCP that won it left none, and the test checked nothing.
+     */
     @Test fun updatePriorityAfterRedirectToH1IsFalse() =
         h3Test {
             val (plain, plainPort) = testServer(plain = true) { routing { get("/f") { call.respondText("ok") } } }
+            val firstHop = kotlinx.coroutines.CompletableDeferred<String>()
             val (server, port) =
                 testServer {
-                    routing { get("/r") { call.respondRedirect("http://127.0.0.1:$plainPort/f") } }
+                    routing {
+                        get("/r") {
+                            firstHop.complete(call.request.httpVersion)
+                            call.respondRedirect("http://127.0.0.1:$plainPort/f")
+                        }
+                    }
                 }
             try {
-                testClient(Http3Discovery.Preferred, block = { install(HttpRedirect) { allowHttpsDowngrade = true } }).use { c ->
+                testClient(
+                    Http3Discovery.Preferred,
+                    engine = { http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+                    block = { install(HttpRedirect) { allowHttpsDowngrade = true } },
+                ).use { c ->
                     c.prepareGet("https://127.0.0.1:$port/r") { priority(1) }.execute { r ->
                         assertEquals(HttpProtocolVersion.HTTP_1_1, r.version)
                         assertEquals("ok", r.bodyAsText())
+                        assertEquals("HTTP/3", firstHop.await(), "the hop before went over HTTP/3")
                         assertFalse(r.updatePriority(6, incremental = false), "no PRIORITY_UPDATE on the redirect's HTTP/3 stream")
                     }
                 }

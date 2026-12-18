@@ -398,37 +398,64 @@ class H2RuntimeTest {
         }
 
     /**
-     * RFC 9113 section 5.4.2: one RST_STREAM per stream. A malformed response (content-length 3, 5 bytes) fails the stream
-     * and resets it with PROTOCOL_ERROR; the application's reset that lands between the two (its call ended meanwhile)
-     * sends nothing more. Before, the reset checked nothing and its CANCEL went out first, in place of the PROTOCOL_ERROR.
+     * A stream error of ours in the peer's message fails the stream and resets it in the core in one step
+     * (H2Runtime.failAndReset), as a body that fails or a cancel does (H2FailOrderTest): whoever the failure wakes finds
+     * the stream closed in the core, never open with the reset still to come. [answer] is the server's message on the
+     * client's GET, [code] the reset it earns, [expected] the failure. Before, these paths failed first and reset after.
+     * The application's reset after it sends nothing more (RFC 9113 section 5.4.2: one RST_STREAM per stream).
      */
-    @Test fun negative_aResetBetweenAMalformedFailureAndItsRstSendsNothing() =
-        runTest {
-            val (srv, deferred) = raw()
-            srv.settings()
-            val client = deferred.await()
-            val s = client.get()
-            runCurrent()
-            srv.read()
-            var raced = 0
-            client.rt.afterMalformedFailForTest = {
-                client.rt.afterMalformedFailForTest = null
-                raced++
-                s.cancel()
-            }
-            srv.write(
-                srv.headers(s.id, listOf(":status" to "200", "content-length" to "3"), endStream = false),
-                FrameEncoder.data(s.id, "short".encodeToByteArray(), 0, 5, false),
+    private fun ourStreamErrorIsResetBeforeItsFailureWakesAnyone(
+        code: Http2ErrorCode,
+        expected: kotlin.reflect.KClass<out Http2Exception>,
+        answer: suspend RawServer.(id: Int) -> Unit,
+    ) = runTest {
+        val (srv, deferred) = raw()
+        srv.settings()
+        val client = deferred.await()
+        val s = client.get()
+        runCurrent()
+        srv.read()
+        val atTheFailure = ArrayList<String>()
+        s.onFailedForTest { e -> atTheFailure += "${e::class.simpleName} ${s.coreStateForTest}" }
+        srv.answer(s.id)
+        runCurrent()
+        assertEquals(listOf("${expected.simpleName} ${io.kuicksilver.http2.core.StreamState.CLOSED}"), atTheFailure)
+        s.cancel() // the call ended meanwhile: nothing more goes out
+        runCurrent()
+        val resets = srv.read().filterIsInstance<Frame.RstStream>().filter { it.streamId == s.id }
+        assertEquals(listOf(code.code), resets.map { it.errorCode })
+        assertTrue(client.isUsable, "a stream error, not the connection's")
+        s.release()
+        runCurrent()
+        assertTrue(srv.read().none { it is Frame.RstStream }, "no second RST_STREAM at the release")
+    }
+
+    /** RFC 9113 section 8.1.1: content-length 3 and 5 bytes of content is a malformed response, a PROTOCOL_ERROR. */
+    @Test fun negative_aMalformedResponseIsResetBeforeItsFailureWakesAnyone() =
+        ourStreamErrorIsResetBeforeItsFailureWakesAnyone(Http2ErrorCode.PROTOCOL_ERROR, Http2Exception.MalformedMessage::class) { id ->
+            write(
+                headers(id, listOf(":status" to "200", "content-length" to "3"), endStream = false),
+                FrameEncoder.data(id, "short".encodeToByteArray(), 0, 5, false),
             )
-            runCurrent()
-            assertEquals(1, raced, "the malformed message was seen")
-            assertFailsWith<Http2Exception.MalformedMessage> { s.body.readAll() }
-            runCurrent()
-            val resets = srv.read().filterIsInstance<Frame.RstStream>().filter { it.streamId == s.id }
-            assertEquals(listOf(Http2ErrorCode.PROTOCOL_ERROR.code), resets.map { it.errorCode })
-            s.release()
-            runCurrent()
-            assertTrue(srv.read().none { it is Frame.RstStream }, "no second RST_STREAM at the release")
+        }
+
+    /**
+     * RFC 9113 section 8.2: a response head above our SETTINGS_MAX_HEADER_LIST_SIZE (64 KiB) fails the request, whose
+     * stream is reset with CANCEL.
+     */
+    @Test fun negative_aResponseHeadAboveTheListSizeIsResetBeforeItsFailureWakesAnyone() =
+        ourStreamErrorIsResetBeforeItsFailureWakesAnyone(Http2ErrorCode.CANCEL, Http2Exception.FieldSectionTooLarge::class) { id ->
+            // :status 200, then literal fields without indexing (RFC 7541 section 6.2.2), 5 x 15000 bytes: above 64 KiB,
+            // in a HEADERS and CONTINUATIONs of at most the default SETTINGS_MAX_FRAME_SIZE (16384)
+            val big =
+                (1..5).fold(byteArrayOf(0x88.toByte())) { b, n ->
+                    b + byteArrayOf(0x00) + hpackString("x-big-$n") + hpackString("b".repeat(15_000))
+                }
+            val parts = big.toList().chunked(16_000).map { it.toByteArray() }
+            write(
+                FrameEncoder.headers(id, parts.first(), false, parts.size == 1, -1),
+                *parts.drop(1).mapIndexed { i, part -> FrameEncoder.continuation(id, part, i == parts.size - 2) }.toTypedArray(),
+            )
         }
 
     @Test fun negative_resetFailsTheBodyNotEndsIt() =

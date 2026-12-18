@@ -194,16 +194,20 @@ class ClientEventListenerTest {
             val (server, port) = testServer { routing { get("/") { call.respondText("ok") } } }
             val events = Recorder()
             try {
-                testClient(Http3Discovery.Preferred, engine = { observability { eventListener = events } }).use { c ->
+                // TCP only once HTTP/3 failed: HTTP/3 wins whatever the timing, so the reuse below is always checked (with
+                // the race a TCP that won it on a slow device skipped it)
+                testClient(Http3Discovery.Preferred, engine = {
+                    observability { eventListener = events }
+                    http3 { expert { raceHeadStart = RaceHeadStart.NoRace } }
+                }).use { c ->
                     val r = c.get("https://127.0.0.1:$port/")
                     assertEquals("ok", r.bodyAsText())
+                    assertEquals(HttpProtocolVersion.HTTP_3_0, r.version)
                     val e = events.events
-                    assertTrue("race ${r.version}" in e, "the race's winner carried the call: $e")
-                    assertTrue("selected ${r.version} Race" in e, "$e")
-                    if (r.version == HttpProtocolVersion.HTTP_3_0) {
-                        assertEquals("ok", c.get("https://127.0.0.1:$port/").bodyAsText())
-                        assertTrue("selected HTTP/3.0 ExistingConnection" in events.events, "${events.events}")
-                    }
+                    assertTrue("race HTTP/3.0" in e, "the race's winner carried the call: $e")
+                    assertTrue("selected HTTP/3.0 Race" in e, "$e")
+                    assertEquals("ok", c.get("https://127.0.0.1:$port/").bodyAsText())
+                    assertTrue("selected HTTP/3.0 ExistingConnection" in events.events, "${events.events}")
                 }
             } finally {
                 server.stop(100, 500)

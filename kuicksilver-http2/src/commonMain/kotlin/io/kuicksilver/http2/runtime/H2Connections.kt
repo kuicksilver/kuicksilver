@@ -270,6 +270,16 @@ public class H2ClientStream internal constructor(
         s.answered.invokeOnCompletion(handler)
     }
 
+    /** Tests: runs [handler] synchronously at the moment the stream fails, as [onAnsweredForTest] does for its answer. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class) // getCompleted: read in its own completion
+    internal fun onFailedForTest(handler: (Throwable) -> Unit) {
+        s.failed.invokeOnCompletion { if (it == null) handler(s.failed.getCompleted()) }
+    }
+
+    /** Tests: the core's state of this stream, read under the runtime's lock; null once the core forgot it. */
+    internal val coreStateForTest: io.kuicksilver.http2.core.StreamState?
+        get() = rt.lock.withLock { rt.core.streams[s.id]?.state }
+
     /**
      * Sends [source] as the request content and ends the stream ([end], the default; false leaves it open for more),
      * within the server's flow-control windows; a wait for window longer than [stallMillis] (null: none) fails the stream

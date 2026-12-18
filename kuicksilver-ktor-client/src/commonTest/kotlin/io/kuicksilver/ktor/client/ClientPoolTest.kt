@@ -324,6 +324,9 @@ class ClientPoolTest {
                         val r = c.get(url)
                         assertEquals("ok", r.bodyAsText())
                         assertTrue(r.version != HttpProtocolVersion.HTTP_3_0, "${r.version}")
+                        // over TCP because the store is behind, not for want of an alternative: without the diversion
+                        // the request takes Auto's own path, which also ends over TCP here (no Alt-Svc ever used)
+                        assertEquals(ProtocolReason.AltSvcStoreFailed, r.kuicksilverDiagnostics?.reason, "the reason")
                     }
                     assertEquals(emptyList(), inner.get(AltSvcStore.originOf(io.ktor.http.Url(url))), "no Alt-Svc learned")
                 }
@@ -342,7 +345,14 @@ class ClientPoolTest {
                 for ((mode, more) in modes) {
                     testClient(mode, engine = {
                         network { networkId = { "wifi" } }
-                        http3 { altSvcStore = store }
+                        // Preferred and the hints race HTTP/3 against TCP: on a network where QUIC was never confirmed TCP
+                        // starts after 10 ms, and on a slow device (the API 24 emulator) it won, so the response came over
+                        // HTTP/1.1 with nothing wrong. TCP only once HTTP/3 failed: the version then says which path the
+                        // request took, and the store's Auto-only diversion (straight to TCP, no race) is still caught
+                        http3 {
+                            altSvcStore = store
+                            expert { raceHeadStart = RaceHeadStart.NoRace }
+                        }
                         more()
                     }).use { c ->
                         val r = c.get(url)

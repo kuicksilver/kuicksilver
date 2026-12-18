@@ -126,6 +126,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- HTTP/2 client: a request whose body fails (another length than its `content-length`, a failing source) or that is
+  cancelled before the connection's writer took its HEADERS now sends nothing at all, whatever the threads' timing; the
+  stream was failed before it was reset, so a writer that ran in between could still send the HEADERS, followed by an
+  RST_STREAM CANCEL, after the call had already failed (seen on a slow Android 7.0 emulator).
 - Android: the AARs now carry the Kotlin module index (`META-INF/<module>.kotlin_module` in `classes.jar`), so top-level
   functions such as `quicClientConfig` and `tlsConfig` resolve from a Kotlin Android app; before, only classes did
   (reported in #1 by @bqv, thanks).

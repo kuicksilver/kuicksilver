@@ -324,7 +324,9 @@ class ClientSocksProxyTest {
      * number parser would take) goes to a `socks5h` proxy as the name it is (ATYP 3), as any other name does. Before, the
      * target read `+1` as 1 and resolved the host here instead. A numeric host that platforms read differently (`010`,
      * octal to inet_aton) is refused here over plain http by the cleartext policy; for every scheme see
-     * [negative_aHostPlatformsReadDifferentlyIsNotSentThroughSocks5h].
+     * [negative_aHostPlatformsReadDifferentlyIsNotSentThroughSocks5h]. On Android the request is plain http to a name
+     * outside `.test`, which the app's Network Security Configuration is asked about (the URL's host, as OkHttp asks it):
+     * the device tests' configuration has a rule for `+1.2.3.4` (androidDeviceTest/res/xml).
      */
     @Test fun negative_theSocksTargetTakesTheConnectPathsLiterals() =
         clientTest {
@@ -349,6 +351,40 @@ class ClientSocksProxyTest {
                     assertEquals(listOf("proxy.test"), lock.withLock { asked.toList() })
                     assertEquals(3, seen.atyp.await())
                     assertEquals("+1.2.3.4", seen.destination.await().decodeToString())
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /**
+     * An IPv6 literal goes to a `socks5h` proxy as its address (ATYP 4, RFC 1928 section 5), bracketed in the URL or
+     * written out in full, as the connect path takes it: never as a name, and no lookup asked for it.
+     */
+    @Test fun anIpv6LiteralGoesToSocks5hAsItsAddress() =
+        clientTest {
+            val (server, port) = testServer(plain = true) { routing { get("/") { call.respondText("through") } } }
+            try {
+                for (host in listOf("[::1]", "[0:0:0:0:0:0:0:1]", "[0000:0000:0000:0000:0000:0000:0000:0001]")) {
+                    socksProxy(port) { proxyPort, seen ->
+                        val asked = ArrayList<String>()
+                        val lock = kotlinx.coroutines.sync.Mutex()
+                        val dns =
+                            Dns { name ->
+                                lock.withLock { asked += name }
+                                listOf(IpAddress.parse("127.0.0.1"))
+                            }
+                        testClient(engine = {
+                            network { this.dns = dns }
+                            proxies { resolver = ProxyResolver { ResolvedProxy.socks5("proxy.test", proxyPort, remoteDns = true) } }
+                        }).use { c ->
+                            assertEquals("through", c.get("http://$host:$port/").bodyAsText(), host)
+                        }
+                        assertEquals(listOf("proxy.test"), lock.withLock { asked.toList() }, host)
+                        assertEquals(4, seen.atyp.await(), host)
+                        assertContentEquals(ByteArray(15) + byteArrayOf(1), seen.destination.await(), host)
+                        assertEquals(port, seen.port.await(), host)
+                    }
                 }
             } finally {
                 server.stop(100, 500)

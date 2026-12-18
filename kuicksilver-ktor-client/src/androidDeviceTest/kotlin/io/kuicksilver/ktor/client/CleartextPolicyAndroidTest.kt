@@ -19,6 +19,9 @@ class CleartextPolicyAndroidTest {
             // the test APK's network security config allows cleartext to the loopback and .test names only (androidDeviceTest/res/xml)
             val policy = NetworkSecurityPolicy.getInstance()
             assertTrue(policy.isCleartextTrafficPermitted("127.0.0.1"))
+            // the one name outside .test the shared suite sends over plain http (ClientSocksProxyTest): its rule is read
+            assertTrue(policy.isCleartextTrafficPermitted("+1.2.3.4"))
+            assertFalse(policy.isCleartextTrafficPermitted("1.2.3.4"), "a rule for the name is none for the address")
             assertFalse(policy.isCleartextTrafficPermitted("192.0.2.1"))
             HttpClient(Kuicksilver).use { client ->
                 // 192.0.2.1 (TEST-NET-1) is never reached: the refusal comes before any connection attempt
