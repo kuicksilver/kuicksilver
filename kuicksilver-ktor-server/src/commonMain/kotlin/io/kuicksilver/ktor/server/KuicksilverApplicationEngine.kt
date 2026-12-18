@@ -1127,6 +1127,12 @@ public class KuicksilverApplicationEngine(
 
     /** Test hook: runs as an HTTP/3 WebSocket upgrade starts, after Ktor committed the response, before the answer is sent. */
     internal var beforeH3UpgradeForTest: (() -> Unit)? = null
+
+    /**
+     * Test hook: runs once a WebTransport handler that threw has had its session closed, before its exception goes on to
+     * Ktor (and its log); a suspension here holds the failure where the client already saw the close.
+     */
+    internal var afterWebTransportFailureClosedForTest: (suspend () -> Unit)? = null
     internal val tcpConnectionsForProbe = ArrayList<Job>()
 
     /** Live HTTP/2 connections, for [KuicksilverServerProbe] and tests. */

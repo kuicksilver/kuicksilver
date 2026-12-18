@@ -459,8 +459,11 @@ internal class WtSessionImpl(
      * The peer stopped our side of the CONNECT stream (STOP_SENDING): our transport resets it, so the stream is "closed ...
      * abruptly" and the session terminated (draft-17 and -16 section 6). What the peer sent before still decides first:
      * Safari's WT_CLOSE_SESSION and FIN come in the same packet as its STOP_SENDING, and the capsule reader gets
-     * [STOP_GRACE] to read them. Without them the session ends as ended by the peer, code 0 and no reason, and its streams
-     * are reset with WT_SESSION_GONE ([terminate]).
+     * [STOP_GRACE] to read them. Without them the session ends as an abrupt end by the peer: code 0 and no reason (the
+     * draft gives an abrupt end no code), with a [WebTransportException.SessionClosed] cause that names the peer's code, as
+     * a peer's RESET_STREAM of the CONNECT stream has a cause; only a clean end (a FIN, a WT_CLOSE_SESSION) has none. Its
+     * streams are reset with WT_SESSION_GONE ([terminate]); End.ByPeer, as our transport has reset the CONNECT stream
+     * already.
      */
     @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
     private suspend fun watchConnectStopped() {
@@ -474,7 +477,8 @@ internal class WtSessionImpl(
                 null // the connection's end: the session ends through connectionEnd
             } ?: return
         if (withTimeoutOrNull(STOP_GRACE) { closedInfo.await() } != null) return
-        terminate(WebTransportCloseInfo(0, "", null), End.ByPeer)
+        val cause = WebTransportException.SessionClosed("the peer stopped the CONNECT stream with 0x${code.toString(16)}")
+        terminate(WebTransportCloseInfo(0, "", cause), End.ByPeer)
     }
 
     /**
@@ -865,7 +869,7 @@ internal class WtSessionImpl(
 
         /**
          * How long a session whose peer stopped our side of the CONNECT stream waits for what the peer sent before (its
-         * WT_CLOSE_SESSION and FIN, which Safari sends in the same packet) before it ends as ended by the peer.
+         * WT_CLOSE_SESSION and FIN, which Safari sends in the same packet) before it ends as an abrupt end by the peer.
          */
         val STOP_GRACE: Duration = 1.seconds
 

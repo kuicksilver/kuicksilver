@@ -418,6 +418,7 @@ private suspend fun KuicksilverApplicationEngine.handleHttp3(
                 this@handleHttp3.stopping,
                 @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
                 configuration.http3.idleTimeout,
+                afterWebTransportFailureClosedForTest,
             )
         events.emit("requestStarted") { requestStarted(HttpProtocolVersion.HTTP_3_0, call) }
         // RFC 9110 section 10.1.1: `Expect: 100-continue` with content to follow gets an immediate 100 (Continue) as the call

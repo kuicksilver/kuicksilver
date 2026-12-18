@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.kuicksilver.ktor.server
 
+import io.ktor.http.HttpProtocolVersion
 import io.ktor.network.selector.SelectorManager
 import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.network.sockets.Socket
 import io.ktor.network.sockets.openReadChannel
 import io.ktor.network.sockets.openWriteChannel
 import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.serverConfig
 import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.applicationEnvironment
@@ -29,6 +31,9 @@ import io.kuicksilver.tls.tlsConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlin.time.Duration
@@ -285,4 +290,28 @@ internal fun Application.reportedStatuses(): kotlinx.coroutines.channels.Channel
         }
     }
     return out
+}
+
+/**
+ * The causes `requestEnded` reported, in the server's order, and the listener that reports them (set it with
+ * `observability { eventListener = ended.listener }`). The engine reports a call's end after its call phase logged its
+ * failure, so a test that waits here before it reads a [CapturedLog] reads what the calls logged, not what they had
+ * logged so far.
+ */
+@OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+internal class EndedCalls {
+    val causes = MutableStateFlow(emptyList<Throwable?>())
+    val listener =
+        object : KuicksilverServerEventListener() {
+            override fun requestEnded(
+                protocol: HttpProtocolVersion,
+                call: ApplicationCall,
+                cause: Throwable?,
+            ) {
+                causes.update { it + cause }
+            }
+        }
+
+    /** Waits until [count] calls ended, and returns their causes. */
+    suspend fun await(count: Int): List<Throwable?> = withTimeout(10.seconds) { causes.first { it.size >= count } }
 }

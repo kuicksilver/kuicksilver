@@ -11,6 +11,7 @@ import io.kuicksilver.http3.Http3Connection
 import io.kuicksilver.http3.Http3ErrorCode
 import io.kuicksilver.http3.Http3Exception
 import io.kuicksilver.http3.QuicPair
+import io.kuicksilver.http3.WebTransportException
 import io.kuicksilver.http3.acceptWebTransport
 import io.kuicksilver.http3.awaitAbandoned
 import io.kuicksilver.http3.frame.FrameType
@@ -29,6 +30,7 @@ import io.kuicksilver.http3.webTransport
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicStream
+import io.kuicksilver.quic.awaitSendStopped
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -39,6 +41,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
@@ -211,6 +214,7 @@ class WtDraftVersionsTest {
                     closeCapsuleThen(q, c, s, st) { st.stopSending(Http3ErrorCode.NO_ERROR) }
                     val info = withTimeout(10.seconds) { session.closed.await() }
                     assertEquals(7L to "bye", info.code to info.reason, "$d, cause ${info.cause}")
+                    assertEquals(null, info.cause, "$d: the capsule's clean end, not the stop's abrupt one")
                     // the request was not abandoned by the client's close: only the connection's end would
                     assertTrue(engine.isActive, "$d")
                     engine.cancel()
@@ -223,8 +227,8 @@ class WtDraftVersionsTest {
      * abruptly, on either side", and then the endpoint "MUST reset the send side and abort reading on the receive side of
      * all ... streams associated with the session ... using the WT_SESSION_GONE error code". A client's STOP_SENDING alone
      * (no capsule, no FIN) makes our transport reset our side of the CONNECT stream, which closes it abruptly: the
-     * session ends as ended by the peer, with code 0 and no reason, and its streams are reset with WT_SESSION_GONE, in
-     * every draft. Before, it never ended.
+     * session ends as an abrupt end by the peer, with code 0, no reason and a cause that names the peer's code, and its
+     * streams are reset with WT_SESSION_GONE, in every draft. Before, it never ended.
      */
     @Test fun negative_aStopSendingAloneOnTheConnectStreamEndsTheSession() =
         h3Test {
@@ -245,9 +249,14 @@ class WtDraftVersionsTest {
                     st.stopSending(Http3ErrorCode.NO_ERROR)
                     val info = withTimeout(10.seconds) { session.closed.await() }
                     assertEquals(0L to "", info.code to info.reason, "$d")
-                    assertEquals(null, info.cause, "$d: ended by the peer")
+                    val cause = assertIs<WebTransportException.SessionClosed>(info.cause, "$d: an abrupt end by the peer")
+                    assertTrue("stopped the CONNECT stream with 0x100" in cause.message.orEmpty(), "$d: $cause")
                     assertEquals(Http3ErrorCode.WT_SESSION_GONE, resetCode(wt), "$d")
                     assertTrue(serverSide.streamId == wt.id, "$d")
+                    // ended by the peer, not failed: our side of the CONNECT stream is already reset (the transport answered
+                    // the stop), and the peer's FIN is awaited, not stopped at once as a failed session's CONNECT would be
+                    st.output.flushAndClose()
+                    assertNull(withTimeout(10.seconds) { st.awaitSendStopped() }, "$d: the client's FIN was read, not stopped")
                 }
             }
         }

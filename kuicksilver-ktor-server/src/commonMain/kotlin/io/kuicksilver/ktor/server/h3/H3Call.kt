@@ -76,6 +76,11 @@ internal class H3Call(
     stopping: kotlinx.coroutines.Job? = null,
     /** The engine's `http3 { idleTimeout }`: the longest wait for a byte of the request body; null for no bound. */
     bodyIdle: kotlin.time.Duration? = null,
+    /**
+     * Test hook (KuicksilverApplicationEngine.afterWebTransportFailureClosedForTest): runs once a WebTransport handler that
+     * threw has had its session closed, before its exception goes on to Ktor and its log.
+     */
+    afterWebTransportFailureClosedForTest: (suspend () -> Unit)? = null,
 ) : BaseApplicationCall(application),
     CoroutineScope {
     override val request =
@@ -90,7 +95,7 @@ internal class H3Call(
         )
     override val response: H3Response =
         if (webTransport) {
-            H3WebTransportResponse(this, h3, beforeUpgradeForTest)
+            H3WebTransportResponse(this, h3, beforeUpgradeForTest, afterWebTransportFailureClosedForTest)
         } else if (connectUdp) {
             H3ConnectUdpResponse(this, h3)
         } else if (webSocket) {
@@ -403,6 +408,7 @@ internal class H3WebTransportResponse(
     call: PipelineCall,
     h3: Http3ServerRequest,
     private val beforeUpgradeForTest: (() -> Unit)? = null,
+    private val afterFailureClosedForTest: (suspend () -> Unit)? = null,
 ) : H3Response(call, h3) {
     override suspend fun respondUpgrade(upgrade: OutgoingContent.ProtocolUpgrade) {
         if (upgrade !is WebTransportUpgrade) return super.respondUpgrade(upgrade)
@@ -417,6 +423,7 @@ internal class H3WebTransportResponse(
                 call.application.environment.log
                     .warn(it)
             },
+            afterFailureClosedForTest = afterFailureClosedForTest,
         ) { sent ->
             if (sent != 200) status(HttpStatusCode.fromValue(sent))
             answered = true
