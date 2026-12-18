@@ -1,0 +1,20 @@
+diff --git a/kuicksilver-ktor-server/src/jvmTest/kotlin/io/kuicksilver/ktor/server/fuzz/H1RequestFuzzTest.kt b/kuicksilver-ktor-server/src/jvmTest/kotlin/io/kuicksilver/ktor/server/fuzz/H1RequestFuzzTest.kt
+index c1bdaf522..c03898510 100644
+--- a/kuicksilver-ktor-server/src/jvmTest/kotlin/io/kuicksilver/ktor/server/fuzz/H1RequestFuzzTest.kt
++++ b/kuicksilver-ktor-server/src/jvmTest/kotlin/io/kuicksilver/ktor/server/fuzz/H1RequestFuzzTest.kt
+@@ -230,13 +230,14 @@ class H1RequestFuzzTest {
+                     val method = request.method.value
+                     // the stand-in refuses every upgrade, so the pipeline reads on after an Upgrade field as after any
+                     // request (RFC 9110 section 7.8: a server MAY ignore it); only CONNECT is the last request
+-                    val tunnel = method == "CONNECT"
++                    val tunnel = method == "CONNECT" || fields["Upgrade"] != null
+                     // as the call layer decides it (requestEndsConnection, what the stand-in handler uses too)
+                     val ends = requestEndsConnection(version, fields.getAll("Connection").orEmpty())
+                     heads += Head(method == "HEAD", tunnel, ends)
+                     val framing = RequestFraming.of(request, fields)
+                     checkFraming(fields.getAll("Transfer-Encoding").orEmpty(), framing)
+                     if (framing.fault != null) return Pass(heads, open = false)
++                    if (tunnel) return Pass(heads, open = true)
+                     if (framing.hasBody) {
+                         // a CONNECT's too: the pipeline reads it as framed before the request ends the connection
+                         val out = ByteChannel()
