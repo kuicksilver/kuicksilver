@@ -547,6 +547,21 @@ class LossDetectionTest {
         ld.onAck(SpaceId.Application, ack(34L to 34L), at + 10.seconds + 50.milliseconds)
         assertTrue(ld.groupRoomForTest)
         assertEquals<List<Pair<Any?, Int>>>(second.map { it to 1200 }, l.lossByCc, "each of the second crowd heard of its loss")
+        // given back again, then a detection that establishes persistent congestion makes the room once more (from the shared
+        // empty grouping a second time): the period of the active path's estimator restarts at that detection (RFC 9002 section 5.2)
+        ld.onAck(SpaceId.Application, ack(32L to 34L), at + 10.seconds + 51.milliseconds)
+        assertEquals(0, ld.storedPackets(SpaceId.Application))
+        while (ld.settleDeadline() != TimeMark.NEVER) ld.settleIdle(ld.settleDeadline())
+        assertFalse(ld.groupRoomForTest, "given back again")
+        l.lossByPath.clear()
+        val later = at + 60.seconds
+        sampleByAck(ld, 100, later - 200.milliseconds)
+        for (pn in 101L..120L) send(ld, SpaceId.Application, pn, later + ((pn - 100).toInt() * 100).milliseconds)
+        val detected = later + 2100.milliseconds
+        ld.onAck(SpaceId.Application, ack(120L to 120L), detected)
+        assertTrue(ld.groupRoomForTest, "made again")
+        assertEquals(listOf("0:true"), l.lossByPath, "packets 101..117 span more than the persistent congestion duration")
+        assertEquals(detected, ld.rtt.persistentCongestionFrom, "the period restarts at the detection")
     }
 
     /**

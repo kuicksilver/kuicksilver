@@ -438,7 +438,7 @@ internal fun ConnectionCore.admitsPacketFrom(
         (socket == paths.active.socket && paths.active.isRemote(from)) || paths.byRemote(socket, from) != null ||
             admitNewPath(socket, from, pn, datagramBytes)
     if (!admitted) {
-        newPathsRefused++
+        pathGate!!.refused++ // admitNewPath made it
         return false
     }
     admittedPn = pn
@@ -495,18 +495,19 @@ private fun ConnectionCore.admitNewPath(
     datagramBytes: Int,
     readmitted: Boolean = false,
 ): Boolean {
+    val gate = pathGate ?: PathGate().also { pathGate = it }
     val full = paths.isFull
     val cutoff = if (pn > largestNonProbingPn) TimeMark.NEVER else probeCutoff()
     if (!readmitted) {
         if (full && paths.victim(cutoff) == null) {
-            lastRefusal = REFUSED_PATH_LIMIT
+            gate.lastRefusal = REFUSED_PATH_LIMIT
             return false
         }
-        val budget = pathBudget ?: PathBudget(config.limits.newPathBurst, config.limits.newPathsPerSecond, now).also { pathBudget = it }
+        val budget = gate.budget ?: PathBudget(config.limits.newPathBurst, config.limits.newPathsPerSecond, now).also { gate.budget = it }
         if (socket == io.kuicksilver.quic.PREFERRED_SOCKET && !budget.preferredSpent) {
             budget.preferredSpent = true
         } else if (!budget.take(now, activeQuiet = now - lastReceivedOnActivePath >= pto())) {
-            lastRefusal = REFUSED_MIGRATION_RATE
+            gate.lastRefusal = REFUSED_MIGRATION_RATE
             return false
         }
     }
@@ -516,11 +517,11 @@ private fun ConnectionCore.admitNewPath(
     } else {
         // the slot is freed once the frames are read ([settlePathOverflow])
         p = paths.addBeyondLimit(socket, from, config.congestionController(), config.newPathInitialRtt, now)
-        pathOverflow = p
-        overflowCutoff = cutoff
+        gate.overflow = p
+        gate.overflowCutoff = cutoff
     }
-    gatePath = p
-    gateActive = paths.active
+    gate.path = p
+    gate.active = paths.active
     if (!readmitted) pathAdmittedForTest?.invoke(p) // a path made again for the same packet is no new path of the budget
     // a new client address: our end is the address its datagram reached; one the socket could not tell keeps the current source
     p.local = serverLocal(receiver.local) ?: paths.active.local
@@ -541,19 +542,20 @@ private fun ConnectionCore.admitNewPath(
  * answered there (section 8.2.2).
  */
 internal fun ConnectionCore.settlePathOverflow(migrating: Boolean?) {
-    val p = pathOverflow ?: return
-    pathOverflow = null
+    val gate = pathGate ?: return
+    val p = gate.overflow ?: return
+    gate.overflow = null
     if (!paths.isOverFull || p !in paths.all) return // a frame of the packet removed a path meanwhile
     val cutoff =
         when (migrating) {
-            null -> overflowCutoff
+            null -> gate.overflowCutoff
             true -> TimeMark.NEVER
             false -> probeCutoff()
         }
     val victim =
         paths.victim(cutoff, except = p)
             ?: (if (!paths.hasResponseFor(p) && paths.nextStrayResponseFor(p) < 0 && p !== paths.active) p else null)
-            ?: paths.victim(overflowCutoff, except = p)
+            ?: paths.victim(gate.overflowCutoff, except = p)
             ?: paths.all.first { it !== p && it !== paths.active && it !== paths.lastValidated }
     paths.evict(victim)
 }
@@ -566,11 +568,12 @@ internal fun ConnectionCore.settlePathOverflow(migrating: Boolean?) {
  */
 internal fun ConnectionCore.settleAdmitted() {
     admittedPath = null
-    if (pathOverflow != null) settlePathOverflow(null)
-    val p = gatePath ?: return
-    val was = gateActive
-    gatePath = null
-    gateActive = null
+    val gate = pathGate ?: return
+    if (gate.overflow != null) settlePathOverflow(null)
+    val p = gate.path ?: return
+    val was = gate.active
+    gate.path = null
+    gate.active = null
     if (p.opened || p !in paths.all) return
     p.opened = true
     if (p === paths.active) {
@@ -1715,8 +1718,10 @@ private fun ConnectionCore.mergePathsAt(p: Path) {
     while (i >= 0) {
         val q = paths.all[i--]
         if (q === p || q.handshakeCandidate || q.socket != p.socket || !q.isRemote(p.remote)) continue
-        if (q === gatePath) gatePath = null
-        if (q === pathOverflow) pathOverflow = null
+        pathGate?.let { g ->
+            if (q === g.path) g.path = null
+            if (q === g.overflow) g.overflow = null
+        }
         paths.moveResponses(q, p)
         val a = p.amplification
         val b = q.amplification

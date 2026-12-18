@@ -158,11 +158,38 @@ private const val LISTS_SHRINK_ABOVE = 16
 /** Paths of one ACK frame [LossDetection.processEcn] tells apart by a scan; more go through a [GroupTable]. */
 private const val ECN_PATHS_SCANNED = 4
 
-// the room of the loss grouping before its first use and after [LossDetection.settleIdle]: shared, never written (size 0)
+// the room of ECN's paths and of a new loss grouping's groups, before their first use and after [LossDetection.settleIdle]: shared,
+// never written (size 0)
 private val NO_INTS = IntArray(0)
 private val NO_LONGS = LongArray(0)
 private val NO_BOOLEANS = BooleanArray(0)
 private val NO_RTTS = arrayOfNulls<RttEstimator>(0)
+
+/**
+ * The grouping of one detection's lost packets (`LossDetection.detectLost`): the table of (path, controller) pairs and, per group, its
+ * bytes, its newest send time, its estimator and its persistent congestion run; [persistentRtts] the estimators of the groups that
+ * established persistent congestion. One object made by the first detection that loses packets, so an idle connection that never lost
+ * any holds one reference for all of it; before, [NO_GROUPING].
+ */
+private class LossGrouping(
+    val table: GroupTable = GroupTable(),
+) {
+    var bytes = NO_INTS
+    var largest = NO_LONGS
+    var est = NO_RTTS
+    var runStart = NO_LONGS
+    var prevPn = NO_LONGS
+    var prevSent = NO_LONGS
+    var persistent = NO_BOOLEANS
+    var persistentRtts = NO_RTTS
+}
+
+/**
+ * The grouping of a connection before its first detection that loses packets and after [LossDetection.settleIdle]: shared, never
+ * written. Made with the first connection, so the class is loaded then and not in the steady state, at the trap of a compiled
+ * `LossDetection.detectLost` (as [NO_GROUPS] loads `GroupTable`).
+ */
+private val NO_GROUPING = LossGrouping(NO_GROUPS)
 
 /** Loss detection and the PTO timer (RFC 9002 sections 5–6, appendix A), over the three packet number spaces. */
 internal class LossDetection(
@@ -189,31 +216,21 @@ internal class LossDetection(
     /**
      * The lost packets of one detection grouped by path and controller ([detectLost]), each group's id its first packet's rank:
      * a peer that changes its address again and again leaves packets of any number of controllers in one detection, every one of
-     * them hears of its losses, and the grouping stays linear in the lost packets. The table and the per-group arrays are made at
-     * the first detection that loses packets and given back to nothing when a space settles idle ([giveBackGroupRoom]); until then
-     * the table is the shared [NO_GROUPS].
+     * them hears of its losses, and the grouping stays linear in the lost packets. The table and the per-group arrays
+     * ([LossGrouping]) are made at the first detection that loses packets and given back to nothing when a space settles idle
+     * ([giveBackGroupRoom]); until then it is the shared [NO_GROUPING].
      */
-    private var lossGroups = NO_GROUPS
-    private var groupBytes = NO_INTS
-    private var groupLargest = NO_LONGS
-    private var groupEst = NO_RTTS
-    private var groupRunStart = NO_LONGS
-    private var groupPrevPn = NO_LONGS
-    private var groupPrevSent = NO_LONGS
-    private var groupPersistent = NO_BOOLEANS
-
-    /** Estimators of the paths that established persistent congestion in the detection being processed (reset after it); grows like the group arrays. */
-    private var persistentRtts = NO_RTTS
+    private var grouping = NO_GROUPING
 
     /** Slots the grouping of lost packets ([detectLost]) examined, for the complexity tests. */
-    internal val lossGroupProbesForTest: Long get() = lossGroups.probesForTest
+    internal val lossGroupProbesForTest: Long get() = grouping.table.probesForTest
 
     /** [holdsGroupRoom], for the tests. */
     internal val groupRoomForTest: Boolean get() = holdsGroupRoom
 
     /** Whether the grouping of lost packets, ECN or the listener ([LossListener.holdsIdleRoom]) holds room an idle connection gives back ([settleIdle]). */
     private val holdsGroupRoom: Boolean
-        get() = lossGroups !== NO_GROUPS || ecnPathIds !== NO_GROUPS || ecnPaths.size > ECN_PATHS_SCANNED || listener.holdsIdleRoom()
+        get() = grouping !== NO_GROUPING || ecnPathIds !== NO_GROUPS || ecnPaths.size > ECN_PATHS_SCANNED || listener.holdsIdleRoom()
 
     private val acked = ArrayList<SentPacket>()
 
@@ -438,15 +455,7 @@ internal class LossDetection(
      * ([holdsGroupRoom]); the few slots of ECN's scan go whenever a space settles.
      */
     private fun giveBackGroupRoom() {
-        lossGroups = NO_GROUPS
-        groupBytes = NO_INTS
-        groupLargest = NO_LONGS
-        groupEst = NO_RTTS
-        groupRunStart = NO_LONGS
-        groupPrevPn = NO_LONGS
-        groupPrevSent = NO_LONGS
-        groupPersistent = NO_BOOLEANS
-        persistentRtts = NO_RTTS
+        grouping = NO_GROUPING
         ecnPathIds = NO_GROUPS
         ecnPaths = NO_INTS
         ecnMarkedPerPath = NO_INTS
@@ -753,33 +762,38 @@ internal class LossDetection(
             listener.onLost(sp.id, p)
         }
         var persistentPaths = 0
+        var rtts = NO_RTTS // the grouping's persistentRtts, once this detection grouped its losses
         // one loss event per path the lost packets travelled on: a migration must not charge the new path for the old one's losses
         // (RFC 9000 section 9.4), grouped by the controller that counted the packets (a rebinding moves a controller between
         // paths), the path id riding along for ECN and diagnostics; one pass gives each packet its group and follows each group's
         // persistent congestion run, then the groups report in the order of their first packets
         if (lostBytes > 0) {
-            if (lossGroups === NO_GROUPS) lossGroups = GroupTable()
-            val lossGroups = lossGroups
+            if (grouping === NO_GROUPING) grouping = LossGrouping()
+            val gr = grouping
+            val lossGroups = gr.table
             lossGroups.clear() // also of a detection a throwing listener left halfway
             for (k in lost.indices) {
                 val p = lost[k]
                 if (!p.inFlight || p.pmtuProbe) continue
                 val g = lossGroups.idOf(p.pathId, p.cc)
-                if (lossGroups.lastWasNew) startGroup(g, p.pathId)
-                groupBytes[g] += p.size
-                if (p.timeSent.nanos > groupLargest[g]) groupLargest[g] = p.timeSent.nanos
-                val est = groupEst[g]
-                if (est != null && !groupPersistent[g] && p.ackEliciting) persistentStep(sp, g, est, p)
+                if (lossGroups.lastWasNew) startGroup(gr, g, p.pathId)
+                gr.bytes[g] += p.size
+                if (p.timeSent.nanos > gr.largest[g]) gr.largest[g] = p.timeSent.nanos
+                val est = gr.est[g]
+                if (est != null && !gr.persistent[g] && p.ackEliciting) persistentStep(sp, gr, g, est, p)
             }
             for (g in 0 until lossGroups.size) {
-                val persistent = groupPersistent[g]
+                val persistent = gr.persistent[g]
                 if (persistent) {
-                    if (persistentPaths == persistentRtts.size) persistentRtts = persistentRtts.copyOf(maxOf(4, persistentPaths * 2))
-                    persistentRtts[persistentPaths++] = groupEst[g]
+                    if (persistentPaths == gr.persistentRtts.size) {
+                        gr.persistentRtts = gr.persistentRtts.copyOf(maxOf(4, persistentPaths * 2))
+                    }
+                    gr.persistentRtts[persistentPaths++] = gr.est[g]
+                    rtts = gr.persistentRtts
                 }
                 event.kind = CongestionKind.Lost
-                event.bytes = groupBytes[g]
-                event.sentTime = TimeMark(groupLargest[g])
+                event.bytes = gr.bytes[g]
+                event.sentTime = TimeMark(gr.largest[g])
                 event.now = now
                 event.persistentCongestion =
                     persistent
@@ -787,7 +801,7 @@ internal class LossDetection(
                 event.cc = lossGroups.obj(g) as io.kuicksilver.quic.CongestionController?
                 listener.onCongestion(event)
             }
-            for (g in 0 until lossGroups.size) groupEst[g] = null
+            for (g in 0 until lossGroups.size) gr.est[g] = null
             lossGroups.clear()
         }
         for (k in lost.indices) sp.release(lost[k])
@@ -796,8 +810,8 @@ internal class LossDetection(
         for (i in 0 until persistentPaths) {
             // RFC 9002 section 5.2: min_rtt restarts from the newest sample, and (as ngtcp2) a new persistent congestion period
             // needs packets sent after it, so a lasting RTT increase is not declared persistent congestion again and again
-            val est = persistentRtts[i]!!
-            persistentRtts[i] = null
+            val est = rtts[i]!!
+            rtts[i] = null
             est.onPersistentCongestion()
             est.persistentCongestionFrom = now
         }
@@ -805,27 +819,28 @@ internal class LossDetection(
 
     /** Group [g] of [detectLost] starts with a packet of path [pid]: its estimator, if it can judge persistent congestion. */
     private fun startGroup(
+        gr: LossGrouping,
         g: Int,
         pid: Int,
     ) {
-        if (g == groupBytes.size) {
+        if (g == gr.bytes.size) {
             val n = maxOf(4, g * 2)
-            groupBytes = groupBytes.copyOf(n)
-            groupLargest = groupLargest.copyOf(n)
-            groupEst = groupEst.copyOf(n)
-            groupRunStart = groupRunStart.copyOf(n)
-            groupPrevPn = groupPrevPn.copyOf(n)
-            groupPrevSent = groupPrevSent.copyOf(n)
-            groupPersistent = groupPersistent.copyOf(n)
+            gr.bytes = gr.bytes.copyOf(n)
+            gr.largest = gr.largest.copyOf(n)
+            gr.est = gr.est.copyOf(n)
+            gr.runStart = gr.runStart.copyOf(n)
+            gr.prevPn = gr.prevPn.copyOf(n)
+            gr.prevSent = gr.prevSent.copyOf(n)
+            gr.persistent = gr.persistent.copyOf(n)
         }
-        groupBytes[g] = 0
-        groupLargest[g] = Long.MIN_VALUE
-        groupRunStart[g] = TimeMark.NEVER.nanos
-        groupPrevPn[g] = -1L
-        groupPrevSent[g] = TimeMark.NEVER.nanos
-        groupPersistent[g] = false
+        gr.bytes[g] = 0
+        gr.largest[g] = Long.MIN_VALUE
+        gr.runStart[g] = TimeMark.NEVER.nanos
+        gr.prevPn[g] = -1L
+        gr.prevSent[g] = TimeMark.NEVER.nanos
+        gr.persistent[g] = false
         val est = if (pid == activePath) rtt else listener.rttOf(pid)
-        groupEst[g] = if (est != null && est.hasSample && est.persistentCongestionFrom != TimeMark.NEVER) est else null
+        gr.est[g] = if (est != null && est.hasSample && est.persistentCongestionFrom != TimeMark.NEVER) est else null
     }
 
     /**
@@ -840,23 +855,24 @@ internal class LossDetection(
      */
     private fun persistentStep(
         sp: PacketNumberSpace,
+        gr: LossGrouping,
         g: Int,
         est: RttEstimator,
         p: SentPacket,
     ) {
         if (p.timeSent < est.persistentCongestionFrom) return
-        val prevSent = TimeMark(groupPrevSent[g])
+        val prevSent = TimeMark(gr.prevSent[g])
         // "across all packet number spaces, none of the packets sent between the send times of these two packets are
         // acknowledged": this space by packet number, the others by send time
-        if (groupRunStart[g] == TimeMark.NEVER.nanos ||
-            sp.anyAckedBetween(groupPrevPn[g], p.pn) ||
+        if (gr.runStart[g] == TimeMark.NEVER.nanos ||
+            sp.anyAckedBetween(gr.prevPn[g], p.pn) ||
             crossSpaceAckBetween(sp, prevSent, p.timeSent)
         ) {
-            groupRunStart[g] = p.timeSent.nanos
+            gr.runStart[g] = p.timeSent.nanos
         }
-        groupPrevPn[g] = p.pn
-        groupPrevSent[g] = p.timeSent.nanos
-        if (p.timeSent - TimeMark(groupRunStart[g]) > persistentCongestionDuration(est)) groupPersistent[g] = true
+        gr.prevPn[g] = p.pn
+        gr.prevSent[g] = p.timeSent.nanos
+        if (p.timeSent - TimeMark(gr.runStart[g]) > persistentCongestionDuration(est)) gr.persistent[g] = true
     }
 
     /** The acknowledged ranges below the oldest packet still held can never separate two lost packets. */
