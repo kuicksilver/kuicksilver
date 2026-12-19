@@ -160,3 +160,24 @@ internal suspend fun QuicStream.finishRequest() {
         if (stop?.initiator != Initiator.Peer || stop.code != Http3ErrorCode.NO_ERROR) throw e
     }
 }
+
+/**
+ * Waits until [s]'s drainers hold no reader that ended and, with [requestStreams], none of a request stream; a wait that must
+ * succeed (each reader leaves the list when it ends, `H3Session.drains`).
+ */
+@OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+internal suspend fun awaitNoEndedDrainer(
+    s: H3Session,
+    requestStreams: Boolean = true,
+) {
+    suspend fun held(): String? =
+        kotlinx.coroutines.withContext(s.dispatcher) {
+            s.drainers
+                .load()
+                .filter { !it.job.isActive || (requestStreams && it.stream != null) }
+                .joinToString { "${it.stream?.id ?: "uni"} (${if (it.job.isActive) "active" else "ended"})" }
+                .ifEmpty { null }
+        }
+    kotlinx.coroutines.withTimeoutOrNull(kotlin.time.Duration.parse("10s")) { while (held() != null) kotlinx.coroutines.yield() }
+        ?: kotlin.test.fail("the server's drainers still hold ${held()} after its readers ended")
+}

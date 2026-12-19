@@ -23,9 +23,11 @@ import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.awaitReceivedAllForTest
 import io.kuicksilver.quic.receivedAll
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -814,21 +816,55 @@ class ConnectionEndTest {
             }
         }
 
-    /** Waits until [s]'s drainers hold no reader that ended and none of a request stream; a wait that must succeed. */
+    /**
+     * A reader cancelled while the connection lives (a WebTransport session's capsule reader on a flow-control error) leaves
+     * the drainers as one that returned does: the completion handler takes any end, not only a normal one.
+     */
     @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
-    private suspend fun awaitNoEndedDrainer(s: H3Session) {
-        suspend fun held(): String? =
-            withContext(s.dispatcher) {
-                s.drainers
-                    .load()
-                    .filter { !it.job.isActive || it.stream != null }
-                    .joinToString { "${it.stream?.id ?: "uni"} (${if (it.job.isActive) "active" else "ended"})" }
-                    .ifEmpty { null }
+    @Test
+    fun aReaderCancelledOnALiveConnectionLeavesTheDrainers() =
+        h3Test {
+            H3Pair.open().useScoped { p ->
+                val s = p.server.session
+                // one reader cancelled, one failed with an error of its own: neither ends normally
+                val failing = Job()
+                val cancelled =
+                    withContext(s.dispatcher) {
+                        s.drains(failing)
+                        s.drains(s.scope.launch { awaitCancellation() })
+                    }
+                assertTrue(
+                    withContext(s.dispatcher) { s.drainers.load().count { it.job === cancelled || it.job === failing } } == 2,
+                    "both readers are listed while they run",
+                )
+                cancelled.cancelAndJoin()
+                failing.completeExceptionally(IllegalStateException("reader failed"))
+                awaitNoEndedDrainer(s)
+                assertFalse(p.server.closed.isCompleted, "the connection lives")
             }
-        // each request's reader ends right after its exchange, as in awaitNothingRegistered
-        withTimeoutOrNull(10.seconds) { while (held() != null) kotlinx.coroutines.yield() }
-            ?: fail("the server's drainers still hold ${held()} after its requests ended")
-    }
+        }
+
+    /**
+     * A reader that ended before [drains] registered it is not listed: the drainer is added first and the completion handler
+     * registered after, which runs at once for a job that already ended and takes it out again.
+     */
+    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+    @Test
+    fun aReaderThatEndedBeforeItsRegistrationIsNotListed() =
+        h3Test {
+            H3Pair.open().useScoped { p ->
+                val s = p.server.session
+                val completed = Job().also { it.complete() }
+                val cancelled = Job().also { it.cancel() }
+                val listed =
+                    withContext(s.dispatcher) {
+                        s.drains(completed)
+                        s.drains(cancelled, stream = null, endsWithItsInput = true)
+                        s.drainers.load().filter { it.job === completed || it.job === cancelled }
+                    }
+                assertTrue(listed.isEmpty(), "ended readers listed: ${listed.size}")
+            }
+        }
 
     /** Writes [body] far beyond what its channel buffers: they must fail, neither succeed (no reader) nor hang. */
     private suspend fun assertBodyWritesFail(body: ByteChannel) {
