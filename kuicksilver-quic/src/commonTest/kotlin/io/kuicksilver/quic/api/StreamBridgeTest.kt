@@ -20,6 +20,8 @@ import io.kuicksilver.tls.TlsRole
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -507,6 +509,11 @@ class StreamBridgeTest {
      * leaves with the FIN in one STREAM frame on `flushAndClose`: no FIN-only frame in a packet of its own after the data
      * (interop `zerortt` with quiche: its hq server handled one FIN-only read per pass and left the last nine 0-RTT requests
      * unanswered).
+     *
+     * The stream's first transmission is what is asserted, not the number of packets with a STREAM frame: a PTO probe or a
+     * loss resends the frame (RFC 9002 section 6.2.4), and a host slow enough for the probe to leave before the server's
+     * ACK came counted two (CI run 50399913365, Android 7.0 AVD); [probeResendingTheFrameKeepsTheContract] holds the ACKs
+     * back to make that probe every time.
      */
     @OptIn(io.ktor.utils.io.InternalAPI::class)
     @Test
@@ -523,7 +530,39 @@ class StreamBridgeTest {
                     val ss = s.acceptStream()
                     assertContentEquals(req, ss.input.readExactly(req.size))
                     assertTrue(ss.input.readAvailable(ByteArray(4), 0, 4) < 0, "EOF after FIN")
-                    assertEquals(1, sink.count, "data and FIN in one packet")
+                    sink.assertDataAndFinInOneFrame(st.id, req.size)
+                    c.close()
+                    s.close()
+                }
+            }
+        }
+
+    /**
+     * The server's ACKs held back until the client's PTO resent the stream: a second packet with a STREAM frame, and the
+     * first transmission still carried the data and the FIN in one frame (the count the test above asserted before failed
+     * here every time). The resend may split them, by design ([io.kuicksilver.quic.stream.SendStream.nextRange]).
+     */
+    @OptIn(io.ktor.utils.io.InternalAPI::class)
+    @Test
+    fun probeResendingTheFrameKeepsTheContract() =
+        runBlocking {
+            ApiPair.open().use { p ->
+                withTimeout(20.seconds) {
+                    val sink = PacketsWithStreamFrames()
+                    val (c, s) = p.connect(quicConfig { qlog = sink })
+                    p.net.hold(p.clientIo.localAddress)
+                    val st = c.openBidi()
+                    val req = "GET /a-file-name\r\n".encodeToByteArray()
+                    st.output.writeBuffer.write(req, 0, req.size)
+                    st.output.flushAndClose()
+                    val ss = s.acceptStream()
+                    assertContentEquals(req, ss.input.readExactly(req.size))
+                    sink.sent.first { it >= 2 } // the probe: no ACK reached the client (or a record could not be read)
+                    sink.assertReadable()
+                    p.net.release(p.clientIo.localAddress)
+                    assertTrue(ss.input.readAvailable(ByteArray(4), 0, 4) < 0, "EOF after FIN")
+                    sink.assertDataAndFinInOneFrame(st.id, req.size)
+                    assertTrue(sink.packets.size >= 2, "the frame was resent: ${sink.packets}")
                     c.close()
                     s.close()
                 }
@@ -540,6 +579,9 @@ class StreamBridgeTest {
      * reach the loop from another thread one by one share packets only as far as they arrive before the first close's turn
      * comes back, which depends on thread scheduling (on a loaded macOS host 21 of 30 runs took 3 packets when the ten
      * closes were dispatched from the test's thread).
+     *
+     * As above, the packets of the streams' first transmissions are counted, not every packet with a STREAM frame: a probe
+     * that resends them is a second one ([probeResendingTheFrameKeepsTheContract]).
      */
     @OptIn(io.ktor.utils.io.InternalAPI::class)
     @Test
@@ -554,16 +596,67 @@ class StreamBridgeTest {
                     val loop = (streams[0] as io.kuicksilver.quic.runtime.StreamRuntime).loop.dispatcher
                     withContext(loop) { streams.map { st -> async { st.output.flushAndClose() } }.forEach { it.await() } }
                     repeat(10) { assertContentEquals(req, s.acceptStream().input.readExactly(req.size)) }
-                    assertEquals(1, sink.count, "10 requests in ${sink.count} packets")
+                    for (st in streams) sink.assertDataAndFinInOneFrame(st.id, req.size)
+                    val firsts = streams.map { st -> sink.firstPacketOf(st.id) }.toSet()
+                    assertEquals(1, firsts.size, "10 requests first sent in packets $firsts")
                     c.close()
                     s.close()
                 }
             }
         }
 
-    /** Counts the client's sent packets that carry a STREAM frame. */
+    /** The client's sent packets that carry a STREAM frame, with those frames, in the order they were sent. */
     private class PacketsWithStreamFrames : QlogSink {
-        @Volatile var count = 0
+        class Frame(
+            val id: Long,
+            val offset: Long,
+            val length: Int,
+            val fin: Boolean,
+        ) {
+            override fun toString() = "stream $id [$offset, +$length)${if (fin) " fin" else ""}"
+        }
+
+        class Packet(
+            val pn: Long,
+            val frames: List<Frame>,
+        ) {
+            override fun toString() = "#$pn $frames"
+        }
+
+        // the client's loop writes, the test's thread reads: a new list per packet, published whole
+        @Volatile var packets: List<Packet> = emptyList()
+            private set
+
+        /** A record that could not be read: the packets after it are missing. */
+        @Volatile var broken: Throwable? = null
+
+        /** How many there are so far, to wait for one; a record that could not be read wakes the waiter too. */
+        val sent = MutableStateFlow(0)
+
+        /** The number of the packet that first carried a STREAM frame of stream [id]. */
+        fun firstPacketOf(id: Long): Long {
+            val first = packets.firstOrNull { p -> p.frames.any { it.id == id } }
+            return assertNotNull(first, "stream $id sent nothing: $packets").pn
+        }
+
+        /** Every record so far could be read. */
+        fun assertReadable() {
+            broken?.let { throw AssertionError("a qlog record could not be read", it) }
+        }
+
+        /**
+         * Stream [id]'s first STREAM frame carried all its [size] bytes and the FIN: the frames after it, a probe's or a
+         * loss's, can only resend those bytes.
+         */
+        fun assertDataAndFinInOneFrame(
+            id: Long,
+            size: Int,
+        ) {
+            assertReadable()
+            val frames = packets.flatMap { p -> p.frames.filter { it.id == id } }
+            val first = assertNotNull(frames.firstOrNull(), "stream $id sent nothing: $packets")
+            assertTrue(first.offset == 0L && first.length == size && first.fin, "data and FIN in one frame first: $packets")
+        }
 
         override fun open(
             odcidHex: String,
@@ -574,12 +667,38 @@ class StreamBridgeTest {
             } else {
                 object : QlogTrace {
                     override fun write(record: String) {
-                        if (record.contains("packet_sent") && record.contains("\"frame_type\":\"stream\"")) count++
+                        if (!record.contains("packet_sent") || !record.contains("\"frame_type\":\"stream\"")) return
+                        // a throw here would end the trace in silence (QlogTrace.write) and hide the packets after it
+                        try {
+                            add(record)
+                        } catch (e: Throwable) {
+                            if (broken == null) broken = e
+                            sent.value = Int.MAX_VALUE
+                        }
                     }
 
                     override fun close() {}
                 }
             }
+
+        private fun add(record: String) {
+            val json =
+                io.kuicksilver.quic.qlog.StrictJson
+                    .parse(record.trim('\u001e', '\n')) as Map<*, *>
+            val data = json["data"] as Map<*, *>
+            val pn = ((data["header"] as Map<*, *>)["packet_number"] as Double).toLong()
+            val frames =
+                (data["frames"] as List<*>).map { it as Map<*, *> }.filter { it["frame_type"] == "stream" }.map {
+                    Frame(
+                        (it["stream_id"] as Double).toLong(),
+                        (it["offset"] as Double).toLong(),
+                        (it["length"] as Double).toInt(),
+                        it["fin"] == true,
+                    )
+                }
+            packets = packets + Packet(pn, frames)
+            sent.value = packets.size
+        }
     }
 
     @Test fun cancelledFlushLosesNoBytes() =
