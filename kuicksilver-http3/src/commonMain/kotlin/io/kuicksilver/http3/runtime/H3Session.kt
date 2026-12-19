@@ -545,10 +545,16 @@ internal class H3Session(
         return item.written
     }
 
-    /** Why queued encoder instructions are not written any more: the connection's end, else [e]. */
+    /**
+     * Why queued encoder instructions are not written any more: the connection's end, else [e]. The transport's end
+     * counts before the session took note of it ([onTransportClosed] runs in a coroutine of its own): a write it failed
+     * ends [encoderWriter] (`guarded` leaves a lost connection to [onTransportClosed]), and an encode queued after that
+     * fails with the reason [closed] gets from that end, never with an exception the API does not name.
+     */
     private fun encoderStreamOver(e: Throwable?): Throwable =
         when {
             closed.isCompleted -> closed.getCompleted()
+            quic.closed.isCompleted -> Http3Exception.fromQuic(quic.closed.getCompleted())
             e != null && e !is CancellationException -> e
             else -> IllegalStateException("the HTTP/3 connection ended before QPACK encoder instructions were written", e)
         }

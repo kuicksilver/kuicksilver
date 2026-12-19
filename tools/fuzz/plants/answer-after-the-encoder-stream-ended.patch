@@ -1,0 +1,10 @@
+--- a/kuicksilver-http3/src/commonMain/kotlin/io/kuicksilver/http3/runtime/H3Session.kt
++++ b/kuicksilver-http3/src/commonMain/kotlin/io/kuicksilver/http3/runtime/H3Session.kt
+@@ -554,7 +554,6 @@
+     private fun encoderStreamOver(e: Throwable?): Throwable =
+         when {
+             closed.isCompleted -> closed.getCompleted()
+-            quic.closed.isCompleted -> Http3Exception.fromQuic(quic.closed.getCompleted())
+             e != null && e !is CancellationException -> e
+             else -> IllegalStateException("the HTTP/3 connection ended before QPACK encoder instructions were written", e)
+         }

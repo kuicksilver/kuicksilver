@@ -128,6 +128,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- HTTP/3: a field section that needs QPACK dynamic-table inserts, encoded once the transport was lost but before
+  the connection took note, or waiting for its inserts to be written then, now fails with the connection's error, as
+  `Http3Connection.closed` reports it, instead of an `IllegalStateException` the API does not name. Both sides: a
+  server answering a request right as the client closed the connection (as a client does once it has no exchange left
+  after a GOAWAY), and a client's requests whose headers were being sent as the server closed it.
 - Ktor client, HTTP/3 with `network { httpsRecords }`: a server that refuses the client's certificate
   (`certificate_required`, or an alert about the certificate the client sent) after the client's side of the QUIC
   handshake completed now fails the call, the WebSocket or the WebTransport session with that alert, as a refusal in the
