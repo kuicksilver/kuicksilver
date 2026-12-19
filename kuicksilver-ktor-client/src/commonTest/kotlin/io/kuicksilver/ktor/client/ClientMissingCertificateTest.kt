@@ -2,19 +2,24 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.kuicksilver.ktor.client
 
+import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.get
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
+import io.ktor.server.application.install
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
+import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
+import io.ktor.websocket.close
 import io.kuicksilver.http2.runtime.Http2Exception
 import io.kuicksilver.ktor.server.webTransport
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.tls.ClientAuth
 import io.kuicksilver.tls.TlsException
+import kotlinx.coroutines.async
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -22,12 +27,14 @@ import kotlin.test.assertFails
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.test.fail
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import io.ktor.server.websocket.webSocket as serverWebSocket
 
 /**
  * A server that requires a client certificate the client did not configure ends the handshake with certificate_required
- * (116; TLS 1.3, RFC 9846 section 4.4.2.4). Over TLS 1.3 the client's handshake completes on its side before the server
+ * (116; TLS 1.3, RFC 9846 section 4.5.1.3). Over TLS 1.3 the client's handshake completes on its side before the server
  * checks the certificate, so the client may have its connection, and its request under way, when the alert comes: the
  * call must name the alert whatever the timing, on every protocol, not "the connection is going away" (the GOAWAY the
  * HTTP/2 client sends as the transport fails) or another vague end. Each case runs several times to cover both orders.
@@ -447,6 +454,576 @@ class ClientMissingCertificateTest {
                 }
             }
         }
+
+    /**
+     * [negative_aRecordsEndpointThatRefusesTheClientFailsTheSession] in the order a slow host can take (CI run 50399913365,
+     * macosArm64): this side's handshake completed, and the server's certificate_required ended the connection before the
+     * session was counted on it. The pool looked again, met the same late refusal on each new connection, and gave up with
+     * "ended before the request could use it" without the alert, which the session took for an unreachable endpoint and
+     * went on to the origin. The alert is held ([ReceiveGate]) until the connection reaches the count, every look.
+     */
+    @Test fun negative_aRefusalThatEndsTheConnectionBeforeTheSessionUsesItFailsTheSession() =
+        h3Test {
+            lateRefusal(step = null) { held -> assertEquals(1, held, "the refusal is the answer at the first look") }
+        }
+
+    /** The same when the late refusal ends the connection after the session was counted on it, before its CONNECT. */
+    @Test fun negative_aRefusalThatEndsTheConnectionBeforeTheConnectFailsTheSession() =
+        h3Test {
+            lateRefusal(step = "connection") { held -> assertTrue(held >= 1, "the late path was taken") }
+        }
+
+    /**
+     * The request path's side of [negative_aRefusalThatEndsTheConnectionBeforeTheSessionUsesItFailsTheSession]: a records
+     * endpoint over QUIC alone ([KuicksilverEngine.h3Alone]) whose connection the late refusal ended before the request was
+     * counted on it fails the call with the alert, and the origin over TCP is not tried.
+     */
+    @Test fun negative_aRefusalThatEndsTheConnectionBeforeTheRequestUsesItFailsTheCall() =
+        h3Test {
+            withServer(http2 = true) { refusing ->
+                val originRequests = kotlin.concurrent.atomics.AtomicInt(0)
+                val (origin, port) =
+                    testServer(configure = { http3 { enabled = false } }) {
+                        routing {
+                            get("/") {
+                                originRequests.addAndFetch(1)
+                                call.respondText("origin")
+                            }
+                        }
+                    }
+                try {
+                    val gate = ReceiveGate()
+                    val held = kotlin.concurrent.atomics.AtomicInt(0)
+                    recordsClient(port, refusing, gate).use { c ->
+                        holdAtSetup(c, gate, refusing, held)
+                        val e = assertFails { c.get("https://server.test:$port/") }
+                        val received = generateSequence(e) { it.cause }.filterIsInstance<TlsException.AlertReceived>().firstOrNull()
+                        assertEquals(alert, received?.message, "$e")
+                    }
+                    assertEquals(1, held.load(), "the setup's connection only: the refusal is the answer, no new handshake")
+                    assertEquals(0, originRequests.load(), "the origin was not tried after the refusal")
+                } finally {
+                    origin.stopSuspend(0, 0)
+                }
+            }
+        }
+
+    /**
+     * The same when the late refusal ends the pool's main connection after it was counted for the session and before the
+     * session took it: the refusal is the answer there, not an extra connection whose new handshake would meet it again.
+     */
+    @Test fun negative_aRefusalThatEndsTheMainConnectionBeforeTheSessionTakesItFailsTheSession() =
+        h3Test {
+            lateRefusal(step = "main") { held -> assertEquals(1, held, "one handshake, the refused one") }
+        }
+
+    /**
+     * A caller cancelled while the refused connection ends under its session's setup gets its cancellation, not the
+     * refusal: the refusal is the answer of a session still wanted.
+     */
+    @Test fun aSessionCancelledAsTheRefusalEndsItsConnectionIsCancelled() =
+        h3Test {
+            lateRefusal(step = "connection", cancel = true) { held -> assertEquals(1, held, "the late path was taken") }
+        }
+
+    /**
+     * A WebSocket to a records endpoint over QUIC alone ([KuicksilverEngine.h3Alone], row W2) whose server refuses this
+     * client after its handshake: the server sends no SETTINGS then, and the connection's end came first. Before, that
+     * read as an endpoint without Extended CONNECT (row XC: the next one), and the WebSocket went to the origin over TCP.
+     */
+    @Test fun negative_aLateRefusalOfAWebSocketsQuicOnlyEndpointFailsTheCall() =
+        h3Test {
+            withServer(http2 = true) { refusing ->
+                val originSessions = kotlin.concurrent.atomics.AtomicInt(0)
+                val (origin, port) =
+                    testServer(configure = { http3 { enabled = false } }) {
+                        install(io.ktor.server.websocket.WebSockets)
+                        routing {
+                            serverWebSocket("/ws") {
+                                originSessions.addAndFetch(1)
+                                for (f in incoming) continue
+                            }
+                        }
+                    }
+                try {
+                    val gate = ReceiveGate()
+                    val held = kotlin.concurrent.atomics.AtomicInt(0)
+                    recordsClient(port, refusing, gate, webSockets = true).use { c ->
+                        holdAtSetup(c, gate, refusing, held)
+                        val e =
+                            assertFails { c.webSocket("wss://server.test:$port/ws") { close() } }
+                        val received = generateSequence(e) { it.cause }.filterIsInstance<TlsException.AlertReceived>().firstOrNull()
+                        assertEquals(alert, received?.message, "$e")
+                    }
+                    assertEquals(1, held.load(), "the late path was taken, once")
+                    assertEquals(0, originSessions.load(), "the origin was not tried after the refusal")
+                } finally {
+                    origin.stopSuspend(0, 0)
+                }
+            }
+        }
+
+    /**
+     * The other side of the late rule: a records endpoint over QUIC alone whose server refuses this client's certificate
+     * after the handshake with an alert that names no credential (handshake_failure, 40: a server with generic alerts,
+     * `TlsConfig.Builder.Expert.genericAlerts`) is about that server alone (RFC 9460 section 3): the pool looks again as
+     * for any connection that ended before the request used it, and the call goes on to the origin, which serves it.
+     */
+    @Test fun aLateNonCredentialAlertOfAQuicOnlyEndpointFallsToTheOrigin() =
+        h3Test {
+            val generic = quicOnlyServer(generic = true)
+            val (origin, port) =
+                testServer(configure = { http3 { enabled = false } }) { routing { get("/") { call.respondText("origin") } } }
+            try {
+                val refusing = generic.localAddress.port
+                val gate = ReceiveGate()
+                val held = kotlin.concurrent.atomics.AtomicInt(0)
+                recordsClient(port, refusing, gate, clientIdentity = true).use { c ->
+                    holdAtSetup(c, gate, refusing, held, alertCode = 40)
+                    assertEquals("origin", c.get("https://server.test:$port/").bodyAsText())
+                }
+                // the setup h3Alone made, then each look of the request's (H3Pool.MAX_ACQUIRE_LOOKS)
+                assertEquals(1 + 4, held.load(), "every look met the alert, and none took it for the call's answer")
+            } finally {
+                origin.stopSuspend(0, 0)
+                generic.close()
+            }
+        }
+
+    /**
+     * A dual records endpoint (`h3` and `h2`) whose QUIC server refuses this client and whose TCP port takes no
+     * connection: both setups of the race fail, TCP's with a transient refusal, and the call fails with the QUIC side's
+     * refusal (row CC), not as a failed endpoint; the origin is not tried. The QUIC refusal is the one its handshake met,
+     * held ([ReceiveGate]) and then thrown by the attempt as a refusal in the handshake is.
+     */
+    @Test fun negative_aDualEndpointWhoseQuicSideRefusesAndTcpSideIsClosedFailsTheCall() =
+        h3Test {
+            dualRefusal { c, gate, refusing, held ->
+                (c.engine as KuicksilverEngine).h3.attemptConnectedForTest = { conn ->
+                    holdUntilEnded(gate, conn, refusing, held)
+                    throw conn.quic.closed.await()
+                }
+            }
+        }
+
+    /**
+     * The other side: a dual endpoint whose QUIC side fails with an alert about that server alone (handshake_failure) and
+     * whose TCP port takes no connection failed as an endpoint (RFC 9460 section 3): the origin serves the call.
+     */
+    @Test fun aDualEndpointWhoseQuicSideFailsWithAnotherAlertAndTcpSideIsClosedFallsToTheOrigin() =
+        h3Test {
+            dualRefusal(generic = true) { c, gate, refusing, held ->
+                (c.engine as KuicksilverEngine).h3.attemptConnectedForTest = { conn ->
+                    holdUntilEnded(gate, conn, refusing, held, alertCode = 40)
+                    throw conn.quic.closed.await()
+                }
+            }
+        }
+
+    /**
+     * The late form of [aDualEndpointWhoseQuicSideFailsWithAnotherAlertAndTcpSideIsClosedFallsToTheOrigin]: the QUIC
+     * connection won the race and the alert ended it before the request used it; the pool looks again (1 + 4 handshakes,
+     * H3Pool.MAX_ACQUIRE_LOOKS), the fallback finds no TCP listener, and the origin serves the call.
+     */
+    @Test fun aDualEndpointWhoseQuicSideFailsLateWithAnotherAlertAndTcpSideIsClosedFallsToTheOrigin() =
+        h3Test {
+            dualRefusal(generic = true, handshakes = 1 + 4) { c, gate, refusing, held ->
+                holdAtSetup(c, gate, refusing, held, alertCode = 40)
+            }
+        }
+
+    /**
+     * The form of [aDualEndpointWhoseQuicSideFailsLateWithAnotherAlertAndTcpSideIsClosedFallsToTheOrigin] whose alert ends
+     * the connection after the call took it, before its exchange ([H3Pool.afterAcquireForTest]): the exchange's failure
+     * carries handshake_failure (40) to the fallback, which finds no TCP listener; an alert about that server alone is no
+     * refusal of the client (row CC), so the endpoint failed and the origin serves the call.
+     */
+    @Test fun aDualEndpointWhoseQuicSideFailsWithAnotherAlertBeforeTheExchangeAndTcpSideIsClosedFallsToTheOrigin() =
+        h3Test {
+            dualRefusal(generic = true) { c, gate, refusing, held ->
+                val pool = (c.engine as KuicksilverEngine).h3
+                val last = kotlin.concurrent.atomics.AtomicReference<io.kuicksilver.http3.Http3Connection?>(null)
+                pool.attemptConnectedForTest = { conn -> last.store(conn) }
+                pool.afterAcquireForTest = {
+                    last.load()?.let { holdUntilEnded(gate, it, refusing, held, alertCode = 40) } ?: gate.release()
+                }
+            }
+        }
+
+    /**
+     * The same when the QUIC side's handshake completed on this side, its connection won the race, and the refusal ended
+     * it before the request used it: the race's fallback to the endpoint's TCP side finds no listener there, and the call
+     * fails with the QUIC refusal, not as a failed endpoint.
+     */
+    @Test fun negative_aDualEndpointWhoseQuicSideRefusesLateAndTcpSideIsClosedFailsTheCall() =
+        h3Test {
+            dualRefusal { c, gate, refusing, held -> holdAtSetup(c, gate, refusing, held) }
+        }
+
+    /**
+     * A GET through a dual records endpoint whose QUIC side is [quicOnlyServer] (refusing this client) and whose TCP side
+     * has no listener on the same port number; [hold] places the refusal. The call fails with certificate_required, after
+     * one refused handshake, and the origin is not tried; with [generic] the origin serves it.
+     */
+    private suspend fun dualRefusal(
+        // the QUIC server's alert is handshake_failure (40), about that server alone: the call goes on to the origin
+        generic: Boolean = false,
+        // the refused handshakes the call makes
+        handshakes: Int = 1,
+        hold: suspend (io.ktor.client.HttpClient, ReceiveGate, Int, kotlin.concurrent.atomics.AtomicInt) -> Unit,
+    ) {
+        val refusingServer = quicOnlyServer(generic = generic)
+        val originRequests = kotlin.concurrent.atomics.AtomicInt(0)
+        val (origin, port) =
+            testServer(configure = { http3 { enabled = false } }) {
+                routing {
+                    get("/") {
+                        originRequests.addAndFetch(1)
+                        call.respondText("origin")
+                    }
+                }
+            }
+        try {
+            val refusing = refusingServer.localAddress.port
+            val gate = ReceiveGate()
+            val held = kotlin.concurrent.atomics.AtomicInt(0)
+            recordsClient(port, refusing, gate, alpn = listOf("h3", "h2"), clientIdentity = generic).use { c ->
+                hold(c, gate, refusing, held)
+                if (generic) {
+                    assertEquals("origin", c.get("https://server.test:$port/").bodyAsText())
+                } else {
+                    val e = assertFails { c.get("https://server.test:$port/") }
+                    val received = generateSequence(e) { it.cause }.filterIsInstance<TlsException.AlertReceived>().firstOrNull()
+                    assertEquals(alert, received?.message, "$e")
+                }
+            }
+            assertEquals(handshakes, held.load(), "the refused handshakes")
+            assertEquals(if (generic) 1 else 0, originRequests.load(), "the origin is tried only after another alert")
+        } finally {
+            origin.stopSuspend(0, 0)
+            refusingServer.close()
+        }
+    }
+
+    /**
+     * A bare HTTP/3 server on loopback (UDP alone: nothing listens on TCP at its port number) that requires a client
+     * certificate: a client without one gets certificate_required (116). With [generic], it trusts a root that did not
+     * sign the client's certificate and sends every verification failure as handshake_failure (40,
+     * `TlsConfig.Builder.Expert.genericAlerts`) instead of unknown_ca.
+     */
+    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+    private suspend fun quicOnlyServer(generic: Boolean): io.kuicksilver.http3.Http3Endpoint =
+        quicOnlyServerBound(generic).also { server ->
+            // the tests rely on nothing taking TCP at this port number: a listener another test left there would serve
+            // the endpoint's TCP side, so it fails here, plainly, and not as a wrong answer later
+            val port = server.localAddress.port
+            val selector =
+                io.ktor.network.selector
+                    .SelectorManager()
+            try {
+                val taken =
+                    runCatching {
+                        io.ktor.network.sockets
+                            .aSocket(selector)
+                            .tcp()
+                            .connect("127.0.0.1", port)
+                            .close()
+                    }.isSuccess
+                if (taken) {
+                    server.close()
+                    fail("TCP port $port of the QUIC-only server takes connections: another listener holds it")
+                }
+            } finally {
+                selector.close()
+            }
+        }
+
+    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+    private suspend fun quicOnlyServerBound(generic: Boolean): io.kuicksilver.http3.Http3Endpoint =
+        io.kuicksilver.http3.Http3Endpoint.bind(
+            io.ktor.network.sockets
+                .InetSocketAddress("127.0.0.1", 0),
+            io.kuicksilver.quic.QuicEndpointConfig
+                .Builder()
+                .apply {
+                    server =
+                        io.kuicksilver.quic.QuicServerConfig
+                            .Builder(
+                                io.kuicksilver.tls.tlsConfig(io.kuicksilver.tls.TlsRole.Server) {
+                                    alpn = listOf(io.kuicksilver.http3.Http3Endpoint.H3)
+                                    identity = ClientFixtures.identity()
+                                    clientAuth = ClientAuth.Required
+                                    if (generic) {
+                                        trust =
+                                            io.kuicksilver.tls.TrustConfig
+                                                .AnchoredCa(listOf(io.kuicksilver.tls.Certificate(RsaTestCert.root)))
+                                        expert { genericAlerts = true }
+                                    } else {
+                                        trust = ClientFixtures.trust
+                                    }
+                                },
+                            ).build()
+                }.build(),
+        )
+
+    /**
+     * The request path's refusal after the call took the connection, before its exchange ([H3Pool.afterAcquireForTest]):
+     * a GET, whose request then meets the ended connection, and a POST, whose body could go again, fail with the alert,
+     * and the origin over TCP is not tried.
+     */
+    @Test fun negative_aRefusalThatEndsTheConnectionBeforeTheExchangeFailsTheCall() =
+        h3Test {
+            for (post in listOf(false, true)) {
+                withServer(http2 = true) { refusing ->
+                    val originRequests = kotlin.concurrent.atomics.AtomicInt(0)
+                    val (origin, port) =
+                        testServer(configure = { http3 { enabled = false } }) {
+                            routing {
+                                get("/") {
+                                    originRequests.addAndFetch(1)
+                                    call.respondText("origin")
+                                }
+                                post("/") {
+                                    originRequests.addAndFetch(1)
+                                    call.respondText("origin")
+                                }
+                            }
+                        }
+                    try {
+                        val gate = ReceiveGate()
+                        val held = kotlin.concurrent.atomics.AtomicInt(0)
+                        recordsClient(port, refusing, gate).use { c ->
+                            val pool = (c.engine as KuicksilverEngine).h3
+                            val last = kotlin.concurrent.atomics.AtomicReference<io.kuicksilver.http3.Http3Connection?>(null)
+                            pool.attemptConnectedForTest = { conn -> last.store(conn) }
+                            pool.afterAcquireForTest = { last.load()?.let { holdUntilEnded(gate, it, refusing, held) } ?: gate.release() }
+                            val e =
+                                assertFails {
+                                    if (post) {
+                                        c.post(
+                                            "https://server.test:$port/",
+                                        ) { setBody("a body") }
+                                    } else {
+                                        c.get("https://server.test:$port/")
+                                    }
+                                }
+                            val received =
+                                generateSequence(e) { it.cause }.filterIsInstance<TlsException.AlertReceived>().firstOrNull()
+                            assertEquals(alert, received?.message, "post=$post: $e")
+                        }
+                        assertEquals(1, held.load(), "post=$post: the late path was taken, once")
+                        assertEquals(0, originRequests.load(), "post=$post: the origin was not tried after the refusal")
+                    } finally {
+                        origin.stopSuspend(0, 0)
+                    }
+                }
+            }
+        }
+
+    /**
+     * A dual records endpoint (QUIC and TCP, RFC 9460 section 7.1.2) whose server refuses this client on both: the race's
+     * two setups fail, the TCP one with the refusal, which is the call's answer as at a TCP-only endpoint; the origin is
+     * not tried, whatever the order.
+     */
+    @Test fun negative_aDualRecordsEndpointThatRefusesTheClientOnBothFailsTheCall() =
+        h3Test {
+            for (http2 in listOf(true, false)) {
+                withServer(http2 = http2) { refusing ->
+                    val originRequests = kotlin.concurrent.atomics.AtomicInt(0)
+                    val (origin, port) =
+                        testServer(configure = { http3 { enabled = false } }) {
+                            routing {
+                                get("/") {
+                                    originRequests.addAndFetch(1)
+                                    call.respondText("origin")
+                                }
+                            }
+                        }
+                    try {
+                        val name = "_$port._https.server.test"
+                        val record =
+                            io.kuicksilver.ktor.client.dns
+                                .SvcbRecord(1, "svc.server.test", listOf("h3", "h2"), false, refusing, emptyList(), emptyList(), 300, name)
+                        repeat(ROUNDS) { round ->
+                            testClient(Http3Discovery.Auto, engine = {
+                                resolverForTest = { _, p ->
+                                    listOf(
+                                        io.kuicksilver.ktor.network
+                                            .TcpAddress(byteArrayOf(127, 0, 0, 1), p),
+                                    )
+                                }
+                                network { httpsRecords = HttpsRecordsForTest { if (it == name) listOf(record) else emptyList() } }
+                            }).use { c ->
+                                val e = assertFails { c.get("https://server.test:$port/") }
+                                val received =
+                                    generateSequence(e) { it.cause }.filterIsInstance<TlsException.AlertReceived>().firstOrNull()
+                                assertEquals(alert, received?.message, "http2=$http2 round $round: $e")
+                            }
+                        }
+                        assertEquals(0, originRequests.load(), "http2=$http2: the origin was not tried after the refusal")
+                    } finally {
+                        origin.stopSuspend(0, 0)
+                    }
+                }
+            }
+        }
+
+    /**
+     * A WebTransport session through the HTTPS records to an endpoint that refuses this client after its handshake: the
+     * alert is held until the session reaches [step] (null: the pool's count of the connection; "main": the session's look
+     * at the pool's counted connection; else a `webTransportStepForTest` step), then ends the connection. With [cancel] the
+     * caller is cancelled there, once the connection ended, and must see its cancellation.
+     */
+    private suspend fun lateRefusal(
+        step: String?,
+        cancel: Boolean = false,
+        check: (held: Int) -> Unit,
+    ) {
+        withServer(http2 = true) { refusing ->
+            val originSessions = kotlin.concurrent.atomics.AtomicInt(0)
+            val (origin, port) =
+                testServer(configure = { http3 { webTransport { enabled = true } } }) {
+                    routing {
+                        webTransport("/wt") { session ->
+                            originSessions.addAndFetch(1)
+                            session.closed.await()
+                        }
+                    }
+                }
+            try {
+                val gate = ReceiveGate()
+                val held = kotlin.concurrent.atomics.AtomicInt(0)
+                recordsClient(port, refusing, gate).use { c ->
+                    val pool = (c.engine as KuicksilverEngine).h3
+                    when (step) {
+                        null -> {
+                            pool.beforeCountForTest = { conn -> holdUntilEnded(gate, conn, refusing, held) }
+                        }
+
+                        "main" -> {
+                            pool.beforeCountForTest = { conn -> if (conn.remotePort() != refusing) gate.release() }
+                            pool.sessionMainForTest = { conn -> holdUntilEnded(gate, conn, refusing, held) }
+                        }
+
+                        else -> {
+                            // the origin's connection, should the session go there, is not held
+                            pool.beforeCountForTest = { conn -> if (conn.remotePort() != refusing) gate.release() }
+                            val last = kotlin.concurrent.atomics.AtomicReference<io.kuicksilver.http3.Http3Connection?>(null)
+                            pool.attemptConnectedForTest = { conn -> last.store(conn) }
+                            pool.webTransportStepForTest = { s ->
+                                val conn = last.load()
+                                if (s == step && conn != null) {
+                                    holdUntilEnded(gate, conn, refusing, held)
+                                    if (cancel) {
+                                        kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]!!.cancel()
+                                        kotlinx.coroutines.yield()
+                                    }
+                                } else {
+                                    gate.release()
+                                }
+                            }
+                        }
+                    }
+                    if (cancel) {
+                        val r =
+                            kotlinx.coroutines.supervisorScope {
+                                val session = async { c.webTransport("https://server.test:$port/wt").close(0, "") }
+                                runCatching { session.await() }
+                            }
+                        assertIs<kotlinx.coroutines.CancellationException>(r.exceptionOrNull(), "$r")
+                    } else {
+                        val e = assertFails { c.webTransport("https://server.test:$port/wt").close(0, "") }
+                        val received = generateSequence(e) { it.cause }.filterIsInstance<TlsException.AlertReceived>().firstOrNull()
+                        assertEquals(alert, received?.message, "$e")
+                    }
+                }
+                check(held.load())
+                assertEquals(0, originSessions.load(), "the origin was not tried after the refusal")
+            } finally {
+                origin.stopSuspend(0, 0)
+            }
+        }
+    }
+
+    /**
+     * Holds the alert at each setup of the pool's connection to [refusing] ([H3Pool.setupMadeForTest], once its handshake
+     * completed on this side): h3Alone takes the connection its setup made, so the alert ends it before the call uses it.
+     */
+    private fun holdAtSetup(
+        c: io.ktor.client.HttpClient,
+        gate: ReceiveGate,
+        refusing: Int,
+        held: kotlin.concurrent.atomics.AtomicInt,
+        alertCode: Int = 116,
+    ) {
+        val pool = (c.engine as KuicksilverEngine).h3
+        val last = kotlin.concurrent.atomics.AtomicReference<io.kuicksilver.http3.Http3Connection?>(null)
+        pool.attemptConnectedForTest = { conn -> last.store(conn) }
+        pool.setupMadeForTest = {
+            val conn = last.load()
+            if (conn != null) holdUntilEnded(gate, conn, refusing, held, alertCode) else gate.release()
+        }
+    }
+
+    /**
+     * Lets the alert [gate] holds end [conn] when it goes to the refusing server, and checks that it was held (armed by
+     * this connection's handshake) and that the connection ended with [alertCode]; any other connection only goes on.
+     */
+    private suspend fun holdUntilEnded(
+        gate: ReceiveGate,
+        conn: io.kuicksilver.http3.Http3Connection,
+        refusing: Int,
+        held: kotlin.concurrent.atomics.AtomicInt,
+        alertCode: Int = 116,
+    ) {
+        val armed = gate.release()
+        if (conn.remotePort() != refusing) return
+        assertTrue(armed, "the alert was held from this connection's handshake")
+        // the QUIC transport's end, the first the pool can see: the HTTP/3 session learns of it a moment later
+        val end = conn.quic.closed.await()
+        assertEquals(alertCode, (end.cause as? TlsException.AlertReceived)?.code, "$end")
+        held.addAndFetch(1)
+    }
+
+    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+    private fun io.kuicksilver.http3.Http3Connection.remotePort(): Int =
+        quic.paths
+            .first()
+            .remoteAddress.port
+
+    /**
+     * A client with Auto discovery whose HTTPS records send server.test:[port] to the QUIC endpoint at [endpoint], with
+     * [gate] on its endpoints; [webSockets] installs the WebSockets plugin, [clientIdentity] gives it a certificate.
+     */
+    @OptIn(io.kuicksilver.annotations.DelicateKuicksilverApi::class)
+    private fun recordsClient(
+        port: Int,
+        endpoint: Int,
+        gate: ReceiveGate,
+        webSockets: Boolean = false,
+        clientIdentity: Boolean = false,
+        // the record's ALPN: `h3` alone is QUIC-only (no-default-alpn), more is a dual endpoint (RFC 9460 section 7.1.2)
+        alpn: List<String> = listOf("h3"),
+    ) = run {
+        val name = "_$port._https.server.test"
+        val record =
+            io.kuicksilver.ktor.client.dns
+                .SvcbRecord(1, "svc.server.test", alpn, alpn == listOf("h3"), endpoint, emptyList(), emptyList(), 300, name)
+        testClient(Http3Discovery.Auto, engine = {
+            resolverForTest = { _, p ->
+                listOf(
+                    io.kuicksilver.ktor.network
+                        .TcpAddress(byteArrayOf(127, 0, 0, 1), p),
+                )
+            }
+            tls {
+                keylog = gate.keylog
+                if (clientIdentity) identity = ClientFixtures.identity()
+            }
+            http3 { endpointIoForTest = { local -> gate.open(local) } }
+            network { httpsRecords = HttpsRecordsForTest { if (it == name) listOf(record) else emptyList() } }
+        }) { if (webSockets) install(io.ktor.client.plugins.websocket.WebSockets) }
+    }
 
     /**
      * The other side of the rule: an endpoint of the HTTPS records whose certificate fails this client's verification

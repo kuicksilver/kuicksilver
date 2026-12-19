@@ -45,4 +45,43 @@ class H3FailureFactsTest {
         val cancelled = kotlinx.coroutines.CancellationException("cancelled")
         assertFalse(h3FailureFacts(cancelled, end, handshakeConfirmed = false).refusedUnconfirmed, "a cancellation")
     }
+
+    private fun alertClose(alert: Int) =
+        QuicException.ConnectionLost.TransportClosed(
+            0x0100L + alert,
+            0,
+            "",
+            ByteArray(0),
+            Initiator.Peer,
+            io.kuicksilver.tls.TlsException
+                .AlertReceived(alert, "alert $alert"),
+        )
+
+    /**
+     * `credentialRefusal`: a connection the server ended with an alert about this client's credentials (certificate_required,
+     * or one about the certificate it sent: [io.kuicksilver.ktor.client.h1.isCredentialRefusal]) is the call's answer,
+     * named by that end, whatever the exchange saw; the end itself, so the call names the alert.
+     */
+    @Test fun aCredentialAlertEndIsTheCallsAnswer() {
+        val failure = IllegalStateException("the exchange's own failure, without the alert")
+        for (alert in listOf(42, 43, 44, 45, 46, 48, 49, 116)) {
+            val end = alertClose(alert)
+            kotlin.test.assertSame(end, h3FailureFacts(failure, end, handshakeConfirmed = false).credentialRefusal, "alert $alert")
+            kotlin.test.assertSame(end, credentialRefusalOf(end), "alert $alert")
+        }
+    }
+
+    /** Any other alert is about that server alone (RFC 9460 section 3: the next endpoint), and a cancellation is the caller's. */
+    @Test fun negative_anotherAlertOrACancellationIsNoCredentialRefusal() {
+        for (alert in listOf(40, 47, 50, 51, 80, 120)) {
+            kotlin.test.assertNull(h3FailureFacts(IllegalStateException(), alertClose(alert)).credentialRefusal, "alert $alert")
+            kotlin.test.assertNull(credentialRefusalOf(alertClose(alert)), "alert $alert")
+        }
+        kotlin.test.assertNull(credentialRefusalOf(null))
+        kotlin.test.assertNull(credentialRefusalOf(closed(0x0174)), "a CRYPTO_ERROR code with no alert received")
+        kotlin.test.assertNull(
+            h3FailureFacts(kotlinx.coroutines.CancellationException("cancelled"), alertClose(116)).credentialRefusal,
+            "a cancellation",
+        )
+    }
 }

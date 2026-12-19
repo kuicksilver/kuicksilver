@@ -405,6 +405,12 @@ internal class H3FailureFacts(
      * so a request this concerns never went early.
      */
     val refusedUnconfirmed: Boolean = false,
+    /**
+     * The connection's end when it is the server's refusal of this client's credentials ([credentialRefusalOf]): the
+     * call's answer, whatever the failure the exchange itself saw (an Extended CONNECT not sent names the end only in its
+     * message), never repeated on a new connection.
+     */
+    val credentialRefusal: Throwable? = null,
 )
 
 /**
@@ -426,8 +432,26 @@ internal fun h3FailureFacts(
         e !is CancellationException && connectionEnd is QuicException.ConnectionLost.TransportClosed &&
             connectionEnd.initiator == Initiator.Peer && connectionEnd.code in 0x0100L..0x01ffL &&
             handshakeConfirmed == false && earlyDataAccepted != true
-    return H3FailureFacts(cidChange, named, isPeerShutdownClose(e), echRejectionIn(e), refused)
+    val credentials = if (e is CancellationException) null else credentialRefusalOf(connectionEnd)
+    return H3FailureFacts(cidChange, named, isPeerShutdownClose(e), echRejectionIn(e), refused, credentials)
 }
+
+/**
+ * [end], a QUIC connection's end, when it is the server's refusal of this client's credentials ([isCredentialRefusal]:
+ * certificate_required or an alert about the certificate the client sent, RFC 9846 section 4.5.1.3 and section 6.2, as a
+ * CRYPTO_ERROR, RFC 9001 section 4.8), else null. Every connection to the server would meet the same refusal after a
+ * full handshake, so it is the call's answer; any other alert is about that server alone.
+ */
+internal fun credentialRefusalOf(end: Throwable?): Throwable? = end?.takeIf { it.isCredentialRefusal() }
+
+/**
+ * The end of [this] when it is the server's refusal of this client's credentials ([credentialRefusalOf]), else null:
+ * the QUIC transport's end, the peer's CONNECTION_CLOSE with the alert as its cause. The transport ends first; the
+ * HTTP/3 session learns of it a moment later.
+ */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+internal fun Http3Connection.credentialRefusal(): Throwable? =
+    credentialRefusalOf(quic.closed.takeIf { it.isCompleted && !it.isCancelled }?.let { runCatching { it.getCompleted() }.getOrNull() })
 
 /** The request attributes [H3Pool.execute]'s retry loop reads or sets, through [h3RequestMark]. */
 internal enum class H3Mark {
@@ -1215,6 +1239,10 @@ internal class H3Pool(
                         c.webTransport(request, protocols)
                     } catch (x: Throwable) {
                         e.release(clock())
+                        // the connection ended with the server's refusal of this client's credentials after this side's
+                        // handshake (RFC 9846 section 4.5.1.3): the session's answer, as in the handshake, not a CONNECT
+                        // to send again on another connection (the CONNECT's failure names the end only in its message)
+                        if (x !is CancellationException) c.credentialRefusal()?.let { throw it }
                         when {
                             x is io.kuicksilver.http3.WebTransportException.ConnectionFull -> {
                                 passed += e
@@ -1289,8 +1317,12 @@ internal class H3Pool(
     ): Pair<H3Entry, Http3Connection> {
         // the main connection too is under the session's deadline: a new one after one that ended gets what is left (n4)
         val (main, mc) = byDeadline(data, deadline) { acquire(t, data, dns, wt = true) }
+        sessionMainForTest?.invoke(mc)
         if (main !in passed && main.takesSessions(mc)) return main to mc
         main.release(clock())
+        // ended since it was counted, by the server's refusal of this client's credentials: the session's answer, not an
+        // extra connection's new handshake that would meet it again
+        mc.credentialRefusal()?.let { throw it }
         // an extra connection with room, one still being set up included (sessions racing past a full connection share
         // one new connection instead of opening one each, RFC 9114 section 3.3), else a new one; counted under the lock
         val perConnection = wtSettings.webTransportMaxSessions
@@ -1346,6 +1378,9 @@ internal class H3Pool(
         }
         return e to e.deferred.getCompletedOrNull()!!
     }
+
+    /** Test hook: runs in a WebTransport session's choice of a connection once the pool's main one was counted for it. */
+    internal var sessionMainForTest: (suspend (Http3Connection) -> Unit)? = null
 
     /** Test hook: runs inside the setup of an extra WebTransport connection, within its timeout. */
     internal var extraConnectForTest: (suspend () -> Unit)? = null
@@ -2422,7 +2457,7 @@ internal class H3Pool(
                         throw e
                     } catch (e: Throwable) {
                         // the proxy's TLS can still end the connection once ours completed: a TLS 1.3 server checks the
-                        // client's certificate after the client's Finished (certificate_required, RFC 8446 section 4.4.2.4),
+                        // client's certificate after the client's Finished (certificate_required, RFC 9846 section 4.5.1.3),
                         // so the alert can come during the CONNECT-UDP request; it is the proxy's TLS failure all the same
                         throw proxyTlsFailure(p, e) ?: e
                     }
@@ -3028,6 +3063,9 @@ internal class H3Pool(
         // the connection the h3/h1 race set up for this request: used even when closeHttp3Connections() retired it while
         // it was being set up (it serves the requests that waited for it), instead of a second handshake
         if (prefer != null) {
+            // the race's or h3Alone's connection, which the server's refusal of this client's credentials ended since: the
+            // call's answer, not a new handshake that would meet it again
+            prefer.credentialRefusal()?.let { throw it }
             val e =
                 lock.withLock {
                     (listOfNotNull(connections[t.key]) + retired)
@@ -3078,6 +3116,10 @@ internal class H3Pool(
             // the alternative just stalled: this request was not sent, so it goes over TCP whatever its method
             if (counted == null) throw checkNotNull(stalledBy).exception(null)
             if (counted) return e to c
+            // the server's refusal of this client's credentials after this side's handshake completed (certificate_required
+            // one round trip later, RFC 9846 section 4.5.1.3) ended it: the call's answer, as in the handshake; another look
+            // would meet the same refusal after a full handshake, and "ended" alone would read as an unreachable endpoint
+            c.credentialRefusal()?.let { throw it }
             val ended = "the HTTP/3 connection to ${t.host}:${t.port} ended before the request could use it"
             if (++looks >= MAX_ACQUIRE_LOOKS) throw kotlinx.io.IOException("$ended, $looks times in a row")
             // nothing left of the first look's connect timeout: no further look starts (ConnectBudget.spent's rule), the
@@ -3392,6 +3434,11 @@ internal class H3Pool(
                     val number = data.countRepeat(repeats + 1)
                     events.emit("retry") { retry(data, number, e) }
                     continue
+                }
+                // the server's refusal of this client's credentials ended the connection (RFC 9846 section 4.5.1.3): the end
+                // is the failure, never a repeat on a new connection; the race's TCP side still takes the request as below
+                facts.credentialRefusal?.let { r ->
+                    throw if (facts.refusedUnconfirmed && data.body.isReplayable()) H3NotSent(r, tried = true) else r
                 }
                 // the server refused the handshake (a CRYPTO_ERROR before the handshake was confirmed: certificate_required
                 // after this side's own handshake completed, as over TLS 1.3 on TCP): it processed nothing, so the request
