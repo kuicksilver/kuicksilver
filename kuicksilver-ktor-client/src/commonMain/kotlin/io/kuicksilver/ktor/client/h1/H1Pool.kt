@@ -2188,7 +2188,7 @@ internal class H1Pool(
                 // the request body's own failure is the call's (the exchange then only saw its connection closed), unless
                 // the socket timeout expired: its expiry closed the connection under the body, whose write then failed
                 // with "connection closed" as well, sooner or later than this check, and the timeout is what happened
-                if (e !is SocketTimeoutException) bodyJob?.failure?.let { throw it }
+                if (e !is SocketTimeoutException) bodyJob?.failure?.let { throw proxyHop(proxy, tunneled, it) }
                 // a pooled connection the server already closed: one transparent retry on a fresh connection, for an
                 // idempotent request with a replayable body only (a non-idempotent one may have been processed, RFC 9112 section 9.3.1);
                 // a socket timeout is an IOException too, but a slow server, not a closed connection: it is not repeated,
@@ -2208,7 +2208,7 @@ internal class H1Pool(
                     events.emit("retry") { retry(data, number, e) }
                     continue
                 }
-                throw e
+                throw proxyHop(proxy, tunneled, e)
             }
         }
     }
@@ -2512,7 +2512,8 @@ internal class H1Pool(
                         // h2c through an HTTP proxy goes in a tunnel too: an absolute-form request is HTTP/1.1 (OkHttp's
                         // Route.requiresTunnel does the same for H2_PRIOR_KNOWLEDGE)
                         proxy.tunnels(data) || (h2Ok && !secure) -> {
-                            startTunnel(
+                            startTunnelThrough(
+                                proxy,
                                 url,
                                 data.headers[HttpHeaders.UserAgent],
                                 // the request's own field wins; else the configured credentials, sent at once (no 407 round trip)
@@ -2826,6 +2827,17 @@ internal class H1Pool(
     }
 
     /**
+     * [e], an exchange's failure, as the call sees it: over an `https://` [proxy] in the absolute form (not [tunneled]) the
+     * connection's TLS is the proxy's, so its refusal of this client's credentials after this side's TLS 1.3 handshake is
+     * the proxy's TLS failure, the call's answer ([lateProxyRefusal]); [e] itself otherwise.
+     */
+    private fun proxyHop(
+        proxy: ResolvedProxy?,
+        tunneled: Boolean,
+        e: Throwable,
+    ): Throwable = proxy?.takeIf { it.tls && !tunneled }?.let { lateProxyRefusal(it, e) } ?: e
+
+    /**
      * The SOCKS5 destinations for [host], in order: an address literal as ATYP 1 or 4; a name as itself for the proxy to
      * resolve ([remoteDns], `socks5h`), else every address the request's resolution gives (`socks5`).
      */
@@ -3079,6 +3091,32 @@ internal fun Throwable.isHandshakeRefusal(): Boolean = isCredentialRefusal() || 
  */
 internal fun Throwable.isCredentialRefusal(): Boolean =
     generateSequence(this) { it.cause }.any { it is io.kuicksilver.tls.TlsException.AlertReceived && it.code in CREDENTIAL_ALERTS }
+
+/**
+ * [e], a failure on the TLS connection to the `https://` [proxy] after this side's handshake completed, as
+ * [io.kuicksilver.ktor.client.ProxyTlsException] around the alert when it is the proxy's refusal of this client's
+ * credentials ([isCredentialRefusal]: certificate_required or an alert about the certificate sent, RFC 9846 sections
+ * 4.5.1.3 and 6.2), which a TLS 1.3 server sends once it has read the client's Finished: the proxy's TLS failure, as
+ * one inside `H1Pool.proxyTls`, and the call's answer (endpoint-selection.md, row CC). Null for any other failure (and for a
+ * cancellation), which keeps its own meaning. [e] is suppressed in it when it is not the alert itself.
+ */
+@OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+internal fun lateProxyRefusal(
+    proxy: ResolvedProxy,
+    e: Throwable,
+): io.kuicksilver.ktor.client.ProxyTlsException? {
+    if (e is CancellationException || e is io.kuicksilver.ktor.client.ProxyException) return null
+    val alert =
+        generateSequence(e) { it.cause }
+            .take(8)
+            .firstOrNull { it is TlsException.AlertReceived && it.code in CREDENTIAL_ALERTS } ?: return null
+    // the failure the exchange saw (a closed channel with the alert as its cause) stays in it, suppressed, for the diagnostics
+    return io.kuicksilver.ktor.client
+        .ProxyTlsException(
+            "TLS with the proxy $proxy failed: ${alert.message ?: alert::class.simpleName}",
+            alert,
+        ).also { if (e !== alert) it.addSuppressed(e) }
+}
 
 /** The alerts of [isCredentialRefusal]. */
 private val CREDENTIAL_ALERTS = setOf(42, 43, 44, 45, 46, 48, 49, 116)

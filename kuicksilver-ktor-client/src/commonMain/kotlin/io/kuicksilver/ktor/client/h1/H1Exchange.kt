@@ -804,6 +804,28 @@ private suspend fun readResponseHead(
 }
 
 /**
+ * [startTunnel] through [proxy]: an `https://` proxy's refusal of this client's credentials after this side's TLS 1.3
+ * handshake completed (RFC 9846 section 4.5.1.3) comes while the CONNECT is under way, and is the proxy's TLS failure
+ * ([lateProxyRefusal]).
+ */
+internal suspend fun startTunnelThrough(
+    proxy: io.kuicksilver.ktor.client.ResolvedProxy,
+    url: Url,
+    userAgent: String?,
+    proxyAuthorization: String?,
+    output: ByteWriteChannel,
+    input: ByteReadChannel,
+    target: Pair<String, Int>?,
+) {
+    if (!proxy.tls) return startTunnel(url, userAgent, proxyAuthorization, output, input, target)
+    try {
+        startTunnel(url, userAgent, proxyAuthorization, output, input, target)
+    } catch (e: Throwable) {
+        throw lateProxyRefusal(proxy, e) ?: e
+    }
+}
+
+/**
  * HTTP CONNECT through a proxy (RFC 9110 section 9.3.6), before TLS to the origin or a WebSocket. The proxy's response
  * head is limited to [MAX_RESPONSE_HEAD_BYTES] ([ParserException] beyond); interim 1xx heads before it are skipped, at
  * most [MAX_INTERIM_HEAD_BYTES] in all; any final status but 2xx, 101 included, fails the tunnel with a ProxyException

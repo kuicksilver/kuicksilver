@@ -128,6 +128,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client, proxies: a CONNECT-UDP proxy or an `https://` proxy that refuses the client's certificate
+  (`certificate_required`, or an alert about the certificate the client sent) after the client's side of the TLS 1.3
+  handshake completed now fails the call with `ProxyTlsException` around that alert, as a refusal in the handshake does.
+  Before, depending on the timing, a CONNECT-UDP proxy's refusal failed the call with
+  `Http3Exception.RequestNotProcessed` ("Extended CONNECT not sent"), and with the origin's HTTPS records the call went
+  on through the proxy to the origin, which met the same refusal; an `https://` proxy's refusal surfaced as a closed
+  channel with the alert as its cause, not as the proxy's failure.
 - HTTP/3: a connection no longer keeps the streams of its finished requests. The readers of the peer's streams that a
   lost connection lets finish stayed listed after they ended, until 64 piled up, so an idle connection held up to 63
   finished request streams with their buffers (1.3 KB each), and with the input's cause and its stack trace when the

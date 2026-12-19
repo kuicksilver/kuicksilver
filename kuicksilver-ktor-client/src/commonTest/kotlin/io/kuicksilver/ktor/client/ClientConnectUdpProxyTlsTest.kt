@@ -120,10 +120,12 @@ class ClientConnectUdpProxyTlsTest {
         proxyKey: ByteArray = TestCerts.proxyKey,
         // QUIC session tickets come with 0-RTT on (QuicServerConfig.earlyData), which excludes client certificates
         proxyIssuesTickets: Boolean = false,
+        // the origin's TLS: it asks for a client certificate (Optional) by default
+        originTls: KuicksilverTlsConnector.Builder.() -> Unit = askForClientCertificate,
         block: suspend (proxyPort: Int, originPort: Int) -> Unit,
     ) {
         val (origin, originPort) =
-            testServer(tls = askForClientCertificate) {
+            testServer(tls = originTls) {
                 routing {
                     get("/") {
                         seen.origin(call.request.peerCertificates)
@@ -585,6 +587,140 @@ class ClientConnectUdpProxyTlsTest {
                     }
                     val e = assertFailsWith<ProxyTlsException> { c.get("https://127.0.0.1:$originPort/").bodyAsText() }
                     assertIs<TlsException.AlertReceived>(e.cause, "$e")
+                }
+            }
+        }
+
+    /**
+     * [negative_quicProxyRequiringAClientCertificateGetsNoneOfTheOrigins] in the order a slow host can take (CI run
+     * 50535151482, macosArm64): this side's handshake with the proxy completed, and the proxy's certificate_required
+     * (RFC 9846 section 4.5.1.3, as a CRYPTO_ERROR: RFC 9001 section 4.8) ended the connection before the Extended CONNECT
+     * went out. The CONNECT-UDP request failed with "Extended CONNECT not sent: the connection had ended", which names the
+     * alert only in its message, and the call got that RequestNotProcessed. The alert is held ([ReceiveGate]) until the
+     * proxy connection is up, and the connection's end awaited before the CONNECT: still the proxy's [ProxyTlsException]
+     * around the alert, and one handshake with the proxy (the refusal is the call's answer, nothing is set up again).
+     */
+    @Test fun negative_aProxysLateRefusalBeforeTheConnectIsAProxyTlsFailure() =
+        h3Test {
+            lateProxyRefusal(awaitEnd = true, records = false)
+        }
+
+    /** The same when the refusal ends the connection while the CONNECT-UDP request waits for the proxy's SETTINGS. */
+    @Test fun negative_aProxysLateRefusalWhileTheConnectWaitsIsAProxyTlsFailure() =
+        h3Test {
+            lateProxyRefusal(awaitEnd = false, records = false)
+        }
+
+    /**
+     * The late refusal with the origin's HTTPS records through the proxy (row X1, a private resolver): the refusal is the
+     * call's answer (endpoint-selection.md, row CC), so neither the next endpoint nor the origin is tried through the proxy
+     * again; before, the not-sent CONNECT read as an unreachable endpoint and the origin's own setup met the refusal again.
+     */
+    @Test fun negative_aProxysLateRefusalEndsARecordsCall() =
+        h3Test {
+            lateProxyRefusal(awaitEnd = true, records = true)
+        }
+
+    /**
+     * A CONNECT-UDP proxy that requires a client certificate refuses this client after its handshake ([ReceiveGate] holds
+     * the alert until the proxy connection is up): the call fails with [ProxyTlsException] around certificate_required, and
+     * the proxy saw one handshake. [awaitEnd] lets the alert end the connection before the CONNECT-UDP request starts, else
+     * during it; [records] gives the origin HTTPS records from a private resolver, whose endpoint goes through the proxy.
+     */
+    @OptIn(io.kuicksilver.annotations.DelicateKuicksilverApi::class)
+    private suspend fun lateProxyRefusal(
+        awaitEnd: Boolean,
+        records: Boolean,
+    ) {
+        val tls =
+            proxyServerTls {
+                clientAuth = ClientAuth.Required
+                trust = ClientFixtures.trust
+            }
+        withQuicProxy(tls) { proxyPort ->
+            val gate = ReceiveGate()
+            val held = kotlin.concurrent.atomics.AtomicInt(0)
+            val ended = AtomicReference<Throwable?>(null)
+            val asked = kotlin.concurrent.atomics.AtomicInt(0)
+            val endpoints = AtomicReference(emptyList<String>())
+            val owner = "server.test" // port 443: the origin's name itself (RFC 9460 section 9.1)
+            testClient(Http3Discovery.H3Only, engine = {
+                network {
+                    dns = ProxyName
+                    if (records) {
+                        httpsRecords =
+                            HttpsRecordsForTest(secure = true, private = true) { n ->
+                                if (n == owner) {
+                                    asked.addAndFetch(1)
+                                    listOf(
+                                        io.kuicksilver.ktor.client.dns
+                                            .SvcbRecord(1, "ep.test", listOf("h3"), false, null, emptyList(), emptyList(), 300, owner),
+                                    )
+                                } else {
+                                    emptyList()
+                                }
+                            }
+                    }
+                }
+                tls {
+                    identity = clientIdentity()
+                    keylog = gate.keylog
+                }
+                http3 { endpointIoForTest = { local -> gate.open(local) } }
+                proxies { connectUdp = udpProxy(proxyPort) }
+                connectTimeout = 30.seconds
+                recordsEndpointForTest = { target, _ -> endpoints.update { it + target } }
+            }).use { c ->
+                (c.engine as KuicksilverEngine).h3.proxyConnectedForTest = { outer ->
+                    if (gate.release()) held.update { it + 1 }
+                    if (awaitEnd) ended.store(outer.quic.closed.await())
+                }
+                val e = assertFailsWith<ProxyTlsException> { c.get("https://server.test/").bodyAsText() }
+                val alert = assertIs<TlsException.AlertReceived>(e.cause, "$e")
+                assertEquals(116, alert.code, "$e")
+                assertTrue(e.suppressedExceptions.none { it is ConnectTimeoutException }, "failed at the connect timeout: $e")
+                if (awaitEnd) {
+                    // the CONNECT-UDP request's own failure, kept for the diagnostics
+                    assertTrue(
+                        e.suppressedExceptions.any { it is io.kuicksilver.http3.Http3Exception.RequestNotProcessed },
+                        "the not-sent CONNECT is not suppressed in it: ${e.suppressedExceptions}",
+                    )
+                }
+            }
+            assertEquals(1, held.load(), "one handshake with the proxy, its alert held: the refusal is the call's answer")
+            assertEquals(1, gate.armed.load(), "no further handshake with the proxy")
+            assertEquals(if (records) 1 else 0, asked.load(), "the origin's HTTPS records were asked for")
+            assertEquals(if (records) listOf("ep.test") else emptyList(), endpoints.load(), "the records' endpoints tried")
+            if (awaitEnd) {
+                val end = assertIs<io.kuicksilver.quic.QuicException.ConnectionLost.TransportClosed>(ended.load())
+                assertEquals(0x174L, end.code, "certificate_required as a CRYPTO_ERROR: $end")
+            }
+        }
+    }
+
+    /**
+     * The other side of the proxy's late refusal: an origin that requires a client certificate refuses this client (no
+     * `identity`) after its handshake through the tunnel. That refusal is the origin's: the alert in the causes, no
+     * [ProxyTlsException] (nor any [ProxyException]); the proxy connection itself stays up.
+     */
+    @Test fun negative_anOriginsLateRefusalThroughTheTunnelIsNotTheProxys() =
+        h3Test {
+            val requireCertificate: KuicksilverTlsConnector.Builder.() -> Unit = {
+                tls {
+                    clientAuth = ClientAuth.Required
+                    clientTrust = ClientFixtures.trust
+                }
+            }
+            withProxyAndOrigin(loopbackProxy(), Seen(), originTls = requireCertificate) { proxyPort, originPort ->
+                testClient(Http3Discovery.H3Only, engine = {
+                    network { dns = ProxyName }
+                    proxies { connectUdp = udpProxy(proxyPort) }
+                }).use { c ->
+                    val e = kotlin.test.assertFails { c.get("https://127.0.0.1:$originPort/").bodyAsText() }
+                    val chain = generateSequence(e) { it.cause }.toList()
+                    assertFalse(chain.any { it is ProxyException }, "the origin's refusal reported as the proxy's: $e")
+                    val alert = chain.filterIsInstance<TlsException.AlertReceived>().firstOrNull()
+                    assertEquals(116, alert?.code, "$e")
                 }
             }
         }

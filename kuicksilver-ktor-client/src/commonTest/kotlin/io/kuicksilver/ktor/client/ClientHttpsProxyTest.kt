@@ -406,6 +406,74 @@ class ClientHttpsProxyTest {
         }
 
     /**
+     * A proxy that requires a client certificate gets none (the origin's `identity` is not the proxy's, ADR-0023): it
+     * refuses with certificate_required (RFC 9846 section 4.5.1.3), which in TLS 1.3 comes after this side's handshake
+     * completed, so while the CONNECT (an `https` origin) or the absolute-form request (an `http` one) is under way. That is
+     * still the proxy's TLS failure, a [ProxyTlsException] around the alert, the call's answer (endpoint-selection.md, row
+     * CC): no request reached the proxy and no second connection was made to it.
+     */
+    @Test fun negative_proxyRequiringAClientCertificateGetsNoneOfTheOrigins() =
+        clientTest {
+            for (url in listOf("https://server.test:1/", "http://server.test:8080/")) {
+                tlsProxy(server = {
+                    clientAuth = io.kuicksilver.tls.ClientAuth.Required
+                    trust = ClientFixtures.trust
+                }) { proxyPort, seen ->
+                    testClient(engine = {
+                        tls { identity = ClientFixtures.identity() }
+                        through(ResolvedProxy.https("proxy.internal", proxyPort))
+                    }).use { c ->
+                        val e = assertFailsWith<ProxyTlsException>(url) { c.get(url).bodyAsText() }
+                        val alert = assertIs<TlsException.AlertReceived>(e.cause, "$url: $e")
+                        assertEquals(116, alert.code, "$url: $e")
+                        // the failure the exchange saw, kept for the diagnostics: the alert in its causes
+                        assertTrue(
+                            e.suppressedExceptions.any { s ->
+                                generateSequence(s) { it.cause }.any { it is TlsException.AlertReceived && it.code == 116 }
+                            },
+                            "$url: the exchange's failure is not suppressed in it: ${e.suppressedExceptions}",
+                        )
+                    }
+                    assertEquals(emptyList(), seen.heads(), "$url: a request reached the proxy")
+                    assertEquals(1, seen.accepted(), "$url: the proxy was connected to again after its refusal")
+                }
+            }
+        }
+
+    /**
+     * The other side of [negative_proxyRequiringAClientCertificateGetsNoneOfTheOrigins]: an origin that requires a client
+     * certificate refuses this client (no `identity`) with certificate_required after its TLS 1.3 handshake inside the
+     * tunnel. That refusal is the origin's, not the proxy's: the alert in the causes and no [ProxyException], one CONNECT.
+     * Only the TLS session with the proxy itself is the proxy's (the absolute form's, not a tunnel's).
+     */
+    @Test fun negative_anOriginsLateRefusalInsideTheTunnelIsNotTheProxys() =
+        clientTest {
+            val (server, originPort) =
+                testServer(configure = { http2 { enabled = false } }, tls = {
+                    tls {
+                        clientAuth = io.kuicksilver.tls.ClientAuth.Required
+                        clientTrust = ClientFixtures.trust
+                    }
+                }) {
+                    routing { get("/") { call.respondText("not for this client") } }
+                }
+            try {
+                tlsProxy(originPort) { proxyPort, seen ->
+                    testClient(engine = { through(ResolvedProxy.https("proxy.internal", proxyPort)) }).use { c ->
+                        val e = assertFailsWith<Throwable> { c.get("https://server.test:$originPort/").bodyAsText() }
+                        val chain = generateSequence(e) { it.cause }.toList()
+                        assertFalse(chain.any { it is ProxyException }, "the origin's refusal reported as the proxy's: $e")
+                        val alert = chain.filterIsInstance<TlsException.AlertReceived>().firstOrNull()
+                        assertEquals(116, alert?.code, "$e")
+                    }
+                    assertEquals(1, seen.heads().size, "one CONNECT: ${seen.heads()}")
+                }
+            } finally {
+                server.stopSuspend(100, 1000)
+            }
+        }
+
+    /**
      * HTTP/3 cannot go through a CONNECT tunnel (QUIC is UDP; CONNECT-UDP, RFC 9298, is not supported): `H3Only` through an
      * `https://` proxy fails without contacting the proxy, and is never sent around it.
      */
