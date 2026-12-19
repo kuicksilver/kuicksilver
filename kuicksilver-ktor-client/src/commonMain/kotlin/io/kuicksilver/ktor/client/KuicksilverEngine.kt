@@ -1494,9 +1494,10 @@ internal class KuicksilverEngine(
                     d.h3Failure = h3Failure
                     d.fallback = classifyH3Failure(h3Failure)
                 }
-                // the TCP side's failure is the server's refusal of this client's credentials: the call's answer, as in
-                // openOrUnreachable, not a failed endpoint
+                // either side's failure is the server's refusal of this client's credentials: the call's answer, as in
+                // openOrUnreachable, not a failed endpoint (endpoint-selection.md, row CC); TCP's first, the call's failure
                 if (!setupFailures || e.isCredentialRefusal()) throw e
+                if (h3Failure != null && h3Failure !is CancellationException && h3Failure.isCredentialRefusal()) throw h3Failure
                 settleLostQuic(h3Attempt, network, origin, alt, capped) // both failed: QUIC's failure still marks the endpoint broken
                 throw EndpointUnreachable(e)
             }
@@ -2729,7 +2730,19 @@ internal class KuicksilverEngine(
         d.h3Failure = cause
         val reason = classifyH3Failure(cause) ?: FallbackReason.Other
         d.fallback = reason
-        val opened = if (setupFailures) openOrUnreachable(data, dns) else null
+        val opened =
+            if (setupFailures) {
+                try {
+                    openOrUnreachable(data, dns)
+                } catch (u: EndpointUnreachable) {
+                    // HTTP/3 met the server's refusal of this client's credentials and TCP could not be set up: the refusal
+                    // is the call's answer (endpoint-selection.md, row CC), not a failed endpoint
+                    if (cause.isCredentialRefusal()) throw cause
+                    throw u
+                }
+            } else {
+                null
+            }
         val r = tcp(data, callContext, ProtocolReason.Fallback, d, opened, dns)
         // a connection the server closed with H3_NO_ERROR after its GOAWAY ended in order (RFC 9114 section 5.2): the alternative works;
         // a stall marked it already (markStalled)
