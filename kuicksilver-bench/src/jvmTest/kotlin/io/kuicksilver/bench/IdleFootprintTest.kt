@@ -46,6 +46,15 @@ class IdleFootprintTest {
     }
 
     private companion object {
+        // 78 768-79 032 measured (2026-12-19, JVM 21, macOS arm64, 30 runs of the whole bench suite, 10 of them beside 14 busy
+        // loops; records 0, 0, 2 in every run): about -1 300 B (the floor from 80 064), the session's drainers let go of a
+        // reader when it ends. They kept ended readers until 64 piled up, so the inventory held the request's stream (1 288 B)
+        // and the ended reader of the client's GREASE stream, less the completion handler each running reader now has (+288 B
+        // for the three unidirectional ones). 81 752 on the macOS runner before (run 50514073382), over the ceiling: that
+        // stream's input also held the server's STOP_SENDING H3_NO_ERROR cause with its stack trace (about 1.5 K), set when the
+        // response completed before the request's FIN was read (RFC 9114 section 4.1), an order only a slow host meets. The
+        // ceiling comes down by 1 008 B to 79 600: 568 B above the highest run, for the spread below (368 B), and a +1 K
+        // regression fails even from the lowest run.
         // 80 064-80 432 measured (2026-12-19, JVM 21, macOS arm64, 12 runs, records 0, 0, 2 in every run): -128 B more, the
         // runtime's peer-address table starting with two slots instead of eight (-48) and the session's 21 test hooks one object
         // made by the first set (-80). What varies (368 B) is timing, row by row: the packet builder's writer still pointing at
@@ -95,7 +104,7 @@ class IdleFootprintTest {
         // last request stream and its 8 KiB input segment when that request had arrived while the loop waited
         // (docs/benchmarks.md, "Memory"); this ceiling catches that mode coming back. 88-104 K with 4 KiB reassembly
         // windows, 292 K with per-stream staging arrays
-        const val HTTP3_CEILING = 80_608L
+        const val HTTP3_CEILING = 79_600L
         // 33 848 measured (2026-12-19, JVM 21, every run): -80 B from 33 928, over the ceiling here and on the macOS runner. The
         // path-validation and migration fixes since 2026-12-02 made 216 B of fields up front: the core's state of a server's gate
         // for new client addresses (its refusal count and reason, the path made beside four and its cutoff, the budget, the path

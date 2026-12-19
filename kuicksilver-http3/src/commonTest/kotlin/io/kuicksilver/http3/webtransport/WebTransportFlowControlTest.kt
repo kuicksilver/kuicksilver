@@ -25,6 +25,7 @@ import io.kuicksilver.http3.readAllBytes
 import io.kuicksilver.http3.runtime.RawPeer
 import io.kuicksilver.http3.runtime.StoredSettings
 import io.kuicksilver.http3.runtime.awaitCondition
+import io.kuicksilver.http3.runtime.awaitNoEndedDrainer
 import io.kuicksilver.http3.runtime.h3Test
 import io.kuicksilver.http3.runtime.peerMayHaveClosed
 import io.kuicksilver.http3.useScoped
@@ -807,6 +808,27 @@ class WebTransportFlowControlTest {
         rawFlowTest(serverSettings = wtLimits(data = 100)) { _, raw, connect, session ->
             raw.uni(StreamType.WT_UNI, VarInt.encode(connect.id) + ByteArray(1000), fin = true)
             assertFlowControlClose(connect, session)
+        }
+
+    /**
+     * A session closed for a flow-control error cancels its capsule reader (End.FlowControl) while the connection lives: that
+     * reader, and every other one of the session, leaves the server's drainers (H3Session.drains), so the connection keeps
+     * none of the closed session's readers.
+     */
+    @Test fun negative_aFlowControlCloseLeavesNoReaderOfTheSessionInTheDrainers() =
+        h3Test {
+            QuicPair.open(H3Fixtures.quic).useScoped { q ->
+                val (c, s) = q.connect(H3Fixtures.quic)
+                val server = Http3Connection.server(s, wtLimits(data = 100))
+                val raw = RawPeer(c)
+                raw.openControl(wtClientFlowSettings())
+                val (connect, session) = rawSession(c, server, raw)
+                raw.uni(StreamType.WT_UNI, VarInt.encode(connect.id) + ByteArray(1000), fin = true)
+                assertFlowControlClose(connect, session)
+                // the CONNECT stream's own reader may still wait for the client's FIN: only ended readers count here
+                awaitNoEndedDrainer(server.session, requestStreams = false)
+                assertFalse(server.closed.isCompleted) // a session error, not a connection error
+            }
         }
 
     /**

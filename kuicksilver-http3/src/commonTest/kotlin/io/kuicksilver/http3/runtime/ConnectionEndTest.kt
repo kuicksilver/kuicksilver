@@ -17,13 +17,17 @@ import io.kuicksilver.http3.readAllBytes
 import io.kuicksilver.http3.useScoped
 import io.kuicksilver.http3.webTransport
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicConnection
+import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.awaitReceivedAllForTest
 import io.kuicksilver.quic.receivedAll
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -38,6 +42,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlin.time.Duration.Companion.seconds
@@ -733,6 +738,131 @@ class ConnectionEndTest {
                 val result = withTimeout(5.seconds) { response.await() }
                 assertTrue(result.isFailure, "a request whose connection ended before its body was sent failed: $result")
                 assertBodyWritesFail(body)
+            }
+        }
+
+    /**
+     * A reader of the peer's streams leaves the session's drainers when it ends: an idle server connection keeps no finished
+     * request's stream, and with it neither the stream's buffers nor the STOP_SENDING H3_NO_ERROR cause its input holds when
+     * the response completed before the request's FIN was read (RFC 9114 section 4.1). The list kept finished readers until
+     * 64 piled up, so the last request's stream stayed for the connection's idle life: 1.3 K, and 2.9 K with that cause and
+     * its stack trace (the idle footprint gate on the macOS runner, run 50514073382).
+     */
+    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+    @Test
+    fun finishedRequestsLeaveTheDrainers() =
+        h3Test {
+            H3Pair.open().useScoped { p ->
+                val serving =
+                    launch {
+                        while (true) {
+                            p.server
+                                .acceptRequest()
+                                .respond(204)
+                                .finish()
+                        }
+                    }
+                repeat(3) {
+                    withTimeout(5.seconds) {
+                        p.client
+                            .request(get())
+                            .body
+                            .readAllBytes()
+                    }
+                }
+                awaitNoEndedDrainer(p.server.session)
+                // the readers of the client's control and QPACK streams run for the connection's life, and stay
+                val s = p.server.session
+                assertTrue(withContext(s.dispatcher) { s.drainers.load().size } >= 3, "the unidirectional readers are still drainers")
+                serving.cancel()
+            }
+        }
+
+    /**
+     * The order the macOS runner met, forced: the response completes before the request's FIN, so the server stops the
+     * request with H3_NO_ERROR (RFC 9114 section 4.1) and the stream's input keeps that cause. The reader ends with it and
+     * leaves the drainers, the stream and the cause with it.
+     */
+    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+    @Test
+    fun aRequestStoppedAfterItsResponseLeavesTheDrainers() =
+        h3Test {
+            QuicPair.open().useScoped { q ->
+                val (c, s) = q.connect()
+                val server = Http3Connection.server(s)
+                val raw = RawPeer(c)
+                raw.openControl()
+                val st = c.openBidi()
+                st.output.writeFully(
+                    raw.headers(
+                        st.id,
+                        listOf(
+                            ":method" to "GET",
+                            ":scheme" to "https",
+                            ":authority" to "server.test",
+                            ":path" to "/",
+                        ),
+                    ),
+                )
+                st.output.flush() // no FIN
+                val request = withTimeout(5.seconds) { server.acceptRequest() } as ServerRequestImpl
+                request.respond(204).finish()
+                assertEquals(Http3ErrorCode.NO_ERROR, awaitOutputStopped(st))
+                // the cause the drainers held on to: the server's own stop, on the input it never read to the end
+                val cause = request.stream.input.closedCause
+                assertIs<QuicException.StreamError.Stopped>(cause, "the stopped request's input keeps its cause")
+                assertEquals(Initiator.Local, cause.initiator)
+                awaitNoEndedDrainer(server.session)
+            }
+        }
+
+    /**
+     * A reader cancelled while the connection lives (a WebTransport session's capsule reader on a flow-control error) leaves
+     * the drainers as one that returned does: the completion handler takes any end, not only a normal one.
+     */
+    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+    @Test
+    fun aReaderCancelledOnALiveConnectionLeavesTheDrainers() =
+        h3Test {
+            H3Pair.open().useScoped { p ->
+                val s = p.server.session
+                // one reader cancelled, one failed with an error of its own: neither ends normally
+                val failing = Job()
+                val cancelled =
+                    withContext(s.dispatcher) {
+                        s.drains(failing)
+                        s.drains(s.scope.launch { awaitCancellation() })
+                    }
+                assertTrue(
+                    withContext(s.dispatcher) { s.drainers.load().count { it.job === cancelled || it.job === failing } } == 2,
+                    "both readers are listed while they run",
+                )
+                cancelled.cancelAndJoin()
+                failing.completeExceptionally(IllegalStateException("reader failed"))
+                awaitNoEndedDrainer(s)
+                assertFalse(p.server.closed.isCompleted, "the connection lives")
+            }
+        }
+
+    /**
+     * A reader that ended before [drains] registered it is not listed: the drainer is added first and the completion handler
+     * registered after, which runs at once for a job that already ended and takes it out again.
+     */
+    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+    @Test
+    fun aReaderThatEndedBeforeItsRegistrationIsNotListed() =
+        h3Test {
+            H3Pair.open().useScoped { p ->
+                val s = p.server.session
+                val completed = Job().also { it.complete() }
+                val cancelled = Job().also { it.cancel() }
+                val listed =
+                    withContext(s.dispatcher) {
+                        s.drains(completed)
+                        s.drains(cancelled, stream = null, endsWithItsInput = true)
+                        s.drainers.load().filter { it.job === completed || it.job === cancelled }
+                    }
+                assertTrue(listed.isEmpty(), "ended readers listed: ${listed.size}")
             }
         }
 
