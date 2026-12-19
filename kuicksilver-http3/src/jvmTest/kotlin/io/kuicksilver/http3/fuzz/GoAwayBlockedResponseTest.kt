@@ -16,6 +16,7 @@ import io.kuicksilver.http3.runtime.H3Session
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -275,5 +276,119 @@ class GoAwayBlockedResponseTest {
         assertTrue(o.job!!.isCompleted, "the reset request ended")
         assertTrue(server.closed.isCompleted, "the close waited for the inserts of a reset response: ${o.failure}")
         assertClosedWithNoError(server)
+    }
+
+    /** What [respond]'s (or an encode's) caller got: the failure, or null once it was done. */
+    private class Answer {
+        var done = false
+        var failure: Throwable? = null
+    }
+
+    private fun answerCaught(
+        r: Http3ServerRequest,
+        value: String,
+    ): Answer {
+        val a = Answer()
+        scope.launch {
+            try {
+                r.respond(200, Http3Headers.of("x-fresh" to value)).finish()
+            } catch (e: Throwable) {
+                a.failure = e
+            } finally {
+                a.done = true
+            }
+        }
+        return a
+    }
+
+    /**
+     * The failure an application may see once the connection is gone: the connection's reason, the one [Http3Connection.closed]
+     * reports (here the client's H3_NO_ERROR close).
+     */
+    private fun assertConnectionsReason(
+        a: Answer,
+        what: String,
+    ) {
+        assertTrue(a.done, "$what: returned")
+        val e = a.failure
+        assertTrue(
+            e is Http3Exception.Protocol && e.h3Code == Http3ErrorCode.NO_ERROR && e.initiator == Initiator.Peer,
+            "$what failed with the connection's reason (the client's H3_NO_ERROR close), not $e",
+        )
+    }
+
+    /**
+     * The client's connection ends after the server's GOAWAY (a client closes it once it has no exchange left, RFC 9114
+     * section 5.2: here one that gave up its requests) while the server's application still answers them, with fields that
+     * the encoder inserts into the dynamic table.
+     * The server's transport is gone, and the session has not taken note yet ([H3Session.closed] not complete): the
+     * encoder stream's write fails with the loss and ends its writer. Each answer then fails with the connection's
+     * reason, the one that comes after the writer ended too, never with an exception the API does not name (found by
+     * `h3Connection`: an IllegalStateException reached the server application).
+     */
+    @Test fun negative_answers_after_the_client_closed_fail_with_the_connections_reason() {
+        request("/a")
+        request("/b")
+        goAwayWith(2)
+        val noted = CompletableDeferred<Unit>()
+        server.session.beforeTransportClosedForTest = { noted.await() }
+        try {
+            net.client.closeNow(Http3ErrorCode.NO_ERROR, "")
+            scheduler.runCurrent()
+            assertFalse(server.closed.isCompleted, "the session has not taken note of the loss yet")
+            val first = answerCaught(seen[0], "first")
+            scheduler.runCurrent()
+            val second = answerCaught(seen[1], "second")
+            scheduler.runCurrent()
+            assertConnectionsReason(first, "the answer whose inserts the writer could not write")
+            assertConnectionsReason(second, "the answer after the encoder stream's writer ended")
+        } finally {
+            noted.complete(Unit) // the session ends in tearDown either way
+        }
+        settle()
+        val end = server.closed.getCompleted()
+        assertTrue(end is Http3Exception.Protocol && end.h3Code == Http3ErrorCode.NO_ERROR && end.initiator == Initiator.Peer, "$end")
+    }
+
+    /** The server's encoder makes an insert for [value] and waits for its instructions to be written. */
+    private fun encodeCaught(value: String): Answer {
+        val a = Answer()
+        scope.launch {
+            try {
+                server.session.qpack.encode(0, listOf("x-direct" to value))
+            } catch (e: Throwable) {
+                a.failure = e
+            } finally {
+                a.done = true
+            }
+        }
+        return a
+    }
+
+    /**
+     * The same moment one level down: the encode whose instructions the writer failed to write, and one queued after the
+     * writer ended, each fail with the connection's reason itself (what [Http3Connection.closed] will report), not with
+     * the transport's exception that the write met or with none of the API's.
+     */
+    @Test fun negative_encodes_after_the_transport_ended_fail_with_the_connections_reason() {
+        request("/a")
+        goAwayWith(1)
+        val noted = CompletableDeferred<Unit>()
+        server.session.beforeTransportClosedForTest = { noted.await() }
+        try {
+            net.client.closeNow(Http3ErrorCode.NO_ERROR, "")
+            scheduler.runCurrent()
+            assertFalse(server.closed.isCompleted, "the session has not taken note of the loss yet")
+            val first = encodeCaught("the first insert after the loss")
+            scheduler.runCurrent()
+            assertConnectionsReason(first, "the encode whose instructions the writer could not write")
+            val second = encodeCaught("an insert after the writer ended")
+            scheduler.runCurrent()
+            assertConnectionsReason(second, "the encode after the encoder stream's writer ended")
+        } finally {
+            noted.complete(Unit)
+        }
+        settle()
+        assertTrue(server.closed.isCompleted)
     }
 }
