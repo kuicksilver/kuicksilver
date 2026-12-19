@@ -264,8 +264,22 @@ private fun H3Session.undrain(drainer: Drainer) {
         val now = drainers.load()
         val at = now.indexOfFirst { it === drainer }
         if (at < 0) return
-        if (drainers.compareAndSet(now, now.filterIndexed { i, _ -> i != at })) return
+        if (drainers.compareAndSet(now, without(now, at))) return
     }
+}
+
+/**
+ * [list] without its element at [at], exactly sized as `list + drainer` is: an idle connection's list takes the same room
+ * whether a reader was added or removed last (a filtered copy grows from ten slots).
+ */
+private fun without(
+    list: List<Drainer>,
+    at: Int,
+): List<Drainer> {
+    if (list.size == 1) return emptyList()
+    val kept = ArrayList<Drainer>(list.size - 1)
+    for (i in 0 until list.size) if (i != at) kept.add(list[i])
+    return kept
 }
 
 /**
