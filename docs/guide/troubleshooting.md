@@ -1029,8 +1029,9 @@ without pins unless `proxies { tls { trust = ... } }` says otherwise, so a proxy
 An alert or a closed connection usually means the proxy does not speak TLS on that port (an `http://` proxy named as
 `https://`); `AlertReceived` with certificate_required (116) means the proxy wants a client certificate, which only
 `proxies { tls { identity = ... } }` gives (the engine's `tls { identity }` is the origin's). TLS 1.3 sends that alert
-after the client's side of the handshake completed, so it can come while the CONNECT or the CONNECT-UDP request is
-under way; it is still this exception, and the call's answer. From a CONNECT-UDP proxy, no_application_protocol (120)
+after the client's side of the handshake completed, so it can come while the CONNECT, the CONNECT-UDP request or, for
+an `http://` origin through an `https://` proxy, the request itself (in the absolute form) is under way; it is still
+this exception, and the call's answer. From a CONNECT-UDP proxy, no_application_protocol (120)
 means that it does not offer `h3`. The QUIC hop to a CONNECT-UDP proxy is always TLS 1.3, whatever
 `proxies { tls { versions } }` allows over TCP. A failure of the origin's TLS behind the proxy is a `TlsException`, not a `ProxyTlsException`.
 
