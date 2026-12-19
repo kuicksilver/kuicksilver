@@ -391,4 +391,84 @@ class GoAwayBlockedResponseTest {
         settle()
         assertTrue(server.closed.isCompleted)
     }
+
+    /**
+     * Two encodes wait behind the encoder stream's writer (held before its write) when the transport ends: the write fails
+     * with the loss, and the encode still queued is failed by the writer's end (encoderWriterEnded) while the session has
+     * not taken note. Both fail with the connection's reason.
+     */
+    @Test fun negative_encodes_queued_behind_the_writer_fail_with_the_connections_reason() {
+        request("/a")
+        goAwayWith(1)
+        val writer = CompletableDeferred<Unit>()
+        server.session.beforeEncoderInstructionsForTest = { writer.await() }
+        val noted = CompletableDeferred<Unit>()
+        server.session.beforeTransportClosedForTest = { noted.await() }
+        try {
+            val first = encodeCaught("the insert the writer holds")
+            val second = encodeCaught("the insert queued behind it")
+            scheduler.runCurrent()
+            assertFalse(first.done || second.done, "both wait for the held writer")
+            net.client.closeNow(Http3ErrorCode.NO_ERROR, "")
+            scheduler.runCurrent()
+            assertFalse(server.closed.isCompleted, "the session has not taken note of the loss yet")
+            writer.complete(Unit)
+            scheduler.runCurrent()
+            assertConnectionsReason(first, "the encode whose instructions the writer could not write")
+            assertConnectionsReason(second, "the encode still queued when the writer ended")
+        } finally {
+            writer.complete(Unit)
+            noted.complete(Unit)
+        }
+        settle()
+        assertTrue(server.closed.isCompleted)
+    }
+
+    /**
+     * The same on the client: two requests whose headers the client's encoder inserts wait behind its held writer when the
+     * server's connection ends. Each request fails with the connection's reason (the server's H3_NO_ERROR close), never
+     * with an exception the API does not name. Their inserts are queued before the loss: a request that starts after it
+     * fails earlier, when it opens its stream.
+     */
+    @Test fun negative_client_requests_queued_behind_the_writer_fail_with_the_connections_reason() {
+        val writer = CompletableDeferred<Unit>()
+        client.session.beforeEncoderInstructionsForTest = { writer.await() }
+        val noted = CompletableDeferred<Unit>()
+        client.session.beforeTransportClosedForTest = { noted.await() }
+        val outcomes = List(2) { Outcome() }
+        try {
+            for ((i, o) in outcomes.withIndex()) {
+                o.job =
+                    scope.launch {
+                        try {
+                            val fields = Http3Headers.of("x-fresh" to "client value $i")
+                            val req = http3Request("GET", "server.test", "/c$i") { headers = fields }
+                            o.status = client.request(req).status
+                        } catch (e: Throwable) {
+                            o.failure = e
+                        }
+                    }
+            }
+            scheduler.runCurrent()
+            assertTrue(client.session.encoderQueuedForTest > 0, "the client's inserts wait for the writer")
+            net.server.closeNow(Http3ErrorCode.NO_ERROR, "")
+            scheduler.runCurrent()
+            assertFalse(client.closed.isCompleted, "the session has not taken note of the loss yet")
+            writer.complete(Unit)
+            scheduler.runCurrent()
+            for ((i, o) in outcomes.withIndex()) {
+                assertTrue(o.job!!.isCompleted, "request $i ended")
+                val e = o.failure
+                assertTrue(
+                    e is Http3Exception.Protocol && e.h3Code == Http3ErrorCode.NO_ERROR && e.initiator == Initiator.Peer,
+                    "request $i failed with the connection's reason (the server's H3_NO_ERROR close), not $e",
+                )
+            }
+        } finally {
+            writer.complete(Unit)
+            noted.complete(Unit)
+        }
+        settle()
+        assertTrue(client.closed.isCompleted)
+    }
 }
