@@ -128,6 +128,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client, HTTP/3 with `network { httpsRecords }`: a server that refuses the client's certificate
+  (`certificate_required`, or an alert about the certificate the client sent) after the client's side of the QUIC
+  handshake completed now fails the call, the WebSocket or the WebTransport session with that alert, as a refusal in the
+  handshake does. Before, depending on the timing, the refusal could count as an unreachable endpoint, and the call
+  went on to the next endpoint or the origin, where a WebSocket or a WebTransport session could then succeed; or a
+  WebTransport session failed with "WebTransport CONNECT not sent" and no alert in its causes. Any other alert still lets
+  the call go on to the next endpoint.
 - WebTransport: a session whose peer stops its CONNECT stream (STOP_SENDING) without a WT_CLOSE_SESSION or a FIN ends as
   an abrupt end by the peer: `closed` still reports code 0 and an empty reason, now with a
   `WebTransportException.SessionClosed` cause that names the peer's code ("the peer stopped the CONNECT stream with

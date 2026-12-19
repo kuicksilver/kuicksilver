@@ -40,6 +40,7 @@ import io.kuicksilver.ktor.client.h3.H3NotSent
 import io.kuicksilver.ktor.client.h3.H3Pool
 import io.kuicksilver.ktor.client.h3.H3Pool.Companion.isReplayable
 import io.kuicksilver.ktor.client.h3.H3Target
+import io.kuicksilver.ktor.client.h3.credentialRefusal
 import io.kuicksilver.ktor.network.engineSelector
 import io.kuicksilver.native.LeakRegistry
 import io.kuicksilver.quic.Initiator
@@ -1493,7 +1494,9 @@ internal class KuicksilverEngine(
                     d.h3Failure = h3Failure
                     d.fallback = classifyH3Failure(h3Failure)
                 }
-                if (!setupFailures) throw e
+                // the TCP side's failure is the server's refusal of this client's credentials: the call's answer, as in
+                // openOrUnreachable, not a failed endpoint
+                if (!setupFailures || e.isCredentialRefusal()) throw e
                 settleLostQuic(h3Attempt, network, origin, alt, capped) // both failed: QUIC's failure still marks the endpoint broken
                 throw EndpointUnreachable(e)
             }
@@ -2398,6 +2401,9 @@ internal class KuicksilverEngine(
         if (existing == null) h3AloneHandshakeDoneForTest?.invoke()
         if (existing == null) altSvcLock.withLock { recordQuicWorking(network, origin, alt, conn) }
         if (webSocket && peerAllowsExtendedConnect(conn, -deadline.elapsedNow()) != true) {
+            // a connection the server's refusal of this client's credentials ended after this side's handshake (no SETTINGS
+            // come then): the call's answer, as in the handshake above, not an endpoint without Extended CONNECT
+            conn.credentialRefusal()?.let { throw it }
             throw EndpointUnreachable(ExtendedConnectRefused(alt))
         }
         selected(
