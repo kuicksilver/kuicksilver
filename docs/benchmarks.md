@@ -715,7 +715,7 @@ local; before = parent `c9513c37e`.
 | per idle connection, JVM heap, server side (`IdleFootprintTest`) | before | after |
 |---|---|---|
 | QUIC core | 36 064 B | 33 744 B (every run); 33 864 B since 2026-12-02, the fields of three fixes; 33 848 B since 2026-12-19 (below) |
-| HTTP/3, after the exchange | 84.0-84.8 K (6 runs); 87.7 K on the CI runner | 78.00-78.41 K (16 runs, records 0, 0, 2); 79.07-79.10 K since 2026-12-02; 80.06-80.43 K since 2026-12-19 (below) |
+| HTTP/3, after the exchange | 84.0-84.8 K (6 runs); 87.7 K on the CI runner | 78.00-78.41 K (16 runs, records 0, 0, 2); 79.07-79.10 K since 2026-12-02; 80.06-80.43 K since 2026-12-19, 78.77-79.03 K since the drainers fix the same day (below) |
 | a space after N packets in flight, idle | N records | 2 records after about log2(N/2) idle periods |
 
 The core's 33 744 B held again after a regression (2026-11-26): the local transport parameters that a qlog trace logs
