@@ -27,6 +27,7 @@ import kotlin.test.assertFails
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.test.fail
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import io.ktor.server.websocket.webSocket as serverWebSocket
@@ -632,6 +633,24 @@ class ClientMissingCertificateTest {
         }
 
     /**
+     * The form of [aDualEndpointWhoseQuicSideFailsLateWithAnotherAlertAndTcpSideIsClosedFallsToTheOrigin] whose alert ends
+     * the connection after the call took it, before its exchange ([H3Pool.afterAcquireForTest]): the exchange's failure
+     * carries handshake_failure (40) to the fallback, which finds no TCP listener; an alert about that server alone is no
+     * refusal of the client (row CC), so the endpoint failed and the origin serves the call.
+     */
+    @Test fun aDualEndpointWhoseQuicSideFailsWithAnotherAlertBeforeTheExchangeAndTcpSideIsClosedFallsToTheOrigin() =
+        h3Test {
+            dualRefusal(generic = true) { c, gate, refusing, held ->
+                val pool = (c.engine as KuicksilverEngine).h3
+                val last = kotlin.concurrent.atomics.AtomicReference<io.kuicksilver.http3.Http3Connection?>(null)
+                pool.attemptConnectedForTest = { conn -> last.store(conn) }
+                pool.afterAcquireForTest = {
+                    last.load()?.let { holdUntilEnded(gate, it, refusing, held, alertCode = 40) } ?: gate.release()
+                }
+            }
+        }
+
+    /**
      * The same when the QUIC side's handshake completed on this side, its connection won the race, and the refusal ended
      * it before the request used it: the race's fallback to the endpoint's TCP side finds no listener there, and the call
      * fails with the QUIC refusal, not as a failed endpoint.
@@ -694,6 +713,33 @@ class ClientMissingCertificateTest {
      */
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
     private suspend fun quicOnlyServer(generic: Boolean): io.kuicksilver.http3.Http3Endpoint =
+        quicOnlyServerBound(generic).also { server ->
+            // the tests rely on nothing taking TCP at this port number: a listener another test left there would serve
+            // the endpoint's TCP side, so it fails here, plainly, and not as a wrong answer later
+            val port = server.localAddress.port
+            val selector =
+                io.ktor.network.selector
+                    .SelectorManager()
+            try {
+                val taken =
+                    runCatching {
+                        io.ktor.network.sockets
+                            .aSocket(selector)
+                            .tcp()
+                            .connect("127.0.0.1", port)
+                            .close()
+                    }.isSuccess
+                if (taken) {
+                    server.close()
+                    fail("TCP port $port of the QUIC-only server takes connections: another listener holds it")
+                }
+            } finally {
+                selector.close()
+            }
+        }
+
+    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+    private suspend fun quicOnlyServerBound(generic: Boolean): io.kuicksilver.http3.Http3Endpoint =
         io.kuicksilver.http3.Http3Endpoint.bind(
             io.ktor.network.sockets
                 .InetSocketAddress("127.0.0.1", 0),
