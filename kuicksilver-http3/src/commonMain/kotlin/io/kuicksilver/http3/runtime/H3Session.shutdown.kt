@@ -12,7 +12,6 @@ import io.kuicksilver.http3.Http3ErrorCode
 import io.kuicksilver.http3.Http3Exception
 import io.kuicksilver.http3.frame.ControlFrames
 import io.kuicksilver.http3.frame.FrameType
-import io.kuicksilver.http3.runtime.H3Session.Companion.DRAINERS_PRUNE_MIN
 import io.kuicksilver.http3.runtime.H3Session.Companion.DRAIN_GRACE
 import io.kuicksilver.http3.runtime.H3Session.Companion.beforeIdleCloseForTest
 import io.kuicksilver.http3.runtime.H3Session.Companion.transportCause
@@ -239,16 +238,33 @@ internal suspend fun H3Session.close(
  * another [drains] reader hands on and gives it to the runtime itself, never to the application (the capsule readers of
  * a WebTransport session); it ends when that reader does, so it is never cut either. Any thread (a capsule reader starts
  * on the application's).
+ *
+ * A reader leaves the list when it ends, and its stream with it: the list kept ended readers until 64 piled up, so an idle
+ * connection held its last requests' streams, their buffers and the cause an input kept (a STOP_SENDING H3_NO_ERROR
+ * after a complete response, with its stack trace), for its life.
  */
 internal fun H3Session.drains(
     job: Job,
     stream: QuicStream? = null,
     endsWithItsInput: Boolean = false,
 ): Job {
+    val drainer = Drainer(job, stream, endsWithItsInput)
     while (true) {
         val now = drainers.load()
-        val kept = if (now.size >= DRAINERS_PRUNE_MIN) now.filter { !it.job.isCompleted } else now
-        if (drainers.compareAndSet(now, kept + Drainer(job, stream, endsWithItsInput))) return job
+        if (drainers.compareAndSet(now, now + drainer)) break
+    }
+    // at once for a job that already ended
+    job.invokeOnCompletion { undrain(drainer) }
+    return job
+}
+
+/** [drainer]'s reader ended: it leaves [H3Session.drainers], if [onTransportClosed] has not taken the list already. */
+private fun H3Session.undrain(drainer: Drainer) {
+    while (true) {
+        val now = drainers.load()
+        val at = now.indexOfFirst { it === drainer }
+        if (at < 0) return
+        if (drainers.compareAndSet(now, now.filterIndexed { i, _ -> i != at })) return
     }
 }
 

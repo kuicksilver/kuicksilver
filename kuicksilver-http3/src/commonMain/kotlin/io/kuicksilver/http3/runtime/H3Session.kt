@@ -121,7 +121,7 @@ internal class H3Session(
      */
     @Volatile internal var beforeTransportClosedForTest: (suspend () -> Unit)? = null
 
-    /** Coroutines reading what the peer sent, which may finish it when the connection is lost ([drains]). */
+    /** Coroutines reading what the peer sent, which may finish it when the connection is lost ([drains]); one leaves once it ended. */
     internal val drainers = kotlin.concurrent.atomics.AtomicReference<List<Drainer>>(emptyList())
 
     /**
@@ -1349,8 +1349,6 @@ internal class H3Session(
 
         /** See [decoderQueueLimit]. */
         const val DECODER_QUEUE_LIMIT: Long = 64L * 1024
-
-        internal const val DRAINERS_PRUNE_MIN = 64
 
         /** Control and QPACK streams: sent before every request stream, whatever urgency a peer asks for. */
         val CRITICAL = StreamPriority.Critical

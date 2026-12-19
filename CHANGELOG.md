@@ -128,6 +128,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- HTTP/3: a connection no longer keeps the streams of its finished requests. The readers of the peer's streams that a
+  lost connection lets finish stayed listed after they ended, until 64 piled up, so an idle connection held up to 63
+  finished request streams with their buffers (1.3 KB each), and with the input's cause and its stack trace when the
+  response completed before the request's FIN was read (the server's STOP_SENDING H3_NO_ERROR, RFC 9114 section 4.1).
+  A reader now leaves the list when it ends.
 - HTTP/3: a field section that needs QPACK dynamic-table inserts, encoded once the transport was lost but before
   the connection took note, or waiting for its inserts to be written then, now fails with the connection's error, as
   `Http3Connection.closed` reports it, instead of an `IllegalStateException` the API does not name. Both sides: a
