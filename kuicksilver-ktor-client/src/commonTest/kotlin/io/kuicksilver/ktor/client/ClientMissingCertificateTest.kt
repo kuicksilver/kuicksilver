@@ -33,7 +33,7 @@ import io.ktor.server.websocket.webSocket as serverWebSocket
 
 /**
  * A server that requires a client certificate the client did not configure ends the handshake with certificate_required
- * (116; TLS 1.3, RFC 9846 section 4.4.2.4). Over TLS 1.3 the client's handshake completes on its side before the server
+ * (116; TLS 1.3, RFC 9846 section 4.5.1.3). Over TLS 1.3 the client's handshake completes on its side before the server
  * checks the certificate, so the client may have its connection, and its request under way, when the alert comes: the
  * call must name the alert whatever the timing, on every protocol, not "the connection is going away" (the GOAWAY the
  * HTTP/2 client sends as the transport fails) or another vague end. Each case runs several times to cover both orders.

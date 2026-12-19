@@ -3071,7 +3071,7 @@ internal fun Throwable.isHandshakeRefusal(): Boolean = isCredentialRefusal() || 
 
 /**
  * Whether the causes hold the server's refusal of this client's own credentials: certificate_required (116, RFC 9846
- * section 4.4.2.4) or an alert about the certificate it sent, bad_certificate (42), unsupported_certificate (43),
+ * section 4.5.1.3) or an alert about the certificate it sent, bad_certificate (42), unsupported_certificate (43),
  * certificate_revoked (44), certificate_expired (45), certificate_unknown (46), unknown_ca (48) or access_denied (49)
  * (RFC 9846 section 6.2). Those hold on every server of the origin that asks for a client certificate; every other alert
  * is about the endpoint. Whether the server sent a CertificateRequest is not known to this side (the TLS layer does not

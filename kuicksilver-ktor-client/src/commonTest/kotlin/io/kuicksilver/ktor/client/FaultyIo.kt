@@ -97,7 +97,7 @@ internal class FaultyIos {
 
 /**
  * Holds what the engine's endpoints receive once a client handshake completed on this side, until [release]: a server's
- * answer to the client's Finished (a certificate_required alert, RFC 9846 section 4.4.2.4) then reaches the client only
+ * answer to the client's Finished (a certificate_required alert, RFC 9846 section 4.5.1.3) then reaches the client only
  * when the test says so, whatever the host's timing. [keylog] arms the hold at `CLIENT_TRAFFIC_SECRET_0`, which TLS
  * derives as it reads the server's Finished, before the client's own Finished goes out; [open] is `endpointIoForTest`.
  * Every new handshake arms it again.

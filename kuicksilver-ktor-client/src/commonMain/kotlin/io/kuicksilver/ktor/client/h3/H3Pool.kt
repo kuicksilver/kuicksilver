@@ -438,7 +438,7 @@ internal fun h3FailureFacts(
 
 /**
  * [end], a QUIC connection's end, when it is the server's refusal of this client's credentials ([isCredentialRefusal]:
- * certificate_required or an alert about the certificate the client sent, RFC 9846 section 4.4.2.4 and section 6.2, as a
+ * certificate_required or an alert about the certificate the client sent, RFC 9846 section 4.5.1.3 and section 6.2, as a
  * CRYPTO_ERROR, RFC 9001 section 4.8), else null. Every connection to the server would meet the same refusal after a
  * full handshake, so it is the call's answer; any other alert is about that server alone.
  */
@@ -1240,7 +1240,7 @@ internal class H3Pool(
                     } catch (x: Throwable) {
                         e.release(clock())
                         // the connection ended with the server's refusal of this client's credentials after this side's
-                        // handshake (RFC 9846 section 4.4.2.4): the session's answer, as in the handshake, not a CONNECT
+                        // handshake (RFC 9846 section 4.5.1.3): the session's answer, as in the handshake, not a CONNECT
                         // to send again on another connection (the CONNECT's failure names the end only in its message)
                         if (x !is CancellationException) c.credentialRefusal()?.let { throw it }
                         when {
@@ -2457,7 +2457,7 @@ internal class H3Pool(
                         throw e
                     } catch (e: Throwable) {
                         // the proxy's TLS can still end the connection once ours completed: a TLS 1.3 server checks the
-                        // client's certificate after the client's Finished (certificate_required, RFC 8446 section 4.4.2.4),
+                        // client's certificate after the client's Finished (certificate_required, RFC 9846 section 4.5.1.3),
                         // so the alert can come during the CONNECT-UDP request; it is the proxy's TLS failure all the same
                         throw proxyTlsFailure(p, e) ?: e
                     }
@@ -3117,7 +3117,7 @@ internal class H3Pool(
             if (counted == null) throw checkNotNull(stalledBy).exception(null)
             if (counted) return e to c
             // the server's refusal of this client's credentials after this side's handshake completed (certificate_required
-            // one round trip later, RFC 9846 section 4.4.2.4) ended it: the call's answer, as in the handshake; another look
+            // one round trip later, RFC 9846 section 4.5.1.3) ended it: the call's answer, as in the handshake; another look
             // would meet the same refusal after a full handshake, and "ended" alone would read as an unreachable endpoint
             c.credentialRefusal()?.let { throw it }
             val ended = "the HTTP/3 connection to ${t.host}:${t.port} ended before the request could use it"
@@ -3435,7 +3435,7 @@ internal class H3Pool(
                     events.emit("retry") { retry(data, number, e) }
                     continue
                 }
-                // the server's refusal of this client's credentials ended the connection (RFC 9846 section 4.4.2.4): the end
+                // the server's refusal of this client's credentials ended the connection (RFC 9846 section 4.5.1.3): the end
                 // is the failure, never a repeat on a new connection; the race's TCP side still takes the request as below
                 facts.credentialRefusal?.let { r ->
                     throw if (facts.refusedUnconfirmed && data.body.isReplayable()) H3NotSent(r, tried = true) else r
