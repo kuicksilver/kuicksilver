@@ -746,6 +746,13 @@ The 368 B spread is timing: the packet builder's writer still pointing at the en
 probe list's array after a PTO (56 B), a boxed progress value (24 B), and in single runs the loss listener's and
 ECN's room not yet given back (192 B) or a credit-due set still holding a waiting writer (144 B).
 
+Since the session lets go of a reader of the peer's streams when it ends, the HTTP/3 connection measures
+78 768-79 032 B (30 runs of the whole bench suite, 10 of them on a loaded host). The session kept its ended readers
+until 64 piled up, so an idle connection held its finished request's stream (1 288 B). On the macOS CI runner that
+stream's input also held the server's STOP_SENDING H3_NO_ERROR cause and its stack trace when the response completed
+before the request's FIN was read (RFC 9114 section 4.1): 81 752 B, over the ceiling. The ceiling is 79 600 B now,
+568 B above the highest run, so a regression of 1 KB fails even from the lowest one.
+
 The HTTP/3 connection measured 78 000-78 560 B in 15 runs the same day (78 720 B on the macOS CI runner while the
 core still held the parameters, 78 536 B without them). The floor is the table's; the 560 B spread is timing: a stream
 ticker's second channel segment (312 B), the packet builder's writer still pointing at the endpoint's last batch slot
