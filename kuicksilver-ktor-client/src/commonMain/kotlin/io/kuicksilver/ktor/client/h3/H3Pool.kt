@@ -2458,8 +2458,12 @@ internal class H3Pool(
                     } catch (e: Throwable) {
                         // the proxy's TLS can still end the connection once ours completed: a TLS 1.3 server checks the
                         // client's certificate after the client's Finished (certificate_required, RFC 9846 section 4.5.1.3),
-                        // so the alert can come during the CONNECT-UDP request; it is the proxy's TLS failure all the same
-                        throw proxyTlsFailure(p, e) ?: e
+                        // so the alert can come during the CONNECT-UDP request; it is the proxy's TLS failure all the same.
+                        // An Extended CONNECT that the end kept from going out names it only in its message (a
+                        // RequestNotProcessed, which reads as retry-safe): the proxy connection's own end, when it is the
+                        // proxy's refusal of this client's credentials (credentialRefusal, as on the direct paths), is the
+                        // failure, the call's answer (endpoint-selection.md, row CC), not a CONNECT to send again
+                        throw proxyTlsFailure(p, e) ?: outer.credentialRefusal()?.let { proxyTlsFailure(p, it) } ?: e
                     }
                 }
             val cache = lock.withLock { tunnelTickets.getOrPut(p.routeKey) { io.kuicksilver.tls.SessionCache() } }

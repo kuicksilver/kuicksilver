@@ -72,7 +72,8 @@ internal class ProxySeen {
  * An HTTPS proxy on 127.0.0.1 for the tests, on the project's own TLS server (`Socket.tlsServer`): it presents [cert]
  * with [key], offers [alpn], and inside TLS answers a CONNECT with [connectResponse] (a 2xx then relays bytes to
  * 127.0.0.1:[originPort] whatever the CONNECT names) and any other request (absolute form) with [absolute]. A
- * connection stays open for the next request head unless a tunnel took it. [block] gets the proxy's port.
+ * connection stays open for the next request head unless a tunnel took it. [server] adds to its TLS configuration (a
+ * required client certificate, say). [block] gets the proxy's port.
  */
 internal suspend fun tlsProxy(
     originPort: Int = 1,
@@ -83,6 +84,7 @@ internal suspend fun tlsProxy(
     absolute: suspend (head: List<String>, out: ByteWriteChannel) -> Unit = { _, out ->
         out.writeStringUtf8("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
     },
+    server: io.kuicksilver.tls.TlsConfig.Builder.() -> Unit = {},
     block: suspend (port: Int, seen: ProxySeen) -> Unit,
 ) {
     val selector = SelectorManager(Dispatchers.IO)
@@ -98,6 +100,7 @@ internal suspend fun tlsProxy(
                 seen.hello(info)
                 ServerTlsOverride(identity)
             }
+            server()
         }
     try {
         coroutineScope {

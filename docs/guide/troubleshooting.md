@@ -1021,15 +1021,17 @@ URL from the environment gave: a user name before `://` reads as one.
 ### Requests through an `https://` or CONNECT-UDP proxy fail with `ProxyTlsException`
 
 The TLS handshake with the proxy itself failed (over TCP to an `https://` proxy, over QUIC to a `proxies { connectUdp }` proxy);
-nothing of the request was sent. Its `cause` says why: a
+the proxy processed nothing of the request. Its `cause` says why: a
 `TlsException.Verify` whose `reason` is `HostnameMismatch` means the proxy's certificate does not name the proxy's host
 as configured (an address where the certificate names a host, or the reverse; the origin's `ExpectedName` and pins do
 not apply to the proxy), another reason that its chain is not trusted: the proxy's trust is the engine's `tls { trust }`
 without pins unless `proxies { tls { trust = ... } }` says otherwise, so a proxy under a corporate CA needs that CA there.
 An alert or a closed connection usually means the proxy does not speak TLS on that port (an `http://` proxy named as
-`https://`); from a CONNECT-UDP proxy, `AlertReceived` with certificate_required (116) means it wants a client
-certificate, which only `proxies { tls { identity = ... } }` gives (the engine's `tls { identity }` is the origin's), and
-no_application_protocol (120) that it does not offer `h3`. The QUIC hop to a CONNECT-UDP proxy is always TLS 1.3, whatever
+`https://`); `AlertReceived` with certificate_required (116) means the proxy wants a client certificate, which only
+`proxies { tls { identity = ... } }` gives (the engine's `tls { identity }` is the origin's). TLS 1.3 sends that alert
+after the client's side of the handshake completed, so it can come while the CONNECT or the CONNECT-UDP request is
+under way; it is still this exception, and the call's answer. From a CONNECT-UDP proxy, no_application_protocol (120)
+means that it does not offer `h3`. The QUIC hop to a CONNECT-UDP proxy is always TLS 1.3, whatever
 `proxies { tls { versions } }` allows over TCP. A failure of the origin's TLS behind the proxy is a `TlsException`, not a `ProxyTlsException`.
 
 ### A Ktor client call failed: over which transport?

@@ -406,6 +406,34 @@ class ClientHttpsProxyTest {
         }
 
     /**
+     * A proxy that requires a client certificate gets none (the origin's `identity` is not the proxy's, ADR-0023): it
+     * refuses with certificate_required (RFC 9846 section 4.5.1.3), which in TLS 1.3 comes after this side's handshake
+     * completed, so while the CONNECT (an `https` origin) or the absolute-form request (an `http` one) is under way. That is
+     * still the proxy's TLS failure, a [ProxyTlsException] around the alert, the call's answer (endpoint-selection.md, row
+     * CC): no request reached the proxy and no second connection was made to it.
+     */
+    @Test fun negative_proxyRequiringAClientCertificateGetsNoneOfTheOrigins() =
+        clientTest {
+            for (url in listOf("https://server.test:1/", "http://server.test:8080/")) {
+                tlsProxy(server = {
+                    clientAuth = io.kuicksilver.tls.ClientAuth.Required
+                    trust = ClientFixtures.trust
+                }) { proxyPort, seen ->
+                    testClient(engine = {
+                        tls { identity = ClientFixtures.identity() }
+                        through(ResolvedProxy.https("proxy.internal", proxyPort))
+                    }).use { c ->
+                        val e = assertFailsWith<ProxyTlsException>(url) { c.get(url).bodyAsText() }
+                        val alert = assertIs<TlsException.AlertReceived>(e.cause, "$url: $e")
+                        assertEquals(116, alert.code, "$url: $e")
+                    }
+                    assertEquals(emptyList(), seen.heads(), "$url: a request reached the proxy")
+                    assertEquals(1, seen.accepted(), "$url: the proxy was connected to again after its refusal")
+                }
+            }
+        }
+
+    /**
      * HTTP/3 cannot go through a CONNECT tunnel (QUIC is UDP; CONNECT-UDP, RFC 9298, is not supported): `H3Only` through an
      * `https://` proxy fails without contacting the proxy, and is never sent around it.
      */
