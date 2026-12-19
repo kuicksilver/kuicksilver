@@ -2462,8 +2462,11 @@ internal class H3Pool(
                         // An Extended CONNECT that the end kept from going out names it only in its message (a
                         // RequestNotProcessed, which reads as retry-safe): the proxy connection's own end, when it is the
                         // proxy's refusal of this client's credentials (credentialRefusal, as on the direct paths), is the
-                        // failure, the call's answer (endpoint-selection.md, row CC), not a CONNECT to send again
-                        throw proxyTlsFailure(p, e) ?: outer.credentialRefusal()?.let { proxyTlsFailure(p, it) } ?: e
+                        // failure, the call's answer (endpoint-selection.md, row CC), not a CONNECT to send again; the
+                        // request's own failure stays in it, suppressed, for the diagnostics
+                        throw proxyTlsFailure(p, e)
+                            ?: outer.credentialRefusal()?.let { end -> proxyTlsFailure(p, end)?.also { it.addSuppressed(e) } }
+                            ?: e
                     }
                 }
             val cache = lock.withLock { tunnelTickets.getOrPut(p.routeKey) { io.kuicksilver.tls.SessionCache() } }

@@ -73,7 +73,8 @@ public open class ProxyException(
  * sent), or, over TCP only, an IOException for a connection that ended; over QUIC it is always a `TlsException`, and a
  * proxy that does not answer ends in the connect timeout instead. Nothing of the request, credentials included, was sent,
  * except when the proxy refused this client's certificate after this side's TLS 1.3 handshake completed (certificate_required,
- * RFC 9846 section 4.5.1.3): what went out inside TLS with the proxy, whose certificate was verified, before its alert came,
+ * RFC 9846 section 4.5.1.3, or another alert about the certificate sent: bad_certificate, unsupported_certificate,
+ * certificate_revoked, certificate_expired, certificate_unknown, unknown_ca or access_denied, section 6.2): what went out inside TLS with the proxy, whose certificate was verified, before its alert came,
  * and which the proxy, its handshake not complete, did not process.
  * A TLS failure with the origin inside the proxy's tunnel is the origin's `TlsException`, never this one.
  * [replyCode][ProxyException.replyCode] is null.

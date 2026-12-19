@@ -3098,7 +3098,7 @@ internal fun Throwable.isCredentialRefusal(): Boolean =
  * credentials ([isCredentialRefusal]: certificate_required or an alert about the certificate sent, RFC 9846 sections
  * 4.5.1.3 and 6.2), which a TLS 1.3 server sends once it has read the client's Finished: the proxy's TLS failure, as
  * one inside `H1Pool.proxyTls`, and the call's answer (endpoint-selection.md, row CC). Null for any other failure (and for a
- * cancellation), which keeps its own meaning.
+ * cancellation), which keeps its own meaning. [e] is suppressed in it when it is not the alert itself.
  */
 @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
 internal fun lateProxyRefusal(
@@ -3110,10 +3110,12 @@ internal fun lateProxyRefusal(
         generateSequence(e) { it.cause }
             .take(8)
             .firstOrNull { it is TlsException.AlertReceived && it.code in CREDENTIAL_ALERTS } ?: return null
-    return io.kuicksilver.ktor.client.ProxyTlsException(
-        "TLS with the proxy $proxy failed: ${alert.message ?: alert::class.simpleName}",
-        alert,
-    )
+    // the failure the exchange saw (a closed channel with the alert as its cause) stays in it, suppressed, for the diagnostics
+    return io.kuicksilver.ktor.client
+        .ProxyTlsException(
+            "TLS with the proxy $proxy failed: ${alert.message ?: alert::class.simpleName}",
+            alert,
+        ).also { if (e !== alert) it.addSuppressed(e) }
 }
 
 /** The alerts of [isCredentialRefusal]. */
