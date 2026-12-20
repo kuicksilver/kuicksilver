@@ -49,5 +49,6 @@ case_ "negative: pip install without --require-hashes" 1 "site.sh: pip install w
 case_ "negative: an exception that installs nothing" 1 "PIP_UNHASHED names tools/interop/run-local.sh" \
   sh -c 'printf "true\n" > tools/interop/run-local.sh'
 case_ "a commented pip install is no install" 0 "pins OK" sh -c 'printf "# pip install x\n" >> tools/docs/site.sh'
+case_ "a negative control's fixture is no pin" 0 "pins OK" sh -c "printf 'jvmToolchain(17)\\npip install x\\n' > tools/x-test.sh"
 cd "$here" || exit 2
 [ "$fails" = 0 ] && echo "pins-test: all passed" || { echo "pins-test: $fails failed"; exit 1; }
