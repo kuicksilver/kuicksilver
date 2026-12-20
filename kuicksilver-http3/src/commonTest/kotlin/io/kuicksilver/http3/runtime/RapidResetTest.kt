@@ -592,6 +592,113 @@ class RapidResetTest {
         }
 
     /**
+     * A STOP_SENDING that meets the response's final flush, once the flush has handed the FIN over, costs nothing: the
+     * response is complete (RFC 9114 section 4.1), and the stop watch waits for the flush's outcome before it counts the
+     * stop. The budget is empty, so a counted stop would end the connection with H3_EXCESSIVE_LOAD. The server's
+     * datagrams are lost while the writer is held after its FIN (so the client has not seen the FIN and still sends its
+     * STOP_SENDING), and the hook holds the writer until the watch has met the flush.
+     */
+    @Test fun aStopThatMeetsTheFinalFlushOfACompleteResponseCostsNothing() =
+        h3Test {
+            QuicPair.open(quicConfig { maxBidiStreams = LIMIT }).use { q ->
+                val (c, s) = q.connect()
+                val server = Http3Connection.server(s)
+                val session = server.session
+                session.glitchClock = { 0L }
+                kotlinx.coroutines.withContext(session.dispatcher) { session.spendResetBudgetForTest(1000) } // nothing left
+                val serverAddr = s.paths.first().localAddress
+                val atFin = CompletableDeferred<Unit>()
+                val watchMetTheFlush = CompletableDeferred<Unit>()
+                session.beforeResponseFinForTest = { q.net.drop = { from, _, _ -> from == serverAddr } } // the FIN is lost
+                session.afterResponseFinForTest = {
+                    atFin.complete(Unit)
+                    withTimeoutOrNull(10.seconds) { watchMetTheFlush.await() }
+                }
+                session.abandonmentMeetsFinalFlushForTest = { watchMetTheFlush.complete(Unit) }
+                val raw = RawPeer(c)
+                raw.openControl()
+                val st = c.openBidi()
+                st.output.writeFully(raw.headers(st.id, GET))
+                st.output.flushAndClose()
+                val r = withTimeout(10.seconds) { server.acceptRequest() } as ServerRequestImpl
+                awaitCondition("the request's stop watch") { r.stopWatch != null }
+                val answering = async { runCatching { r.respond(200).finish() } }
+                withTimeout(10.seconds) { atFin.await() }
+                st.stopSending(Http3ErrorCode.REQUEST_CANCELLED)
+                assertTrue(answering.await().isSuccess, "finish: ${answering.await()}")
+                assertTrue(
+                    !server.closed.isCompleted,
+                    "the stop was counted: closed ${server.closed.takeIf { it.isCompleted }?.getCompleted()}",
+                )
+                assertTrue(watchMetTheFlush.isCompleted, "the stop watch did not meet the final flush")
+                assertTrue(r.respondedInFull)
+                q.net.drop = null
+                session.beforeResponseFinForTest = null
+                session.afterResponseFinForTest = null
+                // the stop was free: the connection stays up and the next request is answered
+                val next = c.openBidi()
+                next.output.writeFully(raw.headers(next.id, GET))
+                next.output.flushAndClose()
+                withTimeout(10.seconds) { server.acceptRequest() }.respond(204).finish()
+                assertTrue(withTimeout(10.seconds) { next.input.readAllBytes() }.isNotEmpty())
+                assertTrue(!server.closed.isCompleted, "closed: ${server.closed.takeIf { it.isCompleted }?.getCompleted()}")
+                server.close()
+            }
+        }
+
+    /**
+     * An H3_NO_ERROR reset of the request that meets the response's final flush, once the flush has handed the FIN over,
+     * costs nothing, as one after the complete response (section 4.1): the request's body pump waits for the flush's
+     * outcome before it counts the reset. Held as in the stop's test above; the request is still open (no FIN), and the
+     * client resets it while the writer is held after its FIN.
+     */
+    @Test fun aNoErrorResetThatMeetsTheFinalFlushOfACompleteResponseCostsNothing() =
+        h3Test {
+            QuicPair.open(quicConfig { maxBidiStreams = LIMIT }).use { q ->
+                val (c, s) = q.connect()
+                val server = Http3Connection.server(s)
+                val session = server.session
+                session.glitchClock = { 0L }
+                kotlinx.coroutines.withContext(session.dispatcher) { session.spendResetBudgetForTest(1000) } // nothing left
+                val serverAddr = s.paths.first().localAddress
+                val atFin = CompletableDeferred<Unit>()
+                val pumpMetTheFlush = CompletableDeferred<Unit>()
+                session.beforeResponseFinForTest = { q.net.drop = { from, _, _ -> from == serverAddr } } // the FIN is lost
+                session.afterResponseFinForTest = {
+                    atFin.complete(Unit)
+                    withTimeoutOrNull(10.seconds) { pumpMetTheFlush.await() }
+                }
+                session.abandonmentMeetsFinalFlushForTest = { pumpMetTheFlush.complete(Unit) }
+                val raw = RawPeer(c)
+                raw.openControl()
+                val st = c.openBidi()
+                st.output.writeFully(raw.headers(st.id, GET)) // no FIN: the request stays open
+                st.output.flush()
+                val r = withTimeout(10.seconds) { server.acceptRequest() } as ServerRequestImpl
+                val answering = async { runCatching { r.respond(200).finish() } }
+                withTimeout(10.seconds) { atFin.await() }
+                st.reset(Http3ErrorCode.NO_ERROR)
+                assertTrue(answering.await().isSuccess, "finish: ${answering.await()}")
+                assertTrue(
+                    !server.closed.isCompleted,
+                    "the reset was counted: closed ${server.closed.takeIf { it.isCompleted }?.getCompleted()}",
+                )
+                assertTrue(pumpMetTheFlush.isCompleted, "the body pump did not meet the final flush")
+                assertTrue(r.respondedInFull)
+                q.net.drop = null
+                session.beforeResponseFinForTest = null
+                session.afterResponseFinForTest = null
+                val next = c.openBidi()
+                next.output.writeFully(raw.headers(next.id, GET))
+                next.output.flushAndClose()
+                withTimeout(10.seconds) { server.acceptRequest() }.respond(204).finish()
+                assertTrue(withTimeout(10.seconds) { next.input.readAllBytes() }.isNotEmpty())
+                assertTrue(!server.closed.isCompleted, "closed: ${server.closed.takeIf { it.isCompleted }?.getCompleted()}")
+                server.close()
+            }
+        }
+
+    /**
      * Resets the client makes us send (MadeYouReset, CVE-2025-8671; RFC 9114 section 10.5), as HTTP/2 counts them: a
      * malformed request head (no :path, RFC 9114 section 4.3.1) is reset with H3_MESSAGE_ERROR before it reaches the
      * application, and each is a glitch, so 1500 of them end the connection with H3_EXCESSIVE_LOAD. Before, a client that

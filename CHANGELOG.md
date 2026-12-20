@@ -174,9 +174,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   a little after its FIN was the transport's, and a close the client sent in between was taken for an abandoned
   request: the handler was cancelled and `requestEnded` reported the 200 with a cause. A connection's end (or a
   STOP_SENDING) that meets the final flush now waits for it, and the response is complete if the FIN went out (RFC
-  9114 section 4.1); a STOP_SENDING in that window no longer counts against the client's budget either. HTTP/2 ends our
-  side of a stream in the same step that queues its END_STREAM, so a connection that ends just after it no longer fails
-  a stream complete both ways. Nothing changes on the wire.
+  9114 section 4.1); a STOP_SENDING or an H3_NO_ERROR reset of the request in that window no longer counts against the
+  client's reset budget either. HTTP/2 ends our side of a stream in the same step that queues its END_STREAM, so a
+  connection that ends just after a body's END_STREAM was queued no longer fails a stream complete both ways (whose
+  handler the engine then cancelled). Nothing changes on the wire.
 - Native layer, input validation: each entry of a framed certificate list (identity chains, roots,
   `ksl_ctx_verify_chain*`, the OCSP check's chain) must be exactly one DER certificate (RFC 5280 section 4.1); bytes after
   the certificate inside an entry now refuse the list, as the CRL list, `ksl_pkey_new` and an issuer candidate already

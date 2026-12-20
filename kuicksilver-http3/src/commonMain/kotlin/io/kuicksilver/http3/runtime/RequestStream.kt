@@ -279,7 +279,8 @@ internal suspend fun H3Session.pumpBody(
         val mapped = map(st.input.closedCause ?: if (noMoreInserts()) connectionError() else e)
         out.cancel(mapped)
         trailers.completeExceptionally(mapped)
-        countClientReset(st.input.closedCause, responseComplete(), abandoned) // last: an empty budget ends the connection
+        // last: an empty budget ends the connection; one that met our final flush is judged by its outcome
+        countClientResetAfterFinalFlush(st.input.closedCause, responseComplete, abandoned)
     } catch (e: Throwable) {
         // the consumer cancelled the body (its own reason), or the transport failed (a reset, a lost connection)
         val mapped = map(e)
@@ -293,7 +294,8 @@ internal suspend fun H3Session.pumpBody(
         trailers.completeExceptionally(mapped)
         // trailers may still have been on the way: the peer's encoder must not wait for their acknowledgment (RFC 9204 section 2.2.2.2)
         runCatching { cancelSections(st) }
-        countClientReset(e, responseComplete(), abandoned) // last: an empty budget ends the connection
+        // last: an empty budget ends the connection; one that met our final flush is judged by its outcome
+        countClientResetAfterFinalFlush(e, responseComplete, abandoned)
     }
 }
 

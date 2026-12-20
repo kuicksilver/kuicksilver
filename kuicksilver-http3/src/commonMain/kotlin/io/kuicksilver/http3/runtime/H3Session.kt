@@ -1194,6 +1194,30 @@ internal class H3Session(
     }
 
     /**
+     * [countClientReset] from a request's body pump, with [responseComplete] read once a final flush of [req]'s response
+     * under way has settled, as the stop watch waits before it counts a stop: an H3_NO_ERROR reset that meets the flush
+     * after its FIN was handed over follows a complete response and is free. Only that reset waits (no other is free either
+     * way). A pump cancelled meanwhile reads the flag as it is, as before.
+     */
+    suspend fun countClientResetAfterFinalFlush(
+        e: Throwable?,
+        responseComplete: () -> Boolean,
+        req: ServerRequestImpl?,
+    ) {
+        if (isServer && req != null && !responseComplete()) {
+            val reset = transportCause(e ?: return) as? QuicException.StreamError.Reset
+            if (reset != null && reset.initiator == Initiator.Peer && reset.code == Http3ErrorCode.NO_ERROR) {
+                try {
+                    req.awaitFinalFlushSettled()
+                } catch (_: CancellationException) {
+                    // the pump is cancelled (the connection is gone): no wait, the count below decides with the flag as it is
+                }
+            }
+        }
+        countClientReset(e, responseComplete(), req)
+    }
+
+    /**
      * Server: the client stopped our response to [req] (STOP_SENDING, any code) before it was complete. That abandons the
      * request as a reset does (the engine cancels its handler, the stream's credit comes back), so it spends a token of
      * [resetBudget] too, once per request whichever of its stop and reset came first: without it, complete requests stopped
