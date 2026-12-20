@@ -30,7 +30,7 @@ fixture() { # a clean tree in $tmp/r
 }
 case_() { # <name> <0|1> <pattern or -> [setup command...]
   local name=$1 want=$2 pat=$3 out rc; shift 3
-  fixture; [ $# -eq 0 ] || "$@"; git add -A
+  fixture; [ $# -eq 0 ] || "$@"; git add -A 2>/dev/null   # an unreadable file (a case below) stays as staged
   out=$(bash "$here/pins.sh" "$tmp/r" 2>&1); rc=$?; [ "$rc" = 0 ] || rc=1
   if [ "$rc" = "$want" ] && { [ "$pat" = - ] || grep -qE -- "$pat" <<< "$out"; }; then echo "ok   $name"
   else echo "FAIL $name: exit $rc, want $want and '$pat'"; sed 's/^/     | /' <<< "$out" | head -5; fails=$((fails + 1)); fi
@@ -86,5 +86,12 @@ case_ "negative: pip3.12 install" 1 "p.sh: pip install without --require-hashes:
   sh -c "printf 'pip3.12 install foo\\n' > tools/p.sh"
 case_ "negative: pip in a command substitution, the flag outside it" 1 "p.sh: pip install without --require-hashes: pip install foo" \
   sh -c "printf 'x=\$(pip install foo) --require-hashes\\n' > tools/p.sh"
+# every scan fails closed: one that does not run to its end fails the run instead of reading as one that found nothing
+case_ "negative: an unreadable file makes the pip scan fail" 1 "the pip scan did not run to its end" \
+  sh -c "printf 'pip install --require-hashes -r r.txt\\n' > tools/p.sh && git add tools/p.sh && chmod 000 tools/p.sh"
+chmod 644 "$tmp/r/tools/p.sh" 2>/dev/null
+for name in workflows uses dockerfiles lines from stages fromimages h2spec autobahn digests-raw digests tags jdk pip owner; do
+  KSL_PINS_BREAK_SCAN=$name case_ "negative: the $name scan breaks" 1 "the $name scan did not run to its end"
+done
 cd "$here" || exit 2
 [ "$fails" = 0 ] && echo "pins-test: all passed" || { echo "pins-test: $fails failed"; exit 1; }
