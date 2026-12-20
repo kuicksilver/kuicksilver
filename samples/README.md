@@ -18,7 +18,8 @@ would. What each one shows is in its README and in the table of the [repository 
 - **Maven Central**, `-Pkuicksilver.fromMavenCentral=true` (the samples that have it): the published release only, as
   the release's consumer smoke test (`tools/check/consumer-smoke.sh --central`) builds them.
 
-The version under test is `-Pkuicksilver.version=<version>`; the default is the repository's version.
+The version under test is `-Pkuicksilver.version=<version>`; without it, each sample's build script takes the version
+written as the default of that property (`getOrElse("...")`), a literal kept by hand.
 
 ## Versions and copying a sample out
 

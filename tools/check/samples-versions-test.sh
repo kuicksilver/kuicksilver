@@ -5,7 +5,10 @@
 # sample with its own catalog): the tree as written passes; a shared version that drifted, a library of the
 # repository's catalog at another version, a floor the sample's catalog holds at another version, a literal version in
 # a sample script, a mirror whose repository floor moved, a sample that reads the repository's catalog, a sample without
-# a catalog and a stale allow line each fail; --write copies the shared versions over and the tree then passes.
+# a catalog and a stale allow line each fail; --write copies the shared versions over and the tree then passes. The
+# forms a literal hides in fail too: a version in a `val`, a named `version = "..."`, a catalog plugin with an inline
+# version or under a renamed key (by its id: org.jetbrains.kotlin.* against kotlin); a version in a comment, the
+# kuicksilver.version default and an allowlisted bare literal pass.
 # Usage: tools/check/samples-versions-test.sh   (exit 1 when a control behaves wrongly)
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -49,4 +52,24 @@ t="$(fixture nocatalog)"; rm "$t/samples/s/gradle/libs.versions.toml"
 expect 1 "negative: a sample without a catalog of its own" "$t" "" "outside | samples/s: no catalog of its own"
 t="$(fixture stale)"; printf 'samples/s/app/build.gradle.kts | io.gone:gone | was here\n' >> "$t/tools/check/samples-versions.allow"
 expect 1 "negative: an allow line that matches nothing" "$t" "" "stale | tools/check/samples-versions.allow:3"
+t="$(fixture val)"; printf 'val zVersion = "3.6.0"\ndependencies {\n    implementation("io.z:z:$zVersion")\n    implementation("androidx.y:y:1.0")\n}\n' > "$t/samples/s/app/build.gradle.kts"
+expect 1 "negative: a version in a val, interpolated into a coordinate" "$t" "" 'literal | samples/s/app/build.gradle.kts:1: "3.6.0"'
+t="$(fixture named)"; printf 'dependencies {\n    implementation(group = "io.z", name = "z", version = "3.6.0")\n    implementation("androidx.y:y:1.0")\n}\n' > "$t/samples/s/app/build.gradle.kts"
+expect 1 "negative: a named version argument" "$t" "" 'literal | samples/s/app/build.gradle.kts:2: "3.6.0"'
+t="$(fixture namedref)"; printf 'val v = providers.gradleProperty("z").get()\ndependencies {\n    implementation(group = "io.z", name = "z", version = "$v")\n    implementation("androidx.y:y:1.0")\n}\n' > "$t/samples/s/app/build.gradle.kts"
+expect 1 "negative: a named version argument that is no literal still fails" "$t" "" 'literal | samples/s/app/build.gradle.kts:3: "$v"'
+t="$(fixture comment)"; printf '// was implementation("io.z:z:2.1"), version = "2.1"\n/* "3.6.0" */\nval k = providers.gradleProperty("kuicksilver.version").getOrElse("0.3.0-SNAPSHOT")\ndependencies { implementation("androidx.y:y:1.0") }\n' > "$t/samples/s/app/build.gradle.kts"
+expect 0 "a version in a comment and the kuicksilver.version default pass" "$t"
+t="$(fixture bare)"; printf 'val host = "127.0.0.1"\ndependencies { implementation("androidx.y:y:1.0") }\n' > "$t/samples/s/app/build.gradle.kts"
+expect 1 "negative: a version-looking literal not in the allowlist" "$t" "" 'literal | samples/s/app/build.gradle.kts:1: "127.0.0.1"'
+printf 'samples/s/app/build.gradle.kts | "127.0.0.1" | an address\n' >> "$t/tools/check/samples-versions.allow"
+expect 0 "an allowlisted bare literal passes" "$t"
+t="$(fixture plugininline)"; printf '\n[plugins]\nkotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version = "1.9.0" }\n' >> "$t/samples/s/gradle/libs.versions.toml"
+expect 1 "negative: a catalog plugin with an inline version" "$t" "" 'plugin | samples/s/gradle/libs.versions.toml: kotlin-jvm (org.jetbrains.kotlin.jvm) is 1.9.0, the repository'"'"'s gradle/libs.versions.toml has kotlin = "2.0.0"'
+t="$(fixture pluginkey)"; sed -i.bak 's/^own = "9.9"/own = "9.9"\nkt = "1.9.0"/' "$t/samples/s/gradle/libs.versions.toml"
+printf '\n[plugins]\nkotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kt" }\n' >> "$t/samples/s/gradle/libs.versions.toml"
+expect 1 "negative: a catalog plugin under a renamed version key" "$t" "" 'versions | samples/s/gradle/libs.versions.toml: kt is "1.9.0"'
+expect 0 "--write sets the renamed key" "$t" --write
+t="$(fixture pluginok)"; printf '\n[plugins]\nkotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }\nother = { id = "org.other.p", version = "5.0" }\n' >> "$t/samples/s/gradle/libs.versions.toml"
+expect 0 "a catalog plugin on the repository's key, and one the repository does not have, pass" "$t"
 exit $fails

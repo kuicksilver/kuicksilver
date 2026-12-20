@@ -11,16 +11,23 @@ What a sample shares with the repository's build is kept equal here:
   library    a [libraries] entry whose module the repository's catalog has: the same version, or whose module a build
              file of the repository pins with a literal coordinate (a version floor of settings.gradle.kts or
              build-logic): that version;
-  literal    a version written in a sample's build or settings script ("group:name:1.2", `version "1.2"`) and not
-             taken from its catalog: a finding unless tools/check/samples-versions.allow lists it
-             (`<file> | <group:name> | <reason>`); a reason `mirror of <file>` makes it a floor of that repository file,
-             whose version it must have; an allow line that matches nothing is stale;
+  plugin     a [plugins] entry of a sample's catalog whose id is the repository's (`org.jetbrains.kotlin.*` against
+             its `kotlin`, `com.android.*` against `agp`, `org.jetbrains.compose` against `compose-multiplatform`),
+             whatever the entry's key or its version's key: the same version (an inline one too);
+  literal    a version written in a sample's build or settings script and not taken from its catalog: a coordinate
+             "group:name:1.2", a plugin's `version "1.2"`, a `version = "..."` (a named argument, an assignment), or any
+             other string literal that looks like a version ("3.6.0", "1.2-rc1", also in a `val`): a finding unless
+             tools/check/samples-versions.allow lists it (`<file> | <group:name> | <reason>`, or `<file> | "<literal>"
+             | <reason>` for one with no coordinate); a reason `mirror of <file>` makes it a floor of that repository
+             file, whose version it must have; an allow line that matches nothing is stale. The default of the
+             `kuicksilver.version` property (`gradleProperty("kuicksilver.version").getOrElse("...")`) is the version
+             under test, not a dependency's, and is not looked at here; comments are not either;
   outside    a sample script or catalog that reads the repository's catalog (`../../gradle/libs.versions.toml`), and a
              sample without its own catalog.
 Usage: samples-versions.py [--write] [root]   (exit 1 on a finding; --write first sets each [versions] entry of a
 sample's catalog that a versions or library finding names, then checks)
-Not seen: a version built at run time; a sample library the repository's build resolves to another version than it
-names (a BOM, a constraint); whether a sample's own versions (Compose, androidx) are current.
+Not seen: a version built at run time from pieces that do not look like one; a sample library the repository's build
+resolves to another version than it names (a BOM, a constraint); whether a sample's own versions (Compose, androidx) are current.
 """
 import glob
 import os
@@ -38,6 +45,11 @@ CATALOG = "gradle/libs.versions.toml"
 ALLOW = "tools/check/samples-versions.allow"
 COORD = re.compile(r'"([A-Za-z0-9_.-]+):([A-Za-z0-9_.-]+):([0-9][^"$\s]*)"')
 PLUGIN_VERSION = re.compile(r'\bid\("([A-Za-z0-9_.-]+)"\)\s*version\s*"([^"$]+)"')
+NAMED_VERSION = re.compile(r'(?<![\w.])version\s*=\s*"([^"]*)"')
+VERSION_LITERAL = re.compile(r'"(v?[0-9]+(?:\.[0-9]+)+(?:[-+.][A-Za-z0-9.+-]*)?)"')
+UNDER_TEST = re.compile(r'gradleProperty\("kuicksilver\.version"\)\.getOrElse\("[^"]*"\)')
+PLUGIN_KEYS = (("org.jetbrains.kotlin.", "kotlin"), ("com.android.", "agp"),
+               ("org.jetbrains.compose", "compose-multiplatform"))
 findings = []
 
 
@@ -100,6 +112,40 @@ if os.path.isfile(allow_path):
 samples = sorted(os.path.dirname(p) for p in glob.glob(os.path.join(root, "samples", "*", "settings.gradle.kts")))
 
 
+def code_only(text):
+    """[text] with its comments blanked (strings kept), so a version in a comment is no literal."""
+    out, i, n = [], 0, len(text)
+    while i < n:
+        if text.startswith("//", i):
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            out.append(" " * (j - i))
+            i = j
+        elif text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            j = n if j < 0 else j + 2
+            out.append(re.sub(r"[^\n]", " ", text[i:j]))
+            i = j
+        elif text[i] == '"':
+            j = i + 1
+            while j < n and text[j] != '"' and text[j] != "\n":
+                j += 2 if text[j] == "\\" else 1
+            out.append(text[i:j + 1])
+            i = j + 1
+        else:
+            out.append(text[i])
+            i += 1
+    return "".join(out)
+
+
+def plugin_key(plugin_id):
+    """The repository's [versions] key a plugin id goes with, or None."""
+    for prefix, key in PLUGIN_KEYS:
+        if plugin_id == prefix or (prefix.endswith(".") and plugin_id.startswith(prefix)):
+            return key
+    return None
+
+
 def set_version(text, key, value):
     """[text] of a catalog with its [versions] entry [key] set to [value]."""
     return re.sub(rf'^({re.escape(key)}\s*=\s*)"[^"]*"', lambda m: f'{m.group(1)}"{value}"', text, count=1, flags=re.M)
@@ -134,6 +180,24 @@ for s in samples:
                 wanted.setdefault(ref, (want, why))
             else:
                 lib_findings.append(f"library | {rel(cat_path)}: {name} ({module}) is {have}, {why}")
+        for name, plugin in cat.get("plugins", {}).items():
+            if isinstance(plugin, str):   # "id:version"
+                pid, _, inline = plugin.partition(":")
+            else:
+                pid, inline = plugin.get("id", ""), None
+            key = plugin_key(pid)
+            if key is None or key not in repo_versions:
+                continue
+            want, why = repo_versions[key], f"the repository's {CATALOG} has {key} = \"{repo_versions[key]}\""
+            ref = plugin.get("version", {}).get("ref") if isinstance(plugin, dict) and isinstance(plugin.get("version"), dict) else None
+            have = versions.get(ref) if ref else inline or (lib_version(plugin, versions) if isinstance(plugin, dict) else None)
+            if have == want:
+                continue
+            if ref:
+                wanted.setdefault(ref, (want, why))
+            else:
+                lib_findings.append(f"plugin | {rel(cat_path)}: {name} ({pid}) is {have}, {why} (use version.ref = "
+                                    f"\"{key}\")")
         if write and wanted:
             for key, (value, _) in wanted.items():
                 text = set_version(text, key, value)
@@ -154,12 +218,27 @@ for s in samples:
         text = open(f, encoding="utf-8").read()
         if re.search(r"\.\./gradle/libs\.versions\.toml", text):
             findings.append(f"outside | {rel(f)}: reads the repository's catalog; the sample's own is {rel(cat_path)}")
-        hits = [(f"{m.group(1)}:{m.group(2)}", m.group(3), text.count("\n", 0, m.start()) + 1) for m in COORD.finditer(text)]
-        hits += [(m.group(1), m.group(2), text.count("\n", 0, m.start()) + 1) for m in PLUGIN_VERSION.finditer(text)]
-        for module, version, n in hits:
+        code = UNDER_TEST.sub(lambda m: " " * len(m.group(0)), code_only(text))
+        hits, taken = [], set()
+
+        def hit(module, version, m, span):
+            if any(p in taken for p in range(*span)):
+                return
+            taken.update(range(*span))
+            hits.append((module, version, code.count("\n", 0, m.start()) + 1))
+        for m in COORD.finditer(code):
+            hit(f"{m.group(1)}:{m.group(2)}", m.group(3), m, m.span())
+        for m in PLUGIN_VERSION.finditer(code):
+            hit(m.group(1), m.group(2), m, m.span(2))
+        for m in NAMED_VERSION.finditer(code):
+            hit(f'"{m.group(1)}"', m.group(1), m, m.span(1))
+        for m in VERSION_LITERAL.finditer(code):
+            hit(f'"{m.group(1)}"', m.group(1), m, m.span(1))
+        for module, version, n in sorted(hits, key=lambda h: h[2]):
             rule = next((a for a in allow if a[1] == rel(f) and a[2] == module), None)
             if rule is None:
-                findings.append(f"literal | {rel(f)}:{n}: {module}:{version} is not taken from {rel(cat_path)} "
+                what = module if module.startswith('"') else f"{module}:{version}"
+                findings.append(f"literal | {rel(f)}:{n}: {what} is not taken from {rel(cat_path)} "
                                 f"(add it there, or list it in {ALLOW} with the reason)")
                 continue
             rule[4] = True
