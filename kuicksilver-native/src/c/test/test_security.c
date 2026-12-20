@@ -624,10 +624,19 @@ static void test_chain_entry_is_one_certificate(void) {
     size_t bad = frame_entry(f, srv, sl, zero, 1, 0);
     ksl_ctx *c = ksl_ctx_new(KSL_CLIENT);
     CHECK(ksl_ctx_set_roots(c, f, bad) == KSL_ERROR, "negative_chainEntryTrailingBytes: ksl_ctx_set_roots refuses it");
+    uint32_t packed = 0;
+    char why[KSL_MSG] = {0};
+    ksl_ctx_last_error(c, &packed, why, sizeof why);
+    CHECK(packed == KSL_E_BAD_ARG && strstr(why, "not exactly one DER certificate") != NULL,
+          "negative_chainEntryTrailingBytes: the roots error says an entry is not exactly one certificate");
     ksl_ctx_free(c);
     ksl_ctx *s = ksl_ctx_new(KSL_SERVER);
     CHECK(ksl_ctx_set_identity(s, f, bad, key, kl) == KSL_ERROR,
           "negative_chainEntryTrailingBytes: ksl_ctx_set_identity refuses it");
+    memset(why, 0, sizeof why);
+    ksl_ctx_last_error(s, &packed, why, sizeof why);
+    CHECK(packed == KSL_E_BAD_ARG && strstr(why, "not exactly one DER certificate") != NULL,
+          "negative_chainEntryTrailingBytes: the chain error says an entry is not exactly one certificate");
     size_t good = frame_entry(f, srv, sl, NULL, 0, 0);
     CHECK(ksl_ctx_set_identity(s, f, good, key, kl) == KSL_OK,
           "chain_entry_exact: the same chain without the byte is taken");
