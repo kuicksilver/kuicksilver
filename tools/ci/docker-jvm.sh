@@ -65,6 +65,6 @@ else
     "${deps[@]}" -e GRADLE_RO_DEP_CACHE=/ro-dep-cache \
     -e GRADLE_USER_HOME=/tmp/gh -v "$root/tools/ci/gradle-init.d:/tmp/gh/init.d:ro" -v "$dist:/opt/gradle:ro" \
     -e GRADLE_OPTS="-Dorg.gradle.workers.max=2" \
-    eclipse-temurin:21@sha256:3e3c176ffed168beb42c607be9bc1639b466cf00261a0fb04425562c9d0c5c2b bash -c \
+    "$KSL_TEMURIN_IMAGE" bash -c \
     "(command -v cc >/dev/null || { apt-get -qq update >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get -qq install -y --no-install-recommends gcc libc6-dev >/dev/null; }) && $copy && /opt/gradle/bin/gradle --offline --no-daemon --no-watch-fs -q --continue --project-cache-dir /tmp/gradle-project -Pkuicksilver.openssl.prebuilt=true -x :kuicksilver-native:buildJniHost $KSL_JVM_TESTS"
 fi

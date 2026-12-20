@@ -36,7 +36,7 @@ done
 for t in ar-diff llvm-tool android-keep-rules aar-kotlin-module doc-refs code-refs test-discovery test-bytecode test-count test-sleeps env-apis \
   rfc-tests reproducers fuzz-formats commit-msg deadline-sites transport-closes test-hooks select-races race-tests wall-bounds \
   tracked-hashes wildcard-binds sentinel kdoc-links art7-loops verification-pins test-reads tracked-files rfc-blocks plan-rows \
-  bom-coverage gitbase sans-io build-paths negative-controls testcerts-sync; do
+  bom-coverage gitbase sans-io build-paths pins negative-controls testcerts-sync; do
   checks+=("negatives|$t-test|bash tools/check/$t-test.sh")
 done
 # the planted-bug controls' anchors still match the code (the full runs are fuzz.yml's weekly reproducers job)

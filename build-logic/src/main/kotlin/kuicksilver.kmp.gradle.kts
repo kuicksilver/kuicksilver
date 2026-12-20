@@ -101,7 +101,7 @@ kotlin {
     applyDefaultHierarchyTemplate {
         common { group("jvmCommon") { withJvm(); withCompilations { it.platformType == org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType.androidJvm } } }
     }
-    jvmToolchain(21)
+    jvmToolchain(pinnedJdk())   // gradle/toolchains.toml [jvm]
     // the expect/actual classes are Beta (KT-61573): this is Kotlin's documented acknowledgement, not a behaviour change
     compilerOptions {
         freeCompilerArgs.add("-Xexpect-actual-classes")

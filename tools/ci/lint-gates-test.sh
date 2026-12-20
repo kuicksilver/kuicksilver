@@ -119,5 +119,26 @@ while IFS= read -r t; do
 done < <(cd "$root" && git ls-files '*-test.sh')
 [ -z "$orphans" ] && ok "every tracked *-test.sh is run by the list, the local gate, a workflow or a script" \
   || { echo "FAIL: run by nothing:$orphans"; rc=1; }
+# docs/process.md's table of repository checks matches the list: a row for every check of the group gates under tools/check
+# and tools/release, and every row names a script that exists and that the list, the local gate or a workflow runs
+pm="$root/docs/process.md"
+rows=$(awk '/^\| Check \| Fails on \| Lock or allowlist \|/ { on = 1; next } on && !/^\|/ { exit } on' "$pm" \
+  | grep -oE '^\| \[`[^`]+`\]\(\.\./[^)]+\)' | sed 's/.*(\.\.\/\(.*\))/\1/' | sort -u)
+[ -n "$rows" ] || { echo "FAIL: no repository-checks table in docs/process.md"; rc=1; }
+norow=""; while read -r g _ cmd; do
+  [ "$g" = gates ] || continue
+  s=$(grep -oE 'tools/(check|release)/[A-Za-z0-9_.-]+\.(sh|py)' <<< "$cmd" | head -1)
+  [ -z "$s" ] || grep -qxF -- "$s" <<< "$rows" || norow="$norow $s"
+done <<< "$list"
+[ -z "$norow" ] && ok "docs/process.md has a row for every repository check of the list" \
+  || { echo "FAIL: no row in docs/process.md's table of repository checks:$norow"; rc=1; }
+stale=""; while IFS= read -r s; do
+  [ -n "$s" ] || continue
+  if [ ! -f "$root/$s" ]; then stale="$stale $s (missing)"; continue; fi
+  hits=$(grep -F -- "$s" <<< "$runners" | grep -vF -- "$s: ")
+  [ -n "$hits" ] || stale="$stale $s (run by nothing)"
+done <<< "$rows"
+[ -z "$stale" ] && ok "every row of that table names a check that exists and runs" \
+  || { echo "FAIL: rows of docs/process.md's table of repository checks:$stale"; rc=1; }
 [ "$rc" = 0 ] && echo "lint-gates-test: all passed" || echo "lint-gates-test: FAILED" >&2
 exit $rc

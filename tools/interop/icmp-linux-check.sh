@@ -14,6 +14,7 @@
 # The host must have resolved the Gradle dependencies online before (as for tools/ci/docker-jvm.sh).
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"; cd "$root"
+. "$root/tools/ci/matrix.sh"   # KSL_TEMURIN_IMAGE
 cls="${1:-linux-x86_64}"
 abi=$(sed -n 's/^#define KSL_ABI_VERSION \([0-9]*\)u/\1/p' kuicksilver-native/src/c/ksl.h)
 case "$cls" in
@@ -52,7 +53,7 @@ docker run --rm --platform "$plat" --cap-add=NET_RAW -v "$root:/w" -w /w \
   -v "$HOME/.gradle/caches/modules-2:/ro-dep-cache/modules-2:ro" -e GRADLE_RO_DEP_CACHE=/ro-dep-cache \
   -e GRADLE_USER_HOME=/tmp/gh -v "$root/tools/ci/gradle-init.d:/tmp/gh/init.d:ro" -v "$dist:/opt/gradle:ro" \
   -e GRADLE_OPTS="-Dorg.gradle.workers.max=2" -e KSL_ICMP_LINUX_CHECK=1 \
-  eclipse-temurin:21@sha256:3e3c176ffed168beb42c607be9bc1639b466cf00261a0fb04425562c9d0c5c2b bash -c \
+  "$KSL_TEMURIN_IMAGE" bash -c \
   "(command -v cc >/dev/null || { apt-get -qq update >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get -qq install -y --no-install-recommends gcc libc6-dev >/dev/null; }) && /opt/gradle/bin/gradle --offline --no-daemon --no-watch-fs -q --continue --project-cache-dir /tmp/gradle-project -Pkuicksilver.openssl.prebuilt=true -x :kuicksilver-native:buildJniHost :kuicksilver-http3:jvmTest --tests 'io.kuicksilver.http3.LinuxIcmpCheckTest'" \
   > "$out/jvm.log" 2>&1 || { cat "$out/jvm.log"; echo "LinuxIcmpCheckTest failed"; exit 1; }
 x="$results/TEST-io.kuicksilver.http3.LinuxIcmpCheckTest.xml"
