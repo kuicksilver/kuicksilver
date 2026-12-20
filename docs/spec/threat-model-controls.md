@@ -27,7 +27,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-2"></a>3.2 Resource exhaustion
 
-<details><summary>92 controls in 40 test classes</summary>
+<details><summary>95 controls in 41 test classes</summary>
 
 - `AppLimitedTest`: `negative_theControllersOfOneFrameAreFoundInLinearWork`
 - `BatchReceiverDrainTest`: `negative_aQueueThatNeverRunsDryEndsTheRoundAtTheBudget`
@@ -59,6 +59,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `PathTest`: `negative_heldResponsesCostNoQueueScansPerDatagram`, `negative_owedPathResponsesGoWhenTheConnectionCloses`, `negative_responsesHeldForBudgetCostNoQueueScansPerDatagram`, `negative_spoofedInitialFromNewAddressDoesNotSpinTimers`, `negative_strayPathResponseTakesNoIdWithAFullRetirementBacklog`
 - `QuicSniTest`: `negative_aHotSetOfAnswersSurvivesManyOthers`, `negative_answersNeverEvictTheBaseConfigurationsContexts`, `negative_selectionsThatAreNeverAppliedLeakNoContext`, `negative_theAnswerCacheIsBounded`
 - `ReassemblerTest`: `negative_bufferSizesStayWithinOneBufferAtTheBoundOfTheWindow`
+- `RefusalReportTest`: `negative_aFloodOfRefusalsIsBoundedPerSecond`, `negative_anUnknownVersionIsNotReported`, `negative_noListenerKeepsNothing`
 - `ResumptionBackoffTest`: `negative_theHostListIsBounded`
 - `RetiredFinalSizesTest`: `negative_keepsNoMoreThanItsBoundAndForgetsTheOldestFirst`, `negative_removedStreamsAreForgottenAndTheRestKeepTheirAge`, `negative_removingEverythingLeavesAnEmptyRecordThatStillWorks`
 - `SendReleasedTest`: `negative_anUnreadStreamHoldsNothingPastItsCredit`
@@ -74,8 +75,9 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-3"></a>3.3 Forged Retry and tokens
 
-<details><summary>4 controls in 2 test classes</summary>
+<details><summary>6 controls in 3 test classes</summary>
 
+- `LoopGroupTest`: `negative_aTokenOfOneLoopExpiresAtTheSameEdgeOnAnother`, `negative_theLoopsOfAGroupShareOneClockOrigin`
 - `NewTokenTest`: `negative_counterNeverWraps`, `negative_eachTokenKindHasItsOwnKeyAndCounter`, `negative_newTokenFromOtherVersionIsNotAccepted`
 - `TokenStoreTest`: `negative_tokenOfOtherVersionIsNotSent`
 
@@ -116,10 +118,11 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-6"></a>3.6 Certificate substitution / MITM
 
-<details><summary>140 controls in 44 test classes</summary>
+<details><summary>150 controls in 50 test classes</summary>
 
 - `AppleBuiltPathTest`: `negative_customRefusesTheWeakCrossCertificate`, `negative_secTrustRefusalOfAWeakChainIsBadCertificate`
 - `AppleTrustAsyncTest`: `negative_pinsNeverReplaceThePlatformBase`
+- `CertificatePemTest`: `negative_certificateWithBytesAfterItFailsOnItsFields`, `negative_parsePemRejectsBytesAfterTheCertificate`
 - `ChainSecurityLevelTest`: `negative_chainTooLongIsUnknownIssuerWithItsAlert`, `negative_platformPathWithGenericAlertsSendsHandshakeFailure`
 - `ClientAlertJdkServerTest`: `negative_aJdkServerReadsTheAlertOfAClientThatRefusesItsCertificate`
 - `ClientCaFileWatcherTest`: `negative_bundleWithoutAValidCertificateKeepsOldAndWarnsOnce`
@@ -133,7 +136,9 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `HostPinsTest`: `negative_badPatternsAreRefused`, `negative_badPinsAreRefusedWithTheReason`, `negative_hostSpellingsDoNotEscapeThePins`
 - `HttpPairSuite`: `negative_untrustedServerIsRefused`
 - `IdentityFileWatcherTest`: `negative_expiredChainKeepsOldAndWarnsOnce`
+- `JvmTrustTrailingBytesTest`: `negative_jdkVerifierRefusesBytesAfterACertificate`
 - `KqTest`: `negative_untrustedServerFails`
+- `KslSmokeTest`: `negative_derInputWithTrailingBytesIsRefused`
 - `PlatformBuiltPathJvmTest`: `negative_customRefusesTheWeakCrossCertificate`, `negative_jdkRefusalOfAWeakChainIsBadCertificate`, `negative_platformRefusesAWeakIntermediateOnItsPath`
 - `PlatformTrustJvmTest`: `negative_aCertificateTheJdkDoesNotParseIsBadEncoding`
 - `QuicHandshakeTest`: `negative_oddTimeCertificateNameMismatchFailsCleanly`
@@ -147,8 +152,10 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ServerConfigMappingTest`: `negative_clientAuthWithoutTrustIsRefused`
 - `ServerSniHttp3Test`: `negative_aNameRestrictedToTcpIsNeitherServedNorAdvertisedOverHttp3`, `negative_unknownNameRefusedOverHttp3`
 - `SessionCacheTest`: `negative_dropQuicDropsEveryTicketOfTheNameWithoutVerifying`
+- `test_crypto.c`: `negative_der_input_long_max`, `negative_der_input_trailing_bytes`
 - `test_early.c`: `negative_quic_sni_ticket_not_resumed_under_another_identity`, `negative_session_not_resumed_under_an_sni_its_certificate_does_not_name`, `negative_session_of_another_server_name_is_not_offered`
 - `test_quic.c`: `negative_quic_sni_refusal_sends_the_alert`
+- `test_security.c`: `negative_chainEntryTrailingBytes`
 - `TlsCancelInputTest`: `negative_aCancelWithoutACauseIsNoCleanEnd`
 - `TlsCloseNotifyRuleTest`: `negative_aReadAfterTheCorruptedRecordFailedTheChannelStillFails`, `negative_aRecordTheClientCannotDecryptEndsWithItsAlertAndAFin`
 - `TlsConfigTest`: `negative_overrideClientAuthNeedsAnchoredCa`
@@ -157,6 +164,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `TlsFailedStreamTest`: `negative_aCancelledStreamEndsWithInternalError`, `negative_aStreamFailingAsTheCloseBeginsEndsWithInternalError`
 - `TofuCommitTest`: `negative_tcpStoreThatFailsFailsTheConnection`
 - `TofuRuntimeTest`: `negative_aConnectionClosedAtOncePinsItsKeyAndAnotherKeyIsRefused`, `negative_aStoreThatFailsFailsTheConnection`, `negative_aStoreThatNeverAnswersEndsAtTheHandshakeTimeout`
+- `TrailingBytesVerifyTest`: `negative_aLongerThanMinimalOuterLengthIsRefused`, `negative_applicationVerifierIsNotAskedAboutBytesAfterACertificate`, `negative_platformTrustRefusesBytesAfterACertificate`
 - `TrustConfigTest`: `negative_pinnedOverExpectedNameCustomIsConfigError`
 - `VerificationBoundaryTest`: `negative_aChainIsNotReusedWhenTheVerifierThrows`, `negative_aPlatformVerifierThatThrowsIsARefusal`, `negative_aQuicTicketIsDroppedWhenTheVerifierThrows`, `negative_aSelectorThatThrowsEndsWithInternalError`, `negative_aSelectorsOwnCancellationEndsWithInternalError`, `negative_aStoreThatHangsEndsAtTheHandshakeDeadline`, `negative_aStoreWhoseLookupThrowsIsARefusalWithItsAlert`, `negative_aStoresOwnCancellationFailsTheConnectionAsATlsFailure`, `negative_aVerifierThatHangsOnAResumptionEndsAtTheHandshakeDeadline`, `negative_aVerifierThatThrowsIsARefusalWithItsAlert`, `negative_aVerifierThatThrowsOnAResumptionIsARefusal`, `negative_aVerifiersInnerTimeoutIsARefusalNotACancellation`, `negative_aVerifiersOwnCancellationIsARefusalNotACancellation`, `negative_anErrorFromAVerifierIsARefusal`
 - `VerificationNegativeTest`: `negative_ipLiteralAgainstDnsSan`, `negative_quicServerPinnedClientCertRejected`
@@ -178,13 +186,14 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-7"></a>3.7 Key leakage
 
-<details><summary>21 controls in 14 test classes</summary>
+<details><summary>22 controls in 15 test classes</summary>
 
 - `ChatTest`: `negative_sampleIdentityOnlyOnLoopback`
 - `ClientCaFileWatcherTest`: `negative_fileWithPrivateKeyOrDamagedRefused`, `negative_privateKeyMessageNamesTheCaFile`
 - `IdentityFileWatcherTest`: `negative_chainFileWithPrivateKeyRefused`, `negative_watcherNeverLogsKeyMaterial`
 - `KeylogFileNoNioTest`: `negative_keylogFileWithoutNioIsRefused`
 - `KslCryptoTest`: `negative_lbKeyClosedOrMisused`, `negative_lbKeySourceArrayWiped`, `negative_malformedEcdsaSignatureVerifiesFalse`
+- `NativeWipeRuleTest`: `negative_aPlantedWipeLoopIsFound`
 - `PrivateFilesAppleTest`: `negative_plantedSymlinkFifoOrFileIsNotUsed`
 - `PrivateFilesJvmTest`: `negative_nameWithSeparatorRefused`
 - `PrivateFilesLinuxTest`: `negative_plantedSymlinkFifoOrFileIsNotUsed`
@@ -356,7 +365,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-17"></a>3.17 HTTP/3 and QPACK (RFC 9114 §10, RFC 9204 §7)
 
-<details><summary>143 controls in 45 test classes</summary>
+<details><summary>144 controls in 46 test classes</summary>
 
 - `BodyCancelTest`: `negative_aCancelledResponsePumpFailsTheBodyWithAKeptCause`
 - `CapsuleGapTest`: `negative_capsuleExactlyAtTheCeiling`
@@ -383,6 +392,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `RapidResetTest`: `negative_aStopThatEmptiesTheBudgetAsTheResponseCompletesStillClosesTheConnection`
 - `RequestFramesTest`: `negative_headersLengthAboveIntRangeIsTooLarge`
 - `RequestTest`: `negative_clientNeverSendsRequestRejected`, `negative_contentLengthWhereNoneIsAllowedIsRefused`, `negative_endlessInformationalIsExcessiveLoad`, `negative_receivedFailsWithAResetBody`, `negative_requestContentMustMatchItsContentLength`, `negative_responseContentMustMatchItsContentLength`
+- `ServerFieldCountTest`: `negative_h3HeaderSectionOverTheFieldLimitGets431`
 - `ServerH3Test`: `negative_unfinishedRequestHeadIsRejectedAtTheRequestHeadDeadline`
 - `ServerWebSocketH3Test`: `negative_capsuleRequestBreakingSection32Gets400`
 - `ServerWebTransportTest`: `negative_aClientThatStopsTheConnectStreamDoesNotEndTheSessionCleanly`, `negative_aSessionCutBeforeItsCloseFailsItsCall`, `negative_capsuleRuleBreakingSessionRequestReports400`, `negative_foreignOriginIs403`, `negative_opaqueOriginIs403`, `negative_plainRouteCannotFakeASession`
@@ -435,9 +445,9 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-20"></a>3.20 HTTP/1.1 framing and proxies (RFC 9112 §6, §11; RFC 9110 §9.3.6, §11.7.2)
 
-<details><summary>159 controls in 48 test classes</summary>
+<details><summary>164 controls in 49 test classes</summary>
 
-- `ChunkedBodyTest`: `negative_bareLfInTrailersOnlyWhereAllowed`, `negative_malformedTrailerLinesAreRejected`, `negative_obsFoldInTrailersOnlyWhereAccepted`, `negative_trailerSectionOverTheLimitIsRejected`, `negative_whitespaceBeforeTheLineEndIsRejected`
+- `ChunkedBodyTest`: `negative_bareLfInTrailersOnlyWhereAllowed`, `negative_malformedBodyIsNoTruncation`, `negative_malformedTrailerLinesAreRejected`, `negative_obsFoldInTrailersOnlyWhereAccepted`, `negative_trailerSectionOverTheLimitIsRejected`, `negative_truncatedBodyIsThePeersEnd`, `negative_whitespaceBeforeTheLineEndIsRejected`
 - `ClientConnectUdpProxyTest`: `negative_webTransportIsRefusedWhereTheConnectUdpProxyApplies`
 - `ClientH1FramingTest`: `negative_contentLengthBodyCutShortFails`, `negative_malformedTrailerLineFailsTheBody`, `negative_nonOwsWhitespaceInFramingFieldsFails`, `negative_whitespaceBeforeTheChunkLineEndFails`
 - `ClientH1Test`: `negative_aDifferingHostFieldIsNotSentAndWarnedOnce`
@@ -477,6 +487,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ServerH1ContinueMalformedBodyTest`: `negative_aMalformedBodyAfterTheEnginesContinueGets400RightAfterIt`, `negative_aMalformedBodyDecidedBeforeTheEnginesContinueGets400RightAfterIt`
 - `ServerH1FramingTest`: `negative_absoluteFormWithEmptyHostOrUserinfoIsRejected`, `negative_anEmptyConnectionFieldIsAccepted`, `negative_anEmptyConnectionFieldIsAcceptedWithBareLf`, `negative_chunkedTwiceOrNotFinalIsRejected`, `negative_connectionCloseInAListIsAnnouncedAndEndsTheConnection`, `negative_contentLengthTooLargeGets413`, `negative_http10StreamingResponseIsCloseDelimitedWithoutTransferEncoding`, `negative_invalidHostIsRejected`, `negative_malformedTrailerLineGets400`, `negative_nonOwsWhitespaceInFramingFieldsIsRejected`, `negative_responseConnectionCloseEndsThePipeline`, `negative_unimplementedTransferCodingGets501`, `negative_whitespaceBeforeTheChunkLineEndIsRejected`
 - `ServerH1MalformedBodyChunkedStopTest`: `negative_aChunkedWriterLoopEndsWhenTheMalformedBodyStopsItsHandler`
+- `ServerH1MalformedChunkTest`: `negative_aBodyTheClientCutShortGetsNo400`, `negative_aMalformedChunkGets400WhenTheHandlerIgnoresTheBody`, `negative_aMalformedChunkGets400WhenTheHandlerReadsTheBody`
 - `ServerH1ResponseFramingTest`: `negative_2xxToConnectIsAnswered501`, `negative_2xxToConnectReports501`, `negative_closeIsAddedToTheApplicationsConnectionOptions`, `negative_invalidReasonPhraseIsReplaced`, `negative_noContentForHeadAnd204And304`, `negative_noContentLengthWithTransferEncoding`, `negative_noFramingFieldsOn204And304`, `negative_unicodeSpaceInTheApplicationsConnectionIsNoOws`
 - `ServerH1UpgradeResponseTest`: `negative_anUpgradeTheRequestDidNotOfferIsA500`
 - `Socks5Test`: `negative_authReplyVersionMustBe1`, `negative_socksEmptyPasswordRejected`, `negative_socksNoAcceptableMethodFails`, `negative_socksReplyNonZeroReservedFails`, `negative_socksUnofferedMethodFails`, `negative_truncatedReplyFails`
@@ -490,12 +501,13 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ### <a id="s3-20-1"></a>3.20.1 WebSocket handshake and framing (RFC 6455 §4.1, §4.2, §5, §7.4, §8.1, §10.4; RFC 7692 §6.1)
 
-<details><summary>61 controls in 15 test classes</summary>
+<details><summary>63 controls in 16 test classes</summary>
 
 - `ClientWebSocketCloseOrderTest`: `negative_bytesAfterThePlainServersCloseAreDropped`, `negative_bytesAfterTheTlsServersCloseAreDropped`, `negative_h2BytesAfterTheServersCloseAreDropped`, `negative_h3BytesAfterTheServersCloseAreDropped`
 - `ClientWebSocketHandshakeTest`: `negative_connectionWithoutUpgradeTokenFailsTheHandshake`, `negative_frameOverTheLimitClosesWith1009`, `negative_missingAcceptFailsTheHandshake`, `negative_missingConnectionFailsTheHandshake`, `negative_missingUpgradeFailsTheHandshake`, `negative_otherUpgradeFailsTheHandshake`, `negative_subprotocolWhenNoneOfferedFailsTheHandshake`, `negative_twoAcceptsFailTheHandshake`, `negative_twoExtensionsFieldsFailTheHandshake`, `negative_twoSubprotocolsFailTheHandshake`, `negative_unicodeSpaceAroundTheAcceptFailsTheHandshake`, `negative_unicodeSpaceAroundTheSubprotocolFailsTheHandshake`, `negative_unicodeSpaceAroundUpgradeFailsTheHandshake`
 - `H2StreamOutputTest`: `negative_cancelAfterFlushAndCloseSendsNoEndStream`, `negative_cancelIsNoEndStream`
 - `H3WebSocketStreamEndTest`: `negative_aSessionCutByTheCloseWaitWithFramesQueuedIsReset`, `negative_aWriterThatEndedInsideAFrameIsReset`
+- `RequestHeadersTest`: `negative_upgradeFieldsAreTheEnginesOwn`, `negative_webSocketUpgradeHostDropsUserinfo`
 - `ServerH1UpgradeCancelTest`: `negative_aFailedUpgradeEndsWithAReset`
 - `ServerH1UpgradeResponseTest`: `negative_aWebSocketOfferOnASecondUpgradeLineIsChecked`
 - `ServerWebSocketCloseOrderTest`: `negative_h3BytesAfterTheClientsCloseAreDroppedNotBuffered`, `negative_h3FailedUpgradeAbortsWithRequestCancelled`
@@ -569,7 +581,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-23"></a>3.23 HTTP/2 and HPACK (RFC 9113 §10, RFC 7541 §7)
 
-<details><summary>96 controls in 25 test classes</summary>
+<details><summary>98 controls in 26 test classes</summary>
 
 - `ClientH2Test`: `negative_aBodyOfAnotherLengthThanItsContentLengthIsNotSentAsComplete`, `negative_aBodyOfAnotherLengthThatFailsBeforeItsHeadersAreWrittenSendsNothing`
 - `ClientH2WebSocketTest`: `negative_webSocketCookieIsNeverIndexedOnASharedConnection`
@@ -588,6 +600,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `PriorityUpdateTest`: `negative_forAPushStream`, `negative_forStreamZero`, `negative_onARequestStream`
 - `RenegotiationJvmTest`: `negative_renegotiationOnH2FailsTheInputAfterTheDataBeforeIt`
 - `RequestTest`: `negative_ownTrailersRefuseHostAndContentLength`
+- `ServerFieldCountTest`: `negative_h2ConfiguredLimitAndCookieCrumbsCountAsOne`, `negative_h2HeaderSectionOverTheFieldLimitGets431`
 - `ServerH2FloodTest`: `negative_madeYouResetSlowerThanTheSettingsTimeoutEndsCalm`, `negative_madeYouResetSpendsTheDefaultGlitchBudget`, `negative_madeYouResetSpendsTheGlitchBudget`
 - `ServerH2ResponseTest`: `negative_aCancelledCallIsResetWithCancel`, `negative_bytesNotMatchingTheirLengthSendNoData`
 - `ServerTls12JdkClientTest`: `negative_renegotiationOnH2EndsWithGoaway`

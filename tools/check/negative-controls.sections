@@ -7,6 +7,7 @@
 3.20 negative_aBodyCancelledWithAJobsCancellationKeepsTheCause
 3.23 negative_aBodyOfAnotherLengthThanItsContentLengthIsNotSentAsComplete
 3.23 negative_aBodyOfAnotherLengthThatFailsBeforeItsHeadersAreWrittenSendsNothing
+3.20 negative_aBodyTheClientCutShortGetsNo400
 3.20 negative_aBodyWhoseCallWasCancelledBeforeItsParserRanFails
 3.20 negative_aByteArrayBodyOfAnotherLengthThanItsContentLengthFailsTheCall
 3.6 negative_aCancelWithoutACauseIsNoCleanEnd
@@ -86,6 +87,7 @@
 3.5 negative_aFallbackOnAnotherLocalAddressNeverTakesTheCurrentId
 3.5 negative_aFallbackTakesAValidatedPathThatCanSendThere
 3.2 negative_aFloodDuringABlackoutLeavesTheOtherGroupItsShare
+3.2 negative_aFloodOfRefusalsIsBoundedPerSecond
 3.17 negative_aFlowControlCloseLeavesNoReaderOfTheSessionInTheDrainers
 3.20 negative_aFlushPastTheLengthHandsNothingOn
 3.20.1 negative_aFrameCutInsideItsTailIsNotAtAFrameBoundary
@@ -115,6 +117,7 @@
 3.2 negative_aLongHeaderOtherThanInitialStartsNoServerConnection
 3.20 negative_aLongQuotedStringAndManyParametersDoNotOverflow
 3.22 negative_aLongerFieldSectionDeadlineIsCutToTheRequestHeadDeadline
+3.6 negative_aLongerThanMinimalOuterLengthIsRefused
 3.20 negative_aLowerCaseContentLengthIsSentOnce
 3.20 negative_aLowerCaseContentLengthNeverComesWithTransferEncoding
 3.10 negative_aMalformedAlpnExtensionIsDecodeErrorWithOrWithoutTheFallback
@@ -125,6 +128,8 @@
 3.20 negative_aMalformedBodyInTheWritersFirstByteWindowGetsNo400
 3.20 negative_aMalformedBodyUnderAQueuedResponseGetsNo400AfterItsBytes
 3.20 negative_aMalformedBodyUnderAStartedResponseCutsItWithoutA400
+3.20 negative_aMalformedChunkGets400WhenTheHandlerIgnoresTheBody
+3.20 negative_aMalformedChunkGets400WhenTheHandlerReadsTheBody
 3.20 negative_aMalformedRequestBehindAFullQueueGets400
 3.23 negative_aMalformedResponseIsResetBeforeItsFailureWakesAnyone
 3.20 negative_aMappedHostMeetsItsIpv4Entries
@@ -154,6 +159,7 @@
 3.4 negative_aPeerIdIsMatchedByValueForItsResetToken
 3.17 negative_aPeerThatIgnoresOurStopSendingStillGivesTheSlotBack
 3.23 negative_aPeerThatStaysOrFloodsAfterARenegotiationOnH2DoesNotHoldTheClose
+3.7 negative_aPlantedWipeLoopIsFound
 3.6 negative_aPlatformVerifierThatThrowsIsARefusal
 3.5 negative_aPostponedValidationRunsWhenThePathIsActiveAgain
 3.5 negative_aProbeDoesNotEvictAValidationStillHeardFrom
@@ -279,6 +285,7 @@
 3.18 negative_aTls12ClientWithoutAlpnIsRefusedForANameWithoutHttp11
 3.31 negative_aTls12ConnectionNeverCarriesAnEchHost
 3.20 negative_aTlsTruncationCancelsAnUnansweredHandler
+3.3 negative_aTokenOfOneLoopExpiresAtTheSameEdgeOnAnother
 3.2 negative_aTokenSpentAfterARefusedHeldPacketIsCaught
 3.2 negative_aTokenSpentInsideTheGateOnARefusalIsCaught
 3.6 negative_aTunnelCarriesTheOriginsPinsAndTheProxyHopItsOwn
@@ -363,6 +370,7 @@
 3.9 negative_anOverrideWithKeySharesEndsTheHandshake
 3.22 negative_anOversizedHeadBehindAFullQueueGets431
 3.1 negative_anUndersizedChallengesAnswerStartsASecondValidation
+3.2 negative_anUnknownVersionIsNotReported
 3.2 negative_anUnreadStreamHoldsNothingPastItsCredit
 3.17 negative_anUnstartedStreamBelowTheGoAwayIdIsRejectedAtTheHeaderDeadline
 3.21 negative_anUnwrittenCloseIsBoundedByTheCloseWait
@@ -375,6 +383,7 @@
 3.20 negative_anUploadCutByItsCallFailsTheConnectionsOutput
 3.2 negative_answersNeverEvictTheBaseConfigurationsContexts
 3.2 negative_appendingIsAmortizedConstantWork
+3.6 negative_applicationVerifierIsNotAskedAboutBytesAfterACertificate
 3.10 negative_arrayBoundsChecked
 3.6a negative_attr_crl
 3.20 negative_authReplyVersionMustBe1
@@ -420,6 +429,8 @@
 3.9 negative_cbcSha1AndStaticRsaOnlyClientsRefused
 3.15 negative_ccmRejectedInQuic
 3.30 negative_certcomp_peer_without_it_gets_plain_certificates
+3.6 negative_certificateWithBytesAfterItFailsOnItsFields
+3.6 negative_chainEntryTrailingBytes
 3.7 negative_chainFileWithPrivateKeyRefused
 3.6 negative_chainTooLongIsUnknownIssuerWithItsAlert
 3.10 negative_changedCodeAfterResetStreamAtIsStreamStateError
@@ -560,7 +571,10 @@
 3.9 negative_defaultConnectorRefusesTls12WithProtocolVersion
 3.14 negative_delayedPacketOnTheOriginalAddressAfterTheMoveSendsNothingThere
 3.6a negative_delta_crl
+3.6 negative_derInputWithTrailingBytesIsRefused
 3.10 negative_derLengthPastIntMaxIsMalformed
+3.6 negative_der_input_long_max
+3.6 negative_der_input_trailing_bytes
 3.26 negative_directoryWritableByOthersRefused
 3.5 negative_disableActiveMigrationIsRespected
 3.6 negative_discardAfterTheFailureThrows
@@ -683,7 +697,9 @@
 3.20.1 negative_h2BytesAfterTheServersCloseAreDropped
 3.23.2 negative_h2CoalescedRequestGets421AndConnectionStaysUsable
 3.6 negative_h2CoalescesOnlyHostsWithEqualPins
+3.23 negative_h2ConfiguredLimitAndCookieCrumbsCountAsOne
 3.20.1 negative_h2FailedUpgradeResetsWithCancel
+3.23 negative_h2HeaderSectionOverTheFieldLimitGets431
 3.23.2 negative_h2HttpSchemeOnTlsConnectionIsChecked
 3.23.2 negative_h2RequestForAnotherSniPolicyGets421
 3.20.1 negative_h3BytesAfterTheClientsCloseAreDroppedNotBuffered
@@ -692,6 +708,7 @@
 3.23.2 negative_h3CoalescedRequestGets421AndConnectionStaysUsable
 3.6 negative_h3CoalescesOnlyHostsWithEqualPins
 3.20.1 negative_h3FailedUpgradeAbortsWithRequestCancelled
+3.17 negative_h3HeaderSectionOverTheFieldLimitGets431
 3.18 negative_h3IsNeverSelectedOverTcp
 3.18 negative_h3OnlyRefusesHttpUrls
 3.23.2 negative_h3RequestForAnotherSniPolicyGets421
@@ -750,6 +767,7 @@
 3.25 negative_ipv6HintNotMultipleOf16IsMalformed
 3.20 negative_isIpLiteralTakesTheOneParser
 3.6 negative_jdkRefusalOfAWeakChainIsBadCertificate
+3.6 negative_jdkVerifierRefusesBytesAfterACertificate
 3.1 negative_keepingAnAddressValidatedElsewhereLiftsTheAmplificationLimit
 3.2 negative_keepsNoMoreThanItsBoundAndForgetsTheOldestFirst
 3.20.1 negative_keyNotSixteenBytesGets400
@@ -789,6 +807,7 @@
 3.23 negative_madeYouResetSpendsTheGlitchBudget
 3.25 negative_malformedAnswersAreRefused
 3.17 negative_malformedAvailableProtocolsAreIgnoredAsAWhole
+3.20 negative_malformedBodyIsNoTruncation
 3.17 negative_malformedCapsuleStopsThePeersSending
 3.7 negative_malformedEcdsaSignatureVerifiesFalse
 3.17 negative_malformedFlowControlCapsule
@@ -872,6 +891,7 @@
 3.20 negative_noFramingFieldsOn204And304
 3.5 negative_noHandshakeMoveAfterTheHandshake
 3.25 negative_noHttpsRecordLookupForALocalhostName
+3.2 negative_noListenerKeepsNothing
 3.20.1 negative_noPongAfterThePeersClose
 3.25 negative_noRecordsThroughACnameLastNoLongerThanTheCname
 3.8 negative_noReplayGetsThroughAGrowth
@@ -941,6 +961,7 @@
 3.16 negative_packetTooBigQuoteValidation
 3.16 negative_packetTooBigSettlesOnlyALargerProbe
 3.10 negative_packetsBehindTheClosingPacketAreNotProcessed
+3.6 negative_parsePemRejectsBytesAfterTheCertificate
 3.6 negative_partialWildcardMatchesNothing
 3.5 negative_pathInfoToStringHasNoConnectionId
 3.5 negative_pathResponsesStayWithTheirPath
@@ -983,6 +1004,7 @@
 3.6 negative_platformPathWithGenericAlertsSendsHandshakeFailure
 3.6 negative_platformRefusesAWeakIntermediateOnItsPath
 3.6 negative_platformRejectsTheTestCaAsUnknownIssuer
+3.6 negative_platformTrustRefusesBytesAfterACertificate
 3.25 negative_portLength3IsMalformed
 3.2 negative_preferredAddressCidIsAdoptedOnceWithinTheLimit
 3.10 negative_preferredAddressFromZeroLengthCidServer
@@ -1250,6 +1272,7 @@
 3.5 negative_theIdTheClientUsedOnANewPathIsNoted
 3.20 negative_theIdleWatchIsTheOnlyReaderOfAnIdleConnectionsInput
 3.20 negative_theLoopbackRuleTakesTheResolutionsLocalhostNames
+3.3 negative_theLoopsOfAGroupShareOneClockOrigin
 3.5 negative_theMirrorEndsWithTheClientsHandshakeKeys
 3.5 negative_theMoveToThePreferredAddressNeverTakesTheIdUsedTowardTheOriginalOne
 3.5 negative_theOldPathKeepsItsIdForADeferredRevalidation
@@ -1293,6 +1316,7 @@
 3.6a negative_trailing_byte
 3.20 negative_transferEncodingFaultsAreTheOnesChecked
 3.6a negative_truncated
+3.20 negative_truncatedBodyIsThePeersEnd
 3.25 negative_truncatedMessagesFail
 3.10 negative_truncatedNewConnectionIdIsFrameEncodingError
 3.25 negative_truncatedRdataIsMalformed
@@ -1354,6 +1378,7 @@
 3.6 negative_untrustedServerFails
 3.6 negative_untrustedServerIsRefused
 3.6a negative_unused_status_4
+3.20.1 negative_upgradeFieldsAreTheEnginesOwn
 3.20 negative_upgradeOffersFollowTheListRules
 3.20 negative_upgradeResponsesFollowSection7_8
 3.6a negative_userca_crl
@@ -1370,6 +1395,7 @@
 3.6a negative_weak_responder
 3.23 negative_webSocketCookieIsNeverIndexedOnASharedConnection
 3.20.2 negative_webSocketExtensionNamesTrimOwsOnly
+3.20.1 negative_webSocketUpgradeHostDropsUserinfo
 3.8 negative_webTransportFlowControlLoweredAfter0RttIsSettingsError
 3.17 negative_webTransportHeadsThatNeverCompleteAreRejected
 3.20 negative_webTransportIsRefusedWhereTheConnectUdpProxyApplies
