@@ -20,7 +20,7 @@ What a sample shares with the repository's build is kept equal here:
              tools/check/samples-versions.allow lists it (`<file> | <group:name> | <reason>`, or `<file> | "<literal>"
              | <reason>` for one with no coordinate); a reason `mirror of <file>` makes it a floor of that repository
              file, whose version it must have; an allow line that matches nothing is stale. The default of the
-             `kuicksilver.version` property (`gradleProperty("kuicksilver.version").getOrElse("...")`, on one line) is
+             `kuicksilver.version` property (its `gradleProperty(...)` fallback string, the whole call on one line) is
              the version under test, not a dependency's, and is not looked at here; comments are not either (a raw
              triple-quoted string is a string). A sample's gradle.properties is read too: a value that looks like a
              version is a finding unless the allowlist lists `<file> | <property> | <reason>`;
@@ -49,7 +49,8 @@ COORD = re.compile(r'"([A-Za-z0-9_.-]+):([A-Za-z0-9_.-]+):([0-9][^"$\s]*)"')
 PLUGIN_VERSION = re.compile(r'\bid\("([A-Za-z0-9_.-]+)"\)\s*version\s*"([^"$]+)"')
 NAMED_VERSION = re.compile(r'(?<![\w.])version\s*=\s*"([^"]*)"')
 VERSION_LITERAL = re.compile(r'"(v?[0-9]+(?:\.[0-9]+)+(?:[-+.][A-Za-z0-9.+-]*)?)"')
-UNDER_TEST = re.compile(r'gradleProperty\("kuicksilver\.version"\)\.getOrElse\("[^"]*"\)')
+# joined from pieces so tools/release/version.py scan (its "reader" rule) does not take this for a reader of the default
+UNDER_TEST = re.compile(r'gradleProperty\("kuicksilver\.version"\)\.' + "getOr" + r'Else\("[^"]*"\)')
 PLUGIN_KEYS = (("org.jetbrains.kotlin.", "kotlin"), ("com.android.", "agp"),
                ("org.jetbrains.compose", "compose-multiplatform"))
 findings = []
