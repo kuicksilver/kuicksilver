@@ -39,12 +39,17 @@ jobs:
     outputs:
       build-run: ${{ steps.build.outputs.run }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:   # the version grammar only (tools/release/version.py)
+          sparse-checkout: tools/release/version.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - name: 'release: version and branch'
         env:
           VERSION: ${{ inputs.version }}
           REF: ${{ github.ref }}
         run: |
-          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)[1-9][0-9]*)?$ ]] || { echo "::error::version '$VERSION' is not X.Y.Z[-alpha|beta|rcN]"; exit 1; }
+          python3 -I tools/release/version.py check release "$VERSION" || { echo "::error::version '$VERSION' is not X.Y.Z[-alpha|beta|rcN]"; exit 1; }
           [ "$REF" = refs/heads/main ] || { echo "::error::releases are cut from main, not $REF"; exit 1; }
       - name: 'release: green build.yml for this commit'
         id: build

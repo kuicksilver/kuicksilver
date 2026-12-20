@@ -9,7 +9,7 @@ tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 fails=0
 tree() {   # <X.Y.Z-SNAPSHOT>: a stub checkout of that line
   rm -rf "$tmp/tree"; mkdir -p "$tmp/tree/tools/ci" "$tmp/tree/build-logic/src/main/kotlin"
-  cp "$here/interop-image-gate.sh" "$tmp/tree/tools/ci/"
+  mkdir -p "$tmp/tree/tools/release"; cp "$here/interop-image-gate.sh" "$tmp/tree/tools/ci/"; cp "$here/../release/version.py" "$tmp/tree/tools/release/"
   printf 'version = providers.gradleProperty("kuicksilver.version").getOrElse("%s")\n' "$1" > "$tmp/tree/build-logic/src/main/kotlin/kuicksilver.kmp.gradle.kts"
 }
 registry() {   # <jvm tags> <native tags> (space-separated; "-" for no package)
@@ -36,6 +36,7 @@ check "prerelease from its tag, no :latest"                  0 '^latest=false$' 
 check "negative: a dotted prerelease (rc.2) is not the form"    1 'is not X.Y.Z' -- 0.2.1-rc.2 refs/tags/v0.2.1-rc.2 false
 check "negative: a leading zero (rc01) is not the form"         1 'is not X.Y.Z' -- 0.2.1-rc01 refs/tags/v0.2.1-rc01 false
 check "not a version"                                        1 'is not X.Y.Z' -- 0.2 refs/tags/v0.2 false
+check "negative: a leading zero in X.Y.Z (0.02.1)"             1 'is not X.Y.Z' -- 0.02.1 refs/tags/v0.02.1 false
 check "force is true or false"                               2 'force must be' -- 0.2.1 refs/tags/v0.2.1 yes
 registry "0.2.0 0.2.1 latest" "0.2.0 latest"
 check "the version is published (JVM image): refused"        1 'kuicksilver-interop:0.2.1 exists already' -- 0.2.1 refs/tags/v0.2.1 false

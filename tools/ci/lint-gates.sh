@@ -38,6 +38,8 @@ for t in ar-diff llvm-tool android-keep-rules aar-kotlin-module doc-refs code-re
 done
 # the planted-bug controls' anchors still match the code (the full runs are fuzz.yml's weekly reproducers job)
 checks+=(
+  "gates|version|python3 -I tools/release/version.py scan"
+  "negatives|version-test|bash tools/release/version-test.sh"
   "gates|planted-anchors|bash tools/fuzz/planted-check.sh --anchors"
   "gates|h3-planted-anchors|bash tools/fuzz/h3-planted-check.sh --anchors"
   "negatives|planted-check-test|bash tools/fuzz/planted-check-test.sh"

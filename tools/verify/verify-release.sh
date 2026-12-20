@@ -80,7 +80,7 @@ while [ $# -gt 0 ]; do case "$1" in
   *) [ -z "$version" ] || { echo "one version only" >&2; exit 2; }; version="$1" ;;
 esac; shift; done
 [ -n "$version" ] || { echo "usage: $0 <version> [--offline <dir>] [--no-rebuild] [--rebuilt <dir>] (see --help)" >&2; exit 2; }
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$ ]] || { echo "not a version: $version" >&2; exit 2; }
+python3 -I "$root/tools/release/version.py" check release "$version" 2>/dev/null || { echo "not a version: $version (X.Y.Z[-alphaN|betaN|rcN], tools/release/version.py)" >&2; exit 2; }
 if [ -n "${KSL_VERIFY_XCF_CERT:-}" ]; then
   xcf_cert="$KSL_VERIFY_XCF_CERT"; echo "WARNING: KSL_VERIFY_XCF_CERT is set: the xcframework's certificate is checked against $xcf_cert (tests only)"
 fi

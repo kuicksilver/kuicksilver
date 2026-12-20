@@ -14,9 +14,9 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 r="$tmp/repo"; rc=0
 k="kuicksilver-x/src/commonTest/kotlin/x"; m="kuicksilver-x/src/commonMain/kotlin/x"
-mkdir -p "$r/tools/check" "$r/tools/docs" "$r/docs/spec/rfc" "$r/$k" "$r/$m"
+mkdir -p "$r/tools/check" "$r/tools/docs" "$r/tools/release" "$r/docs/spec/rfc" "$r/$k" "$r/$m"
 cp "$here/rfc-blocks.py" "$here/rfc-tests.py" "$here/kotlin_scan.py" "$r/tools/check/"
-cp "$here/../docs/rfc_blocks.py" "$r/tools/docs/"
+cp "$here/../docs/rfc_blocks.py" "$r/tools/docs/"; cp "$here/../release/version.py" "$r/tools/release/"
 git -C "$r" init -q
 printf 'package x\n\nclass ATest {\n    @Test fun alpha() {}\n    @Test fun negative_beta() {}\n}\n' > "$r/$k/ATest.kt"
 printf 'package x\n\n/** Codec: see encode, which a later release adds. */\nclass Codec {\n    fun decode() { val n = "x".length }\n}\n' > "$r/$m/Codec.kt"
@@ -86,7 +86,7 @@ expect 0 "level none: a statement of the RFC without a BCP 14 keyword" "0 findin
 grep -q '"level": "none"' "$r/docs/spec/rfc-compliance.json" && echo "ok: level none in the JSON" || { echo "FAIL: level none in the JSON"; rc=1; }
 note ✅ "$(good | sed 's/^level: MUST$/level: MUSTN/')"; regen
 expect 1 "negative: a level outside the set" "level 'MUSTN' is none of"
-mkdir -p "$r/build-logic/src/main/kotlin"; printf 'version = providers.gradleProperty("v").getOrElse("0.3.0-SNAPSHOT")\n' > "$r/build-logic/src/main/kotlin/kuicksilver.kmp.gradle.kts"
+mkdir -p "$r/build-logic/src/main/kotlin"; printf 'version = providers.gradleProperty("kuicksilver.version").getOrElse("0.3.0-SNAPSHOT")\n' > "$r/build-logic/src/main/kotlin/kuicksilver.kmp.gradle.kts"
 note ✅ "$(block done 9.9.9 "$m/Codec.kt" ATest.alpha none)"; regen
 expect 1 "negative: a since after the version being built" "since 9.9.9 is after the version being built (0.3.0"
 f="$r/build-logic/src/main/kotlin/kuicksilver.kmp.gradle.kts"; cp "$f" "$tmp/plugin.kts"

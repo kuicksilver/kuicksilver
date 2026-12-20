@@ -128,6 +128,15 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Release tooling: one version grammar and one version source. The development site of each main build (build.yml),
+  the local gate's site step and `tools/check/consumer-smoke.sh` named `0.3.0-SNAPSHOT` by hand, so after main moved to
+  the next line they would have built and looked for the old version; they now read the build's default through
+  `tools/release/version.py default` (`tools/docs/version-at.sh`). The version form was checked in about ten places
+  with two grammars: `local-release.sh`, `release.yml`, `pages.yml`, `interop-image-gate.sh`, the Swift package
+  scripts, `xcframework.sh` and `github-repository.py` took a leading zero (`01.4.0`), which the site then refused,
+  and `verify-release.sh` took any suffix. All of them now take the form from `tools/release/version.py` (X.Y.Z,
+  -alphaN/-betaN/-rcN with N from 1, -SNAPSHOT; no leading zero), and the lint gates refuse a copy of it
+  (`version.py scan`, negative controls in `tools/release/version-test.sh`).
 - Ktor client, proxies: a CONNECT-UDP proxy or an `https://` proxy that refuses the client's certificate
   (`certificate_required`, or an alert about the certificate the client sent) after the client's side of the TLS 1.3
   handshake completed now fails the call with `ProxyTlsException` around that alert, as a refusal in the handshake does.

@@ -12,7 +12,7 @@
 # them all. Every relative link of the guide and landing pages is checked at the end, and the
 # API reference against the ratchet in tools/docs/api-baseline.properties (tools/docs/site.py check).
 #   Usage: bash tools/docs/site.sh <version> <outdir> [--dev <commit sha> <commit date>]
-#          e.g. bash tools/docs/site.sh 0.3.0-SNAPSHOT build/site
+#          e.g. bash tools/docs/site.sh "$(bash tools/docs/version-at.sh)" build/site
 # Source links of the API and repository links of the guide point at the tag v<version>, at main for a -SNAPSHOT.
 # --dev builds the development snapshot of that commit instead: <outdir>/dev/ (not <outdir>/<version>/), a banner
 # "development snapshot of <sha>, not a release" on every page, links at the commit (build.yml's apple job builds it on
@@ -32,8 +32,8 @@ if [ $# -eq 5 ]; then
   dev_sha="$4"; dev_date="$5"
   [[ "$dev_sha" =~ ^[0-9a-f]{40}$ ]] || { echo "site.sh: --dev '$dev_sha' is not a full commit SHA" >&2; exit 2; }
 fi
-[[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((alpha|beta|rc)[1-9][0-9]*|SNAPSHOT))?$ ]] \
-  || { echo "site.sh: '$version' is not X.Y.Z[-alphaN|-betaN|-rcN|-SNAPSHOT]" >&2; exit 2; }
+python3 -I "$(dirname "$0")/../release/version.py" check any "$version" 2>/dev/null \
+  || { echo "site.sh: '$version' is not X.Y.Z[-alphaN|-betaN|-rcN|-SNAPSHOT] (tools/release/version.py)" >&2; exit 2; }
 mkdir -p "$out"; out="$(cd "$out" && pwd)"
 cd "$(dirname "$0")/../.."
 py="${DOCS_PYTHON:-$HOME/.kuicksilver-tools/markdown-it/bin/python}"

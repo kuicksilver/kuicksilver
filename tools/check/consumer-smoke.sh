@@ -51,7 +51,7 @@ if [ "${1:-}" = --central ]; then
   exit 0
 fi
 android=false; [ "${1:-}" = --android ] && { android=true; shift; }
-version="${1:-0.3.0-SNAPSHOT}"
+version="${1:-$(bash "$root/tools/docs/version-at.sh")}"   # the build's default (tools/release/version.py)
 repo="${KSL_MAVEN_REPO:-$HOME/.m2/repository}"
 for m in "${modules[@]}" kuicksilver-bom; do
   d="$repo/io/kuicksilver/$m/$version"

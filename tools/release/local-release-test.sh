@@ -47,7 +47,7 @@ new_repo() { # <dir>: a repository with what the script reads before the gate, a
   cp "$root/tools/check/llvm-tool.sh" tools/check/
   cp "$root/tools/clean-build-env.sh" tools/
   cp "$root/kuicksilver-native/src/c/ksl.h" kuicksilver-native/src/c/; cp "$root/gradle/openssl.toml" gradle/
-  mkdir -p tools/release/swift-package licenses; cp "$root/tools/release/swift-package.sh" tools/release/
+  mkdir -p tools/release/swift-package licenses; cp "$root/tools/release/swift-package.sh" "$root/tools/release/version.py" tools/release/
   cp "$root"/tools/release/swift-package/*.in tools/release/swift-package/; cp "$root/LICENSE" "$root/NOTICE" .
   cp "$root"/licenses/LICENSE.openssl.txt "$root"/licenses/LICENSE.zlib.txt "$root"/licenses/LICENSE.brotli.txt licenses/
   awk -v m="$marker" '$0 ~ m {print "echo \"STOPPED-BEFORE-GATE push_branch=$push_branch problems=$problems\"; exit 0"} {print}' \
@@ -65,7 +65,6 @@ tree_version() { # <X.Y.Z of every -SNAPSHOT fallback> <version the README, docs
     [ "$f" = "${3:-}" ] && continue
     mkdir -p "$(dirname "$f")"; printf 'version = providers.gradleProperty("kuicksilver.version").getOrElse("%s")\n' "$s" > "$f"
   done
-  printf 'version="${1:-%s}"\n' "$s" > tools/check/consumer-smoke.sh
   mkdir -p docs/guide
   printf '> The API can change between any two 0.x releases, and %s is on Maven Central.\n\n    implementation("io.kuicksilver:kuicksilver-ktor-client:%s")\n' "$p" "$p" > README.md
   printf '    implementation(platform("io.kuicksilver:kuicksilver-bom:%s"))\n.package(url: "https://github.com/kuicksilver/kuicksilver-swift", .upToNextMinor(from: "%s")),\n' "$p" "$p" > docs/install.md
@@ -123,6 +122,9 @@ t "release/0.2.x, 0.2.1"                                 ok:push_branch=release/
 t "release/0.2.x, 0.2.2 without the version bump"        "refuse:0.2.1-SNAPSHOT"        release/0.2.x 0.2.2
 t "release/0.2.x, 0.2.2-rc1 without the version bump"    "refuse:0.2.1-SNAPSHOT"        release/0.2.x 0.2.2-rc1 --central-prerelease
 t "release/0.4.x, 0.4.0-rc1 (coordinates not checked)"   ok:push_branch=release/0.4.x   release/0.4.x 0.4.0-rc1 --central-prerelease
+# the one version grammar (tools/release/version.py): no leading zero, the one prerelease form
+t "negative_versionLeadingZero"                          "refuse:is not X.Y.Z"          main 0.03.0
+t "negative_versionPrereleaseForm"                       "refuse:is not X.Y.Z"          main 0.3.0-rc.1 --central-prerelease
 # the environment that would change a native build is unset before anything else (tools/clean-build-env.sh). It reaches
 # local-release.sh only (T_ENV), never t's git: with an SDKROOT that does not exist, macOS's /usr/bin tool shims (git among
 # them) ask xcodebuild for that SDK, fail, and open the "install the command line developer tools" dialog
@@ -284,6 +286,7 @@ fi
 sp "swift package: all-zero checksum" refuse "not the SHA-256" finish 0.3.2 0000000000000000000000000000000000000000000000000000000000000000 && sp_pass "swift package: all-zero checksum"
 sp "swift package: short checksum" refuse "not the SHA-256" finish 0.3.2 c9e7447 && sp_pass "swift package: short checksum"
 sp "swift package: malformed version" refuse "is not X.Y.Z" finish v0.3.2 "$S1" && sp_pass "swift package: malformed version"
+sp "swift package: leading zero" refuse "is not X.Y.Z" finish 0.3.02 "$S1" && sp_pass "swift package: leading zero"
 SP_REPO="$tmp/no-such.git" sp "swift package: repository unreachable" refuse "cannot clone" prepare 0.3.2 && sp_pass "swift package: repository unreachable"
 L="dry run: repository unreachable (a new one)"
 if SP_REPO="$tmp/no-such.git" sp "$L" ok "WARN.*cannot clone" finish 0.3.2 "$S1" --dry-run; then
@@ -820,7 +823,7 @@ for f in build-logic/src/main/kotlin/kuicksilver.kmp.gradle.kts build-logic/src/
     kuicksilver-bom/build.gradle.kts samples/realtime-telemetry/build.gradle.kts samples/ios/shared/build.gradle.kts \
     samples/ios/kuicksilver-swift/build.gradle.kts samples/compose-demo/build.gradle.kts samples/kq-cli/build.gradle.kts \
     samples/http3-server/build.gradle.kts samples/webtransport-chat/build.gradle.kts \
-    tools/check/consumer-smoke.sh README.md docs/install.md docs/guide/ios.md docs/guide/quickstart.md; do
+    README.md docs/install.md docs/guide/ios.md docs/guide/quickstart.md; do
   mkdir -p "$(dirname "$f")"; cp "$root/$f" "$f" || { echo "FAIL: $f is gone from the repository"; exit 2; }
 done
 line=$(sed -n 's/.*getOrElse("\([0-9]*\.[0-9]*\.[0-9]*\)-SNAPSHOT").*/\1/p' build-logic/src/main/kotlin/kuicksilver.kmp.gradle.kts)

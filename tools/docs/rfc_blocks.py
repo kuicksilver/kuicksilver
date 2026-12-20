@@ -227,16 +227,23 @@ def aggregate(blocks):
     return mark, since
 
 
-PROJECT_VERSION = "build-logic/src/main/kotlin/kuicksilver.kmp.gradle.kts"   # its getOrElse("X.Y.Z-SNAPSHOT") default
+PROJECT_VERSION = "build-logic/src/main/kotlin/kuicksilver.kmp.gradle.kts"   # its X.Y.Z-SNAPSHOT default (tools/release/version.py)
 
 
 def project_version(root):
-    """(X, Y, Z) of the version the build makes (the convention plugin's default), None where it cannot be read."""
+    """(X, Y, Z) of the version the build makes (the convention plugin's default, read by tools/release/version.py), None
+    where it cannot be read."""
+    import importlib.util
+    sys.dont_write_bytecode = True
+    spec = importlib.util.spec_from_file_location(
+        "ksl_version", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "release", "version.py"))
+    version = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(version)
     try:
-        m = re.search(r'getOrElse\("(\d+)\.(\d+)\.(\d+)', open(os.path.join(root, PROJECT_VERSION), encoding="utf-8").read())
-    except OSError:
+        v = version.default(root=root)
+    except (OSError, ValueError):
         return None
-    return tuple(int(x) for x in m.groups()) if m else None
+    return tuple(int(x) for x in version.VERSION.match(v).group(1, 2, 3))
 
 
 def validate(note, current=None):

@@ -35,10 +35,13 @@
 # `#root`, `#allow`, `#field-experimental`, `#mapped`, `#unmapped` lines described in the spec file.
 set -euo pipefail
 root="$(cd "${1:-$(dirname "$0")/../..}" && pwd)"
-exec python3 - "$root" <<'PY'
-import glob, os, re, subprocess, sys
+exec python3 - "$root" "$(cd "$(dirname "$0")/../release" && pwd)/version.py" <<'PY'
+import glob, importlib.util, os, re, subprocess, sys
 
 root = sys.argv[1]
+sys.dont_write_bytecode = True
+_spec = importlib.util.spec_from_file_location("ksl_version", sys.argv[2])   # the one version grammar
+ver = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(ver)
 spec_path = os.path.join(root, "tools", "check", "config-table.spec")
 doc_rel = os.environ.get("CONFIG_TABLE_DOC", "docs/guide/configuration.md")
 doc_path = os.path.join(root, doc_rel)
@@ -404,8 +407,8 @@ def git(*args):
         return subprocess.run(["git", "-C", root, *args], capture_output=True, text=True, check=True).stdout
     except Exception:
         return None
-def vkey(v): return tuple(int(x) for x in v.split("."))
-TAGS = sorted((t for t in (git("tag", "-l", "v[0-9]*") or "").split() if re.fullmatch(r"v\d+\.\d+\.\d+", t)), key=lambda t: vkey(t[1:]))
+vkey = ver.version_key
+TAGS = sorted((t for t in (git("tag", "-l", "v[0-9]*") or "").split() if ver.ok(t[1:], "final")), key=lambda t: vkey(t[1:]))
 _tag_cache = {}
 def first_tag(path, scope, name, kind):
     """The version of the first tag whose class `scope` has the option, or "unreleased"."""
@@ -512,7 +515,7 @@ def check_renamed(section, src_rel, spec_where):
             fail(f"{src_rel}:{line}", f"renamed key `{k}` -> `{v}` has no row in section `{section}` of {doc_rel}")
 
 # ---------------------------------------------------------------- run
-VERSION = re.compile(r"^\d+\.\d+\.\d+$")
+VERSION = ver.FINAL   # a Since is a final version (tools/release/version.py)
 total = 0
 specs, roots, allowed, field_exp, mapped, unmapped, first_screens = [], {}, {}, {}, {}, {}, []
 for spec_no, spec in enumerate(open(spec_path, encoding="utf-8").read().split("\n"), 1):

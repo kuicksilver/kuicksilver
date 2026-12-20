@@ -21,14 +21,27 @@ import argparse
 import datetime
 import hashlib
 import os
-import re
 import sys
 import zipfile
+
+
+def _release_version():
+    """tools/release/version.py: the one version grammar of the release tools, the workflows and the site."""
+    if "ksl_version" not in sys.modules:
+        import importlib.util
+        sys.dont_write_bytecode = True
+        spec = importlib.util.spec_from_file_location(
+            "ksl_version", os.path.join(os.path.dirname(os.path.abspath(__file__)), "version.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        sys.modules["ksl_version"] = mod
+    return sys.modules["ksl_version"]
+
 
 GROUP = "io.kuicksilver"
 REPO = "https://github.com/kuicksilver/kuicksilver"
 KEY = "22C1F2E4FCE94B28EB2C7DB0492ABD95C8D0EC68"
-PRERELEASE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+-(alpha|beta|rc)[1-9][0-9]*$")
+PRERELEASE = _release_version().PRERELEASE   # the one version grammar, tools/release/version.py
 CHECKSUMS = ("md5", "sha1", "sha256", "sha512")
 
 

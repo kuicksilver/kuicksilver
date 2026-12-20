@@ -771,7 +771,7 @@ jobs:
           # built as the development snapshot of this commit (links at the commit, the snapshot banner): a push run on main
           # uploads it below as site-dev, which pages.yml publishes as /dev/
           DOCS_PYTHON="$RUNNER_TEMP/docs-venv/bin/python" GRADLE_ARGS="--stacktrace" \
-            bash tools/docs/site.sh 0.3.0-SNAPSHOT "$RUNNER_TEMP/site" --dev "$GITHUB_SHA" "$(git log -1 --format=%cI HEAD)"
+            bash tools/docs/site.sh "$(bash tools/docs/version-at.sh)" "$RUNNER_TEMP/site" --dev "$GITHUB_SHA" "$(git log -1 --format=%cI HEAD)"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with: { name: site-dev, path: '${{ runner.temp }}/site/dev', if-no-files-found: error, retention-days: 7 }
@@ -943,9 +943,7 @@ jobs:
         # with the flags of tools/release/xcframework.sh (-Pkuicksilver.version, no build cache), so the size is that of the
         # asset a release ships: the version is the release this commit prepares, the build's default without -SNAPSHOT
         run: |
-          version=$(sed -n 's/^version = providers.gradleProperty("kuicksilver.version").getOrElse("\([^"]*\)")$/\1/p' build-logic/src/main/kotlin/kuicksilver.kmp.gradle.kts)
-          version=${version%-SNAPSHOT}
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || { echo "::error::no default version in build-logic/src/main/kotlin/kuicksilver.kmp.gradle.kts"; exit 1; }
+          version=$(python3 -I tools/release/version.py base) || { echo "::error::no default version in build-logic/src/main/kotlin/kuicksilver.kmp.gradle.kts"; exit 1; }
           $G -p samples/ios --no-build-cache -Pkuicksilver.version="$version" -Pkuicksilver.openssl.prebuilt=true \
             :kuicksilver-swift:zipKuicksilverXCFramework
       - name: 'verify: results for the documentation site (tools/docs/verify.py)'
@@ -1400,8 +1398,9 @@ jobs:
       - name: 'publish: mavenLocal'
         run: $G --max-workers=2 -Pkuicksilver.sign=false -x :kuicksilver-native:buildJniHost publishToMavenLocal
       - name: 'bom: constrains every published artifact, and only those'
-        # the version the build publishes without -Pkuicksilver.version: the BOM's own fallback
-        run: python3 -I tools/check/bom-coverage.py "$HOME/.m2/repository/io/kuicksilver" "$(sed -n 's/^version = .*getOrElse("\(.*\)")$/\1/p' kuicksilver-bom/build.gradle.kts)"
+        # the version the build publishes without -Pkuicksilver.version (tools/docs/version-at.sh; the BOM's own fallback is
+        # the same, local-release.sh refuses a tree where it is not, and a BOM published elsewhere is not found here)
+        run: python3 -I tools/check/bom-coverage.py "$HOME/.m2/repository/io/kuicksilver" "$(bash tools/docs/version-at.sh)"
       - name: 'sample: realtime-telemetry from mavenLocal'
         run: bash tools/check/consumer-smoke.sh
       - name: 'sample: compose-demo Android app from mavenLocal'

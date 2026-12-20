@@ -164,7 +164,7 @@ python3 tools/check/env-apis.py                                  # no host-name 
 bash tools/check/commit-msg.sh --range main..HEAD                # a conventional type in every commit subject of the branch; cited hashes in its history
 bash tools/check/guide-sync.sh                                   # the guides' code samples match their GuideSamplesTest blocks, Module.md's its samples/ functions
 bash tools/check/guide-sync-test.sh                              # negative controls of guide-sync.sh
-bash tools/docs/site.sh 0.3.0-SNAPSHOT build/site                # the documentation site (Dokka API reference + guide as HTML); install lines in the script; fails when the API counts differ from tools/docs/api-baseline.properties
+bash tools/docs/site.sh "$(bash tools/docs/version-at.sh)" build/site   # the documentation site (Dokka API reference + guide as HTML); install lines in the script; fails when the API counts differ from tools/docs/api-baseline.properties
 ./gradlew -Pkuicksilver.docs.reportUndocumented :dokkaGenerate   # the API reference alone, warning on every public declaration without KDoc
 bash tools/docs/verify-test.sh                                   # the "How we verify" pages generator on fixtures; a new engine interop test class needs a row in tools/docs/engine-pairs.tsv, a new page label a message in every tools/docs/messages/*.json
 bash tools/docs/history-test.sh                                  # the benchmark history of those pages (tools/docs/history.py) on fixtures

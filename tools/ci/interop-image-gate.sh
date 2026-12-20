@@ -27,7 +27,7 @@ images=(kuicksilver-interop kuicksilver-interop-native)
 refuse() { echo "::error::interop-image: $*"; exit 1; }
 case "$force" in true|false) ;; *) echo "force must be true or false, not '$force'" >&2; exit 2 ;; esac
 
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)[1-9][0-9]*)?$ ]] || refuse "version '$version' is not X.Y.Z[-alpha|beta|rcN]"
+python3 -I "$root/tools/release/version.py" check release "$version" 2>/dev/null || refuse "version '$version' is not X.Y.Z[-alpha|beta|rcN]"
 base=${version%%-*}; final=false; [ "$base" = "$version" ] && final=true
 case "$ref" in
   "refs/tags/v$version") ;;
@@ -40,8 +40,8 @@ case "$ref" in
 esac
 
 # the tree is the line of the version: the version the libraries in the images were built as
-fallback=$(grep -ohE '[0-9]+\.[0-9]+\.[0-9]+-SNAPSHOT' "$root/build-logic/src/main/kotlin/kuicksilver.kmp.gradle.kts" | sort -u | tr '\n' ' ')
-[ "$fallback" = "$base-SNAPSHOT " ] || refuse "the checkout names ${fallback:-no X.Y.Z-SNAPSHOT version }in build-logic/src/main/kotlin/kuicksilver.kmp.gradle.kts, not $base-SNAPSHOT: it is not the $base line"
+fallback=$(python3 -I "$root/tools/release/version.py" default 2>/dev/null || true)
+[ "$fallback" = "$base-SNAPSHOT" ] || refuse "the checkout names ${fallback:-no X.Y.Z-SNAPSHOT version} in build-logic/src/main/kotlin/kuicksilver.kmp.gradle.kts (tools/release/version.py default), not $base-SNAPSHOT: it is not the $base line"
 
 tags() {   # <image>: its tags in the registry, one per line (none when the package does not exist)
   local repo="$owner/$1" token url status body next
@@ -90,7 +90,7 @@ for n in "${images[@]}"; do
   fi
   published+="$t"$'\n'
 done
-highest=$(grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' <<< "$published" | sort -V | tail -1 || true)
+highest=$(grep -E "$(python3 -I "$root/tools/release/version.py" ere final)" <<< "$published" | sort -V | tail -1 || true)
 latest=false
 if [ "$final" = true ] && [ -n "$unknown" ]; then
   # without every image's tags a newer published final cannot be ruled out: force replaces a tag, it never moves :latest blind
