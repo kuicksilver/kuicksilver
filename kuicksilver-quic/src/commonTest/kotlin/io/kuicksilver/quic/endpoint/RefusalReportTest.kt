@@ -112,12 +112,18 @@ class RefusalReportTest {
         }
     }
 
-    @Test fun negative_anUnknownVersionIsReportedAsVersionNegotiation() {
+    /**
+     * A Version Negotiation packet asks the client to come back with another version (RFC 9000 section 6): no refusal, only
+     * counted. Scanners and GREASE versions send such Initials all day, and they must not spend the budget of real refusals.
+     */
+    @Test fun negative_anUnknownVersionIsNotReported() {
         val srv = server()
         val d = initial()
         for (i in 1..4) d[i] = 0x0a
         feed(srv, d, a1)
-        assertEquals(listOf(a1 to RefusalReason.VersionNegotiation), drained(srv))
+        assertEquals(1, stateless(srv).size, "answered with Version Negotiation")
+        assertEquals(1L, srv.stats.versionNegotiations)
+        assertTrue(drained(srv).isEmpty())
     }
 
     @Test fun negative_theHardLimitsAreReportedWithTheirOwnReason() {
@@ -154,9 +160,37 @@ class RefusalReportTest {
         assertEquals(listOf(a2 to RefusalReason.AdmissionPolicy), drained(closed))
         assertEquals(listOf(a1 to RefusalReason.AdmissionPolicy), drained(failing), "an exception out of admit is a Drop")
 
+        // a Retry asks the client to come back with the token (RFC 9000 section 8.1.2): no refusal, only counted
         val retried = server { admission = ConnectionAdmission.AlwaysRetry }
         feed(retried, initial(), a1)
-        assertEquals(listOf(a1 to RefusalReason.AddressValidation), drained(retried))
+        assertEquals(1L, retried.stats.retriesSent)
+        assertTrue(drained(retried).isEmpty(), "a Retry is reported as a refusal")
+    }
+
+    /** Under `AlwaysRetry` a client that completes its handshake after the Retry was never refused. */
+    @Test fun negative_aClientServedAfterARetryIsNotReported() {
+        val seen = ArrayList<RefusalReason>()
+        val listener =
+            object : ConnectionListener {
+                override fun onRefused(
+                    remote: InetSocketAddress,
+                    reason: RefusalReason,
+                ) {
+                    seen += reason
+                }
+            }
+        val p =
+            EndpointPair(crypto = KslQuicCrypto) {
+                admission = ConnectionAdmission.AlwaysRetry
+                observability { connectionListener = listener }
+            }
+        p.use { _ ->
+            val c = p.connect()
+            assertTrue(p.confirmed(c), "handshake: ${p.closed(c)}")
+            assertTrue(p.server.stats.retriesSent >= 1)
+            p.server.refusals?.drain { _, why -> seen += why }
+            assertTrue(seen.isEmpty(), "$seen")
+        }
     }
 
     /** An admitted client is no refusal, and the reports are drained once. */
@@ -261,8 +295,7 @@ class RefusalReportTest {
             val c = p.connect()
             assertTrue(p.runUntil { p.closed(c) != null })
             p.server.refusals?.drain { _, why -> seen += why }
-            assertEquals(RefusalReason.AddressValidation, seen.first())
-            assertTrue(RefusalReason.InvalidToken in seen, "$seen")
+            assertTrue(seen.isNotEmpty() && seen.all { it == RefusalReason.InvalidToken }, "$seen")
         }
     }
 }

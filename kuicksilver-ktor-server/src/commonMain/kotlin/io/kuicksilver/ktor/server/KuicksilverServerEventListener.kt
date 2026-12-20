@@ -58,9 +58,9 @@ public abstract class KuicksilverServerEventListener {
      * loop), on the loop's thread: `per-IP limit` (`http3 { endpoint { maxConnectionsPerIp } }`), `connection limit`
      * (`maxConnections`), `accept queue full` (`acceptQueue`), `shutting down`, `admission policy` (the
      * `http3 { endpoint { admission } }` policy dropped or refused the client, and every new client under
-     * `Http3Advertising.Drain`), `QUIC address validation` (the client was sent a Retry and may come back), `QUIC invalid
-     * token` (its Retry token did not validate) and `QUIC version negotiation` (it asked for a version the server does not
-     * speak).
+     * `Http3Advertising.Drain`) and `QUIC invalid token` (its Retry token did not validate). A Retry or a Version
+     * Negotiation packet asks the client to come back and is no refusal. For HTTP/3 [remote] is the address the datagram
+     * claims, not a validated one: it must not drive a block of that address on its own.
      */
     public open fun connectionRefused(
         protocol: HttpProtocolVersion,

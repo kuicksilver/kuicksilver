@@ -57,7 +57,7 @@ Android libraries do, fails at the engine's start with a `NoClassDefFoundError`)
 after the TLS handshake, `HTTP/3.0` once accepted) and the peer's address, `tlsHandshakeFailed`, `connectionRefused` (a
 TCP client closed at accept, before TLS, with the reason: `per-IP limit` or `HTTP/2 repeat offender`; see [Connection
 limits](server.md#connection-limits); or a QUIC client the HTTP/3 endpoint turned away before it became a connection,
-with `HTTP/3.0` and a reason such as `per-IP limit`, `admission policy` or `QUIC address validation`, at most 64 a second
+with `HTTP/3.0` and a reason such as `per-IP limit`, `admission policy` or `QUIC invalid token`, at most 64 a second
 per endpoint loop; see [Observability](quic.md#observability)), and `requestStarted` / `requestEnded`
 around the application's pipeline with the `ApplicationCall` (its response status) and the pipeline's failure, if any.
 On the running engine, `engine.http3Stats` (0.3.0) gives the QUIC endpoint counters (`EndpointStats`) of every HTTP/3

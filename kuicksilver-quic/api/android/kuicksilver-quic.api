@@ -1370,13 +1370,11 @@ public final class io/kuicksilver/quic/RebindKt {
 
 public final class io/kuicksilver/quic/RefusalReason : java/lang/Enum {
 	public static final field AcceptQueueFull Lio/kuicksilver/quic/RefusalReason;
-	public static final field AddressValidation Lio/kuicksilver/quic/RefusalReason;
 	public static final field AdmissionPolicy Lio/kuicksilver/quic/RefusalReason;
 	public static final field ConnectionLimit Lio/kuicksilver/quic/RefusalReason;
 	public static final field InvalidToken Lio/kuicksilver/quic/RefusalReason;
 	public static final field PerIpLimit Lio/kuicksilver/quic/RefusalReason;
 	public static final field ShuttingDown Lio/kuicksilver/quic/RefusalReason;
-	public static final field VersionNegotiation Lio/kuicksilver/quic/RefusalReason;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lio/kuicksilver/quic/RefusalReason;
 	public static fun values ()[Lio/kuicksilver/quic/RefusalReason;

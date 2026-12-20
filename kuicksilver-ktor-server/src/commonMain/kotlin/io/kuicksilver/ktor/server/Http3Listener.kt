@@ -205,14 +205,12 @@ internal fun KuicksilverApplicationEngine.refusalsToEvents(user: ConnectionListe
 internal val RefusalReason.eventReason: String
     get() =
         when (this) {
-            RefusalReason.VersionNegotiation -> "QUIC version negotiation"
             RefusalReason.InvalidToken -> "QUIC invalid token"
             RefusalReason.ShuttingDown -> "shutting down"
             RefusalReason.ConnectionLimit -> "connection limit"
             RefusalReason.PerIpLimit -> REFUSED_PER_IP
             RefusalReason.AcceptQueueFull -> "accept queue full"
             RefusalReason.AdmissionPolicy -> "admission policy"
-            RefusalReason.AddressValidation -> "QUIC address validation"
         }
 
 /** The admission answer to every new client while [Http3Advertising.Drain] is set. */

@@ -58,13 +58,21 @@ public interface ConnectionListener {
     ) {}
 
     /**
-     * A server endpoint turned the client at [remote] away before it became a connection, for [reason] (no [onOpened] or
-     * [onClosed] comes for it). Reporting only: what the endpoint sent the client, if anything, is the same with or without
-     * a listener (RFC 9000 sections 5.2.2, 6, 8.1 and 17.2.5).
+     * A server endpoint refused the client at [remote] before it became a connection, for [reason] (no [onOpened] or
+     * [onClosed] comes for it). Only final refusals are reported: a Version Negotiation packet or a Retry asks the client
+     * to come back and is counted (`EndpointStats.versionNegotiations`, `retriesSent`), not reported. Reporting only: the
+     * refusal and what the endpoint sends the client (a CONNECTION_CLOSE unless the stateless rate limit drops it, or
+     * nothing) are the same with or without a listener (RFC 9000 sections 5.2.2 and 8.1).
+     *
+     * [remote] is the source address the datagram claims, not a validated one (for [RefusalReason.InvalidToken] the token
+     * was ours, issued to that address, but it still proves nothing now): anyone can send an Initial in another's name,
+     * so it must not drive a block of that address on its own.
      *
      * Peers trigger these, so they are bounded: each endpoint loop reports at most [MAX_REFUSALS_REPORTED_PER_SECOND]
      * a second, and counts the rest in `EndpointStats.connectionsRefusedUnreported`. The counters of `EndpointStats` see
-     * every refusal. Called on the endpoint loop after the receive batch that caused it, so it must return quickly.
+     * every refusal. Called on the endpoint loop after the receive batch that caused it, so it must return quickly; an
+     * exception out of it is logged and counted in `listenerFailures`. Refusals still waiting when the loop ends are
+     * dropped.
      */
     @ExperimentalKuicksilverApi
     public fun onRefused(
@@ -86,19 +94,13 @@ public interface ConnectionListener {
 @ExperimentalKuicksilverApi
 public enum class RefusalReason {
     /**
-     * The client's Initial asked for a version this server does not speak; it was answered with a Version Negotiation
-     * packet (RFC 9000 section 6), and the client may come back with another version.
-     */
-    VersionNegotiation,
-
-    /**
-     * The Initial carried a Retry token that was forged, expired, damaged or used under another connection ID; it was
-     * refused with INVALID_TOKEN (RFC 9000 sections 8.1.2 and 17.2.5.3). A NEW_TOKEN token that does not validate is
-     * treated as no token and is not a refusal.
+     * The Initial carried a Retry token of ours that expired, was damaged or answers another connection ID: refused with
+     * INVALID_TOKEN, sent unless rate-limited (RFC 9000 sections 8.1.2 and 17.2.5.3). A NEW_TOKEN token that does not
+     * validate is treated as no token and is not a refusal.
      */
     InvalidToken,
 
-    /** The endpoint is shutting down (`QuicEndpoint.shutdown`): refused with CONNECTION_REFUSED (RFC 9000 section 5.2.2). */
+    /** The endpoint is shutting down (`QuicEndpoint.shutdown`): refused with CONNECTION_REFUSED unless rate-limited (RFC 9000 section 5.2.2). */
     ShuttingDown,
 
     /** The endpoint holds `maxConnections` connections: the Initial was dropped. */
@@ -107,17 +109,14 @@ public enum class RefusalReason {
     /** The client's address holds `maxConnectionsPerIp` connections (ports ignored): the Initial was dropped. */
     PerIpLimit,
 
-    /** `acceptQueue` connections wait for `accept()`: refused with CONNECTION_REFUSED (RFC 9000 section 5.2.2). */
+    /** `acceptQueue` connections wait for `accept()`: refused with CONNECTION_REFUSED unless rate-limited (RFC 9000 section 5.2.2). */
     AcceptQueueFull,
 
-    /** The [ConnectionAdmission] policy dropped or refused the attempt ([AdmissionDecision.Drop], [AdmissionDecision.Close]). */
-    AdmissionPolicy,
-
     /**
-     * Address validation: the policy asked for it ([AdmissionDecision.Retry]) and the client was sent a Retry (RFC 9000
-     * section 8.1.2). Not final: a client that comes back with the token is admitted or refused on its own.
+     * The [ConnectionAdmission] policy dropped or refused the attempt ([AdmissionDecision.Drop], [AdmissionDecision.Close],
+     * a policy that threw), or asked for a second Retry of a client that already brought our token back (dropped).
      */
-    AddressValidation,
+    AdmissionPolicy,
 }
 
 /** The 0-RTT outcome a [ConnectionListener] hears (RFC 9001 section 4.6.2). */

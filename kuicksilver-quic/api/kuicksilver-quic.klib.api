@@ -162,13 +162,11 @@ final enum class io.kuicksilver.quic/PathState : kotlin/Enum<io.kuicksilver.quic
 
 final enum class io.kuicksilver.quic/RefusalReason : kotlin/Enum<io.kuicksilver.quic/RefusalReason> { // io.kuicksilver.quic/RefusalReason|null[0]
     enum entry AcceptQueueFull // io.kuicksilver.quic/RefusalReason.AcceptQueueFull|null[0]
-    enum entry AddressValidation // io.kuicksilver.quic/RefusalReason.AddressValidation|null[0]
     enum entry AdmissionPolicy // io.kuicksilver.quic/RefusalReason.AdmissionPolicy|null[0]
     enum entry ConnectionLimit // io.kuicksilver.quic/RefusalReason.ConnectionLimit|null[0]
     enum entry InvalidToken // io.kuicksilver.quic/RefusalReason.InvalidToken|null[0]
     enum entry PerIpLimit // io.kuicksilver.quic/RefusalReason.PerIpLimit|null[0]
     enum entry ShuttingDown // io.kuicksilver.quic/RefusalReason.ShuttingDown|null[0]
-    enum entry VersionNegotiation // io.kuicksilver.quic/RefusalReason.VersionNegotiation|null[0]
 
     final val entries // io.kuicksilver.quic/RefusalReason.entries|#static{}entries[0]
         final fun <get-entries>(): kotlin.enums/EnumEntries<io.kuicksilver.quic/RefusalReason> // io.kuicksilver.quic/RefusalReason.entries.<get-entries>|<get-entries>#static(){}[0]

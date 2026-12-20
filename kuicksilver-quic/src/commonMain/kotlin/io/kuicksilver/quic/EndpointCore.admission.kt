@@ -189,7 +189,6 @@ private fun EndpointCore.admitValidated(
                 refused(from, RefusalReason.AdmissionPolicy, now) // the policy's fault: dropped, never a second Retry
                 return false
             }
-            refused(from, RefusalReason.AddressValidation, now)
             if (!limiter.allow(from, now)) {
                 statelessRateLimited++
                 droppedStateless++
@@ -359,7 +358,6 @@ internal fun EndpointCore.queueVersionNegotiation(
     quic: QuicConfig,
     now: TimeMark,
 ) {
-    refused(from, RefusalReason.VersionNegotiation, now)
     if (!limiter.allow(from, now)) {
         statelessRateLimited++
         droppedStateless++
