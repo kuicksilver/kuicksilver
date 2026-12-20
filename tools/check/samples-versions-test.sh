@@ -8,7 +8,8 @@
 # a catalog and a stale allow line each fail; --write copies the shared versions over and the tree then passes. The
 # forms a literal hides in fail too: a version in a `val`, a named `version = "..."`, a catalog plugin with an inline
 # version or under a renamed key (by its id: org.jetbrains.kotlin.* against kotlin); a version in a comment, the
-# kuicksilver.version default and an allowlisted bare literal pass.
+# kuicksilver.version default, a raw string's quotes and an allowlisted bare literal pass; a version-looking value in a
+# sample's gradle.properties fails unless allowlisted by its property.
 # Usage: tools/check/samples-versions-test.sh   (exit 1 when a control behaves wrongly)
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -72,4 +73,10 @@ expect 1 "negative: a catalog plugin under a renamed version key" "$t" "" 'versi
 expect 0 "--write sets the renamed key" "$t" --write
 t="$(fixture pluginok)"; printf '\n[plugins]\nkotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }\nother = { id = "org.other.p", version = "5.0" }\n' >> "$t/samples/s/gradle/libs.versions.toml"
 expect 0 "a catalog plugin on the repository's key, and one the repository does not have, pass" "$t"
+t="$(fixture raw)"; printf 'val s = """ // "1.2.3" is in the string """\nval u = """\n// no comment\n"""\ndependencies { implementation("androidx.y:y:1.0") }\n' > "$t/samples/s/app/build.gradle.kts"
+expect 1 "negative: a version inside a raw string is still a literal" "$t" "" 'literal | samples/s/app/build.gradle.kts:1: "1.2.3"'
+t="$(fixture props)"; printf 'org.gradle.jvmargs=-Xmx2g\n# zVersion=1.0.0\nzVersion=3.6.0\n' > "$t/samples/s/gradle.properties"
+expect 1 "negative: a version in a sample's gradle.properties" "$t" "" 'literal | samples/s/gradle.properties:3: zVersion=3.6.0'
+printf 'samples/s/gradle.properties | zVersion | the sample'"'"'s own\n' >> "$t/tools/check/samples-versions.allow"
+expect 0 "an allowlisted gradle.properties value passes" "$t"
 exit $fails

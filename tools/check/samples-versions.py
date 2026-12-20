@@ -20,8 +20,10 @@ What a sample shares with the repository's build is kept equal here:
              tools/check/samples-versions.allow lists it (`<file> | <group:name> | <reason>`, or `<file> | "<literal>"
              | <reason>` for one with no coordinate); a reason `mirror of <file>` makes it a floor of that repository
              file, whose version it must have; an allow line that matches nothing is stale. The default of the
-             `kuicksilver.version` property (`gradleProperty("kuicksilver.version").getOrElse("...")`) is the version
-             under test, not a dependency's, and is not looked at here; comments are not either;
+             `kuicksilver.version` property (`gradleProperty("kuicksilver.version").getOrElse("...")`, on one line) is
+             the version under test, not a dependency's, and is not looked at here; comments are not either (a raw
+             triple-quoted string is a string). A sample's gradle.properties is read too: a value that looks like a
+             version is a finding unless the allowlist lists `<file> | <property> | <reason>`;
   outside    a sample script or catalog that reads the repository's catalog (`../../gradle/libs.versions.toml`), and a
              sample without its own catalog.
 Usage: samples-versions.py [--write] [root]   (exit 1 on a finding; --write first sets each [versions] entry of a
@@ -113,10 +115,16 @@ samples = sorted(os.path.dirname(p) for p in glob.glob(os.path.join(root, "sampl
 
 
 def code_only(text):
-    """[text] with its comments blanked (strings kept), so a version in a comment is no literal."""
+    """[text] with its comments blanked (strings kept, raw triple-quoted ones too), so a version in a comment is no
+    literal."""
     out, i, n = [], 0, len(text)
     while i < n:
-        if text.startswith("//", i):
+        if text.startswith('"""', i):
+            j = text.find('"""', i + 3)
+            j = n if j < 0 else j + 3
+            out.append(text[i:j])
+            i = j
+        elif text.startswith("//", i):
             j = text.find("\n", i)
             j = n if j < 0 else j
             out.append(" " * (j - i))
@@ -250,6 +258,19 @@ for s in samples:
                                     f"no {module}")
                 elif pinned != version:
                     findings.append(f"literal | {rel(f)}:{n}: {module}:{version}, but {m.group(1)} pins {pinned}")
+    for f in sorted(glob.glob(os.path.join(s, "**", "gradle.properties"), recursive=True)):
+        if "/build/" in rel(f) or "/.gradle/" in rel(f):
+            continue
+        for n, line in enumerate(open(f, encoding="utf-8"), 1):
+            m = re.match(r"\s*([^#!\s=:][^=:]*?)\s*[=:]\s*(.*?)\s*$", line)
+            if not m or not re.fullmatch(r"v?[0-9]+(?:\.[0-9]+)+(?:[-+.][A-Za-z0-9.+-]*)?", m.group(2)):
+                continue
+            rule = next((a for a in allow if a[1] == rel(f) and a[2] == m.group(1)), None)
+            if rule is None:
+                findings.append(f"literal | {rel(f)}:{n}: {m.group(1)}={m.group(2)} looks like a version and is not taken "
+                                f"from {rel(cat_path)} (add it there, or list it in {ALLOW} with the reason)")
+            else:
+                rule[4] = True
 for a in allow:
     if not a[4]:
         findings.append(f"stale | {ALLOW}:{a[0]}: {a[1]} has no literal {a[2]}")
