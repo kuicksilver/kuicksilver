@@ -2431,6 +2431,12 @@
        ]
       },
       {
+       "name": "LoopGroupTest.negative_theLoopsOfAGroupShareOneClockOrigin",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/LoopGroupTest.kt"
+       ]
+      },
+      {
        "name": "NewTokenTest.secondTokenAfterMigrationToNewIp",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/endpoint/NewTokenTest.kt"

@@ -109,6 +109,31 @@ class LoopGroupTest {
     private val clientConfig = QuicClientConfig.Builder(CoreFixtures.client()).build()
 
     /**
+     * RFC 9000 section 8.1.3 across loops: the loops of a group count time from one origin, so the address tokens they
+     * share (one instance, LoopGroup.create) age a token minted on one loop by the same clock on the loop it comes back
+     * to. Before, each loop counted from its own construction: a loop built later saw a token of an earlier one as
+     * issued in the future (refused beyond the slack) and one of a later loop as younger than it was.
+     */
+    @Test fun negative_theLoopsOfAGroupShareOneClockOrigin() =
+        runBlocking {
+            withTimeout(30.seconds) {
+                val net = MemoryNetwork()
+                val built = ArrayList<EndpointLoop>()
+                val group = LoopGroup.create(config, listOf(net.open(serverAddr), net.open(otherAddr)), eachBuilt = { built += it })
+                try {
+                    assertEquals(2, built.size)
+                    for (loop in built) assertEquals(group.clockOrigin, loop.clockOrigin, "loop ${loop.index}")
+                    // one address-token state, fed marks of one origin
+                    val tokens = built.map { it.core.addressTokens }
+                    assertNotNull(tokens[0])
+                    assertTrue(tokens.all { it === tokens[0] })
+                } finally {
+                    group.close()
+                }
+            }
+        }
+
+    /**
      * A caller's socket with no DF for IPv4 under loops > 1: the dispatcher's wrappers forward [io.kuicksilver.quic.DfFamilyRestricted],
      * so each loop drops IPv4 Initials before any state, as a single loop does.
      */

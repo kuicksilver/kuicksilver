@@ -128,6 +128,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- QUIC server with several loops (`http3 { endpoint { loops } }`): every loop of a group counts time from one origin, so
+  the Retry and NEW_TOKEN tokens the loops share age by one clock wherever a client brings one back (RFC 9000 section
+  8.1.3). Each loop counted from its own construction, so a loop built more than a second after another refused that
+  loop's tokens as issued in the future, and a token of a later loop looked younger than it was.
 - Ktor server: HTTP/2 and HTTP/3 requests have the field-line limit HTTP/1.1 had alone, `http2 { maxFieldLines }` and
   `http3 { maxFieldLines }` (100 by default, 1..1,000; `kuicksilver.http2.maxFieldLines`, `kuicksilver.http3.maxFieldLines`):
   a header section with more regular fields gets 431 on its stream before the application sees it (RFC 9113 section

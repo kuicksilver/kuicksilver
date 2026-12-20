@@ -25,6 +25,7 @@ import kotlinx.coroutines.withContext
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.incrementAndFetch
+import kotlin.time.TimeSource
 
 /**
  * `QuicEndpointConfig.loops` endpoint loops on one port (docs/guide/quic.md, "Several loops on one port"): each has its own
@@ -58,6 +59,13 @@ internal class LoopGroup private constructor(
     internal val slots =
         io.kuicksilver.quic.endpoint.ConnectionSlots
             .Shared(KslRandom.newSource())
+
+    /**
+     * The one origin of every loop's clock ([EndpointLoop.now]): the state the loops share (the address tokens' issue times
+     * and key rotation, RFC 9000 section 8.1.3; the NEW_TOKEN replay register; the per-IP warning) compares marks taken on
+     * different loops, which only means something on one origin. Taken before any loop is built.
+     */
+    internal val clockOrigin: TimeSource.Monotonic.ValueTimeMark = TimeSource.Monotonic.markNow()
 
     /** The client's session tickets, shared by every loop: `connect` picks loops round-robin (ADR-0015). */
     private val sessions = config.sessionCache ?: io.kuicksilver.tls.SessionCache()
