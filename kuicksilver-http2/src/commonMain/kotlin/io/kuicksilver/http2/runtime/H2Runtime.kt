@@ -347,6 +347,12 @@ internal class H2Runtime(
     /** Runs right before a body's END_STREAM is queued (tests: the peer's reset arrives in that gap). */
     internal var beforeEndStreamForTest: (() -> Unit)? = null
 
+    /**
+     * Runs right after the core's section that queued a body's END_STREAM (on its last DATA frame or an empty one) has
+     * released the lock and woken the writer, before the sender returns (tests: the connection ends in that gap).
+     */
+    internal var afterEndStreamQueuedForTest: (() -> Unit)? = null
+
     /** Test hook: runs in [writeLoop] before each frame it takes from the core ([H2ClientConnection.writerPassForTest]). */
     @Volatile internal var writerPassForTest: (suspend () -> Unit)? = null
 
@@ -1318,7 +1324,10 @@ internal class H2Runtime(
                     off += k
                     if (k == 0) awaitWindow(s, stallMillis, stallError)
                 }
-                if (last && n > 0) return // ended with the last frame, above
+                if (last && n > 0) {
+                    afterEndStreamQueuedForTest?.invoke()
+                    return // ended with the last frame, above
+                }
             }
             if (!end) return
             while (true) {
@@ -1328,7 +1337,10 @@ internal class H2Runtime(
                 beforeEndStreamForTest?.invoke()
                 // our side ends in the section that queues END_STREAM, as for the last DATA frame above
                 val ended = sendStep(s) { endStream(s.id).also { if (it) s.localEnded = true } } ?: continue
-                if (ended) return
+                if (ended) {
+                    afterEndStreamQueuedForTest?.invoke()
+                    return
+                }
                 waitWithin(s, stallMillis, stallError) { written.first { it != seen } }
             }
         } catch (e: CancellationException) {
