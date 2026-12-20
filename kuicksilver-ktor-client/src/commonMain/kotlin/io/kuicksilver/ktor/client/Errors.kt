@@ -373,7 +373,8 @@ internal fun isEventStream(value: String): Boolean =
  * HTTP/1.1 fallback (threat-model 3.18); SNI and verification use the origin's host, an IPv6 literal without its zone
  * ([wireHost]: the certificate names the address, and a zone is this host's own), in lower case (ASCII letters, RFC 9110
  * section 4.2.3: the host is case-insensitive) on every transport, as an HTTP/3 target keeps it, so one origin names one
- * server and keys one set of session tickets however its URL spells the host.
+ * server however its URL spells the host, and within TCP its connections share one key of the TCP ticket cache (HTTP/3
+ * keeps a cache of its own).
  */
 @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
 internal fun KuicksilverEngineConfig.tlsConfigFor(

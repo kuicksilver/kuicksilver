@@ -173,10 +173,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor server, WebSockets over HTTP/2 and HTTP/3: the synthetic upgrade request a `webSocket {}` route sees is made by
   the same function as every other HTTP/2 and HTTP/3 call's headers, so its `Host` drops the userinfo of `:authority`
   as an ordinary call's does (RFC 9110 section 7.2: `uri-host [ ":" port ]`; it was copied raw) and its split `cookie`
-  fields are joined by the one shared rule.
+  fields are joined by the one shared rule. Over HTTP/3 its `Sec-WebSocket-Key` is now the engine's own, as over
+  HTTP/2: a key the client sent is replaced, so an application that reads it sees the engine's (Extended CONNECT uses
+  no key, RFC 8441 section 5 and RFC 9220); before, the client's was passed through.
 - Ktor client: the TLS server name is the origin's host in lower case on every transport, as HTTP/3 already kept it, so
-  an HTTP/1.1 or HTTP/2 connection to `Example.COM` and an HTTP/3 one name one server and key one set of session
-  tickets; the TCP route of a request (one HTTP/2 connection per origin, RFC 9113 section 9.1) is keyed by the origin as
+  an HTTP/1.1 or HTTP/2 connection to `Example.COM` names the server as an HTTP/3 one does, and TCP connections to
+  `Example.COM` and `example.com` share their session tickets (TCP and HTTP/3 keep separate ticket caches); the TCP route of a request (one HTTP/2 connection per origin, RFC 9113 section 9.1) is keyed by the origin as
   the client's other per-origin state keys it, so `https://[::1]/` and `https://[0:0::1]/` share one route.
 - Ktor client, proxies: a CONNECT-UDP proxy or an `https://` proxy that refuses the client's certificate
   (`certificate_required`, or an alert about the certificate the client sent) after the client's side of the TLS 1.3
