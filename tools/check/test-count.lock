@@ -2079,6 +2079,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1Test.g
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1Test.h1FallsBackToSecondAddress
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1Test.informationalResponsesAreSkipped
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1Test.keepAliveReusesConnection
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1Test.negative_a417AfterTheBodyWentOutRepeatsAReplayableBody
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1Test.negative_aDifferingHostFieldIsNotSentAndWarnedOnce
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1Test.negative_aFreshConnectionsLossSpendsNoRepeat
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1Test.negative_aNonAsciiHostIsRefusedBeforeThePolicyIsAsked
@@ -4241,6 +4242,9 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Framin
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1HeadLimitTest.negative_fieldLineCountIsBounded
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1HeadLimitTest.negative_headerSectionSizeIsBounded
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1MalformedBodyChunkedStopTest.negative_aChunkedWriterLoopEndsWhenTheMalformedBodyStopsItsHandler
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1MalformedChunkTest.negative_aBodyTheClientCutShortGetsNo400
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1MalformedChunkTest.negative_aMalformedChunkGets400WhenTheHandlerIgnoresTheBody
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1MalformedChunkTest.negative_aMalformedChunkGets400WhenTheHandlerReadsTheBody
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1ResponseFramingTest.negative_2xxToConnectIsAnswered501
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1ResponseFramingTest.negative_2xxToConnectReports501
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1ResponseFramingTest.negative_closeIsAddedToTheApplicationsConnectionOptions
@@ -4515,6 +4519,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerQuicConf
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerQuicConfigTest.udpSocketCountFourServesHttp3OnEveryPlatform
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerQuicLimitsTest.defaultsAreTheEndpointDefaults
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerQuicLimitsTest.limitsReachTheEndpoint
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerQuicLimitsTest.negative_aQuicRefusalIsAConnectionRefusedEvent
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerQuicLimitsTest.negative_outOfRangeLimitsAreRefused
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerQuicLimitsTest.negative_perIpLimitOfTwoRefusesTheThirdConnection
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerQuicLimitsTest.noStatsWithoutHttp3
@@ -6553,6 +6558,14 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.reservat
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.reservationStoreBacksOff
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.reservationStoredBeforeTheFirstDraw
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.reservationStormTriesAtMostOnceABatch
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.RefusalReportTest.negative_aDamagedRetryTokenIsReportedAsInvalidToken
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.RefusalReportTest.negative_aFloodOfRefusalsIsBoundedPerSecond
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.RefusalReportTest.negative_anAdmittedClientIsNotReported
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.RefusalReportTest.negative_anUnknownVersionIsReportedAsVersionNegotiation
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.RefusalReportTest.negative_noListenerKeepsNothing
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.RefusalReportTest.negative_shutdownAndPolicyRefusalsAreReported
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.RefusalReportTest.negative_theHardLimitsAreReportedWithTheirOwnReason
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.RefusalReportTest.negative_theWireIsTheSameWithAListener
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.ResetTokenIndexTest.aSurvivingHolderKeepsTheRoute
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.ResetTokenIndexTest.aTokenHeldTwiceStaysUntilBothLeave
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.ResetTokenIndexTest.concurrentChangesKeepEveryToken
@@ -7010,6 +7023,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.LoopGroupTest.loopsA
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.LoopGroupTest.loopsAboveOneWithoutReusePortGrantShareOneSocket
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.LoopGroupTest.loopsAboveOneWithoutTheAcceleratedSocketNamesDontFragment
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.LoopGroupTest.movedConnectionOnAnotherLoopsPreferredSocketIsForwardedAsPreferred
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.LoopGroupTest.negative_aTokenOfOneLoopExpiresAtTheSameEdgeOnAnother
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.LoopGroupTest.negative_theLoopsOfAGroupShareOneClockOrigin
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.LoopGroupTest.oneFailedLoopClosesTheWholeGroup
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.LoopGroupTest.preferredFailureOnOneLoopClosesConnectionsMovedThereOnTheOtherLoop
