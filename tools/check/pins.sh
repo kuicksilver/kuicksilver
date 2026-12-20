@@ -6,7 +6,9 @@
 # One value per pin: an image tag has one digest wherever it is written (tools/ci/matrix.sh holds the shared ones); the
 # JDK is gradle/toolchains.toml's [jvm] jdk, and every jvmToolchain(N), JavaLanguageVersion.of(N), java-version and
 # eclipse-temurin:N written with a number must be it; every pip install takes --require-hashes (PIP_UNHASHED lists the
-# exceptions, each with its reason). A *-test.sh is a fixture of these rules, not a pin: those two scans leave it out.
+# exceptions, each with its reason; a command continued with a backslash is read as one line, global options such as
+# --isolated may stand before install). Dockerfiles and .clusterfuzzlite/ are scanned too. A *-test.sh is a fixture of
+# these rules, not a pin: the JDK and pip scans leave it out.
 # Usage: pins.sh [root]
 set -uo pipefail
 root="${1:-.}"; rc=0
@@ -39,7 +41,8 @@ for v in mac_sha256 linux_sha256; do
   grep -Eq "^$v=[0-9a-f]{64}\$" "$root/tools/interop/h3spec.sh" 2>/dev/null || fail "tools/interop/h3spec.sh: no $v= pin of h3spec's release binary"
 done
 # one digest per image tag, in the scripts, workflows and Dockerfiles
-digests=$(grep -rhoIE '[a-z0-9][a-z0-9._/-]*:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}' "$root/.github" "$root/tools" 2>/dev/null | sort -u)
+digests=$( { grep -rhoIE '[a-z0-9][a-z0-9._/-]*:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}' "$root/.github" "$root/tools" "$root/.clusterfuzzlite" 2>/dev/null
+  (cd "$root" && git ls-files -- '*Dockerfile*' 2>/dev/null | xargs grep -hoIE '[a-z0-9][a-z0-9._/-]*:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}' 2>/dev/null); } | sort -u)
 while IFS= read -r tag; do
   [ -n "$tag" ] || continue
   n=$(grep -c -- "^$tag@" <<< "$digests")
@@ -52,17 +55,24 @@ else
   while IFS= read -r hit; do
     v=$(sed -E 's/.*(jvmToolchain\(|JavaLanguageVersion\.of\(|java-version:[[:space:]]*["'"'"']?|eclipse-temurin:)([0-9]+).*/\2/' <<< "${hit#*:*:}")
     [ "$v" = "$jdk" ] || fail "${hit%%:*}: JDK $v, gradle/toolchains.toml [jvm] pins $jdk: ${hit#*:*:}"
-  done < <(cd "$root" && git ls-files -- '*.kts' '*.yml' '*.yaml' '*.sh' ':!*-test.sh' 2>/dev/null \
+  done < <(cd "$root" && git ls-files -- '*.kts' '*.yml' '*.yaml' '*.sh' '*Dockerfile*' '.clusterfuzzlite/*' ':!*-test.sh' 2>/dev/null \
     | xargs grep -nHE 'jvmToolchain\([0-9]+\)|JavaLanguageVersion\.of\([0-9]+\)|java-version:[[:space:]]*["'"'"']?[0-9]+|eclipse-temurin:[0-9]+' 2>/dev/null)
 fi
 # pip installs pinned by hash; an exception names the file and why
+# pip, its global options (short or long: -q, --isolated) and then install
+PIP_RX='(^|[[:space:]/":])pip3?"?[[:space:]]+(-{1,2}[A-Za-z][A-Za-z-]*(=[^[:space:]]*)?[[:space:]]+)*install([[:space:]]|$)'
 PIP_UNHASHED="tools/interop/run-local.sh"   # the QUIC Interop Runner's own requirements.txt, from its pinned checkout; hashing it needs a download (docs/process.md)
 while IFS= read -r hit; do
   f=${hit%%:*}; case " $PIP_UNHASHED " in *" $f "*) continue ;; esac
   grep -q -- '--require-hashes' <<< "$hit" || fail "$f: pip install without --require-hashes: ${hit#*:*:}"
-done < <(cd "$root" && git ls-files -- '*.yml' '*.yaml' '*.sh' ':!*-test.sh' 2>/dev/null | xargs grep -nHE '(^|[[:space:]/])pip3?"?[[:space:]]+(-[a-z]+[[:space:]]+)*install[[:space:]]' 2>/dev/null | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#')
+done < <(cd "$root" && git ls-files -- '*.yml' '*.yaml' '*.sh' '*Dockerfile*' '.clusterfuzzlite/*' ':!*-test.sh' 2>/dev/null | while IFS= read -r f; do
+  # a command continued with a trailing backslash is one line here, so --require-hashes on the next line counts
+  awk -v f="$f" '{ if (cont) { buf = buf " " $0 } else { buf = $0; start = NR }
+    if (sub(/\\$/, "", buf)) { cont = 1; next } cont = 0; print f ":" start ":" buf }
+    END { if (cont) print f ":" start ":" buf }' "$f" 2>/dev/null
+done | grep -E "$PIP_RX" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#')
 for f in $PIP_UNHASHED; do
-  (cd "$root" && grep -qE 'pip3?"?[[:space:]]+(-[a-z]+[[:space:]]+)*install' "$f" 2>/dev/null) || fail "PIP_UNHASHED names $f, which installs nothing with pip: drop it"
+  (cd "$root" && grep -qE "$PIP_RX" "$f" 2>/dev/null) || fail "PIP_UNHASHED names $f, which installs nothing with pip: drop it"
 done
 left=$(grep -rIl 'OWNER-FILL-IN' "$root/.github" "$root/tools" "$root/gradle" 2>/dev/null | grep -v 'tools/check/pins.sh$')
 [ -z "$left" ] || fail "owner placeholders left in: $(echo "$left" | tr '\n' ' ')"

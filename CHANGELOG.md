@@ -144,7 +144,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   CI setup action and `perf.yml` read it, and `tools/check/pins.sh` fails on any `jvmToolchain`,
   `JavaLanguageVersion.of`, `java-version` or `eclipse-temurin` tag of another version. The Temurin and Ubuntu 24.04
   image digests live in `tools/ci/matrix.sh`, which the scripts source; `pins.sh` fails on an image tag pinned to two
-  digests and on a `pip install` without `--require-hashes`. It has negative controls now (`pins-test.sh`).
+  digests and on a `pip install` without `--require-hashes` (a continued command read as one line), Dockerfiles and
+  `.clusterfuzzlite/` included. It has negative controls now (`pins-test.sh`).
   `docs/process.md` gets the missing rows for `test-reads.py` and `rfc-blocks.py`, and `lint-gates-test.sh` checks
   that the table has a row for every repository check and none for a check that is gone.
 - Local gate: step 3 runs every group of `tools/ci/lint-gates.sh` in one call. It ran three groups and copied the

@@ -50,5 +50,15 @@ case_ "negative: an exception that installs nothing" 1 "PIP_UNHASHED names tools
   sh -c 'printf "true\n" > tools/interop/run-local.sh'
 case_ "a commented pip install is no install" 0 "pins OK" sh -c 'printf "# pip install x\n" >> tools/docs/site.sh'
 case_ "a negative control's fixture is no pin" 0 "pins OK" sh -c "printf 'jvmToolchain(17)\\npip install x\\n' > tools/x-test.sh"
+case_ "negative: a Dockerfile's eclipse-temurin of another JDK" 1 "\.clusterfuzzlite/Dockerfile: JDK 17" \
+  sh -c "mkdir -p .clusterfuzzlite && printf 'FROM ubuntu:24.04@sha256:$d1\\nCOPY --from=eclipse-temurin:17-jdk@sha256:$d2 /opt/java /opt/jdk\\n' > .clusterfuzzlite/Dockerfile"
+case_ "negative: a tag pinned to another digest in .clusterfuzzlite" 1 "eclipse-temurin:21 is pinned to 2 digests" \
+  sh -c "mkdir -p .clusterfuzzlite && printf 'FROM ubuntu:24.04@sha256:$d1\\nCOPY --from=eclipse-temurin:21@sha256:$d1 /a /b\\n' > .clusterfuzzlite/Dockerfile"
+case_ "negative: pip with a long global option before install" 1 "tools/p.sh: pip install without --require-hashes" \
+  sh -c "printf 'pip --isolated install x\\n' > tools/p.sh"
+case_ "negative: a pip install in a Dockerfile" 1 "tools/y.Dockerfile: pip install without --require-hashes" \
+  sh -c "printf 'FROM ubuntu:24.04@sha256:$d1\\nRUN pip3 install x\\n' > tools/y.Dockerfile"
+case_ "--require-hashes on the continued line counts" 0 "pins OK" \
+  sh -c "printf 'pip install \\\\\\n  --require-hashes -r r.txt\\n' > tools/p.sh"
 cd "$here" || exit 2
 [ "$fails" = 0 ] && echo "pins-test: all passed" || { echo "pins-test: $fails failed"; exit 1; }
