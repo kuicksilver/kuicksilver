@@ -6,9 +6,11 @@
 # One value per pin: an image tag has one digest wherever it is written (tools/ci/matrix.sh holds the shared ones); the
 # JDK is gradle/toolchains.toml's [jvm] jdk, and every jvmToolchain(N), JavaLanguageVersion.of(N), java-version and
 # eclipse-temurin:N written with a number must be it; every pip install takes --require-hashes (PIP_UNHASHED lists the
-# exceptions, each with its reason; a command continued with a backslash is read as one line, global options such as
-# --isolated may stand before install). Dockerfiles and .clusterfuzzlite/ are scanned too. A *-test.sh is a fixture of
-# these rules, not a pin: the JDK and pip scans leave it out.
+# exceptions, each with its reason; a command continued with a backslash is read as one line, cut at &&, ||, ; and |
+# into commands that each need it, a trailing # comment does not count, global options such as --isolated or
+# --index-url <url> may stand before install). An image a Dockerfile takes with COPY --from= or RUN --mount=from= is
+# pinned by digest as a FROM is. Dockerfiles, Containerfiles and .clusterfuzzlite/ are scanned too. A *-test.sh is a
+# fixture of these rules, not a pin: the JDK and pip scans leave it out.
 # Usage: pins.sh [root]
 set -uo pipefail
 root="${1:-.}"; rc=0
@@ -25,8 +27,16 @@ while IFS= read -r f; do
   while IFS= read -r line; do
     printf '%s' "$line" | grep -Eq '@sha256:[0-9a-f]{64}([[:space:]]|$)' || fail "$f: base image not pinned by digest: $line"
     printf '%s' "$line" | grep -Eq '@sha256:0{64}' && fail "$f: placeholder digest: $line"
-  done < <(grep -E '^FROM[[:space:]]' "$f" | grep -vE '^FROM[[:space:]]+(scratch|\$)')
-done < <(find "$root" \( -path '*/build' -o -path '*/.git' -o -path '*/.worktrees' -o -path '*/.gradle' \) -prune -o -type f \( -name 'Dockerfile' -o -name 'Dockerfile.*' -o -name '*.Dockerfile' \) -print)
+  done < <(grep -iE '^[[:space:]]*FROM[[:space:]]' "$f" | grep -viE '^[[:space:]]*FROM[[:space:]]+(--[^[:space:]]+[[:space:]]+)*(scratch|\$)')
+  # an image named by COPY --from= or RUN --mount=...,from= is pulled as a FROM is: by digest too; a stage of this file
+  # (FROM ... AS <stage>) or a stage number is not an image
+  stages=$(sed -nE 's/^[[:space:]]*[Ff][Rr][Oo][Mm][[:space:]].*[[:space:]][Aa][Ss][[:space:]]+([^[:space:]]+).*/\1/p' "$f")
+  while IFS= read -r src; do
+    [ -n "$src" ] || continue
+    case "$src" in *@sha256:*) printf '%s' "$src" | grep -Eq '@sha256:[0-9a-f]{64}$' || fail "$f: image not pinned by digest: --from=$src"; continue ;; esac
+    { printf '%s' "$src" | grep -Eq '^[0-9]+$' || grep -qxF -- "$src" <<< "$stages"; } || fail "$f: image not pinned by digest: --from=$src"
+  done < <(grep -iE '^[[:space:]]*(COPY|ADD|RUN)[[:space:]]' "$f" | grep -oE '(--from=|[,[:space:]]from=)[^[:space:],]+' | sed -E 's/^[,[:space:]]?(--)?from=//')
+done < <(find "$root" \( -path '*/build' -o -path '*/.git' -o -path '*/.worktrees' -o -path '*/.gradle' \) -prune -o -type f \( -name 'Dockerfile' -o -name 'Dockerfile.*' -o -name '*.Dockerfile' -o -name 'Containerfile' -o -name 'Containerfile.*' -o -name '*.Containerfile' \) -print)
 grep -Eq '^distributionSha256Sum=[0-9a-f]{64}$' "$root/gradle/wrapper/gradle-wrapper.properties" || fail "gradle-wrapper.properties: no distributionSha256Sum"
 # container images run by the scripts and workflows outside a Dockerfile: h2spec (tools/interop/h2spec.sh) by digest too
 while IFS= read -r line; do
@@ -42,7 +52,7 @@ for v in mac_sha256 linux_sha256; do
 done
 # one digest per image tag, in the scripts, workflows and Dockerfiles
 digests=$( { grep -rhoIE '[a-z0-9][a-z0-9._/-]*:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}' "$root/.github" "$root/tools" "$root/.clusterfuzzlite" 2>/dev/null
-  (cd "$root" && git ls-files -- '*Dockerfile*' 2>/dev/null | xargs grep -hoIE '[a-z0-9][a-z0-9._/-]*:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}' 2>/dev/null); } | sort -u)
+  (cd "$root" && git ls-files -- '*Dockerfile*' '*Containerfile*' 2>/dev/null | xargs grep -hoIE '[a-z0-9][a-z0-9._/-]*:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}' 2>/dev/null); } | sort -u)
 while IFS= read -r tag; do
   [ -n "$tag" ] || continue
   n=$(grep -c -- "^$tag@" <<< "$digests")
@@ -55,22 +65,26 @@ else
   while IFS= read -r hit; do
     v=$(sed -E 's/.*(jvmToolchain\(|JavaLanguageVersion\.of\(|java-version:[[:space:]]*["'"'"']?|eclipse-temurin:)([0-9]+).*/\2/' <<< "${hit#*:*:}")
     [ "$v" = "$jdk" ] || fail "${hit%%:*}: JDK $v, gradle/toolchains.toml [jvm] pins $jdk: ${hit#*:*:}"
-  done < <(cd "$root" && git ls-files -- '*.kts' '*.yml' '*.yaml' '*.sh' '*Dockerfile*' '.clusterfuzzlite/*' ':!*-test.sh' 2>/dev/null \
+  done < <(cd "$root" && git ls-files -- '*.kts' '*.yml' '*.yaml' '*.sh' '*Dockerfile*' '*Containerfile*' '.clusterfuzzlite/*' ':!*-test.sh' 2>/dev/null \
     | xargs grep -nHE 'jvmToolchain\([0-9]+\)|JavaLanguageVersion\.of\([0-9]+\)|java-version:[[:space:]]*["'"'"']?[0-9]+|eclipse-temurin:[0-9]+' 2>/dev/null)
 fi
 # pip installs pinned by hash; an exception names the file and why
-# pip, its global options (short or long: -q, --isolated) and then install
-PIP_RX='(^|[[:space:]/":])pip3?"?[[:space:]]+(-{1,2}[A-Za-z][A-Za-z-]*(=[^[:space:]]*)?[[:space:]]+)*install([[:space:]]|$)'
+# pip, its global options (short or long, a value with = or as the next word: -q, --isolated, --index-url X) and then install
+PIP_RX='(^|[[:space:]/":])pip3?"?[[:space:]]+(-{1,2}[A-Za-z][A-Za-z-]*(=[^[:space:]]*)?([[:space:]]+[^-[:space:]][^[:space:]]*)?[[:space:]]+)*install([[:space:]]|$)'
 PIP_UNHASHED="tools/interop/run-local.sh"   # the QUIC Interop Runner's own requirements.txt, from its pinned checkout; hashing it needs a download (docs/process.md)
 while IFS= read -r hit; do
   f=${hit%%:*}; case " $PIP_UNHASHED " in *" $f "*) continue ;; esac
-  grep -q -- '--require-hashes' <<< "$hit" || fail "$f: pip install without --require-hashes: ${hit#*:*:}"
-done < <(cd "$root" && git ls-files -- '*.yml' '*.yaml' '*.sh' '*Dockerfile*' '.clusterfuzzlite/*' ':!*-test.sh' 2>/dev/null | while IFS= read -r f; do
-  # a command continued with a trailing backslash is one line here, so --require-hashes on the next line counts
+  grep -q -- '--require-hashes' <<< "${hit#*:*:}" || fail "$f: pip install without --require-hashes: ${hit#*:*:}"
+done < <(cd "$root" && git ls-files -- '*.yml' '*.yaml' '*.sh' '*Dockerfile*' '*Containerfile*' '.clusterfuzzlite/*' ':!*-test.sh' 2>/dev/null \
+  | while IFS= read -r f; do
+  # a command continued with a trailing backslash is one line here, so --require-hashes on the next line counts; a
+  # comment (# after a space) is dropped, and the line is cut at &&, ||, ; and | so that each pip command needs its own
   awk -v f="$f" '{ if (cont) { buf = buf " " $0 } else { buf = $0; start = NR }
-    if (sub(/\\$/, "", buf)) { cont = 1; next } cont = 0; print f ":" start ":" buf }
-    END { if (cont) print f ":" start ":" buf }' "$f" 2>/dev/null
-done | grep -E "$PIP_RX" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#')
+    if (sub(/\\$/, "", buf)) { cont = 1; next } cont = 0; out() }
+    END { if (cont) out() }
+    function out(   n, i, segs) { sub(/(^|[[:space:]])#.*$/, "", buf); n = split(buf, segs, /&&|\|\||;|\|/)
+      for (i = 1; i <= n; i++) print f ":" start ":" segs[i] }' "$f" 2>/dev/null
+done | grep -E "$PIP_RX")
 for f in $PIP_UNHASHED; do
   (cd "$root" && grep -qE "$PIP_RX" "$f" 2>/dev/null) || fail "PIP_UNHASHED names $f, which installs nothing with pip: drop it"
 done

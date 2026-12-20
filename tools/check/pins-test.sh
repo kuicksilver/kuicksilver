@@ -60,5 +60,19 @@ case_ "negative: a pip install in a Dockerfile" 1 "tools/y.Dockerfile: pip insta
   sh -c "printf 'FROM ubuntu:24.04@sha256:$d1\\nRUN pip3 install x\\n' > tools/y.Dockerfile"
 case_ "--require-hashes on the continued line counts" 0 "pins OK" \
   sh -c "printf 'pip install \\\\\\n  --require-hashes -r r.txt\\n' > tools/p.sh"
+case_ "negative: COPY --from= an image by tag" 1 "Dockerfile: image not pinned by digest: --from=eclipse-temurin:21-jdk" \
+  sh -c "mkdir -p .clusterfuzzlite && printf 'FROM ubuntu:24.04@sha256:$d1\\nCOPY --from=eclipse-temurin:21-jdk /opt/java /opt/jdk\\n' > .clusterfuzzlite/Dockerfile"
+case_ "negative: RUN --mount=from= an image by tag" 1 "y.Dockerfile: image not pinned by digest: --from=busybox:1" \
+  sh -c "printf 'FROM ubuntu:24.04@sha256:$d1\\nRUN --mount=type=bind,from=busybox:1,target=/b true\\n' > tools/y.Dockerfile"
+case_ "COPY --from= a stage of the file or a stage number is no image" 0 "pins OK" \
+  sh -c "printf 'FROM ubuntu:24.04@sha256:$d1 AS build\\nFROM ubuntu:24.04@sha256:$d1\\nCOPY --from=build /a /a\\nCOPY --from=0 /b /b\\n' > tools/y.Dockerfile"
+case_ "negative: a Containerfile's base image by tag" 1 "Containerfile: base image not pinned by digest" \
+  sh -c "printf 'FROM ubuntu:24.04\\n' > tools/Containerfile"
+case_ "negative: an unhashed pip install after && on a continued line" 1 "y.Dockerfile: pip install without --require-hashes: +pip install foo" \
+  sh -c "printf 'FROM ubuntu:24.04@sha256:$d1\\nRUN pip install --require-hashes -r a.txt && \\\\\\n    pip install foo\\n' > tools/y.Dockerfile"
+case_ "negative: --require-hashes in a comment does not count" 1 "p.sh: pip install without --require-hashes: pip install foo" \
+  sh -c "printf 'pip install foo # TODO --require-hashes\\n' > tools/p.sh"
+case_ "negative: a global option with its value before install" 1 "p.sh: pip install without --require-hashes" \
+  sh -c "printf 'pip --index-url https://pypi.example/simple install foo\\npip --cache-dir /c install bar\\n' > tools/p.sh"
 cd "$here" || exit 2
 [ "$fails" = 0 ] && echo "pins-test: all passed" || { echo "pins-test: $fails failed"; exit 1; }
