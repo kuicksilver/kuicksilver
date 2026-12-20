@@ -21,12 +21,17 @@ import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writeStringUtf8
 import io.kuicksilver.ktor.network.connectTcp
+import io.kuicksilver.ktor.network.http1.PeerTruncation
 import io.kuicksilver.native.KslLoader
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import kotlin.test.BeforeTest
@@ -372,43 +377,146 @@ class ServerH1BodyTest {
      * A request body the connection cut short fails the handler's reads with the cause, as on HTTP/2 and HTTP/3: the
      * application's own loop on `readAvailable` cannot take the cut upload for a whole one. The body channel was ktor-io's
      * `ByteChannel`, closed with the failure, whose `readAvailable` answers -1 once the failure is recorded before the read.
+     * The cut cancels the handler too (the client is gone, the request incomplete: RFC 9112 section 8), so the client cuts
+     * only once the handler has its body channel, and the handler polls and reads under `NonCancellable`: what it observes
+     * is the read's failure, not its own cancellation. A cut that comes before the handler runs is the next test.
      */
     @Test fun negative_aCutUploadFailsTheHandlersReadAvailable() =
         serverTest {
+            val entered = CompletableDeferred<Unit>()
             val outcome = CompletableDeferred<Result<Int>>()
             plainServer(idleSeconds = 30, module = {
                 routing {
                     post("/upload") {
                         val body = call.receiveChannel()
-                        // the failure recorded before the handler reads: the case where ktor-io answers -1
-                        while (body.closedCause == null) yield()
-                        outcome.complete(
-                            runCatching {
-                                var total = 0
-                                val b = ByteArray(64)
-                                while (true) {
-                                    val n = body.readAvailable(b, 0, b.size)
-                                    if (n < 0) break
-                                    total += n
-                                }
-                                total
-                            },
-                        )
+                        entered.complete(Unit)
+                        withContext(NonCancellable) {
+                            // the failure recorded before the handler reads: the case where ktor-io answers -1
+                            while (body.closedCause == null) yield()
+                            outcome.complete(
+                                runCatching {
+                                    var total = 0
+                                    val b = ByteArray(64)
+                                    while (true) {
+                                        val n = body.readAvailable(b, 0, b.size)
+                                        if (n < 0) break
+                                        total += n
+                                    }
+                                    total
+                                },
+                            )
+                        }
                     }
                 }
             }) { port ->
                 val selector = SelectorManager(Dispatchers.IO)
                 try {
                     val socket = connectTcp(selector, InetSocketAddress("127.0.0.1", port))
-                    val w = socket.openWriteChannel(autoFlush = true)
-                    w.writeStringUtf8("POST /upload HTTP/1.1\r\nHost: s\r\nContent-Length: 100\r\n\r\n0123456789")
-                    w.flushAndClose() // 10 of the 100 bytes, then the client's FIN
-                    val result = withTimeout(10.seconds) { outcome.await() }
-                    assertTrue(result.isFailure, "the handler read a cut upload to a clean end: ${result.getOrNull()} bytes")
-                    socket.close()
+                    try {
+                        val w = socket.openWriteChannel(autoFlush = true)
+                        w.writeStringUtf8("POST /upload HTTP/1.1\r\nHost: s\r\nContent-Length: 100\r\n\r\n0123456789")
+                        w.flush()
+                        withTimeout(10.seconds) { entered.await() }
+                        w.flushAndClose() // 10 of the 100 bytes, then the client's FIN
+                        val result = withTimeout(10.seconds) { outcome.await() }
+                        assertTrue(result.isFailure, "the handler read a cut upload to a clean end: ${result.getOrNull()} bytes")
+                        val chain = generateSequence(result.exceptionOrNull()) { it.cause }.toList()
+                        assertTrue(chain.any { it is PeerTruncation }, "the read failed with the cut: $chain")
+                    } finally {
+                        socket.close()
+                    }
                 } finally {
                     selector.close()
                 }
             }
+        }
+
+    /**
+     * A cut that arrives with the head (the body's first bytes and the client's FIN buffered together with it) is read to
+     * its end before the handler runs: the handler is cancelled where it waits to run, none of the application runs, no
+     * call ends as answered, nothing is sent, and the connection closes. The engine's hook holds the handler right before
+     * it goes to the user dispatcher, the state it is in when the reader finishes first (`withContext` dispatches
+     * cancellably, so a handler cancelled there never starts its block); only the pipeline's own failure can end the hold.
+     */
+    @Test fun negative_aCutBufferedWithTheHeadCancelsTheHandlerBeforeItRuns() =
+        serverTest {
+            val held = CompletableDeferred<Unit>()
+            val heldCancelled = CompletableDeferred<CancellationException>()
+            val reached = CompletableDeferred<Unit>()
+            val answered = CompletableDeferred<String>()
+            val closed = CompletableDeferred<Unit>()
+            val events =
+                @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+                object : KuicksilverServerEventListener() {
+                    override fun requestEnded(
+                        protocol: io.ktor.http.HttpProtocolVersion,
+                        call: io.ktor.server.application.ApplicationCall,
+                        cause: Throwable?,
+                    ) {
+                        if (cause == null) answered.complete("${call.response.status()?.value}")
+                    }
+
+                    override fun connectionClosed(
+                        protocol: io.ktor.http.HttpProtocolVersion,
+                        remote: InetSocketAddress?,
+                    ) {
+                        closed.complete(Unit)
+                    }
+                }
+            plainServer(
+                idleSeconds = 30,
+                configure = {
+                    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+                    observability { eventListener = events }
+                    h1BeforeApplicationForTest = {
+                        held.complete(Unit)
+                        try {
+                            awaitCancellation()
+                        } catch (e: CancellationException) {
+                            heldCancelled.complete(e)
+                            throw e
+                        }
+                    }
+                },
+                module = {
+                    intercept(io.ktor.server.application.ApplicationCallPipeline.Setup) { reached.complete(Unit) }
+                    routing { post("/upload") { call.respondText("never") } }
+                },
+            ) { port ->
+                val selector = SelectorManager(Dispatchers.IO)
+                try {
+                    val socket = connectTcp(selector, InetSocketAddress("127.0.0.1", port))
+                    try {
+                        val w = socket.openWriteChannel(autoFlush = true)
+                        val r = socket.openReadChannel()
+                        w.writeStringUtf8("POST /upload HTTP/1.1\r\nHost: s\r\nContent-Length: 100\r\n\r\n0123456789")
+                        w.flushAndClose() // with the head: 10 of the 100 bytes, then the client's FIN
+                        val cancelled = withTimeout(10.seconds) { heldCancelled.await() }
+                        val chain = generateSequence<Throwable>(cancelled) { it.cause }.toList()
+                        assertTrue(chain.any { it is PeerTruncation }, "the held handler is cancelled with the cut: $chain")
+                        val got = StringBuilder()
+                        val rest =
+                            withTimeout(10.seconds) {
+                                runCatching {
+                                    val b = ByteArray(1024)
+                                    while (true) {
+                                        val n = r.readAvailable(b, 0, b.size)
+                                        if (n < 0) break
+                                        got.append(b.decodeToString(0, n))
+                                    }
+                                }
+                            }
+                        assertEquals("", got.toString(), "an answer to a request the client cut short (read end: $rest)")
+                        withTimeout(10.seconds) { closed.await() }
+                    } finally {
+                        socket.close()
+                    }
+                } finally {
+                    selector.close()
+                }
+            }
+            assertTrue(held.isCompleted, "the handler was not held")
+            assertTrue(!reached.isCompleted, "the application ran for a request cut before its handler started")
+            assertTrue(!answered.isCompleted, "a call of the cut request ended as answered")
         }
 }

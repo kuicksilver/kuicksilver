@@ -4182,6 +4182,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerFixtures
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerFixturesTest.negative_aChannelThatFailedBeforeTheReadThrows
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1BodyTest.applicationsOwn500AfterABodyTimeoutStays
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1BodyTest.expectContinueGets100BeforeTheHandlerReads
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1BodyTest.negative_aCutBufferedWithTheHeadCancelsTheHandlerBeforeItRuns
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1BodyTest.negative_aCutUploadFailsTheHandlersReadAvailable
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1BodyTest.negative_aHeadDeterminedFinalStatusSendsNo100
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1BodyTest.negative_bodyTimeout408HasAFixedBody
